@@ -1,8 +1,11 @@
 """Interpreter: a plain state machine that resolves a Plan into labelled actions.
 
-It does not sign, send, or call an LLM. It resolves references, attaches
-provenance, enforces literal grounding, and hands typed actions to the stage-4
-gate (policy, calldata checks, simulation). Anything doubtful fails closed.
+It does not sign or send. It resolves references, attaches provenance,
+enforces literal grounding, and hands typed actions to the stage-4 gate (policy,
+calldata checks, simulation). Anything doubtful fails closed.
+
+The only model it ever calls is the Q-LLM, and only from the `extract_record`
+step. Document text lives in `State.documents` and goes nowhere else.
 """
 from __future__ import annotations
 
@@ -12,8 +15,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Union
 
 from ..pllm.schema import (AskClarification, BulkTransfer, ContactRef, HandleRef,
-                         Plan, PrepareTransfer, RuleRef, UserLiteral)
+                           RuleRef, UserLiteral)
 from ..provenance import Prov, Value
+from ..qllm.extract import (Backend, ExtractionConflict, NothingFound, QLLMError,
+                            extract_record)
+from .plan import ExtractRecord, Plan, PrepareTransfer
 
 WEI_PER = {"wei": Decimal(1), "gwei": Decimal(10) ** 9, "ETH": Decimal(10) ** 18}
 ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -30,11 +36,20 @@ class NeedsClarification(Exception):
 
 # ---- trusted / quarantined state --------------------------------------------
 @dataclass
+class Document:
+  """Sanitized, chunked untrusted text. Only the Q-LLM ever reads `chunks`."""
+  name: str                                    # for the approval screen
+  chunks: list[str] = field(repr=False)        # kept out of logs and tracebacks
+  tainted: bool = False                        # injection detectors flagged it
+
+
+@dataclass
 class Record:
   """One validated Q-LLM record. Fields were checked by code before storing."""
   fields: dict[str, str]
   source: str                 # e.g. "employees.pdf row 3"
   tainted: bool = False
+  notes: tuple[str, ...] = ()  # warnings to show at approval, e.g. no checksum casing
 
 
 @dataclass
@@ -43,6 +58,7 @@ class State:
   records: dict[str, Record] = field(default_factory=dict)       # "r1" -> Record
   lists: dict[str, list[str]] = field(default_factory=dict)      # "employees" -> ["r1",..]
   rules: dict[str, dict[str, Decimal]] = field(default_factory=dict)  # table -> key -> ETH
+  documents: dict[str, Document] = field(default_factory=dict)   # "pdf" -> Document
 
 
 # ---- outputs ----------------------------------------------------------------
@@ -62,6 +78,7 @@ class TransferAction:
 @dataclass
 class Clarification:
   question: str
+  kind: str = "question"      # "document_problem" when the Q-LLM stage stopped the run
 
 
 Action = Union[TransferAction, Clarification]
@@ -71,28 +88,54 @@ Action = Union[TransferAction, Clarification]
 class Interpreter:
   MAX_ACTIONS = 50
 
-  def __init__(self, prompt: str, state: State):
-      self.prompt, self.state = prompt, state
+  def __init__(self, prompt: str, state: State, qllm: Backend | None = None):
+      self.prompt, self.state, self.qllm = prompt, state, qllm
       self.prompt_numbers = {Decimal(m) for m in NUM_RE.findall(prompt)}
       self._contacts_ci = {k.casefold(): (k, v) for k, v in state.contacts.items()}
 
   def run(self, plan: Plan) -> list[Action]:
+      if not isinstance(plan, Plan):               # older pllm.schema.Plan objects
+          plan = Plan.model_validate(plan.model_dump())
       out: list[Action] = []
       for step in plan.steps:
           try:
-              if isinstance(step, AskClarification):
+              if isinstance(step, ExtractRecord):
+                  self._extract(step)
+              elif isinstance(step, AskClarification):
                   out.append(Clarification(step.question))
               elif isinstance(step, PrepareTransfer):
                   out.append(self._transfer(step))
               elif isinstance(step, BulkTransfer):
                   out.extend(self._bulk(step))
+              else:
+                  raise PlanRejected("unknown step")
           except NeedsClarification as q:
               return [Clarification(str(q))]       # drop everything, ask once
+          except (NothingFound, ExtractionConflict) as e:
+              return [Clarification(str(e), kind="document_problem")]  # a human decides
           if len(out) > self.MAX_ACTIONS:
               raise PlanRejected(f"more than {self.MAX_ACTIONS} actions")
       return out
 
   # -- steps
+  def _extract(self, s: ExtractRecord) -> None:
+      """The one place a model is called: Q-LLM reads a document into a record."""
+      doc = self.state.documents.get(s.source.lstrip("$"))
+      if doc is None:
+          raise PlanRejected(f"unknown document {s.source}")
+      if s.into in self.state.records:
+          raise PlanRejected(f"handle {s.into} already exists")
+      if self.qllm is None:
+          raise PlanRejected("this plan reads a document but no Q-LLM backend is configured")
+      try:
+          result = extract_record(doc.chunks, self.qllm, s.schema_name,
+                                  source=doc.name, tainted=doc.tainted)
+      except (NothingFound, ExtractionConflict):
+          raise
+      except QLLMError as e:                       # size limits, unknown schema
+          raise PlanRejected(str(e)) from e
+      self.state.records[s.into] = result.to_record()
+
   def _transfer(self, s: PrepareTransfer) -> TransferAction:
       to = self._recipient(s.to)
       amt = self._amount(s.amount, record=self._record_of(s.to))
@@ -169,6 +212,16 @@ class Interpreter:
               raise PlanRejected(f"no '{a.table}' entry for {a.key_field}='{key}'")
           return Value(self._to_wei(table[key], "ETH"), Prov.RULE,
                        f"local table {a.table}[{key}]", record.tainted)
+      if isinstance(a, HandleRef):                      # amount read from a document record
+          rec = self._record_of(a)
+          try:
+              d = Decimal(rec.fields.get("amount", ""))
+          except InvalidOperation:
+              raise PlanRejected(f"{a.ref}: record has no valid amount")
+          unit = rec.fields.get("unit")
+          if unit not in WEI_PER:
+              raise PlanRejected(f"{a.ref}: record has no valid unit")
+          return Value(self._to_wei(d, unit), Prov.UNTRUSTED, rec.source, rec.tainted)
       raise PlanRejected("unsupported amount")
 
   @staticmethod
@@ -180,7 +233,7 @@ class Interpreter:
 
   def _conflicts(self, to: Value, rec: Record | None) -> list[str]:
       """Flag a document name that matches a contact but with a different address."""
-      flags = []
+      flags = list(rec.notes) if rec else []
       if rec and (n := rec.fields.get("name")):
           hit = self._contacts_ci.get(n.casefold())
           if hit and hit[1].lower() != str(to.value).lower():
