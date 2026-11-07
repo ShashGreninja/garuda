@@ -121,3 +121,8 @@ The pipeline writes either a name or an address into `payee`:
 - **Choice:** `tests/anvil.rs` sets `HOME` to a fresh `0700` temp directory, so `cast wallet new` and `--account` use `<tmp>/.foundry/keystores`. The password file lives there too, and the whole directory is removed on drop.
 - **Why:** keystores were written to the developer's real `~/.foundry/keystores`, and a killed test left them there next to a plaintext password file in `/tmp`.
 - **Refines:** D16.
+
+### D24. Prompt context goes to stderr (2026-11-07)
+- **Choice:** every message that explains an upcoming prompt goes to stderr with `eprintln!`. That covers the over-cap warning, "isn't in your payee list", the "already saved as" cap-dodge warning, the password setup and length hints, "no policy password is set", and the "needs the policy password" notices in `admin.rs`. Results and listings (`Saved ...`, `payee list`, `Removed ...`, `Cancelled.`) stay on stdout.
+- **Why:** dialoguer draws its prompts on stderr. With stdout redirected, the over-cap warning went into the file while the "Go over the cap?" menu still appeared, so the user was asked for the password without seeing which cap or by how much. `password::require_terminal` already requires stderr to be a terminal, so the warning now always shows next to the menu.
+- **Refines:** D22, which covers the same problem for the approval screen.
