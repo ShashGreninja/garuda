@@ -1,0 +1,3 @@
+target/
+.agents/settings.local.json
+.agents/worktrees/
