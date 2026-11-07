@@ -1,0 +1,4 @@
+# Integration checks
+Run python tests/check.py from the project root after installing the core dependencies. The script posts synthetic requests through Flask’s test client, tracks the active draft, performs correction when required, then submits the review and checks the three-field response. It also checks rejected requests and missing CSRF tokens. Start the local model service before running this suite. These tests exercise extraction and handoff. They do not benchmark model accuracy, launch a browser or sign a payment.
+
+Run python tests/planner_check.py for controller checks using controlled model responses. Run python tests/roles_check.py for masking, binding and combined-flow regressions. Run python tests/planner_eval.py with the configured model available to evaluate semantic behavior. These scripts make different claims. A controller pass does not measure the model’s understanding.

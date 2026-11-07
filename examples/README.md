@@ -1,0 +1,2 @@
+# Demo inputs and expected output
+Choose invoice.txt or invoice.csv for UTF-8 extraction, invoice.pdf for embedded text plus rendered OCR, invoice.png for image OCR and scanned.pdf for a PDF with pixels only. Supply the payer separately. These invoices specify 1.0 ETH to the address containing forty ones. Inspect the source and use the correction flow if OCR loses a character. policy_input.json is the typed-example output with destination ending in 2, so its payee differs from the invoice fixtures. These files are synthetic and used for demonstration and regression checks.

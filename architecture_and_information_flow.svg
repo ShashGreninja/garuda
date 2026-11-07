@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 950" width="100%" height="100%" style="background:#0f172a; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <defs>
+    <linearGradient id="gradHeader" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#818cf8" />
+    </linearGradient>
+    <linearGradient id="gradUntrusted" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0.05" />
+    </linearGradient>
+    <linearGradient id="gradController" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#0369a1" stop-opacity="0.05" />
+    </linearGradient>
+    <linearGradient id="gradSandbox" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#6d28d9" stop-opacity="0.05" />
+    </linearGradient>
+    <linearGradient id="gradPolicy" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#059669" stop-opacity="0.05" />
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+    </marker>
+  </defs>
+
+  <!-- Title & Metadata -->
+  <text x="600" y="45" text-anchor="middle" fill="url(#gradHeader)" font-size="26" font-weight="800" letter-spacing="1">ETHEREUM LLM "CAMEL" ARCHITECTURE</text>
+  <text x="600" y="72" text-anchor="middle" fill="#94a3b8" font-size="13">Components, Signing Controls &amp; Information Flow • Inter IIT Tech Meet 15.0 / Ethereum Foundation</text>
+
+  <!-- 1. UNTRUSTED USER INPUT LAYER -->
+  <rect x="40" y="100" width="1120" height="130" rx="12" fill="url(#gradUntrusted)" stroke="#ef4444" stroke-dasharray="4 4" stroke-width="1.5" />
+  <text x="60" y="125" fill="#f87171" font-size="12" font-weight="700">ZONE 1: UNTRUSTED CLIENT BOUNDARY (Web UI / CLI)</text>
+  
+  <!-- Operator Input Boxes -->
+  <rect x="70" y="145" width="310" height="65" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.2" />
+  <text x="85" y="170" fill="#f1f5f9" font-size="13" font-weight="600">Natural-Language Instruction</text>
+  <text x="85" y="192" fill="#94a3b8" font-size="11">e.g. "Send 0.5 ETH to 0x1111...1111"</text>
+
+  <rect x="445" y="145" width="310" height="65" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.2" />
+  <text x="460" y="170" fill="#f1f5f9" font-size="13" font-weight="600">Payer Address (Operator Identity)</text>
+  <text x="460" y="192" fill="#94a3b8" font-size="11">e.g. 0x0000...0001 (Downstream auth)</text>
+
+  <rect x="820" y="145" width="310" height="65" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.2" />
+  <text x="835" y="170" fill="#f1f5f9" font-size="13" font-weight="600">Untrusted Document (Optional)</text>
+  <text x="835" y="192" fill="#94a3b8" font-size="11">PDF, PNG, JPG, CSV, TXT (Max 2MB)</text>
+
+  <!-- 2. DETERMINISTIC CONTROLLER & PARSER -->
+  <rect x="40" y="270" width="700" height="420" rx="12" fill="url(#gradController)" stroke="#0284c7" stroke-width="1.5" />
+  <text x="60" y="295" fill="#38bdf8" font-size="12" font-weight="700">ZONE 2: DETERMINISTIC ACCESS CONTROLLER (payment.py / app.py)</text>
+
+  <!-- Sanitizer -->
+  <rect x="70" y="315" width="300" height="60" rx="6" fill="#0f172a" stroke="#0284c7" stroke-width="1" />
+  <text x="85" y="340" fill="#e2e8f0" font-size="12" font-weight="600">Secret &amp; Pattern Sanitizer (safe)</text>
+  <text x="85" y="358" fill="#64748b" font-size="10">Blocks keys, mnemonics, reserved keywords</text>
+
+  <!-- Literal Masker -->
+  <rect x="70" y="395" width="300" height="65" rx="6" fill="#0f172a" stroke="#0284c7" stroke-width="1" />
+  <text x="85" y="420" fill="#e2e8f0" font-size="12" font-weight="600">Candidate Extraction &amp; Masking</text>
+  <text x="85" y="438" fill="#38bdf8" font-size="10">0x... → recipient_1 | 1.0 ETH → amount_1</text>
+  <text x="85" y="450" fill="#64748b" font-size="9">Single recipient/amount constraint enforced</text>
+
+  <!-- Vocab Projection -->
+  <rect x="70" y="480" width="300" height="65" rx="6" fill="#0f172a" stroke="#0284c7" stroke-width="1" />
+  <text x="85" y="505" fill="#e2e8f0" font-size="12" font-weight="600">Document Vocabulary Projection</text>
+  <text x="85" y="523" fill="#cbd5e1" font-size="10">Filters text to ~28 safe invoice tokens</text>
+  <text x="85" y="535" fill="#64748b" font-size="9">Strips arbitrary document prose &amp; injections</text>
+
+  <!-- Review & Binding -->
+  <rect x="70" y="565" width="640" height="105" rx="8" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5" />
+  <text x="90" y="590" fill="#fbbf24" font-size="13" font-weight="700">SIGNING CONTROL: Mandatory Manual Re-Entry &amp; Binding</text>
+  <text x="90" y="612" fill="#e2e8f0" font-size="11">• Operator must manually type verified destination &amp; exact ETH decimal amount</text>
+  <text x="90" y="630" fill="#e2e8f0" font-size="11">• Re-verifies casing, checksum, and exact string match against extracted values</text>
+  <text x="90" y="648" fill="#94a3b8" font-size="10">• Writes UUID binding, artifact SHA-256 &amp; metadata to local SQLite (bindings.sqlite3)</text>
+
+  <!-- 3. SANDBOXED WORKER SUBPROCESS -->
+  <rect x="780" y="270" width="380" height="230" rx="12" fill="url(#gradSandbox)" stroke="#8b5cf6" stroke-width="1.5" />
+  <text x="800" y="295" fill="#c084fc" font-size="12" font-weight="700">ZONE 3: SANDBOXED WORKER (reader.py)</text>
+
+  <rect x="805" y="315" width="330" height="70" rx="6" fill="#0f172a" stroke="#8b5cf6" stroke-width="1" />
+  <text x="820" y="340" fill="#e2e8f0" font-size="12" font-weight="600">Linux seccomp Syscall Filter</text>
+  <text x="820" y="358" fill="#f87171" font-size="10">Blocks socket, connect, execve, ptrace</text>
+  <text x="820" y="372" fill="#94a3b8" font-size="10">RLIMIT: 75s CPU, 8GB Virtual Mem, 0 File Writes</text>
+
+  <rect x="805" y="405" width="330" height="75" rx="6" fill="#0f172a" stroke="#8b5cf6" stroke-width="1" />
+  <text x="820" y="430" fill="#e2e8f0" font-size="12" font-weight="600">Dual Extraction Engine</text>
+  <text x="820" y="448" fill="#cbd5e1" font-size="10">1. PyMuPDF: Sorted embedded text extraction</text>
+  <text x="820" y="462" fill="#cbd5e1" font-size="10">2. RapidOCR: Pixel rendering + ONNX OCR</text>
+
+  <!-- 4. TWO LLM ROLES ("CAMEL") -->
+  <rect x="780" y="525" width="380" height="165" rx="12" fill="#1e1e38" stroke="#6366f1" stroke-width="1.5" />
+  <text x="800" y="550" fill="#a5b4fc" font-size="12" font-weight="700">ZONE 4: TWO STATELINK ROLES ("CAMEL")</text>
+
+  <rect x="805" y="565" width="160" height="105" rx="6" fill="#0f172a" stroke="#6366f1" stroke-width="1" />
+  <text x="815" y="588" fill="#38bdf8" font-size="12" font-weight="600">pLLM (Planner)</text>
+  <text x="815" y="606" fill="#94a3b8" font-size="9">Input: Masked prompt</text>
+  <text x="815" y="620" fill="#cbd5e1" font-size="9">Output Enums:</text>
+  <text x="815" y="634" fill="#a5b4fc" font-size="9">• action, intent</text>
+  <text x="815" y="648" fill="#a5b4fc" font-size="9">• recipient_role</text>
+  <text x="815" y="660" fill="#ef4444" font-size="8">NO RAW VALUES</text>
+
+  <rect x="975" y="565" width="160" height="105" rx="6" fill="#0f172a" stroke="#6366f1" stroke-width="1" />
+  <text x="985" y="588" fill="#c084fc" font-size="12" font-weight="600">qLLM (Doc Reader)</text>
+  <text x="985" y="606" fill="#94a3b8" font-size="9">Input: Projected tokens</text>
+  <text x="985" y="620" fill="#cbd5e1" font-size="9">Output Enums:</text>
+  <text x="985" y="634" fill="#a5b4fc" font-size="9">• recipient_1 / unres</text>
+  <text x="985" y="648" fill="#a5b4fc" font-size="9">• amount_1 / unres</text>
+  <text x="985" y="660" fill="#ef4444" font-size="8">NO PROMPT ACCESS</text>
+
+  <!-- 5. DOWNSTREAM POLICY ENGINE HANDOFF -->
+  <rect x="40" y="730" width="1120" height="180" rx="12" fill="url(#gradPolicy)" stroke="#10b981" stroke-width="1.5" />
+  <text x="60" y="755" fill="#34d399" font-size="12" font-weight="700">ZONE 5: DOWNSTREAM WALLET &amp; POLICY ENGINE BOUNDARY</text>
+
+  <!-- Output Artifact Box -->
+  <rect x="70" y="775" width="370" height="115" rx="8" fill="#0f172a" stroke="#10b981" stroke-width="1.2" />
+  <text x="85" y="800" fill="#34d399" font-size="13" font-weight="700">Exported Artifact (policy_input.json)</text>
+  <text x="85" y="822" fill="#cbd5e1" font-size="11">{</text>
+  <text x="100" y="840" fill="#38bdf8" font-size="11">"payerAddress": "0x000...0001",</text>
+  <text x="100" y="858" fill="#38bdf8" font-size="11">"payeeAddress": "0x111...1111",</text>
+  <text x="100" y="876" fill="#38bdf8" font-size="11">"amount": "1.0"</text>
+  <text x="85" y="888" fill="#cbd5e1" font-size="11">}</text>
+
+  <!-- Verification Checks -->
+  <rect x="475" y="775" width="655" height="115" rx="8" fill="#0f172a" stroke="#10b981" stroke-width="1" />
+  <text x="495" y="800" fill="#f1f5f9" font-size="12" font-weight="600">Downstream Engine Verification &amp; Non-Custodial Signing Gate</text>
+  <text x="495" y="822" fill="#94a3b8" font-size="11">• Payer Ownership: Downstream wallet authenticates caller (intake has ZERO signing keys)</text>
+  <text x="495" y="840" fill="#94a3b8" font-size="11">• Policy Enforcement: Spending limits, recipient whitelist &amp; network gas constraints checked</text>
+  <text x="495" y="858" fill="#94a3b8" font-size="11">• Simulation &amp; User Approval: Transaction simulated; user signs in hardware/extension wallet</text>
+  <text x="495" y="876" fill="#34d399" font-size="10" font-weight="600">PASS/FAIL GATE SATISFIED: No team-held keys • No unchecked server signing</text>
+
+  <!-- FLOW ARROWS -->
+  <!-- Prompt to Sanitizer -->
+  <path d="M 225 210 L 225 315" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow)" />
+  <!-- Doc to Sandbox -->
+  <path d="M 975 210 L 975 270" fill="none" stroke="#8b5cf6" stroke-width="1.8" marker-end="url(#arrow)" />
+  <!-- Sandbox to Vocab -->
+  <path d="M 805 440 L 370 510" fill="none" stroke="#8b5cf6" stroke-width="1.5" stroke-dasharray="3 3" marker-end="url(#arrow)" />
+  <!-- Masker to pLLM -->
+  <path d="M 370 425 L 805 600" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)" />
+  <!-- Vocab to qLLM -->
+  <path d="M 370 535 L 975 600" fill="none" stroke="#a855f7" stroke-width="1.5" marker-end="url(#arrow)" />
+  <!-- Models to Binding -->
+  <path d="M 885 670 L 885 690 L 710 650" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow)" />
+  <!-- Binding to Export -->
+  <path d="M 255 670 L 255 775" fill="none" stroke="#10b981" stroke-width="2" marker-end="url(#arrowGreen)" />
+
+</svg>
