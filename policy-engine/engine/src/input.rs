@@ -111,8 +111,13 @@ pub fn eth(s: &str) -> Result<U256> {
 
 /// wei -> "1.25" (no trailing zeros).
 pub fn fmt_eth(wei: U256) -> String {
-    let (whole, frac) = wei.div_rem(U256::from(ETHER));
-    let frac = format!("{:018}", frac.to::<u64>());
+    fmt_units(wei, 18)
+}
+
+/// Exact fixed-point formatting of `wei` in units of 10^decimals (decimals <= 19).
+pub fn fmt_units(wei: U256, decimals: usize) -> String {
+    let (whole, frac) = wei.div_rem(U256::from(10u64).pow(U256::from(decimals)));
+    let frac = format!("{:0decimals$}", frac.to::<u64>());
     let frac = frac.trim_end_matches('0');
     if frac.is_empty() {
         whole.to_string()

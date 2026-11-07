@@ -83,7 +83,7 @@ cargo run -- payee list
 cargo run -- run output.json --network sepolia
 ```
 
-The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the estimated gas, the total cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`; the default answer is cancel. The prompt needs a terminal, so a non-interactive run sends nothing.
+The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
 
 ## Networks and RPC
 

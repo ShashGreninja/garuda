@@ -50,7 +50,11 @@ fn rpc_override() -> Result<Option<String>> {
     }
 }
 
-/// Chain-id check, balance, gas estimate and price. Errors if funds can't cover amount + gas.
+/// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
+///
+/// `gas_price_wei` is the max fee per gas that `send` signs with: twice `eth_gasPrice`,
+/// so the base fee can rise before the user approves. The node checks the balance against
+/// `value + gas_limit * max_fee`, which is exactly what this checks.
 pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     let chain = u64_out(
         &cast(net, &["chain-id"]).context("checking the RPC's chain id")?,
@@ -59,7 +63,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     if chain != net.chain_id {
         bail!(
             "refusing to sign: {} reports chain id {chain}, but {} expects {}. Check --network or POLICY_RPC_URL.",
-            net.rpc_url,
+            redact(&net.rpc_url),
             net.name,
             net.chain_id
         );
@@ -72,7 +76,9 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     )?;
     // Read the price and reject an unfunded account before `cast estimate` fails with its
     // own RPC error. A plain value transfer cannot cost less than 21,000 gas.
-    let gas_price_wei = u256_out(&cast(net, &["gas-price"])?, "gas-price")?;
+    let gas_price_wei = u256_out(&cast(net, &["gas-price"])?, "gas-price")?
+        .checked_mul(U256::from(2u64))
+        .ok_or_else(|| anyhow!("max fee does not fit in 256 bits"))?;
     let minimum_gas = U256::from(21_000u64)
         .checked_mul(gas_price_wei)
         .ok_or_else(|| anyhow!("minimum gas cost does not fit in 256 bits"))?;
@@ -105,7 +111,6 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
-    let block = u64_out(&cast(net, &["block-number"])?, "block-number")?;
 
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
@@ -129,18 +134,20 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         balance_wei,
         gas_units,
         gas_price_wei,
-        block,
     })
 }
 
-/// `cast send` with --account (never --private-key); parses the receipt.
-pub fn send(tx: &ResolvedTx, net: &Network) -> Result<Receipt> {
+/// `cast send` with --account (never --private-key), signed with preflight's gas limit and
+/// max fee so the node's balance check matches the one preflight did; parses the receipt.
+pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {
     // Addresses are checksummed Display strings and the value is integer wei, so cast
     // never gets a name to resolve or a float to round.
     let to = tx.payee_address.to_string();
     let from = tx.payer_address.to_string();
     let value = tx.amount_wei.to_string();
     let chain = net.chain_id.to_string();
+    let gas_limit = pre.gas_units.to_string();
+    let max_fee = pre.gas_price_wei.to_string();
 
     let out = Command::new("cast")
         .arg("send")
@@ -149,9 +156,11 @@ pub fn send(tx: &ResolvedTx, net: &Network) -> Result<Receipt> {
         .args(["--from", &from])
         .args(["--account", &tx.keystore_account])
         .args(["--chain", &chain])
+        .args(["--gas-limit", &gas_limit])
+        .args(["--gas-price", &max_fee])
         .arg("--json")
-        .arg("--rpc-url")
-        .arg(&net.rpc_url)
+        // The URL may carry an API key: keep it out of argv (and so out of `ps`).
+        .env("ETH_RPC_URL", &net.rpc_url)
         // cast owns the password prompt, so it needs the terminal. Only stdout is ours.
         .stdin(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -161,12 +170,16 @@ pub fn send(tx: &ResolvedTx, net: &Network) -> Result<Receipt> {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        // Some cast versions print a receipt and still exit non-zero. Keep the receipt;
-        // otherwise this is a signing or transport failure, not a mined transaction.
-        if let Ok(receipt) = parse_receipt(&stdout) {
-            return Ok(receipt);
+        // Never treat a failed cast as success. If it printed a receipt anyway, name the
+        // hash so the user can look it up; the ledger entry stays pending either way.
+        if let Ok(r) = parse_receipt(&stdout) {
+            bail!(
+                "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
+                out.status,
+                r.tx_hash
+            );
         }
-        return Err(cast_failed(&stdout, out.status));
+        return Err(cast_failed(&stdout, out.status, net));
     }
     parse_receipt(&stdout)
 }
@@ -174,27 +187,42 @@ pub fn send(tx: &ResolvedTx, net: &Network) -> Result<Receipt> {
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let out = Command::new("cast")
         .args(args)
-        .arg("--rpc-url")
-        .arg(&net.rpc_url)
+        // Every call names the RPC explicitly (cast would otherwise default to localhost),
+        // through the env so a keyed URL stays out of argv.
+        .env("ETH_RPC_URL", &net.rpc_url)
         .stdin(Stdio::null())
         .output()
         .context("running `cast` (is Foundry installed and on PATH?)")?;
     if !out.status.success() {
-        return Err(read_failed(&out, args.first().copied().unwrap_or("cast")));
+        return Err(read_failed(
+            &out,
+            args.first().copied().unwrap_or("cast"),
+            net,
+        ));
     }
     Ok(out)
 }
 
-fn read_failed(out: &Output, what: &str) -> anyhow::Error {
+fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
     let detail = error_detail(&String::from_utf8_lossy(&out.stdout))
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
+    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
     anyhow!("cast {what} failed ({}): {detail}", out.status)
 }
 
-fn cast_failed(stdout: &str, status: ExitStatus) -> anyhow::Error {
+fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
     let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
+    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
     anyhow!("`cast send` failed ({status}): {detail}")
+}
+
+/// `scheme://host[:port]` only: drops user info, path and query, where API keys live.
+fn redact(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    format!("{scheme}://{host}")
 }
 
 /// `cast --json` errors arrive as `{"errors":[{"message": "..."}]}`.
@@ -292,6 +320,19 @@ mod tests {
         for bad in ["mainnet", "", "hoodi"] {
             assert!(network(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn redact_drops_keys() {
+        assert_eq!(
+            redact("https://sepolia.infura.io/v3/SECRETKEY"),
+            "https://sepolia.infura.io"
+        );
+        assert_eq!(
+            redact("https://user:SECRET@rpc.example:8545/?key=SECRET"),
+            "https://rpc.example:8545"
+        );
+        assert_eq!(redact("http://127.0.0.1:8545"), "http://127.0.0.1:8545");
     }
 
     #[test]

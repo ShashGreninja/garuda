@@ -1,7 +1,8 @@
 //! f010202. End-to-end execution tests against a local `anvil` chain.
 //!
-//! One test runs the four scenarios in order. Cargo starts each integration test binary in
-//! its own process, so the `ETH_PASSWORD` variable used here cannot race another test file.
+//! One test runs the scenarios in order. Cargo starts each integration test binary in its own
+//! process, so the `HOME` and `ETH_PASSWORD` variables set here cannot race another test file.
+//! `HOME` points at a throwaway directory, so keystores never touch the real ~/.foundry.
 
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -31,13 +32,13 @@ impl Drop for Anvil {
     }
 }
 
-struct Cleanup(Vec<PathBuf>);
+/// The throwaway HOME (keystores and password file). Removed on drop; if the run is killed,
+/// what is left is a test key with anvil-only funds in the OS temp dir, not in ~/.foundry.
+struct TempHome(PathBuf);
 
-impl Drop for Cleanup {
+impl Drop for TempHome {
     fn drop(&mut self) {
-        for path in &self.0 {
-            let _ = std::fs::remove_file(path);
-        }
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -93,17 +94,6 @@ fn start_anvil() -> Anvil {
     }
 
     Anvil { child, url }
-}
-
-fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .expect("HOME or USERPROFILE")
-        .into()
-}
-
-fn keystore_path(account: &str) -> PathBuf {
-    home().join(".foundry").join("keystores").join(account)
 }
 
 /// Creates a throwaway keystore with a fresh random key. The key is never printed,
@@ -169,11 +159,21 @@ fn receipt_fees(url: &str, hash: &str) -> (U256, U256) {
 
 #[test]
 fn anvil_execution_scenarios() {
-    let password_file = std::env::temp_dir().join(format!("pe-test-pw-{}", std::process::id()));
+    let home = TempHome(std::env::temp_dir().join(format!("pe-test-{}", unique_account())));
+    std::fs::create_dir(&home.0).expect("creating the throwaway HOME");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod 700 the throwaway HOME");
+    }
+    let password_file = home.0.join("password");
     std::fs::write(&password_file, TEST_PASSWORD).expect("writing the throwaway password file");
     // cast reads ETH_PASSWORD as the path to a password file, so it never prompts here.
-    // This is the only test in this binary, and the file is removed before it returns.
+    // HOME redirects `cast wallet new <name>` and `--account <name>` to <home>/.foundry/keystores.
+    // This is the only test in this binary.
     unsafe {
+        std::env::set_var("HOME", &home.0);
         std::env::set_var("ETH_PASSWORD", &password_file);
     }
 
@@ -185,7 +185,6 @@ fn anvil_execution_scenarios() {
     };
 
     let account = unique_account();
-    let mut cleanup = Cleanup(vec![keystore_path(&account), password_file]);
     let payer = new_keystore(&account);
     set_balance(&anvil.url, payer, eth("2").unwrap());
 
@@ -207,7 +206,7 @@ fn anvil_execution_scenarios() {
     let pre = cast::preflight(&tx, &net).expect("preflight on a funded account");
     assert_eq!(pre.gas_units, 21_000);
     let before = balance(&anvil.url, payer);
-    let receipt = cast::send(&tx, &net).expect("sending a funded transfer");
+    let receipt = cast::send(&tx, &pre, &net).expect("sending a funded transfer");
     assert!(receipt.success, "transfer reverted: {receipt:?}");
     assert_eq!(receipt.tx_hash.len(), 66);
     assert!(receipt.block > 0);
@@ -234,7 +233,6 @@ fn anvil_execution_scenarios() {
 
     // 3. Insufficient funds must stop before any signing.
     let poor_account = unique_account();
-    cleanup.0.push(keystore_path(&poor_account));
     let poor = new_keystore(&poor_account);
     set_balance(&anvil.url, poor, U256::from(1_000u64));
     let mut poor_tx = tx.clone();
@@ -251,9 +249,26 @@ fn anvil_execution_scenarios() {
     let mut mismatch = tx.clone();
     mismatch.payer_address =
         Address::from_str("0x0000000000000000000000000000000000000099").expect("valid address");
-    let err = cast::send(&mismatch, &net).unwrap_err().to_string();
+    let err = cast::send(&mismatch, &pre, &net).unwrap_err().to_string();
     assert!(
         err.contains("does not match"),
         "cast must refuse a --from that does not match the keystore account: {err}"
+    );
+
+    // 5. Sending everything preflight allows must not fail at broadcast: the node checks the
+    // balance against the same gas limit and max fee that preflight did.
+    let left = balance(&anvil.url, payer);
+    let mut all_in = tx.clone();
+    all_in.amount_wei = U256::from(1u64);
+    let pre = cast::preflight(&all_in, &net).expect("preflight for the all-in payment");
+    all_in.amount_wei = left - U256::from(pre.gas_units) * pre.gas_price_wei;
+    let pre = cast::preflight(&all_in, &net).expect("preflight allows amount + max gas == balance");
+    let receipt = cast::send(&all_in, &pre, &net).expect("sending the most preflight allows");
+    assert!(receipt.success, "all-in transfer reverted: {receipt:?}");
+    let (gas_used, gas_price) = receipt_fees(&anvil.url, &receipt.tx_hash);
+    assert!(gas_price <= pre.gas_price_wei, "charged above the max fee");
+    assert_eq!(
+        balance(&anvil.url, payer),
+        left - all_in.amount_wei - gas_used * gas_price
     );
 }
