@@ -78,28 +78,43 @@ Each name maps to one address, and each address to one name.
 - **What needs the password:** overriding a cap, raising or removing a cap, removing a payee or changing its address, and changing the password.
 - **What doesn't:** adding a payee, adding a first cap, or lowering a cap.
 - **Setup:** the first cap set triggers password creation. The override flow can never create a password.
+- **Rules:** at least 8 characters, typed twice when created.
+
+## Admin commands
+
+| Command | Password needed |
+|---|---|
+| `payer add <name> <address> <keystore-account>`, `payer list` | No |
+| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]`, `payee list` | No (creates one if this is the first cap) |
+| `payee set-cap <name>` (interactive: asks for the per-tx cap, then the weekly cap; for each, Enter keeps it, an ETH amount sets it, `none` removes it) | Only when raising or removing a cap |
+| `payee remove <name>` | Only if the payee has a cap |
+| `password set`, `password change` | `change` needs the old one |
 
 ## Cedar
 
+Files: `policy-engine/policy/schema.cedarschema`, `policy-engine/policy/policy.cedar`.
+
 ```cedar
-permit(principal, action == Action::"send", resource)
+permit (principal, action == Action::"send", resource)
 when {
   context.passwordVerified ||
-  ((!(resource has txCapGwei)     || context.amountGwei    <= resource.txCapGwei) &&
-   (!(resource has weeklyCapGwei) || context.weekTotalGwei <= resource.weeklyCapGwei))
+  ((if resource has txCapGwei then context.amountGwei <= resource.txCapGwei else true) &&
+   (if resource has weeklyCapGwei then context.weekTotalGwei <= resource.weeklyCapGwei else true))
 };
 ```
 
-- **Numbers:** exact arithmetic happens in Rust as `U256`. Cedar gets gwei as `Long`, with amounts rounded **up** and caps rounded **down**.
-- **Fail-closed:** the policy is a conditional `permit` only, so default-deny catches anything else. Any Cedar evaluation error is treated as a denial.
-- **Tamper-resistance:** the policy and schema are compiled in with `include_str!` and strictly validated at startup.
+- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none.
+- **Numbers:** exact arithmetic happens in Rust as `U256`. Cedar gets gwei as `Long`, with amounts rounded **up** and caps rounded **down** (caps above `i64::MAX` gwei clamp down). An amount too large for `Long` stops the run.
+- **Fail-closed:** the policy is a conditional `permit` only, so default-deny catches anything else. Any Cedar evaluation error stops the run with an error, so it can never become an allow.
+- **`if ... then ... else true`:** strict validation rejects `!(resource has x) || resource.x ...` because it can't prove the access safe.
+- **Tamper-resistance:** the policy and schema are compiled in with `include_str!` and strictly validated on every evaluation.
 
 ## Store and ledger
 
-`$XDG_CONFIG_HOME/policy-engine/store.json` (`--store` overrides it). It is never committed.
+`$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it). It is never committed.
 
-- **On disk:** `0600` permissions, atomic writes (temp file then rename), and an exclusive lock held for the whole run.
-- **Payers:** `{name, address, keystore account}`. No private keys are stored.
+- **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for the whole run, because locking `store.json` itself would be lost on rename. A second run fails straight away instead of waiting.
+- **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
 - **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't.

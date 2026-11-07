@@ -55,3 +55,11 @@ The pipeline writes either a name or an address into `payee`:
 ### D10. Branch split around a frozen contract (2026-11-07)
 - **Frozen first:** `types.rs`, `lib.rs` and `main.rs` were committed on `f0102` before the split.
 - **Ownership:** f010201 owns the policy core and f010202 owns execution and approval, so each file has one owner.
+
+### D11. Cedar errors stop the run (2026-11-07)
+- **Choice:** any Cedar diagnostic error makes `policy::allows` return an error, so the run stops. It doesn't return a plain "deny".
+- **Why:** a plain deny would send the user into the over-cap password flow, and with `passwordVerified` set, the `||` short-circuit could then allow a transaction whose cap check had errored.
+
+### D12. Payee names: 32-character limit (2026-11-07)
+- **Choice:** payee names are 1–32 characters, on top of D9's charset rules.
+- **Why:** they're displayed in fixed-width lists and on the approval screen. Anything longer is more likely an extraction mistake than a real name.
