@@ -126,3 +126,9 @@ The pipeline writes either a name or an address into `payee`:
 - **Choice:** every message that explains an upcoming prompt goes to stderr with `eprintln!`. That covers the over-cap warning, "isn't in your payee list", the "already saved as" cap-dodge warning, the password setup and length hints, "no policy password is set", and the "needs the policy password" notices in `admin.rs`. Results and listings (`Saved ...`, `payee list`, `Removed ...`, `Cancelled.`) stay on stdout.
 - **Why:** dialoguer draws its prompts on stderr. With stdout redirected, the over-cap warning went into the file while the "Go over the cap?" menu still appeared, so the user was asked for the password without seeing which cap or by how much. `password::require_terminal` already requires stderr to be a terminal, so the warning now always shows next to the menu.
 - **Refines:** D22, which covers the same problem for the approval screen.
+
+### D25. `payee` classification, completed (2026-11-07)
+- **Choice:** D5 as written covers only the address case. In full: a `payee` value whose first two characters are `0x` in any case (`0x` or `0X`) is an address and must be valid. Anything else is a name and must pass the name rules (D9, D12). There is no fallback from one to the other.
+- **Why:** the parser (`input::payee`) has accepted `0X` since `a3472ba`, but D5 and the input contract only said `0x`, and D5 never stated the name case. `0X…` still has to be a full valid address, so this loosens nothing.
+- **Where the contract lives:** `ARCHITECTURE.md#input-contract` is the only full statement of the `output.json` format. D5 and this entry record the choice, not the format.
+- **Completes:** D5.

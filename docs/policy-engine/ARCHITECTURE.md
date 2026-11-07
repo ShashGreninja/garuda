@@ -49,8 +49,8 @@ Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md).
 - `amount`: a decimal ETH string, more than zero, with at most 18 decimals.
 - Unknown fields are rejected.
 - `payee` holds a name or an address:
-  - **Starts with `0x`:** an address. It must be exactly 40 hex characters and either valid EIP-55 or all lowercase. A malformed value is **rejected**, never treated as a name.
-  - **Otherwise:** a name, matching `[a-z0-9 _-]` once trimmed. Names are compared case-insensitively and never fuzzy-matched. ENS names such as `alice.eth` are rejected.
+  - **Starts with `0x` or `0X`:** an address. It must be exactly 40 hex characters and either valid EIP-55 or all lowercase. A malformed value is **rejected**, never treated as a name.
+  - **Otherwise:** a name, 1 to 32 characters matching `[a-z0-9 _-]` once trimmed. Names are compared case-insensitively and never fuzzy-matched. ENS names such as `alice.eth` are rejected.
 
 ## Shared types (`src/types.rs`)
 
