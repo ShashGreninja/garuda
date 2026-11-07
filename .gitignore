@@ -1,0 +1,31 @@
+# Python environments and caches
+.venv/
+.venv_test/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Local application state
+*.sqlite3
+*.db
+/policy_input.json
+
+# Generated benchmark and coverage output
+/test_results.csv
+/test_results.json
+.coverage
+htmlcov/
+
+# Local temporary files
+*.log
+*.tmp

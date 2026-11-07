@@ -1,0 +1,2 @@
+# Web form and review
+app.py renders page.html when the user opens the local site or submits a form. Prepare accepts a payer plus a message, a file or both. It calls payment.prepare and stores the resulting draft in the local server session's draft map. The template displays evidence as escaped text. An unresolved scan opens a correction form. Correction creates a new draft ID and requires review again. Export submits the draft ID, session token and re-entered fields. The server checks them and returns a JSON download. The template has no model, policy or wallet calls.
