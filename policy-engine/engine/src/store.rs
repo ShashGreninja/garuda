@@ -1,0 +1,294 @@
+//! f010201. store.json: password hash, payers, payees, never-ask list, spend ledger.
+//!
+//! ponytail: plain local file. Anything running as the user can edit it (see INADEQUACIES.md #1);
+//! upgrade path is an OS keychain or a separate privileged signer process.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use alloy_primitives::{Address, U256};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::types::{Receipt, ResolvedTx};
+
+pub const WEEK_SECS: u64 = 7 * 24 * 60 * 60;
+
+pub fn default_path() -> Result<PathBuf> {
+    let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?)
+            .join(".config"),
+    };
+    Ok(base.join("policy-engine").join("store.json"))
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Payer {
+    pub name: String,
+    pub address: Address,
+    /// Foundry keystore account name.
+    pub account: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Payee {
+    pub name: String,
+    pub address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_cap_wei: Option<U256>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_cap_wei: Option<U256>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    /// Written before broadcast. Counts toward the weekly cap: outcome unknown.
+    Pending,
+    Sent,
+    /// Mined but reverted: no value moved, so it stops counting.
+    Reverted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LedgerEntry {
+    pub id: u64,
+    pub chain_id: u64,
+    pub payee: Address,
+    pub wei: U256,
+    pub timestamp: u64,
+    pub status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_hash: Option<String>,
+    pub overridden: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Data {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
+    #[serde(default)]
+    pub payers: Vec<Payer>,
+    #[serde(default)]
+    pub payees: Vec<Payee>,
+    /// Normalised names and lowercase addresses the user never wants the add-payee prompt for.
+    #[serde(default)]
+    pub never_ask: Vec<String>,
+    #[serde(default)]
+    pub ledger: Vec<LedgerEntry>,
+}
+
+impl Data {
+    pub fn payer(&self, name: &str) -> Option<&Payer> {
+        self.payers.iter().find(|p| p.name == name)
+    }
+
+    pub fn payee_by_name(&self, name: &str) -> Option<&Payee> {
+        self.payees.iter().find(|p| p.name == name)
+    }
+
+    pub fn payee_by_address(&self, address: Address) -> Option<&Payee> {
+        self.payees.iter().find(|p| p.address == address)
+    }
+
+    pub fn never_ask(&self, key: &str) -> bool {
+        self.never_ask.iter().any(|k| k == key)
+    }
+
+    /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
+    pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
+        self.ledger
+            .iter()
+            .filter(|e| e.payee == payee && e.chain_id == chain_id)
+            .filter(|e| e.status != Status::Reverted)
+            .filter(|e| e.timestamp + WEEK_SECS > now)
+            .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
+    }
+
+    /// Adds a payee, refusing duplicate names or addresses (one name <-> one address).
+    pub fn add_payee(&mut self, payee: Payee) -> Result<()> {
+        if let Some(p) = self.payee_by_name(&payee.name) {
+            bail!("\"{}\" is already saved as {}", p.name, p.address);
+        }
+        if let Some(p) = self.payee_by_address(payee.address) {
+            bail!("{} is already saved as \"{}\"", p.address, p.name);
+        }
+        self.payees.push(payee);
+        Ok(())
+    }
+}
+
+pub struct Store {
+    path: PathBuf,
+    _lock: File,
+    pub data: Data,
+}
+
+impl Store {
+    /// Loads the store and holds an exclusive lock on it until dropped.
+    pub fn open(path: &Path) -> Result<Store> {
+        if let Some(dir) = path.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .with_context(|| format!("creating {}", dir.display()))?;
+        }
+        // Lock a sibling file: save() replaces store.json by rename, which would orphan a lock on it.
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock()
+            .map_err(|_| anyhow!("another policy-engine run is using {}", path.display()))?;
+        let data = match fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text)
+                .with_context(|| format!("{} is corrupt", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        Ok(Store {
+            path: path.to_path_buf(),
+            _lock: lock,
+            data,
+        })
+    }
+
+    /// Atomic: write a 0600 temp file, fsync, rename over store.json.
+    pub fn save(&self) -> Result<()> {
+        let tmp = self.path.with_extension("tmp");
+        let mut f = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(serde_json::to_string_pretty(&self.data)?.as_bytes())?;
+        f.sync_all()?;
+        fs::rename(&tmp, &self.path).with_context(|| format!("saving {}", self.path.display()))?;
+        Ok(())
+    }
+
+    /// Records a pending ledger entry before broadcast; returns its id.
+    pub fn reserve(&mut self, tx: &ResolvedTx, chain_id: u64) -> Result<u64> {
+        let id = self.data.ledger.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        self.data.ledger.push(LedgerEntry {
+            id,
+            chain_id,
+            payee: tx.payee_address,
+            wei: tx.amount_wei,
+            timestamp: now(),
+            status: Status::Pending,
+            tx_hash: None,
+            overridden: !tx.cap_breaches.is_empty(),
+        });
+        self.save()?;
+        Ok(id)
+    }
+
+    /// Marks a reserved entry sent or reverted.
+    pub fn settle(&mut self, entry: u64, receipt: &Receipt) -> Result<()> {
+        let e = self
+            .data
+            .ledger
+            .iter_mut()
+            .find(|e| e.id == entry)
+            .ok_or_else(|| anyhow!("ledger entry {entry} not found"))?;
+        e.status = if receipt.success {
+            Status::Sent
+        } else {
+            Status::Reverted
+        };
+        e.tx_hash = Some(receipt.tx_hash.clone());
+        self.save()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn temp_store_path(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pe-test-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("store.json")
+    }
+
+    fn entry(id: u64, payee: Address, eth: u64, age: u64, status: Status) -> LedgerEntry {
+        LedgerEntry {
+            id,
+            chain_id: 1,
+            payee,
+            wei: U256::from(eth),
+            timestamp: 1_000_000 - age,
+            status,
+            tx_hash: None,
+            overridden: false,
+        }
+    }
+
+    #[test]
+    fn week_total_rolls_and_counts_pending() {
+        let a = Address::repeat_byte(1);
+        let d = Data {
+            ledger: vec![
+                entry(1, a, 1, 0, Status::Sent),
+                entry(2, a, 2, WEEK_SECS - 1, Status::Pending), // still inside the window
+                entry(3, a, 4, WEEK_SECS, Status::Sent),        // exactly 7 days old: out
+                entry(4, a, 8, 10, Status::Reverted),           // reverted: never counts
+                entry(5, Address::repeat_byte(2), 16, 0, Status::Sent), // other payee
+            ],
+            ..Default::default()
+        };
+        assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(3u64));
+        assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
+    }
+
+    #[test]
+    fn one_name_one_address() {
+        let mut d = Data::default();
+        let p = |n: &str, b| Payee {
+            name: n.into(),
+            address: Address::repeat_byte(b),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+        };
+        d.add_payee(p("alice", 1)).unwrap();
+        assert!(d.add_payee(p("alice", 2)).is_err());
+        assert!(d.add_payee(p("bob", 1)).is_err());
+    }
+
+    #[test]
+    fn save_roundtrip_lock_and_perms() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp_store_path("store");
+        let mut s = Store::open(&path).unwrap();
+        assert!(
+            Store::open(&path).is_err(),
+            "second open must fail while locked"
+        );
+        s.data.never_ask.push("carol".into());
+        s.save().unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        drop(s);
+        assert_eq!(Store::open(&path).unwrap().data.never_ask, vec!["carol"]);
+    }
+}

@@ -1,3 +1,7 @@
+target/
+.agents/settings.local.json
+.agents/worktrees/
+
 .env
 __pycache__/
 *.pyc
