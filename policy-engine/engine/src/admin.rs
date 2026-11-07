@@ -190,7 +190,7 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
             let new_tx = tx_change.unwrap_or(old.tx_cap_wei);
             let new_weekly = weekly_change.unwrap_or(old.weekly_cap_wei);
             if loosens(old.tx_cap_wei, new_tx) || loosens(old.weekly_cap_wei, new_weekly) {
-                println!("This loosens a cap, so it needs the policy password.");
+                eprintln!("This loosens a cap, so it needs the policy password.");
                 password::check(&store)?;
             } else if (new_tx.is_some() || new_weekly.is_some())
                 && store.data.password_hash.is_none()
@@ -214,7 +214,7 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
             };
             let p = &store.data.payees[i];
             if p.tx_cap_wei.is_some() || p.weekly_cap_wei.is_some() {
-                println!("\"{name}\" has a cap, so removing it needs the policy password.");
+                eprintln!("\"{name}\" has a cap, so removing it needs the policy password.");
                 password::check(&store)?;
             }
             store.data.payees.remove(i);
