@@ -1,20 +1,374 @@
 //! f010202. Everything that talks to the chain, via the `cast` binary (no shell).
 
-use anyhow::Result;
+use std::process::{Command, ExitStatus, Output, Stdio};
 
+use alloy_primitives::U256;
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::Value;
+
+use crate::input::fmt_eth;
 use crate::types::{Network, Preflight, Receipt, ResolvedTx};
 
+const SEPOLIA_CHAIN_ID: u64 = 11_155_111;
+const ANVIL_CHAIN_ID: u64 = 31_337;
+const SEPOLIA_RPC: &str = "https://ethereum-sepolia-rpc.publicnode.com";
+const ANVIL_RPC: &str = "http://127.0.0.1:8545";
+
 /// `sepolia` (POLICY_RPC_URL overrides the RPC) or `anvil`. Anything else is an error.
-pub fn network(_name: &str) -> Result<Network> {
-    todo!("f010202")
+pub fn network(name: &str) -> Result<Network> {
+    let name = name.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "sepolia" => Ok(Network {
+            name: "sepolia",
+            chain_id: SEPOLIA_CHAIN_ID,
+            rpc_url: rpc_override()?.unwrap_or_else(|| SEPOLIA_RPC.to_string()),
+        }),
+        "anvil" => Ok(Network {
+            name: "anvil",
+            chain_id: ANVIL_CHAIN_ID,
+            rpc_url: ANVIL_RPC.to_string(),
+        }),
+        other => bail!(
+            "unknown network {other:?}: only `sepolia` and `anvil` are supported, so mainnet is never reachable"
+        ),
+    }
 }
 
-/// Chain-id check, balance, gas estimate and price. Errors if funds can't cover amount + gas.
-pub fn preflight(_tx: &ResolvedTx, _net: &Network) -> Result<Preflight> {
-    todo!("f010202")
+/// A keyed provider is fine for a demo, but nothing else belongs in this variable.
+fn rpc_override() -> Result<Option<String>> {
+    match std::env::var("POLICY_RPC_URL") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let url = raw.trim().to_string();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                bail!("POLICY_RPC_URL must start with http:// or https://");
+            }
+            Ok(Some(url))
+        }
+        Ok(_) => Ok(None),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(e) => Err(e).context("POLICY_RPC_URL"),
+    }
 }
 
-/// `cast send` with --account (never --private-key); parses the receipt.
-pub fn send(_tx: &ResolvedTx, _net: &Network) -> Result<Receipt> {
-    todo!("f010202")
+/// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
+///
+/// `gas_price_wei` is the max fee per gas that `send` signs with: twice `eth_gasPrice`,
+/// so the base fee can rise before the user approves. The node checks the balance against
+/// `value + gas_limit * max_fee`, which is exactly what this checks.
+pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
+    let chain = u64_out(
+        &cast(net, &["chain-id"]).context("checking the RPC's chain id")?,
+        "chain-id",
+    )?;
+    if chain != net.chain_id {
+        bail!(
+            "refusing to sign: {} reports chain id {chain}, but {} expects {}. Check --network or POLICY_RPC_URL.",
+            redact(&net.rpc_url),
+            net.name,
+            net.chain_id
+        );
+    }
+
+    let balance_wei = u256_out(
+        &cast(net, &["balance", &tx.payer_address.to_string()])
+            .with_context(|| format!("reading the balance of {}", tx.payer_address))?,
+        "balance",
+    )?;
+    // Read the price and reject an unfunded account before `cast estimate` fails with its
+    // own RPC error. A plain value transfer cannot cost less than 21,000 gas.
+    let gas_price_wei = u256_out(&cast(net, &["gas-price"])?, "gas-price")?
+        .checked_mul(U256::from(2u64))
+        .ok_or_else(|| anyhow!("max fee does not fit in 256 bits"))?;
+    let minimum_gas = U256::from(21_000u64)
+        .checked_mul(gas_price_wei)
+        .ok_or_else(|| anyhow!("minimum gas cost does not fit in 256 bits"))?;
+    let minimum_needed = tx
+        .amount_wei
+        .checked_add(minimum_gas)
+        .ok_or_else(|| anyhow!("payment plus gas does not fit in 256 bits"))?;
+    if balance_wei < minimum_needed {
+        bail!(
+            "insufficient funds: \"{}\" has {} ETH, but the payment plus at least {} ETH of gas needs {} ETH",
+            tx.payer_name,
+            fmt_eth(balance_wei),
+            fmt_eth(minimum_gas),
+            fmt_eth(minimum_needed)
+        );
+    }
+
+    let gas_units = u64_out(
+        &cast(
+            net,
+            &[
+                "estimate",
+                &tx.payee_address.to_string(),
+                "--value",
+                &tx.amount_wei.to_string(),
+                "--from",
+                &tx.payer_address.to_string(),
+            ],
+        )
+        .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
+        "estimate",
+    )?;
+
+    let gas_cost = U256::from(gas_units)
+        .checked_mul(gas_price_wei)
+        .ok_or_else(|| anyhow!("gas cost does not fit in 256 bits"))?;
+    let needed = tx
+        .amount_wei
+        .checked_add(gas_cost)
+        .ok_or_else(|| anyhow!("payment plus gas does not fit in 256 bits"))?;
+    if balance_wei < needed {
+        bail!(
+            "insufficient funds: \"{}\" has {} ETH, but this needs {} ETH ({} ETH payment + {} ETH gas)",
+            tx.payer_name,
+            fmt_eth(balance_wei),
+            fmt_eth(needed),
+            fmt_eth(tx.amount_wei),
+            fmt_eth(gas_cost)
+        );
+    }
+
+    Ok(Preflight {
+        balance_wei,
+        gas_units,
+        gas_price_wei,
+    })
+}
+
+/// `cast send` with --account (never --private-key), signed with preflight's gas limit and
+/// max fee so the node's balance check matches the one preflight did; parses the receipt.
+pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {
+    // Addresses are checksummed Display strings and the value is integer wei, so cast
+    // never gets a name to resolve or a float to round.
+    let to = tx.payee_address.to_string();
+    let from = tx.payer_address.to_string();
+    let value = tx.amount_wei.to_string();
+    let chain = net.chain_id.to_string();
+    let gas_limit = pre.gas_units.to_string();
+    let max_fee = pre.gas_price_wei.to_string();
+
+    let out = Command::new("cast")
+        .arg("send")
+        .arg(&to)
+        .args(["--value", &value])
+        .args(["--from", &from])
+        .args(["--account", &tx.keystore_account])
+        .args(["--chain", &chain])
+        .args(["--gas-limit", &gas_limit])
+        .args(["--gas-price", &max_fee])
+        .arg("--json")
+        // The URL may carry an API key: keep it out of argv (and so out of `ps`).
+        .env("ETH_RPC_URL", &net.rpc_url)
+        // cast owns the password prompt, so it needs the terminal. Only stdout is ours.
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .output()
+        .context("running `cast send` (is Foundry installed and on PATH?)")?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        // Never treat a failed cast as success. If it printed a receipt anyway, name the
+        // hash so the user can look it up; the ledger entry stays pending either way.
+        if let Ok(r) = parse_receipt(&stdout) {
+            bail!(
+                "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
+                out.status,
+                r.tx_hash
+            );
+        }
+        return Err(cast_failed(&stdout, out.status, net));
+    }
+    parse_receipt(&stdout)
+}
+
+fn cast(net: &Network, args: &[&str]) -> Result<Output> {
+    let out = Command::new("cast")
+        .args(args)
+        // Every call names the RPC explicitly (cast would otherwise default to localhost),
+        // through the env so a keyed URL stays out of argv.
+        .env("ETH_RPC_URL", &net.rpc_url)
+        .stdin(Stdio::null())
+        .output()
+        .context("running `cast` (is Foundry installed and on PATH?)")?;
+    if !out.status.success() {
+        return Err(read_failed(
+            &out,
+            args.first().copied().unwrap_or("cast"),
+            net,
+        ));
+    }
+    Ok(out)
+}
+
+fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
+    let detail = error_detail(&String::from_utf8_lossy(&out.stdout))
+        .or_else(|| non_empty(&out.stderr))
+        .unwrap_or_else(|| "no details from cast".to_string());
+    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    anyhow!("cast {what} failed ({}): {detail}", out.status)
+}
+
+fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
+    let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
+    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    anyhow!("`cast send` failed ({status}): {detail}")
+}
+
+/// `scheme://host[:port]` only: drops user info, path and query, where API keys live.
+fn redact(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    format!("{scheme}://{host}")
+}
+
+/// `cast --json` errors arrive as `{"errors":[{"message": "..."}]}`.
+fn error_detail(stdout: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(stdout).ok()?;
+    let msg = v
+        .get("errors")?
+        .as_array()?
+        .first()?
+        .get("message")?
+        .as_str()?;
+    Some(msg.trim().to_string())
+}
+
+fn non_empty(bytes: &[u8]) -> Option<String> {
+    let s = String::from_utf8_lossy(bytes);
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn u64_out(out: &Output, what: &str) -> Result<u64> {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    text.parse()
+        .with_context(|| format!("cast returned {text:?} for {what}, not a whole number"))
+}
+
+fn u256_out(out: &Output, what: &str) -> Result<U256> {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    U256::from_str_radix(text, 10)
+        .with_context(|| format!("cast returned {text:?} for {what}, not a whole number"))
+}
+
+fn parse_receipt(text: &str) -> Result<Receipt> {
+    let v: Value = serde_json::from_str(text).context("cast did not print a JSON receipt")?;
+    let tx_hash = v
+        .get("transactionHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("cast printed no transactionHash, so nothing was broadcast"))?;
+    let status = v
+        .get("status")
+        .ok_or_else(|| anyhow!("cast receipt has no status"))?;
+    Ok(Receipt {
+        tx_hash: tx_hash.to_string(),
+        block: json_u64(
+            v.get("blockNumber")
+                .ok_or_else(|| anyhow!("cast receipt has no blockNumber"))?,
+        )?,
+        gas_used: json_u64(
+            v.get("gasUsed")
+                .ok_or_else(|| anyhow!("cast receipt has no gasUsed"))?,
+        )?,
+        success: json_u64(status)? != 0,
+    })
+}
+
+/// cast prints quantities as hex strings in --json, but accept decimal and JSON numbers too.
+fn json_u64(v: &Value) -> Result<u64> {
+    match v {
+        Value::String(s) => parse_u64(s),
+        Value::Number(n) => n
+            .as_u64()
+            .ok_or_else(|| anyhow!("receipt number {n} is not a whole u64")),
+        Value::Bool(b) => Ok(u64::from(*b)),
+        other => bail!("expected a receipt number, got {other}"),
+    }
+}
+
+fn parse_u64(s: &str) -> Result<u64> {
+    let s = s.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).with_context(|| format!("bad hex quantity {s:?}"))
+    } else {
+        s.parse()
+            .with_context(|| format!("bad decimal quantity {s:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_test_nets_are_reachable() {
+        let anvil = network("anvil").unwrap();
+        assert_eq!((anvil.name, anvil.chain_id), ("anvil", ANVIL_CHAIN_ID));
+
+        let sepolia = network("sepolia").unwrap();
+        assert_eq!(
+            (sepolia.name, sepolia.chain_id),
+            ("sepolia", SEPOLIA_CHAIN_ID)
+        );
+        assert!(sepolia.rpc_url.starts_with("http"));
+
+        for bad in ["mainnet", "", "hoodi"] {
+            assert!(network(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn redact_drops_keys() {
+        assert_eq!(
+            redact("https://sepolia.infura.io/v3/SECRETKEY"),
+            "https://sepolia.infura.io"
+        );
+        assert_eq!(
+            redact("https://user:SECRET@rpc.example:8545/?key=SECRET"),
+            "https://rpc.example:8545"
+        );
+        assert_eq!(redact("http://127.0.0.1:8545"), "http://127.0.0.1:8545");
+    }
+
+    #[test]
+    fn quantities_parse_as_hex_or_decimal() {
+        assert_eq!(parse_u64("0x5208").unwrap(), 21_000);
+        assert_eq!(parse_u64("21000").unwrap(), 21_000);
+        assert!(parse_u64("-1").is_err());
+        assert!(parse_u64("0xzz").is_err());
+    }
+
+    #[test]
+    fn receipts_keep_reverts_apart_from_failures() {
+        let ok = parse_receipt(
+            r#"{"transactionHash":"0xabc","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}"#,
+        )
+        .unwrap();
+        assert!(ok.success);
+        assert_eq!((ok.block, ok.gas_used), (2, 21_000));
+
+        let reverted = parse_receipt(
+            r#"{"transactionHash":"0xdef","blockNumber":3,"gasUsed":21000,"status":"0x0"}"#,
+        )
+        .unwrap();
+        assert!(!reverted.success);
+
+        // An error envelope has no transaction hash, so it is not a receipt.
+        assert!(parse_receipt(r#"{"success":false,"errors":[{"message":"boom"}]}"#).is_err());
+    }
+
+    #[test]
+    fn error_envelopes_are_unwrapped() {
+        let msg = error_detail(
+            r#"{"schema_version":1,"success":false,"errors":[{"message":"  sender mismatch\n"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(msg, "sender mismatch");
+        assert!(error_detail("not json").is_none());
+    }
 }

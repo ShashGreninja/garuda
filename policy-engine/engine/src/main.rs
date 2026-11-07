@@ -88,7 +88,7 @@ fn run(file: &Path, network: &str, store_path: &Path) -> Result<ExitCode> {
 
     // Write-ahead: recorded as pending before broadcast, so a crash over-counts, never under-counts.
     let entry = store.reserve(&tx, net.chain_id)?;
-    let receipt = cast::send(&tx, &net);
+    let receipt = cast::send(&tx, &pre, &net);
     if let Ok(r) = &receipt {
         store.settle(entry, r)?;
     } // On Err the outcome is unknown: the entry stays pending and keeps counting.
