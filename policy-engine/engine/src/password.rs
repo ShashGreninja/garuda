@@ -44,7 +44,7 @@ fn ask(prompt: &str) -> Result<Zeroizing<String>> {
 /// Sets a new password (asks twice). Caller saves the store.
 pub fn create(store: &mut Store) -> Result<()> {
     require_terminal()?;
-    println!("Choose a policy password. It is needed to go over a cap or loosen one later.");
+    eprintln!("Choose a policy password. It is needed to go over a cap or loosen one later.");
     let password = loop {
         let p = Zeroizing::new(
             Password::new()
@@ -55,7 +55,7 @@ pub fn create(store: &mut Store) -> Result<()> {
         if p.chars().count() >= 8 {
             break p;
         }
-        println!("Use at least 8 characters.");
+        eprintln!("Use at least 8 characters.");
     };
     store.data.password_hash = Some(hash(&password)?);
     Ok(())
@@ -89,7 +89,7 @@ pub fn check(store: &Store) -> Result<()> {
 /// Over-cap menu: [Enter policy password] / [Cancel transaction]. True only on a correct password.
 pub fn authorize_override(store: &Store) -> Result<bool> {
     let Some(phc) = store.data.password_hash.as_deref() else {
-        println!("No policy password is set, so the cap can't be overridden.");
+        eprintln!("No policy password is set, so the cap can't be overridden.");
         return Ok(false);
     };
     require_terminal()?;
