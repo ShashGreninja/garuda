@@ -1,39 +1,50 @@
-"""Try the P-LLM + interpreter on your own Ollama.
 
+"""Run the privileged transfer planner.
+
+Example:
+    set GEMINI_API_KEY=your-key
     python -m pipeline.demo "Send 0.01 ETH to Vinay"
-    OLLAMA_MODEL=qwen3:8b python -m pipeline.demo "Pay all employees by role"
 """
+from __future__ import annotations
+
 import os
 import sys
-from decimal import Decimal
 
-from .interpreter.orchestrator import Interpreter, PlanRejected, Record, State
-from .pllm.planner import OllamaBackend, Planner
+from .pllm.planner import (
+    PlannerConfigurationError,
+    PlanningUnavailable,
+    build_default_planner_from_env,
+)
 from .pllm.prompt import PlannerContext
 
-state = State(
-    contacts={"Vinay": "0x" + "11" * 20, "Priya": "0x" + "33" * 20},
-    rules={"role_limits": {"Associate": Decimal("0.04"), "Analyst": Decimal("0.02")}},
-)
-state.records = {
-    "r1": Record({"name": "Alice", "role": "Associate", "address": "0x" + "22" * 20}, "demo row 1"),
-    "r2": Record({"name": "Bob", "role": "Analyst", "address": "0x" + "44" * 20}, "demo row 2"),
-}
-state.lists = {"employees": ["r1", "r2"]}
 
-ctx = PlannerContext(
-    contact_names=list(state.contacts),
-    handles={"$employees": "list of records with name, role, address"},
-    rule_tables={"role_limits": "max ETH per employee role"},
-)
+DEMO_PAYER = "0x0000000000000000000000000000000000000001"
+
+DEMO_RECIPIENTS = {
+    "Vinay": "0x0000000000000000000000000000000000000002",
+    "Priya": "0x0000000000000000000000000000000000000003",
+}
+
+
+def main() -> None:
+    prompt = " ".join(sys.argv[1:]).strip()
+    if not prompt:
+        sys.exit("error: provide a transfer request")
+
+    context = PlannerContext(
+        payer_address=os.environ.get("PLLM_PAYER_ADDRESS", DEMO_PAYER),
+        recipients=DEMO_RECIPIENTS,
+    )
+
+    try:
+        planner = build_default_planner_from_env()
+        transfer = planner.plan(prompt, context)
+    except (PlannerConfigurationError, PlanningUnavailable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+
+    print(transfer.model_dump_json(indent=2))
+
 
 if __name__ == "__main__":
-    prompt = " ".join(sys.argv[1:]) or "Send 0.01 ETH to Vinay"
-    planner = Planner(OllamaBackend(model=os.environ.get("OLLAMA_MODEL", "qwen3:8b")))
-    plan = planner.plan(prompt, ctx)
-    print("PLAN:", plan.model_dump_json(indent=2))
-    try:
-        for a in Interpreter(prompt, state).run(plan):
-            print("ACTION:", a, "| needs_approval:", getattr(a, "needs_approval", "-"))
-    except PlanRejected as e:
-        print("REJECTED:", e)
+    main()
