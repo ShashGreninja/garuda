@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Document Extractor
 
 A local command-line tool for extracting content from PDFs, DOCX, XLSX/XLSM,
@@ -46,3 +47,6 @@ language. Spreadsheet numbers may be misread.
 
 The test suite has two documented expected failures: invisible Unicode tag
 characters in TXT and CSV are not currently stripped.
+=======
+# EthereumFoundation
+>>>>>>> origin/f0101_ocr
