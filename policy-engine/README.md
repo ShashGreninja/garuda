@@ -8,7 +8,7 @@ The policy engine checks a request from the extraction pipeline against your pay
 { "payer": "savings", "payee": "alice", "amount": "1.0" }
 ```
 
-`payee` is either a saved name or a full `0x` address. Unknown fields, malformed addresses and amounts with more than 18 decimals are rejected. The full rules are in [ARCHITECTURE.md](../docs/policy-engine/ARCHITECTURE.md#input-contract).
+`payee` is either a saved name or a full `0x` address. Unknown fields, malformed addresses and amounts with more than 18 decimals are rejected. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 

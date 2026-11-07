@@ -46,6 +46,7 @@ Exactly one shape exists today: a single ETH transfer.
 - 1 to 32 characters after trimming, matching `[a-z0-9 _-]`.
 - Compared case-insensitively and never fuzzy-matched.
 - ENS names such as `alice.eth` are rejected (the `.` fails the character set).
+- The engine trims and lowercases before checking, so it accepts `Savings`. The pipeline must still emit the canonical form (trimmed, lowercase); its pydantic pattern below is stricter on purpose.
 
 ### What the engine does with it
 
@@ -98,7 +99,7 @@ The `recurring` fields are an illustration only. Its owners (`f0201_recurringpip
 ### 2.3 Versioning an intent
 
 - **Additive changes** (a new optional field whose absence keeps today's behaviour) don't need a version. Both sides ship it in the same PR or the engine first.
-- **Breaking changes** (renaming, removing or retyping a field, or changing what a value means) add a `"version"` integer to that intent. From then on it is required for that intent. Version 1 is the shape before the field existed. The engine supports a stated list of versions per intent and rejects everything else.
+- **Breaking changes** (renaming, removing or retyping a field, or changing what a value means) add a `"version"` integer to that intent. From then on it is required for that intent. Version 1 is the shape before the field existed. After the first breaking change, every file of that intent states its version, including `"version": 1` for the old shape. The engine supports a stated list of versions per intent and rejects everything else.
 - **Don't add `version` before the first breaking change.** Until then the intent name alone identifies the shape.
 - **Prefer a new intent over a new version** when the meaning changes, not just the layout (`pay` and `recurring` are separate intents, not versions of each other).
 

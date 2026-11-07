@@ -139,4 +139,3 @@ The pipeline writes either a name or an address into `payee`:
 - **Status:** the `intent` scheme is Proposed. The engine still rejects an `intent` field (`deny_unknown_fields`). Implementation is tracked as I9.
 - **Rejected:** a numeric contract ID (mixes "what" with "which version", and is easy for an LLM to emit wrongly); treating a missing `intent` as `pay` (a malformed request would run as a one-off payment).
 - **Supersedes:** the "Where the contract lives" part of D25.
-
