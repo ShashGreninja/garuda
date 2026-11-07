@@ -64,12 +64,12 @@ pub fn resolve(req: &Request, store: &mut Store, chain_id: u64) -> Result<Resolv
     let (address, saved) = match lookup(&req.payee, &store.data) {
         Lookup::Saved(p) => (p.address, Some(p)),
         Lookup::UnknownName(name) => {
-            println!("\"{name}\" isn't in your payee list.");
+            eprintln!("\"{name}\" isn't in your payee list.");
             let addr = prompt::ask_address(&name)?;
             match store.data.payee_by_address(addr).cloned() {
                 // A new name must not dodge the caps already set on this address.
                 Some(p) => {
-                    println!(
+                    eprintln!(
                         "Warning: {addr} is already saved as \"{}\". Using that payee and its caps.",
                         p.name
                     );
@@ -79,7 +79,7 @@ pub fn resolve(req: &Request, store: &mut Store, chain_id: u64) -> Result<Resolv
             }
         }
         Lookup::UnknownAddress(addr) => {
-            println!("{addr} isn't in your payee list.");
+            eprintln!("{addr} isn't in your payee list.");
             (addr, offer_add(store, addr, None)?)
         }
     };
@@ -112,7 +112,7 @@ fn offer_add(store: &mut Store, addr: Address, name: Option<&str>) -> Result<Opt
             let name = loop {
                 let n = prompt::ask_name(name)?;
                 match store.data.payee_by_name(&n) {
-                    Some(p) => println!("\"{n}\" is already saved for {}.", p.address),
+                    Some(p) => eprintln!("\"{n}\" is already saved for {}.", p.address),
                     None => break n,
                 }
             };

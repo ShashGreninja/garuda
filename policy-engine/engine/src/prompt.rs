@@ -1,4 +1,6 @@
 //! f010201. Interactive menus: add payee, over-cap warning.
+//! Text that goes with a prompt is printed to stderr, where dialoguer draws the prompt, so it
+//! is seen even when stdout is redirected.
 
 use alloy_primitives::{Address, U256};
 use anyhow::Result;
@@ -89,24 +91,24 @@ pub fn ask_cap_update(label: &str, current: Option<U256>) -> Result<Option<Strin
 
 pub fn over_cap_warning(tx: &ResolvedTx, breaches: &[CapBreach]) {
     let who = tx.payee_name.as_deref().unwrap_or("this payee");
-    println!(
+    eprintln!(
         "\n!! This payment to \"{who}\" ({}) is over a cap you set:",
         tx.payee_address
     );
     for b in breaches {
         let over = fmt_eth(b.attempted_wei - b.cap_wei);
         match b.kind {
-            CapKind::PerTx => println!(
+            CapKind::PerTx => eprintln!(
                 "   per-transaction cap {} ETH, this payment {} ETH ({over} ETH over)",
                 fmt_eth(b.cap_wei),
                 fmt_eth(b.attempted_wei)
             ),
-            CapKind::Weekly => println!(
+            CapKind::Weekly => eprintln!(
                 "   weekly cap {} ETH, 7-day total with this payment {} ETH ({over} ETH over)",
                 fmt_eth(b.cap_wei),
                 fmt_eth(b.attempted_wei)
             ),
         }
     }
-    println!("   If you didn't ask for this amount, cancel.\n");
+    eprintln!("   If you didn't ask for this amount, cancel.\n");
 }
