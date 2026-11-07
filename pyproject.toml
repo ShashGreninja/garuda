@@ -1,0 +1,15 @@
+[project]
+name = "ethereumfoundation-ingest"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "pdfplumber", "httpx", "beautifulsoup4", "lxml", "pillow", "pytesseract", "numpy",
+    "eth-utils", "eth-hash[pycryptodome]", "pymupdf", "confusable_homoglyphs",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "reportlab"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

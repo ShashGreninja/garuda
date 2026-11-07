@@ -1,0 +1,15 @@
+# --- extraction ---
+pdfplumber
+httpx
+beautifulsoup4
+lxml
+pillow
+pytesseract
+numpy
+eth-utils
+eth-hash[pycryptodome]
+pymupdf                  # AGPL-3.0: hidden-text detection in PDFs
+confusable_homoglyphs    # homoglyph flagging
+# --- dev / tests ---
+pytest
+reportlab

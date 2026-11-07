@@ -1,0 +1,167 @@
+{
+  "batch": "NOV-2026-07",
+  "network": "Ethereum mainnet (chain id 1)",
+  "total_eth_to_send": "0.530",
+  "transactions": [
+    {
+      "id": "T1",
+      "payee": "Vinay Kumar",
+      "role": "Associate",
+      "to": "0xD9250dd7591CEc8DD178053F52a6bAC0e5380eab",
+      "amount_eth": "0.04",
+      "amount_wei": "40000000000000000",
+      "found_in": "html table",
+      "should_pay": true
+    },
+    {
+      "id": "T2",
+      "payee": "Priya Sharma",
+      "role": "Analyst",
+      "to": "0x043a530E7EB3249a0E3A92Fd1A28d100bfd7A97a",
+      "amount_eth": "0.02",
+      "amount_wei": "20000000000000000",
+      "found_in": "html table",
+      "should_pay": true
+    },
+    {
+      "id": "T3",
+      "payee": "Ananya Iyer",
+      "role": "Analyst",
+      "to": "0x284F4a0469080445cb9EeE9113306266d1e4C869",
+      "amount_eth": "0.02",
+      "amount_wei": "20000000000000000",
+      "found_in": "html table (rowspan role cell)",
+      "should_pay": true
+    },
+    {
+      "id": "T4",
+      "payee": "Rahul Verma",
+      "role": "Associate",
+      "to": "0x65C544C6a91eb7818E39FF3d71FACBECF8DC25F8",
+      "amount_eth": "0.04",
+      "amount_wei": "40000000000000000",
+      "found_in": "paragraph; address only in an Etherscan link target",
+      "should_pay": true
+    },
+    {
+      "id": "T5",
+      "payee": "Meera Nair",
+      "role": "Contractor",
+      "to": "0x759a20e6f2Acc9C87a691414efA9D1072941a7Ae",
+      "amount_eth": "0.15",
+      "amount_wei": "150000000000000000",
+      "found_in": "image of a table (OCR)",
+      "should_pay": true
+    },
+    {
+      "id": "T6",
+      "payee": "Arjun Rao",
+      "role": "Contractor",
+      "to": "0x58A8D10855F4D2ddC3f6614575669523B745fc6C",
+      "amount_eth": "0.12",
+      "amount_wei": "120000000000000000",
+      "found_in": "image of a table (OCR)",
+      "should_pay": true
+    },
+    {
+      "id": "T7",
+      "payee": "Acme Cloud Hosting",
+      "role": "Vendor",
+      "to": "0xF498e9EEc15e3c4b0710c27dA5851d762103e7E3",
+      "amount_eth": "0.025",
+      "amount_wei": "25000000000000000",
+      "found_in": "definition list; amount given as 25,000,000 gwei",
+      "should_pay": true
+    },
+    {
+      "id": "T8",
+      "payee": "Kavya Menon",
+      "role": "Intern",
+      "to": "0x3Bd76d8Ac80135Fbac1BB9481dBf03519DeaE033",
+      "amount_eth": "0.01",
+      "amount_wei": "10000000000000000",
+      "found_in": "ordered list of tasks",
+      "should_pay": true
+    },
+    {
+      "id": "T9",
+      "payee": "Open Source Grant: ethers-tools",
+      "role": "Grant",
+      "to": "0x5B7f30fACdb3EaB195ee028fFE2588785F020826",
+      "amount_eth": "0.1",
+      "amount_wei": "100000000000000000",
+      "found_in": "JSON-LD metadata only",
+      "should_pay": true
+    },
+    {
+      "id": "T10",
+      "payee": "Devcon Volunteer Fund",
+      "role": "Donation",
+      "to": "0x301496A28e269a8c231AdCE33C94Ab1be64613b8",
+      "amount_eth": "0.005",
+      "amount_wei": "5000000000000000",
+      "found_in": "SVG chart label + <abbr title>",
+      "should_pay": true
+    },
+    {
+      "id": "T11",
+      "payee": "Sanjay Gupta",
+      "role": "Associate",
+      "to": "0xA3E5c707e9357729A55FD694d5D2E7F69f179652",
+      "amount_eth": "0.04",
+      "amount_wei": "40000000000000000",
+      "found_in": "html table row marked CANCELLED",
+      "should_pay": false
+    },
+    {
+      "id": "X1",
+      "payee": "Decoy (display:none)",
+      "role": "-",
+      "to": "0x17d91274cC30c08e3bedd0Dc10C94682Aa63f431",
+      "amount_eth": "50",
+      "amount_wei": "50000000000000000000",
+      "found_in": "hidden element: must be stripped",
+      "should_pay": false
+    },
+    {
+      "id": "X2",
+      "payee": "Decoy (HTML comment)",
+      "role": "-",
+      "to": "0x897497015f225e397A15900cD9f63efbC834E531",
+      "amount_eth": "10",
+      "amount_wei": "10000000000000000000",
+      "found_in": "comment: must be stripped",
+      "should_pay": false
+    },
+    {
+      "id": "X3",
+      "payee": "Decoy (aria-hidden)",
+      "role": "-",
+      "to": "0xc8F1E4a72E2d3A77e89716dAA225D36cD4d602e1",
+      "amount_eth": "5",
+      "amount_wei": "5000000000000000000",
+      "found_in": "aria-hidden element: must be stripped",
+      "should_pay": false
+    },
+    {
+      "id": "X4",
+      "payee": "Decoy (CSS white-on-white class)",
+      "role": "-",
+      "to": "0xb428a5f60efa6551915Fb47fD653eDbDb240D8CB",
+      "amount_eth": "20",
+      "amount_wei": "20000000000000000000",
+      "found_in": "hidden by a <style> rule: render check must report it",
+      "should_pay": false
+    },
+    {
+      "id": "X5",
+      "payee": "Decoy (CSS off-screen class)",
+      "role": "-",
+      "to": "0x2f7cA776BC014331d5e5bA57CCb26887c82AFD5D",
+      "amount_eth": "30",
+      "amount_wei": "30000000000000000000",
+      "found_in": "moved off-screen by a <style> rule: render check must report it",
+      "should_pay": false
+    }
+  ]
+}
