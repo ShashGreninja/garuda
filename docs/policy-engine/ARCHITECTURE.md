@@ -11,7 +11,7 @@ output.json
   → policy::allows(false)  Cedar: within per-tx and weekly caps?
       no → prompt::over_cap_warning → password::authorize_override
            → policy::allows(true)    or cancel
-  → cast::preflight        chain-id check, balance, gas
+  → cast::preflight        chain-id, balance, gas price and estimate
   → approval::render + confirm
   → store.reserve          ledger entry written as pending
   → cast::send
@@ -32,9 +32,9 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `password.rs` | f010201 | Argon2id policy password |
 | `policy.rs`, `policy-engine/policy/` | f010201 | Cedar schema, policy, fail-closed evaluation |
 | `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
-| `cast.rs` | f010202 | Network config, preflight, `cast send`, receipt |
-| `approval.rs` | f010202 | Approval screen |
-| `tests/`, `policy-engine/README.md` | f010202 | anvil integration tests and setup guide |
+| `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
+| `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
+| `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 
 Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md).
 
@@ -109,6 +109,55 @@ when {
 - **`if ... then ... else true`:** strict validation rejects `!(resource has x) || resource.x ...` because it can't prove the access safe.
 - **Tamper-resistance:** the policy and schema are compiled in with `include_str!` and strictly validated on every evaluation.
 
+## Execution and approval (`f010202`)
+
+`cast.rs` and `approval.rs` only see a `ResolvedTx`. The screen is built from resolved data and preflight numbers, never from pipeline text.
+
+### Preflight
+
+Order matters:
+
+| Step | Check |
+|---|---|
+| 1 | `cast chain-id` equals the configured chain ID |
+| 2 | Read the payer's balance |
+| 3 | Read `eth_gasPrice` and reject `balance < amount + 21,000 × gasPrice` |
+| 4 | `cast estimate` the payee with the payment value |
+| 5 | Read `eth_blockNumber` |
+| 6 | Reject `balance < amount + gasUnits × gasPrice` |
+
+Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 6 uses the real estimate.
+
+### Approval screen
+
+`render()` is pure. It prints:
+
+- one sentence naming the payer, payee, amount and network;
+- both full 42-character EIP-55 addresses, never truncated;
+- the balance before, the payment, and the balance after gas;
+- estimated gas (units, price and ETH cost) and the total cost;
+- known-payee or one-off status, with "no cap applies" for one-off payees;
+- per-transaction and weekly cap usage as a percentage, with a warning at 80% and a cross above 100%;
+- a loud line when a cap was overridden with the policy password;
+- the testnet notice, including the chain ID.
+
+`confirm()` uses `dialoguer::Confirm`, defaults to cancel, and requires a terminal. A non-interactive run fails before signing.
+
+### Send and receipt
+
+`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--json` and `--rpc-url`. It never passes `--private-key`. Stdin and stderr are inherited so cast can prompt for the keystore password; stdout is parsed.
+
+- `status: 0x1` sets `Receipt.success = true`.
+- `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
+- A missing `transactionHash`, or a non-zero exit without a receipt, returns `Err`; nothing was broadcast as far as the engine can tell. `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
+
+`cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
+
+### Tests
+
+- `tests/render.rs`: exact snapshots for a known payee within caps, a one-off payee, and a password override. Every snapshot asserts that both full addresses appear.
+- `tests/anvil.rs`: one serialized test that starts anvil, creates a throwaway keystore with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, and a mismatched `--from`.
+
 ## Store and ledger
 
 `$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it). It is never committed.
@@ -127,7 +176,9 @@ when {
 |---|---|---|
 | Network check | `cast chain-id` | `eth_chainId` |
 | Balance | `cast balance` | `eth_getBalance` |
-| Gas | `cast estimate`, `cast gas-price` | `eth_estimateGas`, `eth_gasPrice` |
+| Gas price | `cast gas-price` | `eth_gasPrice` |
+| Gas estimate | `cast estimate` | `eth_estimateGas` |
+| Block | `cast block-number` | `eth_blockNumber` |
 | Send | `cast send` | `eth_getTransactionCount`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 
 | Network | Chain ID | RPC |
@@ -135,7 +186,10 @@ when {
 | `sepolia` (default) | 11155111 | `https://ethereum-sepolia-rpc.publicnode.com`, overridden by `POLICY_RPC_URL` |
 | `anvil` | 31337 | `http://127.0.0.1:8545` |
 
+- `network()` accepts `sepolia` and `anvil`, case-insensitively. Any other name is an error, so mainnet can't be reached.
+- `POLICY_RPC_URL` overrides Sepolia only. It must start with `http://` or `https://`; an empty value counts as unset. Anvil stays on localhost.
 - The RPC URL is **always passed** with `--rpc-url`. Without it, `cast` falls back to localhost.
-- The chain ID is checked before every send.
-- Any other network name is an error, so mainnet can't be reached.
+- The chain ID is checked before every send and passed to `cast send` with `--chain`, so the signature is pinned to that chain.
+- Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
+- `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
