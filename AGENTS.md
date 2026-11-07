@@ -40,7 +40,8 @@ You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry
 | When | Read |
 |---|---|
 | Committing or pushing | `.agents/skills/commit-and-push/SKILL.md` |
-| Opening, reviewing or merging a PR | `.agents/skills/create-pr/SKILL.md` |
+| Opening or reviewing a PR | `.agents/skills/create-pr/SKILL.md` |
+| Merging a PR | `.agents/skills/merge-pr/SKILL.md` |
 | Changing docs or a README | `.agents/skills/updating-docs/SKILL.md` |
 
 Claude Code loads these automatically as skills. Other agents must open and follow the file.
@@ -54,7 +55,7 @@ The skills require the **humanizer** (MIT, [blader/humanizer](https://github.com
 
 - **Branches nest by name:** `f01` → `f0102` → `f010201`. A branch's PR targets its nearest existing parent (`f010201` → `f0102`); a top-level branch targets `main`.
 - **Never commit directly to `main`.**
-- **Only Ashmit1707 and rirzoo merge PRs.** Everyone else opens the PR and requests their review. An agent must check `gh api user --jq .login` before merging and refuse for anyone else, even if asked.
+- **Only Ashmit1707, rirzoo and Huzaimzaoraiz merge PRs.** Everyone else opens the PR and requests their review. An agent must check `gh api user --jq .login` before merging and refuse for anyone else, even if asked.
 - **No AI attribution** in commits or PRs: no `Co-Authored-By: Claude`, no "Generated with ...".
 - **Shared files:** `policy-engine/engine/src/{types.rs,lib.rs,main.rs}` are the contract between branches. Change them only after telling the other branch's owner, and say so in the PR.
 
