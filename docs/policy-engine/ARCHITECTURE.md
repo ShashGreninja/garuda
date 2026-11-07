@@ -121,12 +121,13 @@ Order matters:
 |---|---|
 | 1 | `cast chain-id` equals the configured chain ID |
 | 2 | Read the payer's balance |
-| 3 | Read `eth_gasPrice` and reject `balance < amount + 21,000 × gasPrice` |
+| 3 | Read `eth_gasPrice`; the max fee is twice that. Reject `balance < amount + 21,000 × maxFee` |
 | 4 | `cast estimate` the payee with the payment value |
-| 5 | Read `eth_blockNumber` |
-| 6 | Reject `balance < amount + gasUnits × gasPrice` |
+| 5 | Reject `balance < amount + gasUnits × maxFee` |
 
-Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 6 uses the real estimate.
+Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 5 uses the real estimate.
+
+`send()` signs with exactly `gasUnits` as the gas limit and `maxFee` as the EIP-1559 max fee, so the node's balance check is the one preflight did (D19). `Preflight.gas_price_wei` holds the max fee.
 
 ### Approval screen
 
@@ -135,28 +136,28 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - one sentence naming the payer, payee, amount and network;
 - both full 42-character EIP-55 addresses, never truncated;
 - the balance before, the payment, and the balance after gas;
-- estimated gas (units, price and ETH cost) and the total cost;
+- gas and total cost as upper bounds ("at most": units × max fee), and the balance after as a lower bound;
 - known-payee or one-off status, with "no cap applies" for one-off payees;
-- per-transaction and weekly cap usage as a percentage, with a warning at 80% and a cross above 100%;
+- per-transaction and weekly cap usage as a percentage, with a warning at 80% and a cross above 100% (rounded up when over, so a breach never reads as 100%);
 - a loud line when a cap was overridden with the policy password;
 - the testnet notice, including the chain ID.
 
-`confirm()` uses `dialoguer::Confirm`, defaults to cancel, and requires a terminal. A non-interactive run fails before signing.
+`confirm()` uses `dialoguer::Confirm`, defaults to cancel, and requires stdin and stdout to be terminals, since the screen is printed to stdout. A non-interactive or redirected run fails before signing.
 
 ### Send and receipt
 
-`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--json` and `--rpc-url`. It never passes `--private-key`. Stdin and stderr are inherited so cast can prompt for the keystore password; stdout is parsed.
+`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin and stderr are inherited so cast can prompt for the keystore password; stdout is parsed.
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or a non-zero exit without a receipt, returns `Err`; nothing was broadcast as far as the engine can tell. `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
 ### Tests
 
 - `tests/render.rs`: exact snapshots for a known payee within caps, a one-off payee, and a password override. Every snapshot asserts that both full addresses appear.
-- `tests/anvil.rs`: one serialized test that starts anvil, creates a throwaway keystore with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, and a mismatched `--from`.
+- `tests/anvil.rs`: one serialized test that starts anvil, points `HOME` at a throwaway directory, creates a keystore there with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, a mismatched `--from`, and sending the most preflight allows.
 
 ## Store and ledger
 
@@ -178,7 +179,6 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 | Balance | `cast balance` | `eth_getBalance` |
 | Gas price | `cast gas-price` | `eth_gasPrice` |
 | Gas estimate | `cast estimate` | `eth_estimateGas` |
-| Block | `cast block-number` | `eth_blockNumber` |
 | Send | `cast send` | `eth_getTransactionCount`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 
 | Network | Chain ID | RPC |
@@ -188,7 +188,7 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 - `network()` accepts `sepolia` and `anvil`, case-insensitively. Any other name is an error, so mainnet can't be reached.
 - `POLICY_RPC_URL` overrides Sepolia only. It must start with `http://` or `https://`; an empty value counts as unset. Anvil stays on localhost.
-- The RPC URL is **always passed** with `--rpc-url`. Without it, `cast` falls back to localhost.
+- The RPC URL is **always passed**, in the `ETH_RPC_URL` environment variable rather than `--rpc-url`, so a keyed URL stays out of `ps`. Without it, `cast` falls back to localhost. Errors show only `scheme://host[:port]`.
 - The chain ID is checked before every send and passed to `cast send` with `--chain`, so the signature is pinned to that chain.
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.

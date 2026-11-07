@@ -6,15 +6,14 @@ use alloy_primitives::U256;
 use anyhow::{Result, bail};
 use dialoguer::Confirm;
 
-use crate::input::fmt_eth;
+use crate::input::{fmt_eth, fmt_units};
 use crate::types::{CapKind, Network, Preflight, ResolvedTx};
-
-const GWEI: u64 = 1_000_000_000;
 
 /// Plain-English summary plus a before/after figure. Pure, so it can be snapshot-tested.
 pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
-    // Preflight has already checked that amount + gas fits. Saturating maths here only
-    // matters if a caller builds a Preflight by hand; it must never panic the screen.
+    // Gas is at most units x max fee; the chain charges the real base fee + tip, which is
+    // lower. Preflight has already checked that amount + max gas fits. Saturating maths here
+    // only matters if a caller builds a Preflight by hand; it must never panic the screen.
     let gas_cost = U256::from(pre.gas_units).saturating_mul(pre.gas_price_wei);
     let total = tx.amount_wei.saturating_add(gas_cost);
     let after = pre.balance_wei.saturating_sub(total);
@@ -32,7 +31,7 @@ pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
 
     lines.push(String::new());
     lines.push(format!(
-        "  {} ETH  ─── {} ETH ───▶  ≈ {} ETH",
+        "  {} ETH  ─── {} ETH ───▶  ≥ {} ETH",
         fmt_eth(pre.balance_wei),
         fmt_eth(tx.amount_wei),
         fmt_eth(after)
@@ -41,13 +40,13 @@ pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
 
     lines.push(String::new());
     lines.push(format!(
-        "  Estimated gas  {} ETH ({} units at {} gwei)",
+        "  Gas, at most   {} ETH ({} units at up to {} gwei)",
         fmt_eth(gas_cost),
         commas(pre.gas_units),
-        fmt_gwei(pre.gas_price_wei)
+        fmt_units(pre.gas_price_wei, 9)
     ));
     lines.push(format!(
-        "  Total cost     {} ETH (payment + gas)",
+        "  Total, at most {} ETH (payment + gas)",
         fmt_eth(total)
     ));
 
@@ -125,7 +124,12 @@ fn percent(used: U256, cap: U256) -> String {
     if cap.is_zero() {
         return "over".to_string();
     }
-    let p = used.saturating_mul(U256::from(100u64)) / cap;
+    let scaled = used.saturating_mul(U256::from(100u64));
+    let mut p = scaled / cap;
+    // Round up when over the cap, so a breach never reads as "100%".
+    if used > cap && !(scaled % cap).is_zero() {
+        p += U256::from(1u64);
+    }
     if p.is_zero() && !used.is_zero() {
         "<1%".to_string()
     } else {
@@ -159,17 +163,6 @@ fn network_notice(net: &Network) -> String {
     }
 }
 
-fn fmt_gwei(wei: U256) -> String {
-    let (whole, frac) = wei.div_rem(U256::from(GWEI));
-    let frac = format!("{:09}", frac.to::<u64>());
-    let frac = frac.trim_end_matches('0');
-    if frac.is_empty() {
-        whole.to_string()
-    } else {
-        format!("{whole}.{frac}")
-    }
-}
-
 fn commas(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -183,12 +176,28 @@ fn commas(n: u64) -> String {
 }
 
 /// `[y] send / [n] cancel`, defaulting to cancel.
+/// stdout must be a terminal too: the screen is printed there, and approving without
+/// seeing it (e.g. `run ... > log`) is not a human check.
 pub fn confirm() -> Result<bool> {
-    if !std::io::stdin().is_terminal() {
-        bail!("approval needs an interactive terminal; nothing was sent");
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        bail!("approval needs an interactive terminal (stdin and stdout); nothing was sent");
     }
     Ok(Confirm::new()
         .with_prompt("Send this transaction? [y] send / [n] cancel")
         .default(false)
         .interact()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_never_hides_a_breach() {
+        let w = U256::from;
+        assert_eq!(percent(w(1_000_000_001u64), w(1_000_000_000u64)), "101%");
+        assert_eq!(percent(w(9_999u64), w(10_000u64)), "99%");
+        assert_eq!(percent(w(2u64), w(1u64)), "200%");
+        assert_eq!(percent(w(1u64), w(1_000u64)), "<1%");
+    }
 }

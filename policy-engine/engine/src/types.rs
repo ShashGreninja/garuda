@@ -66,8 +66,8 @@ pub struct Network {
 pub struct Preflight {
     pub balance_wei: U256,
     pub gas_units: u64,
+    /// Max fee per gas that `cast::send` signs with (an upper bound, not the price paid).
     pub gas_price_wei: U256,
-    pub block: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -28,8 +28,7 @@ fn preflight() -> Preflight {
     Preflight {
         balance_wei: eth("1.5").unwrap(),
         gas_units: 21_000,
-        gas_price_wei: U256::from(2_000_000_000u64), // 2 gwei
-        block: 1,
+        gas_price_wei: U256::from(2_000_000_000u64), // 2 gwei max fee
     }
 }
 
@@ -74,11 +73,11 @@ You are about to send 0.25 ETH from \"savings\" to \"alice\" on Sepolia (testnet
   To    alice
         0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
 
-  1.5 ETH  ─── 0.25 ETH ───▶  ≈ 1.249958 ETH
+  1.5 ETH  ─── 0.25 ETH ───▶  ≥ 1.249958 ETH
   before       payment        after gas
 
-  Estimated gas  0.000042 ETH (21,000 units at 2 gwei)
-  Total cost     0.250042 ETH (payment + gas)
+  Gas, at most   0.000042 ETH (21,000 units at up to 2 gwei)
+  Total, at most 0.250042 ETH (payment + gas)
 
   ✓ Known payee
   ✓ 50% of per-transaction cap (0.25 of 0.5 ETH)
@@ -107,11 +106,11 @@ You are about to send 0.25 ETH from \"savings\" to a one-off payee on Sepolia (t
   To    one-off payee
         0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
 
-  1.5 ETH  ─── 0.25 ETH ───▶  ≈ 1.249958 ETH
+  1.5 ETH  ─── 0.25 ETH ───▶  ≥ 1.249958 ETH
   before       payment        after gas
 
-  Estimated gas  0.000042 ETH (21,000 units at 2 gwei)
-  Total cost     0.250042 ETH (payment + gas)
+  Gas, at most   0.000042 ETH (21,000 units at up to 2 gwei)
+  Total, at most 0.250042 ETH (payment + gas)
 
   ! One-off payee: no cap applies
   Sepolia testnet (chain 11155111): no real value";
@@ -140,11 +139,11 @@ You are about to send 0.25 ETH from \"savings\" to \"alice\" on Sepolia (testnet
   To    alice
         0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
 
-  1.5 ETH  ─── 0.25 ETH ───▶  ≈ 1.249958 ETH
+  1.5 ETH  ─── 0.25 ETH ───▶  ≥ 1.249958 ETH
   before       payment        after gas
 
-  Estimated gas  0.000042 ETH (21,000 units at 2 gwei)
-  Total cost     0.250042 ETH (payment + gas)
+  Gas, at most   0.000042 ETH (21,000 units at up to 2 gwei)
+  Total, at most 0.250042 ETH (payment + gas)
 
   ✓ Known payee
   !!! cap overridden with policy password !!!
