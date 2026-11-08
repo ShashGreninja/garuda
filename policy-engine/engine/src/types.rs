@@ -42,6 +42,8 @@ pub struct RecurringPayment {
     pub every: Every,
     /// Total number of payments, including the first. At least 1.
     pub count: u32,
+    /// The most any single deduction for this payee may be. At least `amount_wei`.
+    pub cap_wei: U256,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

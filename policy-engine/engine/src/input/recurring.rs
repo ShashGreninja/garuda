@@ -16,6 +16,7 @@ struct Raw {
     starts: Vec<String>,
     every: Vec<String>,
     counts: Vec<u32>,
+    caps: Vec<String>,
 }
 
 pub fn parse(json: &str) -> Result<RecurringRequest> {
@@ -25,6 +26,7 @@ pub fn parse(json: &str) -> Result<RecurringRequest> {
         ("starts", raw.starts.len()),
         ("every", raw.every.len()),
         ("counts", raw.counts.len()),
+        ("caps", raw.caps.len()),
     ];
     let mut payments = Vec::new();
     for (i, p) in super::payments(&raw.payees, &raw.amounts, &lens)?
@@ -40,12 +42,21 @@ pub fn parse(json: &str) -> Result<RecurringRequest> {
         if raw.counts[i] == 0 {
             bail!("counts[{i}]: must be at least 1");
         }
+        let cap_wei = super::eth(&raw.caps[i]).with_context(|| format!("caps[{i}]"))?;
+        if p.amount_wei > cap_wei {
+            bail!(
+                "amounts[{i}] is {} ETH, above caps[{i}] of {} ETH",
+                super::fmt_eth(p.amount_wei),
+                super::fmt_eth(cap_wei)
+            );
+        }
         payments.push(RecurringPayment {
             payee: p.payee,
             amount_wei: p.amount_wei,
             start: date(&raw.starts[i]).with_context(|| format!("starts[{i}]"))?,
             every,
             count: raw.counts[i],
+            cap_wei,
         });
     }
     Ok(RecurringRequest { payer, payments })
@@ -105,12 +116,14 @@ mod tests {
 
     #[test]
     fn schedule_fields() {
-        let rec = |every: &str, counts: &str, starts: &str| {
+        let rec_capped = |every: &str, counts: &str, starts: &str, caps: &str| {
             crate::input::parse(&format!(
-                r#"{{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"],"starts":{starts},"every":{every},"counts":{counts}}}"#
+                r#"{{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"],"starts":{starts},"every":{every},"counts":{counts},"caps":{caps}}}"#
             ))
             .map_err(|e| format!("{e:#}"))
         };
+        let rec =
+            |every: &str, counts: &str, starts: &str| rec_capped(every, counts, starts, r#"["1"]"#);
         let Request::Recurring(r) = rec(r#"["month"]"#, "[6]", r#"["2026-12-15"]"#).unwrap() else {
             panic!("not recurring")
         };
@@ -145,5 +158,28 @@ mod tests {
                 .unwrap_err()
                 .contains("every has 2")
         );
+        // the cap is per payment: equal is fine, one wei over is not
+        let Request::Recurring(r) =
+            rec_capped(r#"["week"]"#, "[1]", r#"["2026-12-15"]"#, r#"["1.5"]"#).unwrap()
+        else {
+            panic!("not recurring")
+        };
+        assert_eq!(r.payments[0].cap_wei, crate::input::eth("1.5").unwrap());
+        assert!(
+            rec_capped(
+                r#"["week"]"#,
+                "[1]",
+                r#"["2026-12-15"]"#,
+                r#"["0.999999999999999999"]"#
+            )
+            .unwrap_err()
+            .contains("above caps[0]")
+        );
+        for bad in ["[]", r#"["0"]"#, "[1]", r#"["x"]"#] {
+            assert!(
+                rec_capped(r#"["week"]"#, "[1]", r#"["2026-12-15"]"#, bad).is_err(),
+                "{bad}"
+            );
+        }
     }
 }
