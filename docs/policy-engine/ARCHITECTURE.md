@@ -36,7 +36,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 
-Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md).
+Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [PLAN-f0103_output-decision.md](PLAN-f0103_output-decision.md) (pipeline → engine handoff, decided in D28, not implemented).
 
 ## Input contract
 
