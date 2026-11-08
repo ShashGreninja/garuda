@@ -80,7 +80,7 @@ cargo run -- payee list
 ## Run a payment
 
 ```sh
-cargo run -- run output.json --network sepolia
+cargo run -- run ../../pipeline-outputs/output.json --network sepolia
 ```
 
 The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
@@ -115,7 +115,7 @@ In another terminal, add the anvil payer and payee, then run:
 ```sh
 cargo run -- payer add savings <anvil-address> savings
 cargo run -- payee add alice <anvil-address> --tx-cap 0.5 --weekly-cap 1
-cargo run -- run output.json --network anvil
+cargo run -- run ../../pipeline-outputs/output.json --network anvil
 ```
 
 The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.

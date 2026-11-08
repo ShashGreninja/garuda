@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input.rs`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example at the repo root is `output.json`. |
+| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example the engine runs today is `pipeline-outputs/output.json`. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -67,14 +67,15 @@ class PayOutput(_Strict):                       # _Strict: extra="forbid"
 
 ## 2. Managing more than one format (Proposed)
 
-New features (recurring payments on `f02_recurring`, and later others) need new shapes. Each shape is identified by a required **`intent`** field.
+New features need new shapes: paying several payees at once, and recurring payments (`f02_recurring`). Each shape is identified by a required **`intent`** field, and both take their payees as parallel lists (2.4).
 
 ```json
-{ "intent": "pay",       "payer": "savings", "payee": "alice", "amount": "1.0" }
-{ "intent": "recurring", "payer": "savings", "payee": "alice", "amount": "0.1", "every": "week", "count": 4 }
+{ "intent": "pay",       "payer": "savings", "payees": ["alice", "bob"], "amounts": ["1.0", "0.5"] }
+{ "intent": "recurring", "payer": "savings", "payees": ["alice", "bob"], "amounts": ["0.1", "0.25"],
+  "starts": ["2026-12-01", "2026-12-15"], "every": ["week", "month"], "counts": [4, 6] }
 ```
 
-The `recurring` fields are an illustration only. Its owners (`f0201_recurringpipeline`, `f0202_recurringpolicy`) define them, then add them to section 3.
+Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), and files that must be rejected are in [`pipeline-outputs/invalid/`](../pipeline-outputs/invalid/). Field rules are in section 3.
 
 ### 2.1 Rules
 
@@ -82,9 +83,9 @@ The `recurring` fields are an illustration only. Its owners (`f0201_recurringpip
 2. **The set of intents is closed.** The engine rejects an unknown intent with `unknown intent "<value>"` and never guesses the nearest one.
 3. **Each intent has its own strict shape.** Its fields are listed in section 3, and anything else is rejected. The tag and the fields must agree: `"intent": "pay"` plus an `every` field fails, so a wrong tag can't quietly pick the wrong flow.
 4. **Values:** lowercase `snake_case` ASCII, for example `pay`, `recurring`, `batch_pay`. The name says what the request does, not which branch built it.
-5. **Shared fields mean the same thing everywhere.** `payer`, `payee` and `amount` follow section 1's rules in every intent that has them. A new intent reuses them instead of inventing `to`, `recipient` or `value`.
+5. **Shared fields mean the same thing everywhere.** `payer` follows section 1's rules in every intent. Each element of `payees` follows section 1's `payee` rules, and each element of `amounts` follows its `amount` rules. A new intent reuses these fields instead of inventing `to`, `recipient` or `value`.
 6. **No optional fields with hidden defaults.** If a field matters to the policy, the pipeline states it. (An explicitly optional field is fine when its absence has one obvious meaning, documented in section 3.)
-7. **One file holds one request.** Multiple payments in one instruction would be their own intent (for example `batch_pay` with a list), with its own caps and approval rules.
+7. **One file holds one request.** A request may cover several payees through its lists (2.4). It is still one request from one payer, with one approval.
 8. **Pipeline-internal outcomes never reach the engine.** A clarification question (`AskClarification` in the planner) is handled inside the pipeline. The pipeline writes no file in that case.
 
 ### 2.2 Why `intent` and not a numeric contract or output ID
@@ -103,6 +104,17 @@ The `recurring` fields are an illustration only. Its owners (`f0201_recurringpip
 - **Don't add `version` before the first breaking change.** Until then the intent name alone identifies the shape.
 - **Prefer a new intent over a new version** when the meaning changes, not just the layout (`pay` and `recurring` are separate intents, not versions of each other).
 
+### 2.4 Parallel lists (several payees)
+
+`pay` and `recurring` take their payees as a list. Every field that belongs to one payee is a list too, and the element at index `i` of each list belongs to `payees[i]`.
+
+1. **Every list in a file has the same length**, at least 1. If the lengths differ, the whole file is rejected. The engine never truncates a list, pads it, or reuses a value from another index.
+2. **One payee is a list of one.** There is no separate single-payee shape inside `pay` or `recurring`; paying several targets is the same intent with more elements.
+3. **`payer` stays a single name.** One wallet pays every entry in the file.
+4. **A payee appears at most once per file.** Duplicates are compared after resolution, so a name and the address it resolves to count as the same payee. A duplicated entry would otherwise pay twice, or split one payment to get under a per-transaction cap.
+5. **The maximum list length is open** (I10). Until it is set, no intent with lists goes Live.
+6. **Parsing can't catch lists in the wrong order.** Two lists of the same length that the LLM misaligned (Bob's amount at Alice's index) still parse. The approval screen must show each payee next to its own amount (and schedule), so the user is the check.
+
 ---
 
 ## 3. Intent registry
@@ -112,10 +124,24 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
 | (none) | Live | `payer`, `payee`, `amount` (section 1) | `input.rs` | `send` | f01_pay |
-| `pay` | Proposed | Same as the Live format, plus `intent` | `input/pay.rs` | `send` | f01_pay |
-| `recurring` | Proposed, shape TBD | `payer`, `payee`, `amount`, schedule fields TBD | `input/recurring.rs` | TBD | f02_recurring |
+| `pay` | Proposed | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` | f01_pay |
+| `recurring` | Proposed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]` | `input/recurring.rs` | TBD | f02_recurring |
 
-When `pay` goes live, the first row is removed (see 5.1).
+`[]` marks a parallel list (2.4). When `pay` goes live, the first row is removed (see 5.2).
+
+### 3.1 Field rules for the list intents
+
+| Field | Element type | Rules |
+|---|---|---|
+| `payees` | string | Each element follows section 1's `payee` rules: a name, or an address starting with `0x`. |
+| `amounts` | string | Each element follows section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, never a JSON number. |
+| `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves. |
+| `every` | string | How often that payee is paid: `"day"`, `"week"` or `"month"`. Nothing else. |
+| `counts` | integer | How many payments that payee gets in total, including the first. A JSON integer of at least 1; `4.0` and `"4"` are rejected. |
+
+For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all. Each payee can have its own schedule.
+
+Open questions for `recurring` (I10): the maximum `counts`; which clock and time zone `starts` uses; what `"month"` does from the 29th to the 31st; how the weekly cap counts payments that haven't happened yet; and what runs the later payments.
 
 ---
 
@@ -129,15 +155,21 @@ A pydantic discriminated union. `extra="forbid"` already exists on `_Strict`.
 class PayOutput(_Strict):
     intent: Literal["pay"]
     payer: str = ...
-    payee: str = ...
-    amount: str = ...
+    payees: list[str] = Field(min_length=1)
+    amounts: list[str] = Field(min_length=1)
 
-class RecurringOutput(_Strict):
+    @model_validator(mode="after")
+    def same_lengths(self):
+        if len(self.amounts) != len(self.payees):
+            raise ValueError("payees and amounts must have the same length")
+        return self
+
+class RecurringOutput(PayOutput):
     intent: Literal["recurring"]
-    payer: str = ...
-    payee: str = ...
-    amount: str = ...
-    # schedule fields
+    starts: list[date] = Field(min_length=1)
+    every: list[Literal["day", "week", "month"]] = Field(min_length=1)
+    counts: list[StrictInt] = Field(min_length=1)    # each >= 1
+    # same_lengths also checks starts, every and counts against payees
 
 PipelineOutput = Annotated[Union[PayOutput, RecurringOutput], Field(discriminator="intent")]
 ```
@@ -165,6 +197,7 @@ pub fn parse(json: &str) -> Result<Request> {
 ```
 
 - **Why not `#[serde(tag = "intent")]`:** its behaviour with `deny_unknown_fields` on internally tagged enums has had edge cases. The two-step parse is explicit and gives clearer errors. If it is ever swapped in, a test must prove unknown fields are still rejected.
+- **Lists:** check that every list has the same length before parsing any element, then parse element by element with the shared parsers. The error names the field and index (`amounts[1]: has more than 18 decimals`).
 - **Field parsers are shared.** `pay.rs` and `recurring.rs` reuse `input::name`, `input::payee`, `input::address` and `input::eth`, so the section 1 rules can't drift between intents.
 - **`types::Request` becomes an enum.** `types.rs` and `main.rs` are shared files: tell the other branch's owner first and say so in the PR (AGENTS.md).
 - **Approval screen:** the screen's title ("Send", "Set up recurring payment") comes from the parsed `Request` variant, never from the `intent` string or any other LLM text.
@@ -172,23 +205,23 @@ pub fn parse(json: &str) -> Result<Request> {
 
 ---
 
-## 5. Where things live (Proposed)
+## 5. Where things live
 
-| Path | What | Owner |
-|---|---|---|
-| `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Both components |
-| `contracts/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Pipeline |
-| `contracts/examples/valid/<intent>[-<case>].json` | Hand-written files that must parse, for example `pay.json`, `pay-address.json` | Both |
-| `contracts/examples/invalid/<case>.json` | Files that must be rejected: missing intent, unknown intent, tag/field mismatch, extra field, number amount, `0x` with a bad checksum | Both |
-| `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Pipeline |
-| `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Engine |
-| `output.json` (root) | Kept as a copy of `contracts/examples/valid/pay.json` while the README commands still use it | Engine |
+All example pipeline outputs live in `pipeline-outputs/` (D28).
 
-The name `contracts/` follows this repo's existing usage. If the team wants no confusion with smart contracts at all, use `pipeline-output/` instead and update this table.
+| Path | What | Status | Owner |
+|---|---|---|---|
+| `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
+| `pipeline-outputs/output.json` | The Live single-payee example the engine runs today (README commands) | Live | Engine |
+| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse once their intent is Live: `pay.json`, `recurring.json` | Proposed shapes | Both |
+| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected: today list lengths that differ and a duplicate payee. Later also a missing or unknown intent, a tag/field mismatch, an extra field, a number amount, `0x` with a bad checksum | Proposed shapes | Both |
+| `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
+| `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
+| `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Not created yet | Engine |
 
 ### 5.1 Tests that keep the pieces in sync
 
-- **Pipeline CI:** every file in `examples/valid/` validates against `PipelineOutput`, and every file in `examples/invalid/` fails. Regenerating the JSON Schemas must produce no diff.
+- **Pipeline CI:** every file in `pipeline-outputs/valid/` validates against `PipelineOutput`, and every file in `pipeline-outputs/invalid/` fails. Regenerating the JSON Schemas must produce no diff.
 - **Engine `cargo test`:** the same two loops against `input::parse`.
 - The same example files feed both suites, so a format change that updates only one side fails a test.
 
@@ -196,8 +229,8 @@ The name `contracts/` follows this repo's existing usage. If the team wants no c
 
 The pipeline isn't on `main` yet, so this is a single coordinated switch, not a long transition:
 
-1. Agree on the `pay` row in section 3 (the fields don't change).
-2. One engine PR: the `input/` split, a required `intent`, `contracts/examples/`, the tests and `output.json` updated. Touches `types.rs`, so notify the owner.
+1. Agree on the `pay` row in section 3 and close I10's list-length question.
+2. One engine PR: the `input/` split, a required `intent`, the list rules (2.4), the tests over `pipeline-outputs/valid/` and `invalid/`, and `pipeline-outputs/output.json` replaced by `valid/pay.json` in the README commands. Touches `types.rs`, so notify the owner.
 3. The pipeline PR (resolving I1) emits `PayOutput` with `intent: "pay"` and adds the generated schema.
 4. Remove the "(none)" row from section 3 and mark `pay` Live.
 
@@ -206,7 +239,7 @@ The pipeline isn't on `main` yet, so this is a single coordinated switch, not a 
 ## 6. Adding or changing an intent: checklist
 
 1. Add or edit the row in section 3 (Proposed), with every field and its rules.
-2. Add the valid and invalid examples to `contracts/examples/`.
+2. Add the valid and invalid examples to `pipeline-outputs/valid/` and `pipeline-outputs/invalid/`.
 3. Pipeline: pydantic model, union member, regenerated schema.
 4. Engine: `input/<intent>.rs`, a `Request` variant, a Cedar action and policy, approval rendering. Tell the other branch's owner about the `types.rs` change.
 5. Docs: a DECISIONS entry in both doc folders, and an ISSUES row in the other component's folder for its follow-up (updating-docs skill).
