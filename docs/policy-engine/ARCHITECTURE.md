@@ -37,21 +37,13 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 
-Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [PLAN-f020202.md](PLAN-f020202.md).
+Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [PLAN-f0103_output-decision.md](PLAN-f0103_output-decision.md) (pipeline → engine handoff, decided in D29, not implemented), [PLAN-f020202.md](PLAN-f020202.md).
 
 ## Input contract
 
-```json
-{ "payer": "savings", "payee": "alice",     "amount": "1.0" }
-{ "payer": "savings", "payee": "0xAbC...", "amount": "1.0" }
-```
+The full format of `output.json`, the rules for each field, and how new formats (intents) are added and organised are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md). That file is the only full statement of the format; this section only points to it.
 
-- `payer`: a wallet name from the payer list.
-- `amount`: a decimal ETH string, more than zero, with at most 18 decimals.
-- Unknown fields are rejected.
-- `payee` holds a name or an address:
-  - **Starts with `0x` or `0X`:** an address. It must be exactly 40 hex characters and either valid EIP-55 or all lowercase. A malformed value is **rejected**, never treated as a name.
-  - **Otherwise:** a name, 1 to 32 characters matching `[a-z0-9 _-]` once trimmed. Names are compared case-insensitively and never fuzzy-matched. ENS names such as `alice.eth` are rejected.
+Today's shape (Live): `{ "payer": "savings", "payee": "alice" | "0x…", "amount": "1.0" }`, parsed by `input.rs`.
 
 ## Shared types (`src/types.rs`)
 
