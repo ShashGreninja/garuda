@@ -126,14 +126,14 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 |---|---|---|
 | `payees` | string | Each element follows section 1's `payee` rules: a name, or an address starting with `0x`. |
 | `amounts` | string | Each element follows section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, never a JSON number. |
-| `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves. |
+| `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves: `batch` refuses a mandate whose start is before today (UTC) on its first run (D43). |
 | `every` | string | How often that payee is paid: `"day"`, `"week"` or `"month"`. Nothing else. |
 | `counts` | integer | How many payments that payee gets in total, including the first. A JSON integer of at least 1; `4.0` and `"4"` are rejected. |
 | `caps` | string | The most any single deduction for that payee may ever be (D31). Follows section 1's `amount` rules. `amounts[i]` must not be above `caps[i]` (equal is allowed), or the whole file is rejected. Required: there is no default cap. |
 
 For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
-Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the approval day is decided (I19) but not yet enforced. Still open: the keeper model of `f020201_smart_cont` (I18 on `f020202_BatchAndSend`).
+Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the day of a mandate's first `batch run` is refused (I19, D43). Still open: the keeper model of `f020201_smart_cont` (I18 on `f020202_BatchAndSend`).
 
 ---
 

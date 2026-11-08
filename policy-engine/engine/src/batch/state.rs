@@ -14,7 +14,7 @@ use alloy_primitives::{Address, B256};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use super::mandate::Mandate;
+use super::mandate::{Mandate, fmt_day};
 use super::plan::Mode;
 use super::profile::GasProfile;
 
@@ -196,6 +196,27 @@ impl State {
         Ok(p.paid)
     }
 
+    /// I19 (D43): a mandate from a `recurring` request must not start before the day of its
+    /// first `batch run`. Once `batch.json` has any record of it (paid, skipped, paused or
+    /// pending), missed cycles are OVERDUE as usual.
+    pub fn check_first_start(
+        &self,
+        chain_id: u64,
+        payer: &str,
+        m: &Mandate,
+        today: i64,
+    ) -> Result<()> {
+        if m.start < today && self.find(chain_id, payer, &m.id).is_none() {
+            bail!(
+                "mandate {:?} starts on {}, before today ({}), and nothing of it has run yet. A recurring request can't start in the past: ask for a new one that starts today or later.",
+                m.id,
+                fmt_day(m.start),
+                fmt_day(today)
+            );
+        }
+        Ok(())
+    }
+
     fn entry(&mut self, chain_id: u64, payer: &str, m: &Mandate) -> &mut Progress {
         if self.find(chain_id, payer, &m.id).is_none() {
             self.progress.push(Progress {
@@ -328,6 +349,22 @@ mod tests {
         let mut shorter = m.clone();
         shorter.cycles = 0;
         assert!(s.paid(1, "savings", &shorter).is_err());
+    }
+
+    #[test]
+    fn a_past_start_is_refused_only_before_the_first_run() {
+        let m = mandate("2026-12-01");
+        let start = m.start;
+        let mut s = State::default();
+        s.check_first_start(1, "savings", &m, start).unwrap();
+        s.check_first_start(1, "savings", &m, start - 1).unwrap();
+        assert!(s.check_first_start(1, "savings", &m, start + 1).is_err());
+        s.mark_paid(1, "savings", &m, 0).unwrap();
+        s.check_first_start(1, "savings", &m, start + 40).unwrap();
+        assert!(
+            s.check_first_start(2, "savings", &m, start + 1).is_err(),
+            "per chain"
+        );
     }
 
     #[test]
