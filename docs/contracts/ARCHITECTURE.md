@@ -10,7 +10,10 @@ Recurring payments on Sepolia or a local anvil. One contract holds every plan; a
 | `contracts/src/RecurringDelegate.sol` | EIP-7702 delegate code a payer's EOA points at (deployed by the hub's constructor) |
 | `contracts/test/` | Foundry tests: `RecurringPayments.t.sol` (BatchPayer and shared rules), `Recurring7702.t.sol` |
 | `contracts/script/Deploy.s.sol` | Deploys to Sepolia or anvil only; deploys a MockUSDC on anvil if `TOKEN` is unset |
-| `contracts/bot/process-due.sh` | Keeper: calls `processDue` until `pendingWork()` is false. Keystore only, Sepolia or anvil only |
+| `contracts/bin/recurring` | The `cast` front end: deploy, propose, approve, delegate/revoke (EIP-7702), accept, set-mode, pause, resume, cancel, show, status, process; anvil-only mint and warp |
+| `contracts/bin/demo-anvil.sh` | End-to-end run on a local anvil with its unlocked dev accounts: both modes, a failing payer, time travel |
+| `contracts/bot/process-due.sh` | Keeper for cron: runs `recurring process`. Keystore only, Sepolia or anvil only |
+| `contracts/deployments/<network>.env` | `HUB`, `TOKEN`, `DELEGATE` written by `recurring deploy` (`anvil.env` is gitignored) |
 
 ## Plan record
 
@@ -71,6 +74,25 @@ In 7702 mode the hub first checks `payer.codehash == keccak256(0xef0100 ++ deleg
 | Oversized payment | `maxAmount[token]`, checked at proposal and again at every charge |
 | Malicious token | Only the one token fixed at deployment, plus ETH |
 | Lost admin | `renounceOwnership` disabled; ownership transfer is two-step |
+
+## Running it with cast (`contracts/bin/recurring`)
+
+Every command checks the RPC's chain ID first, and reads plan terms from the chain before asking for confirmation, so the confirmation screen never shows user-typed or LLM text as fact.
+
+| Who | Step | cast call underneath |
+|---|---|---|
+| Admin | `deploy <owner> [token] [maxToken] [maxEth]` | `forge create RecurringPayments` (and `MockUSDC` on anvil) |
+| Payee | `propose <payer> <token\|eth> <amount> <everyDays> [YYYY-MM-DD]` | `cast send hub propose(...)`; prints the plan id from the `PlanProposed` log |
+| Payer, batch-payer | `approve <amount>` | `cast send token approve(hub, amount)`; a bounded amount is suggested |
+| Payer, 7702 | `delegate` / `revoke` | `cast send <self> --auth <delegate>` / `--auth 0x0`; refuses if the wallet already runs other code unless `FORCE=1` |
+| Payer | `accept <id> batch\|7702` | `cast send hub accept(id, mode)`; warns if not delegated or the allowance is below one payment |
+| Payer | `set-mode`, `pause`, `resume` | `cast send hub setMode/pausePlan/resumePlan` |
+| Payer or payee | `cancel <id>` | `cast send hub cancelPlan(id)` |
+| Anyone (keeper) | `process [chunk] [rounds]` | `cast call hub pendingWork()`, then `cast send hub processDue(chunk)` until false; prints paid/FAILED per plan from the logs |
+
+Signing: `ACCOUNT=<keystore>` with `FROM=<address>` (required on Sepolia). On anvil, leaving `ACCOUNT` unset uses `--unlocked --from` with anvil's dev accounts. No command takes a private key. `YES=1` skips confirmations and is refused off anvil.
+
+On anvil without a keystore, `delegate` sets the delegation designator with `anvil_setCode` (an unlocked account can't sign a 7702 authorization). On Sepolia it is a real signed authorization.
 
 ## Networks
 

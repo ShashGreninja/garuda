@@ -29,11 +29,11 @@ abstract contract Base is Test {
     }
 
     function _today() internal view returns (uint32) {
-        return uint32(block.timestamp / 1 days);
+        return uint32(vm.getBlockTimestamp() / 1 days);
     }
 
     function _skipDays(uint256 n) internal {
-        vm.warp(block.timestamp + n * 1 days);
+        vm.warp(vm.getBlockTimestamp() + n * 1 days);
     }
 
     function _fundAndApprove(address who, uint256 amount) internal {
@@ -43,10 +43,14 @@ abstract contract Base is Test {
     }
 
     /// Payee proposes with first due day = today, payer accepts.
-    function _plan(address payee, address payer, address token, uint128 amount, uint16 interval, RecurringPayments.Mode mode)
-        internal
-        returns (uint256 id)
-    {
+    function _plan(
+        address payee,
+        address payer,
+        address token,
+        uint128 amount,
+        uint16 interval,
+        RecurringPayments.Mode mode
+    ) internal returns (uint256 id) {
         vm.prank(payee);
         id = hub.propose(payer, token, amount, interval, _today());
         vm.prank(payer);

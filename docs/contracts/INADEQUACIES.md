@@ -13,3 +13,4 @@ Limits the contracts don't handle yet, and what would fix each one.
 | One token per deployment | A second stablecoin needs another deployment | Owner-managed token allowlist (only for vetted tokens) |
 | Calendar storage grows | Processed calendar entries aren't deleted | Delete entries as they're consumed if gas costs matter |
 | Missed periods forgiven | A payee can't recover periods skipped while the plan was paused or late | Payee proposes a one-off or new plan |
+| Plan discovery | `bin/recurring` has no "list my plans"; ids come from `propose` output | Read `PlanProposed`/`PlanAccepted` logs with `cast logs` |

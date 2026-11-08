@@ -9,6 +9,7 @@ Background: [ARCHITECTURE.md](ARCHITECTURE.md) Â· [DECISIONS.md](DECISIONS.md) Â
 - `RecurringPayments` hub: propose / accept / setMode / pause / resume / cancel, chunked `processDue`, failure retries, global pause, per-token max amount.
 - `RecurringDelegate`: EIP-7702 delegate for `Delegated7702` mode.
 - Foundry tests, deploy script (Sepolia and anvil only), keeper bot.
+- `bin/recurring`: the cast front end for every step, and `bin/demo-anvil.sh`.
 
 ## Setup
 
@@ -16,16 +17,18 @@ Background: [ARCHITECTURE.md](ARCHITECTURE.md) Â· [DECISIONS.md](DECISIONS.md) Â
 cd contracts
 forge install OpenZeppelin/openzeppelin-contracts@v5.4.0 foundry-rs/forge-std@v1.10.0
 forge fmt --check && forge build && forge test -vv
+anvil &                      # in another terminal
+bin/demo-anvil.sh
 ```
 
 ## Tasks
 
 | # | Task | Status |
 |---|---|---|
-| 1 | Hub and delegate contracts | Done, pending first `forge test` run |
-| 2 | Tests: lifecycle, chunking, failures, pause, gas griefing, reentrancy, 7702, fuzz | Done, pending first run |
+| 1 | Hub and delegate contracts | Done |
+| 2 | Tests: lifecycle, chunking, failures, pause, gas griefing, reentrancy, 7702, fuzz | Done, 33 pass |
 | 3 | Deploy script and keeper bot | Done |
-| 4 | Deploy to anvil and run the bot end to end | To do |
+| 4 | cast front end (`bin/recurring`) and anvil demo | Done, demo runs end to end on anvil |
 | 5 | Deploy to Sepolia (I3) | To do |
 | 6 | Integration with `f020202_batch&send` and the policy engine (I1, I2) | To do |
 

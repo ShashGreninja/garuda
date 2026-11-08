@@ -114,7 +114,12 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
     event PlanResumed(uint256 indexed id, uint32 nextChargeDay);
     event PlanCancelled(uint256 indexed id, address indexed by);
     event PaymentCollected(
-        uint256 indexed id, address indexed payer, address indexed payee, address token, uint128 amount, uint32 periodDay
+        uint256 indexed id,
+        address indexed payer,
+        address indexed payee,
+        address token,
+        uint128 amount,
+        uint32 periodDay
     );
     /// retryDay == 0 means no more automatic retries; the payer must resume the plan.
     event PaymentFailed(uint256 indexed id, uint32 periodDay, uint8 failCount, uint32 retryDay);
@@ -388,7 +393,9 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
                 abi.encodeCall(IERC20.transferFrom, (p.payer, p.payee, uint256(p.amount)))
             );
             // Accept tokens that return true, and tokens that return nothing (but only if they are contracts).
-            return success && (ret.length == 0 ? p.token.code.length > 0 : (ret.length == 32 && uint256(bytes32(ret)) == 1));
+            return
+                success
+                    && (ret.length == 0 ? p.token.code.length > 0 : (ret.length == 32 && uint256(bytes32(ret)) == 1));
         }
 
         // Delegated7702: the payer's EOA must currently be delegated to our delegate code. Without this check,

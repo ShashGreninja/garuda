@@ -4,3 +4,4 @@ target/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+contracts/deployments/anvil.env

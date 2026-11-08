@@ -1,0 +1,480 @@
+#!/usr/bin/env bash
+# recurring: set up and run recurring payments on the RecurringPayments contract with cast.
+# Testnets only: NETWORK=anvil (default) or NETWORK=sepolia. Run `recurring help` for usage.
+set -euo pipefail
+shopt -s extglob
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" # the contracts/ folder
+ZERO=0x0000000000000000000000000000000000000000
+SEPOLIA_RPC_DEFAULT="https://ethereum-sepolia-rpc.publicnode.com"
+STATUS_NAMES=(None Proposed Active Paused Failed Cancelled)
+MODE_NAMES=(Unset BatchPayer Delegated7702)
+PLAN_SIG="getPlan(uint256)((address,address,address,uint128,uint16,uint32,uint32,uint8,uint8,uint8))"
+
+die() { echo "error: $*" >&2; exit 1; }
+say() { echo "$*" >&2; }
+
+usage() {
+  cat <<'EOF'
+recurring <command> [args]
+
+Environment
+  NETWORK        anvil (default) or sepolia. Nothing else is accepted.
+  POLICY_RPC_URL Sepolia RPC override (keep API keys here, never in a file). Never printed.
+  FROM           address that signs (always required for commands that send)
+  ACCOUNT        Foundry keystore name for FROM. Required on Sepolia. On anvil, leave it unset to
+                 use anvil's unlocked dev accounts (no key is ever handled by this script).
+  PASSWORD_FILE  keystore password file for unattended runs (chmod 600, outside the repo)
+  HUB            contract address (read from deployments/<network>.env after `deploy`)
+  YES=1          skip confirmations (anvil only)
+
+Admin
+  deploy <owner> [token] [maxToken] [maxEth]   deploy the hub (anvil: no token = deploy MockUSDC)
+                                               maxToken/maxEth are per-payment caps in whole units
+                                               (defaults 1000 and 1)
+
+Payee (the organisation)
+  propose <payer> <token|eth|0xToken> <amount> <everyDays> [firstDue YYYY-MM-DD]
+
+Payer
+  approve <amount>                  batch-payer mode: allow the hub to pull up to <amount> tokens
+  delegate                          EIP-7702 mode: point your wallet at the hub's delegate
+  revoke                            undo the EIP-7702 delegation
+  accept <id> <batch|7702>          start a proposed plan (nothing is charged before this)
+  set-mode <id> <batch|7702>
+  pause <id> | resume <id>
+  cancel <id>                       payer or payee
+
+Anyone
+  show <id>                         plan details
+  status                            today's day, the processing cursor, whether work is due
+  process [chunk] [maxRounds]       charge everything due, in chunks (default 50, 20 rounds)
+
+Anvil only
+  mint <to> <amount>                mint MockUSDC
+  warp <days>                       move the chain's clock forward
+EOF
+}
+
+# ---------------------------------------------------------------- network, signer, helpers
+
+case "${NETWORK:=anvil}" in
+  sepolia) RPC="${POLICY_RPC_URL:-$SEPOLIA_RPC_DEFAULT}"; CHAIN=11155111 ;;
+  anvil) RPC="http://127.0.0.1:8545"; CHAIN=31337 ;;
+  *) die "NETWORK must be sepolia or anvil; mainnet is never reachable" ;;
+esac
+export ETH_RPC_URL="$RPC"
+DEPLOY_FILE="$HERE/deployments/$NETWORK.env"
+if [[ -z "${HUB:-}" && -f "$DEPLOY_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$DEPLOY_FILE"
+fi
+
+case "${1:-help}" in
+  help | -h | --help) ;;
+  *)
+    for tool in cast forge jq; do
+      command -v "$tool" >/dev/null || die "$tool not found (install Foundry and jq)"
+    done
+    ;;
+esac
+
+check_chain() {
+  local got
+  got="$(cast chain-id 2>/dev/null)" || die "can't reach the $NETWORK RPC"
+  if [[ "$got" != "$CHAIN" ]]; then die "RPC is on chain $got, expected $NETWORK ($CHAIN)"; fi
+}
+
+signer() {
+  [[ -n "${FROM:-}" ]] || die "set FROM to the signing address"
+  if [[ -n "${ACCOUNT:-}" ]]; then
+    SIGNER=(--account "$ACCOUNT" --from "$FROM")
+    if [[ -n "${PASSWORD_FILE:-}" ]]; then SIGNER+=(--password-file "$PASSWORD_FILE"); fi
+  elif [[ "$NETWORK" == anvil ]]; then
+    SIGNER=(--unlocked --from "$FROM")
+  else
+    die "set ACCOUNT to a Foundry keystore name (cast wallet import). Private keys are never accepted."
+  fi
+}
+
+need_hub() {
+  [[ -n "${HUB:-}" ]] || die "HUB not set: run \`recurring deploy\` or export HUB"
+}
+
+anvil_only() {
+  [[ "$NETWORK" == anvil ]] || die "$1 is only available on anvil"
+}
+
+confirm() {
+  if [[ "${YES:-}" == 1 ]]; then
+    anvil_only "YES=1"
+    return 0
+  fi
+  [[ -t 0 ]] || die "a terminal is needed to confirm (YES=1 is allowed on anvil only)"
+  local answer
+  read -r -p "Proceed? [y/N] " answer
+  [[ "$answer" == y || "$answer" == Y ]] || die "cancelled, nothing sent"
+}
+
+# Sends a transaction and prints its receipt JSON on stdout. Fails if it reverts.
+send() {
+  local out hash
+  out="$(cast send "$@" "${SIGNER[@]}" --chain "$CHAIN" --json)" || die "cast send failed"
+  hash="$(jq -r '.transactionHash' <<<"$out")"
+  if [[ "$(jq -r '.status' <<<"$out")" != "0x1" ]]; then die "transaction reverted: $hash"; fi
+  say "  mined: $hash"
+  echo "$out"
+}
+
+lower() { echo "${1,,}"; }
+
+# ge A B: true if decimal integer A >= B. Works past 64 bits (allowances are often 2^256-1).
+ge() {
+  local a="${1##+(0)}" b="${2##+(0)}"
+  a="${a:-0}"
+  b="${b:-0}"
+  if ((${#a} != ${#b})); then ((${#a} > ${#b})); else [[ "$a" > "$b" || "$a" == "$b" ]]; fi
+}
+num() { sed 's/ \[.*\]//' <<<"$1"; } # cast adds " [1e8]" after big numbers
+
+token_of() {
+  case "$(lower "$1")" in
+    eth) echo "$ZERO" ;;
+    token | usdc) [[ -n "${TOKEN:-}" ]] || die "TOKEN not set"; echo "$TOKEN" ;;
+    0x*) echo "$1" ;;
+    *) die "token must be eth, token, or an address" ;;
+  esac
+}
+
+decimals_of() {
+  if [[ "$(lower "$1")" == "$ZERO" ]]; then echo 18; else num "$(cast call "$1" "decimals()(uint8)")"; fi
+}
+
+symbol_of() {
+  if [[ "$(lower "$1")" == "$ZERO" ]]; then echo ETH; else cast call "$1" "symbol()(string)" | tr -d '"'; fi
+}
+
+chain_today() { num "$(cast call "$HUB" "today()(uint32)")"; }
+day_to_date() { date -u -d "@$(($1 * 86400))" +%F; }
+date_to_day() {
+  local s
+  s="$(date -u -d "$1" +%s 2>/dev/null)" || die "bad date: $1 (use YYYY-MM-DD)"
+  echo $((s / 86400))
+}
+
+mode_of() {
+  case "$(lower "$1")" in
+    batch | batchpayer | 1) echo 1 ;;
+    7702 | delegated | delegated7702 | 2) echo 2 ;;
+    *) die "mode must be batch or 7702" ;;
+  esac
+}
+
+delegation_state() { # prints: ours | none | other
+  local code designator
+  code="$(lower "$(cast code "$1")")"
+  designator="$(lower "0xef0100${DELEGATE#0x}")"
+  if [[ "$code" == "0x" ]]; then echo none
+  elif [[ "$code" == "$designator" ]]; then echo ours
+  else echo other
+  fi
+}
+
+# Reads a plan into P_* variables. Everything shown to the user comes from the chain, never from input.
+read_plan() {
+  local raw
+  raw="$(cast call "$HUB" "$PLAN_SIG" "$1")"
+  raw="$(sed -e 's/ \[[^]]*\]//g' -e 's/^(//' -e 's/)$//' <<<"$raw")"
+  IFS=', ' read -r P_PAYER P_PAYEE P_TOKEN P_AMOUNT P_INTERVAL P_PERIOD P_SCHED P_FAILS P_MODE P_STATUS <<<"$raw"
+  [[ "$P_STATUS" != 0 ]] || die "plan $1 does not exist"
+}
+
+print_plan() {
+  local dec sym sched
+  dec="$(decimals_of "$P_TOKEN")"
+  sym="$(symbol_of "$P_TOKEN")"
+  if [[ "$P_SCHED" == 0 ]]; then sched="not scheduled"; else sched="$(day_to_date "$P_SCHED")"; fi
+  say "  plan        $1 on $NETWORK"
+  say "  payer       $P_PAYER"
+  say "  payee       $P_PAYEE"
+  say "  amount      $(cast format-units "$P_AMOUNT" "$dec") $sym every $P_INTERVAL days"
+  say "  next period $(day_to_date "$P_PERIOD")   next attempt: $sched"
+  say "  mode        ${MODE_NAMES[$P_MODE]}   status: ${STATUS_NAMES[$P_STATUS]}   failures in a row: $P_FAILS"
+}
+
+must_be() {
+  [[ "$(lower "$FROM")" == "$(lower "$1")" ]] || die "FROM ($FROM) is not the plan's $2 ($1)"
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_deploy() {
+  local owner="${1:?usage: deploy <owner> [token] [maxToken] [maxEth]}" token="${2:-}"
+  local max_token="${3:-1000}" max_eth="${4:-1}" hub delegate dec
+  signer
+  check_chain
+  if [[ -z "$token" ]]; then
+    anvil_only "deploying a MockUSDC"
+    token="$(create test/mocks/MockUSDC.sol:MockUSDC)"
+    say "MockUSDC          $token"
+  fi
+  dec="$(decimals_of "$token")"
+  say "Deploying RecurringPayments on $NETWORK: owner $owner, token $token,"
+  say "  max $max_token $(symbol_of "$token") and $max_eth ETH per payment"
+  confirm
+  hub="$(create src/RecurringPayments.sol:RecurringPayments \
+    "$token" "$(cast parse-units "$max_token" "$dec")" "$(cast parse-units "$max_eth" 18)" "$owner")"
+  delegate="$(cast call "$hub" "delegate()(address)")"
+  mkdir -p "$(dirname "$DEPLOY_FILE")"
+  printf 'HUB=%s\nTOKEN=%s\nDELEGATE=%s\n' "$hub" "$token" "$delegate" >"$DEPLOY_FILE"
+  say "RecurringPayments $hub"
+  say "RecurringDelegate $delegate (EIP-7702 target)"
+  say "Saved to ${DEPLOY_FILE#"$HERE"/}"
+}
+
+# forge create <contract> [constructor args...]; prints the deployed address.
+create() {
+  local contract="$1"
+  shift
+  local args=("$contract" "${SIGNER[@]}" --rpc-url "$RPC" --chain "$CHAIN" --broadcast --json)
+  if (($#)); then args+=(--constructor-args "$@"); fi
+  (cd "$HERE" && forge create "${args[@]}") | jq -r '.deployedTo'
+}
+
+cmd_propose() {
+  local payer="${1:?usage: propose <payer> <token|eth> <amount> <everyDays> [firstDue]}"
+  local token every first dec base sym out id topic
+  token="$(token_of "${2:?token}")"
+  every="${4:?everyDays}"
+  [[ "$every" =~ ^[0-9]+$ ]] && ((every >= 1 && every <= 365)) || die "everyDays must be 1-365"
+  need_hub
+  signer
+  check_chain
+  dec="$(decimals_of "$token")"
+  sym="$(symbol_of "$token")"
+  base="$(cast parse-units "${3:?amount}" "$dec")"
+  if [[ -n "${5:-}" ]]; then first="$(date_to_day "$5")"; else first="$(chain_today)"; fi
+  say "Propose on $NETWORK (you are the payee, $FROM):"
+  say "  payer $payer pays you $(cast format-units "$base" "$dec") $sym every $every days,"
+  say "  first due $(day_to_date "$first"). Nothing is charged until the payer accepts."
+  confirm
+  out="$(send "$HUB" "propose(address,address,uint128,uint16,uint32)" "$payer" "$token" "$base" "$every" "$first")"
+  topic="$(cast keccak "PlanProposed(uint256,address,address,address,uint128,uint16,uint32)")"
+  id="$(jq -r --arg t "$(lower "$topic")" '.logs[] | select((.topics[0] | ascii_downcase) == $t) | .topics[1]' <<<"$out")"
+  id="$(cast to-dec "$id")"
+  say "Plan id: $id. Send it to the payer: they run \`recurring accept $id batch|7702\`."
+  echo "$id"
+}
+
+cmd_approve() {
+  local amount="${1:?usage: approve <amount>}" dec base
+  need_hub
+  signer
+  check_chain
+  [[ -n "${TOKEN:-}" ]] || die "TOKEN not set"
+  dec="$(decimals_of "$TOKEN")"
+  base="$(cast parse-units "$amount" "$dec")"
+  say "Allow the hub $HUB to pull up to $amount $(symbol_of "$TOKEN") from $FROM."
+  say "Approve a bounded amount (for example 12 payments' worth), not unlimited."
+  confirm
+  send "$TOKEN" "approve(address,uint256)" "$HUB" "$base" >/dev/null
+}
+
+cmd_delegate() {
+  need_hub
+  signer
+  check_chain
+  case "$(delegation_state "$FROM")" in
+    ours) say "Already delegated to $DELEGATE."; return 0 ;;
+    other) [[ "${FORCE:-}" == 1 ]] || die "$FROM already runs other code (another wallet's delegation or a contract). Delegating would replace it. Set FORCE=1 to do it anyway." ;;
+    none) ;;
+  esac
+  say "EIP-7702: your wallet $FROM will run $DELEGATE's code."
+  say "Only the hub can make it pay, and only for plans you accept. Undo any time with \`recurring revoke\`."
+  confirm
+  if [[ -z "${ACCOUNT:-}" ]]; then
+    # anvil dev accounts are unlocked: cast can't sign an authorization without a key, so set the
+    # delegation designator directly. Anvil only; on Sepolia the real authorization below is used.
+    anvil_only "the unsigned delegation shortcut"
+    cast rpc anvil_setCode "$FROM" "0xef0100${DELEGATE#0x}" >/dev/null
+  else
+    # A 0-value transaction to yourself that carries the authorization (signed by the same keystore).
+    send "$FROM" --auth "$DELEGATE" >/dev/null
+  fi
+  [[ "$(delegation_state "$FROM")" == ours ]] || die "delegation did not take effect"
+  say "Delegated."
+}
+
+cmd_revoke() {
+  need_hub
+  signer
+  check_chain
+  say "Clear $FROM's EIP-7702 delegation. Plans in 7702 mode will fail until you delegate again or switch them to batch."
+  confirm
+  if [[ -z "${ACCOUNT:-}" ]]; then
+    anvil_only "the unsigned delegation shortcut"
+    cast rpc anvil_setCode "$FROM" 0x >/dev/null
+  else
+    send "$FROM" --auth "$ZERO" >/dev/null
+  fi
+  [[ "$(delegation_state "$FROM")" == none ]] || die "revoke did not take effect"
+  say "Revoked."
+}
+
+cmd_accept() {
+  local id="${1:?usage: accept <id> <batch|7702>}" mode allowance
+  mode="$(mode_of "${2:?mode}")"
+  need_hub
+  signer
+  check_chain
+  read_plan "$id"
+  must_be "$P_PAYER" payer
+  [[ "$P_STATUS" == 1 ]] || die "plan $id is ${STATUS_NAMES[$P_STATUS]}, not Proposed"
+  say "Accept this plan? You will be charged automatically on every due day:"
+  print_plan "$id"
+  say "  paid by     ${MODE_NAMES[$mode]}"
+  if [[ "$mode" == 2 && "$(delegation_state "$FROM")" != ours ]]; then
+    say "  WARNING: $FROM is not delegated yet. Run \`recurring delegate\` first or charges will fail."
+  fi
+  if [[ "$mode" == 1 ]]; then
+    [[ "$(lower "$P_TOKEN")" != "$ZERO" ]] || die "ETH plans can only be paid in 7702 mode"
+    allowance="$(num "$(cast call "$P_TOKEN" "allowance(address,address)(uint256)" "$FROM" "$HUB")")"
+    if ! ge "$allowance" "$P_AMOUNT"; then
+      say "  WARNING: your allowance to the hub is below one payment. Run \`recurring approve\` first."
+    fi
+  fi
+  confirm
+  send "$HUB" "accept(uint256,uint8)" "$id" "$mode" >/dev/null
+  read_plan "$id"
+  say "Active. First charge: $(day_to_date "$P_PERIOD")."
+}
+
+cmd_set_mode() {
+  local id="${1:?usage: set-mode <id> <batch|7702>}" mode
+  mode="$(mode_of "${2:?mode}")"
+  need_hub
+  signer
+  check_chain
+  read_plan "$id"
+  must_be "$P_PAYER" payer
+  say "Switch plan $id from ${MODE_NAMES[$P_MODE]} to ${MODE_NAMES[$mode]}."
+  confirm
+  send "$HUB" "setMode(uint256,uint8)" "$id" "$mode" >/dev/null
+}
+
+cmd_simple() { # pause | resume | cancel
+  local action="$1" id="${2:?usage: $1 <id>}" fn
+  need_hub
+  signer
+  check_chain
+  read_plan "$id"
+  case "$action" in
+    pause) must_be "$P_PAYER" payer; fn="pausePlan(uint256)" ;;
+    resume) must_be "$P_PAYER" payer; fn="resumePlan(uint256)" ;;
+    cancel)
+      if [[ "$(lower "$FROM")" != "$(lower "$P_PAYER")" ]]; then must_be "$P_PAYEE" "payer or payee"; fi
+      fn="cancelPlan(uint256)"
+      ;;
+  esac
+  print_plan "$id"
+  if [[ "$action" == cancel ]]; then
+    say "Cancel plan $id. This is final: it cannot be resumed."
+  else
+    say "${action^} plan $id."
+  fi
+  confirm
+  send "$HUB" "$fn" "$id" >/dev/null
+  read_plan "$id"
+  say "Now ${STATUS_NAMES[$P_STATUS]}."
+}
+
+cmd_show() {
+  need_hub
+  check_chain
+  read_plan "${1:?usage: show <id>}"
+  print_plan "$1"
+}
+
+cmd_status() {
+  need_hub
+  check_chain
+  local today cursor
+  today="$(chain_today)"
+  cursor="$(num "$(cast call "$HUB" "cursorDay()(uint32)")")"
+  say "network     $NETWORK"
+  say "hub         $HUB"
+  say "today       $(day_to_date "$today") (day $today, UTC)"
+  say "cursor      $(day_to_date "$cursor"), entry $(num "$(cast call "$HUB" "cursorIndex()(uint256)")")"
+  say "paused      $(cast call "$HUB" "paused()(bool)")"
+  say "work due    $(cast call "$HUB" "pendingWork()(bool)")"
+}
+
+cmd_process() {
+  local chunk="${1:-50}" rounds="${2:-20}" round
+  need_hub
+  signer
+  check_chain
+  for ((round = 1; round <= rounds; round++)); do
+    if [[ "$(cast call "$HUB" "pendingWork()(bool)")" != true ]]; then
+      say "Nothing due."
+      return 0
+    fi
+    say "Round $round: processing up to $chunk due payments"
+    report "$(send "$HUB" "processDue(uint256)" "$chunk")"
+  done
+  say "Work left after $rounds rounds; run again to continue."
+}
+
+# Prints what a processDue receipt did, from its events.
+report() {
+  local collected failed
+  collected="$(lower "$(cast keccak "PaymentCollected(uint256,address,address,address,uint128,uint32)")")"
+  failed="$(lower "$(cast keccak "PaymentFailed(uint256,uint32,uint8,uint32)")")"
+  jq -r --arg c "$collected" --arg f "$failed" '
+    .logs[] | (.topics[0] | ascii_downcase) as $t
+    | if $t == $c then "paid \(.topics[1])"
+      elif $t == $f then "FAILED \(.topics[1])"
+      else empty end' <<<"$1" |
+    while read -r outcome id; do
+      say "  plan $(cast to-dec "$id"): $outcome"
+    done
+}
+
+cmd_mint() {
+  anvil_only mint
+  [[ -n "${TOKEN:-}" ]] || die "TOKEN not set"
+  signer
+  local to="${1:?usage: mint <to> <amount>}" dec
+  dec="$(decimals_of "$TOKEN")"
+  send "$TOKEN" "mint(address,uint256)" "$to" "$(cast parse-units "${2:?amount}" "$dec")" >/dev/null
+}
+
+cmd_warp() {
+  anvil_only warp
+  local days="${1:?usage: warp <days>}"
+  cast rpc evm_increaseTime $((days * 86400)) >/dev/null
+  cast rpc evm_mine >/dev/null
+  say "Clock moved forward $days days."
+}
+
+# ---------------------------------------------------------------- dispatch
+
+command="${1:-help}"
+shift || true
+case "$command" in
+  deploy) cmd_deploy "$@" ;;
+  propose) cmd_propose "$@" ;;
+  approve) cmd_approve "$@" ;;
+  delegate) cmd_delegate ;;
+  revoke) cmd_revoke ;;
+  accept) cmd_accept "$@" ;;
+  set-mode) cmd_set_mode "$@" ;;
+  pause | resume | cancel) cmd_simple "$command" "$@" ;;
+  show) cmd_show "$@" ;;
+  status) cmd_status ;;
+  process) cmd_process "$@" ;;
+  mint) cmd_mint "$@" ;;
+  warp) cmd_warp "$@" ;;
+  help | -h | --help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

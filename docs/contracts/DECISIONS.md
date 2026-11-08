@@ -20,3 +20,14 @@ If processing is late or a plan was paused, only one charge happens and the sche
 
 ### D7. Single fixed ERC-20 plus ETH (2026-11-08)
 The token is set at deployment. This rules out fee-on-transfer and malicious tokens, and lets the hub cap gas per call safely.
+
+### D8. A cast front end instead of engine code (2026-11-08)
+`contracts/bin/recurring` wraps every step in `cast`/`forge create`, with chain-ID checks, keystore-only signing, on-chain terms on every confirmation, and an anvil demo. It doesn't touch `policy-engine/`, so no shared file (`types.rs`, `lib.rs`, `main.rs`) changes. Wiring it into the engine is I1.
+
+### D9. What was taken from `f020202_BatchAndSend` and what wasn't (2026-11-08)
+- **Taken:** the two methods the user chooses between (a per-payer pull path and an EIP-7702 delegate); a stateless delegate with `receive()`; checking the account's code equals `0xef0100 || delegate` before relying on it; refusing to delegate over existing code; `cast send --auth <delegate>` to delegate and `--auth 0x0` to revoke; the public Sepolia RPC with a `POLICY_RPC_URL` override; UTC days; solc 0.8.30 with `evm_version = prague`.
+- **Different on purpose:** f020202 has the payer sign every run behind the engine's approval screen and rejects a keeper (its INADEQUACIES #17). Here the human check is the payer's `accept`, which fixes payee, amount, token and interval on chain, and the keeper can only charge exactly that, once per period, under `maxAmount`. Payments are independent instead of all-or-nothing, so one empty wallet doesn't sink the others.
+- **Not taken:** the gas break-even planner and calibration (they decide whether batching is worth it for payer-signed batches; here one `processDue` already batches every payer's due payments into one transaction), `mandates.json` (plans live on chain), and the 2300-gas stipend (payee contracts get 50k so smart wallets can receive; gas griefing is bounded by the per-call cap instead).
+
+### D10. First test and demo run (2026-11-08)
+With Foundry 1.9.0, OpenZeppelin v5.4.0 and forge-std v1.10.0 (git submodules under `contracts/lib/`): `forge fmt --check`, `forge build` and `forge test` pass (33 tests: 24 hub, 9 EIP-7702, two of them fuzz at 256 runs). `bin/demo-anvil.sh` ran end to end on anvil: both modes paid, payer C failed on day 0 and day 15 without blocking A and B, then resumed and paid; pausing A stopped A only. This closes the "not yet run" limit. The anvil delegation shortcut (`anvil_setCode` with `0xef0100 || delegate`) is honoured by anvil as a real delegation: payer B's ETH plan was paid from B's own balance. Tests read time with `vm.getBlockTimestamp()`, since `block.timestamp` can be cached across `vm.warp`.
