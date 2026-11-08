@@ -18,7 +18,7 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 
 | Path | What |
 |---|---|
-| `pipeline-outputs/` | Example pipeline outputs: `output.json` (what the engine runs today), `valid/` and `invalid/` for the proposed intents |
+| `pipeline-outputs/` | Example pipeline outputs: `valid/` (`pay.json`, `recurring.json`) and `invalid/` (examples the engine must reject) |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
