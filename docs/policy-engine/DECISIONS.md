@@ -173,7 +173,8 @@ The pipeline writes either a name or an address into `payee`:
 - **Still open (I10):** everything about running `recurring`; whether 10 is the right maximum.
 - **Implements:** D26 and D28 for the engine.
 
-### D31. `recurring` carries a per-payment cap for each payee (2026-11-08)
+### D41. `recurring` carries a per-payment cap for each payee (2026-11-08)
+- **Numbering:** first written as D31 on `f0202_recurringpolicy` (579ac73) and renumbered D41, because `f020202_BatchAndSend` already uses D31-D40.
 - **Choice:** `recurring` gets a required parallel list `caps`: `caps[i]` is the most any single deduction for `payees[i]` may ever be. It follows the `amount` rules (decimal ETH string, more than zero, at most 18 decimals). The engine rejects the whole file when `amounts[i]` is above `caps[i]`; equal is allowed. Parsed into `RecurringPayment::cap_wei`.
 - **Why:** a recurring plan deducts without a fresh approval for each payment, so the user needs a per-plan bound on what one deduction can take, stated up front. The RecurringPayments contract (f020201) only has a global per-token `maxAmount` set by its owner, with nothing per plan. A per-payment cap still bounds a plan whose amount later changes (a bill), which a fixed `amounts[i]` alone does not.
 - **Rejected:** a total cap per payee over the whole schedule (`amounts[i] × counts[i]` already bounds the total for a fixed amount); one cap for the whole file (does not bound any one payee); an optional cap with a default (PIPELINE-OUTPUT 2.1 rule 6).
