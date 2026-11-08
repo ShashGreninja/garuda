@@ -180,3 +180,76 @@ The pipeline writes either a name or an address into `payee`:
 - **Open (I10):** how the cap is enforced once recurring runs, for example as a per-plan limit in the contract, and whether it is shown on the approval screen next to each payee's schedule.
 - **Refines:** D28.
 
+### D32. Batch only when it beats the cheaper of two baselines (2026-11-08)
+- **Numbering:** this branch's decisions were written as D26-D35 and renumbered as the base gained D26-D31; they are now D32-D42.
+- **Choice:** over the whole schedule, price four ways: separate transfers, one `RecurringPayment` contract per mandate, a BatchPayer contract, and an EIP-7702 delegated account. Batching is recommended only if a batching method beats the cheaper of the first two.
+- **Why:** comparing only against one-contract-per-mandate would recommend batching when separate transfers are cheaper. Measured on both osaka and the Sepolia fork, one contract per mandate is always the most expensive (deploy per mandate, a storage write per `pay()`), so in practice the baseline is separate transfers. It is still computed, in case a fork changes that.
+- **Rejected:** a single fixed threshold ("batch from N mandates"). Break-even depends on mandates per day, the number of days, setup already paid, new accounts and the chain's gas rules. The plan prints rules of thumb, but decides on the full schedule.
+
+### D33. Gas is measured on a fork of the target chain, not hardcoded (2026-11-08)
+- **Choice:** `calibrate` measures every cost from receipts on `anvil --fork-url <target>` with a throwaway keystore, and saves a `GasProfile` per chain. It is re-measured after 30 days or with `--recalibrate`; the block gas limit is re-read on every use.
+- **Why:** Sepolia runs Glamsterdam (since 2026-10-06), mainnet runs Fusaka, and the repricing EIPs (8037, 8038, 2780) were still changing in November 2026. On Sepolia, deploying BatchPayer costs 6.6× what it does under osaka, and a transfer that creates an account costs 204,600 gas instead of 21,000. Hardcoded constants would be wrong on one of them today and on both after the next fork. The fork has the chain's real rules and state, needs no faucet, and touches nothing real.
+- **Linearity check:** batch cost is fitted from k = 1, 10, 20 and refused if any point is more than 1% off the line.
+- **Fork source:** the built-in public RPC, never `POLICY_RPC_URL`, because anvil takes the fork URL only in argv.
+
+### D34. Payment, day and limit rules of the decider (2026-11-08)
+- **Days:** payments due the same UTC day go together. `--align-days N` lets a payment go up to N days early to join an earlier day, never late.
+- **Per payment:** batched only if cheaper inside a batch than alone. Under osaka, creating an account inside a contract call costs 25,000 more, so those first payments go separately; under EIP-8037 creation costs the same either way, so they batch.
+- **Per batch:** kept only if its saving exceeds the batch's fixed cost (on osaka a batch needs 3+ existing payees).
+- **Limits:** regular gas ≤ 95% of 2^24 (EIP-7825; the 5% covers estimate drift), total gas ≤ 25% of the block (`--block-share`), calldata ≤ 126 KiB (geth's 128 KiB pool limit). A day that exceeds them gets several batches.
+- **EIP-8037:** verified on anvil 1.9 `--hardfork amsterdam`: the 2^24 cap counts regular gas only (a batch of 1,000 new accounts used 196M gas and was mined), so the block share is what bounds state-heavy batches.
+- **Verified limits under osaka:** 476 new payees fit one transaction, 478 are refused by the node. `eth_estimateGas` does not apply the cap: it returns more than 2^24 without error, so `batch run` checks the estimate itself.
+
+### D35. Two batching methods, chosen by the user (2026-11-08)
+- **Choice:** `batch setup` prints both methods' costs and a plain-language list of pros and risks (`explain.rs`), then a menu. The default is Cancel, and BatchPayer is listed first as the safer option.
+- **BatchPayer:** an owner-only contract per payer that holds nothing and stores nothing. Each call carries its list and exactly the ETH to pay. The wallet stays an ordinary account. It costs the most to set up.
+- **EIP-7702:** the payer's account delegates to one shared, stateless `BatchExecutor` that only accepts the account's own self-call. It is cheap to set up once the executor exists, and a little cheaper per batch. But the account runs code with power over all its funds until `batch revoke`, and another app's 7702 authorization replaces it.
+- **Not offered:** EIP-7702 when the payer already has other code (another delegation), since delegating would silently replace it.
+- **Rejected:** choosing for the user. The cheaper method is not always the one a user should accept.
+
+### D36. BatchPayer and BatchExecutor contract rules (2026-11-08)
+- **All-or-nothing:** any failed transfer reverts the whole batch, so every ledger entry in a batch settles the same way.
+- **Exact value:** `sum(amounts) == msg.value`, or revert. Nothing can be stranded in the contract.
+- **Stipend only:** `call{value: x, gas: 0}` forwards only the 2300-gas stipend, so a payee contract can't burn the batch's gas.
+- **Never batch payees with code:** contracts and 7702-delegated payees are always paid separately. They might need more than the stipend, and a revert would sink everyone else's payment.
+- **No storage in either contract:** BatchPayer's owner is immutable, and the executor is stateless, so a delegation can never collide with storage left by another delegate.
+- **Shared executor address:** CREATE2 through the standard deterministic deployer, salt 0, so anyone can verify it from the embedded init code.
+- **Verification before every batch:** BatchPayer's code hash and `owner()`, or the account's code equal to `0xef0100 || executor` and the executor's runtime code.
+- **Pinned bytecode:** solc 0.8.30 with no metadata hash. The engine embeds the hex, and `tests/batch_anvil.rs` fails if it differs from `forge inspect`.
+
+### D37. Batch runs reuse every gate of a single payment (2026-11-08)
+- **Choice:** each payment is a `ResolvedTx` built by `resolve::build` and checked by Cedar. The weekly total includes earlier payments in the same run, so two overdue cycles to one payee can't each pass a weekly cap on their own. Any breach shows `over_cap_warning`, and one policy password covers the run.
+- **Ledger:** one `store.reserve` per payment before broadcast, settled with the batch's receipt.
+- **Approval:** one screen lists every payment with full addresses, cap usage, overdue/early and new-account flags. It needs stdin and stdout to be terminals, like D22, and defaults to cancel.
+- **Live check:** before signing, each batch is estimated. A batch that wouldn't save gas, or that would break the 2^24 cap (without EIP-8037), is sent as separate transfers.
+- **Why:** batching must not become a way around the caps, the ledger or the human check.
+
+### D38. Mandate progress lives in `batch.json`, not `store.json` (2026-11-08)
+- **Choice:** a sibling file with the same protections (0600, atomic rename), touched only while the store lock is held. Progress is per (chain, payer, mandate id), with a fingerprint of payee, amount, start and interval.
+- **Why:** `store.rs` belongs to f010201. The ledger API (`reserve`, `settle`) already covers spend, so only progress and setups needed a new home. The fingerprint stops an edited mandate from silently inheriting another schedule's progress.
+- **Unknown outcomes:** a failed send marks its cycles pending, which blocks the mandate. `batch clear-pending` resolves them by receipt, or by the user's word behind the policy password for "not paid", because a wrong "not paid" would pay twice.
+- **Order:** execution stops at the first failure, and separate transfers that create an account go before batches, so a mandate's cycles are always paid in order.
+
+### D39. Shared files changed for `batch` (2026-11-08)
+- **Choice:** `lib.rs` gains `pub mod batch;` and `main.rs` gains the `batch` subcommand. `types.rs` is unchanged. No other module's file is edited: `chain.rs` repeats the few `cast` helpers it needs instead of making `cast.rs`'s private ones public.
+- **Why:** AGENTS.md treats `lib.rs` and `main.rs` as the shared contract, so this is called out for the f010201 and f010202 owners.
+
+### D40. Features taken from `f020201_smart_cont` (2026-11-08)
+- **NFT hooks on `BatchExecutor`:** a delegated account runs the delegate's code for every call it receives, so without `onERC721Received` / `onERC1155Received` / `onERC1155BatchReceived` it rejected NFTs sent with `safeTransferFrom`. f020201's `RecurringDelegate` had them; ours didn't. Cost: the shared executor deploy rises (osaka 256,288 → 424,932; Sepolia 1,675,490 → 2,883,762, paid once per chain) and each 7702 batch payee costs about 35-80 gas more for the larger selector dispatch. The executor's CREATE2 address changes to `0x33642f95A90171e477D7DaCE75f94312589Fe1D7`; it was not deployed anywhere yet.
+- **`--skip-missed` and skip-on-resume:** f020201 never charges missed periods in a lump (its D6). We keep paying overdue cycles by default, because a payer-pushed, human-approved run makes the backlog explicit (OVERDUE on the screen). But the user can now pay only each mandate's latest overdue cycle, and `resume` skips cycles that fell due while paused unless `--pay-missed`. Skipped cycles count as done (`paid` advances, `skipped` records them) so they are never paid later. They are recorded only after the approval screen that lists them.
+- **Pause and resume per mandate:** like f020201's `pausePlan` / `resumePlan`, kept in `batch.json`. Pausing needs no password (it only stops payments).
+- **Fuzz tests:** BatchPayer pays exactly the listed amounts (including repeated payees) or reverts on a value mismatch; the delegated executor never spends for any caller but the account.
+- **Rejected:** the permissionless keeper and pull model (they bypass the engine's approval and caps), ERC-20 (engine-wide ETH only), and hub admin controls (nothing shared to administer in our contracts).
+- **Merge conflicts avoided:** nothing under f020201's `contracts/` or `docs/contracts/` is edited here, and their AGENTS.md row is a separate hunk from ours.
+
+### D41. `batch` reads the pipeline's `recurring` intent (2026-11-08)
+- **Choice:** `mandate::parse` sends any file with an `intent` field through `input::parse` (D30), then maps each `recurring` entry to a mandate with an id derived from its payee. `mandates.json` (ARCHITECTURE.md, mandates.json: explicit ids, repeat payees allowed) still works for files written by hand.
+- **Why:** the base branch's `input/recurring.rs` parses and validates `recurring` but couldn't run it (I10). `batch` already runs mandates, so this connects the two without a second parser or a change to the format. Payees are unique per request (PIPELINE-OUTPUT.md 2.4), so the payee is a stable id; the fingerprint (D38) still refuses a changed schedule under the same id.
+- **Answers for I10's open questions, as `batch` implements them:** dates are UTC days; `month` keeps the start's day, clamped to the month's end; the weekly cap counts each payment when it is sent, including earlier ones in the same run; the user's own `batch run` sends later payments, after an approval screen; a failed batch stops the run, and nothing after it is sent.
+- **Shared file:** `main.rs`'s refusal of `recurring` in `run` now points to `batch` (wording only).
+- **Resolves:** I14.
+
+### D42. `batch` enforces the `recurring` per-payment cap (2026-11-08)
+- **Choice:** a mandate built from a `recurring` request keeps `caps[i]` (D31) as `cap_wei`. `batch run` refuses to send a payment above it, the approval screen shows "plan cap: at most X ETH per payment" next to that payment, and the cap is part of the mandate's fingerprint, so raising it under the same derived id is refused like any other schedule change. Hand-written `mandates.json` mandates have no cap (`None`) and keep their fingerprints.
+- **Why:** D31 left open how the cap is enforced once recurring runs (I10). `batch` is what runs it, so the check belongs right before signing, on top of the parser's check and the payee's own per-transaction and weekly caps (which still apply through Cedar).
+- **Refines:** D31, D41.

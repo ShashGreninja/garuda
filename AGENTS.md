@@ -22,6 +22,7 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
+| `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
 | `.agents/skills/` | Workflows every agent must follow (below) |

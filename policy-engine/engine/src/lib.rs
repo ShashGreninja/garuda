@@ -16,3 +16,6 @@ pub mod store;
 // f010202
 pub mod approval;
 pub mod cast;
+
+// f020202 (recurring payments: batch decision and batch send)
+pub mod batch;
