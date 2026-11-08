@@ -22,6 +22,7 @@ interface Vm {
     function expectRevert(bytes4 selector) external;
     function expectRevert() external;
     function addr(uint256 privateKey) external returns (address);
+    function assume(bool condition) external;
     function signAndAttachDelegation(address implementation, uint256 privateKey)
         external
         returns (SignedDelegation memory);
@@ -164,6 +165,75 @@ contract BatchTest {
         (bool ok,) = eoa.call{value: 1 ether}("");
         require(ok, "delegated account refused ETH");
         eq(eoa.balance, 1 ether);
+    }
+
+    function test_delegated_account_still_accepts_nfts() public {
+        BatchExecutor impl = new BatchExecutor();
+        uint256 key = 0xA11CE5EC;
+        address eoa = vm.addr(key);
+        vm.signAndAttachDelegation(address(impl), key);
+        BatchExecutor d = BatchExecutor(payable(eoa));
+        require(d.onERC721Received(A, B, 1, "") == BatchExecutor.onERC721Received.selector, "721");
+        require(d.onERC1155Received(A, B, 1, 1, "") == BatchExecutor.onERC1155Received.selector, "1155");
+        uint256[] memory ids = new uint256[](1);
+        require(
+            d.onERC1155BatchReceived(A, B, ids, ids, "") == BatchExecutor.onERC1155BatchReceived.selector,
+            "1155 batch"
+        );
+    }
+
+    // --- Fuzz: every batch pays exactly what it lists, or nothing ---
+
+    function testFuzz_payer_pays_exactly_the_list(uint8 n, uint64 seed, uint256 extra) public {
+        n = uint8(bound(n, 1, 40));
+        BatchPayer p = new BatchPayer();
+        address[] memory to = new address[](n);
+        uint256[] memory amt = new uint256[](n);
+        uint256 total;
+        for (uint256 i; i < n; ++i) {
+            // Repeats are allowed: the same payee may appear twice (two cycles of one mandate).
+            to[i] = address(uint160(0x1000 + uint256(keccak256(abi.encode(seed, i))) % 16));
+            amt[i] = uint256(keccak256(abi.encode(seed, i, "a"))) % 1 ether + 1;
+            total += amt[i];
+        }
+        uint256[] memory before = new uint256[](n);
+        for (uint256 i; i < n; ++i) before[i] = to[i].balance;
+        vm.deal(address(this), total + 1 ether);
+        extra = bound(extra, 0, 1 ether);
+        if (extra != 0) {
+            vm.expectRevert(abi.encodeWithSelector(BatchPayer.ValueMismatch.selector, total + extra, total));
+            p.pay{value: total + extra}(to, amt);
+            return;
+        }
+        p.pay{value: total}(to, amt);
+        uint256 received;
+        for (uint256 i; i < n; ++i) {
+            bool firstSeen = true;
+            for (uint256 j; j < i; ++j) if (to[j] == to[i]) firstSeen = false;
+            if (firstSeen) received += to[i].balance - before[i];
+        }
+        eq(received, total);
+        eq(address(p).balance, 0);
+    }
+
+    function testFuzz_executor_never_spends_for_strangers(address caller, uint96 amount) public {
+        BatchExecutor impl = new BatchExecutor();
+        uint256 key = 0xA11CE5EC;
+        address eoa = vm.addr(key);
+        vm.assume(caller != eoa);
+        vm.deal(eoa, 5 ether);
+        vm.signAndAttachDelegation(address(impl), key);
+        address[] memory to = new address[](1);
+        uint256[] memory amt = new uint256[](1);
+        (to[0], amt[0]) = (A, uint256(amount) % 5 ether);
+        vm.prank(caller);
+        vm.expectRevert(BatchExecutor.NotSelf.selector);
+        BatchExecutor(payable(eoa)).pay(to, amt);
+        eq(eoa.balance, 5 ether);
+    }
+
+    function bound(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {
+        return lo + (x % (hi - lo + 1));
     }
 
     // --- RecurringPayment (baseline) ---

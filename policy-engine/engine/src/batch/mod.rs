@@ -37,6 +37,9 @@ pub struct PlanArgs {
     /// Measure gas again even if a recent profile exists
     #[arg(long)]
     pub recalibrate: bool,
+    /// `run` only: pay just the latest overdue cycle of each mandate; skip (never pay) the earlier ones
+    #[arg(long)]
+    pub skip_missed: bool,
 }
 
 impl PlanArgs {
@@ -45,6 +48,7 @@ impl PlanArgs {
             align_days: self.align_days,
             block_share_pct: self.block_share,
             recalibrate: self.recalibrate,
+            skip_missed: self.skip_missed,
         }
     }
 }
@@ -74,6 +78,25 @@ pub enum BatchCmd {
         #[arg(long)]
         tx: Option<String>,
     },
+    /// Leave a mandate out of every plan and run until it is resumed
+    Pause {
+        file: PathBuf,
+        /// Mandate id
+        mandate: String,
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+    },
+    /// Resume a paused mandate; cycles missed while paused are skipped unless --pay-missed
+    Resume {
+        file: PathBuf,
+        /// Mandate id
+        mandate: String,
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+        /// Pay the missed cycles at the next run instead of skipping them
+        #[arg(long)]
+        pay_missed: bool,
+    },
     /// Measure gas costs on a local anvil fork of the network and save them
     Calibrate {
         #[arg(long, default_value = "sepolia")]
@@ -93,6 +116,17 @@ pub fn batch(cmd: BatchCmd, store: &Path) -> Result<()> {
             network,
             tx,
         } => run::clear_pending_cmd(&file, &mandate, &network, store, tx.as_deref()),
+        BatchCmd::Pause {
+            file,
+            mandate,
+            network,
+        } => run::pause_cmd(&file, &mandate, &network, store),
+        BatchCmd::Resume {
+            file,
+            mandate,
+            network,
+            pay_missed,
+        } => run::resume_cmd(&file, &mandate, &network, store, pay_missed),
         BatchCmd::Calibrate { network } => run::calibrate_cmd(&network, store),
     }
 }

@@ -64,8 +64,15 @@ pub struct Progress {
     pub mandate: String,
     /// `Mandate::fingerprint` when the first cycle was paid.
     pub fingerprint: String,
-    /// Cycles 0..paid are done.
+    /// Cycles 0..paid are done: paid, or skipped on purpose (listed in `skipped`).
     pub paid: u32,
+    /// Cycles the user chose not to pay (`--skip-missed`, or resuming after a pause). They
+    /// count as done, so they are never paid later in a lump.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<u32>,
+    /// Paused with `batch pause`: never planned or paid until `batch resume`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     /// Cycles sent whose outcome is unknown (cast failed after it may have broadcast).
     /// They block the mandate until `batch clear-pending` checks them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -197,11 +204,35 @@ impl State {
                 mandate: m.id.clone(),
                 fingerprint: m.fingerprint(),
                 paid: 0,
+                skipped: vec![],
+                paused: false,
                 pending: vec![],
             });
         }
         self.find_mut(chain_id, payer, &m.id)
             .expect("just inserted")
+    }
+
+    /// Records `cycle` as skipped: done, but never paid. Same ordering rule as `mark_paid`.
+    pub fn mark_skipped(
+        &mut self,
+        chain_id: u64,
+        payer: &str,
+        m: &Mandate,
+        cycle: u32,
+    ) -> Result<()> {
+        self.mark_paid(chain_id, payer, m, cycle)?;
+        let e = self.entry(chain_id, payer, m);
+        e.skipped.push(cycle);
+        Ok(())
+    }
+
+    pub fn is_paused(&self, chain_id: u64, payer: &str, id: &str) -> bool {
+        self.find(chain_id, payer, id).is_some_and(|p| p.paused)
+    }
+
+    pub fn set_paused(&mut self, chain_id: u64, payer: &str, m: &Mandate, paused: bool) {
+        self.entry(chain_id, payer, m).paused = paused;
     }
 
     /// Records `cycle` as paid. Cycles are paid in order, so this must be the next one.
@@ -297,6 +328,25 @@ mod tests {
         let mut shorter = m.clone();
         shorter.cycles = 0;
         assert!(s.paid(1, "savings", &shorter).is_err());
+    }
+
+    #[test]
+    fn skipped_cycles_count_as_done_and_pause_is_per_chain() {
+        let m = mandate("2026-12-01");
+        let mut s = State::default();
+        s.mark_skipped(1, "savings", &m, 0).unwrap();
+        s.mark_paid(1, "savings", &m, 1).unwrap();
+        assert!(s.mark_skipped(1, "savings", &m, 0).is_err(), "out of order");
+        assert_eq!(s.paid(1, "savings", &m).unwrap(), 2);
+        assert_eq!(s.progress[0].skipped, vec![0]);
+        assert!(!s.is_paused(1, "savings", "rent"));
+        s.set_paused(1, "savings", &m, true);
+        assert!(s.is_paused(1, "savings", "rent"));
+        assert!(!s.is_paused(2, "savings", "rent"));
+        // Older batch.json files (no skipped/paused fields) still load.
+        let old = r#"{"progress":[{"chainId":1,"payer":"savings","mandate":"rent","fingerprint":"x","paid":1}]}"#;
+        let st: State = serde_json::from_str(old).unwrap();
+        assert!(!st.progress[0].paused && st.progress[0].skipped.is_empty());
     }
 
     #[test]

@@ -154,6 +154,8 @@ cargo run -- batch run mandates.json --network sepolia
 
 `run` pays every cycle that's due. It checks the caps for each payment, shows one approval screen with every payment and full addresses, and sends nothing until you answer `y`. If a send fails and the outcome is unknown, those cycles stay blocked until you run `batch clear-pending`.
 
+Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycle of each mandate. The earlier ones are listed on the approval screen and never paid. `batch pause <file> <id>` stops one mandate. `batch resume <file> <id>` starts it again and skips the cycles it missed while paused, unless you add `--pay-missed`.
+
 `batch calibrate` measures gas again. Progress and the gas measurements live in `batch.json`, next to `store.json`. Don't commit it.
 
 ## Tests

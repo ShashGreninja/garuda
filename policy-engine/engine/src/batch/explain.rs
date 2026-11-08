@@ -36,8 +36,10 @@ Option 2: EIP-7702 delegated wallet (cheaper, but changes your wallet)
     - Your wallet now runs code. That program can move ANY of the wallet's funds when your
       wallet calls it. This one only pays the list you approve and only answers your own
       wallet, but it is still code with power over everything in the wallet.
-    - The permission stays until you remove it (`policy-engine batch revoke`). If you later
-      sign another wallet app's 7702 permission, it replaces this one.
+    - The permission stays until you remove it (`policy-engine batch revoke`). A wallet can
+      have only one 7702 permission: signing another app's replaces this one, and this one
+      replaces any you had before (for example the RecurringPayments hub's RecurringDelegate,
+      whose 7702 plans would then stop being paid).
     - Some apps and tools treat a delegated wallet as a contract, and a few older contracts
       refuse to deal with it.
     - Signing a 7702 permission for a program you don't trust is how wallets get drained.

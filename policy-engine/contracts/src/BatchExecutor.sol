@@ -29,4 +29,22 @@ contract BatchExecutor {
 
     /// @dev Without this, a delegated account would reject plain ETH sent to it.
     receive() external payable {}
+
+    /// @dev A delegated account runs this code for every call it receives, so it must still accept
+    /// NFTs sent with safeTransferFrom (which call these hooks and revert without the right answer).
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return this.onERC721Received.selector;
+    }
+
+    function onERC1155Received(address, address, uint256, uint256, bytes calldata) external pure returns (bytes4) {
+        return this.onERC1155Received.selector;
+    }
+
+    function onERC1155BatchReceived(address, address, uint256[] calldata, uint256[] calldata, bytes calldata)
+        external
+        pure
+        returns (bytes4)
+    {
+        return this.onERC1155BatchReceived.selector;
+    }
 }

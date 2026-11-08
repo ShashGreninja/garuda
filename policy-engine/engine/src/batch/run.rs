@@ -33,6 +33,9 @@ pub struct Options {
     pub align_days: u32,
     pub block_share_pct: u64,
     pub recalibrate: bool,
+    /// `batch run` only: pay just the latest overdue cycle of each mandate and record the
+    /// earlier ones as skipped, instead of paying the backlog in one go.
+    pub skip_missed: bool,
 }
 
 struct Ctx {
@@ -166,12 +169,101 @@ fn profile(c: &Chain, state: &mut State, path: &Path, recalibrate: bool) -> Resu
     Ok(p)
 }
 
+/// Cycles done per mandate. A paused mandate counts as fully done, so it is neither
+/// planned nor paid until `batch resume`.
 fn paid_counts(ctx: &Ctx) -> Result<Vec<u32>> {
     ctx.file
         .mandates
         .iter()
-        .map(|m| ctx.state.paid(ctx.net.chain_id, &ctx.payer.name, m))
+        .map(|m| {
+            let paid = ctx.state.paid(ctx.net.chain_id, &ctx.payer.name, m)?;
+            Ok(
+                if ctx
+                    .state
+                    .is_paused(ctx.net.chain_id, &ctx.payer.name, &m.id)
+                {
+                    m.cycles
+                } else {
+                    paid
+                },
+            )
+        })
         .collect()
+}
+
+fn paused_ids(ctx: &Ctx) -> Vec<&str> {
+    ctx.file
+        .mandates
+        .iter()
+        .filter(|m| {
+            ctx.state
+                .is_paused(ctx.net.chain_id, &ctx.payer.name, &m.id)
+        })
+        .map(|m| m.id.as_str())
+        .collect()
+}
+
+fn find_mandate(ctx: &Ctx, id: &str) -> Result<super::mandate::Mandate> {
+    ctx.file
+        .mandates
+        .iter()
+        .find(|m| m.id == id)
+        .cloned()
+        .ok_or_else(|| anyhow!("no mandate {id:?} in this file"))
+}
+
+/// `batch pause <id>`: the mandate is left out of every plan and run until resumed.
+pub fn pause_cmd(file: &Path, id: &str, network: &str, store_path: &Path) -> Result<()> {
+    let mut ctx = open(file, network, store_path)?;
+    let m = find_mandate(&ctx, id)?;
+    let (chain_id, payer) = (ctx.net.chain_id, ctx.payer.name.clone());
+    ctx.state.paid(chain_id, &payer, &m)?;
+    ctx.state.set_paused(chain_id, &payer, &m, true);
+    ctx.state.save(&ctx.state_path)?;
+    println!(
+        "Paused mandate {id:?} on {}. Nothing is paid for it until `batch resume`.",
+        ctx.net.name
+    );
+    Ok(())
+}
+
+/// `batch resume <id>`: cycles that fell due while paused are skipped (never paid in a lump)
+/// unless `pay_missed`; a cycle due today stays payable.
+pub fn resume_cmd(
+    file: &Path,
+    id: &str,
+    network: &str,
+    store_path: &Path,
+    pay_missed: bool,
+) -> Result<()> {
+    let mut ctx = open(file, network, store_path)?;
+    let m = find_mandate(&ctx, id)?;
+    let (chain_id, payer) = (ctx.net.chain_id, ctx.payer.name.clone());
+    if !ctx.state.is_paused(chain_id, &payer, id) {
+        bail!("mandate {id:?} isn't paused");
+    }
+    let paid = ctx.state.paid(chain_id, &payer, &m)?;
+    let today = mandate::today();
+    let mut skipped = Vec::new();
+    if !pay_missed {
+        for cycle in paid..m.cycles {
+            if m.due(cycle) >= today {
+                break;
+            }
+            ctx.state.mark_skipped(chain_id, &payer, &m, cycle)?;
+            skipped.push(cycle + 1);
+        }
+    }
+    ctx.state.set_paused(chain_id, &payer, &m, false);
+    ctx.state.save(&ctx.state_path)?;
+    if skipped.is_empty() {
+        println!("Resumed mandate {id:?}. Nothing was skipped.");
+    } else {
+        println!(
+            "Resumed mandate {id:?}. Skipped cycle(s) {skipped:?}, which fell due while it was paused; they will never be paid. Use --pay-missed to pay them instead."
+        );
+    }
+    Ok(())
 }
 
 pub fn calibrate_cmd(network: &str, store_path: &Path) -> Result<()> {
@@ -212,6 +304,13 @@ pub fn plan_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) ->
         "{}",
         explain::render_plan(&pl, &ctx.file.mandates, &prof, price)
     );
+    let paused = paused_ids(&ctx);
+    if !paused.is_empty() {
+        println!(
+            "Note: paused, so left out of this plan: {}.",
+            paused.join(", ")
+        );
+    }
     if opt.align_days == 0 && pl.recommendation == Recommendation::DontBatch {
         for days in [3, 7] {
             let alt = plan::plan(&PlanInput {
@@ -231,8 +330,9 @@ pub fn plan_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) ->
     let other = !ctx.payer_code_is_ours(&c)?;
     if other {
         println!(
-            "Note: {} already has code (another EIP-7702 delegation?). Delegating would replace it, so `batch setup` only offers the BatchPayer contract.",
-            ctx.payer.address
+            "Note: {} {}. Delegating would replace it, so `batch setup` only offers the BatchPayer contract.",
+            ctx.payer.address,
+            describe_code(&c.code(ctx.payer.address)?)
         );
     }
     Ok(())
@@ -243,6 +343,18 @@ impl Ctx {
     fn payer_code_is_ours(&self, c: &Chain) -> Result<bool> {
         let code = c.code(self.payer.address)?;
         Ok(code.is_empty() || code == abi::delegation_code(abi::executor_address()))
+    }
+}
+
+/// What other code the payer's account runs, in words. A 7702 delegation (for example to the
+/// RecurringPayments hub's RecurringDelegate, from f020201) names its target.
+fn describe_code(code: &[u8]) -> String {
+    match code {
+        [0xef, 0x01, 0x00, rest @ ..] if rest.len() == 20 => format!(
+            "is already delegated (EIP-7702) to {}, perhaps a RecurringPayments hub's RecurringDelegate or another wallet app",
+            Address::from_slice(rest)
+        ),
+        _ => "already has contract code".to_string(),
     }
 }
 
@@ -318,8 +430,9 @@ pub fn setup_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -
         ));
     } else {
         eprintln!(
-            "{} already has code from another EIP-7702 delegation, so delegating here would replace it. Only the contract is offered.",
-            ctx.payer.address
+            "{} {}, so delegating here would replace it. Only the contract is offered.",
+            ctx.payer.address,
+            describe_code(&c.code(ctx.payer.address)?)
         );
     }
     items.push("Cancel: don't batch".to_string());
@@ -619,6 +732,18 @@ pub struct View<'a> {
     pub txs: &'a [Planned],
     /// Gas the same payments would use sent separately (from the profile).
     pub separate_gas: u64,
+    /// Overdue cycles left unpaid on purpose (`--skip-missed`).
+    pub skipped: &'a [Skipped],
+}
+
+/// An overdue cycle the user chose not to pay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skipped {
+    pub mandate: usize,
+    pub id: String,
+    pub cycle: u32,
+    pub cycles: u32,
+    pub due: i64,
 }
 
 fn pct(part: U256, whole: U256) -> String {
@@ -729,6 +854,23 @@ pub fn render_run(v: &View) -> String {
             fmt_units(v.max_fee, 9)
         );
     }
+    if !v.skipped.is_empty() {
+        let _ = writeln!(s);
+        let _ = writeln!(
+            s,
+            "  Skipped on purpose (--skip-missed): never paid, not even later"
+        );
+        for k in v.skipped {
+            let _ = writeln!(
+                s,
+                "    {} cycle {}/{}, due {}",
+                k.id,
+                k.cycle + 1,
+                k.cycles,
+                fmt_day(k.due)
+            );
+        }
+    }
     let _ = writeln!(s);
     let _ = writeln!(
         s,
@@ -794,6 +936,33 @@ pub fn run_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -> 
             }
             due.push((i, cycle, d));
         }
+    }
+    let paused = paused_ids(&ctx);
+    if !paused.is_empty() {
+        println!("Paused, not paid: {}.", paused.join(", "));
+    }
+    // --skip-missed: of each mandate's cycles due today or earlier, only the latest is paid.
+    let mut skipped: Vec<Skipped> = Vec::new();
+    if opt.skip_missed {
+        for (i, m) in ctx.file.mandates.iter().enumerate() {
+            let overdue: Vec<u32> = due
+                .iter()
+                .filter(|&&(j, _, d)| j == i && d <= today)
+                .map(|&(_, c, _)| c)
+                .collect();
+            if let Some((_, earlier)) = overdue.split_last() {
+                for &cycle in earlier {
+                    skipped.push(Skipped {
+                        mandate: i,
+                        id: m.id.clone(),
+                        cycle,
+                        cycles: m.cycles,
+                        due: m.due(cycle),
+                    });
+                }
+            }
+        }
+        due.retain(|&(i, c, _)| !skipped.iter().any(|s| s.mandate == i && s.cycle == c));
     }
     if due.is_empty() {
         println!("Nothing is due today ({}).", fmt_day(today));
@@ -999,11 +1168,22 @@ pub fn run_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -> 
             items: &items,
             txs: &txs,
             separate_gas,
+            skipped: &skipped,
         })
     );
     if !approval_confirm(&txs)? {
         println!("Cancelled. Nothing was sent.");
         return Ok(());
+    }
+    // Skips are the user's decision, approved on the screen. They are recorded before any
+    // send and come before every paid cycle of the same mandate, so the order rule holds.
+    for sk in &skipped {
+        let m = &ctx.file.mandates[sk.mandate];
+        ctx.state
+            .mark_skipped(ctx.net.chain_id, &ctx.payer.name, m, sk.cycle)?;
+    }
+    if !skipped.is_empty() {
+        ctx.state.save(&ctx.state_path)?;
     }
 
     // Execution: stops at the first failure, so a later cycle is never paid before an
@@ -1274,6 +1454,13 @@ mod tests {
             items: &items,
             txs: &txs,
             separate_gas: 63_000,
+            skipped: &[Skipped {
+                mandate: 0,
+                id: "rent".into(),
+                cycle: 1,
+                cycles: 12,
+                due: 70,
+            }],
         });
         for must in [
             "2 payment(s) totalling 0.11 ETH",
@@ -1289,10 +1476,15 @@ mod tests {
             "all or nothing",
             "about 63000 gas",
             "Sepolia testnet (chain 11155111)",
+            "Skipped on purpose (--skip-missed)",
+            "rent cycle 2/12, due 1970-03-12",
         ] {
             assert!(screen.contains(must), "missing {must:?} in\n{screen}");
         }
         assert_eq!(cap_line(&tx(Some("bob"), 1, None)), "no caps set");
+        let other = abi::delegation_code(Address::with_last_byte(7));
+        assert!(describe_code(&other).contains(&Address::with_last_byte(7).to_string()));
+        assert_eq!(describe_code(&[0x60, 0x80]), "already has contract code");
         assert_eq!(pct(U256::from(1u64), U256::from(3u64)), "34%");
     }
 }
