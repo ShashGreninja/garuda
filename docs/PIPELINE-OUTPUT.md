@@ -133,7 +133,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 
 For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
-Open questions for `recurring` (I10): the maximum `counts`; which clock and time zone `starts` uses; what `"month"` does from the 29th to the 31st; how the weekly cap counts payments that haven't happened yet; and what runs the later payments.
+Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the approval day is decided (I19) but not yet enforced. Still open: the keeper model of `f020201_smart_cont` (I18 on `f020202_BatchAndSend`).
 
 ---
 
