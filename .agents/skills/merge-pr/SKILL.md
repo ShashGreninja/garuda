@@ -68,9 +68,27 @@ description: How to review and merge pull requests in the EthereumFoundation rep
   If anything fails, stop and report it. Don't merge "to fix it after".
 
 ### 3. Confirm, then merge
-Show the user the PR number and URL, `<head> → <base>`, the final title, and the commit list. Once they confirm, merge with a merge commit so the history keeps each PR's shape:
+**Write the merge commit body.** It records the PR's description, who opened it, who merged it, and how the review went:
 ```
-gh pr merge <n> --merge --subject "Merge PR #<n>: <PR title>" --body "<PR title>"
+<one or two sentences on what the PR does, from its title and body>
+
+Assignee: <login>
+Merged-by: <login>
+Review: <outcome>
+```
+- **Description:** short and specific, run through `humanizer:humanizer`.
+- **Assignee:** `gh pr view <n> --json assignees,author --jq '(.assignees[0].login // .author.login)'`.
+- **Merged-by:** your login from `gh api user --jq .login`.
+- **Review:** count the change requests with `gh pr view <n> --json reviews --jq '[.reviews[] | select(.state=="CHANGES_REQUESTED")] | length'`, then write exactly one of:
+  - `approved first time` when the count is 0.
+  - `approved after <count> round(s) of changes` when it isn't.
+  - `own PR, checked without approval` when the assignee is the merger.
+
+Show the user the PR number and URL, `<head> → <base>`, the final title, the commit list and the merge commit body. Once they confirm, merge with a merge commit so the history keeps each PR's shape:
+```
+gh pr merge <n> --merge --subject "Merge PR #<n>: <PR title>" --body-file - <<'BODY'
+<merge commit body>
+BODY
 ```
 - **No AI attribution** in the merge commit: the subject and body are exactly as above.
 - **Never** squash, rebase, or use `--admin` to bypass anything.
