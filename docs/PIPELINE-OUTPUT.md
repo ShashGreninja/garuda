@@ -63,7 +63,8 @@ New features need new shapes: paying several payees at once, and recurring payme
 ```json
 { "intent": "pay",       "payer": "savings", "payees": ["alice", "bob"], "amounts": ["1.0", "0.5"] }
 { "intent": "recurring", "payer": "savings", "payees": ["alice", "bob"], "amounts": ["0.1", "0.25"],
-  "starts": ["2026-12-01", "2026-12-15"], "every": ["week", "month"], "counts": [4, 6] }
+  "starts": ["2026-12-01", "2026-12-15"], "every": ["week", "month"], "counts": [4, 6],
+  "caps": ["0.15", "0.25"] }
 ```
 
 Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), and files that must be rejected are in [`pipeline-outputs/invalid/`](../pipeline-outputs/invalid/). Field rules are in section 3.
@@ -115,7 +116,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
 | `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` (once per payee) | f01_pay |
-| `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]` | `input/recurring.rs` | TBD | f02_recurring |
+| `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]` | `input/recurring.rs` | TBD | f02_recurring |
 
 `[]` marks a parallel list (2.4).
 
@@ -128,8 +129,9 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 | `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves. |
 | `every` | string | How often that payee is paid: `"day"`, `"week"` or `"month"`. Nothing else. |
 | `counts` | integer | How many payments that payee gets in total, including the first. A JSON integer of at least 1; `4.0` and `"4"` are rejected. |
+| `caps` | string | The most any single deduction for that payee may ever be (D31). Follows section 1's `amount` rules. `amounts[i]` must not be above `caps[i]` (equal is allowed), or the whole file is rejected. Required: there is no default cap. |
 
-For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all. Each payee can have its own schedule.
+For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
 Open questions for `recurring` (I10): the maximum `counts`; which clock and time zone `starts` uses; what `"month"` does from the 29th to the 31st; how the weekly cap counts payments that haven't happened yet; and what runs the later payments.
 
@@ -161,7 +163,8 @@ class RecurringOutput(PayOutput):
     starts: list[date] = Field(min_length=1)
     every: list[Literal["day", "week", "month"]] = Field(min_length=1)
     counts: list[StrictInt] = Field(min_length=1)    # each >= 1
-    # same_lengths also checks starts, every and counts against payees
+    caps: list[str] = Field(min_length=1)            # positive-decimal validator; amounts[i] <= caps[i]
+    # same_lengths also checks starts, every, counts and caps against payees
 
 PipelineOutput = Annotated[Union[PayOutput, RecurringOutput], Field(discriminator="intent")]
 ```
@@ -205,7 +208,7 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 |---|---|---|---|
 | `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
 | `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: `pay.json` (also the README example), `recurring.json` | Live (`cargo test`) | Both |
-| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected: today list lengths that differ and a duplicate payee. Later also a missing or unknown intent, a tag/field mismatch, an extra field, a number amount, `0x` with a bad checksum | Live (`cargo test`) | Both |
+| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected: today list lengths that differ, a duplicate payee and a recurring amount above its cap. Later also a missing or unknown intent, a tag/field mismatch, an extra field, a number amount, `0x` with a bad checksum | Live (`cargo test`) | Both |
 | `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
 | `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
 | `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Live | Engine |

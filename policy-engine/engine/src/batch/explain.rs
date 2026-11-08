@@ -219,6 +219,7 @@ mod tests {
                 start: 20_800,
                 every: Every::Days(7),
                 cycles,
+                cap_wei: None,
             })
             .collect()
     }

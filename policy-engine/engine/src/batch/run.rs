@@ -704,6 +704,8 @@ pub struct Item {
     pub due: i64,
     pub tx: ResolvedTx,
     pub creates_account: bool,
+    /// The mandate's per-payment cap from its `recurring` request, if any.
+    pub cap_wei: Option<U256>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -836,6 +838,13 @@ pub fn render_run(v: &View) -> String {
             );
             let _ = writeln!(s, "        {}", it.tx.payee_address);
             let _ = writeln!(s, "        {}", cap_line(&it.tx));
+            if let Some(cap) = it.cap_wei {
+                let _ = writeln!(
+                    s,
+                    "        plan cap: at most {} ETH per payment",
+                    fmt_eth(cap)
+                );
+            }
             if !it.tx.cap_breaches.is_empty() {
                 let _ = writeln!(s, "        !!! cap overridden with policy password !!!");
             }
@@ -991,6 +1000,18 @@ pub fn run_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -> 
         tx.week_total_wei = tx.week_total_wei.saturating_add(*before);
         *before = before.saturating_add(m.amount_wei);
         let creates_account = !f[i].exists && created.insert(*addr);
+        // The parser already refuses an amount over its cap; checked again here because this
+        // is the last step before signing (D31).
+        if let Some(cap) = m.cap_wei
+            && m.amount_wei > cap
+        {
+            bail!(
+                "mandate {:?}: {} ETH is above its per-payment cap of {} ETH; nothing was sent",
+                m.id,
+                fmt_eth(m.amount_wei),
+                fmt_eth(cap)
+            );
+        }
         items.push(Item {
             mandate: i,
             id: m.id.clone(),
@@ -999,6 +1020,7 @@ pub fn run_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -> 
             due: d,
             tx,
             creates_account,
+            cap_wei: m.cap_wei,
         });
     }
     let mut breaches = Vec::new();
@@ -1425,6 +1447,7 @@ mod tests {
                 due: 100,
                 tx: tx(Some("alice"), eth / 10, Some(eth / 5)),
                 creates_account: false,
+                cap_wei: Some(U256::from(eth / 4)),
             },
             Item {
                 mandate: 1,
@@ -1434,6 +1457,7 @@ mod tests {
                 due: 101,
                 tx: tx(None, eth / 100, None),
                 creates_account: true,
+                cap_wei: None,
             },
         ];
         let txs = vec![Planned {
@@ -1477,6 +1501,7 @@ mod tests {
             "about 63000 gas",
             "Sepolia testnet (chain 11155111)",
             "Skipped on purpose (--skip-missed)",
+            "plan cap: at most 0.25 ETH per payment",
             "rent cycle 2/12, due 1970-03-12",
         ] {
             assert!(screen.contains(must), "missing {must:?} in\n{screen}");

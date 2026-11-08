@@ -144,6 +144,7 @@ fn mandates(k: usize) -> Vec<Mandate> {
             start: 0,
             every: Every::Days(30),
             cycles: 3,
+            cap_wei: None,
         })
         .collect()
 }

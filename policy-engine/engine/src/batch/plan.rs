@@ -573,6 +573,7 @@ mod tests {
             start,
             every,
             cycles,
+            cap_wei: None,
         }
     }
 

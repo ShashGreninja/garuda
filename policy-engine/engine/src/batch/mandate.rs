@@ -57,6 +57,9 @@ pub struct Mandate {
     pub start: i64,
     pub every: Every,
     pub cycles: u32,
+    /// The most one payment of this mandate may be (`caps[i]` of a `recurring` request,
+    /// D31). `None` for a hand-written `mandates.json`.
+    pub cap_wei: Option<U256>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,11 +97,17 @@ impl Mandate {
             Every::Days(d) => format!("{d}d"),
             Every::Monthly => "monthly".to_string(),
         };
-        format!(
+        let base = format!(
             "{payee}|{}|{}|{every}",
             self.amount_wei,
             fmt_day(self.start)
-        )
+        );
+        // A cap is part of the schedule: raising it under the same id is refused like any
+        // other change. Mandates without one keep their old fingerprint.
+        match self.cap_wei {
+            Some(cap) => format!("{base}|cap:{cap}"),
+            None => base,
+        }
     }
 }
 
@@ -159,6 +168,7 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
                 crate::types::Every::Month => Every::Monthly,
             },
             cycles: p.count,
+            cap_wei: Some(p.cap_wei),
         });
     }
     Ok(MandateFile {
@@ -195,6 +205,7 @@ fn parse_mandates(json: &str) -> Result<MandateFile> {
             start: parse_day(&r.start).with_context(|| format!("{}: start", ctx()))?,
             every: parse_every(&r.every).with_context(|| format!("{}: every", ctx()))?,
             cycles: r.cycles,
+            cap_wei: None,
             id,
         });
     }
@@ -385,7 +396,7 @@ mod tests {
             r#"{"intent":"recurring","payer":"savings",
                 "payees":["alice smith","0x00000000000000000000000000000000000000ab"],
                 "amounts":["0.1","0.25"],"starts":["2026-12-01","2026-12-15"],
-                "every":["week","month"],"counts":[4,6]}"#,
+                "every":["week","month"],"counts":[4,6],"caps":["0.1","0.3"]}"#,
         )
         .unwrap();
         assert_eq!(f.payer, "savings");
@@ -395,9 +406,13 @@ mod tests {
         assert_eq!(f.mandates[1].every, Every::Monthly);
         assert_eq!((f.mandates[0].cycles, f.mandates[1].cycles), (4, 6));
         assert_eq!(fmt_day(f.mandates[1].due(1)), "2027-01-15");
+        assert_eq!(f.mandates[1].cap_wei, Some(input::eth("0.3").unwrap()));
+        let mut raised = f.mandates[1].clone();
+        raised.cap_wei = Some(input::eth("0.4").unwrap());
+        assert_ne!(raised.fingerprint(), f.mandates[1].fingerprint());
         // The pipeline's own rules still apply: unequal lists, a repeated payee, a pay request.
         let bad = r#"{"intent":"recurring","payer":"savings","payees":["alice"],"amounts":["1","2"],
-            "starts":["2026-12-01"],"every":["week"],"counts":[1]}"#;
+            "starts":["2026-12-01"],"every":["week"],"counts":[1],"caps":["1"]}"#;
         assert!(parse(bad).is_err());
         let pay = r#"{"intent":"pay","payer":"savings","payees":["alice"],"amounts":["1"]}"#;
         assert!(
