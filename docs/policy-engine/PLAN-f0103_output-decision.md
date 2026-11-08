@@ -1,6 +1,6 @@
 # Plan: `f0103_output-decision`, Pipeline → Engine Handoff
 
-**Branch:** `f0103_output-decision` · **Status:** design decided (D28, 2026-11-08); implementation not started (I10). The option tables below are kept as the record of what was weighed.
+**Branch:** `f0103_output-decision` · **Status:** design decided (D29, 2026-11-08); implementation not started (I11). The option tables below are kept as the record of what was weighed.
 
 Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [INADEQUACIES.md](INADEQUACIES.md) (#1, #9)
 
@@ -76,7 +76,7 @@ An explicit lock (`flock` / `LockFileEx`, `portalocker` in Python, `File::try_lo
 | Transport | **Spool directory with atomic rename** |
 | Native Windows? | **No.** Linux, macOS or WSL |
 
-So the choice is **S3 + A2** (D28).
+So the choice is **S3 + A2** (D29).
 
 ## Chosen design
 
@@ -97,7 +97,7 @@ The pipeline's OS user is in `pe-submit` and nothing else. The human runs the en
 1. Write to `inbox/.<uuid>.tmp` with exclusive create (`open("x")`, already used), `0640`.
 2. `fsync` the file.
 3. `os.replace` to `inbox/<uuid>.json`. The engine ignores dot files, so it only ever sees complete files.
-4. Batches: one file per payment, as today, plus the manifest; the batch is claimed as a unit (see I10).
+4. Batches: one file per payment, as today, plus the manifest; the batch is claimed as a unit (see I11).
 
 ### Engine side (`policy-engine next`)
 
