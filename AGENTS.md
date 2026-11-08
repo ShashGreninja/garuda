@@ -12,7 +12,7 @@ Two parts, connected by one JSON file:
    - Enforces per-transaction and weekly caps, with an override through the policy password.
    - Shows an approval screen, then sends with Foundry's `cast` on a testnet.
 
-The contract between the two is the input format in `docs/policy-engine/ARCHITECTURE.md#input-contract`.
+The contract between the two is the pipeline output format in `docs/PIPELINE-OUTPUT.md` ("contract" here never means a smart contract).
 
 ## Layout
 
@@ -21,6 +21,7 @@ The contract between the two is the input format in `docs/policy-engine/ARCHITEC
 | `output.json` | Example pipeline output |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
+| `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
 | `.agents/skills/` | Workflows every agent must follow (below) |
