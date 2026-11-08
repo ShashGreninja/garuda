@@ -5,17 +5,21 @@ The extraction pipeline (out of scope) writes `output.json`. An LLM shaped that 
 ## Flow
 
 ```
-output.json
-  → input::load            parse, classify payee, ETH string → wei
-  → resolve::resolve       payer name → wallet; payee name/address → saved payee or prompt
-  → policy::allows(false)  Cedar: within per-tx and weekly caps?
-      no → prompt::over_cap_warning → password::authorize_override
-           → policy::allows(true)    or cancel
-  → cast::preflight        chain-id, balance, gas price and estimate
-  → approval::render + confirm
-  → store.reserve          ledger entry written as pending
-  → cast::send
-  → store.settle           sent / reverted (unknown outcome stays pending)
+pipeline output (JSON file)
+  → input::load            read `intent`, then that intent's strict parser; lists checked,
+                           payees classified, ETH strings → wei. `recurring` stops here (I10).
+  → resolve::resolve       payer name → wallet; each payee → saved payee or prompt;
+                           one ResolvedTx per payee, two that resolve to one address stop the run
+  → policy::allows(false)  Cedar, per payment: within per-tx and weekly caps?
+      any no → prompt::over_cap_warning for each → one password::authorize_override
+           → policy::allows(true) for each    or cancel
+  → cast::preflight_all    per payment: chain-id, balance, gas price and estimate;
+                           then balance ≥ all payments + all max gas together
+  → approval::render_all + confirm   one screen, each payee with its own amount
+  per payment, in file order (first failure stops; later ones are not sent):
+    → store.reserve        ledger entry written as pending
+    → cast::send
+    → store.settle         sent / reverted (unknown outcome stays pending)
 ```
 
 The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
@@ -25,7 +29,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | Module | Branch | Job |
 |---|---|---|
 | `types.rs`, `main.rs`, `lib.rs` | shared | Contract and wiring. Change only after agreeing. |
-| `input.rs` | f010201 | Strict parsing of `output.json` |
+| `input/` (`mod.rs`, `pay.rs`, `recurring.rs`) | f010201 (`pay`), f02_recurring (`recurring`) | Intent dispatch, one strict parser per intent, shared field parsers |
 | `store.rs` | f010201 | `store.json`: payers, payees, never-ask list, ledger, password hash, lock |
 | `resolve.rs` | f010201 | Name/address resolution plus add-payee prompts |
 | `caps.rs` | f010201 | Cap breaches and gwei rounding |
@@ -42,11 +46,11 @@ Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [
 
 The full format of `output.json`, the rules for each field, and how new formats (intents) are added and organised are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md). That file is the only full statement of the format; this section only points to it.
 
-Today's shape (Live): `{ "payer": "savings", "payee": "alice" | "0x…", "amount": "1.0" }`, parsed by `input.rs`.
+Live: `{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x…"], "amounts": ["1.0", "0.5"] }`. `recurring` is parsed but not run. Both are parsed by `input/`.
 
 ## Shared types (`src/types.rs`)
 
-`Request` comes out of parsing. `ResolvedTx` is the fully resolved transaction, and it's the only thing `cast.rs` and `approval.rs` see. `CapBreach` records which cap was exceeded and by how much. `Network`, `Preflight` and `Receipt` are the chain-facing types. See the file for the fields.
+`Request` comes out of parsing: an enum with one variant per intent (`Pay(PayRequest)`, `Recurring(RecurringRequest)`), so screens and policy branch on the variant, never on the intent string. `ResolvedTx` is the fully resolved transaction, and it's the only thing `cast.rs` and `approval.rs` see. `CapBreach` records which cap was exceeded and by how much. `Network`, `Preflight` and `Receipt` are the chain-facing types. See the file for the fields.
 
 ## Resolution rules
 

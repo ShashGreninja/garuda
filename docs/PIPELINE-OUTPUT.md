@@ -7,25 +7,23 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 | | |
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
-| **Reader** | Policy engine (Rust, `policy-engine/engine/src/input.rs`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example the engine runs today is `pipeline-outputs/output.json`. |
+| **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
+| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
 
 - **Live:** on `main` and enforced by the engine today.
+- **Parsed:** the engine validates it fully but refuses to run it (nothing is sent).
 - **Proposed:** agreed direction, not implemented. Don't emit it until the engine accepts it.
 
 ---
 
-## 1. Current format (Live)
+## 1. Shared field rules (Live)
 
-Exactly one shape exists today: a single ETH transfer.
+The rules for `payer`, a payee and an amount, used by every intent (section 2). Each element of `payees` follows the `payee` rules and each element of `amounts` the `amount` rules.
 
-```json
-{ "payer": "savings", "payee": "alice",                                      "amount": "1.0" }
-{ "payer": "savings", "payee": "0x0000000000000000000000000000000000000002", "amount": "1.0" }
-```
+**Retired shape:** the first format, `{ "payer", "payee", "amount" }` with no `intent`, is no longer accepted. The engine rejects it as "missing or invalid intent" (D30). One payee is now `pay` with lists of one.
 
 | Field | Type | Rules |
 |---|---|---|
@@ -33,7 +31,7 @@ Exactly one shape exists today: a single ETH transfer.
 | `payee` | string | A name **or** an address, classified by prefix (below). |
 | `amount` | string | Decimal ETH, more than zero, at most 18 decimals. A JSON string, never a number (floats lose precision). |
 
-- **All three fields are required.** Any other field is rejected (`#[serde(deny_unknown_fields)]`).
+- **Every field an intent lists is required.** Any other field is rejected (`#[serde(deny_unknown_fields)]`).
 - **The top level is one JSON object.** Arrays, multiple objects and a trailing second document are rejected.
 
 ### `payee` classification
@@ -50,22 +48,15 @@ Exactly one shape exists today: a single ETH transfer.
 
 ### What the engine does with it
 
-`input::parse` turns the file into `types::Request { payer, payee: PayeeRef, amount_wei }`. Resolution, caps and the approval screen follow (see [policy-engine/ARCHITECTURE.md](policy-engine/ARCHITECTURE.md#flow)).
+`input::parse` turns the file into a `types::Request` variant (`Pay` or `Recurring`), each payee classified as a `PayeeRef` and each amount in wei. Resolution, caps and the approval screen follow (see [policy-engine/ARCHITECTURE.md](policy-engine/ARCHITECTURE.md#flow)).
 
 ### Known mismatch
 
-The planner on `f0101_pllm` (`pipeline/pllm/schema.py`, `TransferOutput`) and the `f0101_ocr` and `cli_input` branches still emit the old shape `{payerAddress, payeeAddress, amount}`. The engine rejects it. Tracked as [I1](policy-engine/ISSUES.md). The target pydantic model for the Live format:
-
-```python
-class PayOutput(_Strict):                       # _Strict: extra="forbid"
-    payer: str = Field(strict=True, pattern=r"^[a-z0-9 _-]{1,32}$")
-    payee: str = Field(strict=True)             # name or 0x address; engine classifies
-    amount: str = Field(strict=True)            # keep the existing positive-decimal validator
-```
+The planner on `f0101_pllm` (`pipeline/pllm/schema.py`, `TransferOutput`) and the `f0101_ocr` and `cli_input` branches still emit the old shape `{payerAddress, payeeAddress, amount}`. The engine rejects it. Tracked as [I1](policy-engine/ISSUES.md). The target pydantic model is `PayOutput` in section 4.1.
 
 ---
 
-## 2. Managing more than one format (Proposed)
+## 2. Managing more than one format (Live)
 
 New features need new shapes: paying several payees at once, and recurring payments (`f02_recurring`). Each shape is identified by a required **`intent`** field, and both take their payees as parallel lists (2.4).
 
@@ -112,7 +103,7 @@ Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), an
 2. **One payee is a list of one.** There is no separate single-payee shape inside `pay` or `recurring`; paying several targets is the same intent with more elements.
 3. **`payer` stays a single name.** One wallet pays every entry in the file.
 4. **A payee appears at most once per file.** Duplicates are compared after resolution, so a name and the address it resolves to count as the same payee. A duplicated entry would otherwise pay twice, or split one payment to get under a per-transaction cap.
-5. **The maximum list length is open** (I10). Until it is set, no intent with lists goes Live.
+5. **At most 10 payees per file** (`input::MAX_PAYEES`, D30). A longer file is rejected as a whole. Provisional: raise it once the approval screen has been tried with more.
 6. **Parsing can't catch lists in the wrong order.** Two lists of the same length that the LLM misaligned (Bob's amount at Alice's index) still parse. The approval screen must show each payee next to its own amount (and schedule), so the user is the check.
 
 ---
@@ -123,11 +114,10 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
-| (none) | Live | `payer`, `payee`, `amount` (section 1) | `input.rs` | `send` | f01_pay |
-| `pay` | Proposed | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` | f01_pay |
-| `recurring` | Proposed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]` | `input/recurring.rs` | TBD | f02_recurring |
+| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` (once per payee) | f01_pay |
+| `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]` | `input/recurring.rs` | TBD | f02_recurring |
 
-`[]` marks a parallel list (2.4). When `pay` goes live, the first row is removed (see 5.2).
+`[]` marks a parallel list (2.4).
 
 ### 3.1 Field rules for the list intents
 
@@ -145,7 +135,9 @@ Open questions for `recurring` (I10): the maximum `counts`; which clock and time
 
 ---
 
-## 4. Implementation (Proposed)
+## 4. Implementation
+
+The engine side (4.2) is implemented as described. The pipeline side (4.1) is not yet (I1).
 
 ### 4.1 Python (pipeline)
 
@@ -212,20 +204,21 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 | Path | What | Status | Owner |
 |---|---|---|---|
 | `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
-| `pipeline-outputs/output.json` | The Live single-payee example the engine runs today (README commands) | Live | Engine |
-| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse once their intent is Live: `pay.json`, `recurring.json` | Proposed shapes | Both |
-| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected: today list lengths that differ and a duplicate payee. Later also a missing or unknown intent, a tag/field mismatch, an extra field, a number amount, `0x` with a bad checksum | Proposed shapes | Both |
+| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: `pay.json` (also the README example), `recurring.json` | Live (`cargo test`) | Both |
+| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected: today list lengths that differ and a duplicate payee. Later also a missing or unknown intent, a tag/field mismatch, an extra field, a number amount, `0x` with a bad checksum | Live (`cargo test`) | Both |
 | `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
 | `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
-| `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Not created yet | Engine |
+| `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Live | Engine |
 
 ### 5.1 Tests that keep the pieces in sync
 
 - **Pipeline CI:** every file in `pipeline-outputs/valid/` validates against `PipelineOutput`, and every file in `pipeline-outputs/invalid/` fails. Regenerating the JSON Schemas must produce no diff.
-- **Engine `cargo test`:** the same two loops against `input::parse`.
+- **Engine `cargo test`:** the same two loops against `input::parse` (`input::tests::shared_examples`).
 - The same example files feed both suites, so a format change that updates only one side fails a test.
 
 ### 5.2 Migration from the Live format
+
+Steps 1, 2 and 4 are done for the engine (D30); step 3 is I1.
 
 The pipeline isn't on `main` yet, so this is a single coordinated switch, not a long transition:
 
