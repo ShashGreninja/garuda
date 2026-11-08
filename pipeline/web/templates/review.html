@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block body %}
+<section><h2>Review draft</h2>
+<p>From <b>{{d.payer}}</b> <code>{{d.payer_address}}</code> &middot; {{d.transfers|length}} payment(s) &middot; total <b>{{d.total}} ETH</b></p>
+{% if problems %}<p class="f-high">{{ problems|join(" ") }}</p>{% endif %}
+<form method="post" action="/approve"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="key" value="{{key}}"><input type="hidden" name="digest" value="{{d.digest}}">
+<table><tr><th>#</th><th>Amount</th><th>Recipient (full address)</th><th>Source</th></tr>
+{% for t in d.transfers %}<tr><td>{{t.i+1}}</td><td><b>{{t.amount}} ETH</b><br><span class="pill {{'untrusted' if 'UNTRUSTED' in t.amount_trust}}">{{t.amount_trust}}</span></td>
+<td><code>{{t.address}}</code> {% if t.name %}[{{t.name}}]{% endif %}<br><span class="pill {{'untrusted' if t.untrusted}}">{{t.payee_trust}}</span> <span class="mute">{{t.payee_label}}</span>
+{% for f in t.flags %}<div class="f-{{f.severity}}">[{{f.severity}}] {{f.message}}</div>{% endfor %}
+{% if t.untrusted and d.requires_review %}<label>Type the last 6 characters of this address</label><input name="suffix{{t.i}}" autocomplete="off" maxlength="6">{% endif %}</td>
+<td class="mute">{% if t.evidence %}{{t.evidence.source}}{% if t.evidence.page %} p{{t.evidence.page}}{% endif %} line {{t.evidence.line}} ({{t.evidence.extractor}}):<br><code>{{t.evidence.excerpt}}</code>{% else %}your message{% endif %}{% if t.amount_evidence %}<br>amount from line {{t.amount_evidence.line}}: <code>{{t.amount_evidence.excerpt}}</code>{% endif %}</td></tr>{% endfor %}</table>
+{% if d.excluded %}<h3>Not included</h3><ul>{% for e in d.excluded %}<li><code>{{e.description}}</code><br><span class="f-warn">{{e.reason}}</span></li>{% endfor %}</ul>{% endif %}
+{% if d.flags %}<h3>Findings</h3><ul>{% for f in d.flags %}<li class="f-{{f.severity}}">[{{f.severity}}] {{f.message}}{% if f.excerpt %}<br><code>{{f.excerpt}}</code>{% endif %}</li>{% endfor %}</ul>{% endif %}
+<label>Output format</label><select name="format"><option value="engine">engine: {payer, payee, amount} (policy engine Live contract)</option><option value="intent">intent: {intent:"pay", ...}</option><option value="legacy">legacy: {payerAddress, payeeAddress, amount}</option></select>
+{% if d.needs_total %}<label>Amounts were read from a document: type the total in ETH</label><input name="total" autocomplete="off">{% endif %}
+{% if d.requires_review %}<label>Approval code: type <code>{{d.digest[:8]}}</code> to approve exactly this draft</label><input name="code" autocomplete="off" maxlength="8">{% endif %}
+<button>Approve and write policy-engine file</button></form>
+<p class="mute">Digest <code>{{d.digest}}</code>. The policy engine will still show the exact transaction, apply your caps and ask before signing.</p></section>
+{% if trace_json %}<section><details><summary>What the models saw and proposed</summary><pre>{{trace_json}}</pre></details></section>{% endif %}
+{% endblock %}

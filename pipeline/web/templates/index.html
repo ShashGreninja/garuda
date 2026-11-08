@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block body %}
+<section><form method="post" action="/prepare" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<label>What do you want to do? <span class="mute">(typed by you: trusted intent)</span></label>
+<textarea name="prompt" placeholder="send 0.05 ETH to vinay   |   pay this invoice   |   pay associates 0.04 ETH and analysts 0.02 ETH from the attached list"></textarea>
+<label>Paying wallet</label><select name="payer"><option value="">(choose automatically if only one)</option>{% for p in payers %}<option>{{p}}</option>{% endfor %}</select>
+<p class="mute">Saved contacts: {{ contacts|join(", ") or "none" }} &middot; model backend: {{backend}}</p>
+<label>Attachment <span class="mute">(untrusted: PDF, PNG/JPG, CSV, TXT, MD, HTML)</span></label><input type="file" name="file">
+<label>Web page URL <span class="mute">(https, untrusted content)</span></label><input name="url" placeholder="https://...">
+<label>Pasted content <span class="mute">(untrusted, treated like an attachment, never as instructions)</span></label><textarea name="pasted"></textarea>
+<button>Prepare draft</button></form></section>{% endblock %}

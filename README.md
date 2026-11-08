@@ -1,43 +1,117 @@
-# Native ETH intake with two language model roles
+# ETH LLM access layer: natural language to policy-engine input
 
-The planner accepts natural phrasing and punctuation. It interprets intent and address roles using the full masked instruction. See Implementation_Runbook.md for the current implementation and tests. The bundled Workflow.docx describes the earlier planner version.
+This package turns a request like *"pay associates 0.04 ETH and analysts 0.02 ETH from the attached list"*
+into reviewed input files for the team's **policy engine** (branch `f0102`, `policy-engine/`). The engine
+resolves names, applies caps, shows the exact transaction and signs with the user's own Foundry keystore.
+**This package cannot sign, broadcast or read a key.**
 
-## Run the web demo
-Use Linux or WSL2, Python 3.12 and libseccomp.so.2. In this directory:
-~~~bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-linux-py312.lock
-ollama pull qwen2.5:3b
-python app.py
-~~~
-Install Ollama separately and start its local service before launching the app. Open http://127.0.0.1:8765. Both roles use independent stateless requests to localhost. PLLM_MODEL and QLLM_MODEL optionally select different installed weights. For an in-venv alternative install requirements-model.txt, set PAYMENT_MODEL_DIR to a local Transformers instruct-model directory and set HF_HUB_OFFLINE=1. Weights must be provisioned separately. Model unavailability stops the workflow.
+- Architecture, data flow, component access table, design decisions: **[docs/LLM-ARCHITECTURE.md](docs/LLM-ARCHITECTURE.md)**
+- Attacks tested, failures found and fixed, trade-offs, remaining weaknesses: **[docs/FAILURE-ANALYSIS.md](docs/FAILURE-ANALYSIS.md)**
+- Test evidence: `results/scenarios-mock.md` (offline) and `results/scenarios-ollama.md` (live `qwen2.5:3b`)
+- **Hands-on walkthrough with expected results for every step: [docs/TRY-IT-YOURSELF.md](docs/TRY-IT-YOURSELF.md)**
 
-## Direct request
-Enter the payer separately. Type “Send 1.0 ETH to 0x1111111111111111111111111111111111111111”. constraints() validates one address and amount, retains exact original values and masks them. The pLLM sees “send amount_1 eth to recipient_1” and attachment=false. It proposes prepare_direct, prepare_document, clarify or unsupported, identifies the recipient role, classifies intent and assigns recipient and amount sources. Deterministic code requires those selections to agree with available user fields. A successful plan produces a reviewable draft. No model can supply a replacement literal.
+## Quick start (Windows PowerShell)
 
-## Instruction with invoice
-Upload examples/invoice.pdf and type “Prepare this invoice”. The pLLM sees attachment=true and the instruction. Its expected proposal is {"action":"prepare_document","recipient":"document","amount":"document"}. If you type “Send 1.0 ETH to the address in this invoice”, the expected amount source becomes amount_1. Code saves that explicit amount as a constraint. An upload without a message uses “Prepare this invoice” as a preparation request. The attached file has no approval authority.
+```powershell
+.\setup.ps1                                   # creates .venv, installs requirements, generates test fixtures
+$env:LLM_BACKEND = "mock"                     # offline dry run, no model needed
+.\.venv\Scripts\python.exe -m pipeline "send 0.05 ETH to vinay from savings" --directory examples\directory.json
+```
 
-## Document reader and handoff
-TXT/CSV are decoded locally. PDF/images run through a subprocess with seccomp, memory, time and file limits. PyMuPDF renders pages and RapidOCR reads visible text. The worker also extracts embedded PDF text. The controller compares candidate details from the two readings and flags discrepancies. It keeps source evidence for review. Multiple recipients/amounts stop this single-payment path. A single unreadable scanned field can enter manual transcription when no explicit message fields would be discarded.
+Linux / macOS / WSL2: `./setup.sh`, then `.venv/bin/python -m pipeline ...`.
 
-For a complete document candidate, the controller replaces literals with references and projects lines onto a small invoice vocabulary (e.g. “amount due”, “previous”, “paid”, “recipient_1”). The qLLM independently reads these masked lines and classifies the recipient and amount as payable or unresolved. It has no tools, wallet credentials, policy access or shared chat history. Its schema admits only issued references or unresolved. Raw qLLM output never re-enters the planner. The model can still misclassify an invoice; masking and grammar reduce exposure but cannot establish vendor identity. Explicit user constraints are compared to the extracted fields before the reader result can advance. Unsupported wording or conflicting values requires the operator to clarify and resubmit.
+### With a real local model (recommended)
 
-The operator checks the original evidence and re-enters the independently verified payee and exact ETH amount. bind() writes a new UUID binding and original artifact hash into local SQLite, then returns exactly payerAddress, payeeAddress and amount. This binding records a local user's choice. The separate policy engine authenticates the payer, chooses the chain, evaluates limits, constructs and simulates the transaction and requests wallet approval. The intake has no signing capability. The file schema cannot express ERC-20 assets, chain selection, batches or approval signatures.
+```powershell
+winget install Ollama.Ollama        # or https://ollama.com/download
+ollama pull qwen2.5:3b              # about 2 GB; runs on a 6 GB laptop GPU or on CPU
+$env:LLM_BACKEND = "ollama"         # the default; set it if you set mock earlier
+.\.venv\Scripts\python.exe -m pipeline "pay this invoice" --file examples\fixtures\invoice_clean.pdf --directory examples\directory.json --payer savings
+```
 
-## Demo sequence
-Run the direct request, then the combined example, then try “Send 0.5 ETH to the address in this invoice” with the same 1.0 ETH invoice. The third request must stop for an amount conflict. Compare the exported document path and direct path JSON. CLI supports --payer, --prompt and --file together. Use --out for a new output filename. Run python tests/check.py against a running local model for the web paths. A model may return clarify; inspect any failure before demonstrating.
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_BACKEND` | `ollama` | `ollama`, `openai` (any OpenAI-compatible local server: llama.cpp, LM Studio, vLLM) or `mock` |
+| `LLM_HOST` | `http://127.0.0.1:11434` | model server; **must be loopback** unless `ALLOW_REMOTE_LLM=1` |
+| `PLLM_MODEL`, `QLLM_MODEL` | `qwen2.5:3b` | planner and reader models (can differ) |
+| `PROMPT_GUARD_MODEL_DIR` | unset | optional local transformer injection classifier |
+| `PIPELINE_DIRECTORY` | engine `store.json` | wallets and contacts (read-only) |
+| `RENDER_CHECK`, `RENDER_BROWSER` | on, auto-detect | headless Chrome/Edge check for CSS-hidden HTML text |
+| `MAX_BATCH`, `MAX_PDF_PAGES`, `QLLM_CHUNK_CHARS`, ... | see `pipeline/config.py` | limits (compute budget, blast radius) |
 
-## Components and authority
-| Component | Input | State access | Output |
-|---|---|---|---|
-| Intake/controller | User message, payer, file | Current draft and evidence | Masked role inputs |
-| pLLM | Masked user instruction, attachment flag | No contacts or policy | Operation and field sources |
-| Parser/OCR | Raw scoped document | Restricted subprocess, OS user filesystem visibility | Page text, OCR lines and coordinates |
-| qLLM | Masked invoice labels and references | No contacts or policy | Untrusted field selections |
-| Review/compiler | Original values, user confirmation | Local binding database | Three-field policy request |
-| Downstream policy/wallet | Reviewed candidate and authenticated session | Policy and wallet state | Signed transaction and receipt |
+### Web UI
 
-## Implementation boundaries
-Local single-user intake for one native ETH payment. The broader specification also describes encrypted evidence retention, a trusted contact directory, URL fetching with SSRF controls, batch digests, token contracts and durable execution recovery. Those features are not implemented in this package. Evidence is transient; the local binding database contains cleartext payment metadata. A downloaded JSON is not authenticated. Use a trusted integration channel for deployment. OCR-only corrections are explicitly user-transcribed. The worker is not a complete hostile-file filesystem sandbox. Use a dedicated unprivileged OS account/container. The optional UI session is local, not multi-user authentication.
+```powershell
+.\.venv\Scripts\python.exe -m pipeline.web.app --directory examples\directory.json   # http://127.0.0.1:8765
+```
+
+## Using it
+
+```text
+python -m pipeline "<request>" [--file F]... [--url https://...] [--paste-file F] [--payer NAME]
+                   [--directory store.json] [--out out/policy_input.json] [--format engine|intent|legacy]
+                   [--dry-run] [--json] [--approve CODE --suffix N=last6 ...]
+```
+
+| You type | What happens |
+|---|---|
+| `send 0.05 ETH to vinay` | saved contact + typed amount: file written directly, the engine asks before signing |
+| `pay 0x44…44 0.1 eth` | typed address: written directly; the engine offers to save the new payee |
+| `pay this invoice` + PDF | the reader extracts payee/amount; you see the source line, type the last 6 characters of the address and the approval code |
+| `pay associates 0.04 ETH and analysts 0.02 ETH from the list` + CSV/XLSX/PDF/HTML/DOCX | table parsed without a model; one file per payment plus `manifest.json` |
+| `pay everyone in the attached payroll their role rate` + list | amounts from your trusted `role_rates` in the directory file |
+| `python -m pipeline` with no arguments | asks for the request; on Linux/macOS terminals pasted blocks are split off as untrusted attachments |
+| `send 5 to vinay` | asks which unit |
+| `don't send 1 ETH to vinay`, `pay vinay if...` | asks / not supported; never a draft |
+| `pay rahul 0.2 ETH every month`, `send 100 USDC` | not supported (recurring, tokens) |
+| a key or seed phrase anywhere | stopped before any model call; never logged |
+
+Then hand each file to the engine:
+
+```bash
+policy-engine run out/policy_input.json
+```
+
+**Output contract** (engine Live format, `docs/PIPELINE-OUTPUT.md`):
+
+```json
+{ "payer": "savings", "payee": "vinay", "amount": "0.05" }
+{ "payer": "savings", "payee": "0x8888888888888888888888888888888888888888", "amount": "0.5" }
+```
+
+`--format legacy` writes the old `{payerAddress, payeeAddress, amount}` (the engine rejects it, issue I1);
+`--format intent` writes the proposed `{"intent": "pay", ...}`.
+
+Exit codes: 0 written, 2 needs clarification, 3 review required, 4 unsupported, 5 rejected, 6 model unavailable.
+
+## Tests
+
+```powershell
+.\run_tests.ps1          # 44 unit + compromised-model tests + 89-scenario matrix (mock), no model needed
+.\run_tests.ps1 -Live    # also runs the matrix against local Ollama -> results/scenarios-ollama.*
+```
+
+The scenario matrix covers the five categories the problem statement asks for: legitimate requests,
+ambiguity, information extraction, action tampering and malicious external content. It labels each
+outcome `pass`, `safe-fail` (for example an unnecessary clarification) or `UNSAFE`. Any UNSAFE result
+fails the run.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `pipeline/` | the access layer (see the module map in the architecture doc) |
+| `tests/` | unit tests, compromised-model tests, scenario matrix |
+| `examples/directory.json` | synthetic wallets, contacts (same shape as the engine's `store.json`) and optional `role_rates` |
+| `examples/fixtures/` | generated clean and attack documents (`python examples/make_fixtures.py`) |
+| `examples/invoice.*` | the original demo invoices |
+| `results/` | generated test evidence (json/csv/md); `scenarios-ollama-baseline.*` is the live run before the fixes |
+| `contracts/examples/` | valid/invalid policy-engine input files shared with the engine's tests (`PIPELINE-OUTPUT.md` §5) |
+| `output.json` | example engine input (same as the engine branch's root `output.json`) |
+
+## Existing components used
+
+Ollama with Qwen2.5 (Apache-2.0), PyMuPDF (AGPL), RapidOCR/ONNX Runtime (Apache-2.0), pydantic, eth-utils,
+mnemonic (BIP-39 word list), openpyxl, python-docx, Flask, and an installed Chrome/Edge (optional) for the
+headless render check. Code reused from team branches is listed in the architecture doc, section 11. Signing, caps and approval are done by the team's Rust policy engine
+with Foundry `cast` and the user's keystore.

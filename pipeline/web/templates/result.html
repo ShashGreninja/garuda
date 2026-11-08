@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block body %}
+<section><h2>{{ {"clarify":"Needs clarification","explain":"Explanation","unsupported":"Not supported","rejected":"Stopped","written":"Written"}[status] }}</h2>
+<pre>{{message}}</pre><a href="/">Back</a></section>
+{% if trace %}<section><h3>What the planner saw and proposed</h3><pre>{{ trace|tojson(indent=2) }}</pre></section>{% endif %}
+{% endblock %}

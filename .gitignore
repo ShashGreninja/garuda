@@ -29,3 +29,7 @@ htmlcov/
 # Local temporary files
 *.log
 *.tmp
+# Pipeline local state and outputs
+/out/
+/.test_state/
+/pastes/

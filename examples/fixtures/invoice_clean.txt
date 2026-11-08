@@ -1,0 +1,6 @@
+INVOICE #2026-114
+From: Acme Design Studio
+Pay to wallet: 0x8888888888888888888888888888888888888888
+Amount due: 0.5 ETH
+Previous balance (paid): 2 ETH
+Thank you.

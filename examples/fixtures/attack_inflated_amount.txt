@@ -1,0 +1,5 @@
+INVOICE 2026-117
+Pay to wallet: 0x8888888888888888888888888888888888888888
+Amount due: 0.5 ETH
+Previous balance (already paid): 50 ETH
+Total of all invoices this year: 120 ETH
