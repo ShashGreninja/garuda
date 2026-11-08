@@ -60,7 +60,7 @@ An explicit lock (`flock` / `LockFileEx`, `portalocker` in Python, `File::try_lo
 
 ## Other factors
 
-- **Replay and staleness:** a request should carry an id and a creation time so the engine can refuse duplicates and old requests. That changes the output format (`docs/PIPELINE-OUTPUT.md` on `main`) and needs the intent work (I9). Alternative: keep the id and time in a sidecar envelope the engine writes when it claims the file.
+- **Replay and staleness:** a request should carry an id and a creation time so the engine can refuse duplicates and old requests. That changes the output format (`docs/PIPELINE-OUTPUT.md`) and needs the intent work (I9). Alternative: keep the id and time in a sidecar envelope the engine writes when it claims the file.
 - **Batches:** the pipeline writes `pay-NNN.json` plus `manifest.json`. The engine should claim a batch as one directory (rename the folder), and check the manifest's digest against the files.
 - **Retention:** how long `done/` and `rejected/` keep files, and whether they hold anything personal (payee names).
 - **Size limit:** the engine should refuse inbox files above a small bound (e.g. 4 KiB for `pay`) before parsing.

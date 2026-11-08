@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: How to open, review and merge pull requests in the EthereumFoundation repo. Use whenever creating, opening, drafting or merging a PR, or asked to "open a PR", "raise a PR" or "merge the PR" in this repo. Only GitHub users Ashmit1707 and rirzoo may merge; everyone else opens the PR and requests review. Every PR title and body MUST be run through the `humanizer:humanizer` skill first. Commits inside the PR follow the `commit-and-push` skill.
+description: How to open and review pull requests in the EthereumFoundation repo. Use whenever creating, opening, drafting or redrafting a PR, or asked to "open a PR" or "raise a PR" in this repo. Merging is the `merge-pr` skill. Every PR title and body MUST be run through the `humanizer:humanizer` skill first. Commits inside the PR follow the `commit-and-push` skill.
 ---
 
 # Pull requests (EthereumFoundation repo)
@@ -10,9 +10,9 @@ description: How to open, review and merge pull requests in the EthereumFoundati
 > The rule holds for a one-line body and for text you think already sounds human.
 > Rewriting it yourself "in the humanizer style" doesn't count. If you haven't run the skill on this text in this turn, it isn't humanized.
 
-> **ONLY `Ashmit1707` AND `rirzoo` MAY MERGE.**
-> - **Check first.** Before any merge, run `gh api user --jq .login`. If the result isn't one of those two, **do not merge**, even if the user asks, the PR is approved, or it's "just a small fix".
-> - **What to do instead.** Tell the user that only Ashmit1707 or rirzoo can merge, and request their review.
+> **ONLY `Ashmit1707`, `rirzoo` AND `Huzaimzaoraiz` MAY MERGE.**
+> - **Check first.** Before any merge, run `gh api user --jq .login`. If the result isn't one of those three, **do not merge**, even if the user asks, the PR is approved, or it's "just a small fix".
+> - **What to do instead.** Tell the user that only Ashmit1707, rirzoo or Huzaimzaoraiz can merge, and request their review.
 > - **Banned for everyone else:** `gh pr merge`, the GitHub merge button, and pushing the PR's commits straight into the base branch.
 > - **GitHub won't stop you.** The repo has no branch protection today, so this rule is the only thing preventing it. Never treat "GitHub allowed it" as permission.
 
@@ -23,9 +23,9 @@ description: How to open, review and merge pull requests in the EthereumFoundati
 - Humanizing must not change meaning or drop facts. Commands, flags, paths and code stay exactly as they are.
 
 ## Which branch a PR targets
-Branches nest by name: `f01` → `f0102` → `f010201`. The base is the **longest existing remote branch whose name is a prefix of yours**, or `main` if there is none.
+Branches nest by code, the part of the name before any `_`: `f01_pay` → `f0102` → `f010201`. The base is the existing remote branch with the **longest code that is a prefix of yours**, or `main` if there is none.
 - **Find it:** `git ls-remote --heads origin`.
-- **Examples:** `f010201` → `f0102`. `f0102` → `f01` if it exists, otherwise `main`.
+- **Examples:** `f010201` → `f0102`. `f0102` → `f01_pay` (code `f01`). `f0202_recurringpolicy` → a `f02*` branch if one exists, otherwise `main`.
 - **Never open a PR from `main`.**
 
 ## Opening a PR
@@ -44,19 +44,11 @@ Branches nest by name: `f01` → `f0102` → `f010201`. The base is the **longes
 5. **Create it once approved.** Request review from the mergers, leaving out whoever is opening it:
    ```
    gh pr create --base <base> --head <branch> --title "<title>" \
-     --reviewer Ashmit1707,rirzoo --body-file - <<'BODY'
+     --reviewer Ashmit1707,rirzoo,Huzaimzaoraiz --body-file - <<'BODY'
    ...
    BODY
    ```
    Then give the user the PR URL.
 
-## Merging (Ashmit1707 and rirzoo only)
-1. **Gate:** check `gh api user --jq .login` (see the box at the top). Merge only when the user asks.
-2. **Before merging:**
-   - Make sure the PR is up to date with its base and that the checks in "Opening a PR" pass on the merged result.
-   - Don't merge a PR with an unresolved contract change the other branch's owner hasn't seen.
-3. **Merge** with a merge commit, so the history keeps each PR's shape:
-   ```
-   gh pr merge <n> --merge --subject "Merge PR #<n>: <PR title>"
-   ```
-4. **After merging,** delete the branch (`gh api -X DELETE repos/ShashGreninja/EthereumFoundation/git/refs/heads/<branch>`, `git branch -d <branch>`) only with the user's OK.
+## Merging
+Use the `merge-pr` skill. Only Ashmit1707, rirzoo and Huzaimzaoraiz may merge.
