@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::input;
-use crate::types::PayeeRef;
+use crate::types::{PayeeRef, RecurringRequest, Request};
 
 /// Upper bounds that keep a typo (or an LLM) from planning millions of payments.
 pub const MAX_MANDATES: usize = 2_000;
@@ -108,7 +108,66 @@ pub fn load(path: &Path) -> Result<MandateFile> {
     parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
+/// A `mandates.json`, or a pipeline output with `intent: "recurring"`
+/// (`docs/PIPELINE-OUTPUT.md`), which `input::parse` validates first.
 pub fn parse(json: &str) -> Result<MandateFile> {
+    let has_intent = serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .is_some_and(|v| v.get("intent").is_some());
+    if has_intent {
+        return match input::parse(json)? {
+            Request::Recurring(r) => from_recurring(&r),
+            Request::Pay(_) => {
+                bail!(
+                    "this is a one-off `pay` request: run it with `policy-engine run`, not `batch`"
+                )
+            }
+        };
+    }
+    parse_mandates(json)
+}
+
+/// Each list entry of a `recurring` request becomes a mandate. The request has no ids, so
+/// one is derived from the payee (payees are unique per request): a name with spaces as
+/// `_`, or `addr-` plus the address's first 8 and last 4 hex digits. Progress is keyed by
+/// that id, and the fingerprint still refuses a changed schedule under it.
+pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
+    let mut seen = HashSet::new();
+    let mut mandates = Vec::with_capacity(r.payments.len());
+    for (i, p) in r.payments.iter().enumerate() {
+        let id = match &p.payee {
+            PayeeRef::Name(n) => n.replace(' ', "_"),
+            PayeeRef::Address(a) => {
+                let h = alloy_primitives::hex::encode(a.as_slice());
+                format!("addr-{}{}", &h[..8], &h[36..])
+            }
+        };
+        if !seen.insert(id.clone()) {
+            bail!("payees[{i}]: derived mandate id {id:?} is not unique");
+        }
+        if p.count > MAX_CYCLES {
+            bail!("counts[{i}]: at most {MAX_CYCLES} payments per payee");
+        }
+        mandates.push(Mandate {
+            id,
+            payee: p.payee.clone(),
+            amount_wei: p.amount_wei,
+            start: parse_day(&p.start).with_context(|| format!("starts[{i}]"))?,
+            every: match p.every {
+                crate::types::Every::Day => Every::Days(1),
+                crate::types::Every::Week => Every::Days(7),
+                crate::types::Every::Month => Every::Monthly,
+            },
+            cycles: p.count,
+        });
+    }
+    Ok(MandateFile {
+        payer: r.payer.clone(),
+        mandates,
+    })
+}
+
+fn parse_mandates(json: &str) -> Result<MandateFile> {
     let raw: RawFile = serde_json::from_str(json)?;
     let payer = input::name(&raw.payer).context("payer")?;
     if raw.mandates.is_empty() {
@@ -318,6 +377,35 @@ mod tests {
         assert!(parse(&ens).is_err());
         let bad_id = one("daily", "2026-12-01", 1).replace("\"m\"", "\"Rent!\"");
         assert!(parse(&bad_id).is_err());
+    }
+
+    #[test]
+    fn recurring_intent_becomes_mandates() {
+        let f = parse(
+            r#"{"intent":"recurring","payer":"savings",
+                "payees":["alice smith","0x00000000000000000000000000000000000000ab"],
+                "amounts":["0.1","0.25"],"starts":["2026-12-01","2026-12-15"],
+                "every":["week","month"],"counts":[4,6]}"#,
+        )
+        .unwrap();
+        assert_eq!(f.payer, "savings");
+        let ids: Vec<&str> = f.mandates.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["alice_smith", "addr-0000000000ab"]);
+        assert_eq!(f.mandates[0].every, Every::Days(7));
+        assert_eq!(f.mandates[1].every, Every::Monthly);
+        assert_eq!((f.mandates[0].cycles, f.mandates[1].cycles), (4, 6));
+        assert_eq!(fmt_day(f.mandates[1].due(1)), "2027-01-15");
+        // The pipeline's own rules still apply: unequal lists, a repeated payee, a pay request.
+        let bad = r#"{"intent":"recurring","payer":"savings","payees":["alice"],"amounts":["1","2"],
+            "starts":["2026-12-01"],"every":["week"],"counts":[1]}"#;
+        assert!(parse(bad).is_err());
+        let pay = r#"{"intent":"pay","payer":"savings","payees":["alice"],"amounts":["1"]}"#;
+        assert!(
+            parse(pay)
+                .unwrap_err()
+                .to_string()
+                .contains("policy-engine run")
+        );
     }
 
     #[test]

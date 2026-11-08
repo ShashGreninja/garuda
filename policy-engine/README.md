@@ -2,13 +2,13 @@
 
 The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it with Foundry's `cast` on Sepolia or a local anvil chain.
 
-`output.json` is the contract between the pipeline and the engine:
+The pipeline hands the engine one JSON file per request. Its `intent` field says what kind of request it is, and the engine runs `pay` today:
 
 ```json
-{ "payer": "savings", "payee": "alice", "amount": "1.0" }
+{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-`payee` is either a saved name or a full `0x` address. Unknown fields, malformed addresses and amounts with more than 18 decimals are rejected. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 10 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. It checks `recurring` files but doesn't run them yet. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -80,10 +80,12 @@ cargo run -- payee list
 ## Run a payment
 
 ```sh
-cargo run -- run ../../pipeline-outputs/output.json --network sepolia
+cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia
 ```
 
 The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
+
+With several payees, the screen lists each one with its own amount and cap usage, followed by totals for the whole request. When more than one payee is over a cap, a single policy password covers all of them. One `y` sends the payments one at a time, in file order. If a send fails, the engine stops there: later payments aren't sent, and earlier ones stay sent.
 
 ## Networks and RPC
 
@@ -115,7 +117,7 @@ In another terminal, add the anvil payer and payee, then run:
 ```sh
 cargo run -- payer add savings <anvil-address> savings
 cargo run -- payee add alice <anvil-address> --tx-cap 0.5 --weekly-cap 1
-cargo run -- run ../../pipeline-outputs/output.json --network anvil
+cargo run -- run ../../pipeline-outputs/valid/pay.json --network anvil
 ```
 
 The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.
@@ -132,6 +134,8 @@ A mandate is a standing payment: pay this payee this amount every interval, star
 ```
 
 `every` is `daily`, `weekly`, `monthly` or a number of days such as `14d`. Dates are UTC. Payee names must already be in your payee list.
+
+`batch` also takes the pipeline's `recurring` output (see [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json)). Each payee in it becomes one mandate, named after the payee.
 
 ### Should you batch?
 

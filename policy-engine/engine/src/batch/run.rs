@@ -1247,7 +1247,7 @@ pub fn run_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -> 
 
 fn approval_confirm(txs: &[Planned]) -> Result<bool> {
     if txs.len() == 1 && txs[0].send == Send::Plain {
-        return approval::confirm();
+        return approval::confirm(1);
     }
     confirm(&format!(
         "Send these {} transaction(s)? [y] send / [n] cancel",
