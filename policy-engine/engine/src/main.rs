@@ -5,7 +5,9 @@ use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use policy_engine::{admin, approval, caps, cast, input, password, policy, prompt, resolve, store};
+use policy_engine::{
+    admin, approval, batch, caps, cast, input, password, policy, prompt, resolve, store,
+};
 
 #[derive(Parser)]
 #[command(
@@ -37,6 +39,9 @@ enum Cmd {
     /// Set or change the policy password
     #[command(subcommand)]
     Password(admin::PasswordCmd),
+    /// Recurring payments: decide whether to batch them, then batch and send
+    #[command(subcommand)]
+    Batch(batch::BatchCmd),
 }
 
 fn main() -> Result<ExitCode> {
@@ -50,6 +55,7 @@ fn main() -> Result<ExitCode> {
         Cmd::Payer(c) => admin::payer(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Payee(c) => admin::payee(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Password(c) => admin::password(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Batch(c) => batch::batch(c, &store_path).map(|_| ExitCode::SUCCESS),
     }
 }
 

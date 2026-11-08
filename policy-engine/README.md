@@ -120,6 +120,42 @@ cargo run -- run output.json --network anvil
 
 The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.
 
+## Recurring payments
+
+A mandate is a standing payment: pay this payee this amount every interval, starting on a date, for a set number of cycles. List them in a `mandates.json` file:
+
+```json
+{ "payer": "savings",
+  "mandates": [
+    { "id": "rent", "payee": "alice", "amount": "0.1",
+      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
+```
+
+`every` is `daily`, `weekly`, `monthly` or a number of days such as `14d`. Dates are UTC. Payee names must already be in your payee list.
+
+### Should you batch?
+
+```sh
+cargo run -- batch plan mandates.json --network sepolia
+```
+
+This sends nothing. It measures gas on a local anvil fork of the network and prices the whole schedule four ways: separate transfers, one recurring contract per mandate, a BatchPayer contract, and an EIP-7702 delegated wallet. It recommends batching only when that beats the cheaper of the first two, and it names the execution day where batching breaks even. Payments due on different days batch together only if you let them go a few days early with `--align-days`.
+
+Sepolia uses Glamsterdam gas pricing, where deploying a contract is expensive, so batching there usually needs many payees a day or many cycles. The plan prints the numbers for your schedule.
+
+### Set it up and pay
+
+```sh
+cargo run -- batch setup mandates.json --network sepolia
+cargo run -- batch run mandates.json --network sepolia
+```
+
+`setup` explains both batching methods and their risks, then lets you pick one or cancel. The BatchPayer contract is the safer choice. The EIP-7702 delegation costs less, but it lets code act for your whole wallet until you run `batch revoke`.
+
+`run` pays every cycle that's due. It checks the caps for each payment, shows one approval screen with every payment and full addresses, and sends nothing until you answer `y`. If a send fails and the outcome is unknown, those cycles stay blocked until you run `batch clear-pending`.
+
+`batch calibrate` measures gas again. Progress and the gas measurements live in `batch.json`, next to `store.json`. Don't commit it.
+
 ## Tests
 
 ```sh
@@ -127,6 +163,12 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`.
+
+`tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
+
+```sh
+cd ../contracts && forge test
+```
 
 ## Store
 

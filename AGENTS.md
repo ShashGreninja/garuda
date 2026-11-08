@@ -21,6 +21,7 @@ The contract between the two is the input format in `docs/policy-engine/ARCHITEC
 | `output.json` | Example pipeline output |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
+| `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
 | `.agents/skills/` | Workflows every agent must follow (below) |

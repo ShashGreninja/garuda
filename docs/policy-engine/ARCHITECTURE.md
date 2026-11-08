@@ -35,8 +35,9 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
+| `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 
-Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md).
+Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [PLAN-f020202.md](PLAN-f020202.md).
 
 ## Input contract
 
@@ -193,3 +194,134 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
+
+## Recurring payments and batching (`f020202`)
+
+`policy-engine batch <plan|setup|run|revoke|clear-pending|calibrate>`. A **mandate** is a standing instruction: pay this payee this amount every interval, from a start date, for N cycles. A **cycle** is one due date of one mandate. An **execution day** is one group of payments that go out together.
+
+### Input: `mandates.json`
+
+```json
+{ "payer": "savings",
+  "mandates": [
+    { "id": "rent", "payee": "alice", "amount": "0.1",
+      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
+```
+
+- One payer per file. `payee` and `amount` follow the [input contract](#input-contract) rules. Unknown fields are rejected.
+- `id`: `[a-z0-9_-]`, 1-32 characters, unique in the file. Progress is recorded per (chain, payer, id).
+- `start`: `YYYY-MM-DD`, UTC, years 2000-2199.
+- `every`: `daily`, `weekly`, `monthly` or `<n>d` (1-366). `monthly` keeps the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar).
+- `cycles`: 1-1000. At most 2,000 mandates and 20,000 payments per file.
+- A payee name must be in the payee list (`batch` never prompts to add one). An unsaved address is a one-off payee with no cap, shown as such.
+
+### Modules (`src/batch/`)
+
+| Module | Job |
+|---|---|
+| `mandate.rs` | Strict parsing, calendar arithmetic, `due(cycle)`, `fingerprint()` |
+| `profile.rs` | `GasProfile`: measured gas per chain; `fit_linear`; `TX_GAS_CAP` (2^24), `TXPOOL_MAX_TX_BYTES` (128 KiB) |
+| `calibrate.rs` | Measures a profile from receipts on a throwaway anvil fork of the target chain |
+| `plan.rs` | The pure decider: payments, execution days, per-day batch split, totals, break-even, notes |
+| `explain.rs` | The plan report and the plain-language BatchPayer vs EIP-7702 explanation |
+| `abi.rs` | Embedded bytecode (`policy-engine/contracts/bytecode/*.hex`), `pay(address[],uint256[])` calldata, CREATE2 executor address |
+| `chain.rs` | The `cast` calls batching needs, under the same rules as `cast.rs` |
+| `state.rs` | `batch.json`: setups, profiles, per-mandate progress |
+| `run.rs` | The commands, the run approval screen, execution and recording |
+
+### Contracts (`policy-engine/contracts/`, solc 0.8.30 pinned, no dependencies)
+
+| Contract | Role |
+|---|---|
+| `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. |
+| `BatchExecutor` | EIP-7702 delegate shared by every payer on a chain, deployed at a fixed CREATE2 address through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt 0. `pay` only accepts `msg.sender == address(this)` (the account's own self-call). Stateless. Has `receive()` so the delegated account still accepts ETH. |
+| `RecurringPayment` | The "one contract per mandate" baseline. Only measured, never deployed by the engine. |
+
+`tests/batch_anvil.rs` fails if the embedded hex differs from `forge inspect`.
+
+### Gas profile and calibration
+
+`batch calibrate` (and `plan`/`setup`/`run` when the saved profile is missing or older than 30 days) starts `anvil --fork-url <source> --enable-tx-gas-limit`, creates a throwaway keystore in a temp HOME, funds it on the fork, and measures from receipts:
+
+| Field | Measured as |
+|---|---|
+| `plainExisting`, `plainNew` | One transfer to an existing and to an empty account |
+| `recurring.{deploy, firstPay, nextPay}` | Deploying `RecurringPayment` and calling `pay()` twice |
+| `batchPayer.setup` | Deploying `BatchPayer` |
+| `batchPayer/executor.{fixed, perExisting}` | Batches of 1, 10 and 20 existing payees, fitted to a line (rejected if any point is off by more than 1%) |
+| `.perNew` | A batch of 1 empty payee, minus `fixed` |
+| `executor.setup` | The EIP-7702 delegation transaction |
+| `executor.sharedDeploy` | Deploying the BatchExecutor through the CREATE2 deployer |
+| `stateGasMetered` | `plainNew > plainExisting` (true only under EIP-8037) |
+
+The fork source is Sepolia's built-in public RPC, or the local anvil URL, never `POLICY_RPC_URL` (anvil only takes the fork URL in argv). The block gas limit is re-read from the real chain on every use.
+
+Measured 2026-11-08 (anvil 1.9.0):
+
+| | osaka (mainnet rules) | Sepolia fork (Glamsterdam, EIP-8037) |
+|---|---|---|
+| Plain transfer, existing / new account | 21,000 / 21,000 | 21,000 / 204,600 |
+| `RecurringPayment` deploy / first pay / next pay | 359,766 / 53,244 / 36,144 | 2,399,330 / 143,964 / 46,044 |
+| `BatchPayer` deploy | 287,757 | 1,898,917 |
+| `BatchPayer` per batch: fixed + per existing / per new payee | 22,369 + 10,150 / 35,150 | 22,369 + 12,898 / 196,498 |
+| EIP-7702 delegation / executor deploy | 36,844 / 256,288 | 58,061 / 1,675,490 |
+| Executor per batch: fixed + per existing | 22,362 + 10,150 | 16,362 + 12,898 |
+| Block gas limit | 60,000,000 | 200,000,000 |
+
+### The decision (`plan.rs`)
+
+1. **Payments:** every unpaid cycle of every mandate, sorted by due date. Only the first payment ever to an empty account is marked `creates_account`, whichever mandate makes it.
+2. **Execution days:** greedy from the earliest due date; a day takes every payment due within `--align-days` (default 0) after its first. Payments are never late, and are early by at most `--align-days`.
+3. **Per day and method:** a payment is a batch candidate if its payee has no code and it costs less inside a batch than alone (`perExisting`/`perNew` < `plainExisting`/`plainNew`). Candidates are sorted by saving and packed into batches up to the limits below. A batch is kept only if its total saving exceeds `fixed`; everything else is a separate transfer.
+4. **Limits per batch transaction:**
+   - regular gas ≤ 95% of 2^24 (EIP-7825);
+   - total gas ≤ `--block-share` (default 25%) of the block gas limit;
+   - calldata ≤ 128 KiB − 2 KiB (geth's default tx-pool size limit);
+   - without EIP-8037 all gas is regular, so both caps apply to everything. Under EIP-8037, account-creation gas is state gas outside the 2^24 cap but inside the block share.
+5. **Totals over the whole schedule:** plain; one contract per mandate (deploy each mandate with cycles left, first and later `pay()`, plus the contract-call new-account surcharge); BatchPayer (setup unless already verified on chain); EIP-7702 (delegation unless delegated, plus the executor deploy unless it exists).
+6. **Baseline:** the cheaper of plain and one-contract-per-mandate.
+7. **Break-even:** the first execution day where the method's cumulative cost (setup up front) is at or below the baseline's cumulative cost; none if the method's final total is above the baseline's.
+8. **Recommendation:** batch with the cheapest method that beats the baseline and batches at least one payment; otherwise don't batch. The user chooses the method in `batch setup` regardless.
+9. **Rules of thumb printed with the plan:** minimum payees for one batch to beat separate transfers (`fixed / (plain − perExisting) + 1`), payees per day needed to recover setup within the schedule's cycles, and days needed with 5 payees.
+
+Decisions are made in gas units, so they don't depend on the gas price (see INADEQUACIES).
+
+### Commands
+
+| Command | Sends | What it does |
+|---|---|---|
+| `batch plan <file>` | Nothing | Report: totals for all four ways, break-even day, recommendation, rules of thumb, notes. Suggests `--align-days 3` or `7` when that would make batching win. |
+| `batch setup <file>` | Deploy or delegation | Prints the plan and both plain-language explanations, then a menu (BatchPayer, EIP-7702, Cancel; default Cancel). An approval screen, then `cast send`. EIP-7702 is not offered if the payer already has other code. |
+| `batch run <file>` | Payments | Pays every unpaid cycle due on or before today (UTC), plus up to `--align-days` early. One approval screen for every transaction. |
+| `batch revoke <file>` | EIP-7702 only | Delegates to the zero address (clears the code). For BatchPayer, only forgets it. |
+| `batch clear-pending <file> <id> [--tx <hash>]` | Nothing | Resolves cycles with an unknown outcome: by receipt if a hash is known; otherwise the user says, and "not paid" needs the policy password if one is set. |
+| `batch calibrate` | Nothing (fork only) | Measures and saves the profile. |
+
+### `batch run` flow
+
+```
+mandates.json + store (locked) + batch.json
+  → setup check          BatchPayer: code hash + owner() == payer; 7702: code == 0xef0100 || executor
+  → due payments         unpaid cycles with due <= today (+ align), in order per mandate
+  → resolve::build       per payment; weekly total includes earlier payments in this run
+  → policy::allows(false) per payment → over_cap_warning for each breach → one authorize_override
+  → plan::day_plan       same split as `batch plan`
+  → cast estimate        per batch; a batch whose estimate >= its payments sent separately,
+                         or (no EIP-8037) > 2^24, is sent as separate transfers instead
+  → cast::preflight      per separate transfer
+  → balance check        sum(values) + sum(gas limit × max fee)
+  → render_run + confirm
+  → per transaction: store.reserve each payment → send → store.settle each → batch.json
+```
+
+- **Order:** separate transfers that create an account, then batches, then the other separate transfers. Execution stops at the first revert or error, so a mandate's later cycle is never paid before an earlier one.
+- **Recording:** a mined batch settles every ledger entry with the same receipt. A revert marks them reverted and pays no cycle. An error leaves the entries pending and marks the cycles pending in `batch.json`, which blocks the mandate until `clear-pending`.
+- **Approval screen:** sender and every payee as full addresses; per payment the amount, mandate id, cycle n/N, due date with OVERDUE/today/EARLY, cap usage or "one-off payee: no cap applies", a loud line for an overridden cap, and "creates it" for new accounts; per transaction the gas upper bound; the balance before and after (lower bound); the batched vs separate gas; "all or nothing"; the testnet notice.
+
+### `batch.json`
+
+Beside `store.json` (`state::path_for`), 0600, atomic rename, read and written only while the store lock is held.
+
+- **`setups`:** `{chainId, payer, kind: batchPayer|delegated, contract, codeHash, txHash}`.
+- **`profiles`:** one `GasProfile` per chain.
+- **`progress`:** `{chainId, payer, mandate, fingerprint, paid, pending[]}`. The fingerprint covers payee, amount, start and interval (not the cycle count), so a changed schedule under the same id is refused, and a mandate can be extended.
