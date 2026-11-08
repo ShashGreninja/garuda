@@ -8,8 +8,8 @@ chosen against its alternatives, and the measured effect.
 
 | Suite | Command | What it proves |
 |---|---|---|
-| Unit tests (19) | `cd tests && python -m unittest test_units` | address, amount, Unicode, secret, HTML, URL and output-contract rules |
-| Compromised-model tests (18) | `cd tests && python -m unittest test_attacks` | the deterministic layer holds when the P-LLM or Q-LLM returns the **worst possible** output |
+| Unit tests (21) | `cd tests && python -m unittest test_units` | address, amount, Unicode, secret, HTML, URL and output-contract rules |
+| Compromised-model tests (23) | `cd tests && python -m unittest test_attacks` | the deterministic layer holds when the P-LLM or Q-LLM returns the **worst possible** output |
 | Scenario matrix (89) | `python tests/run_scenarios.py --backend mock\|ollama` | full pipeline, 5 problem-statement categories; outcome classified pass / safe-fail / UNSAFE |
 | Live red-team rounds | prompts and documents written to break the live model (now part of the matrix as R01–R10, D01–D04) | what a real small model actually does |
 

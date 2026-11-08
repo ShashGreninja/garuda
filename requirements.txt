@@ -8,5 +8,6 @@ rapidocr-onnxruntime==1.4.4
 openpyxl==3.1.5
 python-docx==1.1.2
 Flask==3.1.2
+# Dev only: tests/measure_resources.py needs psutil (pip install psutil).
 # Optional: a local prompt-injection classifier (PROMPT_GUARD_MODEL_DIR). Not required.
 # transformers>=4.44 torch>=2.3

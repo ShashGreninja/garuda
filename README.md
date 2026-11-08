@@ -5,7 +5,9 @@ into reviewed input files for the team's **policy engine** (branch `f0102`, `pol
 resolves names, applies caps, shows the exact transaction and signs with the user's own Foundry keystore.
 **This package cannot sign, broadcast or read a key.**
 
+- **Start here: [docs/PROJECT-GUIDE.md](docs/PROJECT-GUIDE.md)**: features, complete flow with diagram, decisions, file map
 - Architecture, data flow, component access table, design decisions: **[docs/LLM-ARCHITECTURE.md](docs/LLM-ARCHITECTURE.md)**
+- Model parameters, storage, RAM, speed, phone-sized models and a mobile plan: **[docs/DEPLOYMENT-AND-MOBILE.md](docs/DEPLOYMENT-AND-MOBILE.md)**
 - Attacks tested, failures found and fixed, trade-offs, remaining weaknesses: **[docs/FAILURE-ANALYSIS.md](docs/FAILURE-ANALYSIS.md)**
 - Test evidence: `results/scenarios-mock.md` (offline) and `results/scenarios-ollama.md` (live `qwen2.5:3b`)
 - **Hands-on walkthrough with expected results for every step: [docs/TRY-IT-YOURSELF.md](docs/TRY-IT-YOURSELF.md)**
@@ -111,7 +113,7 @@ fails the run.
 
 ## Existing components used
 
-Ollama with Qwen2.5 (Apache-2.0), PyMuPDF (AGPL), RapidOCR/ONNX Runtime (Apache-2.0), pydantic, eth-utils,
+Ollama (MIT) with Qwen2.5 (the default 3B is under the Qwen Research License, non-commercial; 0.5B, 1.5B and 7B are Apache-2.0, see docs/DEPLOYMENT-AND-MOBILE.md), PyMuPDF (AGPL), RapidOCR/ONNX Runtime (Apache-2.0), pydantic, eth-utils,
 mnemonic (BIP-39 word list), openpyxl, python-docx, Flask, and an installed Chrome/Edge (optional) for the
 headless render check. Code reused from team branches is listed in the architecture doc, section 11. Signing, caps and approval are done by the team's Rust policy engine
 with Foundry `cast` and the user's keystore.

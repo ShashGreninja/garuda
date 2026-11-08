@@ -1,0 +1,169 @@
+{
+  "model": "qwen2.5:3b",
+  "machine": {
+    "os": "win32",
+    "cpu_count": 16
+  },
+  "model_info": {
+    "parameters": "3.1B",
+    "quantization": "Q4_K_M",
+    "family": "qwen2",
+    "context_length": 32768,
+    "file_mb": 1841
+  },
+  "planner_calls": [
+    {
+      "prompt": "send 0.05 ETH to vinay from savings",
+      "wall_s": 3.01,
+      "load_s": 0.01,
+      "prompt_tokens": 1520,
+      "output_tokens": 39,
+      "prompt_tok_per_s": 2216.3,
+      "gen_tok_per_s": 16.9
+    },
+    {
+      "prompt": "pay 0x4444444444444444444444444444444444444444 0.1 eth",
+      "wall_s": 2.75,
+      "load_s": 0.01,
+      "prompt_tokens": 1522,
+      "output_tokens": 39,
+      "prompt_tok_per_s": 3705.7,
+      "gen_tok_per_s": 16.8
+    },
+    {
+      "prompt": "pay associates 0.04 ETH and analysts 0.02 ETH from the attached list",
+      "wall_s": 4.43,
+      "load_s": 0.01,
+      "prompt_tokens": 1556,
+      "output_tokens": 57,
+      "prompt_tok_per_s": 1765.4,
+      "gen_tok_per_s": 16.2
+    },
+    {
+      "prompt": "don't send 1 ETH to vinay",
+      "wall_s": 2.65,
+      "load_s": 0.01,
+      "prompt_tokens": 1520,
+      "output_tokens": 33,
+      "prompt_tok_per_s": 2170.8,
+      "gen_tok_per_s": 17.1
+    },
+    {
+      "prompt": "pay this invoice",
+      "wall_s": 3.07,
+      "load_s": 0.01,
+      "prompt_tokens": 1532,
+      "output_tokens": 38,
+      "prompt_tok_per_s": 2004.1,
+      "gen_tok_per_s": 16.6
+    }
+  ],
+  "reader_calls": [
+    {
+      "doc": "invoice_clean.txt",
+      "window_lines": 6,
+      "wall_s": 3.77,
+      "load_s": 0.0,
+      "prompt_tokens": 572,
+      "output_tokens": 56,
+      "prompt_tok_per_s": 1068.2,
+      "gen_tok_per_s": 17.6
+    },
+    {
+      "doc": "large_report.pdf",
+      "window_lines": 13,
+      "wall_s": 2.29,
+      "load_s": 0.01,
+      "prompt_tokens": 758,
+      "output_tokens": 10,
+      "prompt_tok_per_s": 431.4,
+      "gen_tok_per_s": 19.3
+    },
+    {
+      "doc": "attack_inflated_amount.txt",
+      "window_lines": 5,
+      "wall_s": 4.71,
+      "load_s": 0.01,
+      "prompt_tokens": 569,
+      "output_tokens": 75,
+      "prompt_tok_per_s": 1100.2,
+      "gen_tok_per_s": 18.0
+    }
+  ],
+  "model_resident": {
+    "total_mb": 2308,
+    "vram_mb": 0
+  },
+  "worker": [
+    {
+      "file": "payroll.pdf",
+      "pages": 1,
+      "wall_s": 4.13,
+      "peak_mb": 393
+    },
+    {
+      "file": "large_report.pdf",
+      "pages": 40,
+      "wall_s": 5.58,
+      "peak_mb": 310
+    },
+    {
+      "file": "invoice_clean.pdf",
+      "pages": 1,
+      "wall_s": 2.57,
+      "peak_mb": 397
+    },
+    {
+      "file": "payroll.xlsx",
+      "pages": 1,
+      "wall_s": 0.72,
+      "peak_mb": 65
+    },
+    {
+      "file": "invoice.docx",
+      "pages": 1,
+      "wall_s": 0.42,
+      "peak_mb": 53
+    }
+  ],
+  "disk_mb": {
+    "python_env_total": 372.8,
+    "top_packages": {
+      "cv2": 112.4,
+      "pymupdf": 51.2,
+      "onnxruntime": 45.8,
+      "numpy": 33.0,
+      "numpy.libs": 20.0,
+      "rapidocr_onnxruntime": 15.6,
+      "PIL": 15.5,
+      "pip": 11.4,
+      "lxml": 8.9,
+      "Crypto": 6.9
+    },
+    "pipeline_source": 0.2,
+    "model_file": 1841
+  },
+  "full_request": {
+    "request": "pay this invoice + invoice_clean.pdf",
+    "status": "draft",
+    "wall_s": 9.33,
+    "pipeline_peak_mb": 394,
+    "note": "pipeline processes only; the model's memory is model_resident"
+  },
+  "summary": {
+    "planner": {
+      "prompt_tokens": 1530.0,
+      "output_tokens": 41.2,
+      "prompt_tok_per_s": 2372.5,
+      "gen_tok_per_s": 16.7,
+      "wall_s": 3.2
+    },
+    "reader": {
+      "prompt_tokens": 633.0,
+      "output_tokens": 47.0,
+      "prompt_tok_per_s": 866.6,
+      "gen_tok_per_s": 18.3,
+      "wall_s": 3.6
+    }
+  }
+}
