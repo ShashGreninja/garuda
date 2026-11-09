@@ -83,6 +83,13 @@ check_chain() {
   local got
   got="$(cast chain-id 2>/dev/null)" || die "can't reach the $NETWORK RPC"
   if [[ "$got" != "$CHAIN" ]]; then die "RPC is on chain $got, expected $NETWORK ($CHAIN)"; fi
+  # HUB exported by hand skips the deployments file, so read the rest from the hub itself.
+  if [[ -n "${HUB:-}" && -z "${DELEGATE:-}" ]]; then
+    DELEGATE="$(cast call "$HUB" "delegate()(address)")" || die "can't read delegate() from HUB $HUB"
+  fi
+  if [[ -n "${HUB:-}" && -z "${TOKEN:-}" ]]; then
+    TOKEN="$(cast call "$HUB" "token()(address)")" || die "can't read token() from HUB $HUB"
+  fi
 }
 
 signer() {
@@ -120,6 +127,7 @@ confirm() {
 send() {
   local out hash
   out="$(cast send "$@" "${SIGNER[@]}" --chain "$CHAIN" --json)" || die "cast send failed"
+  [[ -n "$out" ]] || die "cast send stopped before sending anything"
   hash="$(jq -r '.transactionHash' <<<"$out")"
   if [[ "$(jq -r '.status' <<<"$out")" != "0x1" ]]; then die "transaction reverted: $hash"; fi
   say "  mined: $hash"
@@ -244,12 +252,12 @@ create() {
 cmd_propose() {
   local payer="${1:?usage: propose <payer> <token|eth> <amount> <everyDays> [firstDue]}"
   local token every first dec base sym out id topic
-  token="$(token_of "${2:?token}")"
   every="${4:?everyDays}"
   [[ "$every" =~ ^[0-9]+$ ]] && ((every >= 1 && every <= 365)) || die "everyDays must be 1-365"
   need_hub
   signer
   check_chain
+  token="$(token_of "${2:?token}")"
   dec="$(decimals_of "$token")"
   sym="$(symbol_of "$token")"
   base="$(cast parse-units "${3:?amount}" "$dec")"
@@ -291,6 +299,7 @@ cmd_delegate() {
   esac
   say "EIP-7702: your wallet $FROM will run $DELEGATE's code."
   say "Only the hub can make it pay, and only for plans you accept. Undo any time with \`recurring revoke\`."
+  if [[ -n "${ACCOUNT:-}" ]]; then say "The signed authorization goes to the RPC with the transaction."; fi
   confirm
   if [[ -z "${ACCOUNT:-}" ]]; then
     # anvil dev accounts are unlocked: cast can't sign an authorization without a key, so set the
@@ -299,7 +308,9 @@ cmd_delegate() {
     cast rpc anvil_setCode "$FROM" "0xef0100${DELEGATE#0x}" >/dev/null
   else
     # A 0-value transaction to yourself that carries the authorization (signed by the same keystore).
-    send "$FROM" --auth "$DELEGATE" >/dev/null
+    # --force skips cast's own "authorization goes to the RPC" prompt: confirm above already asked,
+    # and without a terminal that prompt aborts.
+    send "$FROM" --auth "$DELEGATE" --force >/dev/null
   fi
   [[ "$(delegation_state "$FROM")" == ours ]] || die "delegation did not take effect"
   say "Delegated."
@@ -315,7 +326,7 @@ cmd_revoke() {
     anvil_only "the unsigned delegation shortcut"
     cast rpc anvil_setCode "$FROM" 0x >/dev/null
   else
-    send "$FROM" --auth "$ZERO" >/dev/null
+    send "$FROM" --auth "$ZERO" --force >/dev/null # --force: see cmd_delegate
   fi
   [[ "$(delegation_state "$FROM")" == none ]] || die "revoke did not take effect"
   say "Revoked."
@@ -330,8 +341,18 @@ cmd_accept() {
   read_plan "$id"
   must_be "$P_PAYER" payer
   [[ "$P_STATUS" == 1 ]] || die "plan $id is ${STATUS_NAMES[$P_STATUS]}, not Proposed"
+  # accept() moves a first due day that has passed to today; show the day it will really use.
+  local today proposed_first=""
+  today="$(chain_today)"
+  if ((P_PERIOD < today)); then
+    proposed_first="$P_PERIOD"
+    P_PERIOD="$today"
+  fi
   say "Accept this plan? You will be charged automatically on every due day:"
   print_plan "$id"
+  if [[ -n "$proposed_first" ]]; then
+    say "  NOTE: the proposed first due day ($(day_to_date "$proposed_first")) has passed, so the first charge is today."
+  fi
   say "  paid by     ${MODE_NAMES[$mode]}"
   if [[ "$mode" == 2 && "$(delegation_state "$FROM")" != ours ]]; then
     say "  WARNING: $FROM is not delegated yet. Run \`recurring delegate\` first or charges will fail."
@@ -442,8 +463,9 @@ report() {
 
 cmd_mint() {
   anvil_only mint
-  [[ -n "${TOKEN:-}" ]] || die "TOKEN not set"
   signer
+  check_chain
+  [[ -n "${TOKEN:-}" ]] || die "TOKEN not set"
   local to="${1:?usage: mint <to> <amount>}" dec
   dec="$(decimals_of "$TOKEN")"
   send "$TOKEN" "mint(address,uint256)" "$to" "$(cast parse-units "${2:?amount}" "$dec")" >/dev/null

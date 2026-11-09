@@ -13,7 +13,7 @@ Recurring payments on Sepolia or a local anvil. One contract holds every plan; a
 | `contracts/bin/recurring` | The `cast` front end: deploy, propose, approve, delegate/revoke (EIP-7702), accept, set-mode, pause, resume, cancel, show, status, process; anvil-only mint and warp |
 | `contracts/bin/demo-anvil.sh` | End-to-end run on a local anvil with its unlocked dev accounts: both modes, a failing payer, time travel |
 | `contracts/bot/process-due.sh` | Keeper for cron: runs `recurring process`. Keystore only, Sepolia or anvil only |
-| `contracts/deployments/<network>.env` | `HUB`, `TOKEN`, `DELEGATE` written by `recurring deploy` (`anvil.env` is gitignored) |
+| `contracts/deployments/<network>.env` | `HUB`, `TOKEN`, `DELEGATE` written by `recurring deploy` (`anvil.env` is gitignored). With `HUB` exported instead, `TOKEN` and `DELEGATE` are read from the hub (`token()`, `delegate()`) |
 
 ## Plan record
 
@@ -84,8 +84,8 @@ Every command checks the RPC's chain ID first, and reads plan terms from the cha
 | Admin | `deploy <owner> [token] [maxToken] [maxEth]` | `forge create RecurringPayments` (and `MockUSDC` on anvil) |
 | Payee | `propose <payer> <token\|eth> <amount> <everyDays> [YYYY-MM-DD]` | `cast send hub propose(...)`; prints the plan id from the `PlanProposed` log |
 | Payer, batch-payer | `approve <amount>` | `cast send token approve(hub, amount)`; a bounded amount is suggested |
-| Payer, 7702 | `delegate` / `revoke` | `cast send <self> --auth <delegate>` / `--auth 0x0`; refuses if the wallet already runs other code unless `FORCE=1` |
-| Payer | `accept <id> batch\|7702` | `cast send hub accept(id, mode)`; warns if not delegated or the allowance is below one payment |
+| Payer, 7702 | `delegate` / `revoke` | `cast send <self> --auth <delegate> --force` / `--auth 0x0 --force` (`--force` skips cast's own prompt; `confirm` has already asked); refuses if the wallet already runs other code unless `FORCE=1` |
+| Payer | `accept <id> batch\|7702` | `cast send hub accept(id, mode)`; shows today as the first charge when the proposed first day has passed; warns if not delegated or the allowance is below one payment |
 | Payer | `set-mode`, `pause`, `resume` | `cast send hub setMode/pausePlan/resumePlan` |
 | Payer or payee | `cancel <id>` | `cast send hub cancelPlan(id)` |
 | Anyone (keeper) | `process [chunk] [rounds]` | `cast call hub pendingWork()`, then `cast send hub processDue(chunk)` until false; prints paid/FAILED per plan from the logs |
