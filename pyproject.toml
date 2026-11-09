@@ -1,0 +1,52 @@
+[project]
+name = "ethereum-foundation-pipeline"
+version = "0.1.0"
+description = "Natural-language pipeline (P-LLM, interpreter, Q-LLM) that feeds the policy engine"
+readme = "README.md"
+authors = [
+    { name = "Adarsh_Jha", email = "jhaadarsh4851@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "detect-secrets>=1.5.0",
+    "dotenv>=0.9.9",
+    "eth-hash[pycryptodome]>=0.8.0",
+    "eth-utils>=6.0.0",
+    "jsonschema>=4.26.0",
+    "langchain-core>=1.7.6",
+    "langchain-huggingface>=1.2.3",
+    "langchain-ollama>=1.1.0",
+    "langchain-openai>=1.7.4",
+    "langchain-text-splitters>=1.1.3",
+    "langgraph>=1.2.20",
+    "mnemonic>=0.21",
+    "pydantic==2.14.3",
+]
+
+[tool.uv]
+# The code lives in pipeline/ and is run with `uv run python -m pipeline`, not installed as a package.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["pipeline/tests"]
+# Legacy tests for the pre-rebuild pllm/interpreter/qllm modules (listed in docs/pipeline/TO_DELETE.md).
+addopts = """
+  --ignore=pipeline/tests/test_interpreter.py
+  --ignore=pipeline/tests/test_interpreter_qllm.py
+  --ignore=pipeline/tests/test_interpreter_qllm_ollama.py
+  --ignore=pipeline/tests/test_planner_failover.py
+  --ignore=pipeline/tests/test_planner_ollama.py
+  --ignore=pipeline/tests/test_qllm.py
+  --ignore=pipeline/tests/test_qllm_ollama.py
+"""
+markers = [
+  "live: calls OpenRouter with the key in pipeline/.env; runs only with PIPELINE_LIVE_TESTS=1",
+]
+filterwarnings = [
+  "ignore::DeprecationWarning:langsmith.*",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
