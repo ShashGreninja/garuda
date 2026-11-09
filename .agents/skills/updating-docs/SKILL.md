@@ -32,7 +32,7 @@ Each component has its own folder with the same files:
 
 - **Pick the folder** by the paths the change touches. A change touching both components updates both folders.
 - **`docs/pipeline/` doesn't exist yet.** Create it with the pipeline's first documented change, using the same file set. Don't create empty placeholders before then.
-- **The `output.json` contract lives in one place:** `docs/policy-engine/ARCHITECTURE.md#input-contract`. The pipeline docs link to it rather than copying it. A contract change updates that section, adds a DECISIONS entry in **both** folders and opens an ISSUES row in the other folder for the follow-up.
+- **The `output.json` contract lives in one place:** `docs/PIPELINE-OUTPUT.md` (shared by both components; not under either folder). Every other doc links to it rather than copying it. A contract change updates that file (including its intent registry), adds a DECISIONS entry in **both** folders and opens an ISSUES row in the other folder for the follow-up.
 
 ## What goes where (each folder)
 

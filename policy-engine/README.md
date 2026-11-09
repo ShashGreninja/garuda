@@ -2,13 +2,13 @@
 
 The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it with Foundry's `cast` on Sepolia or a local anvil chain.
 
-`output.json` is the contract between the pipeline and the engine:
+The pipeline hands the engine one JSON file per request. Its `intent` field says what kind of request it is, and the engine runs `pay` today:
 
 ```json
-{ "payer": "savings", "payee": "alice", "amount": "1.0" }
+{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-`payee` is either a saved name or a full `0x` address. Unknown fields, malformed addresses and amounts with more than 18 decimals are rejected. The full rules are in [ARCHITECTURE.md](../docs/policy-engine/ARCHITECTURE.md#input-contract).
+Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 10 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. It checks `recurring` files but doesn't run them yet. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -80,10 +80,12 @@ cargo run -- payee list
 ## Run a payment
 
 ```sh
-cargo run -- run output.json --network sepolia
+cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia
 ```
 
 The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
+
+With several payees, the screen lists each one with its own amount and cap usage, followed by totals for the whole request. When more than one payee is over a cap, a single policy password covers all of them. One `y` sends the payments one at a time, in file order. If a send fails, the engine stops there: later payments aren't sent, and earlier ones stay sent.
 
 ## Networks and RPC
 
@@ -115,10 +117,50 @@ In another terminal, add the anvil payer and payee, then run:
 ```sh
 cargo run -- payer add savings <anvil-address> savings
 cargo run -- payee add alice <anvil-address> --tx-cap 0.5 --weekly-cap 1
-cargo run -- run output.json --network anvil
+cargo run -- run ../../pipeline-outputs/valid/pay.json --network anvil
 ```
 
 The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.
+
+## Recurring payments
+
+A mandate is a standing payment: pay this payee this amount every interval, starting on a date, for a set number of cycles. List them in a `mandates.json` file:
+
+```json
+{ "payer": "savings",
+  "mandates": [
+    { "id": "rent", "payee": "alice", "amount": "0.1",
+      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
+```
+
+`every` is `daily`, `weekly`, `monthly` or a number of days such as `14d`. Dates are UTC. Payee names must already be in your payee list.
+
+`batch` also takes the pipeline's `recurring` output (see [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json)). Each payee in it becomes one mandate, named after the payee.
+
+### Should you batch?
+
+```sh
+cargo run -- batch plan mandates.json --network sepolia
+```
+
+This sends nothing. It measures gas on a local anvil fork of the network and prices the whole schedule four ways: separate transfers, one recurring contract per mandate, a BatchPayer contract, and an EIP-7702 delegated wallet. It recommends batching only when that beats the cheaper of the first two, and it names the execution day where batching breaks even. Payments due on different days batch together only if you let them go a few days early with `--align-days`.
+
+Sepolia uses Glamsterdam gas pricing, where deploying a contract is expensive, so batching there usually needs many payees a day or many cycles. The plan prints the numbers for your schedule.
+
+### Set it up and pay
+
+```sh
+cargo run -- batch setup mandates.json --network sepolia
+cargo run -- batch run mandates.json --network sepolia
+```
+
+`setup` explains both batching methods and their risks, then lets you pick one or cancel. The BatchPayer contract is the safer choice. The EIP-7702 delegation costs less, but it lets code act for your whole wallet until you run `batch revoke`.
+
+`run` pays every cycle that's due. It checks the caps for each payment, shows one approval screen with every payment and full addresses, and sends nothing until you answer `y`. If a send fails and the outcome is unknown, those cycles stay blocked until you run `batch clear-pending`.
+
+Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycle of each mandate. The earlier ones are listed on the approval screen and never paid. `batch pause <file> <id>` stops one mandate. `batch resume <file> <id>` starts it again and skips the cycles it missed while paused, unless you add `--pay-missed`.
+
+`batch calibrate` measures gas again. Progress and the gas measurements live in `batch.json`, next to `store.json`. Don't commit it.
 
 ## Tests
 
@@ -127,6 +169,12 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`.
+
+`tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
+
+```sh
+cd ../contracts && forge test
+```
 
 ## Store
 

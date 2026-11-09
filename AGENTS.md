@@ -12,15 +12,17 @@ Two parts, connected by one JSON file:
    - Enforces per-transaction and weekly caps, with an override through the policy password.
    - Shows an approval screen, then sends with Foundry's `cast` on a testnet.
 
-The contract between the two is the input format in `docs/policy-engine/ARCHITECTURE.md#input-contract`.
+The contract between the two is the pipeline output format in `docs/PIPELINE-OUTPUT.md` ("contract" here never means a smart contract).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `output.json` | Example pipeline output |
+| `pipeline-outputs/` | Example pipeline outputs: `valid/` (`pay.json`, `recurring.json`) and `invalid/` (examples the engine must reject) |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
+| `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
+| `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
 | `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
@@ -42,7 +44,8 @@ You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry
 | When | Read |
 |---|---|
 | Committing or pushing | `.agents/skills/commit-and-push/SKILL.md` |
-| Opening, reviewing or merging a PR | `.agents/skills/create-pr/SKILL.md` |
+| Opening a PR (only to request a merge) | `.agents/skills/create-pr/SKILL.md` |
+| Reviewing or merging a PR | `.agents/skills/merge-pr/SKILL.md` |
 | Changing docs or a README | `.agents/skills/updating-docs/SKILL.md` |
 
 Claude Code loads these automatically as skills. Other agents must open and follow the file.
@@ -56,7 +59,8 @@ The skills require the **humanizer** (MIT, [blader/humanizer](https://github.com
 
 - **Branches nest by name:** `f01` → `f0102` → `f010201`. A branch's PR targets its nearest existing parent (`f010201` → `f0102`); a top-level branch targets `main`.
 - **Never commit directly to `main`.**
-- **Only Ashmit1707 and rirzoo merge PRs.** Everyone else opens the PR and requests their review. An agent must check `gh api user --jq .login` before merging and refuse for anyone else, even if asked.
+- **A PR is a merge request.** Open one only when the branch is ready and a merge is being requested now: no draft or work-in-progress PRs.
+- **Only rirzoo, ShashGreninja (Shashwat) and Klaidoscope14 (Chaitanya) review and merge PRs.** Whoever opens a PR is its assignee and must declare exactly one of them as its merger (`Merger: <login>` in the body); only that merger reviews and merges it. A merger may declare themselves and merge their own PR. An agent must check `gh api user --jq .login` before approving or merging and refuse for anyone but the declared merger, even if asked.
 - **No AI attribution** in commits or PRs: no `Co-Authored-By: Claude`, no "Generated with ...".
 - **Shared files:** `policy-engine/engine/src/{types.rs,lib.rs,main.rs}` are the contract between branches. Change them only after telling the other branch's owner, and say so in the PR.
 
