@@ -46,3 +46,7 @@ With Foundry 1.9.0, OpenZeppelin v5.4.0 and forge-std v1.10.0 (git submodules un
 - **Choice:** `Mode.BatchPayer` is now `Mode.Allowance`, and `bin/recurring` takes `allowance` where it took `batch` (`accept`, `set-mode`). The enum value stays 1, so the ABI and existing plans don't change. Charges made by `processDue` are not counted by the policy engine's caps or ledger: recorded in INADEQUACIES, with engine integration left to I1 and I2.
 - **Why:** the policy engine's `BatchPayer` is a per-payer contract that pushes a batch; ours was an approve-and-pull mode with no batching, so the same word meant two things on `f0202_recurringpolicy`. The guards on hub charges are the payer's `accept`, which fixes payee, amount, token and interval on chain, and the hub's per-token `maxAmount`. Resolves the policy engine's I18 (its D45).
 - **Refines:** D2.
+
+### D14. `PLAN-f020201_smart_cont.md` is deleted (2026-11-09)
+- **Choice:** the branch plan is removed; ARCHITECTURE, DECISIONS, ISSUES and INADEQUACIES describe the contracts. It stays readable at `git show 7b490b2:docs/contracts/PLAN-f020201_smart_cont.md`.
+- **Why:** the branch has landed and the plan had gone stale. Same change as the policy engine's D58.

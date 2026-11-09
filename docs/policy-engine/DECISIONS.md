@@ -362,3 +362,8 @@ The pipeline writes either a name or an address into `payee`:
 - **Why:** recurring payments should have one input, the format the pipeline produces and `docs/PIPELINE-OUTPUT.md` specifies; two formats meant two parsers and two sets of rules for the same thing.
 - **Cost:** no `<n>d` intervals, no paying one payee twice in a file, no chosen ids. Progress in an existing `batch.json` recorded under a hand-picked id isn't matched by the derived id, so such a mandate starts fresh (and is refused if its start is in the past).
 - **Supersedes:** the part of D41 that kept `mandates.json` for hand-written files.
+
+### D58. Branch PLAN files are deleted (2026-11-09)
+- **Choice:** `PLAN-f010201.md`, `PLAN-f010202.md`, `PLAN-f020202.md`, `PLAN-f020203_MultiSingle.md` and `PLAN-f020204_securitybugs.md` are removed, and ARCHITECTURE no longer lists them. `PLAN-f0103_output-decision.md` (the pipeline → engine handoff design behind D29, not implemented) is kept, renamed `HANDOFF-PLAN.md` and linked from ARCHITECTURE; D29's link to it uses the old name. The link to `PLAN-f020202.md` in ISSUES (I29) is left as written and points at the file as of commit `7b490b2`.
+- **Why:** the branches they planned have landed or been superseded; ARCHITECTURE, DECISIONS, ISSUES and INADEQUACIES describe the current state, and the plans had gone stale.
+- **Cost:** the deleted plans are only in git history, e.g. `git show 7b490b2:docs/policy-engine/PLAN-f020202.md`.
