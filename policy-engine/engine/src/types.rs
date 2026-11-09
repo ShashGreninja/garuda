@@ -3,13 +3,54 @@
 
 use alloy_primitives::{Address, U256};
 
-/// What `output.json` asks for, after parsing and validation (see `input.rs`).
+/// What a pipeline output asks for, after parsing and validation (see `input/`).
+/// The variant comes from the file's `intent`; screens and policy branch on the variant,
+/// never on the intent string.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Request {
+pub enum Request {
+    Pay(PayRequest),
+    Recurring(RecurringRequest),
+}
+
+/// `intent: "pay"`: one payer, one or more one-off payments (distinct payees).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PayRequest {
     /// Wallet name, looked up in the payer list.
     pub payer: String,
+    pub payments: Vec<Payment>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Payment {
     pub payee: PayeeRef,
     pub amount_wei: U256,
+}
+
+/// `intent: "recurring"`. Parsed and validated, not executed yet (I10).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecurringRequest {
+    pub payer: String,
+    pub payments: Vec<RecurringPayment>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecurringPayment {
+    pub payee: PayeeRef,
+    pub amount_wei: U256,
+    /// First payment date, a real calendar date in `YYYY-MM-DD` form.
+    pub start: String,
+    pub every: Every,
+    /// Total number of payments, including the first. At least 1.
+    pub count: u32,
+    /// The most any single deduction for this payee may be. At least `amount_wei`.
+    pub cap_wei: U256,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Every {
+    Day,
+    Week,
+    Month,
 }
 
 /// The single `payee` field, classified: `0x...` is an address, anything else a name.

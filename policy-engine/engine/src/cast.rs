@@ -137,6 +137,36 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
+/// `preflight` for every payment, then the check a batch needs on top: the balance must
+/// cover all payments plus all max gas fees together, not just each one alone.
+pub fn preflight_all(txs: &[ResolvedTx], net: &Network) -> Result<Vec<Preflight>> {
+    let pres = txs
+        .iter()
+        .map(|tx| preflight(tx, net))
+        .collect::<Result<Vec<_>>>()?;
+    let needed = txs
+        .iter()
+        .zip(&pres)
+        .try_fold(U256::ZERO, |sum, (tx, pre)| {
+            U256::from(pre.gas_units)
+                .checked_mul(pre.gas_price_wei)?
+                .checked_add(tx.amount_wei)?
+                .checked_add(sum)
+        })
+        .ok_or_else(|| anyhow!("payments plus gas do not fit in 256 bits"))?;
+    let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
+    if balance < needed {
+        bail!(
+            "insufficient funds: \"{}\" has {} ETH, but these {} payments plus gas need {} ETH",
+            txs[0].payer_name,
+            fmt_eth(balance),
+            txs.len(),
+            fmt_eth(needed)
+        );
+    }
+    Ok(pres)
+}
+
 /// `cast send` with --account (never --private-key), signed with preflight's gas limit and
 /// max fee so the node's balance check matches the one preflight did; parses the receipt.
 pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {

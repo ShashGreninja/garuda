@@ -167,3 +167,54 @@ fn anvil_says_it_is_not_real_money() {
     assert!(screen.contains("anvil (local test chain)"));
     assert!(screen.contains("anvil local chain (chain 31337): no real value"));
 }
+
+#[test]
+fn batch_shows_each_payee_with_its_own_amount() {
+    let alice = known_tx();
+    let mut one_off = known_tx();
+    one_off.payee_name = None;
+    one_off.payee_known = false;
+    one_off.payee_address = addr("0x0000000000000000000000000000000000000002");
+    one_off.amount_wei = eth("0.5").unwrap();
+    one_off.tx_cap_wei = None;
+    one_off.weekly_cap_wei = None;
+    let txs = [alice, one_off];
+
+    let screen = approval::render_all(&txs, &[preflight(), preflight()], &network());
+
+    let expected = "\
+You are about to send 0.75 ETH in total from \"savings\" to 2 payees on Sepolia (testnet).
+
+  From  savings
+        0x52908400098527886E0F7030069857D2E4169EE7
+
+  1. 0.25 ETH to alice
+     0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
+     ✓ Known payee
+     ✓ 50% of per-transaction cap (0.25 of 0.5 ETH)
+     ⚠ 90% of weekly cap (0.9 of 1 ETH)
+
+  2. 0.5 ETH to one-off payee
+     0x0000000000000000000000000000000000000002
+     ! One-off payee: no cap applies
+
+  1.5 ETH  ─── 0.75 ETH ───▶  ≥ 0.749916 ETH
+  before       payments       after gas
+
+  Gas, at most   0.000084 ETH (2 transactions, 42,000 units)
+  Total, at most 0.750084 ETH (payments + gas)
+  Sepolia testnet (chain 11155111): no real value";
+    assert_eq!(screen, expected);
+    for tx in &txs {
+        assert_full_addresses(&screen, tx);
+    }
+}
+
+#[test]
+fn batch_of_one_is_the_single_screen() {
+    let tx = known_tx();
+    assert_eq!(
+        approval::render_all(std::slice::from_ref(&tx), &[preflight()], &network()),
+        approval::render(&tx, &preflight(), &network())
+    );
+}
