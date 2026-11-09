@@ -1,0 +1,104 @@
+# Pipeline: Architecture
+
+The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/policy-engine/ARCHITECTURE.md#input-contract](../policy-engine/ARCHITECTURE.md#input-contract), and mirrored in `schemas/engine/request.schema.json`.
+
+It follows CaMeL: privileged models (router, planner) see only trusted, masked input and pick what to do; a quarantined model (reader) reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. The design and its reasoning are in [PLAN-f0101_pllm.md](PLAN-f0101_pllm.md); this file describes what is in the repo.
+
+## Docs in this folder
+
+| File | What |
+|---|---|
+| `ARCHITECTURE.md` | Current state (this file) |
+| `DECISIONS.md` | Append-only decision log |
+| `ISSUES.md` | Open items with owners |
+| `INADEQUACIES.md` | Known limits and what would fix them |
+| `PLAN-f0101_pllm.md` | Design of the rebuild (branch `f0101_pllm`) |
+| `E2E-SETUP.md` | What a full pipeline + engine run would need (reference; not run by this branch) |
+| `TO_DELETE.md` | Local rolling list of files to delete (gitignored) |
+| `flow_example_human.md` | Five complex conversations traced function by function (inputs, outputs, what each step did) |
+
+Guide for adding a capability: `.agents/skills/adding-a-utility/SKILL.md`.
+
+## Run and test
+
+| Task | Command |
+|---|---|
+| Chat | `uv run python -m pipeline` (`--doc invoice.txt`, `--network anvil`) |
+| Offline tests | `uv run pytest` (fake models, fake engine; no network) |
+| Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (OpenRouter, key from `pipeline/.env`) |
+| Results file | add `PIPELINE_TEST_RESULTS=1` → `pipeline/tests/results/{offline,live}.{json,md}` |
+| Add a dependency | `uv add <pkg>`, then `uv export --no-hashes --no-dev --format requirements-txt -o pipeline/requirements.txt` |
+
+Never call `python` directly. Python 3.14, uv project with `package = false`.
+
+## Configuration (`pipeline/.env` or environment)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PIPELINE_BACKENDS` | `local,cloud` | Order of backends. `cloud` alone = no local model (used for testing now) |
+| `PIPELINE_ALLOW_CLOUD` | `0` | Must be `1` for any OpenRouter call |
+| `PIPELINE_CLOUD_ROLES` | `router,planner,reader` | Roles allowed to fall back to the cloud |
+| `OPENROUTER_API_KEY` | — | Read from `pipeline/.env` (gitignored); never logged or printed |
+| `OPENROUTER_MODEL` / `OPENROUTER_MODEL_<ROLE>` | `openrouter/free` | Cloud model, per role if needed |
+| `OPENROUTER_DATA_COLLECTION` | `deny` | Sent as `provider.data_collection` |
+| `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same / `http://localhost:11434` | Local models |
+| `PIPELINE_DEFAULT_PAYER` | — | Wallet used when the request names none (set to `savings` in `pipeline/.env`) |
+| `PIPELINE_NETWORK` | `sepolia` | `sepolia` or `anvil` only |
+| `PIPELINE_UTILITIES` | `eth_transfer` | Enabled utilities |
+| `POLICY_ENGINE_CMD` | `wsl.exe -d Ubuntu -- policy-engine` on Windows, else `policy-engine` | JSON array or shell string |
+| `POLICY_ENGINE_STORE` | — | Passed as `--store` |
+| `PIPELINE_ALLOW_TRACING` | — | `1` lets LangSmith tracing stay on; otherwise it's forced off at import |
+
+## Layout
+
+```
+schemas/                         JSON Schemas (language-neutral contracts), see schemas/README.md
+pipeline/
+  __main__.py                    CLI
+  core/                          config, paths, errors, schemas loader, registry, model gateway,
+                                 provenance, flow_policy, jsonparse, security/{secrets,vault,logging}
+  graph/                         session.py (vault, documents, directory: never checkpointed), build.py (LangGraph)
+  prompts/router.txt             router system prompt
+  utilities/base.py              Utility contract
+  utilities/eth_transfer/        manifest.json, handler.py, prompts/planner.txt, questions.json
+  readers/base.py                Reader contract
+  readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, prompts/system.txt
+  sinks/policy_engine.py         the only code that starts the engine
+  tests/                         core, readers, utilities, sinks, graph, attacks, live, fixtures
+  pllm/ interpreter/ qllm/ demo.py provenance.py   legacy, unused (see TO_DELETE.md)
+```
+
+## Flow of one user message
+
+| Step | Where | What happens | Who sees what |
+|---|---|---|---|
+| 1 | `Session.ingest` | Length check, secret scan (`core/security/secrets.py`), address masking into the vault | raw text stops here |
+| 2 | `entry` node | Pending yes/no, pick number or `cancel` answered in code, no model | — |
+| 3 | `route` node | Router model: `chat` / `act` / `answer_pending` / `cancel` / `unclear` (+ chat reply) | masked conversation, wallet/payee names, doc handles, pending task |
+| 4 | `plan` node | Planner model per utility fills `args.llm.json`; `handler.merge` merges with the pending call | same as router + the utility prompt |
+| 5 | `check` node | `handler.validate` → ok / ask / confirm / read; reader + pick when a `$doc` handle is used | reader: one chunk at a time |
+| 6 | `prepare` node | `handler.prepare` → payload + provenance; `flow_policy.check` against the manifest; `describe()` printed | — |
+| 7 | `execute` node | `handler.execute` → `PolicyEngineSink.run`: temp file, `policy-engine run <file> --network <net>`, terminal attached | engine: payload only |
+| 8 | reply | Templated message shown; the stored memory copy has no real addresses | — |
+
+Conversation memory: LangGraph `InMemorySaver` (RAM only), trimmed to the last 12 messages for model calls. A finished task moves the "anchor" so its typed values can't ground the next task.
+
+## Model gateway (`core/models.py`)
+
+- Roles: `router`, `planner`, `reader`. Each tries the backends in `PIPELINE_BACKENDS` order.
+- Local: `ChatOllama(format=<schema>)`. Cloud: `ChatOpenAI` at `https://openrouter.ai/api/v1`, `temperature=0`, `max_retries=2`, `provider.data_collection=deny`.
+- The schema is also put in the system prompt; the first JSON object in the reply is parsed and validated with `jsonschema`; one repair attempt per backend; then the next backend; then `E_MODEL_UNAVAILABLE`.
+- Cloud input is masked by `CloudMasker` (wallet/payee names → `<WALLET_n>`/`<PAYEE_n>`, emails/phones → `<PII_n>`, document addresses → `<CADDR_n>`) and the reply is mapped back.
+
+## `eth_transfer` checks (in `handler.py`)
+
+Payee: vague words, ENS, invalid names, names not typed by the user, invented address tokens, unknown document handles. Amount: present, typed by the user (digits or number words, the latter confirmed), > 0, whole wei, unit typed by the user. Payer: named wallet, else `PIPELINE_DEFAULT_PAYER`, else the only wallet, else ask. Confirmations: unsaved payee (with typo suggestion), own wallet as payee, several amounts mentioned, document amount ≠ typed amount. Stops: same wallet both sides; unsupported (several payments, tokens, fiat, other networks, relative amounts, schedules) from the planner or from regex backstops.
+
+## Tests (2026-11-09)
+
+| Suite | Result |
+|---|---|
+| Offline (`uv run pytest`) | 190 passed, 8 skipped (live) — `pipeline/tests/results/offline.md` |
+| Live, OpenRouter `openrouter/free`, cloud only | 8 passed (chat, simple payment, vague payee, missing unit, typed address, fiat refusal, document conflict, injected document) |
+
+`policy-engine/` is not built or run; the sink is tested against `FakeRunner` and `tests/fixtures/fake_engine.py` (a real subprocess).
