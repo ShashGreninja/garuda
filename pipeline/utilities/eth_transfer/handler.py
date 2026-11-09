@@ -88,8 +88,30 @@ def word_numbers_in(texts: list[str]) -> dict[str, Decimal]:
     return found
 
 
+def conflicting_unit_near_value(texts: list[str], value: Decimal, unit: str) -> bool:
+    """Is the grounded number sitting right next to a DIFFERENT unit word than the
+    one chosen (e.g. "1000000 wei" while unit="ETH" because "eth" appears
+    elsewhere in the text, as in "my eth wallet")? That is a real amount/unit
+    mismatch, not merely "the unit was stated in a separate message"."""
+    for t in texts:
+        clean = TOKEN.sub(" ", t)
+        for m in NUMBER_IN_TEXT.finditer(clean):
+            try:
+                if Decimal(m.group(1)) != value:
+                    continue
+            except InvalidOperation:
+                continue
+            window = clean[max(0, m.start() - 12):m.end() + 12]
+            for other, rx in UNIT_IN_TEXT.items():
+                if other != unit and rx.search(window):
+                    return True
+    return False
+
+
 def _contains_phrase(text: str, phrase: str) -> bool:
-    return re.search(rf"(?<![a-z0-9_]){re.escape(phrase)}(?![a-z0-9_])", text, re.IGNORECASE) is not None
+    # A trailing '.', '-' or '@' plus more letters means the user typed a longer
+    # token (an ENS name, an email, a hyphenated name) -- not the bare phrase.
+    return re.search(rf"(?<![a-z0-9_]){re.escape(phrase)}(?![a-z0-9_.@-])", text, re.IGNORECASE) is not None
 
 
 class EthTransfer:
@@ -229,6 +251,8 @@ class EthTransfer:
                 raise PipelineError("E_AMOUNT_INVALID", detail="The amount must be more than zero.")
             if unit is None or not UNIT_IN_TEXT[unit].search(joined):
                 return Missing(["unit"], self.q["unit"].format(amount=amount))
+            if conflicting_unit_near_value(texts, value, unit) and "unit_mismatch" not in flags:
+                return Confirm("unit_mismatch", self.q["confirm_unit_mismatch"].format(amount=amount, unit=unit))
             wei = value * UNIT_WEI[unit]
             if wei != wei.to_integral_value():
                 raise PipelineError("E_AMOUNT_INVALID", detail=f"{amount} {unit} isn't a whole number of wei (ETH allows at most 18 decimals).")

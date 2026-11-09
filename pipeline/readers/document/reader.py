@@ -24,6 +24,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from ...core import schemas
 from ...core.errors import PipelineError
 from ...core.security.vault import ADDRESS, CloudMasker, has_checksum_casing
+
+# Matches every mask-token shape the vault/cloud masker can produce (<ADDR_1>,
+# <WALLET_2>, <PAYEE_3>, <PII_4>, <CADDR_5>, ...). Document text is untrusted and
+# must never be allowed to pose as a token that later gets unmasked to a real value.
+_MASK_TOKEN = re.compile(r"<(?:ADDR|WALLET|PAYEE|PII|CADDR)_[0-9]{1,3}>")
 from ..base import Candidate, Document
 
 MAX_CHARS = 200_000
@@ -41,6 +46,7 @@ def _clean_name(raw: str | None) -> str | None:
         return None
     text = unicodedata.normalize("NFKC", raw)
     text = "".join(c for c in text if not unicodedata.category(c).startswith("C"))
+    text = _MASK_TOKEN.sub("", text)
     text = " ".join(text.split())[:NAME_MAX].strip()
     return text or None
 
@@ -127,9 +133,15 @@ class DocumentReader:
         wei = value * UNIT_WEI[unit]
         if value <= 0 or wei != wei.to_integral_value():
             raise ValueError("amount isn't a positive whole number of wei")
-        # Grounding: the model may only copy. Both values must be in this chunk.
-        if address.lower() not in chunk.lower() or not re.search(
-            rf"(?<![0-9.]){re.escape(amount)}(?![0-9])", chunk
+        # Grounding: the model may only copy. The address must appear as a whole
+        # token (not as a substring of a longer hex blob), and the amount must
+        # appear immediately next to its unit (not as a bare number anywhere,
+        # e.g. an invoice number or a date).
+        if not any(m.group(0).lower() == address.lower() for m in ADDRESS.finditer(chunk)):
+            raise ValueError("value not found verbatim in the chunk")
+        unit_words = {"wei": "wei", "gwei": "gwei", "ETH": r"eth|ether|ethers|Ξ"}[unit]
+        if not re.search(
+            rf"(?<![0-9.]){re.escape(amount)}(?![0-9.])\s*(?:{unit_words})\b", chunk, re.IGNORECASE
         ):
             raise ValueError("value not found verbatim in the chunk")
         return Candidate(

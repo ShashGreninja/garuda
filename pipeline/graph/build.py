@@ -120,13 +120,15 @@ def build(session: Session, checkpointer=None):
             update["anchor"] = n + 1
         if task is None:
             session.prepared = []
+            session.picks.clear()
+            session.candidates.clear()
         return Command(goto=END, update=update)
 
     def fail(state: State, err: PipelineError) -> Command:
         if err.code == "E_MODEL_UNAVAILABLE":     # transient: keep the task so the user can retry
-            return finish(state, err.message, "error", state.get("task"))
+            return finish(state, err.message, "error", state.get("task"), memory=err.memory)
         keep_anchor = err.code == "E_UNSUPPORTED"  # the next message often answers "which one first?"
-        return finish(state, err.message, "error", None, new_anchor=not keep_anchor)
+        return finish(state, err.message, "error", None, new_anchor=not keep_anchor, memory=err.memory)
 
     def cancelled(state: State) -> Command:
         return finish(state, PipelineError("E_CANCELLED").message, "cancelled", None, new_anchor=True)
@@ -194,13 +196,13 @@ def build(session: Session, checkpointer=None):
             return fail(state, err)
         data = r.data
         mode = data["mode"]
-        utilities = [u for u in data.get("utilities", []) if u in session.registry.utilities]
+        utilities = list(dict.fromkeys(u for u in data.get("utilities", []) if u in session.registry.utilities))
         pending_q = ((task or {}).get("awaiting") or {}).get("question")
         if mode == "chat":
             reply = (data.get("reply") or "").strip()[:1200] or "Okay."
             if pending_q:
                 reply += f"\n\n(Still waiting on your earlier request: {pending_q})"
-            return finish(state, reply, "chat", task)
+            return finish(state, reply, "chat", task, new_anchor=task is None)
         if mode == "cancel":
             if task:
                 return cancelled(state)
@@ -208,7 +210,7 @@ def build(session: Session, checkpointer=None):
         if mode == "unclear" or (not utilities and not task):
             if pending_q:
                 return finish(state, pending_q, "asked", task)
-            return finish(state, UNCLEAR_REPLY, "chat", task)
+            return finish(state, UNCLEAR_REPLY, "chat", task, new_anchor=task is None)
         if not utilities:
             utilities = [it["utility"] for it in task["items"]]
         note = None

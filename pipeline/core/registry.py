@@ -78,11 +78,14 @@ class Registry:
         if unknown:
             raise PipelineError("E_CONFIG", detail=f"unknown utilities in PIPELINE_UTILITIES: {unknown}")
         utilities = {n: _instantiate(*available[n], **handler_kwargs) for n in enabled}
-        readers = {n: _instantiate(m, f, **handler_kwargs) for n, (m, f) in discover(READERS_DIR).items()}
-        for u in utilities.values():
-            missing = [r for r in u.manifest.get("readers", []) if r not in readers]
-            if missing:
-                raise PipelineError("E_CONFIG", detail=f"{u.name} needs reader(s) {missing}")
+        # Only instantiate (and import) readers that an enabled utility actually
+        # declares needing -- a dropped-in reader folder can't register itself.
+        needed = {r for u in utilities.values() for r in u.manifest.get("readers", [])}
+        available_readers = discover(READERS_DIR)
+        missing = needed - set(available_readers)
+        if missing:
+            raise PipelineError("E_CONFIG", detail=f"missing reader(s): {sorted(missing)}")
+        readers = {n: _instantiate(*available_readers[n], **handler_kwargs) for n in needed}
         return cls(utilities, readers)
 
     def summaries(self) -> list[dict]:

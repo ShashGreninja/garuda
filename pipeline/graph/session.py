@@ -48,6 +48,9 @@ class Session:
         return self.vault.mask(text)
 
     def add_document(self, name: str, text: str, origin: str = "txt") -> str:
+        finding = secrets.scan(text or "")
+        if finding is not None:
+            raise PipelineError("E_SENSITIVE_INPUT", kind=finding.kind)
         reader = self.registry.readers["document"].handler
         handle = f"$doc{len(self.documents) + 1}"
         self.documents[handle] = reader.load_text(handle, name, text, origin)

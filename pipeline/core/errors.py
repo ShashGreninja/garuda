@@ -26,6 +26,14 @@ TEMPLATES: dict[str, str] = {
     "E_CONFIG": "Configuration problem: {detail}",
 }
 
+# Conversation-memory text for errors whose user-facing message interpolates an
+# untrusted string (a document filename, a reader source). Memory is replayed into
+# the privileged router/planner prompt, so it must never carry that text verbatim.
+MEMORY_TEMPLATES: dict[str, str] = {
+    "E_DOCUMENT": "I found no usable payment in that document.",
+    "E_FLOW_BLOCKED": "A value from an untrusted source can't be used for '{arg}' without your explicit choice.",
+}
+
 
 class PipelineError(Exception):
     """A failure with a code and a templated, user-safe message."""
@@ -43,6 +51,16 @@ class PipelineError(Exception):
             return TEMPLATES[self.code].format(**self.params)
         except (KeyError, IndexError):
             return TEMPLATES[self.code]
+
+    @property
+    def memory(self) -> str:
+        template = MEMORY_TEMPLATES.get(self.code)
+        if template is None:
+            return self.message
+        try:
+            return template.format(**self.params)
+        except (KeyError, IndexError):
+            return template
 
     def as_dict(self) -> dict:
         return {"code": self.code, "message": self.message}
