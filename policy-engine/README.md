@@ -126,9 +126,12 @@ only command outside `run` that writes:
 
 ```sh
 cargo run -- reconcile --network sepolia
+cargo run -- reconcile --network sepolia --accept-reverted
 ```
 
-It checks pending payments that have a transaction hash and leaves the rest alone.
+It checks pending payments that have a transaction hash and leaves the rest alone. A reverted
+receipt only stops counting with `--accept-reverted`, which asks for the policy password,
+because one RPC provider must not be able to free cap space by itself.
 
 
 ## Networks and RPC

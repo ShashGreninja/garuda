@@ -47,6 +47,10 @@ enum Cmd {
         /// Only rows older than this many seconds, so an in-flight send is left alone.
         #[arg(long, default_value_t = 120)]
         older_than: u64,
+        /// Accept a reverted receipt, which stops it counting toward the weekly cap.
+        /// Needs the policy password.
+        #[arg(long)]
+        accept_reverted: bool,
     },
     /// Manage the tags a payment can carry
     #[command(subcommand)]
@@ -78,7 +82,9 @@ fn main() -> Result<ExitCode> {
         Cmd::Reconcile {
             network,
             older_than,
-        } => log::reconcile(&db_path, &network, older_than).map(|_| ExitCode::SUCCESS),
+            accept_reverted,
+        } => log::reconcile(&db_path, &store_path, &network, older_than, accept_reverted)
+            .map(|_| ExitCode::SUCCESS),
         Cmd::Tag(c) => admin::tag(c, &db_path).map(|_| ExitCode::SUCCESS),
         Cmd::Payer(c) => admin::payer(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Payee(c) => admin::payee(c, &store_path).map(|_| ExitCode::SUCCESS),
@@ -153,7 +159,7 @@ fn run(
     }
 
     let pre = cast::preflight(&tx, &net)?;
-    println!("{}", approval::render(&tx, &pre, &net));
+    println!("{}", approval::render(&tx, &pre, &net, &tags));
     if !approval::confirm()? {
         return cancelled();
     }

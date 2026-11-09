@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use crate::storage::{self, AttachmentRow, Filter, Reader, TxRow};
-use crate::{cast, store};
+use crate::{cast, password, store};
 
 #[derive(clap::Args, Debug)]
 pub struct LogArgs {
@@ -153,31 +153,56 @@ pub fn run(args: LogArgs, db: &Path) -> Result<()> {
 
 /// Resolves `pending` rows against the chain. Only rows that already have a hash can be
 /// reconciled; a run that died before broadcast has nothing to look up and stays pending.
-pub fn reconcile(db: &Path, network: &str, older_than_secs: u64) -> Result<()> {
+///
+/// A `reverted` receipt removes a row from the weekly cap, so accepting one is a policy
+/// loosening: it needs the policy password, and only happens with `--accept-reverted`.
+pub fn reconcile(
+    db: &Path,
+    store_path: &Path,
+    network: &str,
+    older_than_secs: u64,
+    accept_reverted: bool,
+) -> Result<()> {
     let net = cast::network(network)?;
+    if accept_reverted {
+        let store = store::Store::open(store_path)?;
+        password::check(&store)?;
+    }
     let mut writer = storage::Writer::open(db)?;
-    let pending = writer.pending(older_than_secs)?;
+    let pending = writer.pending(net.chain_id, older_than_secs)?;
     if pending.is_empty() {
         println!("No pending transactions to reconcile.");
         return Ok(());
     }
 
     let mut changed = 0usize;
+    let mut held = 0usize;
     for p in &pending {
         match cast::receipt(&net, &p.tx_hash) {
-            Ok(receipt) => {
+            Ok(receipt) if receipt.success => {
                 writer.settle(&p.tx_id, &receipt, None, None)?;
                 changed += 1;
-                println!(
-                    "{}: {}",
-                    p.tx_hash,
-                    if receipt.success { "sent" } else { "reverted" }
+                println!("{}: sent", p.tx_hash);
+            }
+            Ok(receipt) if accept_reverted => {
+                writer.settle(&p.tx_id, &receipt, None, None)?;
+                changed += 1;
+                println!("{}: reverted", p.tx_hash);
+            }
+            Ok(_) => {
+                held += 1;
+                eprintln!(
+                    "{}: reverted on chain; still counting. Re-run with --accept-reverted and the policy password to clear it.",
+                    p.tx_hash
                 );
             }
             Err(e) => eprintln!("{}: still pending ({e})", p.tx_hash),
         }
     }
-    println!("Reconciled {changed} of {} pending.", pending.len());
+    println!(
+        "Reconciled {changed} of {} pending; {held} reverted held for confirmation.",
+        pending.len()
+    );
     Ok(())
 }
 

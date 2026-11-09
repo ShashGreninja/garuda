@@ -262,11 +262,12 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
         .get("transactionHash")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("cast printed no transactionHash, so nothing was broadcast"))?;
+    let tx_hash = parse_hash(tx_hash).context("transactionHash")?;
     let status = v
         .get("status")
         .ok_or_else(|| anyhow!("cast receipt has no status"))?;
     Ok(Receipt {
-        tx_hash: tx_hash.to_string(),
+        tx_hash,
         block: json_u64(
             v.get("blockNumber")
                 .ok_or_else(|| anyhow!("cast receipt has no blockNumber"))?,
@@ -327,6 +328,20 @@ fn json_u256(v: &Value) -> Result<U256> {
     }
 }
 
+/// A transaction hash is exactly 32 bytes of hex. The value reaches SQLite and the
+/// terminal, so a hostile RPC cannot use it to carry control characters.
+fn parse_hash(s: &str) -> Result<String> {
+    let s = s.trim();
+    let hex = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or("");
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{s:?} is not a 32-byte 0x transaction hash");
+    }
+    Ok(format!("0x{}", hex.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,21 +386,35 @@ mod tests {
 
     #[test]
     fn receipts_keep_reverts_apart_from_failures() {
-        let ok = parse_receipt(
-            r#"{"transactionHash":"0xabc","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}"#,
-        )
+        let ok_hash = format!("0x{}", "a".repeat(64));
+        let ok = parse_receipt(&format!(
+            r#"{{"transactionHash":"{ok_hash}","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}}"#
+        ))
         .unwrap();
         assert!(ok.success);
         assert_eq!((ok.block, ok.gas_used), (2, 21_000));
+        assert_eq!(ok.tx_hash, ok_hash);
 
-        let reverted = parse_receipt(
-            r#"{"transactionHash":"0xdef","blockNumber":3,"gasUsed":21000,"status":"0x0"}"#,
-        )
+        let reverted_hash = format!("0x{}", "b".repeat(64));
+        let reverted = parse_receipt(&format!(
+            r#"{{"transactionHash":"{reverted_hash}","blockNumber":3,"gasUsed":21000,"status":"0x0"}}"#
+        ))
         .unwrap();
         assert!(!reverted.success);
 
         // An error envelope has no transaction hash, so it is not a receipt.
         assert!(parse_receipt(r#"{"success":false,"errors":[{"message":"boom"}]}"#).is_err());
+        // A short or non-hex hash must never reach SQLite or the terminal.
+        assert!(
+            parse_receipt(
+                r#"{"transactionHash":"0xabc","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+            )
+            .is_err()
+        );
+        assert!(parse_receipt(
+            r#"{"transactionHash":"0x\u001b[31mred","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+        )
+        .is_err());
     }
 
     #[test]

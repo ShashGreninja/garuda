@@ -246,6 +246,7 @@ pub struct Reader {
 
 pub struct Writer {
     conn: Connection,
+    path: PathBuf,
 }
 
 fn next_id(prefix: &str) -> String {
@@ -269,6 +270,28 @@ fn ensure_parent(path: &Path) -> Result<()> {
             .mode(0o700)
             .create(dir)
             .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// SQLite creates the `-wal` and `-shm` siblings itself, and with the process umask (often
+/// 0644) rather than the database's 0600. A database in a shared directory would then leak
+/// recent rows through the WAL. Chmod all three after every write.
+fn lock_down(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut targets = vec![path.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        targets.push(PathBuf::from(name));
+    }
+    for target in targets {
+        match fs::set_permissions(&target, fs::Permissions::from_mode(0o600)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("chmod 600 {}", target.display())),
+        }
     }
     Ok(())
 }
@@ -340,7 +363,11 @@ impl Writer {
                 path.display()
             ),
         }
-        Ok(Writer { conn })
+        lock_down(path)?;
+        Ok(Writer {
+            conn,
+            path: path.to_path_buf(),
+        })
     }
 
     /// Records a pending row before broadcast. Returns the internal tx id.
@@ -430,6 +457,7 @@ impl Writer {
         }
 
         dbtx.commit()?;
+        lock_down(&self.path)?;
         Ok(id)
     }
 
@@ -459,7 +487,7 @@ impl Writer {
             }
         });
 
-        self.conn.execute(
+        let changed = self.conn.execute(
             "UPDATE transactions SET
                status = ?2,
                tx_hash = ?3,
@@ -471,7 +499,7 @@ impl Writer {
                max_fee_per_gas_wei = COALESCE(?8, max_fee_per_gas_wei),
                gas_cost_wei = ?9,
                total_cost_wei = ?10
-             WHERE tx_id = ?1",
+             WHERE tx_id = ?1 AND status = 'pending'",
             params![
                 tx_id,
                 if receipt.success { "sent" } else { "reverted" },
@@ -485,18 +513,23 @@ impl Writer {
                 total.map(|v| v.to_string()),
             ],
         )?;
+        if changed == 0 {
+            bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
+        }
+        lock_down(&self.path)?;
         Ok(())
     }
 
-    /// Pending rows with a hash, older than `older_than_secs`, for `reconcile`.
-    pub fn pending(&self, older_than_secs: u64) -> Result<Vec<PendingTx>> {
+    /// Pending rows with a hash on `chain_id`, older than `older_than_secs`, for `reconcile`.
+    pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
             "SELECT tx_id, tx_hash FROM transactions
-             WHERE status = 'pending' AND tx_hash IS NOT NULL AND created_at < ?1
+             WHERE status = 'pending' AND tx_hash IS NOT NULL
+               AND chain_id = ?1 AND created_at < ?2
              ORDER BY created_at",
         )?;
-        let rows = stmt.query_map(params![cutoff], |r| {
+        let rows = stmt.query_map(params![chain_id as i64, cutoff], |r| {
             Ok(PendingTx {
                 tx_id: r.get(0)?,
                 tx_hash: r.get(1)?,
@@ -526,6 +559,7 @@ impl Writer {
              ON CONFLICT(tag_id) DO UPDATE SET is_active = 1",
             params![tag, name.trim(), crate::store::now() as i64],
         )?;
+        lock_down(&self.path)?;
         Ok(tag)
     }
 
@@ -542,6 +576,7 @@ impl Writer {
         if changed == 0 {
             bail!("no tag called {tag:?}");
         }
+        lock_down(&self.path)?;
         Ok(tag)
     }
 
@@ -602,6 +637,7 @@ impl Writer {
             )?;
         }
         dbtx.commit()?;
+        lock_down(&self.path)?;
         Ok(())
     }
 
@@ -745,7 +781,25 @@ impl Reader {
         let mut out = Vec::new();
         for row in rows {
             let mut row = row?;
+            // Everything shown by `log` comes from the database. Strip control characters so
+            // a tampered legacy row or a hostile RPC cannot write terminal escapes.
+            row.tx_id = clean(row.tx_id);
+            row.occurred_utc = clean(row.occurred_utc);
+            row.status = clean(row.status);
+            row.network_name = clean(row.network_name);
+            row.payer_wallet_name = clean(row.payer_wallet_name);
+            row.payer_address = clean(row.payer_address);
+            row.payee_name = clean_opt(row.payee_name);
+            row.payee_address = clean(row.payee_address);
+            row.tags = row.tags.into_iter().map(clean).collect();
             row.tags.sort();
+            row.amount_atomic = clean(row.amount_atomic);
+            row.asset_type = clean(row.asset_type);
+            row.token_symbol = clean_opt(row.token_symbol);
+            row.tx_hash = clean_opt(row.tx_hash);
+            row.gas_cost_wei = clean_opt(row.gas_cost_wei);
+            row.total_cost_wei = clean_opt(row.total_cost_wei);
+            row.memo = clean_opt(row.memo);
             row.amount_display =
                 display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
             out.push(row);
@@ -771,11 +825,11 @@ impl Reader {
         )?;
         let rows = stmt.query_map(params![tx_id], |r| {
             Ok(AttachmentRow {
-                attachment_id: r.get(0)?,
-                filename: r.get(1)?,
-                filetype: r.get(2)?,
-                path: r.get(3)?,
-                sha256: r.get(4)?,
+                attachment_id: clean(r.get(0)?),
+                filename: clean(r.get(1)?),
+                filetype: clean(r.get(2)?),
+                path: clean(r.get(3)?),
+                sha256: clean(r.get(4)?),
                 size: r.get(5)?,
             })
         })?;
@@ -790,8 +844,8 @@ impl Reader {
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(TagRow {
-                tag_id: r.get(0)?,
-                display_name: r.get(1)?,
+                tag_id: clean(r.get(0)?),
+                display_name: clean(r.get(1)?),
                 is_active: r.get::<_, i64>(2)? != 0,
                 tx_count: r.get(3)?,
             })
@@ -815,6 +869,14 @@ impl Reader {
         text.parse()
             .with_context(|| format!("SQLite returned {text:?} for {date:?}"))
     }
+}
+
+fn clean(s: String) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn clean_opt(s: Option<String>) -> Option<String> {
+    s.map(clean)
 }
 
 fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
@@ -913,6 +975,24 @@ mod tests {
         assert_eq!(rows[0].status, "sent");
         assert_eq!(rows[0].tx_hash.as_deref(), Some("0xabc"));
         assert_eq!(rows[0].gas_cost_wei.as_deref(), Some("42000"));
+
+        // A settled row is immutable: a late or hostile reconcile must not overwrite it.
+        let err = w
+            .settle(
+                &id,
+                &Receipt {
+                    tx_hash: "0xdef".into(),
+                    block: 8,
+                    gas_used: 21_000,
+                    gas_price_wei: None,
+                    success: false,
+                },
+                None,
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no longer pending"), "{err}");
     }
 
     #[test]
@@ -1018,5 +1098,89 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].tx_id, "legacy-1");
         assert!(rows[0].overridden);
+    }
+
+    #[test]
+    fn pending_is_filtered_by_chain() {
+        let path = temp_path("pending-chain");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = [DEFAULT_TAG.to_string()];
+        let a = w.reserve(&tx(&tags, U256::from(1u64))).unwrap();
+        let mut other = tx(&tags, U256::from(2u64));
+        other.chain_id = 31_337;
+        other.network_name = "anvil";
+        let b = w.reserve(&other).unwrap();
+        // The normal write path has no hash while pending; force the state a legacy row or
+        // a future partial settle would leave behind.
+        let old = crate::store::now().saturating_sub(10) as i64;
+        w.conn
+            .execute(
+                "UPDATE transactions SET tx_hash = ?1, created_at = ?2 WHERE tx_id = ?3",
+                params![format!("0x{}", "a".repeat(64)), old, a],
+            )
+            .unwrap();
+        w.conn
+            .execute(
+                "UPDATE transactions SET tx_hash = ?1, created_at = ?2 WHERE tx_id = ?3",
+                params![format!("0x{}", "b".repeat(64)), old, b],
+            )
+            .unwrap();
+        let sepolia = w.pending(11_155_111, 0).unwrap();
+        assert_eq!(sepolia.len(), 1);
+        assert_eq!(sepolia[0].tx_id, a);
+        let anvil = w.pending(31_337, 0).unwrap();
+        assert_eq!(anvil.len(), 1);
+        assert_eq!(anvil[0].tx_id, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wal_and_shm_are_0600_in_a_shared_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("pe-storage-{}-wal", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("history.db");
+        let mut w = Writer::open(&path).unwrap();
+        w.reserve(&tx(&[DEFAULT_TAG.to_string()], U256::from(1u64)))
+            .unwrap();
+
+        let mut checked = 0;
+        for suffix in ["-wal", "-shm"] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            let p = PathBuf::from(name);
+            if p.exists() {
+                let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{p:?} must not be world-readable");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "SQLite should have created a WAL file");
+        drop(w);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let path = temp_path("clean");
+        let mut w = Writer::open(&path).unwrap();
+        let entries = vec![LedgerEntry {
+            id: 1,
+            chain_id: 11_155_111,
+            payee: Address::repeat_byte(0xc),
+            wei: U256::from(1u64),
+            timestamp: 1_000_000,
+            status: Status::Sent,
+            tx_hash: Some("\u{1b}[31mred".into()),
+            overridden: false,
+        }];
+        w.import_legacy(&entries).unwrap();
+        let r = Reader::open(&path).unwrap();
+        let rows = r.query(&Filter::default()).unwrap();
+        let hash = rows[0].tx_hash.as_deref().unwrap();
+        assert!(!hash.contains('\u{1b}'), "escape survived: {hash:?}");
     }
 }

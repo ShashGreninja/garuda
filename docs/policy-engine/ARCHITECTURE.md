@@ -202,11 +202,14 @@ policy-engine log --tx 0x…             # full row plus attachments
 policy-engine log --json | jq
 policy-engine log --csv > payments.csv
 
-policy-engine reconcile                # pending → sent/reverted, where a hash exists
+policy-engine reconcile                # pending → sent; a reverted receipt is held
+policy-engine reconcile --accept-reverted   # also stops a reverted row counting (asks for the policy password)
 ```
 
 `log` only reads. `reconcile` is the one write path outside `run`; it looks up pending rows
-older than 120 seconds by default and asks `cast receipt`.
+older than 120 seconds by default and asks `cast receipt`. A reverted receipt only removes a
+row from the weekly cap with `--accept-reverted` and the policy password, because one RPC
+provider must not be able to free cap space on its own.
 
 
 ## How RPC works

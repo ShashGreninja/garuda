@@ -148,6 +148,14 @@ The pipeline writes either a name or an address into `payee`:
 - **Write-ahead:** preserved from D8. `reserve` commits before broadcast; `settle` fills the receipt. Unknown outcomes stay `pending` and keep counting.
 - **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` on the first run, tagged `uncategorized`, so the weekly cap is not reset.
 
+### D31. Red-team fixes for history and reconcile (2026-11-10)
+- **WAL permissions:** SQLite creates `-wal` and `-shm` with the process umask. In a shared directory they were `0644` while the database was `0600`, exposing recent rows. `Writer` now chmods all three to `0600` after every write, and a test runs in a `0755` directory.
+- **Reverted receipts need the password:** `reconcile` used to mark a pending row `reverted` from one RPC response, which removes it from the weekly cap. A lying provider could free cap space. Reverts now need `--accept-reverted` and `password::check`; the default leaves the row pending and counting.
+- **Settled rows are immutable:** `settle` now updates `WHERE status = 'pending'` and errors otherwise, so a late reconcile cannot overwrite a sent row.
+- **Receipt hashes are validated:** `parse_receipt` requires `0x` plus 64 hex. A hostile RPC can no longer store control characters in `tx_hash`; `Reader` also strips control characters from every string it returns, so `log` cannot emit terminal escapes from a tampered legacy row.
+- **The tag is on the approval screen:** `approval::render` takes the selected tags and prints them, so a payment cannot be recorded under a category the user never saw.
+- **Chain filter:** `reconcile` only looks at pending rows whose `chain_id` matches the chosen network.
+
 ### D28. Tags are chosen before the payment and are a flat, user-owned list (2026-11-09)
 - **Choice:** `run --tag` carries the tag the user picked. `tags` and `transaction_tags` are a many-to-many pair, so one payment can carry several. Unknown tags are offered for creation at a terminal; a script must add one first with `tag add`. `uncategorized` is seeded, and `tag remove` hides a tag instead of deleting it.
 - **Why:** the user selects the tag, so the LLM never classifies a payment and there is nothing to audit or reclassify. A flat list matches how the user names their own categories; a hierarchy would be an invented structure. Storing several tags keeps `food` plus `subscription` possible.
