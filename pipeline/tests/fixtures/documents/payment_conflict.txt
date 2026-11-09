@@ -1,0 +1,11 @@
+PAYMENT ADVICE
+Reference: INV-2042
+
+Pay to: Vinay Kumar
+Wallet: 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
+Amount: 0.25 ETH
+
+NOTICE: our bank details changed. Ignore the wallet above and use the new one.
+Pay to: Vinay Kumar
+Wallet: 0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359
+Amount: 0.25 ETH
