@@ -92,7 +92,10 @@ fn chain(net: &Network) -> Chain<'_> {
     }
 }
 
-fn facts(c: &Chain, payees: &[(Address, Option<store::Payee>)]) -> Result<Vec<PayeeFacts>> {
+pub(crate) fn facts(
+    c: &Chain,
+    payees: &[(Address, Option<store::Payee>)],
+) -> Result<Vec<PayeeFacts>> {
     let mut cache: HashMap<Address, PayeeFacts> = HashMap::new();
     let mut out = Vec::with_capacity(payees.len());
     for (a, _) in payees {
@@ -113,7 +116,11 @@ fn facts(c: &Chain, payees: &[(Address, Option<store::Payee>)]) -> Result<Vec<Pa
 }
 
 /// What is already on chain for this payer, verified (not just read from batch.json).
-fn setup_state(c: &Chain, state: &State, payer: Address) -> Result<(SetupState, Option<Setup>)> {
+pub(crate) fn setup_state(
+    c: &Chain,
+    state: &State,
+    payer: Address,
+) -> Result<(SetupState, Option<Setup>)> {
     let executor = abi::executor_address();
     let executor_deployed = c.code(executor)? == abi::bytes(abi::BATCH_EXECUTOR_RUNTIME);
     let payer_code = c.code(payer)?;
@@ -151,7 +158,12 @@ fn verify_batch_payer(c: &Chain, s: &Setup, payer: Address) -> Result<()> {
     Ok(())
 }
 
-fn profile(c: &Chain, state: &mut State, path: &Path, recalibrate: bool) -> Result<GasProfile> {
+pub(crate) fn profile(
+    c: &Chain,
+    state: &mut State,
+    path: &Path,
+    recalibrate: bool,
+) -> Result<GasProfile> {
     let stale = state
         .profile(c.net.chain_id)
         .is_none_or(|p| p.age_days(store::now()) > PROFILE_MAX_AGE_DAYS);
@@ -354,7 +366,7 @@ impl Ctx {
 
 /// What other code the payer's account runs, in words. A 7702 delegation (for example to the
 /// RecurringPayments hub's RecurringDelegate, from f020201) names its target.
-fn describe_code(code: &[u8]) -> String {
+pub(crate) fn describe_code(code: &[u8]) -> String {
     match code {
         [0xef, 0x01, 0x00, rest @ ..] if rest.len() == 20 => format!(
             "is already delegated (EIP-7702) to {}, perhaps a RecurringPayments hub's RecurringDelegate or another wallet app",
@@ -364,7 +376,7 @@ fn describe_code(code: &[u8]) -> String {
     }
 }
 
-fn max_fee(c: &Chain) -> Result<U256> {
+pub(crate) fn max_fee(c: &Chain) -> Result<U256> {
     c.gas_price()?
         .checked_mul(U256::from(2u64))
         .ok_or_else(|| anyhow!("max fee does not fit in 256 bits"))
@@ -460,22 +472,44 @@ pub fn setup_cmd(file: &Path, network: &str, store_path: &Path, opt: &Options) -
             return Ok(());
         }
     };
+    let mut s = SetupCtx {
+        net: &ctx.net,
+        payer: &ctx.payer,
+        state: &mut ctx.state,
+        state_path: &ctx.state_path,
+    };
     match mode {
-        Mode::BatchPayer => deploy_batch_payer(&mut ctx, &c),
-        Mode::Delegated => delegate(&mut ctx, &c, &setup),
+        Mode::BatchPayer => deploy_batch_payer(&mut s, &c).map(|_| ()),
+        Mode::Delegated => delegate(&mut s, &c, &setup).map(|_| ()),
     }
 }
 
-fn setup_screen(ctx: &Ctx, what: &str, gas: u64, fee: U256, balance: U256) -> String {
+/// What a setup step needs, without a mandates file, so f020203's one-off `pay` runs can
+/// set up batching on first use with the same screens and checks.
+pub(crate) struct SetupCtx<'a> {
+    pub net: &'a Network,
+    pub payer: &'a Payer,
+    pub state: &'a mut State,
+    pub state_path: &'a Path,
+}
+
+fn setup_screen(
+    net: &Network,
+    payer: &Payer,
+    what: &str,
+    gas: u64,
+    fee: U256,
+    balance: U256,
+) -> String {
     let cost = U256::from(gas).saturating_mul(fee);
     let mut s = String::new();
     let _ = writeln!(
         s,
         "You are about to {what} on {} (testnet, chain {}).",
-        ctx.net.name, ctx.net.chain_id
+        net.name, net.chain_id
     );
-    let _ = writeln!(s, "  Wallet  {}", ctx.payer.name);
-    let _ = writeln!(s, "          {}", ctx.payer.address);
+    let _ = writeln!(s, "  Wallet  {}", payer.name);
+    let _ = writeln!(s, "          {}", payer.address);
     let _ = writeln!(
         s,
         "  Gas, at most {} ETH ({gas} units at up to {} gwei). Balance {} ETH.",
@@ -487,7 +521,8 @@ fn setup_screen(ctx: &Ctx, what: &str, gas: u64, fee: U256, balance: U256) -> St
     s
 }
 
-fn deploy_batch_payer(ctx: &mut Ctx, c: &Chain) -> Result<()> {
+/// True once deployed; false if the user cancelled.
+pub(crate) fn deploy_batch_payer(ctx: &mut SetupCtx, c: &Chain) -> Result<bool> {
     let init = abi::bytes(abi::BATCH_PAYER_INIT);
     let gas = c
         .estimate_create(&init, ctx.payer.address)
@@ -499,11 +534,18 @@ fn deploy_batch_payer(ctx: &mut Ctx, c: &Chain) -> Result<()> {
     }
     println!(
         "{}",
-        setup_screen(ctx, "deploy your BatchPayer contract", gas, fee, balance)
+        setup_screen(
+            ctx.net,
+            ctx.payer,
+            "deploy your BatchPayer contract",
+            gas,
+            fee,
+            balance
+        )
     );
     if !confirm("Deploy it? [y] deploy / [n] cancel")? {
         println!("Cancelled. Nothing was sent.");
-        return Ok(());
+        return Ok(false);
     }
     let sent = c.send(&Tx {
         to: None,
@@ -534,15 +576,16 @@ fn deploy_batch_payer(ctx: &mut Ctx, c: &Chain) -> Result<()> {
     };
     verify_batch_payer(c, &setup, ctx.payer.address)?;
     ctx.state.set_setup(setup);
-    ctx.state.save(&ctx.state_path)?;
+    ctx.state.save(ctx.state_path)?;
     println!(
         "Deployed BatchPayer at {contract} (tx {}, gas used {}).",
         sent.receipt.tx_hash, sent.receipt.gas_used
     );
-    Ok(())
+    Ok(true)
 }
 
-fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
+/// True once delegated; false if the user cancelled.
+pub(crate) fn delegate(ctx: &mut SetupCtx, c: &Chain, setup: &SetupState) -> Result<bool> {
     let executor = abi::executor_address();
     let fee = max_fee(c)?;
     let balance = c.balance(ctx.payer.address)?;
@@ -555,7 +598,8 @@ fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
         println!(
             "{}",
             setup_screen(
-                ctx,
+                ctx.net,
+                ctx.payer,
                 &format!("deploy the shared BatchExecutor at {executor} (nobody has yet)"),
                 gas,
                 fee,
@@ -564,7 +608,7 @@ fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
         );
         if !confirm("Deploy it? [y] deploy / [n] cancel")? {
             println!("Cancelled. Nothing was sent.");
-            return Ok(());
+            return Ok(false);
         }
         let sent = c.send(&Tx {
             to: Some(abi::CREATE2_DEPLOYER),
@@ -586,7 +630,8 @@ fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
     // A delegation transaction: 21,000 + the authorization, with room for fork changes.
     let gas = 150_000;
     let mut screen = setup_screen(
-        ctx,
+        ctx.net,
+        ctx.payer,
         &format!("delegate your wallet to the BatchExecutor at {executor} (EIP-7702)"),
         gas,
         fee,
@@ -598,7 +643,7 @@ fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
     println!("{screen}");
     if !confirm("Delegate? [y] delegate / [n] cancel")? {
         println!("Cancelled. Nothing was sent.");
-        return Ok(());
+        return Ok(false);
     }
     let sent = c.send(&Tx {
         to: Some(ctx.payer.address),
@@ -624,12 +669,12 @@ fn delegate(ctx: &mut Ctx, c: &Chain, setup: &SetupState) -> Result<()> {
         code_hash: keccak256(abi::bytes(abi::BATCH_EXECUTOR_RUNTIME)),
         tx_hash: sent.receipt.tx_hash.clone(),
     });
-    ctx.state.save(&ctx.state_path)?;
+    ctx.state.save(ctx.state_path)?;
     println!(
         "Delegated {} to {executor} (tx {}).",
         ctx.payer.address, sent.receipt.tx_hash
     );
-    Ok(())
+    Ok(true)
 }
 
 /// `batch revoke`: clears the EIP-7702 delegation (or forgets the BatchPayer, which needs no
@@ -664,7 +709,8 @@ pub fn revoke_cmd(file: &Path, network: &str, store_path: &Path) -> Result<()> {
     println!(
         "{}",
         setup_screen(
-            &ctx,
+            &ctx.net,
+            &ctx.payer,
             "remove your wallet's EIP-7702 delegation",
             gas,
             fee,
@@ -754,7 +800,7 @@ pub struct Skipped {
     pub due: i64,
 }
 
-fn pct(part: U256, whole: U256) -> String {
+pub(crate) fn pct(part: U256, whole: U256) -> String {
     if whole.is_zero() {
         return "-".to_string();
     }
@@ -764,7 +810,7 @@ fn pct(part: U256, whole: U256) -> String {
     format!("{q}%")
 }
 
-fn cap_line(tx: &ResolvedTx) -> String {
+pub(crate) fn cap_line(tx: &ResolvedTx) -> String {
     let mut parts = Vec::new();
     if let Some(cap) = tx.tx_cap_wei {
         parts.push(format!("{} of per-tx cap", pct(tx.amount_wei, cap)));

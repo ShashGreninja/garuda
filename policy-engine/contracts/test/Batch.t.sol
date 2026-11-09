@@ -26,6 +26,15 @@ interface Vm {
     function signAndAttachDelegation(address implementation, uint256 privateKey)
         external
         returns (SignedDelegation memory);
+
+    struct Log {
+        bytes32[] topics;
+        bytes data;
+        address emitter;
+    }
+
+    function recordLogs() external;
+    function getRecordedLogs() external returns (Log[] memory);
 }
 
 /// Accepts ETH but burns more than the 2300-gas stipend doing it.
@@ -234,6 +243,162 @@ contract BatchTest {
 
     function bound(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {
         return lo + (x % (hi - lo + 1));
+    }
+
+    // --- payChunk (f020203: one-off pay runs, modes B, B.1, B.2) ---
+
+    bytes32 constant CHUNK = keccak256("R-test-C1");
+    bytes32 constant CHUNK_PAID = keccak256("ChunkPaid(bytes32,uint256,uint256,uint256)");
+    bytes32 constant PAYMENT_FAILED = keccak256("PaymentFailed(bytes32,uint256,address,uint256)");
+
+    function three(address x, address y, address z)
+        internal
+        pure
+        returns (address[] memory to, uint256[] memory amounts)
+    {
+        to = new address[](3);
+        amounts = new uint256[](3);
+        (to[0], to[1], to[2]) = (x, y, z);
+        (amounts[0], amounts[1], amounts[2]) = (1, 2, 3);
+    }
+
+    /// The chunk's own logs, checked: emitter, chunk topic, and the ChunkPaid numbers.
+    function chunkLogs(address emitter, uint256 paid, uint256 failed, uint256 refunded)
+        internal
+        returns (uint256 failures)
+    {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        bool summary;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != emitter) continue;
+            require(logs[i].topics[1] == CHUNK, "wrong chunk id");
+            if (logs[i].topics[0] == PAYMENT_FAILED) ++failures;
+            if (logs[i].topics[0] == CHUNK_PAID) {
+                (uint256 p, uint256 f, uint256 r) = abi.decode(logs[i].data, (uint256, uint256, uint256));
+                eq(p, paid);
+                eq(f, failed);
+                eq(r, refunded);
+                summary = true;
+            }
+        }
+        require(summary, "no ChunkPaid log");
+    }
+
+    function test_chunk_atomic_pays_all_and_logs_the_chunk() public {
+        BatchPayer p = new BatchPayer();
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        vm.deal(address(this), 6);
+        vm.recordLogs();
+        p.payChunk{value: 6}(CHUNK, to, amt, true);
+        eq(A.balance, 1);
+        eq(B.balance, 2);
+        eq(address(0xC0C0).balance, 3);
+        eq(chunkLogs(address(p), 3, 0, 0), 0);
+    }
+
+    function test_chunk_atomic_reverts_on_any_failure() public {
+        BatchPayer p = new BatchPayer();
+        Rejects r = new Rejects();
+        (address[] memory to, uint256[] memory amt) = three(A, address(r), B);
+        vm.deal(address(this), 6);
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.TransferFailed.selector, 1, address(r)));
+        p.payChunk{value: 6}(CHUNK, to, amt, true);
+        eq(A.balance, 0);
+    }
+
+    function test_chunk_per_payment_skips_failures_and_refunds_them() public {
+        BatchPayer p = new BatchPayer();
+        Rejects r = new Rejects();
+        Hungry h = new Hungry();
+        (address[] memory to, uint256[] memory amt) = three(A, address(r), address(h));
+        vm.deal(address(this), 6);
+        vm.recordLogs();
+        p.payChunk{value: 6}(CHUNK, to, amt, false);
+        eq(A.balance, 1);
+        eq(address(r).balance, 0);
+        eq(address(h).balance, 0);
+        eq(address(this).balance, 5); // 2 + 3 refunded
+        eq(address(p).balance, 0);
+        eq(chunkLogs(address(p), 1, 2, 5), 2);
+    }
+
+    function test_chunk_checks_value_before_paying_anyone() public {
+        BatchPayer p = new BatchPayer();
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        vm.deal(address(this), 10);
+        // Short by 1: without the up-front check, non-atomic mode would pay A and B and
+        // report the third as failed.
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.ValueMismatch.selector, 5, 6));
+        p.payChunk{value: 5}(CHUNK, to, amt, false);
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.ValueMismatch.selector, 7, 6));
+        p.payChunk{value: 7}(CHUNK, to, amt, true);
+        eq(A.balance, 0);
+    }
+
+    function test_chunk_rejects_strangers() public {
+        BatchPayer p = new BatchPayer();
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        vm.deal(address(0xBAD), 6);
+        vm.prank(address(0xBAD));
+        vm.expectRevert(BatchPayer.NotOwner.selector);
+        p.payChunk{value: 6}(CHUNK, to, amt, false);
+    }
+
+    function test_executor_chunk_keeps_failed_eth_in_the_account() public {
+        BatchExecutor impl = new BatchExecutor();
+        uint256 key = 0xA11CE5EC;
+        address eoa = vm.addr(key);
+        vm.deal(eoa, 10);
+        vm.signAndAttachDelegation(address(impl), key);
+        Rejects r = new Rejects();
+        (address[] memory to, uint256[] memory amt) = three(A, address(r), B);
+        vm.recordLogs();
+        vm.prank(eoa);
+        BatchExecutor(payable(eoa)).payChunk{value: 6}(CHUNK, to, amt, false);
+        eq(A.balance, 1);
+        eq(B.balance, 3);
+        eq(eoa.balance, 6); // 10 - 1 - 3
+        eq(chunkLogs(eoa, 2, 1, 2), 1);
+    }
+
+    function test_executor_chunk_is_atomic_and_self_only() public {
+        BatchExecutor impl = new BatchExecutor();
+        uint256 key = 0xA11CE5EC;
+        address eoa = vm.addr(key);
+        vm.deal(eoa, 10);
+        vm.signAndAttachDelegation(address(impl), key);
+        Rejects r = new Rejects();
+        (address[] memory to, uint256[] memory amt) = three(A, address(r), B);
+        vm.prank(eoa);
+        vm.expectRevert(abi.encodeWithSelector(BatchExecutor.TransferFailed.selector, 1, address(r)));
+        BatchExecutor(payable(eoa)).payChunk{value: 6}(CHUNK, to, amt, true);
+        vm.expectRevert(BatchExecutor.NotSelf.selector);
+        BatchExecutor(payable(eoa)).payChunk(CHUNK, to, amt, false);
+        eq(eoa.balance, 10);
+    }
+
+    function testFuzz_chunk_moves_exactly_the_value(uint8 n, uint64 seed, bool atomic) public {
+        n = uint8(bound(n, 1, 40));
+        BatchPayer p = new BatchPayer();
+        Rejects r = new Rejects();
+        address[] memory to = new address[](n);
+        uint256[] memory amt = new uint256[](n);
+        uint256 total;
+        uint256 toRejects;
+        for (uint256 i; i < n; ++i) {
+            bool bad = !atomic && uint256(keccak256(abi.encode(seed, i))) % 4 == 0;
+            to[i] = bad ? address(r) : address(uint160(0x1000 + i));
+            amt[i] = 1 + (uint256(keccak256(abi.encode(seed, i, "a"))) % 1e18);
+            total += amt[i];
+            if (bad) toRejects += amt[i];
+        }
+        vm.deal(address(this), total);
+        p.payChunk{value: total}(CHUNK, to, amt, atomic);
+        eq(address(p).balance, 0);
+        eq(address(this).balance, toRejects);
+        for (uint256 i; i < n; ++i) {
+            if (to[i] != address(r)) eq(to[i].balance, amt[i]);
+        }
     }
 
     // --- RecurringPayment (baseline) ---

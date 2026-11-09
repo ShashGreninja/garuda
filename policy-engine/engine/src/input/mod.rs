@@ -14,8 +14,8 @@ use serde::Deserialize;
 use crate::types::{PayeeRef, Payment, Request};
 
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
-/// ponytail: provisional pick for I10; raise it once the approval screen is tried with more.
-pub const MAX_PAYEES: usize = 10;
+/// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
+pub const MAX_PAYEES: usize = 100;
 
 /// Step one of the two-step parse: only the tag. Other fields are ignored here and checked
 /// by the intent's own `deny_unknown_fields` struct.

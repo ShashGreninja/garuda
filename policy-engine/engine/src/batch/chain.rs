@@ -228,16 +228,135 @@ impl Chain<'_> {
 
     /// For `clear-pending`: the receipt of a known hash, if mined.
     pub fn receipt(&self, tx_hash: &str) -> Result<Option<Receipt>> {
+        Ok(self.receipt_with_logs(tx_hash)?.map(|(r, _)| r))
+    }
+
+    /// f020203. The receipt of a known hash with its logs, if mined.
+    pub fn receipt_with_logs(&self, tx_hash: &str) -> Result<Option<(Receipt, Vec<Log>)>> {
         if !(tx_hash.starts_with("0x") && tx_hash.len() == 66 && hex::decode(tx_hash).is_ok()) {
             bail!("{tx_hash:?} is not a transaction hash");
         }
         match self.read(&["receipt", tx_hash, "--json", "--async"]) {
             Ok(text) if text.trim() == "null" || text.trim().is_empty() => Ok(None),
-            Ok(text) => Ok(Some(parse_sent(&text)?.receipt)),
+            Ok(text) => Ok(Some((parse_sent(&text)?.receipt, parse_logs(&text)?))),
             Err(e) if e.to_string().contains("not found") => Ok(None),
             Err(e) => Err(e),
         }
     }
+
+    /// f020203. The next nonce counting transactions still in the pool.
+    pub fn pending_nonce(&self, who: Address) -> Result<u64> {
+        parse_u64(&self.read(&["nonce", &who.to_string(), "--block", "pending"])?)
+    }
+
+    /// f020203. Base fee of the latest block.
+    pub fn base_fee(&self) -> Result<U256> {
+        let text = self.read(&["base-fee"])?;
+        U256::from_str_radix(text.trim(), 10)
+            .with_context(|| format!("cast base-fee returned {text:?}"))
+    }
+
+    /// f020203. The node's suggested priority fee (`eth_maxPriorityFeePerGas`).
+    pub fn priority_fee(&self) -> Result<U256> {
+        let text = self.read(&["rpc", "eth_maxPriorityFeePerGas"])?;
+        let t = text.trim().trim_matches('"');
+        let h = t
+            .strip_prefix("0x")
+            .ok_or_else(|| anyhow!("eth_maxPriorityFeePerGas returned {text:?}"))?;
+        U256::from_str_radix(h, 16).with_context(|| format!("bad priority fee {text:?}"))
+    }
+
+    /// f020203. Broadcasts without waiting for the receipt, with an explicit nonce and
+    /// priority fee so the transaction can later be replaced (sped up or cancelled) at the
+    /// same nonce. Returns the transaction hash. Same signing rules as `send`.
+    pub fn send_async(&self, tx: &Tx, nonce: u64, tip: U256) -> Result<String> {
+        let mut c = self.command();
+        c.arg("send")
+            .arg("--async")
+            .args(["--from", &tx.from.to_string()])
+            .args(["--account", tx.account])
+            .args(["--chain", &self.net.chain_id.to_string()])
+            .args(["--nonce", &nonce.to_string()])
+            .args(["--gas-limit", &tx.gas_limit.to_string()])
+            .args(["--gas-price", &tx.max_fee.to_string()])
+            .args(["--priority-gas-price", &tip.to_string()])
+            .args(["--value", &tx.value.to_string()]);
+        if tx.auth.is_some() {
+            bail!("send_async does not sign EIP-7702 authorizations");
+        }
+        let to = tx
+            .to
+            .ok_or_else(|| anyhow!("send_async does not deploy contracts"))?;
+        c.arg(to.to_string());
+        if !tx.data.is_empty() {
+            c.arg(format!("0x{}", hex::encode(tx.data)));
+        }
+        let interactive = matches!(self.keys, Keys::User);
+        let out = c
+            .stdin(if interactive {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
+            .stderr(if interactive {
+                Stdio::inherit()
+            } else {
+                Stdio::piped()
+            })
+            .stdout(Stdio::piped())
+            .output()
+            .context("running `cast send` (is Foundry installed and on PATH?)")?;
+        if !out.status.success() {
+            return Err(self.failed("send", &out));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let hash = text
+            .split_whitespace()
+            .find(|w| w.starts_with("0x") && w.len() == 66 && hex::decode(w).is_ok())
+            .ok_or_else(|| anyhow!("cast send --async printed no transaction hash"))?;
+        Ok(hash.to_string())
+    }
+}
+
+/// f020203. One log from a receipt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Log {
+    pub address: Address,
+    pub topics: Vec<B256>,
+    pub data: Vec<u8>,
+}
+
+fn parse_logs(text: &str) -> Result<Vec<Log>> {
+    let v: Value = serde_json::from_str(text).context("cast did not print a JSON receipt")?;
+    let Some(logs) = v.get("logs").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    logs.iter()
+        .map(|l| {
+            let s = |k: &str| {
+                l.get(k)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("log has no {k}"))
+            };
+            let topics = l
+                .get("topics")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("log has no topics"))?
+                .iter()
+                .map(|t| {
+                    t.as_str()
+                        .ok_or_else(|| anyhow!("topic is not a string"))?
+                        .parse::<B256>()
+                        .context("topic")
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Log {
+                address: s("address")?.parse().context("log address")?,
+                topics,
+                data: hex::decode(s("data")?).context("log data")?,
+            })
+        })
+        .collect()
 }
 
 pub fn redact(url: &str) -> String {
@@ -316,6 +435,20 @@ mod tests {
         assert!(!s.receipt.success);
         assert_eq!(s.contract, None);
         assert!(parse_sent(r#"{"errors":[{"message":"x"}]}"#).is_err());
+    }
+
+    #[test]
+    fn logs_are_parsed_from_the_receipt() {
+        let text = r#"{"transactionHash":"0xab","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1",
+            "logs":[{"address":"0x00000000000000000000000000000000000000aa",
+                     "topics":["0x0000000000000000000000000000000000000000000000000000000000000001"],
+                     "data":"0x0102"}]}"#;
+        let logs = parse_logs(text).unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].address, Address::with_last_byte(0xaa));
+        assert_eq!(logs[0].topics[0], B256::with_last_byte(1));
+        assert_eq!(logs[0].data, vec![1, 2]);
+        assert!(parse_logs(r#"{"status":"0x1"}"#).unwrap().is_empty());
     }
 
     #[test]

@@ -113,6 +113,7 @@ fn bytecode_matches_forge() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts");
     for (name, embedded, field) in [
         ("BatchPayer", abi::BATCH_PAYER_INIT, "bytecode"),
+        ("BatchPayer", abi::BATCH_PAYER_RUNTIME, "deployedBytecode"),
         ("BatchExecutor", abi::BATCH_EXECUTOR_INIT, "bytecode"),
         (
             "BatchExecutor",

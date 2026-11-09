@@ -193,13 +193,14 @@ pub fn slots(payments: &[Payment], align_days: u32) -> Vec<Slot> {
     out
 }
 
-struct Limits {
-    regular: u64,
-    total: u64,
-    calldata: u64,
+/// Per-transaction limits a batch must stay under. Also used by f020203's `multi::plan`.
+pub struct Limits {
+    pub regular: u64,
+    pub total: u64,
+    pub calldata: u64,
 }
 
-fn limits(profile: &GasProfile, block_share_pct: u64) -> Limits {
+pub fn limits(profile: &GasProfile, block_share_pct: u64) -> Limits {
     // 5% under the cap: the estimate at send time can come in a little above the model.
     let regular = TX_GAS_CAP / 100 * 95;
     let block = profile.block_gas_limit / 100 * block_share_pct.clamp(1, 100);
