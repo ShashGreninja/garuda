@@ -18,6 +18,15 @@ pub mod store;
 pub mod approval;
 pub mod cast;
 
+// f020202 (recurring payments: batch decision and batch send)
+pub mod batch;
+
+// f020203 (one-off pay runs with several payees: modes A, B, B.1, B.2)
+pub mod multi;
+
+// f030203 (pipeline -> engine handoff through a spool, HANDOFF-PLAN.md)
+pub mod spool;
+
 // f030201
 pub mod log;
 pub mod storage;

@@ -271,4 +271,30 @@ fn anvil_execution_scenarios() {
         balance(&anvil.url, payer),
         left - all_in.amount_wei - gas_used * gas_price
     );
+
+    // 6. A batch whose payments each fit the balance but not together stops before signing.
+    set_balance(&anvil.url, payer, eth("1").unwrap());
+    let to = |byte: u8, amount: &str| {
+        let mut t = tx.clone();
+        t.payee_address = Address::repeat_byte(byte);
+        t.amount_wei = eth(amount).unwrap();
+        t
+    };
+    let too_much = [to(0xb1, "0.6"), to(0xb2, "0.6")];
+    let err = cast::preflight_all(&too_much, &net)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("insufficient funds") && err.contains("2 payments"),
+        "preflight_all must check the batch total: {err}"
+    );
+
+    // 7. A batch that fits is sent one after another; each lands with its own nonce.
+    let batch = [to(0xb1, "0.3"), to(0xb2, "0.2")];
+    let pres = cast::preflight_all(&batch, &net).expect("preflight for a batch that fits");
+    for (t, pre) in batch.iter().zip(&pres) {
+        let receipt = cast::send(t, pre, &net).expect("sending a batch payment");
+        assert!(receipt.success, "batch payment reverted: {receipt:?}");
+        assert_eq!(balance(&anvil.url, t.payee_address), t.amount_wei);
+    }
 }

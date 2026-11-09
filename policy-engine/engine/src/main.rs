@@ -5,8 +5,10 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use policy_engine::types::{Network, PayRequest, Request};
 use policy_engine::{
-    admin, approval, caps, cast, input, log, password, policy, prompt, resolve, storage, store,
+    admin, approval, batch, caps, cast, input, log, multi, password, policy, prompt, resolve,
+    spool, storage, store,
 };
 
 #[derive(Parser)]
@@ -23,13 +25,22 @@ struct Cli {
     #[arg(long, global = true)]
     db: Option<PathBuf>,
 
+    /// Spool folder the pipeline submits to (default: $HOME/spool)
+    #[arg(long, global = true)]
+    spool: Option<PathBuf>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Check, approve and send the transaction described in an output.json
+    /// Claim the oldest request the pipeline submitted to the spool, then check, approve and send it
+    Next {
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+    },
+    /// Check, approve and send the payments in a pipeline output file
     Run {
         file: PathBuf,
         #[arg(long, default_value = "sepolia")]
@@ -64,6 +75,16 @@ enum Cmd {
     /// Set or change the policy password
     #[command(subcommand)]
     Password(admin::PasswordCmd),
+    /// Recurring payments: decide whether to batch them, then batch and send
+    #[command(subcommand)]
+    Batch(batch::BatchCmd),
+    /// Settle payments left pending by a failed send, so they stop counting toward weekly caps
+    ClearPending {
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+    },
+    /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
+    Settings,
 }
 
 fn main() -> Result<ExitCode> {
@@ -77,6 +98,13 @@ fn main() -> Result<ExitCode> {
         None => storage::default_path()?,
     };
     match cli.cmd {
+        Cmd::Next { network } => {
+            let spool = match cli.spool {
+                Some(p) => p,
+                None => spool::default_dir()?,
+            };
+            next(&spool, &network, &store_path, &db_path)
+        }
         Cmd::Run { file, network, tag } => run(&file, &network, &store_path, &db_path, &tag),
         Cmd::Log(args) => log::run(args, &db_path).map(|_| ExitCode::SUCCESS),
         Cmd::Reconcile {
@@ -89,6 +117,11 @@ fn main() -> Result<ExitCode> {
         Cmd::Payer(c) => admin::payer(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Payee(c) => admin::payee(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Password(c) => admin::password(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Batch(c) => batch::batch(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::ClearPending { network } => {
+            admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
+        }
+        Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
     }
 }
 
@@ -119,6 +152,76 @@ fn select_tags(history: &mut storage::Writer, names: &[String]) -> Result<Vec<St
     Ok(out)
 }
 
+/// The spool path (HANDOFF-PLAN.md): claim one request, run it like `run`, then file the
+/// engine's copy under `done/` (something was signed) or `rejected/` (nothing was). A send
+/// whose outcome is unknown leaves it in `processing/`, next to its pending ledger entries.
+fn next(spool: &Path, network: &str, store_path: &Path, db_path: &Path) -> Result<ExitCode> {
+    let net = cast::network(network)?;
+    // Holds an exclusive lock until dropped: one claim and one run at a time.
+    let mut store = store::Store::open(store_path)?;
+    for p in spool::stuck(spool)? {
+        eprintln!(
+            "warning: {} is still in processing/ (a run crashed or a send is pending; see `clear-pending`)",
+            p.display()
+        );
+    }
+    let Some(c) = spool::claim(spool)? else {
+        println!("Inbox empty.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    println!(
+        "Claimed {} (sha256 {}); {} more waiting.",
+        c.path.display(),
+        c.sha256,
+        c.left
+    );
+    let parsed = std::str::from_utf8(&c.bytes)
+        .map_err(anyhow::Error::from)
+        .and_then(input::parse);
+    let req = match parsed {
+        Ok(Request::Pay(r)) => r,
+        Ok(Request::Recurring(_)) => {
+            let to = spool::finish(&c.path, "done")?;
+            println!(
+                "Recurring payments are planned and sent with `batch`. Next: pe batch plan {}",
+                to.display()
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(e) => {
+            let to = spool::finish(&c.path, "rejected")?;
+            return Err(e.context(format!("invalid request, moved to {}", to.display())));
+        }
+    };
+    store.request = Some(c.sha256.clone());
+    let before = store.data.ledger.len();
+    let result = pay(
+        &req,
+        &net,
+        &mut store,
+        store_path,
+        db_path,
+        &[],
+        Some(&c.path),
+    );
+    let reserved = &store.data.ledger[before..];
+    let folder = if reserved.iter().any(|e| e.status == store::Status::Pending) {
+        None
+    } else if reserved.is_empty() {
+        Some("rejected")
+    } else {
+        Some("done")
+    };
+    match folder {
+        Some(f) => println!("Request filed in {}.", spool::finish(&c.path, f)?.display()),
+        None => eprintln!(
+            "Request left in {}: a payment's outcome is unknown.",
+            c.path.display()
+        ),
+    }
+    result
+}
+
 fn run(
     file: &Path,
     network: &str,
@@ -127,47 +230,92 @@ fn run(
     tag_names: &[String],
 ) -> Result<ExitCode> {
     let net = cast::network(network)?;
-    let req = input::load(file)?;
-    // Holds an exclusive lock on the config file until dropped. History has its own file.
+    let req = match input::load(file)? {
+        Request::Pay(r) => r,
+        Request::Recurring(_) => {
+            bail!(
+                "recurring payments run with `policy-engine batch plan|setup|run <file>`; nothing was sent"
+            )
+        }
+    };
+    // Holds an exclusive lock until dropped, so two runs can't share a weekly allowance.
     let mut store = store::Store::open(store_path)?;
+    pay(
+        &req,
+        &net,
+        &mut store,
+        store_path,
+        db_path,
+        tag_names,
+        Some(file),
+    )
+}
+
+fn pay(
+    req: &PayRequest,
+    net: &Network,
+    store: &mut store::Store,
+    store_path: &Path,
+    db_path: &Path,
+    tag_names: &[String],
+    source: Option<&Path>,
+) -> Result<ExitCode> {
+    let mut txs = resolve::resolve(req, store, net.chain_id)?;
+
+    // Every over-cap payment is shown before the one password prompt that covers them all.
+    let mut over = Vec::new();
+    for (i, tx) in txs.iter().enumerate() {
+        if !policy::allows(tx, false)? {
+            let breaches = caps::breaches(tx);
+            if breaches.is_empty() {
+                bail!("policy denied the payment to {}", tx.payee_address);
+            }
+            prompt::over_cap_warning(tx, &breaches);
+            over.push((i, breaches));
+        }
+    }
+    if !over.is_empty() {
+        if !password::authorize_override(store)? {
+            return cancelled();
+        }
+        for (i, breaches) in over {
+            if !policy::allows(&txs[i], true)? {
+                bail!(
+                    "policy denied the payment to {} even with the password",
+                    txs[i].payee_address
+                );
+            }
+            txs[i].cap_breaches = breaches;
+        }
+    }
+
+    // Several payments: the user's batching mode (A, B, B.1, B.2), one approval screen with
+    // the mode reminder, then broadcast and watch (f020203, D46-D48).
+    if txs.len() > 1 {
+        return multi::run(txs, net, store, store_path);
+    }
+
+    // One payment is one transaction in every mode, so it keeps the original path.
+    let tx = &txs[0];
+    // History has its own file and its own lock, so it does not block the config store.
     let mut history = storage::Writer::open(db_path)?;
-    // One-time move of the old JSON ledger, so the weekly cap is not reset on upgrade.
+    // One-time move of the old JSON ledger, so `log` shows payments made before the upgrade.
     history.import_legacy(&store.data.ledger)?;
-
-    let mut tx = resolve::resolve(&req, &mut store, net.chain_id)?;
-    // The weekly cap now comes from SQLite, not `store.json`.
-    tx.week_total_wei = history
-        .week_total_wei(tx.payee_address, net.chain_id, store::now())?
-        .saturating_add(tx.amount_wei);
-
     // Tags are chosen before anything is signed. An unknown tag never reaches the database.
     let tags = select_tags(&mut history, tag_names)?;
 
-    if !policy::allows(&tx, false)? {
-        let breaches = caps::breaches(&tx);
-        if breaches.is_empty() {
-            bail!("policy denied this transaction");
-        }
-        prompt::over_cap_warning(&tx, &breaches);
-        if !password::authorize_override(&store)? {
-            return cancelled();
-        }
-        if !policy::allows(&tx, true)? {
-            bail!("policy denied this transaction even with the password");
-        }
-        tx.cap_breaches = breaches;
-    }
-
-    let pre = cast::preflight(&tx, &net)?;
-    println!("{}", approval::render(&tx, &pre, &net, &tags));
-    if !approval::confirm()? {
+    let pre = cast::preflight(tx, net)?;
+    println!("{}", approval::render(tx, &pre, net, &tags));
+    if !approval::confirm(1)? {
         return cancelled();
     }
 
     let run_id = storage::run_id();
-    let input_filename = file.file_name().map(|s| s.to_string_lossy().into_owned());
-    let input_filetype = file
-        .extension()
+    let input_filename = source
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned());
+    let input_filetype = source
+        .and_then(|p| p.extension())
         .map(|s| s.to_string_lossy().into_owned())
         .or_else(|| Some("json".to_string()));
     let approver = std::env::var("USER").ok();
@@ -176,10 +324,11 @@ fn run(
         (Some(_), false) => Some("user_typed"),
         (None, _) => None,
     };
+    // `resolve` filled this from the config ledger; take the amount back out for "before".
     let week_total_before = tx.week_total_wei.saturating_sub(tx.amount_wei);
 
-    // Write-ahead: recorded as pending before broadcast, so a crash over-counts, never
-    // under-counts the weekly cap.
+    // Write-ahead: recorded as pending before broadcast, so a crash leaves a pending row
+    // that `reconcile` can settle, never a missing one.
     let entry = history.reserve(&storage::NewTx {
         run_id: &run_id,
         input_filename: input_filename.as_deref(),
@@ -206,7 +355,9 @@ fn run(
         tags: &tags,
     })?;
 
-    let receipt = cast::send(&tx, &pre, &net);
+    // The config ledger still holds the cap. On Err both entries stay pending and keep counting.
+    let ledger_entry = store.reserve(tx, net.chain_id)?;
+    let receipt = cast::send(tx, &pre, net);
     if let Ok(r) = &receipt {
         // The money moved. A history failure must not turn a sent payment into an error;
         // the row stays pending, which over-counts the cap, never under-counts it.
@@ -216,7 +367,8 @@ fn run(
                 r.tx_hash
             );
         }
-    } // On Err the outcome is unknown: the row stays pending and keeps counting.
+        store.settle(ledger_entry, r)?;
+    }
 
     let r = receipt?;
     if !r.success {
