@@ -110,7 +110,7 @@ fn run(file: &Path, network: &str, store_path: &Path) -> Result<ExitCode> {
     }
 
     // Several payments: the user's batching mode (A, B, B.1, B.2), one approval screen with
-    // the mode reminder, then broadcast and watch (f020203, D43-D45).
+    // the mode reminder, then broadcast and watch (f020203, D46-D48).
     if txs.len() > 1 {
         return multi::run(txs, &net, &mut store, store_path);
     }

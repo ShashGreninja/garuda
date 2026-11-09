@@ -104,7 +104,7 @@ Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), an
 2. **One payee is a list of one.** There is no separate single-payee shape inside `pay` or `recurring`; paying several targets is the same intent with more elements.
 3. **`payer` stays a single name.** One wallet pays every entry in the file.
 4. **A payee appears at most once per file.** Duplicates are compared after resolution, so a name and the address it resolves to count as the same payee. A duplicated entry would otherwise pay twice, or split one payment to get under a per-transaction cap.
-5. **At most 100 payees per file** (`input::MAX_PAYEES`, D47; was 10 in D30). A longer file is rejected as a whole. 100 always fit one batch transaction, so mode B (D43) is never refused for size. The pipeline's model must allow the same (I22).
+5. **At most 100 payees per file** (`input::MAX_PAYEES`, D50; was 10 in D30). A longer file is rejected as a whole. 100 always fit one batch transaction, so mode B (D46) is never refused for size. The pipeline's model must allow the same (I24).
 6. **Parsing can't catch lists in the wrong order.** Two lists of the same length that the LLM misaligned (Bob's amount at Alice's index) still parse. The approval screen must show each payee next to its own amount (and schedule), so the user is the check.
 
 ---
@@ -126,14 +126,14 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 |---|---|---|
 | `payees` | string | Each element follows section 1's `payee` rules: a name, or an address starting with `0x`. |
 | `amounts` | string | Each element follows section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, never a JSON number. |
-| `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves. |
+| `starts` | string | Date of the first payment to that payee, `YYYY-MM-DD`. Must not be before the day the user approves: `batch` refuses a mandate whose start is before today (UTC) on its first run (D43). |
 | `every` | string | How often that payee is paid: `"day"`, `"week"` or `"month"`. Nothing else. |
 | `counts` | integer | How many payments that payee gets in total, including the first. A JSON integer of at least 1; `4.0` and `"4"` are rejected. |
 | `caps` | string | The most any single deduction for that payee may ever be (D31). Follows section 1's `amount` rules. `amounts[i]` must not be above `caps[i]` (equal is allowed), or the whole file is rejected. Required: there is no default cap. |
 
 For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
-Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the approval day is decided (I19) but not yet enforced. Still open: the keeper model of `f020201_smart_cont` (I18 on `f020202_BatchAndSend`).
+Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the day of a mandate's first `batch run` is refused (I19, D43). Payments made by the keeper of `f020201_smart_cont`'s hub skip the engine's caps and ledger, a known limit (I18, D45).
 
 ---
 

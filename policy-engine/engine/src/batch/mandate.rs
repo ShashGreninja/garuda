@@ -46,6 +46,9 @@ struct RawMandate {
 pub struct MandateFile {
     pub payer: String,
     pub mandates: Vec<Mandate>,
+    /// Built from a `recurring` request (the pipeline's output), not a hand-written
+    /// `mandates.json`. Only these must not start in the past (I19, D43).
+    pub from_request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +177,7 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
     Ok(MandateFile {
         payer: r.payer.clone(),
         mandates,
+        from_request: true,
     })
 }
 
@@ -212,7 +216,11 @@ fn parse_mandates(json: &str) -> Result<MandateFile> {
     if payments > MAX_PAYMENTS {
         bail!("{payments} payments in total; at most {MAX_PAYMENTS} per file");
     }
-    Ok(MandateFile { payer, mandates })
+    Ok(MandateFile {
+        payer,
+        mandates,
+        from_request: false,
+    })
 }
 
 /// `[a-z0-9_-]`, 1..=32 characters.
@@ -400,6 +408,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.payer, "savings");
+        assert!(f.from_request, "the I19 start check applies");
+        assert!(!parse(&one("daily", "2026-12-01", 1)).unwrap().from_request);
         let ids: Vec<&str> = f.mandates.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["alice_smith", "addr-0000000000ab"]);
         assert_eq!(f.mandates[0].every, Every::Days(7));

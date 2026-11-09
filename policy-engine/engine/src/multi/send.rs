@@ -1,7 +1,7 @@
 //! f020203. Broadcasting a run's transactions and watching them until each has an outcome.
 //!
 //! One account's nonces are strictly ordered, so chunks can't be made independent at the
-//! protocol level without extra accounts or a bundler (D45). What this module guarantees:
+//! protocol level without extra accounts or a bundler (D48). What this module guarantees:
 //! - A transaction that **reverts** never blocks another: it still uses its nonce.
 //! - A transaction that **fails to broadcast** never leaves a gap: its nonce is reused by the
 //!   next one, so later transactions are not stuck behind a nonce that will never be mined.

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::types::{PayeeRef, Payment, Request};
 
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
-/// 100 since D47 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
+/// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
 pub const MAX_PAYEES: usize = 100;
 
 /// Step one of the two-step parse: only the tag. Other fields are ignored here and checked

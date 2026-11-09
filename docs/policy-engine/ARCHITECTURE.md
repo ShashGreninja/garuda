@@ -234,8 +234,8 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 | Contract | Role |
 |---|---|
-| `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. `payChunk` (f020203, D46) is described under "Multi-payee pay runs". |
-| `BatchExecutor` | EIP-7702 delegate shared by every payer on a chain, deployed at a fixed CREATE2 address (`0xB26016289b4E1bbD38e252D2459f69cb3Ff3cc8A` since D46) through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt 0. `pay` only accepts `msg.sender == address(this)` (the account's own self-call). Stateless. Has `receive()` and the ERC-721 / ERC-1155 receiver hooks, so the delegated account still accepts ETH and NFTs. |
+| `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. `payChunk` (f020203, D49) is described under "Multi-payee pay runs". |
+| `BatchExecutor` | EIP-7702 delegate shared by every payer on a chain, deployed at a fixed CREATE2 address (`0xB26016289b4E1bbD38e252D2459f69cb3Ff3cc8A` since D49) through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt 0. `pay` only accepts `msg.sender == address(this)` (the account's own self-call). Stateless. Has `receive()` and the ERC-721 / ERC-1155 receiver hooks, so the delegated account still accepts ETH and NFTs. |
 | `RecurringPayment` | The "one contract per mandate" baseline. Only measured, never deployed by the engine. |
 
 `tests/batch_anvil.rs` fails if the embedded hex differs from `forge inspect`.
@@ -293,7 +293,7 @@ Decisions are made in gas units, so they don't depend on the gas price (see INAD
 |---|---|---|
 | `batch plan <file>` | Nothing | Report: totals for all four ways, break-even day, recommendation, rules of thumb, notes. Suggests `--align-days 3` or `7` when that would make batching win. |
 | `batch setup <file>` | Deploy or delegation | Prints the plan and both plain-language explanations, then a menu (BatchPayer, EIP-7702, Cancel; default Cancel). An approval screen, then `cast send`. EIP-7702 is not offered if the payer already has other code. |
-| `batch run <file> [--skip-missed]` | Payments | Pays every unpaid cycle due on or before today (UTC), plus up to `--align-days` early. With `--skip-missed`, only each mandate's latest overdue cycle is paid and the earlier ones are recorded as skipped. One approval screen for every transaction, listing the skipped cycles too. |
+| `batch run <file> [--skip-missed]` | Payments | Pays every unpaid cycle due on or before today (UTC), plus up to `--align-days` early. With `--skip-missed`, only each mandate's latest overdue cycle is paid and the earlier ones are recorded as skipped. One approval screen for every transaction, listing the skipped cycles too. A `recurring` request whose mandate has no record in `batch.json` and starts before today is refused here, in `plan` and in `setup` (D43). |
 | `batch revoke <file>` | EIP-7702 only | Delegates to the zero address (clears the code). For BatchPayer, only forgets it. |
 | `batch pause <file> <id>` | Nothing | Leaves the mandate out of every plan and run (it counts as fully done) until resumed. |
 | `batch resume <file> <id> [--pay-missed]` | Nothing | Unpauses. Cycles that fell due while paused (due before today) are recorded as skipped, unless `--pay-missed`. |
@@ -340,18 +340,18 @@ That branch adds a `RecurringPayments` hub and its `RecurringDelegate` (top-leve
 | Policy engine caps, ledger | Not applied to hub charges (only the hub's `maxAmount`) | Every payment goes through Cedar caps and the ledger |
 | Tokens | One ERC-20 plus ETH | ETH only |
 | Schedule | Fixed day intervals (1-365); missed periods skipped | Calendar months or day intervals; overdue paid unless `--skip-missed` |
-| "BatchPayer" means | ERC-20 approve + `transferFrom` pull mode | A push contract the payer calls with a list |
+| Pull or push | `Allowance` mode: ERC-20 approve + `transferFrom` pull (called `BatchPayer` until D45) | `BatchPayer`: a push contract the payer calls with a list |
 | EIP-7702 delegate | `RecurringDelegate` (only the hub may call `pay`) | `BatchExecutor` (only the account itself may call `pay`) |
 
-- **One delegation per account:** an EOA can delegate to only one of `RecurringDelegate` or `BatchExecutor`. Delegating to ours stops the hub's `Delegated7702` plans (they fail the hub's codehash check and retry 3 times); delegating to theirs makes `batch run` refuse 7702 batches. `batch setup` names the existing delegate and offers only BatchPayer when the account is delegated elsewhere. A wallet can still use the hub's BatchPayer (ERC-20 approval) mode alongside our 7702 mode, or our BatchPayer contract alongside the hub's 7702 mode.
+- **One delegation per account:** an EOA can delegate to only one of `RecurringDelegate` or `BatchExecutor`. Delegating to ours stops the hub's `Delegated7702` plans (they fail the hub's codehash check and retry 3 times); delegating to theirs makes `batch run` refuse 7702 batches. `batch setup` names the existing delegate and offers only BatchPayer when the account is delegated elsewhere. A wallet can still use the hub's `Allowance` (ERC-20 approval) mode alongside our 7702 mode, or our BatchPayer contract alongside the hub's 7702 mode. The two delegates stay separate (D44).
 - **Taken from f020201 into this branch:** NFT receiver hooks on the 7702 delegate; fuzz tests; skipping missed cycles instead of a lump catch-up (`--skip-missed`, and `resume` skips by default); pause and resume per mandate.
 - **Not taken, on purpose:** the permissionless keeper (it would pay without the engine's approval screen and caps); ERC-20 support (the engine is ETH-only, INADEQUACIES #4); hub-level admin (owner, global pause), which our stateless per-payer contracts don't need.
 
 ## Multi-payee pay runs (`f020203`)
 
-A `pay` file with more than one payee (at most 100, D47) goes from `main.rs`, after resolution and Cedar, to `multi::run`. One payment keeps the original path above.
+A `pay` file with more than one payee (at most 100, D50) goes from `main.rs`, after resolution and Cedar, to `multi::run`. One payment keeps the original path above.
 
-### Modes (D43)
+### Modes (D46)
 
 | Mode | Transactions | One payment fails |
 |---|---|---|
@@ -383,7 +383,7 @@ Payees with code are always separate transactions. A chunk of one becomes a plai
    - the **mode reminder**: the mode in force, whether it is the saved choice or changed for this run, a worked example, the method, `[m]`, and a gas verdict against mode A (savings, or what A would save, noting a one-time setup);
    - each transaction in send order: chunk heading (what fails together) or separate heading (why), value, gas upper bound, then each payment with its id, name, full address, amount, cap usage and any override;
    - totals, balance before and after (lower bound), and the testnet notice.
-6. `[m]`: policy password (3 tries; three wrong cancel the run, D44), then a mode for this run and optionally the default. Back to step 2.
+6. `[m]`: policy password (3 tries; three wrong cancel the run, D47), then a mode for this run and optionally the default. Back to step 2.
 7. `y`: every payment is reserved in the ledger, then `send::execute`. Each event (broadcast, mined, stuck, sped up, cancelled) prints one line.
 8. Outcomes settle the ledger (paid → sent; failed, cancelled, not sent → reverted; unknown stays pending). The report lists every payment, then the unpaid ones again. Exit code 0 only if all were paid.
 
@@ -396,11 +396,11 @@ Payees with code are always separate transactions. A chunk of one becomes a plai
 | Payment | `<run>-<tx>-P<n>`, `n` = position in the file | Screen, report |
 | Chunk on chain | `keccak256("policy-engine/f020203/<run>/<tx>")` | `payChunk`'s `chunk` argument and both events |
 
-### Contract: `payChunk` (D46)
+### Contract: `payChunk` (D49)
 
 `payChunk(bytes32 chunk, address[] to, uint256[] amounts, bool atomic)` on both `BatchPayer` (owner-only) and `BatchExecutor` (self-call only). Value checked first; `atomic` reverts on any failure; otherwise each failure logs `PaymentFailed(chunk, index, payee, amount)` and is refunded to the owner (kept in the account for the executor). Always logs `ChunkPaid(chunk, paid, failed, refunded)`. The engine trusts a chunk's outcome only from logs by the expected emitter, under its chunk id, whose summary matches the failure logs.
 
-### Watchdog (D45)
+### Watchdog (D48)
 
 | Event | Engine | User |
 |---|---|---|

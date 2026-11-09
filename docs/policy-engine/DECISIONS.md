@@ -254,7 +254,21 @@ The pipeline writes either a name or an address into `payee`:
 - **Why:** D31 left open how the cap is enforced once recurring runs (I10). `batch` is what runs it, so the check belongs right before signing, on top of the parser's check and the payee's own per-transaction and weekly caps (which still apply through Cedar).
 - **Refines:** D31, D41.
 
-### D43. One-off multi-payee `pay` runs in one of four modes the user picks once (2026-11-09)
+### D43. A `recurring` request can't start before its first `batch run` (2026-11-08)
+- **Choice:** when a mandate built from a `recurring` request has no record in `batch.json` yet (nothing paid, skipped, paused or pending on that chain for that payer and id), `batch plan`, `batch setup` and `batch run` refuse the whole file if its start is before today (UTC). Nothing is sent, and the error names the mandate and both dates. Once the mandate has a record, missed cycles are OVERDUE as before (`--skip-missed` still applies). Hand-written `mandates.json` files are not checked, so a user can still backfill payments they owe.
+- **Why:** [PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) 3.1 says `starts` must not be before the day the user approves, but `batch` paid past cycles as OVERDUE (I19). The first `batch run` is the approval, so the rule only needs checking until then; checking later runs would break OVERDUE cycles. The whole run stops, like a changed mandate or a pending cycle, rather than paying part of a request. `plan` refuses too, so the user finds out before running.
+- **Edge:** if the first run stops before a mandate gets a record (a failed batch earlier in the run), and the day passes, that mandate is refused on the next run and needs a new request.
+- **Refines:** D41.
+
+### D44. The engine's `BatchExecutor` and the hub's `RecurringDelegate` stay separate (2026-11-09)
+- **Choice:** an account delegates (EIP-7702) to only one of them; they are not merged into one delegate. A wallet with the hub's `Delegated7702` plans batches through our `BatchPayer` contract (`batch setup` already offers only that when the account runs other code), and a wallet on our 7702 batching pays hub ERC-20 plans in the hub's `Allowance` mode. ETH hub plans need the hub's delegate.
+- **Why:** both tools already refuse to replace the other's delegation, so nothing breaks silently. Merging would tie `BatchExecutor`, whose CREATE2 address the engine embeds, to one hub's address, and collide with `f020203_MultiSingle`'s `payChunk` change to `BatchExecutor`. Resolves I17. Recorded on the contracts side as `docs/contracts/` D12.
+
+### D45. The hub's `BatchPayer` mode becomes `Allowance`; hub charges stay outside the caps (2026-11-09)
+- **Choice:** in `contracts/`, `Mode.BatchPayer` is renamed `Mode.Allowance` (same enum value, so the ABI doesn't change) and `bin/recurring` takes `allowance` instead of `batch`. "BatchPayer" now means only our per-payer push contract. Charges the hub's keeper makes through `processDue` are not counted by Cedar or the ledger; this is INADEQUACIES #30, and counting them is left to `docs/contracts/` I1 and I2.
+- **Why:** after f020201 merges, both meanings would sit on `f0202_recurringpolicy`. The hub's mode pulls with an ERC-20 allowance and batches nothing, so it gets the new name. For the caps, the payer's on-chain `accept` (fixed payee, amount, token and interval) and the hub's per-token `maxAmount` are the guards today; reading hub logs into the weekly total is a larger engine change. Resolves I18. Recorded on the contracts side as `docs/contracts/` D13.
+
+### D46. One-off multi-payee `pay` runs in one of four modes the user picks once (2026-11-09)
 - **Choice:** a `pay` request with more than one payee runs in the user's saved mode, chosen in `policy-engine settings`, never asked per run:
   - **A:** no batching. One transaction per payment; each succeeds or fails on its own, and a failure no longer stops the others.
   - **B (default):** every payment in one batch transaction; any failure reverts all of it.
@@ -262,14 +276,14 @@ The pipeline writes either a name or an address into `payee`:
   - **B.2:** batched in chunks; a failed payment is skipped and its ETH refunded in the same transaction, the rest go through.
 - **The mode decides what fails together; the decider (`multi/plan.rs`) only picks the cheapest way to keep that promise.** It never switches mode on its own. When another mode would be cheaper (fewer than about 3 payees, or the one-time setup not yet recovered), the approval screen says so with the amount.
 - **Decider rules:** payees with code (contracts, 7702-delegated wallets) are always separate transactions, in every mode, because batching forwards only the 2300-gas stipend. A batch of one is never sent (a plain transfer fails the same way and costs less). Chunks are as large as the per-transaction limits allow (D34's 95% of 2^24, 25% of the block, 126 KiB of calldata), because fewer chunks means less fixed gas. Payments that create an account stay in the batch even on osaka, where that costs 25k more, because the mode's promise comes first; the screen shows the extra cost.
-- **B that doesn't fit one transaction** is refused, and the user may switch the run to another mode behind the policy password. With 100 payees (D47) this can't happen today.
+- **B that doesn't fit one transaction** is refused, and the user may switch the run to another mode behind the policy password. With 100 payees (D50) this can't happen today.
 - **One payment** is one transaction in every mode, so it keeps the original path (`cast::preflight`, `approval::render`, `cast::send`) and no mode reminder.
 - **Gas numbers:** the decider prices with the calibrated profile (D33) plus `payChunk`'s extra (3,000 per chunk, 300 per payee, rounded up). What is signed is each transaction's live estimate.
 - **Why:** the user asked for complete control over failure behaviour, decided away from the payment screen. Gas is a reason to suggest a mode, not to override one.
 - **Rejected:** asking for the mode on every run (the user chose a standing preference); auto-switching to the cheapest mode (it silently changes what fails together); batching payees with code with more gas (they could burn the chunk's gas or revert others).
 - **Supersedes:** the partial-failure part of D30 ("the first failure stops the run") for multi-payee runs.
 
-### D44. Changing the batching mode needs the policy password; three wrong tries cancel the run (2026-11-09)
+### D47. Changing the batching mode needs the policy password; three wrong tries cancel the run (2026-11-09)
 - **Design decision, provisional (asked for as "note it for now").**
 - **Reminder:** every multi-payee approval screen starts with the mode in force, says whether it is the saved choice or changed for this run, and gives a one-line worked example of what a failure means in that mode.
 - **Changing it on the approval screen:** `[m]` asks for the policy password (the same Argon2id password as cap overrides, D7). Only trying to change counts; reading the screen is free. Right password: pick a mode for this run, and optionally save it as the default. Three wrong tries cancel the whole run before anything is signed or reserved.
@@ -279,7 +293,7 @@ The pipeline writes either a name or an address into `payee`:
 - **Why:** the mode decides who gets paid when something fails, so a reflexive key press, the pipeline or a script must not change it mid-payment. Reusing the policy password keeps one secret for "I really mean to loosen or change what I set up".
 - **Limit:** like the store, the file can be edited by anything running as the user (INADEQUACIES #1).
 
-### D45. Chunks keep one wallet's nonce order; a watchdog handles stuck transactions with the user deciding each time (2026-11-09)
+### D48. Chunks keep one wallet's nonce order; a watchdog handles stuck transactions with the user deciding each time (2026-11-09)
 - **The constraint:** one account's nonces are strictly sequential. A transaction that is **mined and reverts** still uses its nonce and never blocks later ones. A transaction that is **not mined** (underpriced, dropped) blocks every later nonce. So chunk independence is guaranteed for failures, not for an unmined chunk.
 - **Choice:** every transaction of the run is broadcast at once with an explicit `--nonce` (`cast send --async`), then watched:
   - **Broadcast failure:** if the node didn't take it (the pending nonce didn't move), the user chooses Retry, Skip (its payments are reported as not sent) or Stop, and the **nonce is reused by the next transaction**, so a skipped one never leaves a gap that would strand the rest.
@@ -290,7 +304,7 @@ The pipeline writes either a name or an address into `payee`:
 - **Fees:** max fee 2 x `eth_gasPrice` (D19), tip `eth_maxPriorityFeePerGas` capped at the max fee, both passed explicitly so a replacement can be computed.
 - **Rejected:** one funded sub-wallet per chunk (extra funding transactions and keystores, and caps and the ledger would have to follow several wallets); ERC-4337 parallel nonce keys (needs a bundler, an outside service and trust boundary); automatic fee bumps (the user asked to decide each time).
 
-### D46. `payChunk` on BatchPayer and BatchExecutor (2026-11-09)
+### D49. `payChunk` on BatchPayer and BatchExecutor (2026-11-09)
 - **Choice:** both contracts gain `payChunk(bytes32 chunk, address[] to, uint256[] amounts, bool atomic)`; `pay` is unchanged, so recurring batching (D36) works as before.
   - The sum is checked against `msg.value` **before** anything moves, so a short value can never look like failed payments.
   - `atomic = true` reverts on any failed transfer (B, B.1). `atomic = false` skips it, logs `PaymentFailed(chunk, index, payee, amount)`, and refunds the skipped total to the owner in the same call (B.2). The executor keeps it in the account instead (the account paid itself the value).
@@ -301,14 +315,14 @@ The pipeline writes either a name or an address into `payee`:
 - **Bytecode:** both change, so the shared executor's CREATE2 address is now `0xB26016289b4E1bbD38e252D2459f69cb3Ff3cc8A` (not deployed anywhere, I13). A BatchPayer deployed before this has no `payChunk`; the engine checks the deployed code against today's runtime (immutable `owner` words normalised) and asks to deploy a new one.
 - **Tests:** 8 new forge tests (22 in all, including a fuzz of exact value movement in both modes) and `tests/multi_anvil.rs`.
 
-### D47. At most 100 payees per `pay` file (2026-11-09)
+### D50. At most 100 payees per `pay` file (2026-11-09)
 - **Choice:** `input::MAX_PAYEES` goes from 10 to 100.
 - **Why:** 100 payees fit one batch transaction on both chains (osaka: about 3.8M gas even if all are new accounts; Sepolia under EIP-8037: about 20.5M with all new accounts, inside the 25% block share of a ~200M block; calldata about 6.4 KB of 126 KiB), so mode B is never refused at 100. The approval screen scrolls (ratatui).
-- **Costs:** mode A with 100 payees is 100 transactions and 100 keystore password prompts; preflight estimates every separate payment (I8). A 100-payee file is about 6 KB, over D29's planned 4 KiB spool limit (I22).
+- **Costs:** mode A with 100 payees is 100 transactions and 100 keystore password prompts; preflight estimates every separate payment (I8). A 100-payee file is about 6 KB, over D29's planned 4 KiB spool limit (I24).
 - **Refines:** D30's provisional limit.
 
-### D48. Multi-payee run order: reserve everything, then send, then report every payment (2026-11-09)
-- **Choice:** after resolution and Cedar (unchanged, including one password for every over-cap payment), `multi::run` checks the chain, reads payee facts, applies D43-D45, estimates each transaction live, checks the balance covers every value plus every gas limit at the max fee, and shows one approval screen (ratatui pager; stdin and stdout must be terminals, D22; the screen is printed to stdout afterwards so it stays in the scrollback). On `y` every payment's ledger entry is reserved as pending before the first broadcast.
+### D51. Multi-payee run order: reserve everything, then send, then report every payment (2026-11-09)
+- **Choice:** after resolution and Cedar (unchanged, including one password for every over-cap payment), `multi::run` checks the chain, reads payee facts, applies D46-D48, estimates each transaction live, checks the balance covers every value plus every gas limit at the max fee, and shows one approval screen (ratatui pager; stdin and stdout must be terminals, D22; the screen is printed to stdout afterwards so it stays in the scrollback). On `y` every payment's ledger entry is reserved as pending before the first broadcast.
 - **Outcomes per payment:** paid, failed (reverted chunk, reverted transfer, or skipped and refunded), cancelled, not sent, or unknown. Paid settles as sent; failed, cancelled and not sent settle as reverted (they stop counting toward weekly caps); unknown stays pending.
 - **Report:** every payment with its id, payee name, full address, amount, outcome and hash, then the unpaid ones again. Exit code 0 only if every payment was paid.
 - **Shared files changed:** `lib.rs` (`pub mod multi`), `main.rs` (`run` hands multi-payee runs to `multi::run`; new `settings` subcommand), `input/mod.rs` (`MAX_PAYEES`), `Cargo.toml` (`ratatui = "=0.30.2"`). In `batch/` (same owner): `chain.rs` gains `send_async`, `pending_nonce`, `base_fee`, `priority_fee`, `receipt_with_logs`; `run.rs`'s setup steps take a `SetupCtx` instead of a mandates context so `multi` reuses them; `plan.rs` exposes `Limits`.

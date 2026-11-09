@@ -1,3 +1,7 @@
 target/
 .agents/settings.local.json
 .agents/worktrees/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/deployments/anvil.env

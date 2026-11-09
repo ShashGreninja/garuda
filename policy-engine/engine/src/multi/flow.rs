@@ -190,7 +190,7 @@ pub fn run(
                 Some(m) => m,
                 None => match ask_method(&c, &payer)? {
                     Some(m) => {
-                        // A first choice is like a first cap: no password yet (D44).
+                        // A first choice is like a first cap: no password yet (D47).
                         settings.set_method(&payer.name, m);
                         settings.save(&settings_path)?;
                         m
@@ -560,7 +560,7 @@ impl Operator for TerminalOperator {
 }
 
 /// `policy-engine settings`: shows and changes the saved mode and each wallet's method.
-/// Every change needs the policy password (D44); if none exists yet, one is created first.
+/// Every change needs the policy password (D47); if none exists yet, one is created first.
 pub fn settings_cmd(store_path: &Path) -> Result<()> {
     let mut store = Store::open(store_path)?;
     let path = settings::path_for(store_path);

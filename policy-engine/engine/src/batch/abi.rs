@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn executor_address_is_the_documented_one() {
         // ARCHITECTURE.md and ISSUES.md I13 name this address; it moves with the bytecode
-        // (D46 added `payChunk`). `cast create2 --deployer <CREATE2_DEPLOYER> --salt 0x00..00
+        // (D49 added `payChunk`). `cast create2 --deployer <CREATE2_DEPLOYER> --salt 0x00..00
         // --init-code <BatchExecutor.hex>` gives the same.
         assert_eq!(
             executor_address(),

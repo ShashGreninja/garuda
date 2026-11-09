@@ -2,7 +2,7 @@
 //! which chunk, which go as separate transactions, and what that costs against sending
 //! everything separately. No I/O; `multi::flow` feeds it chain facts and a gas profile.
 //!
-//! Rules (D43):
+//! Rules (D46):
 //! - The user's mode decides *what fails together*. The decider only picks the cheapest way
 //!   to send that keeps that promise, and reports when another mode would be cheaper.
 //! - Payees with code are always separate transactions (they may need more than the

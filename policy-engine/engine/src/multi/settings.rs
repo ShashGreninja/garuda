@@ -3,7 +3,7 @@
 //!
 //! Read and written only while `Store::open` holds the store's lock. Same protections as the
 //! store (0600, atomic rename) and the same limit (INADEQUACIES #1): anything running as the
-//! user can edit it. Changing a saved value goes through the policy password (D44).
+//! user can edit it. Changing a saved value goes through the policy password (D47).
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
