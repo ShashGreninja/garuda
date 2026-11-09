@@ -12,6 +12,39 @@ contract BatchExecutor {
     error ValueMismatch(uint256 sent, uint256 listed);
     error TransferFailed(uint256 index, address payee);
 
+    /// @notice One chunk of a one-off `pay` run (f020203), logged by the delegated account.
+    event ChunkPaid(bytes32 indexed chunk, uint256 paid, uint256 failed, uint256 refunded);
+    /// @notice A payment `payChunk` skipped with `atomic == false`. Its ETH never left the account.
+    event PaymentFailed(bytes32 indexed chunk, uint256 index, address payee, uint256 amount);
+
+    /// @notice Same rules as `BatchPayer.payChunk`. There is nothing to refund: the account pays
+    /// itself `msg.value`, so a skipped payment's ETH simply stays in the account.
+    function payChunk(bytes32 chunk, address[] calldata to, uint256[] calldata amounts, bool atomic)
+        external
+        payable
+    {
+        if (msg.sender != address(this)) revert NotSelf();
+        uint256 n = to.length;
+        if (n != amounts.length) revert LengthMismatch();
+        uint256 total;
+        for (uint256 i; i < n; ++i) {
+            total += amounts[i];
+        }
+        if (total != msg.value) revert ValueMismatch(msg.value, total);
+        uint256 kept;
+        uint256 failed;
+        for (uint256 i; i < n; ++i) {
+            (bool ok,) = to[i].call{value: amounts[i], gas: 0}("");
+            if (!ok) {
+                if (atomic) revert TransferFailed(i, to[i]);
+                kept += amounts[i];
+                ++failed;
+                emit PaymentFailed(chunk, i, to[i], amounts[i]);
+            }
+        }
+        emit ChunkPaid(chunk, n - failed, failed, kept);
+    }
+
     /// @dev Only the account itself (a transaction it signed, sent to itself) may spend.
     /// Under EIP-7702 `address(this)` is the delegating account.
     function pay(address[] calldata to, uint256[] calldata amounts) external payable {

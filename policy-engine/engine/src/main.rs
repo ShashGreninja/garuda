@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use policy_engine::types::Request;
 use policy_engine::{
-    admin, approval, batch, caps, cast, input, password, policy, prompt, resolve, store,
+    admin, approval, batch, caps, cast, input, multi, password, policy, prompt, resolve, store,
 };
 
 #[derive(Parser)]
@@ -43,6 +43,8 @@ enum Cmd {
     /// Recurring payments: decide whether to batch them, then batch and send
     #[command(subcommand)]
     Batch(batch::BatchCmd),
+    /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
+    Settings,
 }
 
 fn main() -> Result<ExitCode> {
@@ -57,6 +59,7 @@ fn main() -> Result<ExitCode> {
         Cmd::Payee(c) => admin::payee(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Password(c) => admin::password(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Batch(c) => batch::batch(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
     }
 }
 
@@ -106,49 +109,33 @@ fn run(file: &Path, network: &str, store_path: &Path) -> Result<ExitCode> {
         }
     }
 
-    let pres = cast::preflight_all(&txs, &net)?;
-    println!("{}", approval::render_all(&txs, &pres, &net));
-    if !approval::confirm(txs.len())? {
-        return cancelled();
+    // Several payments: the user's batching mode (A, B, B.1, B.2), one approval screen with
+    // the mode reminder, then broadcast and watch (f020203, D43-D45).
+    if txs.len() > 1 {
+        return multi::run(txs, &net, &mut store, store_path);
     }
 
-    // One at a time, in file order. The first failure stops the run: later payments are not
-    // sent, and the ones already sent stay sent (I10).
-    let n = txs.len();
-    for (i, (tx, pre)) in txs.iter().zip(&pres).enumerate() {
-        // Write-ahead: recorded as pending before broadcast, so a crash over-counts, never under-counts.
-        let entry = store.reserve(tx, net.chain_id)?;
-        let receipt = cast::send(tx, pre, &net);
-        if let Ok(r) = &receipt {
-            store.settle(entry, r)?;
-        } // On Err the outcome is unknown: the entry stays pending and keeps counting.
-        let sent = receipt.and_then(|r| {
-            if !r.success {
-                bail!(
-                    "transaction {} was mined in block {} but reverted",
-                    r.tx_hash,
-                    r.block
-                );
-            }
-            Ok(r)
-        });
-        let label = if n == 1 {
-            String::new()
-        } else {
-            format!(" payment {} of {n}", i + 1)
-        };
-        match sent {
-            Ok(r) => println!(
-                "Sent{label}. Tx {} in block {} (gas used {}).",
-                r.tx_hash, r.block, r.gas_used
-            ),
-            Err(e) => {
-                if i + 1 < n {
-                    eprintln!("Stopped: {} later payment(s) were not sent.", n - i - 1);
-                }
-                return Err(e.context(format!("sending{label}")));
-            }
-        }
+    // One payment is one transaction in every mode, so it keeps the original path.
+    let tx = &txs[0];
+    let pre = cast::preflight(tx, &net)?;
+    println!("{}", approval::render(tx, &pre, &net));
+    if !approval::confirm(1)? {
+        return cancelled();
     }
+    // Write-ahead: recorded as pending before broadcast, so a crash over-counts, never under-counts.
+    let entry = store.reserve(tx, net.chain_id)?;
+    let r = cast::send(tx, &pre, &net)?; // On Err the entry stays pending and keeps counting.
+    store.settle(entry, &r)?;
+    if !r.success {
+        bail!(
+            "transaction {} was mined in block {} but reverted",
+            r.tx_hash,
+            r.block
+        );
+    }
+    println!(
+        "Sent. Tx {} in block {} (gas used {}).",
+        r.tx_hash, r.block, r.gas_used
+    );
     Ok(ExitCode::SUCCESS)
 }

@@ -104,7 +104,7 @@ Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), an
 2. **One payee is a list of one.** There is no separate single-payee shape inside `pay` or `recurring`; paying several targets is the same intent with more elements.
 3. **`payer` stays a single name.** One wallet pays every entry in the file.
 4. **A payee appears at most once per file.** Duplicates are compared after resolution, so a name and the address it resolves to count as the same payee. A duplicated entry would otherwise pay twice, or split one payment to get under a per-transaction cap.
-5. **At most 10 payees per file** (`input::MAX_PAYEES`, D30). A longer file is rejected as a whole. Provisional: raise it once the approval screen has been tried with more.
+5. **At most 100 payees per file** (`input::MAX_PAYEES`, D47; was 10 in D30). A longer file is rejected as a whole. 100 always fit one batch transaction, so mode B (D43) is never refused for size. The pipeline's model must allow the same (I22).
 6. **Parsing can't catch lists in the wrong order.** Two lists of the same length that the LLM misaligned (Bob's amount at Alice's index) still parse. The approval screen must show each payee next to its own amount (and schedule), so the user is the check.
 
 ---

@@ -8,7 +8,7 @@ The pipeline hands the engine one JSON file per request. Its `intent` field says
 { "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 10 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. It checks `recurring` files but doesn't run them yet. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. It checks `recurring` files but doesn't run them yet. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -85,7 +85,30 @@ cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia
 
 The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
 
-With several payees, the screen lists each one with its own amount and cap usage, followed by totals for the whole request. When more than one payee is over a cap, a single policy password covers all of them. One `y` sends the payments one at a time, in file order. If a send fails, the engine stops there: later payments aren't sent, and earlier ones stay sent.
+With several payees, the screen starts with a reminder of your batching mode. Then it lists every transaction with its payments, amounts and cap usage, followed by the totals. When more than one payee is over a cap, a single policy password covers all of them. Use the arrow keys and Page Up/Down to scroll. Nothing is sent until you press `y`. Press `m` to use another mode for this run; it asks for the policy password, and three wrong tries cancel the run.
+
+After `y`, the engine sends every transaction and watches them. If one isn't mined after 3 blocks, it tells you what's waiting behind it and asks what to do: wait, speed it up with fees 12.5% higher, cancel it, or stop watching. At the end it lists every payment by id (like `R-bec6155f-C1-P3`) with its address, amount and outcome, then the ones that weren't paid.
+
+## Batching mode
+
+A request with several payees runs in the mode you saved:
+
+| Mode | How it sends | If one payment fails |
+|---|---|---|
+| A | One transaction per payment | The other payments still go through |
+| B (default) | One batch transaction | Nobody is paid |
+| B.1 | Batches in chunks | Only that payment's chunk goes unpaid |
+| B.2 | Batches in chunks | Only that payment is skipped, and its ETH comes back in the same transaction |
+
+Choose the mode, and each wallet's batching method, with:
+
+```sh
+cargo run -- settings
+```
+
+Every change asks for the policy password. If you don't have one yet, it asks you to create one first.
+
+The first time a wallet sends a batch, the engine asks how it should batch: through a BatchPayer contract you deploy once, or through an EIP-7702 delegation of the wallet itself. Each setup has its own approval screen. Payees that are contracts are always paid in separate transactions. The approval screen also says when mode A would cost less gas for that run.
 
 ## Networks and RPC
 
@@ -169,6 +192,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`.
+
+`tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
 
 `tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
 

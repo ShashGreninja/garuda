@@ -19,3 +19,6 @@ pub mod cast;
 
 // f020202 (recurring payments: batch decision and batch send)
 pub mod batch;
+
+// f020203 (one-off pay runs with several payees: modes A, B, B.1, B.2)
+pub mod multi;
