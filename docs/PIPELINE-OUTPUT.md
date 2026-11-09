@@ -133,7 +133,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 
 For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
-Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the day of a mandate's first `batch run` is refused (I19, D43). Still open: the keeper model of `f020201_smart_cont` (I18 on `f020202_BatchAndSend`).
+Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the day of a mandate's first `batch run` is refused (I19, D43). Payments made by the keeper of `f020201_smart_cont`'s hub skip the engine's caps and ledger, a known limit (I18, D45).
 
 ---
 

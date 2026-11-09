@@ -25,6 +25,8 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
+| `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
+| `docs/contracts/` | The same set for `contracts/` |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 
 ## Build and test (policy engine)
