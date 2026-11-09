@@ -5,3 +5,13 @@ target/
 .env
 __pycache__/
 *.pyc
+
+.venv
+
+# local cleanup list kept by the agent
+TO_DELETE.md
+docs/pipeline/TO_DELETE.md
+flow.md
+
+uv.lock
+

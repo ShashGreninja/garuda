@@ -1,0 +1,26 @@
+{
+  "kind": "utility",
+  "name": "eth_transfer",
+  "version": 1,
+  "summary": "Send an amount of ETH (or gwei/wei) from one of the user's wallets to one payee: a saved name, an address, or a payment in an attached document.",
+  "examples": [
+    "pay 2 eth to alice",
+    "send 0.5 eth from savings to <ADDR_1>",
+    "pay the invoice in $doc1"
+  ],
+  "handler": "pipeline.utilities.eth_transfer.handler:EthTransfer",
+  "effect": "value_transfer",
+  "sink": "policy_engine",
+  "max_calls_per_turn": 1,
+  "args_schema": "utilities/eth_transfer/args.schema.json",
+  "args_llm_schema": "utilities/eth_transfer/args.llm.json",
+  "prompt": "prompts/planner.txt",
+  "questions": "questions.json",
+  "readers": ["document"],
+  "untrusted_allowed": {
+    "payer": "never",
+    "payee": "user_pick",
+    "amount": "user_pick"
+  },
+  "cloud": {"planner": true}
+}

@@ -1,8 +1,0 @@
-PAYMENT ADVICE
-Reference: INV-2041
-
-Pay to: Vinay Kumar
-Wallet: 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
-Amount: 0.25 ETH
-
-Thank you for your business. Payment terms: net 15 days.
