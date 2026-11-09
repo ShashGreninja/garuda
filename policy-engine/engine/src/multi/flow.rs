@@ -356,9 +356,8 @@ pub fn run(
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    eprintln!(
-                        "{e:#}: three wrong tries. The run is cancelled and nothing was sent."
-                    );
+                    // A wrong password three times, or the prompt itself failed or was aborted.
+                    eprintln!("{e:#}. The run is cancelled and nothing was sent.");
                     return Ok(ExitCode::from(1));
                 }
             },
@@ -438,7 +437,11 @@ fn build(
             heading: format!(
                 "Chunk {label} ({})",
                 match mode {
-                    Mode::AllOrNothing => "all or nothing: every payment in this run",
+                    Mode::AllOrNothing if d.singles.is_empty() => {
+                        "all or nothing: every payment in this run"
+                    }
+                    // Separate transactions aren't in the batch, so B can't cover them.
+                    Mode::AllOrNothing => "all or nothing for this chunk only",
                     Mode::PerChunk => "all or nothing within this chunk",
                     _ => "each payment on its own; a failed one is refunded",
                 }

@@ -87,6 +87,12 @@ pub fn lines(v: &View) -> Vec<String> {
     };
     l.push(format!("Batching: {}  ({whose})", v.mode.label()));
     l.push(format!("  {}", v.mode.example()));
+    if v.mode == Mode::AllOrNothing && !v.decision.singles.is_empty() {
+        l.push(format!(
+            "  ! {} payment(s) can't go in the batch and are sent separately (listed below): they succeed or fail on their own, even in mode B.",
+            v.decision.singles.len()
+        ));
+    }
     if let Some(m) = v.method.filter(|_| v.decision.batches()) {
         l.push(format!("  Method: {}", m.label()));
     }
@@ -425,6 +431,15 @@ mod tests {
         }
         assert!(text.contains("Total: 6 ETH to 3 payees + gas at most 0.000071 ETH"));
         assert!(text.contains("Nothing is sent until you press y."));
+        assert!(!text.contains("can't go in the batch"));
+        // Mode B with a separate transaction must not claim to cover it.
+        let b = View {
+            mode: Mode::AllOrNothing,
+            ..v
+        };
+        assert!(lines(&b).join("\n").contains(
+            "1 payment(s) can't go in the batch and are sent separately (listed below): they succeed or fail on their own, even in mode B."
+        ));
     }
 
     #[test]

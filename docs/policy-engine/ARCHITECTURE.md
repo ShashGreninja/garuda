@@ -360,7 +360,7 @@ A `pay` file with more than one payee (at most 100, D50) goes from `main.rs`, af
 | B.1 | One batch per chunk | Its chunk reverts; other chunks are paid |
 | B.2 | One batch per chunk | It is skipped and its ETH refunded in the same transaction; the rest are paid |
 
-Payees with code are always separate transactions. A chunk of one becomes a plain transfer. Chunks are as large as the per-transaction limits allow (D34). Mode B that doesn't fit one transaction is refused (the user can switch the run behind the password).
+Payees with code are always separate transactions. A chunk of one becomes a plain transfer. Separate transactions are outside every batch, so in mode B they succeed or fail on their own; the approval screen says so and labels the chunk "all or nothing for this chunk only" when the plan has any. Chunks are as large as the per-transaction limits allow (D34). Mode B that doesn't fit one transaction is refused (the user can switch the run behind the password).
 
 ### Modules (`src/multi/`)
 
