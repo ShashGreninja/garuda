@@ -67,7 +67,7 @@ Live: `{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x…"], "amo
 | Known address | Show its name and apply its caps. |
 | Unknown address | Offer `[Add] [Not now] [Never ask again]`. Add requires a name; caps are optional. |
 | Typed address already belongs to another payee | Use that payee's caps and warn about the name mismatch. |
-| Never-asked or one-off payee | No add prompt. The approval screen warns that no cap applies. |
+| Never-asked or one-off payee | No add prompt. The approval screen warns that no cap applies (D52). |
 
 Each name maps to one address, and each address to one name.
 
@@ -104,7 +104,7 @@ when {
 };
 ```
 
-- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none.
+- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none (D52).
 - **Numbers:** exact arithmetic happens in Rust as `U256`. Cedar gets gwei as `Long`, with amounts rounded **up** and caps rounded **down** (caps above `i64::MAX` gwei clamp down). An amount too large for `Long` stops the run.
 - **Fail-closed:** the policy is a conditional `permit` only, so default-deny catches anything else. Any Cedar evaluation error stops the run with an error, so it can never become an allow.
 - **`if ... then ... else true`:** strict validation rejects `!(resource has x) || resource.x ...` because it can't prove the access safe.
@@ -124,7 +124,7 @@ Order matters:
 | 2 | Read the payer's balance |
 | 3 | Read `eth_gasPrice`; the max fee is twice that. Reject `balance < amount + 21,000 × maxFee` |
 | 4 | `cast estimate` the payee with the payment value |
-| 5 | Reject `balance < amount + gasUnits × maxFee` |
+| 5 | Reject an estimate above 100,000 gas (D56), then `balance < amount + gasUnits × maxFee` |
 
 Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 5 uses the real estimate.
 
@@ -147,11 +147,11 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 ### Send and receipt
 
-`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin and stderr are inherited so cast can prompt for the keystore password; stdout is parsed.
+`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin is inherited; cast prompts for the keystore password on `/dev/tty`. Stderr is captured and printed after cast exits through `cast::scrub`, which removes the RPC URL's key (D54); stdout is parsed.
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55).
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
@@ -168,7 +168,8 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't.
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
 
 ## How RPC works
 

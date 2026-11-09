@@ -13,6 +13,7 @@ use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::input;
 use crate::types::{Receipt, ResolvedTx};
 
 pub const WEEK_SECS: u64 = 7 * 24 * 60 * 60;
@@ -120,6 +121,34 @@ impl Data {
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
     }
 
+    /// The rules the CLI enforces on input, checked again on load: a hand-edited store must not
+    /// put a name on the approval screen, or an account into `cast`, that the CLI would refuse,
+    /// nor give one name two addresses. It can't detect a valid-looking edit (INADEQUACIES #1).
+    pub fn validate(&self) -> Result<()> {
+        let mut names = std::collections::HashSet::new();
+        let mut addresses = std::collections::HashSet::new();
+        for p in &self.payers {
+            if input::name(&p.name)? != p.name {
+                bail!("wallet name {:?} isn't in normal form", p.name);
+            }
+            input::account(&p.account)?;
+            if !names.insert(&p.name) || !addresses.insert(p.address) {
+                bail!("wallet \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        names.clear();
+        addresses.clear();
+        for p in &self.payees {
+            if input::name(&p.name)? != p.name {
+                bail!("payee name {:?} isn't in normal form", p.name);
+            }
+            if !names.insert(&p.name) || !addresses.insert(p.address) {
+                bail!("payee \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a payee, refusing duplicate names or addresses (one name <-> one address).
     pub fn add_payee(&mut self, payee: Payee) -> Result<()> {
         if let Some(p) = self.payee_by_name(&payee.name) {
@@ -158,12 +187,14 @@ impl Store {
             .open(path.with_extension("lock"))?;
         lock.try_lock()
             .map_err(|_| anyhow!("another policy-engine run is using {}", path.display()))?;
-        let data = match fs::read_to_string(path) {
+        let data: Data = match fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text)
                 .with_context(|| format!("{} is corrupt", path.display()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
+        data.validate()
+            .with_context(|| format!("{} was edited outside policy-engine", path.display()))?;
         Ok(Store {
             path: path.to_path_buf(),
             _lock: lock,
@@ -273,6 +304,31 @@ pub(crate) mod tests {
         d.add_payee(p("alice", 1)).unwrap();
         assert!(d.add_payee(p("alice", 2)).is_err());
         assert!(d.add_payee(p("bob", 1)).is_err());
+    }
+
+    #[test]
+    fn hand_edited_names_are_refused_on_load() {
+        let path = temp_store_path("validate");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let a = "0x0000000000000000000000000000000000000001";
+        let b = "0x0000000000000000000000000000000000000002";
+        for (payees, ok) in [
+            (format!(r#"[{{"name":"alice","address":"{a}"}}]"#), true),
+            (
+                format!(r#"[{{"name":"Alice\u001b[2J","address":"{a}"}}]"#),
+                false,
+            ),
+            (
+                format!(
+                    r#"[{{"name":"alice","address":"{a}"}},{{"name":"alice","address":"{b}"}}]"#
+                ),
+                false,
+            ),
+        ] {
+            fs::write(&path, format!(r#"{{"payees":{payees}}}"#)).unwrap();
+            assert_eq!(Store::open(&path).is_ok(), ok, "{payees}");
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

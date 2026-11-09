@@ -89,6 +89,14 @@ With several payees, the screen starts with a reminder of your batching mode. Th
 
 After `y`, the engine sends every transaction and watches them. If one isn't mined after 3 blocks, it tells you what's waiting behind it and asks what to do: wait, speed it up with fees 12.5% higher, cancel it, or stop watching. At the end it lists every payment by id (like `R-bec6155f-C1-P3`) with its address, amount and outcome, then the ones that weren't paid.
 
+When a send fails, or you stop watching, the payment stays pending and still counts toward the payee's weekly cap. Settle it with:
+
+```sh
+cargo run -- clear-pending --network sepolia
+```
+
+The command looks up each pending payment's transaction hash, or a hash you give it. If there's no receipt, you say whether it was paid. Answering "not paid" needs the policy password.
+
 ## Batching mode
 
 A request with several payees runs in the mode you saved:
