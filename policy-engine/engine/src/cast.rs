@@ -275,8 +275,18 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
             v.get("gasUsed")
                 .ok_or_else(|| anyhow!("cast receipt has no gasUsed"))?,
         )?,
+        gas_price_wei: v
+            .get("effectiveGasPrice")
+            .or_else(|| v.get("gasPrice"))
+            .and_then(|p| json_u256(p).ok()),
         success: json_u64(status)? != 0,
     })
+}
+
+/// Reads one receipt over RPC. Used by `policy-engine reconcile`, never by `run`.
+pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
+    let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
+    parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// cast prints quantities as hex strings in --json, but accept decimal and JSON numbers too.
@@ -298,6 +308,22 @@ fn parse_u64(s: &str) -> Result<u64> {
     } else {
         s.parse()
             .with_context(|| format!("bad decimal quantity {s:?}"))
+    }
+}
+
+fn json_u256(v: &Value) -> Result<U256> {
+    match v {
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                U256::from_str_radix(hex, 16).with_context(|| format!("bad hex quantity {s:?}"))
+            } else {
+                U256::from_str_radix(s, 10).with_context(|| format!("bad decimal quantity {s:?}"))
+            }
+        }
+        Value::Number(n) => U256::from_str_radix(&n.to_string(), 10)
+            .with_context(|| format!("bad receipt number {n}")),
+        other => bail!("expected a receipt quantity, got {other}"),
     }
 }
 

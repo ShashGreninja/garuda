@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 
 use crate::input::{self, fmt_eth};
+use crate::storage;
 use crate::store::{Payee, Payer, Store};
 use crate::{password, prompt};
 
@@ -51,6 +52,20 @@ pub enum PayeeCmd {
 pub enum PasswordCmd {
     Set,
     Change,
+}
+
+/// Tags are chosen by the user before a transaction; the engine never invents one.
+#[derive(Subcommand)]
+pub enum TagCmd {
+    /// Add a tag that can be picked with `run --tag`
+    Add {
+        name: String,
+    },
+    List,
+    /// Hide a tag without deleting its history
+    Remove {
+        name: String,
+    },
 }
 
 /// Saves a payee; creates the policy password first if this is the first cap.
@@ -238,6 +253,43 @@ pub fn password(cmd: PasswordCmd, path: &Path) -> Result<()> {
     password::create(&mut store)?;
     store.save()?;
     println!("Policy password saved.");
+    Ok(())
+}
+
+pub fn tag(cmd: TagCmd, db: &Path) -> Result<()> {
+    match cmd {
+        TagCmd::Add { name } => {
+            let mut writer = storage::Writer::open(db)?;
+            let tag = writer.add_tag(&name)?;
+            println!("Saved tag \"{tag}\".");
+        }
+        TagCmd::List => {
+            if !db.exists() {
+                println!("No tags yet.");
+                return Ok(());
+            }
+            let reader = storage::Reader::open(db)?;
+            let tags = reader.list_tags()?;
+            if tags.is_empty() {
+                println!("No tags yet.");
+                return Ok(());
+            }
+            println!("{:<20} {:>6}  status", "tag", "used");
+            for t in tags {
+                println!(
+                    "{:<20} {:>6}  {}",
+                    t.tag_id,
+                    t.tx_count,
+                    if t.is_active { "active" } else { "hidden" }
+                );
+            }
+        }
+        TagCmd::Remove { name } => {
+            let mut writer = storage::Writer::open(db)?;
+            let tag = writer.set_tag_active(&name, false)?;
+            println!("Hid tag \"{tag}\". Past transactions keep it.");
+        }
+    }
     Ok(())
 }
 

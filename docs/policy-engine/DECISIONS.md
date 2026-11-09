@@ -139,3 +139,26 @@ The pipeline writes either a name or an address into `payee`:
 - **Status:** the `intent` scheme is Proposed. The engine still rejects an `intent` field (`deny_unknown_fields`). Implementation is tracked as I9.
 - **Rejected:** a numeric contract ID (mixes "what" with "which version", and is easy for an LLM to emit wrongly); treating a missing `intent` as `pay` (a malformed request would run as a one-off payment).
 - **Supersedes:** the "Where the contract lives" part of D25.
+
+### D27. Transaction history moves to SQLite, in its own file (2026-11-09)
+- **Choice:** history lives in `$XDG_STATE_HOME/policy-engine/policy-engine.db`. `store.json` keeps configuration (payers, payees, password hash); the old `ledger` array is imported once and no longer written.
+- **Why:** every `reserve`/`settle` rewrote the whole JSON file, there was no read command, and the same list served both the cap and any future audit. SQLite gives indexes, concurrent readers and a real query language without running a server. Keeping the file separate means the config lock does not block a `log` read.
+- **Read/write split:** `Reader` opens `SQLITE_OPEN_READ_ONLY` with `query_only=ON`; only `Writer` may insert or update. A bug in the read path cannot change a weekly cap.
+- **Dependency:** `rusqlite` with the `bundled` feature, so the build carries its own SQLite and does not need a system package.
+- **Write-ahead:** preserved from D8. `reserve` commits before broadcast; `settle` fills the receipt. Unknown outcomes stay `pending` and keep counting.
+- **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` on the first run, tagged `uncategorized`, so the weekly cap is not reset.
+
+### D28. Tags are chosen before the payment and are a flat, user-owned list (2026-11-09)
+- **Choice:** `run --tag` carries the tag the user picked. `tags` and `transaction_tags` are a many-to-many pair, so one payment can carry several. Unknown tags are offered for creation at a terminal; a script must add one first with `tag add`. `uncategorized` is seeded, and `tag remove` hides a tag instead of deleting it.
+- **Why:** the user selects the tag, so the LLM never classifies a payment and there is nothing to audit or reclassify. A flat list matches how the user names their own categories; a hierarchy would be an invented structure. Storing several tags keeps `food` plus `subscription` possible.
+- **Rejected:** `parent_id`, aliases, tag kinds, `confidence`, `llm_model`, `llm_prompt_version` and `raw_label`. They only make sense if an LLM assigns the tag.
+
+### D29. Time is stored in UTC; the client converts the calendar window (2026-11-09)
+- **Choice:** `occurred_at` and `created_at` are Unix seconds. The client turns "June" or "the past 4 days" into a `[from, to)` UTC range before querying. No `tz_name`, `tz_offset_minutes`, `local_date` or `local_month` columns.
+- **Why:** one stored representation cannot be wrong for two clients in different timezones. The client already knows the user's offset, including DST, at the moment of the request.
+- **Limit:** a client with the wrong offset produces a wrong month. Recorded in [INADEQUACIES.md](INADEQUACIES.md).
+
+### D30. Wei is exact text; gwei is the SQL aggregate (2026-11-09)
+- **Choice:** `amount_atomic` is `TEXT` (canonical decimal), and `amount_gwei` is `INTEGER`. Weekly totals are summed in Rust from the decimal strings.
+- **Why:** SQLite's `SUM` on wei overflows `i64` above about 9.22 ETH and falls back to `REAL`, losing precision. `i64::MAX` gwei is about 9.2 billion ETH, so the gwei column is safe for aggregates, and it matches the unit Cedar already compares (D2). Exact values stay in the text column for display and reconciliation.
+- **Rejected:** `INTEGER` wei (overflows), `REAL` wei (rounds), and a split high/low pair (exact but every query and insert pays for it).

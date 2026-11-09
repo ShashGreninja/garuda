@@ -3,8 +3,8 @@
 //! is seen even when stdout is redirected.
 
 use alloy_primitives::{Address, U256};
-use anyhow::Result;
-use dialoguer::{Input, Select};
+use anyhow::{Result, bail};
+use dialoguer::{Confirm, Input, Select};
 
 use crate::input::{self, fmt_eth};
 use crate::types::{CapBreach, CapKind, ResolvedTx};
@@ -34,6 +34,19 @@ pub fn ask_add(who: &str) -> Result<AddChoice> {
         2 => AddChoice::NeverAsk,
         _ => AddChoice::NotNow,
     })
+}
+
+/// Asks before creating an unknown tag. A non-interactive run must add it explicitly with
+/// `policy-engine tag add`, so the pipeline can never invent a category.
+pub fn confirm_new_tag(tag: &str) -> Result<bool> {
+    use std::io::IsTerminal;
+    if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+        bail!("tag \"{tag}\" is not saved; add it with `policy-engine tag add {tag}`");
+    }
+    Ok(Confirm::new()
+        .with_prompt(format!("Tag \"{tag}\" isn't saved. Add it?"))
+        .default(false)
+        .interact()?)
 }
 
 pub fn ask_name(suggested: Option<&str>) -> Result<String> {

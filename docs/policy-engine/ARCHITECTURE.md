@@ -8,14 +8,16 @@ The extraction pipeline (out of scope) writes `output.json`. An LLM shaped that 
 output.json
   → input::load            parse, classify payee, ETH string → wei
   → resolve::resolve       payer name → wallet; payee name/address → saved payee or prompt
+  → storage::Writer::open   open SQLite history; import the old JSON ledger once
+  → tag selection           the user's tag; an unknown tag is offered for creation
   → policy::allows(false)  Cedar: within per-tx and weekly caps?
       no → prompt::over_cap_warning → password::authorize_override
            → policy::allows(true)    or cancel
   → cast::preflight        chain-id, balance, gas price and estimate
   → approval::render + confirm
-  → store.reserve          ledger entry written as pending
+  → storage.reserve        history row written as pending
   → cast::send
-  → store.settle           sent / reverted (unknown outcome stays pending)
+  → storage.settle         sent / reverted (unknown outcome stays pending)
 ```
 
 The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
@@ -26,7 +28,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 |---|---|---|
 | `types.rs`, `main.rs`, `lib.rs` | shared | Contract and wiring. Change only after agreeing. |
 | `input.rs` | f010201 | Strict parsing of `output.json` |
-| `store.rs` | f010201 | `store.json`: payers, payees, never-ask list, ledger, password hash, lock |
+| `store.rs` | f010201 | `store.json`: payers, payees, never-ask list, password hash, lock |
 | `resolve.rs` | f010201 | Name/address resolution plus add-payee prompts |
 | `caps.rs` | f010201 | Cap breaches and gwei rounding |
 | `password.rs` | f010201 | Argon2id policy password |
@@ -34,9 +36,11 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
 | `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
+| `storage.rs` | f030201 | SQLite schema, migrations, `Reader` (read-only) and `Writer` (history) |
+| `log.rs` | f030201 | `log` query/format paths and `reconcile` |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 
-Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md).
+Plans: [PLAN-f010201.md](PLAN-f010201.md), [PLAN-f010202.md](PLAN-f010202.md), [PLAN-f030201.md](PLAN-f030201.md).
 
 ## Input contract
 
@@ -142,7 +146,7 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the history row pending, which over-counts the weekly cap.
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
@@ -151,15 +155,59 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - `tests/render.rs`: exact snapshots for a known payee within caps, a one-off payee, and a password override. Every snapshot asserts that both full addresses appear.
 - `tests/anvil.rs`: one serialized test that starts anvil, points `HOME` at a throwaway directory, creates a keystore there with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, a mismatched `--from`, and sending the most preflight allows.
 
-## Store and ledger
+## Store and history
 
-`$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it). It is never committed.
+Two files, two jobs:
 
-- **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for the whole run, because locking `store.json` itself would be lost on rename. A second run fails straight away instead of waiting.
+| File | Holds | Path |
+|---|---|---|
+| `store.json` | Configuration: payers, payees, never-ask list, password hash | `$XDG_CONFIG_HOME/policy-engine/store.json` (fallback `~/.config`; `--store`) |
+| `policy-engine.db` | Transaction history and the weekly cap's source of truth | `$XDG_STATE_HOME/policy-engine/policy-engine.db` (fallback `~/.local/state`; `--db`) |
+
+Both are never committed. The config directory and files are `0700`/`0600`; writes are atomic
+(`store.tmp` then rename) and an exclusive lock on `store.lock` is held for the whole run, so a
+second run fails instead of sharing a weekly allowance.
+
+### `store.json` (config)
+
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't.
+- **Legacy `ledger`:** still parsed so an old file loads. The first run copies it into SQLite and stops writing it; see `storage::import_legacy`.
+
+### `policy-engine.db` (history)
+
+- **On disk:** directory `0700`, database `0600`, `journal_mode=WAL`, `synchronous=FULL`, `busy_timeout=5s`, foreign keys on. Schema version lives in `PRAGMA user_version`.
+- **Two connections:** `storage::Writer` is the only writer (`reserve`, `settle`, tag admin, `reconcile`). `storage::Reader` opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`, so `log` cannot change a row and therefore cannot change a cap.
+- **Tables:** `transactions`, `tags`, `transaction_tags`, `attachments`, `meta`.
+- **Money:** `amount_atomic` is an exact decimal `TEXT`; `amount_gwei` is an `INTEGER` for SQL aggregates. SQLite has no unsigned 256-bit integer, and `SUM` on wei either overflows `i64` above 9.22 ETH or loses precision through `REAL`. The weekly total is summed in Rust from the decimal strings.
+- **Fields deliberately absent:** `direction` (received ETH gets its own database), fiat values, timezone columns, tag hierarchy, and any LLM confidence/model metadata. See [INADEQUACIES.md](INADEQUACIES.md).
+- **Time:** `occurred_at` and `created_at` are Unix seconds in UTC. The client converts an IST calendar window to a UTC range before querying; the engine never guesses a timezone.
+- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal and must be added explicitly in a script. Hiding a tag keeps its history.
+- **Write-ahead:** the row is written `pending` before broadcast. Pending and sent rows count toward the weekly cap; reverted, abandoned and dropped rows do not.
+- **Attachments:** rows point at files outside the database (`path`, `sha256`, `size`). Nothing writes them yet.
+
+### History commands
+
+```
+policy-engine tag add food
+policy-engine tag list
+policy-engine tag remove food          # hides it; history keeps the tag
+
+policy-engine log                      # last 20
+policy-engine log --since 7d --tag food
+policy-engine log --month 2026-06
+policy-engine log --payee alice --status pending
+policy-engine log --tx 0x…             # full row plus attachments
+policy-engine log --json | jq
+policy-engine log --csv > payments.csv
+
+policy-engine reconcile                # pending → sent/reverted, where a hash exists
+```
+
+`log` only reads. `reconcile` is the one write path outside `run`; it looks up pending rows
+older than 120 seconds by default and asks `cast receipt`.
+
 
 ## How RPC works
 
