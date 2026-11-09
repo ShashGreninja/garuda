@@ -80,7 +80,7 @@ impl Chain<'_> {
                 (!e.is_empty()).then_some(e)
             })
             .unwrap_or_else(|| "no details from cast".to_string());
-        let detail = detail.replace(&self.net.rpc_url, &redact(&self.net.rpc_url));
+        let detail = crate::cast::scrub(&detail, &self.net.rpc_url);
         anyhow!("cast {what} failed ({}): {detail}", out.status)
     }
 
@@ -204,14 +204,15 @@ impl Chain<'_> {
             } else {
                 Stdio::null()
             })
-            .stderr(if interactive {
-                Stdio::inherit()
-            } else {
-                Stdio::piped()
-            })
+            // Piped even when interactive: cast prompts on /dev/tty, and stderr may carry the
+            // RPC URL (see `cast::send`).
+            .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .output()
             .context("running `cast send` (is Foundry installed and on PATH?)")?;
+        if interactive {
+            crate::cast::pass_stderr(&out, &self.net.rpc_url);
+        }
         let stdout = String::from_utf8_lossy(&out.stdout);
         if !out.status.success() {
             if let Ok(s) = parse_sent(&stdout) {
@@ -298,14 +299,15 @@ impl Chain<'_> {
             } else {
                 Stdio::null()
             })
-            .stderr(if interactive {
-                Stdio::inherit()
-            } else {
-                Stdio::piped()
-            })
+            // Piped even when interactive: cast prompts on /dev/tty, and stderr may carry the
+            // RPC URL (see `cast::send`).
+            .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .output()
             .context("running `cast send` (is Foundry installed and on PATH?)")?;
+        if interactive {
+            crate::cast::pass_stderr(&out, &self.net.rpc_url);
+        }
         if !out.status.success() {
             return Err(self.failed("send", &out));
         }
@@ -359,12 +361,7 @@ fn parse_logs(text: &str) -> Result<Vec<Log>> {
         .collect()
 }
 
-pub fn redact(url: &str) -> String {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit('@').next().unwrap_or(host);
-    format!("{scheme}://{host}")
-}
+pub use crate::cast::redact;
 
 fn error_detail(stdout: &str) -> Option<String> {
     let v: Value = serde_json::from_str(stdout).ok()?;

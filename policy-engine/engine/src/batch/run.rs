@@ -182,18 +182,16 @@ pub(crate) fn profile(
 }
 
 /// Cycles done per mandate. A paused mandate counts as fully done, so it is neither
-/// planned nor paid until `batch resume`. Refuses a `recurring` request whose mandate
-/// starts in the past and has never run (I19, D43), so `plan`, `setup` and `run` all stop.
+/// planned nor paid until `batch resume`. Refuses a mandate that starts in the past and has
+/// never run (I19, D43), so `plan`, `setup` and `run` all stop.
 fn paid_counts(ctx: &Ctx) -> Result<Vec<u32>> {
     let today = mandate::today();
     ctx.file
         .mandates
         .iter()
         .map(|m| {
-            if ctx.file.from_request {
-                ctx.state
-                    .check_first_start(ctx.net.chain_id, &ctx.payer.name, m, today)?;
-            }
+            ctx.state
+                .check_first_start(ctx.net.chain_id, &ctx.payer.name, m, today)?;
             let paid = ctx.state.paid(ctx.net.chain_id, &ctx.payer.name, m)?;
             Ok(
                 if ctx

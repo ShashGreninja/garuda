@@ -327,3 +327,38 @@ The pipeline writes either a name or an address into `payee`:
 - **Report:** every payment with its id, payee name, full address, amount, outcome and hash, then the unpaid ones again. Exit code 0 only if every payment was paid.
 - **Shared files changed:** `lib.rs` (`pub mod multi`), `main.rs` (`run` hands multi-payee runs to `multi::run`; new `settings` subcommand), `input/mod.rs` (`MAX_PAYEES`), `Cargo.toml` (`ratatui = "=0.30.2"`). In `batch/` (same owner): `chain.rs` gains `send_async`, `pending_nonce`, `base_fee`, `priority_fee`, `receipt_with_logs`; `run.rs`'s setup steps take a `SetupCtx` instead of a mandates context so `multi` reuses them; `plan.rs` exposes `Limits`.
 - **Removes:** INADEQUACIES' former #16 ("a multi-payee `pay` is not atomic"): mode B makes it atomic, and B.1 and B.2 let the user choose less.
+
+### D52. Unlisted payees stay uncapped (2026-11-09)
+- **Choice:** a payee that isn't in the payee list (one-off, "Not now", never-ask, or an unsaved address in `batch`) gets no cap, and Cedar allows it. The approval screen says "One-off payee: no cap applies", and the user's `y` is the check.
+- **Why:** a cap is the most the user expects to pay someone they already pay, so it warns when spending to that person climbs past what they thought it would be. No such expectation exists for someone the user has never paid, or chose not to save, so a cap (even 0 ETH) has no meaning there.
+- **Rejected:** a 0 ETH cap that forces the policy password for every unlisted payee (proposed after an outside review flagged unlisted payees as bypassing the caps; implemented and reverted on this branch), and a non-zero default cap.
+- **Resolves:** I4. INADEQUACIES #3 stays, reworded as a limit by design.
+
+### D53. `store.json` is validated on load (2026-11-09)
+- **Choice:** `Store::open` runs `Data::validate`: payer and payee names must be in the normal form `input::name` produces (a-z, 0-9, space, `_`, `-`, at most 32), keystore accounts must pass `input::account`, and no name or address may appear twice among payers or among payees. A failure stops every command with "edited outside policy-engine".
+- **Why:** a hand-edited store could put terminal escape codes or look-alike text on the approval screen, an option-like string into `cast --account`, or two addresses behind one name, all of which the CLI refuses on input.
+- **Limit:** a valid-looking edit (a changed address, a removed cap, a new password hash) still passes. Only a separate OS user stops that (INADEQUACIES #1, D29, I11).
+
+### D54. `cast send` stderr is captured and scrubbed (2026-11-09)
+- **Choice:** every `cast send` (`cast::send`, and `Chain::send`/`send_async` when interactive) pipes stderr and prints it after cast exits, through `cast::scrub`, which replaces the RPC URL with `scheme://host[:port]` and also removes its user info and its path/query wherever they appear on their own. `chain.rs`'s copy of `redact` is gone; it re-exports `cast::redact`.
+- **Why:** cast reads the keystore password from `/dev/tty` (rpassword), not stderr; checked on cast 1.9.0 with stderr redirected under a pseudo-terminal. So stderr never had to be inherited, and inheriting it could print a keyed RPC URL to the terminal or a log.
+- **Cost:** cast's warnings appear when it exits, not while it waits for the receipt.
+- **Removes:** INADEQUACIES #14.
+
+### D55. `clear-pending` settles stuck ledger entries for `run` (2026-11-09)
+- **Choice:** `policy-engine clear-pending [--network]` walks every pending ledger entry on that chain. With a hash (stored, or typed at "Check a transaction hash") the receipt decides: sent or reverted. Without a receipt the user picks: leave it pending, it was paid (sent, still counts), or it was NOT paid (reverted, stops counting), and the last needs the policy password if one is set. Same rules as `batch clear-pending` (D37), for the ledger instead of `batch.json`.
+- **Why:** a failed or abandoned send left its entry pending for 7 days, counting toward the weekly cap, so a flaky or hostile RPC could block legitimate payments with no way out short of editing the store.
+- **Rejected:** deciding from the payer's nonce automatically (the ledger doesn't record the payer or nonce, and a signed transaction can still be mined later from someone's mempool).
+- **Shared file changed:** `main.rs` (new `clear-pending` subcommand; I28).
+- **Removes:** INADEQUACIES #11 and #28.
+
+### D56. A plain ETH payment may use at most 100,000 gas (2026-11-09)
+- **Choice:** `cast::check_payment_gas` refuses a payment whose live estimate is above `cast::MAX_PAYMENT_GAS` (100,000), in `cast::preflight` (single `run`, `batch run`'s separate payments) and for mode A/separate payments in `multi`. Batched payments only ever go to EOAs, so their gas is already bounded per payee.
+- **Why:** caps limit the value, not the gas. A payee whose code burns gas on receipt could make a small capped payment cost far more. 21,000 for an EOA plus a wallet contract's `receive` fits well under 100,000.
+- **Limit:** the gas *price* is still whatever the RPC reports (shown on the approval screen, not capped). INADEQUACIES #8 now says that.
+
+### D57. `batch` reads only the pipeline's `recurring` intent (2026-11-09)
+- **Choice:** `mandate::parse` sends every file through `input::parse` and accepts only `Request::Recurring`. The hand-written `mandates.json` format (explicit ids, `daily`/`weekly`/`monthly`/`<n>d`, repeat payees, up to 2,000 mandates) is removed, with its parser, `MAX_MANDATES`, `MAX_PAYMENTS` and `MandateFile::from_request`. The past-start check of D43 now applies to every mandate. The internal `Mandate` type and the planner are unchanged.
+- **Why:** recurring payments should have one input, the format the pipeline produces and `docs/PIPELINE-OUTPUT.md` specifies; two formats meant two parsers and two sets of rules for the same thing.
+- **Cost:** no `<n>d` intervals, no paying one payee twice in a file, no chosen ids. Progress in an existing `batch.json` recorded under a hand-picked id isn't matched by the derived id, so such a mandate starts fresh (and is refused if its start is in the past).
+- **Supersedes:** the part of D41 that kept `mandates.json` for hand-written files.

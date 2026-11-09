@@ -1,6 +1,6 @@
 //! f020202. Recurring payments: decide whether, when and which to batch, then batch and send.
 //!
-//! - `mandate`: the `mandates.json` input and its schedule.
+//! - `mandate`: the pipeline's `recurring` request as mandates, and their schedule.
 //! - `profile`, `calibrate`: gas measured from receipts on an anvil fork of the target chain.
 //! - `plan`: the pure decider (break-even, limits, edge cases).
 //! - `explain`: the plan report and the plain-language choice of batching method.
@@ -24,7 +24,7 @@ use clap::{Args, Subcommand};
 
 #[derive(Args)]
 pub struct PlanArgs {
-    /// mandates.json
+    /// Pipeline output with intent "recurring"
     pub file: PathBuf,
     #[arg(long, default_value = "sepolia")]
     pub network: String,

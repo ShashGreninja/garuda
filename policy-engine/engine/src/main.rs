@@ -43,6 +43,11 @@ enum Cmd {
     /// Recurring payments: decide whether to batch them, then batch and send
     #[command(subcommand)]
     Batch(batch::BatchCmd),
+    /// Settle payments left pending by a failed send, so they stop counting toward weekly caps
+    ClearPending {
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+    },
     /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
     Settings,
 }
@@ -59,6 +64,9 @@ fn main() -> Result<ExitCode> {
         Cmd::Payee(c) => admin::payee(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Password(c) => admin::password(c, &store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Batch(c) => batch::batch(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::ClearPending { network } => {
+            admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
+        }
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
     }
 }

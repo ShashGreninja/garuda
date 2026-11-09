@@ -50,6 +50,20 @@ fn rpc_override() -> Result<Option<String>> {
     }
 }
 
+/// Most gas a plain ETH payment may use. An EOA takes 21,000 and a wallet contract's
+/// `receive` a few thousand more; a payee whose code burns more is refused, because caps
+/// limit the value sent but not the gas the payer pays on top.
+pub const MAX_PAYMENT_GAS: u64 = 100_000;
+
+pub fn check_payment_gas(gas_units: u64, payee: alloy_primitives::Address) -> Result<()> {
+    if gas_units > MAX_PAYMENT_GAS {
+        bail!(
+            "refusing: paying {payee} would use {gas_units} gas, over the {MAX_PAYMENT_GAS} allowed for one ETH payment (the payee's code runs on receipt)"
+        );
+    }
+    Ok(())
+}
+
 /// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
 ///
 /// `gas_price_wei` is the max fee per gas that `send` signs with: twice `eth_gasPrice`,
@@ -111,6 +125,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
+    check_payment_gas(gas_units, tx.payee_address)?;
 
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
@@ -191,12 +206,14 @@ pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> 
         .arg("--json")
         // The URL may carry an API key: keep it out of argv (and so out of `ps`).
         .env("ETH_RPC_URL", &net.rpc_url)
-        // cast owns the password prompt, so it needs the terminal. Only stdout is ours.
+        // cast reads the keystore password from /dev/tty (rpassword), not from stderr, so
+        // stderr can be captured and scrubbed of a keyed RPC URL before the user sees it.
         .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .stdout(Stdio::piped())
         .output()
         .context("running `cast send` (is Foundry installed and on PATH?)")?;
+    pass_stderr(&out, &net.rpc_url);
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
@@ -237,18 +254,42 @@ fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
     let detail = error_detail(&String::from_utf8_lossy(&out.stdout))
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
-    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    let detail = scrub(&detail, &net.rpc_url);
     anyhow!("cast {what} failed ({}): {detail}", out.status)
 }
 
 fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
     let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
-    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    let detail = scrub(&detail, &net.rpc_url);
     anyhow!("`cast send` failed ({status}): {detail}")
 }
 
+/// Prints a `cast send`'s stderr (warnings, errors) with the RPC URL's secrets removed.
+pub(crate) fn pass_stderr(out: &Output, rpc_url: &str) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        eprint!("{}", scrub(&err, rpc_url));
+    }
+}
+
+/// Removes the URL's secret parts (user info, path, query) from `text`, also where cast
+/// prints them on their own or without a trailing slash.
+pub fn scrub(text: &str, url: &str) -> String {
+    let mut out = text.replace(url, &redact(url));
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    if let Some((user, _)) = authority.rsplit_once('@') {
+        out = out.replace(user, "***");
+    }
+    let tail = tail.trim_end_matches('/');
+    if !tail.is_empty() {
+        out = out.replace(tail, "/***");
+    }
+    out
+}
+
 /// `scheme://host[:port]` only: drops user info, path and query, where API keys live.
-fn redact(url: &str) -> String {
+pub fn redact(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit('@').next().unwrap_or(host);
@@ -350,6 +391,26 @@ mod tests {
         for bad in ["mainnet", "", "hoodi"] {
             assert!(network(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn payment_gas_ceiling() {
+        let a = alloy_primitives::Address::ZERO;
+        assert!(check_payment_gas(21_000, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS + 1, a).is_err());
+    }
+
+    #[test]
+    fn scrub_hides_the_key_in_any_form() {
+        let url = "https://user:PW@sepolia.infura.io/v3/SECRETKEY/";
+        let text = format!(
+            "error sending request for url ({url}) / https://sepolia.infura.io/v3/SECRETKEY: user:PW"
+        );
+        let s = scrub(&text, url);
+        assert!(!s.contains("SECRETKEY") && !s.contains("PW"), "{s}");
+        assert!(s.contains("sepolia.infura.io"), "{s}");
+        assert_eq!(scrub("no url here", "http://127.0.0.1:8545"), "no url here");
     }
 
     #[test]

@@ -95,6 +95,19 @@ pub fn name(s: &str) -> Result<String> {
     Ok(n)
 }
 
+/// A keystore account is passed to `cast --account`: keep it a plain file name.
+pub fn account(s: &str) -> Result<()> {
+    if s.is_empty()
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        || s.starts_with('.')
+    {
+        bail!("keystore account must be a plain name like `savings` (a-z, 0-9, . _ -)");
+    }
+    Ok(())
+}
+
 /// 0x + 40 hex. Mixed case must be a valid EIP-55 checksum; all-lowercase is accepted.
 pub fn address(s: &str) -> Result<Address> {
     let s = s.trim();

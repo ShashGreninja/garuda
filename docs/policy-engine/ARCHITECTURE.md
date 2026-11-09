@@ -67,7 +67,7 @@ Live: `{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x…"], "amo
 | Known address | Show its name and apply its caps. |
 | Unknown address | Offer `[Add] [Not now] [Never ask again]`. Add requires a name; caps are optional. |
 | Typed address already belongs to another payee | Use that payee's caps and warn about the name mismatch. |
-| Never-asked or one-off payee | No add prompt. The approval screen warns that no cap applies. |
+| Never-asked or one-off payee | No add prompt. The approval screen warns that no cap applies (D52). |
 
 Each name maps to one address, and each address to one name.
 
@@ -104,7 +104,7 @@ when {
 };
 ```
 
-- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none.
+- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none (D52).
 - **Numbers:** exact arithmetic happens in Rust as `U256`. Cedar gets gwei as `Long`, with amounts rounded **up** and caps rounded **down** (caps above `i64::MAX` gwei clamp down). An amount too large for `Long` stops the run.
 - **Fail-closed:** the policy is a conditional `permit` only, so default-deny catches anything else. Any Cedar evaluation error stops the run with an error, so it can never become an allow.
 - **`if ... then ... else true`:** strict validation rejects `!(resource has x) || resource.x ...` because it can't prove the access safe.
@@ -124,7 +124,7 @@ Order matters:
 | 2 | Read the payer's balance |
 | 3 | Read `eth_gasPrice`; the max fee is twice that. Reject `balance < amount + 21,000 × maxFee` |
 | 4 | `cast estimate` the payee with the payment value |
-| 5 | Reject `balance < amount + gasUnits × maxFee` |
+| 5 | Reject an estimate above 100,000 gas (D56), then `balance < amount + gasUnits × maxFee` |
 
 Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 5 uses the real estimate.
 
@@ -147,11 +147,11 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 ### Send and receipt
 
-`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin and stderr are inherited so cast can prompt for the keystore password; stdout is parsed.
+`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin is inherited; cast prompts for the keystore password on `/dev/tty`. Stderr is captured and printed after cast exits through `cast::scrub`, which removes the RPC URL's key (D54); stdout is parsed.
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap.
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55).
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
@@ -168,7 +168,8 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't.
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
 
 ## How RPC works
 
@@ -199,22 +200,15 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 `policy-engine batch <plan|setup|run|revoke|clear-pending|calibrate>`. A **mandate** is a standing instruction: pay this payee this amount every interval, from a start date, for N cycles. A **cycle** is one due date of one mandate. An **execution day** is one group of payments that go out together.
 
-### Input: `mandates.json`
+### Input: the `recurring` intent
 
-```json
-{ "payer": "savings",
-  "mandates": [
-    { "id": "rent", "payee": "alice", "amount": "0.1",
-      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
-```
+`batch` reads only a pipeline output with `intent: "recurring"` ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) 3.1, example `pipeline-outputs/valid/recurring.json`); anything else is refused (D57).
 
-- One payer per file. `payee` and `amount` follow the [input contract](#input-contract) rules. Unknown fields are rejected.
-- `id`: `[a-z0-9_-]`, 1-32 characters, unique in the file. Progress is recorded per (chain, payer, id).
-- `start`: `YYYY-MM-DD`, UTC, years 2000-2199.
-- `every`: `daily`, `weekly`, `monthly` or `<n>d` (1-366). `monthly` keeps the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar).
-- `cycles`: 1-1000. At most 2,000 mandates and 20,000 payments per file.
+- The file goes through `input::parse` first, so every pipeline rule applies (equal list lengths, at most `MAX_PAYEES`, no repeated payee, real dates, `amounts[i] <= caps[i]`). A `pay` intent is refused with a pointer to `policy-engine run`, and `policy-engine run` refuses a `recurring` file with a pointer to `batch`.
+- Each list index becomes a mandate: `every` `day` → every day, `week` → every 7 days, `month` → monthly, keeping the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar); `counts` → cycles (1-1,000); `caps` → the mandate's per-payment cap, checked again before signing and shown on the approval screen (D42).
+- The mandate id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits. Progress is recorded per (chain, payer, id).
+- `starts`: UTC days, years 2000-2199. A mandate with no record in `batch.json` is refused if it starts before today (D43).
 - A payee name must be in the payee list (`batch` never prompts to add one). An unsaved address is a one-off payee with no cap, shown as such.
-- **The pipeline's `recurring` intent is accepted too** ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)). A file with an `intent` field goes through `input::parse` first, so every pipeline rule applies (equal list lengths, at most `MAX_PAYEES`, no repeated payee, real dates). Each list index becomes a mandate: `every` `day` → `1d`, `week` → `7d`, `month` → `monthly`; `counts` → `cycles` (at most 1,000); `caps` → the mandate's per-payment cap, checked again before signing and shown on the approval screen (D42). The id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits. A `pay` intent is refused with a pointer to `policy-engine run`, and `policy-engine run` refuses a `recurring` file with a pointer to `batch`.
 
 ### Modules (`src/batch/`)
 
@@ -303,7 +297,7 @@ Decisions are made in gas units, so they don't depend on the gas price (see INAD
 ### `batch run` flow
 
 ```
-mandates.json + store (locked) + batch.json
+recurring request + store (locked) + batch.json
   → setup check          BatchPayer: code hash + owner() == payer; 7702: code == 0xef0100 || executor
   → due payments         unpaid cycles with due <= today (+ align), in order per mandate
   → resolve::build       per payment; weekly total includes earlier payments in this run
@@ -335,7 +329,7 @@ That branch adds a `RecurringPayments` hub and its `RecurringDelegate` (top-leve
 
 | | f020201 hub | f020202 batching (this branch) |
 |---|---|---|
-| Who starts a payment | The payee proposes, the payer accepts once | The payer, through `mandates.json` |
+| Who starts a payment | The payee proposes, the payer accepts once | The payer, through a `recurring` request |
 | Who sends each payment | Anyone (keeper bot) calls `processDue`; pulls from the payer | The payer, after an approval screen per run |
 | Policy engine caps, ledger | Not applied to hub charges (only the hub's `maxAmount`) | Every payment goes through Cedar caps and the ledger |
 | Tokens | One ERC-20 plus ETH | ETH only |
