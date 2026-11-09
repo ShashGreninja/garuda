@@ -45,7 +45,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
 
-Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff, decided in D29, not implemented).
+Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, not implemented, I11).
 
 ## Input contract
 

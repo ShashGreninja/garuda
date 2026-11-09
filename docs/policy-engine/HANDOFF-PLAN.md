@@ -1,135 +1,138 @@
-# Plan: `f0103_output-decision`, Pipeline → Engine Handoff
+# Plan: Pipeline → Engine Handoff
 
-**Branch:** `f0103_output-decision` · **Status:** design decided (D29, 2026-11-08); implementation not started (I11). The option tables below are kept as the record of what was weighed.
+**Branch:** `f030203-engine-user-handoff` (parent `f0302-logging-tagging-engine-user-and-handoff`) · **Status:** design decided (D29, refined by D59, 2026-11-09); implementation not started (I11).
 
-Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [INADEQUACIES.md](INADEQUACIES.md) (#1, #9)
+Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) (D29, D59) · [INADEQUACIES.md](INADEQUACIES.md) (#1, #21, #26) · [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)
+
+The options weighed for D29 (storage S1–S6, access A1–A5, the "mutex" question) are in git history: `git show 0c3fe6f:docs/policy-engine/HANDOFF-PLAN.md`. D29's **Rejected** list summarises them.
 
 ## Question
 
-Today the handoff is `policy-engine run <file>`: the pipeline writes a JSON file anywhere (`out/web/`, `output.json`), and a human passes its path to the engine. This branch decides:
-
-1. **Where** a pipeline output lives once it is handed to the engine, so that it (a) cannot be changed by anyone it shouldn't be, and (b) cannot be read or written by everyone.
-2. **How** the engine picks it up: polling or an event (interrupt), and whether the engine becomes a background service.
-3. If polling, how a half-written file is never read (the "mutex" question).
+Today the handoff is `policy-engine run <file>`: the pipeline writes a JSON file anywhere and a human passes its path to the engine. Anything running as the user can edit that file, the store, `batch.json`, `settings.json` and the keystore (INADEQUACIES #1). This plan moves the engine's state to a separate OS user and gives the pipeline a write-only drop box.
 
 ## Facts that constrain the answer
 
 | # | Fact | Consequence |
 |---|---|---|
-| F1 | The engine parses the file **once** into memory (`input::load`); the approval screen and `cast send` use only `ResolvedTx`. | Changes to the file *after* the read can't change what is signed. The danger window is between "pipeline finished writing" and "engine read it", plus audit integrity afterwards. |
-| F2 | The approval screen and the policy password require stdin, stdout and stderr to be terminals (D15, D22, D24, D7). | A background service has no terminal. A daemon can queue and validate, but approval must still happen in a terminal client, or the approval model changes. |
-| F3 | Anything running as the same OS user can edit any file that user owns (INADEQUACIES #1). | File permissions alone can't protect the handoff from a compromised pipeline running as the same user. Real protection needs a **different OS user** (or a kernel-enforced channel). |
-| F4 | The pipeline is untrusted (LLM-shaped output). | A lock or mutex the pipeline must honour is a correctness tool, never a security control: an untrusted writer can ignore an advisory lock. |
-| F5 | The engine is Unix-only today (`std::os::unix` in `store.rs`); the pipeline was measured on Windows 11. | If the pipeline writes on the Windows side and the engine runs in WSL2 on `/mnt/c`, inotify does not see Windows-side writes (known WSL2 drvfs limitation; verify on our setup). Events then need a polling fallback. |
-| F6 | The store already uses an exclusive `try_lock` on a sibling `store.lock` for the whole run, and atomic temp-file-then-rename saves. | The engine side already has the primitives; reuse them. |
-| F7 | The pipeline already writes with `open("x")` (exclusive create) and a batch `manifest.json` carrying `approved_digest`. | A content hash is already part of the pipeline's model; the engine can check it. |
+| F1 | `run` parses the file once (`input::load`); the approval screen and `cast send` use only the resolved transactions. | Only the bytes read at claim time matter. The engine must read them once, from its own copy. |
+| F2 | The approval screen and the policy password need a terminal (D15, D22, D24, D7). | No daemon. `sudo` keeps the terminal, so an on-demand CLI run as the engine user works unchanged. |
+| F3 | Anything running as the same OS user can edit that user's files (INADEQUACIES #1). | Real protection needs a different OS user for the engine. |
+| F4 | The pipeline is untrusted (LLM-shaped output). | A lock the pipeline must honour is never a security control. Atomic rename on the writer side, checks on the reader side. |
+| F5 | `store.json`, `batch.json` and `settings.json` sit together in `$XDG_CONFIG_HOME/policy-engine/` or `$HOME/.config/policy-engine/` (`store.rs:21`, `batch/state.rs:102`, `multi/settings.rs:116`); `cast --account` reads `$HOME/.foundry/keystores`. | Giving the engine user the home `/var/lib/policy-engine` moves all of them with no path code. |
+| F6 | The store already takes an exclusive `try_lock` on `store.lock` for the whole run and saves by temp file, fsync, rename. | Reuse both for the spool and for the name export. |
+| F7 | The pipeline reads the engine's `store.json` for saved payer and payee names (`pipeline/core/directory.py` on `f0101_complete`, commit `f898438`, a pipeline-side choice not recorded in these docs). It uses them to ask "which wallet pays?", to check a name the model produced is saved, and to match an address in a document to a saved contact. It never shows addresses to the model. | Once the store is `0600` and owned by the engine user, the pipeline falls through to an empty directory without an error. The engine must export the names. |
+| F8 | Several payees are one `pay` file with lists (D30, at most 100, D50); recurring is one `recurring` file (D57). | One file per request. No batch folders, no manifest. A 100-entry `recurring` file pretty-printed is about 13 KB. |
+| F9 | `cast` comes from `~/.foundry/bin`; the RPC comes from `POLICY_RPC_URL` (`cast.rs:39`). | `sudo`'s `secure_path` drops the first and `env_reset` drops the second. Setup must install `cast` system-wide and keep the variable. |
 
-## Storage options
-
-| Option | Integrity after handoff | Who can access | Complexity | Notes |
-|---|---|---|---|---|
-| S1. Any path, passed as an argument (today) | None | Anyone who can read that path | Lowest | Status quo. |
-| S2. Engine-owned spool directory, same OS user: `inbox/ → processing/ → done/ \| rejected/`, dir `0700`, files `0600` | Only against other users and accidents | Same user only | Low | Maildir pattern. Engine claims a file by `rename` into `processing/` (atomic) and records its SHA-256 in the ledger. Doesn't stop a same-user attacker (F3). |
-| S3. Spool directory owned by a dedicated `policy-engine` OS user; `inbox/` is a write-only drop box for the pipeline's group (e.g. mode `1730`: create, can't list or read others) | Pipeline can't modify a file once the engine has moved it to its private `processing/` | Engine user + pipeline group (write-only) | Medium | Real separation (F3). Needs a system install step (create user, group, dirs). Linux/macOS only. |
-| S4. No file: Unix domain socket owned by the engine user, pipeline connects and sends the JSON; engine checks the peer UID (`SO_PEERCRED`) | Data never sits in a shared place; engine stores its own copy | Only allowed peer UIDs | Medium–high | Push model, no partial-read problem at all. Requires the engine to be a daemon (see F2). Windows equivalent: named pipe with an ACL. |
-| S5. Shared SQLite queue table (WAL) | Weak: both sides need write access to the DB file | Both users | Medium | Locking is built in, but the pipeline could rewrite queued rows. Rejected unless only the engine writes. |
-| S6. Encrypt or HMAC the file with a key the pipeline holds | Detects third-party tampering only | — | Medium | The key lives with the untrusted writer, so it doesn't defend against the pipeline itself. Adds key handling we otherwise avoid. |
-
-Common to every option: the engine records the file's SHA-256, the time it was claimed and its outcome in the ledger, so a later audit can tell what was approved. A replay of the same bytes is rejected by hash.
-
-## Access options
-
-| Option | Latency | Partial read risk | Engine mode | Notes |
-|---|---|---|---|---|
-| A1. On demand (today): user runs `policy-engine run <file>` | Human | None (written before the user acts) | CLI | Works with F2 as is. |
-| A2. On demand from a spool: `policy-engine next` / `inbox` claims the oldest file in `inbox/` | Human | Handled by atomic rename (below) | CLI | Smallest step that gets S2/S3's benefits. |
-| A3. Polling daemon: scan `inbox/` every N seconds | N seconds | Handled by atomic rename, or a lock | Background service + terminal client for approval | Works across WSL/Windows (F5). Wastes little at N = 1–2 s. |
-| A4. Event daemon: inotify / FSEvents / ReadDirectoryChangesW via the Rust `notify` crate, watching for rename-into-`inbox/` | Immediate | Handled by watching `IN_MOVED_TO` only | Background service + terminal client | Needs a poll fallback for missed events and for F5. |
-| A5. Socket push (with S4) | Immediate | None: the message is complete or absent | Background service + terminal client | Strongest, most work. |
-
-## The "mutex" question
-
-A mutex around the file only works if every writer honours it, and the pipeline is untrusted (F4). The standard way to make "never read a half-written file" hold without trusting the writer's locking:
-
-1. **Writer:** write to `inbox/.<id>.tmp` (dot files are ignored by the engine), `fsync`, then `os.replace` / `rename` to `inbox/<id>.json`. Rename within one directory is atomic on POSIX and NTFS, so the engine sees either nothing or the whole file.
-2. **Reader claim:** the engine renames `inbox/<id>.json` to `processing/<id>.json`. Only one rename can succeed, so two engine instances can't both claim it. This is the reader-side mutex.
-3. **Reader lock:** the engine keeps its existing exclusive `store.lock` for the run, so only one approval runs at a time.
-4. **Validation still decides:** a file that is truncated, oversized or malformed fails `input::parse` and moves to `rejected/`. Nothing is sent.
-
-An explicit lock (`flock` / `LockFileEx`, `portalocker` in Python, `File::try_lock` in Rust) is only needed if files are written in place in the watched directory, which the scheme above avoids.
-
-## Other factors
-
-- **Replay and staleness:** a request should carry an id and a creation time so the engine can refuse duplicates and old requests. That changes the output format (`docs/PIPELINE-OUTPUT.md`) and needs the intent work (I9). Alternative: keep the id and time in a sidecar envelope the engine writes when it claims the file.
-- **Batches:** the pipeline writes `pay-NNN.json` plus `manifest.json`. The engine should claim a batch as one directory (rename the folder), and check the manifest's digest against the files.
-- **Retention:** how long `done/` and `rejected/` keep files, and whether they hold anything personal (payee names).
-- **Size limit:** the engine should refuse inbox files above a small bound (e.g. 4 KiB for `pay`) before parsing.
-- **Platform:** decide whether the engine must run natively on Windows. If so, `store.rs`'s Unix-only permissions need a Windows ACL equivalent first.
-- **Approval channel for a daemon:** a terminal client (`policy-engine review`) that talks to the daemon, or a desktop notification that opens a terminal. Never a pipeline-controlled UI (the screen must not show LLM text).
-
-## Answers (2026-11-08)
+## Answers (2026-11-08, 2026-11-09)
 
 | Question | Answer |
 |---|---|
-| Same machine? Same OS user? | Same machine, **separate OS user** for the engine |
+| Same machine? | Yes, **separate OS user for the engine** |
+| Who runs the pipeline? | **The human's login user** (member of `pe-submit`). Two users, not three |
 | Background service? | **No.** On-demand CLI |
-| Transport | **Spool directory with atomic rename** |
-| Native Windows? | **No.** Linux, macOS or WSL |
-
-So the choice is **S3 + A2** (D29).
+| Transport | **Spool directory, atomic rename on write, copy on claim** |
+| Native Windows? macOS? | **No.** Linux, or WSL with everything (engine and pipeline) in the Linux filesystem |
+| Where the pipeline gets names | **The engine exports `directory.json`** (payer and payee names and addresses only) |
+| Replay check by hash | **No.** The hash is recorded for audit only; the approval screen is the gate |
+| Demo path | **The spool is the main path** for the README and demo; `run <file>` stays for tests and development |
 
 ## Chosen design
 
+### Users and access
+
+- `policy-engine`: system user, home `/var/lib/policy-engine`. Owns the store, `batch.json`, `settings.json`, the keystores and the spool.
+- `pe-submit`: group. The human's login user is its only member. Members can create files in `inbox/` and read `share/directory.json`, nothing else.
+- The human runs every engine command as the engine user through a one-line wrapper:
+
+  ```sh
+  # /usr/local/bin/pe
+  exec sudo -u policy-engine /usr/local/bin/policy-engine "$@"
+  ```
+
+  This covers `next`, `run`, `payer`, `payee`, `password`, `settings`, `batch` and `clear-pending`. `sudo` asks for the human's password (no `NOPASSWD`), so a process running as the human can't use it silently.
+
 ### Layout
 
-| Path | Owner:group | Mode | Who can do what |
+| Path (under `/var/lib/policy-engine/`) | Owner:group | Mode | Notes |
 |---|---|---|---|
-| `/var/lib/policy-engine/` (spool root) | `policy-engine:policy-engine` | `0711` | Others can traverse, not list |
-| `inbox/` | `policy-engine:pe-submit` | `1730` | `pe-submit` members can create files, can't list or read other files; sticky bit stops them deleting files they don't own |
-| `processing/`, `done/`, `rejected/` | `policy-engine:policy-engine` | `0700` | Engine only |
-| `store.json`, `store.lock` | `policy-engine` | `0600` | Engine only (moves out of the human's `~/.config`) |
-| Foundry keystores | `policy-engine` | `0700` dir | Engine only, so the pipeline user can't read the encrypted key either |
+| `.` | `policy-engine:policy-engine` | `0711` | Others can traverse, not list |
+| `.config/policy-engine/` (`store.json`, `store.lock`, `batch.json`, `settings.json`) | `policy-engine` | `0700` dir, `0600` files | Existing code creates these modes |
+| `.foundry/keystores/` | `policy-engine` | `0700` | The human moves their keystores here once |
+| `spool/inbox/` | `policy-engine:pe-submit` | `1730` | Group can create, can't list or read; sticky bit stops deleting others' files |
+| `spool/processing/`, `spool/done/`, `spool/rejected/` | `policy-engine` | `0700` | Engine only |
+| `share/` | `policy-engine:pe-submit` | `2750` | Setgid, so files the engine creates get group `pe-submit` without `chown` |
+| `share/directory.json` | `policy-engine:pe-submit` | `0640` | Names and addresses only |
 
-The pipeline's OS user is in `pe-submit` and nothing else. The human runs the engine as the engine user: `sudo -u policy-engine policy-engine next`. `sudo` keeps the terminal, so F2 holds.
+The spool path defaults to `$HOME/spool`, overridable with a global `--spool <dir>` (like `--store`) for tests.
 
 ### Pipeline side (writer)
 
-1. Write to `inbox/.<uuid>.tmp` with exclusive create (`open("x")`, already used), `0640`.
-2. `fsync` the file.
-3. `os.replace` to `inbox/<uuid>.json`. The engine ignores dot files, so it only ever sees complete files.
-4. Batches: one file per payment, as today, plus the manifest; the batch is claimed as a unit (see I11).
+Specified in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) (Transport); built by the pipeline owners with I1 (I30).
 
-### Engine side (`policy-engine next`)
+1. `os.open("inbox/.<uuid4>.tmp", O_WRONLY | O_CREAT | O_EXCL, 0o644)`. Mode `0644` because the engine user is in neither the human's group nor `pe-submit`; `inbox/`'s `1730` already keeps other users out.
+2. Write the JSON, `os.fsync`, close.
+3. `os.replace` to `inbox/<uuid4>.json`. The engine ignores dot files, so it only sees complete files.
+4. Read saved names from `PIPELINE_DIRECTORY=/var/lib/policy-engine/share/directory.json`, not from `store.json`.
 
-1. Take `store.lock` (existing), so one run at a time.
-2. Pick the oldest `inbox/*.json` (by mtime, then name). Nothing there: print "inbox empty" and exit 0.
-3. Open it with `O_NOFOLLOW`, and refuse unless it is a regular file, `nlink == 1`, owned by a UID in `pe-submit`, and at most 4 KiB.
-4. Read the bytes **once**, from that open descriptor. Write the engine's own copy to `processing/<uuid>.json` (engine-owned, `0600`), then unlink the inbox file.
-   - **Why copy, not rename:** the pipeline owns the inbox inode and could keep a descriptor open, so a renamed inode could still be written after the claim. The copy is the engine's own file.
-5. SHA-256 the bytes. Refuse a hash already in the ledger (replay).
-6. Parse from the in-memory bytes (`input::parse`), then the existing flow. The file is never read again (F1).
-7. Move the copy to `done/` (sent or reverted) or `rejected/` (parse error, policy deny, cancel), and record the hash, claim time and outcome in the ledger.
+### Engine side: name export
+
+Every `Store::save` also writes `share/directory.json` the same way (temp file `0640`, fsync, rename): `{"payers": [{"name", "address"}], "payees": [{"name", "address"}]}`. No caps, ledger, never-ask list or password hash. This is the shape `pipeline/core/directory.py` already reads. If `share/` doesn't exist (tests, development), the export is skipped.
+
+### Engine side: `policy-engine next`
+
+1. `Store::open`: takes the existing lock, so one run at a time.
+2. Pick the oldest non-dot `inbox/*.json` (mtime, then name). None: print "inbox empty" and exit 0. Otherwise also print how many are left.
+3. Open it with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` (`O_NONBLOCK` so a FIFO can't hang the open). From `fstat` on that descriptor, refuse unless it is a regular file, `nlink == 1` and at most 64 KiB. Read at most 64 KiB + 1 bytes and refuse if more arrive.
+4. SHA-256 the bytes. Write them to `processing/<utc-time>-<sha256[..16]>.json` (`0600`, fsync), then unlink the inbox file.
+   - **Why copy, not rename:** the pipeline owns the inbox inode and could keep a descriptor open and write after a rename. The copy is the engine's own file.
+5. `input::parse` the in-memory bytes. The file is never read again (F1).
+   - `pay`: the existing `run` flow (refactored to take a parsed `Request` instead of a path). Each ledger entry records the request's SHA-256 in a new optional `request` field (serde default, so existing stores still load).
+   - `recurring`: move the copy to `done/` and print the command to plan it (`pe batch plan <path>`); `batch` keeps reading files by path.
+6. Move the copy to `done/` (sent, reverted, partly sent) or `rejected/` (parse error, refused by a check, policy denial, cancel). If the run errors out or is killed, the copy stays in `processing/`; `next` warns when `processing/` is not empty.
+
+The claimed copy's name and folder are the audit record: what the model proposed (the bytes), when it was claimed, and how it ended. The ledger's `request` field links each signed transaction back to it. Identical bytes submitted again are claimed like any other request; the approval screen decides.
 
 `policy-engine run <file>` stays for development and tests.
+
+### Setup script
+
+`policy-engine/scripts/setup-engine-user.sh`, run once as root. Idempotent.
+
+1. Create the `policy-engine` system user (home `/var/lib/policy-engine`, no login shell) and the `pe-submit` group; add the invoking human (`$SUDO_USER`) to `pe-submit`.
+2. Create the directories in the layout table with their owners and modes.
+3. Copy `cast` and the built `policy-engine` into `/usr/local/bin` (`secure_path` skips `~/.foundry/bin`, and the engine user can't read the human's home).
+4. Write `/etc/sudoers.d/policy-engine` (checked with `visudo -c`):
+   ```
+   <human> ALL=(policy-engine) /usr/local/bin/policy-engine
+   Defaults>policy-engine env_keep += "POLICY_RPC_URL"
+   ```
+5. Install the `pe` wrapper.
+6. Print the remaining manual steps: log out and in (group membership), move keystores into the engine user's `.foundry/keystores`, re-add payers and payees with `pe payer add` / `pe payee add` (or move an existing `store.json` in), point the pipeline at `inbox/` and `share/directory.json`.
 
 ### Tech stack
 
 | Piece | Choice | Why |
 |---|---|---|
-| Engine | Rust, std only for files and locks (`File::try_lock`, `rename`, `OpenOptionsExt::custom_flags(O_NOFOLLOW)`, `MetadataExt`) | Already used in `store.rs`; no new dependency for the spool |
-| Hash | `sha2` crate | RustCrypto, small, widely audited. Only new dependency |
-| Group lookup | `libc::getgrnam` / `getgrouplist`, or `nix` | Needed to check the file owner is in `pe-submit` |
-| Pipeline | Python stdlib: `os.open(O_CREAT\|O_EXCL)`, `os.fsync`, `os.replace` | Atomic on POSIX; no lock library |
-| Install | A setup script (shell) that creates the user, group, dirs and modes | One-time, needs root; documented in the README |
-| Rejected | `notify` crate, daemon, Unix socket, SQLite queue, file locks shared with the pipeline | Not needed for an on-demand CLI, or rely on the untrusted writer (F4) |
+| Engine files | Rust std: `OpenOptionsExt::custom_flags(O_NOFOLLOW \| O_NONBLOCK)`, `MetadataExt`, `fs::rename`, `File::try_lock` | Already used in `store.rs` |
+| Flag constants | `libc` (already a transitive dependency; add it explicitly) | `O_NOFOLLOW` and `O_NONBLOCK` values |
+| Hash | `sha2` crate | RustCrypto, small, widely audited |
+| Pipeline writer | Python stdlib: `os.open(O_CREAT \| O_EXCL)`, `os.fsync`, `os.replace` | Atomic within one directory on POSIX |
+| Install | One shell script | One-time, needs root |
+| Rejected | Daemon, inotify, Unix socket, SQLite queue, locks shared with the pipeline (D29); checking the file owner's group (the `1730` inbox already limits creators to `pe-submit`); refusing a repeated hash (blocks legitimate repeated payments, and the pipeline can write new requests anyway); a request id and creation time in the format (not needed once the hash isn't a gate); macOS paths (no user for it yet) | |
 
-### What this does and doesn't protect
+### Tests
 
-- **Protects:** the store, the keystore and every claimed request from the pipeline user and from other users; half-written files; double claims; replays of identical bytes.
-- **Doesn't protect:** a file sitting in `inbox/` before it is claimed can still be changed or deleted by the pipeline user (it is theirs until then); root; a different request that is a genuine duplicate in meaning (new bytes). Staleness needs a creation time in the format (see Other factors).
+- Unit: claim refuses a symlink, a FIFO, a hard link (`nlink > 1`), a file over 64 KiB and a dot file; claims the oldest; the copy is `0600` and the inbox file is gone.
+- Unit: `directory.json` holds only names and addresses and is rewritten on save.
+- Integration (anvil, temporary `--store` and `--spool`): drop a `pay` file in `inbox/`, `next` sends it, the copy lands in `done/` and the ledger entry carries its hash; a cancelled one lands in `rejected/`.
+- The user and group separation can only be checked after running the setup script. The README gets a short manual check: as the human, `cat` the store fails, `ls inbox/` fails, writing into `inbox/` works, `cat share/directory.json` works.
 
-## Open questions left
+## What this does and doesn't protect
 
-1. Should requests carry an id and creation time in the format (format change, needs I9), or should the engine rely on file mtime and the hash?
-2. Batch claim: rename the whole batch folder into `inbox/`, or keep one file per payment and drop the manifest?
-3. Where the spool lives on macOS (`/usr/local/var/policy-engine/` or `/Library/Application Support/`), and whether WSL users run it in the Linux filesystem only (yes, recommended: `/mnt/c` can't enforce Unix owners and modes).
+- **Protects:** the store, `batch.json`, `settings.json`, the keystores and every claimed request from the human's own processes (the pipeline, an AI agent with shell access) and from other users; half-written files; double claims. Fixes INADEQUACIES #1, #21 and #26.
+- **Doesn't protect:** a file in `inbox/` before it is claimed (the pipeline still owns it; the approval screen shows what was claimed); root; a process that gets the human's `sudo` password; the human approving a bad request on the screen; a keyed `POLICY_RPC_URL`, which still comes from the human's environment (INADEQUACIES #15 stays open). `share/directory.json` tells the pipeline every saved name and address, as reading `store.json` did before.
+
+## Shared files touched
+
+`main.rs` (new `next` subcommand, global `--spool`), `store.rs` (directory export, `LedgerEntry.request`), `Cargo.toml` (`sha2`, `libc`). The f010201 owner must be told before these change (AGENTS.md, Shared files).

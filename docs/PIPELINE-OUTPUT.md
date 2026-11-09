@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. |
+| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Proposed (D59, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md)):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json`, not `store.json` (policy-engine I30). |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
