@@ -19,7 +19,7 @@ abstract contract Base is Test {
     uint128 internal constant MAX_ETH = 5 ether;
     address internal constant NATIVE = address(0);
 
-    RecurringPayments.Mode internal constant BATCH = RecurringPayments.Mode.BatchPayer;
+    RecurringPayments.Mode internal constant ALLOWANCE = RecurringPayments.Mode.Allowance;
     RecurringPayments.Mode internal constant D7702 = RecurringPayments.Mode.Delegated7702;
 
     function setUp() public virtual {

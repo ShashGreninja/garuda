@@ -15,7 +15,7 @@ import {RecurringDelegate} from "./RecurringDelegate.sol";
 /// Flow:
 ///   1. The payee (an organisation) proposes a plan: payer, token, amount, interval in days, first due day.
 ///   2. The payer accepts it and picks how the money moves:
-///        - BatchPayer:    the payer approved this contract on the token once; the contract pulls with transferFrom.
+///        - Allowance:     the payer approved this contract on the token once; the contract pulls with transferFrom.
 ///        - Delegated7702: the payer's EOA is delegated (EIP-7702) to `delegate`; the contract asks the
 ///                         payer's own account to pay. No approval needed, and native ETH works.
 ///   3. Anyone (our bot or the policy engine) calls `processDue` in chunks. It only reads calendar days
@@ -29,7 +29,7 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
 
     enum Mode {
         Unset,
-        BatchPayer,
+        Allowance,
         Delegated7702
     }
 
@@ -229,7 +229,7 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
         emit PlanAccepted(id, mode, first);
     }
 
-    /// @notice The payer switches between BatchPayer and Delegated7702.
+    /// @notice The payer switches between Allowance and Delegated7702.
     function setMode(uint256 id, Mode mode) external nonReentrant {
         Plan storage p = _plans[id];
         if (msg.sender != p.payer) revert NotPayer();
@@ -388,7 +388,7 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
 
         bool success;
         bytes memory ret;
-        if (p.mode == Mode.BatchPayer) {
+        if (p.mode == Mode.Allowance) {
             (success, ret) = p.token.call{gas: TRANSFER_GAS}(
                 abi.encodeCall(IERC20.transferFrom, (p.payer, p.payee, uint256(p.amount)))
             );
@@ -421,7 +421,7 @@ contract RecurringPayments is Ownable2Step, Pausable, ReentrancyGuard {
     }
 
     function _checkMode(address token_, Mode mode) private pure {
-        if (mode != Mode.BatchPayer && mode != Mode.Delegated7702) revert BadMode();
+        if (mode != Mode.Allowance && mode != Mode.Delegated7702) revert BadMode();
         if (token_ == NATIVE && mode != Mode.Delegated7702) revert NativeNeeds7702();
     }
 

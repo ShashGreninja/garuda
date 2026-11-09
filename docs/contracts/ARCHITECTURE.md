@@ -8,7 +8,7 @@ Recurring payments on Sepolia or a local anvil. One contract holds every plan; a
 |---|---|
 | `contracts/src/RecurringPayments.sol` | The hub: plans, calendar, processing, admin switches |
 | `contracts/src/RecurringDelegate.sol` | EIP-7702 delegate code a payer's EOA points at (deployed by the hub's constructor) |
-| `contracts/test/` | Foundry tests: `RecurringPayments.t.sol` (BatchPayer and shared rules), `Recurring7702.t.sol` |
+| `contracts/test/` | Foundry tests: `RecurringPayments.t.sol` (Allowance mode and shared rules), `Recurring7702.t.sol` |
 | `contracts/script/Deploy.s.sol` | Deploys to Sepolia or anvil only; deploys a MockUSDC on anvil if `TOKEN` is unset |
 | `contracts/bin/recurring` | The `cast` front end: deploy, propose, approve, delegate/revoke (EIP-7702), accept, set-mode, pause, resume, cancel, show, status, process; anvil-only mint and warp |
 | `contracts/bin/demo-anvil.sh` | End-to-end run on a local anvil with its unlocked dev accounts: both modes, a failing payer, time travel |
@@ -26,7 +26,7 @@ Recurring payments on Sepolia or a local anvil. One contract holds every plan; a
 | `periodDay` | UTC day number (`timestamp / 86400`) the next charge is for |
 | `scheduledDay` | Calendar day holding the plan's live entry; 0 = not scheduled |
 | `failCount` | Failed attempts in a row |
-| `mode` | `BatchPayer` or `Delegated7702`, chosen by the payer |
+| `mode` | `Allowance` or `Delegated7702`, chosen by the payer (`Allowance` was `BatchPayer` before D13) |
 | `status` | `Proposed`, `Active`, `Paused`, `Failed`, `Cancelled` |
 
 ## Lifecycle
@@ -46,7 +46,7 @@ Terms never change after a proposal. A new amount or interval is a new proposal 
 
 | Mode | Setup by payer | How money moves | Tokens |
 |---|---|---|---|
-| `BatchPayer` | `approve(hub, amount)` on the token once | Hub calls `token.transferFrom(payer, payee, amount)` | ERC-20 only |
+| `Allowance` | `approve(hub, amount)` on the token once | Hub calls `token.transferFrom(payer, payee, amount)` | ERC-20 only |
 | `Delegated7702` | EIP-7702 authorization to `hub.delegate()` | Hub calls `payer.pay(token, payee, amount)`; the delegate code runs as the payer's account | ERC-20 and ETH |
 
 In 7702 mode the hub first checks `payer.codehash == keccak256(0xef0100 ++ delegate)`, and expects `pay`'s selector as the return value. A plain EOA would otherwise accept the call and move nothing.
@@ -83,9 +83,9 @@ Every command checks the RPC's chain ID first, and reads plan terms from the cha
 |---|---|---|
 | Admin | `deploy <owner> [token] [maxToken] [maxEth]` | `forge create RecurringPayments` (and `MockUSDC` on anvil) |
 | Payee | `propose <payer> <token\|eth> <amount> <everyDays> [YYYY-MM-DD]` | `cast send hub propose(...)`; prints the plan id from the `PlanProposed` log |
-| Payer, batch-payer | `approve <amount>` | `cast send token approve(hub, amount)`; a bounded amount is suggested |
+| Payer, allowance | `approve <amount>` | `cast send token approve(hub, amount)`; a bounded amount is suggested |
 | Payer, 7702 | `delegate` / `revoke` | `cast send <self> --auth <delegate> --force` / `--auth 0x0 --force` (`--force` skips cast's own prompt; `confirm` has already asked); refuses if the wallet already runs other code unless `FORCE=1` |
-| Payer | `accept <id> batch\|7702` | `cast send hub accept(id, mode)`; shows today as the first charge when the proposed first day has passed; warns if not delegated or the allowance is below one payment |
+| Payer | `accept <id> allowance\|7702` | `cast send hub accept(id, mode)`; shows today as the first charge when the proposed first day has passed; warns if not delegated or the allowance is below one payment |
 | Payer | `set-mode`, `pause`, `resume` | `cast send hub setMode/pausePlan/resumePlan` |
 | Payer or payee | `cancel <id>` | `cast send hub cancelPlan(id)` |
 | Anyone (keeper) | `process [chunk] [rounds]` | `cast call hub pendingWork()`, then `cast send hub processDue(chunk)` until false; prints paid/FAILED per plan from the logs |

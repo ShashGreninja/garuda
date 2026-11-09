@@ -1,6 +1,6 @@
 # Plan: `f020201_smart_cont`, Recurring Payments Contract
 
-**Branch:** `f020201_smart_cont` (from `f0202_recurringpolicy`) · **Sibling:** `f020202_batch&send`
+**Branch:** `f020201_smart_cont` (from `f0202_recurringpolicy`) · **Sibling:** `f020202_BatchAndSend` (merged into `f0202_recurringpolicy` by PR #13)
 
 Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) · [ISSUES.md](ISSUES.md) · [INADEQUACIES.md](INADEQUACIES.md)
 
@@ -30,13 +30,14 @@ bin/demo-anvil.sh
 | 3 | Deploy script and keeper bot | Done |
 | 4 | cast front end (`bin/recurring`) and anvil demo | Done, demo runs end to end on anvil |
 | 5 | Deploy to Sepolia (I3) | To do |
-| 6 | Integration with `f020202_batch&send` and the policy engine (I1, I2) | To do |
+| 6 | Integration with the policy engine's `batch` module (I1, I2) | To do |
+| 7 | Keep the two 7702 delegates separate (D12); rename `BatchPayer` mode to `Allowance` and record the engine caps gap (D13) | Done |
 
 ## Interface other branches build against
 
 ```solidity
 propose(address payer, address token, uint128 amount, uint16 intervalDays, uint32 firstDueDay) returns (uint256 id) // payee
-accept(uint256 id, Mode mode)                    // payer; Mode: 1 = BatchPayer, 2 = Delegated7702
+accept(uint256 id, Mode mode)                    // payer; Mode: 1 = Allowance, 2 = Delegated7702
 setMode(uint256 id, Mode mode)                   // payer
 pausePlan(uint256 id) / resumePlan(uint256 id)   // payer
 cancelPlan(uint256 id)                           // payer or payee

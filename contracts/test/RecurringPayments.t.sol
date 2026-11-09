@@ -6,13 +6,13 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {RecurringPayments} from "../src/RecurringPayments.sol";
 import {Base} from "./Base.t.sol";
 
-/// BatchPayer mode (approve once, contract pulls) plus everything that doesn't depend on the mode.
+/// Allowance mode (approve once, contract pulls) plus everything that doesn't depend on the mode.
 contract RecurringPaymentsTest is Base {
     // ---------------- Happy path ----------------
 
     function test_CustomInterval_ChargesOncePerPeriod() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         uint32 day0 = _today();
 
         _drain();
@@ -47,7 +47,7 @@ contract RecurringPaymentsTest is Base {
         vm.prank(org);
         uint256 id = hub.propose(alice, address(usdc), AMOUNT, 15, _today() + 5);
         vm.prank(alice);
-        hub.accept(id, BATCH);
+        hub.accept(id, ALLOWANCE);
 
         _skipDays(4);
         _drain();
@@ -64,15 +64,15 @@ contract RecurringPaymentsTest is Base {
         uint256 id = hub.propose(alice, address(usdc), AMOUNT, 15, _today());
         vm.expectRevert(RecurringPayments.NotPayer.selector);
         vm.prank(mallory);
-        hub.accept(id, BATCH);
+        hub.accept(id, ALLOWANCE);
         vm.expectRevert(RecurringPayments.NotPayer.selector);
         vm.prank(org);
-        hub.accept(id, BATCH);
+        hub.accept(id, ALLOWANCE);
     }
 
     function test_StrangersCannotTouchPlans() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 15, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 15, ALLOWANCE);
 
         vm.startPrank(mallory);
         vm.expectRevert(RecurringPayments.NotPayer.selector);
@@ -131,7 +131,7 @@ contract RecurringPaymentsTest is Base {
         uint256 id = hub.propose(alice, NATIVE, 1 ether, 15, _today());
         vm.expectRevert(RecurringPayments.NativeNeeds7702.selector);
         vm.prank(alice);
-        hub.accept(id, BATCH);
+        hub.accept(id, ALLOWANCE);
         vm.expectRevert(RecurringPayments.BadMode.selector);
         vm.prank(alice);
         hub.accept(id, RecurringPayments.Mode.Unset);
@@ -141,7 +141,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_PauseResumeCancel() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         _drain();
         assertEq(usdc.balanceOf(org), AMOUNT);
 
@@ -171,7 +171,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_ResumeSkipsMissedPeriods() public {
         _fundAndApprove(alice, 10_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 10, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 10, ALLOWANCE);
         uint32 day0 = _today();
         _drain();
 
@@ -188,7 +188,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_PauseResumeSameDayDoesNotDoubleCharge() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 15, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 15, ALLOWANCE);
         vm.startPrank(alice);
         hub.pausePlan(id);
         hub.resumePlan(id);
@@ -209,9 +209,9 @@ contract RecurringPaymentsTest is Base {
         usdc.approve(address(hub), type(uint256).max);
         _fundAndApprove(carol, 1_000e6);
 
-        _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
-        uint256 b = _plan(org, bob, address(usdc), AMOUNT, 20, BATCH);
-        _plan(org, carol, address(usdc), AMOUNT, 20, BATCH);
+        _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
+        uint256 b = _plan(org, bob, address(usdc), AMOUNT, 20, ALLOWANCE);
+        _plan(org, carol, address(usdc), AMOUNT, 20, ALLOWANCE);
         uint32 day0 = _today();
 
         _drain();
@@ -235,7 +235,7 @@ contract RecurringPaymentsTest is Base {
         address bob = makeAddr("bob");
         vm.prank(bob);
         usdc.approve(address(hub), type(uint256).max);
-        uint256 id = _plan(org, bob, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, bob, address(usdc), AMOUNT, 20, ALLOWANCE);
         uint32 day0 = _today();
 
         _drain(); // attempt 1
@@ -263,7 +263,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_RevokedApprovalFails() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         vm.prank(alice);
         usdc.approve(address(hub), 0);
         _drain();
@@ -273,7 +273,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_CapLoweredAfterAcceptBlocksCharge() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         vm.prank(admin);
         hub.setMaxAmount(address(usdc), AMOUNT - 1);
         _drain();
@@ -287,7 +287,7 @@ contract RecurringPaymentsTest is Base {
         for (uint256 i; i < 120; ++i) {
             address payer = address(uint160(0x10000 + i));
             _fundAndApprove(payer, AMOUNT);
-            _plan(org, payer, address(usdc), AMOUNT, 30, BATCH);
+            _plan(org, payer, address(usdc), AMOUNT, 30, ALLOWANCE);
         }
         (uint256 n1, bool more1) = hub.processDue(50);
         (uint256 n2, bool more2) = hub.processDue(50);
@@ -306,7 +306,7 @@ contract RecurringPaymentsTest is Base {
         for (uint256 i; i < 60; ++i) {
             address payer = address(uint160(0x10000 + i));
             _fundAndApprove(payer, AMOUNT);
-            _plan(org, payer, address(usdc), AMOUNT, 30, BATCH);
+            _plan(org, payer, address(usdc), AMOUNT, 30, ALLOWANCE);
         }
         (uint256 n,) = hub.processDue(1_000);
         assertEq(n, hub.MAX_CHUNK());
@@ -323,7 +323,7 @@ contract RecurringPaymentsTest is Base {
         vm.stopPrank();
         vm.startPrank(alice);
         for (uint256 id = 1; id <= 30; ++id) {
-            hub.accept(id, BATCH);
+            hub.accept(id, ALLOWANCE);
         }
         vm.stopPrank();
 
@@ -334,7 +334,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_NoBacklogChargeAfterLongGap() public {
         _fundAndApprove(alice, 10_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 7, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 7, ALLOWANCE);
         uint32 day0 = _today();
         _drain();
 
@@ -348,7 +348,7 @@ contract RecurringPaymentsTest is Base {
 
     function test_GlobalPause() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         vm.prank(admin);
         hub.pauseAll();
 
@@ -387,7 +387,7 @@ contract RecurringPaymentsTest is Base {
     /// A caller who sends too little gas must not be able to get good payments marked as failed.
     function test_LowGasCallRevertsInsteadOfMarkingFailed() public {
         _fundAndApprove(alice, 1_000e6);
-        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        uint256 id = _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
 
         vm.expectRevert(RecurringPayments.InsufficientGas.selector);
         hub.processDue{gas: 150_000}(50);
@@ -401,7 +401,7 @@ contract RecurringPaymentsTest is Base {
     function test_PendingWork() public {
         assertFalse(hub.pendingWork());
         _fundAndApprove(alice, 1_000e6);
-        _plan(org, alice, address(usdc), AMOUNT, 20, BATCH);
+        _plan(org, alice, address(usdc), AMOUNT, 20, ALLOWANCE);
         assertTrue(hub.pendingWork());
         _drain();
         assertFalse(hub.pendingWork());
@@ -418,7 +418,7 @@ contract RecurringPaymentsTest is Base {
         interval = uint16(bound(interval, 1, 365));
         elapsed = uint16(bound(elapsed, 0, 400));
         _fundAndApprove(alice, uint256(AMOUNT) * 500);
-        _plan(org, alice, address(usdc), AMOUNT, interval, BATCH);
+        _plan(org, alice, address(usdc), AMOUNT, interval, ALLOWANCE);
 
         for (uint256 d; d <= elapsed; ++d) {
             if (d > 0) _skipDays(1);
@@ -431,7 +431,7 @@ contract RecurringPaymentsTest is Base {
     function testFuzz_NeverOvercharges(uint16 interval, uint8[20] calldata gaps) public {
         interval = uint16(bound(interval, 1, 60));
         _fundAndApprove(alice, uint256(AMOUNT) * 1_000);
-        _plan(org, alice, address(usdc), AMOUNT, interval, BATCH);
+        _plan(org, alice, address(usdc), AMOUNT, interval, ALLOWANCE);
 
         uint256 elapsed;
         _drain();

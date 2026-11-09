@@ -94,8 +94,8 @@ contract Recurring7702Test is Base {
 
     function test_PayerSwitchesMode() public {
         _delegateEoa();
-        usdc.mint(eoa, 1_000e6); // no approval: BatchPayer will fail
-        uint256 id = _plan(org, eoa, address(usdc), AMOUNT, 15, BATCH);
+        usdc.mint(eoa, 1_000e6); // no approval: Allowance mode will fail
+        uint256 id = _plan(org, eoa, address(usdc), AMOUNT, 15, ALLOWANCE);
         _drain();
         assertEq(uint8(_status(id)), uint8(RecurringPayments.Status.Failed));
 

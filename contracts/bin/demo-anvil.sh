@@ -9,9 +9,9 @@ export NETWORK=anvil YES=1
 
 ADMIN=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266  # owner and keeper
 ORG=0x70997970C51812dc3A010C7d01b50e0d17dc79C8    # organisation being paid
-PAYER_A=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC # batch-payer mode, USDC
+PAYER_A=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC # allowance mode, USDC
 PAYER_B=0x90F79bf6EB2c4F870365E785982E1f101E93b906 # EIP-7702 mode, ETH
-PAYER_C=0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65 # batch-payer mode, not enough USDC
+PAYER_C=0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65 # allowance mode, not enough USDC
 
 step() { printf '\n== %s\n' "$*" >&2; }
 balances() {
@@ -35,9 +35,9 @@ A=$(FROM=$ORG "$R" propose "$PAYER_A" token 100 20)
 B=$(FROM=$ORG "$R" propose "$PAYER_B" eth 0.1 15)
 C=$(FROM=$ORG "$R" propose "$PAYER_C" token 100 20)
 
-step "Payer A: approve 12 payments' worth once, accept in batch-payer mode"
+step "Payer A: approve 12 payments' worth once, accept in allowance mode"
 FROM=$PAYER_A "$R" approve 1200
-FROM=$PAYER_A "$R" accept "$A" batch
+FROM=$PAYER_A "$R" accept "$A" allowance
 
 step "Payer B: delegate the wallet with EIP-7702, accept an ETH plan"
 FROM=$PAYER_B "$R" delegate
@@ -45,7 +45,7 @@ FROM=$PAYER_B "$R" accept "$B" 7702
 
 step "Payer C: approve and accept, but the wallet only holds 5 mUSDC"
 FROM=$PAYER_C "$R" approve 1200
-FROM=$PAYER_C "$R" accept "$C" batch
+FROM=$PAYER_C "$R" accept "$C" allowance
 
 step "Day 0: the keeper processes everything due"
 FROM=$ADMIN "$R" process

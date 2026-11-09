@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" # the contracts/ folder
 ZERO=0x0000000000000000000000000000000000000000
 SEPOLIA_RPC_DEFAULT="https://ethereum-sepolia-rpc.publicnode.com"
 STATUS_NAMES=(None Proposed Active Paused Failed Cancelled)
-MODE_NAMES=(Unset BatchPayer Delegated7702)
+MODE_NAMES=(Unset Allowance Delegated7702)
 PLAN_SIG="getPlan(uint256)((address,address,address,uint128,uint16,uint32,uint32,uint8,uint8,uint8))"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -37,11 +37,11 @@ Payee (the organisation)
   propose <payer> <token|eth|0xToken> <amount> <everyDays> [firstDue YYYY-MM-DD]
 
 Payer
-  approve <amount>                  batch-payer mode: allow the hub to pull up to <amount> tokens
+  approve <amount>                  allowance mode: allow the hub to pull up to <amount> tokens
   delegate                          EIP-7702 mode: point your wallet at the hub's delegate
   revoke                            undo the EIP-7702 delegation
-  accept <id> <batch|7702>          start a proposed plan (nothing is charged before this)
-  set-mode <id> <batch|7702>
+  accept <id> <allowance|7702>      start a proposed plan (nothing is charged before this)
+  set-mode <id> <allowance|7702>
   pause <id> | resume <id>
   cancel <id>                       payer or payee
 
@@ -172,9 +172,9 @@ date_to_day() {
 
 mode_of() {
   case "$(lower "$1")" in
-    batch | batchpayer | 1) echo 1 ;;
+    allowance | 1) echo 1 ;;
     7702 | delegated | delegated7702 | 2) echo 2 ;;
-    *) die "mode must be batch or 7702" ;;
+    *) die "mode must be allowance or 7702" ;;
   esac
 }
 
@@ -270,7 +270,7 @@ cmd_propose() {
   topic="$(cast keccak "PlanProposed(uint256,address,address,address,uint128,uint16,uint32)")"
   id="$(jq -r --arg t "$(lower "$topic")" '.logs[] | select((.topics[0] | ascii_downcase) == $t) | .topics[1]' <<<"$out")"
   id="$(cast to-dec "$id")"
-  say "Plan id: $id. Send it to the payer: they run \`recurring accept $id batch|7702\`."
+  say "Plan id: $id. Send it to the payer: they run \`recurring accept $id allowance|7702\`."
   echo "$id"
 }
 
@@ -320,7 +320,7 @@ cmd_revoke() {
   need_hub
   signer
   check_chain
-  say "Clear $FROM's EIP-7702 delegation. Plans in 7702 mode will fail until you delegate again or switch them to batch."
+  say "Clear $FROM's EIP-7702 delegation. Plans in 7702 mode will fail until you delegate again or switch them to allowance."
   confirm
   if [[ -z "${ACCOUNT:-}" ]]; then
     anvil_only "the unsigned delegation shortcut"
@@ -333,7 +333,7 @@ cmd_revoke() {
 }
 
 cmd_accept() {
-  local id="${1:?usage: accept <id> <batch|7702>}" mode allowance
+  local id="${1:?usage: accept <id> <allowance|7702>}" mode allowance
   mode="$(mode_of "${2:?mode}")"
   need_hub
   signer
@@ -371,7 +371,7 @@ cmd_accept() {
 }
 
 cmd_set_mode() {
-  local id="${1:?usage: set-mode <id> <batch|7702>}" mode
+  local id="${1:?usage: set-mode <id> <allowance|7702>}" mode
   mode="$(mode_of "${2:?mode}")"
   need_hub
   signer
