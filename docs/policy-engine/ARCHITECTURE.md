@@ -41,11 +41,12 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
 | `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
+| `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
 
-Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, not implemented, I11).
+Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, engine side implemented in D60: `policy-engine next`, global `--spool` (default `$HOME/spool`), `share/directory.json` export, `request` hash on ledger entries).
 
 ## Input contract
 
@@ -168,7 +169,7 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden}`. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?}`. `request` is the SHA-256 of the spool request the payment came from (`policy-engine next`, D60), for audit only. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
 - **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
 
 ## How RPC works

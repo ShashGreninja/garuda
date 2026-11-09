@@ -2493,9 +2493,11 @@ dependencies = [
  "cedar-policy",
  "clap",
  "dialoguer",
+ "libc",
  "ratatui",
  "serde",
  "serde_json",
+ "sha2",
  "zeroize",
 ]
 

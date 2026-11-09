@@ -200,6 +200,7 @@ mod tests {
             status: Status::Pending,
             tx_hash: None,
             overridden: false,
+            request: None,
         });
         let payer = Payer {
             name: "savings".into(),

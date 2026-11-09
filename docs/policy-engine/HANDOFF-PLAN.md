@@ -1,6 +1,6 @@
 # Plan: Pipeline → Engine Handoff
 
-**Branch:** `f030203-engine-user-handoff` (parent `f0302-logging-tagging-engine-user-and-handoff`) · **Status:** design decided (D29, refined by D59, 2026-11-09); implementation not started (I11).
+**Branch:** `f030203-engine-user-handoff` (parent `f0302-logging-tagging-engine-user-and-handoff`) · **Status:** design decided (D29, refined by D59); engine side implemented (D60, I11, 2026-11-09). The setup script has not yet been run as root; the pipeline side is I30.
 
 Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) (D29, D59) · [INADEQUACIES.md](INADEQUACIES.md) (#1, #21, #26) · [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)
 
@@ -59,6 +59,7 @@ Today the handoff is `policy-engine run <file>`: the pipeline writes a JSON file
 | `.` | `policy-engine:policy-engine` | `0711` | Others can traverse, not list |
 | `.config/policy-engine/` (`store.json`, `store.lock`, `batch.json`, `settings.json`) | `policy-engine` | `0700` dir, `0600` files | Existing code creates these modes |
 | `.foundry/keystores/` | `policy-engine` | `0700` | The human moves their keystores here once |
+| `spool/` | `policy-engine:pe-submit` | `0710` | Group can traverse to `inbox/`, not list (D60) |
 | `spool/inbox/` | `policy-engine:pe-submit` | `1730` | Group can create, can't list or read; sticky bit stops deleting others' files |
 | `spool/processing/`, `spool/done/`, `spool/rejected/` | `policy-engine` | `0700` | Engine only |
 | `share/` | `policy-engine:pe-submit` | `2750` | Setgid, so files the engine creates get group `pe-submit` without `chown` |
@@ -77,19 +78,19 @@ Specified in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) (Transport); built b
 
 ### Engine side: name export
 
-Every `Store::save` also writes `share/directory.json` the same way (temp file `0640`, fsync, rename): `{"payers": [{"name", "address"}], "payees": [{"name", "address"}]}`. No caps, ledger, never-ask list or password hash. This is the shape `pipeline/core/directory.py` already reads. If `share/` doesn't exist (tests, development), the export is skipped.
+Every `Store::save` of the default store (not a `--store` path) also writes `share/directory.json` the same way (temp file `0640`, fsync, rename); `Store::open` writes it too when it is missing, for a store moved in by hand (D60): `{"payers": [{"name", "address"}], "payees": [{"name", "address"}]}`. No caps, ledger, never-ask list or password hash. This is the shape `pipeline/core/directory.py` already reads. If `share/` doesn't exist (tests, development), the export is skipped.
 
 ### Engine side: `policy-engine next`
 
 1. `Store::open`: takes the existing lock, so one run at a time.
 2. Pick the oldest non-dot `inbox/*.json` (mtime, then name). None: print "inbox empty" and exit 0. Otherwise also print how many are left.
-3. Open it with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` (`O_NONBLOCK` so a FIFO can't hang the open). From `fstat` on that descriptor, refuse unless it is a regular file, `nlink == 1` and at most 64 KiB. Read at most 64 KiB + 1 bytes and refuse if more arrive.
+3. Open it with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` (`O_NONBLOCK` so a FIFO can't hang the open). From `fstat` on that descriptor, refuse unless it is a regular file, `nlink == 1` and at most 64 KiB. Read at most 64 KiB + 1 bytes and refuse if more arrive. A refused entry is unlinked from `inbox/` so it can't block the queue; nothing is copied for it (D60).
 4. SHA-256 the bytes. Write them to `processing/<utc-time>-<sha256[..16]>.json` (`0600`, fsync), then unlink the inbox file.
    - **Why copy, not rename:** the pipeline owns the inbox inode and could keep a descriptor open and write after a rename. The copy is the engine's own file.
 5. `input::parse` the in-memory bytes. The file is never read again (F1).
    - `pay`: the existing `run` flow (refactored to take a parsed `Request` instead of a path). Each ledger entry records the request's SHA-256 in a new optional `request` field (serde default, so existing stores still load).
    - `recurring`: move the copy to `done/` and print the command to plan it (`pe batch plan <path>`); `batch` keeps reading files by path.
-6. Move the copy to `done/` (sent, reverted, partly sent) or `rejected/` (parse error, refused by a check, policy denial, cancel). If the run errors out or is killed, the copy stays in `processing/`; `next` warns when `processing/` is not empty.
+6. File the copy by the ledger entries this run reserved (D60): none → `rejected/` (parse error, refused by a check, policy denial, cancel, any error before signing); all settled (sent or reverted) → `done/`; any still pending (a send whose outcome is unknown) → it stays in `processing/` next to its pending entries. A killed run also leaves it there. `next` warns about every file in `processing/`.
 
 The claimed copy's name and folder are the audit record: what the model proposed (the bytes), when it was claimed, and how it ended. The ledger's `request` field links each signed transaction back to it. Identical bytes submitted again are claimed like any other request; the approval screen decides.
 
@@ -125,7 +126,8 @@ The claimed copy's name and folder are the audit record: what the model proposed
 
 - Unit: claim refuses a symlink, a FIFO, a hard link (`nlink > 1`), a file over 64 KiB and a dot file; claims the oldest; the copy is `0600` and the inbox file is gone.
 - Unit: `directory.json` holds only names and addresses and is rewritten on save.
-- Integration (anvil, temporary `--store` and `--spool`): drop a `pay` file in `inbox/`, `next` sends it, the copy lands in `done/` and the ledger entry carries its hash; a cancelled one lands in `rejected/`.
+- Unit: a reserved ledger entry carries the run's request hash.
+- Integration (`tests/spool.rs`, the binary with a temporary `HOME`, no chain): empty inbox, invalid JSON → `rejected/`, `recurring` → `done/` with the `pe batch plan` hint, a `pay` that fails before signing → `rejected/`, and `payee add` exports `share/directory.json`. Sending through `next` needs a terminal for the approval screen, so it isn't automated; `next` calls the same `pay` flow as `run`, which `anvil.rs` and `multi_anvil.rs` cover (D60).
 - The user and group separation can only be checked after running the setup script. The README gets a short manual check: as the human, `cat` the store fails, `ls inbox/` fails, writing into `inbox/` works, `cat share/directory.json` works.
 
 ## What this does and doesn't protect

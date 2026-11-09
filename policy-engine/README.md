@@ -97,6 +97,35 @@ cargo run -- clear-pending --network sepolia
 
 The command looks up each pending payment's transaction hash, or a hash you give it. If there's no receipt, you say whether it was paid. Answering "not paid" needs the policy password.
 
+## Run as a separate user (spool)
+
+The setup script moves the engine's state to its own OS user, `policy-engine`, so the pipeline and anything else you run can't edit your store or use your keystore. The pipeline drops requests into an inbox it can write to but can't read, and you claim them one at a time with `pe next`. This works on Linux, or on WSL with the engine and the pipeline both in the Linux filesystem.
+
+```sh
+cd policy-engine/engine && cargo build --release && cd ../..
+sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
+```
+
+The script creates the `policy-engine` user and the `pe-submit` group and adds you to the group. It lays out `/var/lib/policy-engine`, copies `cast` and `policy-engine` into `/usr/local/bin`, lets you run the engine as that user with your password, and installs `pe`, a wrapper for `sudo -u policy-engine policy-engine`. You can run it again safely. At the end it prints what's left to do: log out and back in, move your keystores and store across, and point the pipeline at the inbox.
+
+After that, every engine command goes through `pe`:
+
+```sh
+pe payee list
+pe next --network sepolia
+```
+
+`pe next` claims the oldest request in `/var/lib/policy-engine/spool/inbox`, copies it into the engine's own folder, and runs it the way `run` does, with the same checks, approval screen and password. The copy goes to `spool/done/` if anything was signed and to `spool/rejected/` if nothing was. While a payment's outcome is unknown it stays in `spool/processing/`; settle it with `pe clear-pending`. A `recurring` request goes to `done/`, and `pe next` prints the `pe batch plan` command for it. `sudo` passes `POLICY_RPC_URL` through and drops the rest of your environment.
+
+To check the separation, run these as your login user:
+
+```sh
+cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
+ls /var/lib/policy-engine/spool/inbox                         # Permission denied
+echo '{}' > /var/lib/policy-engine/spool/inbox/test.json      # works
+cat /var/lib/policy-engine/share/directory.json               # works: names and addresses only
+```
+
 ## Batching mode
 
 A request with several payees runs in the mode you saved:
@@ -205,6 +234,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`.
 
+`tests/spool.rs` runs `policy-engine next` on a temporary spool with no chain. It covers an empty inbox, an invalid request, a `recurring` request and a `pay` that fails before signing, and checks the `share/directory.json` export.
+
 `tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
 
 `tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
@@ -218,6 +249,8 @@ cd ../contracts && forge test
 The default path is `$XDG_CONFIG_HOME/policy-engine/store.json`, falling back to `~/.config/policy-engine/store.json`. Use `--store <path>` to choose another file.
 
 The store is written with `0600` permissions, locked for the duration of a run, and never committed. It contains the payer and payee lists, caps, the Argon2id hash of the policy password, and the spend ledger.
+
+When the engine runs as its own user, every save also writes `share/directory.json`, which holds the payer and payee names and addresses and nothing else. The pipeline reads saved names from there.
 
 ## More detail
 

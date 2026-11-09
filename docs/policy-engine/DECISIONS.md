@@ -374,3 +374,17 @@ The pipeline writes either a name or an address into `payee`:
 - **Rejected:** a third OS user for the pipeline (the human would run the pipeline through `sudo` too, for little gain while the model's output is data, not code); checking that the file owner is in `pe-submit` (only members can create files in a `1730` inbox, and it needs a group lookup); a request id and creation time in the format (only needed for a replay gate); claiming batch folders with a manifest (several payees are one file since D30); macOS paths (no user for it).
 - **Refines:** D29 (its link to `PLAN-f0103_output-decision.md` now means [HANDOFF-PLAN.md](HANDOFF-PLAN.md), D58).
 - **Status:** decided, not implemented (I11).
+
+### D60. Spool handoff implemented: filing by ledger entries, `spool/` 0710, export only for the default store (2026-11-09)
+
+- **Choice:** `policy-engine next [--network]` and a global `--spool` (default `$HOME/spool`) implement D29 and D59 in `src/spool.rs`, with `scripts/setup-engine-user.sh` for the one-time setup. Details the plan left open:
+  - The claimed copy is filed by the ledger entries the run reserved: none → `rejected/`; all sent or reverted → `done/`; any pending → stays in `processing/` with its pending entries. `pay`'s exit code can't say this: a policy denial and a reverted send are both errors.
+  - A file that fails a claim check (symlink, FIFO, hard link, over 64 KiB) is unlinked from `inbox/` and reported; nothing is copied for it. Left in place, it would be the oldest file forever.
+  - `spool/` itself is `policy-engine:pe-submit 0710`, so the group can reach `inbox/` without listing the spool. The plan's layout table had no row for it.
+  - Only the default store exports `share/directory.json` (`$HOME/share`), so tests and `--store` runs never write into a real `share/`. `Store::open` also exports when the file is missing, for a `store.json` moved in by hand.
+  - `pay` (shared by `run` and `next`) now takes the locked store, so `next` holds the lock from claim to filing. The request hash reaches ledger entries through `Store::request`, which `reserve` copies; `reserve`'s callers are unchanged.
+  - `next` itself has no automated send test (the approval screen needs a terminal). `tests/spool.rs` runs the binary for everything up to signing; the `pay` flow it calls is the one `run` uses.
+- **Why:** smallest change that matches HANDOFF-PLAN.md; every check is on the engine side, as F4 requires.
+- **Fixes:** INADEQUACIES #21 (`batch.json`) and #26 (`settings.json`) are removed: they now share #1's protection, and #1 is narrowed to installs that skip the setup script.
+- **Rejected:** filing by exit code (can't tell a denial from a revert); leaving a refused file in `inbox/` (blocks the queue); exporting for any `--store` path (tests would write into the developer's `~/share`).
+- **Status:** implemented (I11). The setup script is syntax-checked but not yet run as root.
