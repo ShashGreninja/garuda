@@ -200,22 +200,15 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 `policy-engine batch <plan|setup|run|revoke|clear-pending|calibrate>`. A **mandate** is a standing instruction: pay this payee this amount every interval, from a start date, for N cycles. A **cycle** is one due date of one mandate. An **execution day** is one group of payments that go out together.
 
-### Input: `mandates.json`
+### Input: the `recurring` intent
 
-```json
-{ "payer": "savings",
-  "mandates": [
-    { "id": "rent", "payee": "alice", "amount": "0.1",
-      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
-```
+`batch` reads only a pipeline output with `intent: "recurring"` ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) 3.1, example `pipeline-outputs/valid/recurring.json`); anything else is refused (D57).
 
-- One payer per file. `payee` and `amount` follow the [input contract](#input-contract) rules. Unknown fields are rejected.
-- `id`: `[a-z0-9_-]`, 1-32 characters, unique in the file. Progress is recorded per (chain, payer, id).
-- `start`: `YYYY-MM-DD`, UTC, years 2000-2199.
-- `every`: `daily`, `weekly`, `monthly` or `<n>d` (1-366). `monthly` keeps the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar).
-- `cycles`: 1-1000. At most 2,000 mandates and 20,000 payments per file.
+- The file goes through `input::parse` first, so every pipeline rule applies (equal list lengths, at most `MAX_PAYEES`, no repeated payee, real dates, `amounts[i] <= caps[i]`). A `pay` intent is refused with a pointer to `policy-engine run`, and `policy-engine run` refuses a `recurring` file with a pointer to `batch`.
+- Each list index becomes a mandate: `every` `day` → every day, `week` → every 7 days, `month` → monthly, keeping the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar); `counts` → cycles (1-1,000); `caps` → the mandate's per-payment cap, checked again before signing and shown on the approval screen (D42).
+- The mandate id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits. Progress is recorded per (chain, payer, id).
+- `starts`: UTC days, years 2000-2199. A mandate with no record in `batch.json` is refused if it starts before today (D43).
 - A payee name must be in the payee list (`batch` never prompts to add one). An unsaved address is a one-off payee with no cap, shown as such.
-- **The pipeline's `recurring` intent is accepted too** ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)). A file with an `intent` field goes through `input::parse` first, so every pipeline rule applies (equal list lengths, at most `MAX_PAYEES`, no repeated payee, real dates). Each list index becomes a mandate: `every` `day` → `1d`, `week` → `7d`, `month` → `monthly`; `counts` → `cycles` (at most 1,000); `caps` → the mandate's per-payment cap, checked again before signing and shown on the approval screen (D42). The id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits. A `pay` intent is refused with a pointer to `policy-engine run`, and `policy-engine run` refuses a `recurring` file with a pointer to `batch`.
 
 ### Modules (`src/batch/`)
 
@@ -304,7 +297,7 @@ Decisions are made in gas units, so they don't depend on the gas price (see INAD
 ### `batch run` flow
 
 ```
-mandates.json + store (locked) + batch.json
+recurring request + store (locked) + batch.json
   → setup check          BatchPayer: code hash + owner() == payer; 7702: code == 0xef0100 || executor
   → due payments         unpaid cycles with due <= today (+ align), in order per mandate
   → resolve::build       per payment; weekly total includes earlier payments in this run
@@ -336,7 +329,7 @@ That branch adds a `RecurringPayments` hub and its `RecurringDelegate` (top-leve
 
 | | f020201 hub | f020202 batching (this branch) |
 |---|---|---|
-| Who starts a payment | The payee proposes, the payer accepts once | The payer, through `mandates.json` |
+| Who starts a payment | The payee proposes, the payer accepts once | The payer, through a `recurring` request |
 | Who sends each payment | Anyone (keeper bot) calls `processDue`; pulls from the payer | The payer, after an approval screen per run |
 | Policy engine caps, ledger | Not applied to hub charges (only the hub's `maxAmount`) | Every payment goes through Cedar caps and the ledger |
 | Tokens | One ERC-20 plus ETH | ETH only |

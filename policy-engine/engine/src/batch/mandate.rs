@@ -1,11 +1,5 @@
-//! f020202. `mandates.json`: standing payment instructions, and their schedule.
-//!
-//! ```json
-//! { "payer": "savings",
-//!   "mandates": [
-//!     { "id": "rent", "payee": "alice", "amount": "0.1",
-//!       "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
-//! ```
+//! f020202. Mandates: the payments of a pipeline `recurring` request (`docs/PIPELINE-OUTPUT.md`
+//! 3.1), one per payee, and their schedule. `batch` reads no other input format (D57).
 //!
 //! Dates are whole UTC days. A cycle is one due date of one mandate.
 
@@ -14,41 +8,17 @@ use std::path::Path;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
 
 use crate::input;
 use crate::types::{PayeeRef, RecurringRequest, Request};
 
-/// Upper bounds that keep a typo (or an LLM) from planning millions of payments.
-pub const MAX_MANDATES: usize = 2_000;
+/// Upper bound on payments per payee, so a typo (or an LLM) can't plan millions of them.
 pub const MAX_CYCLES: u32 = 1_000;
-pub const MAX_PAYMENTS: usize = 20_000;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawFile {
-    payer: String,
-    mandates: Vec<RawMandate>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawMandate {
-    id: String,
-    payee: String,
-    amount: String,
-    start: String,
-    every: String,
-    cycles: u32,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MandateFile {
     pub payer: String,
     pub mandates: Vec<Mandate>,
-    /// Built from a `recurring` request (the pipeline's output), not a hand-written
-    /// `mandates.json`. Only these must not start in the past (I19, D43).
-    pub from_request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,7 +31,7 @@ pub struct Mandate {
     pub every: Every,
     pub cycles: u32,
     /// The most one payment of this mandate may be (`caps[i]` of a `recurring` request,
-    /// D31). `None` for a hand-written `mandates.json`.
+    /// D31). Always set for a parsed file; `None` only in planner tests.
     pub cap_wei: Option<U256>,
 }
 
@@ -120,23 +90,14 @@ pub fn load(path: &Path) -> Result<MandateFile> {
     parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
-/// A `mandates.json`, or a pipeline output with `intent: "recurring"`
-/// (`docs/PIPELINE-OUTPUT.md`), which `input::parse` validates first.
+/// A pipeline output with `intent: "recurring"`, validated by `input::parse` first.
 pub fn parse(json: &str) -> Result<MandateFile> {
-    let has_intent = serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .is_some_and(|v| v.get("intent").is_some());
-    if has_intent {
-        return match input::parse(json)? {
-            Request::Recurring(r) => from_recurring(&r),
-            Request::Pay(_) => {
-                bail!(
-                    "this is a one-off `pay` request: run it with `policy-engine run`, not `batch`"
-                )
-            }
-        };
+    match input::parse(json)? {
+        Request::Recurring(r) => from_recurring(&r),
+        Request::Pay(_) => {
+            bail!("this is a one-off `pay` request: run it with `policy-engine run`, not `batch`")
+        }
     }
-    parse_mandates(json)
 }
 
 /// Each list entry of a `recurring` request becomes a mandate. The request has no ids, so
@@ -177,86 +138,7 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
     Ok(MandateFile {
         payer: r.payer.clone(),
         mandates,
-        from_request: true,
     })
-}
-
-fn parse_mandates(json: &str) -> Result<MandateFile> {
-    let raw: RawFile = serde_json::from_str(json)?;
-    let payer = input::name(&raw.payer).context("payer")?;
-    if raw.mandates.is_empty() {
-        bail!("no mandates listed");
-    }
-    if raw.mandates.len() > MAX_MANDATES {
-        bail!("at most {MAX_MANDATES} mandates per file");
-    }
-    let mut seen = HashSet::new();
-    let mut mandates = Vec::with_capacity(raw.mandates.len());
-    let mut payments = 0usize;
-    for r in raw.mandates {
-        let id = mandate_id(&r.id)?;
-        if !seen.insert(id.clone()) {
-            bail!("mandate id {id:?} is listed twice");
-        }
-        let ctx = || format!("mandate {id:?}");
-        if r.cycles == 0 || r.cycles > MAX_CYCLES {
-            bail!("{}: cycles must be 1-{MAX_CYCLES}", ctx());
-        }
-        payments += r.cycles as usize;
-        mandates.push(Mandate {
-            payee: input::payee(&r.payee).with_context(|| format!("{}: payee", ctx()))?,
-            amount_wei: input::eth(&r.amount).with_context(|| format!("{}: amount", ctx()))?,
-            start: parse_day(&r.start).with_context(|| format!("{}: start", ctx()))?,
-            every: parse_every(&r.every).with_context(|| format!("{}: every", ctx()))?,
-            cycles: r.cycles,
-            cap_wei: None,
-            id,
-        });
-    }
-    if payments > MAX_PAYMENTS {
-        bail!("{payments} payments in total; at most {MAX_PAYMENTS} per file");
-    }
-    Ok(MandateFile {
-        payer,
-        mandates,
-        from_request: false,
-    })
-}
-
-/// `[a-z0-9_-]`, 1..=32 characters.
-fn mandate_id(s: &str) -> Result<String> {
-    let id = s.trim();
-    if id.is_empty()
-        || id.len() > 32
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
-    {
-        bail!("mandate id {s:?} must be 1-32 characters of a-z, 0-9, _ and -");
-    }
-    Ok(id.to_string())
-}
-
-pub fn parse_every(s: &str) -> Result<Every> {
-    let s = s.trim().to_ascii_lowercase();
-    let every = match s.as_str() {
-        "daily" => Every::Days(1),
-        "weekly" => Every::Days(7),
-        "monthly" => Every::Monthly,
-        other => {
-            let n = other
-                .strip_suffix('d')
-                .and_then(|n| n.parse::<u32>().ok())
-                .filter(|n| (1..=366).contains(n));
-            match n {
-                Some(n) => Every::Days(n),
-                None => {
-                    bail!("{s:?}: use daily, weekly, monthly or a number of days like 14d (1-366)")
-                }
-            }
-        }
-    };
-    Ok(every)
 }
 
 /// `YYYY-MM-DD` (UTC), years 2000-2199.
@@ -328,9 +210,9 @@ fn civil(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
-    fn one(every: &str, start: &str, cycles: u32) -> String {
+    fn one(every: &str, start: &str, count: u32) -> String {
         format!(
-            r#"{{"payer":"savings","mandates":[{{"id":"m","payee":"alice","amount":"0.1","start":"{start}","every":"{every}","cycles":{cycles}}}]}}"#
+            r#"{{"intent":"recurring","payer":"savings","payees":["alice"],"amounts":["0.1"],"starts":["{start}"],"every":["{every}"],"counts":[{count}],"caps":["0.1"]}}"#
         )
     }
 
@@ -355,14 +237,14 @@ mod tests {
 
     #[test]
     fn monthly_clamps_to_month_end_and_recovers() {
-        let f = parse(&one("monthly", "2026-01-31", 4)).unwrap();
+        let f = parse(&one("month", "2026-01-31", 4)).unwrap();
         let m = &f.mandates[0];
         let dues: Vec<String> = (0..4).map(|n| fmt_day(m.due(n))).collect();
         assert_eq!(
             dues,
             ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]
         );
-        let f = parse(&one("monthly", "2027-11-30", 4)).unwrap();
+        let f = parse(&one("month", "2027-11-30", 4)).unwrap();
         let dues: Vec<String> = (0..4).map(|n| fmt_day(f.mandates[0].due(n))).collect();
         assert_eq!(
             dues,
@@ -371,31 +253,20 @@ mod tests {
     }
 
     #[test]
-    fn day_intervals() {
-        assert_eq!(parse_every("weekly").unwrap(), Every::Days(7));
-        assert_eq!(parse_every("14d").unwrap(), Every::Days(14));
-        for bad in ["0d", "367d", "fortnightly", "-1d", "1.5d", ""] {
-            assert!(parse_every(bad).is_err(), "{bad:?}");
-        }
-        let f = parse(&one("14d", "2026-12-01", 3)).unwrap();
-        assert_eq!(fmt_day(f.mandates[0].due(2)), "2026-12-29");
+    fn day_and_week_intervals() {
+        let f = parse(&one("week", "2026-12-01", 3)).unwrap();
+        assert_eq!(fmt_day(f.mandates[0].due(2)), "2026-12-15");
+        let f = parse(&one("day", "2026-12-01", 3)).unwrap();
+        assert_eq!(fmt_day(f.mandates[0].due(2)), "2026-12-03");
     }
 
     #[test]
-    fn rejects_bad_files() {
-        let dup = r#"{"payer":"savings","mandates":[
-            {"id":"a","payee":"alice","amount":"1","start":"2026-12-01","every":"daily","cycles":1},
-            {"id":"a","payee":"bob","amount":"1","start":"2026-12-01","every":"daily","cycles":1}]}"#;
-        assert!(parse(dup).is_err());
-        assert!(parse(r#"{"payer":"savings","mandates":[]}"#).is_err());
-        assert!(parse(&one("daily", "2026-12-01", 0)).is_err());
-        assert!(parse(&one("daily", "2026-12-01", MAX_CYCLES + 1)).is_err());
-        let extra = one("daily", "2026-12-01", 1).replace("\"cycles\"", "\"x\":1,\"cycles\"");
-        assert!(parse(&extra).is_err(), "unknown fields are rejected");
-        let ens = one("daily", "2026-12-01", 1).replace("alice", "alice.eth");
-        assert!(parse(&ens).is_err());
-        let bad_id = one("daily", "2026-12-01", 1).replace("\"m\"", "\"Rent!\"");
-        assert!(parse(&bad_id).is_err());
+    fn only_recurring_requests_are_read() {
+        let old = r#"{"payer":"savings","mandates":[{"id":"m","payee":"alice","amount":"0.1",
+            "start":"2026-12-01","every":"monthly","cycles":1}]}"#;
+        assert!(parse(old).is_err(), "the old mandates.json format is gone");
+        assert!(parse(&one("14d", "2026-12-01", 1)).is_err());
+        assert!(parse(&one("day", "2026-12-01", MAX_CYCLES + 1)).is_err());
     }
 
     #[test]
@@ -408,8 +279,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.payer, "savings");
-        assert!(f.from_request, "the I19 start check applies");
-        assert!(!parse(&one("daily", "2026-12-01", 1)).unwrap().from_request);
         let ids: Vec<&str> = f.mandates.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["alice_smith", "addr-0000000000ab"]);
         assert_eq!(f.mandates[0].every, Every::Days(7));
@@ -435,9 +304,9 @@ mod tests {
 
     #[test]
     fn fingerprint_ignores_cycle_count_only() {
-        let a = parse(&one("monthly", "2026-12-01", 3)).unwrap().mandates[0].fingerprint();
-        let b = parse(&one("monthly", "2026-12-01", 9)).unwrap().mandates[0].fingerprint();
-        let c = parse(&one("monthly", "2026-12-02", 3)).unwrap().mandates[0].fingerprint();
+        let a = parse(&one("month", "2026-12-01", 3)).unwrap().mandates[0].fingerprint();
+        let b = parse(&one("month", "2026-12-01", 9)).unwrap().mandates[0].fingerprint();
+        let c = parse(&one("month", "2026-12-02", 3)).unwrap().mandates[0].fingerprint();
         assert_eq!(a, b);
         assert_ne!(a, c);
     }

@@ -356,3 +356,9 @@ The pipeline writes either a name or an address into `payee`:
 - **Choice:** `cast::check_payment_gas` refuses a payment whose live estimate is above `cast::MAX_PAYMENT_GAS` (100,000), in `cast::preflight` (single `run`, `batch run`'s separate payments) and for mode A/separate payments in `multi`. Batched payments only ever go to EOAs, so their gas is already bounded per payee.
 - **Why:** caps limit the value, not the gas. A payee whose code burns gas on receipt could make a small capped payment cost far more. 21,000 for an EOA plus a wallet contract's `receive` fits well under 100,000.
 - **Limit:** the gas *price* is still whatever the RPC reports (shown on the approval screen, not capped). INADEQUACIES #8 now says that.
+
+### D57. `batch` reads only the pipeline's `recurring` intent (2026-11-09)
+- **Choice:** `mandate::parse` sends every file through `input::parse` and accepts only `Request::Recurring`. The hand-written `mandates.json` format (explicit ids, `daily`/`weekly`/`monthly`/`<n>d`, repeat payees, up to 2,000 mandates) is removed, with its parser, `MAX_MANDATES`, `MAX_PAYMENTS` and `MandateFile::from_request`. The past-start check of D43 now applies to every mandate. The internal `Mandate` type and the planner are unchanged.
+- **Why:** recurring payments should have one input, the format the pipeline produces and `docs/PIPELINE-OUTPUT.md` specifies; two formats meant two parsers and two sets of rules for the same thing.
+- **Cost:** no `<n>d` intervals, no paying one payee twice in a file, no chosen ids. Progress in an existing `batch.json` recorded under a hand-picked id isn't matched by the derived id, so such a mandate starts fresh (and is refused if its start is in the past).
+- **Supersedes:** the part of D41 that kept `mandates.json` for hand-written files.

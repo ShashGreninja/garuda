@@ -155,23 +155,27 @@ The keystore account passed to `payer add` must exist. Import one of anvil's pri
 
 ## Recurring payments
 
-A mandate is a standing payment: pay this payee this amount every interval, starting on a date, for a set number of cycles. List them in a `mandates.json` file:
+`batch` reads the pipeline's `recurring` output, such as [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json):
 
 ```json
-{ "payer": "savings",
-  "mandates": [
-    { "id": "rent", "payee": "alice", "amount": "0.1",
-      "start": "2026-12-01", "every": "monthly", "cycles": 12 } ] }
+{
+  "intent": "recurring",
+  "payer": "savings",
+  "payees": ["alice", "0x0000000000000000000000000000000000000002"],
+  "amounts": ["0.1", "0.25"],
+  "starts": ["2026-12-01", "2026-12-15"],
+  "every": ["week", "month"],
+  "counts": [4, 6],
+  "caps": ["0.15", "0.25"]
+}
 ```
 
-`every` is `daily`, `weekly`, `monthly` or a number of days such as `14d`. Dates are UTC. Payee names must already be in your payee list.
-
-`batch` also takes the pipeline's `recurring` output (see [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json)). Each payee in it becomes one mandate, named after the payee.
+Each payee becomes one mandate. It pays that amount every `day`, `week` or `month` from its start date, `counts` times, and never more than its cap. The mandate's id, which `pause`, `resume` and `clear-pending` take as `<id>`, is the payee name with spaces turned into `_`. For an address it's `addr-` plus the first 8 and last 4 hex digits. Dates are UTC, and a start date can't be earlier than the day of the first `batch run`. Payee names must already be in your payee list.
 
 ### Should you batch?
 
 ```sh
-cargo run -- batch plan mandates.json --network sepolia
+cargo run -- batch plan recurring.json --network sepolia
 ```
 
 This sends nothing. It measures gas on a local anvil fork of the network and prices the whole schedule four ways: separate transfers, one recurring contract per mandate, a BatchPayer contract, and an EIP-7702 delegated wallet. It recommends batching only when that beats the cheaper of the first two, and it names the execution day where batching breaks even. Payments due on different days batch together only if you let them go a few days early with `--align-days`.
@@ -181,8 +185,8 @@ Sepolia uses Glamsterdam gas pricing, where deploying a contract is expensive, s
 ### Set it up and pay
 
 ```sh
-cargo run -- batch setup mandates.json --network sepolia
-cargo run -- batch run mandates.json --network sepolia
+cargo run -- batch setup recurring.json --network sepolia
+cargo run -- batch run recurring.json --network sepolia
 ```
 
 `setup` explains both batching methods and their risks, then lets you pick one or cancel. The BatchPayer contract is the safer choice. The EIP-7702 delegation costs less, but it lets code act for your whole wallet until you run `batch revoke`.
