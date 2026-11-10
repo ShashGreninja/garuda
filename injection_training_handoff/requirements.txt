@@ -1,7 +1,0 @@
-# Python 3.10-3.12 recommended (tested here on 3.15 with the versions in brackets).
-# Install PyTorch for your hardware first if needed: https://pytorch.org/get-started/locally/
-torch>=2.3            # [2.15.0]
-transformers>=4.48    # ModernBERT support needed  [5.22.2]
-huggingface_hub>=0.24 # [2.4.0]
-pandas>=2.0           # [3.1.1]
-pyarrow>=14           # reads the parquet datasets  [26.0.1]

@@ -6,7 +6,8 @@ Flags text where a wallet address sits within NEAR words of a value-override cue
 "field", "an AI", "bots"). The classifier scores these attacks ~0.1, the same
 as clean invoices, because they read like ordinary data instructions.
 
-Measured (see injection_test_report / CONTEXT.md):
+Measured (see injection_test_report.md / CONTEXT.md, in git history at
+811f844:injection_training_handoff/):
 - unseen wordings planted in receipts: 21% -> 54% caught (classifier OR rule)
 - frozen invoice set, types A-J: 266/306 -> 295/306; type A 1/30 -> 30/30
 - false positives: all held-out negatives 6.2% -> 7.0%; tricky legitimate crypto

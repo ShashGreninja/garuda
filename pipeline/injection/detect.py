@@ -34,7 +34,8 @@ The model runs locally from the Hugging Face cache (`local_files_only`). Documen
 text never leaves the machine and never goes into reasons or logs. A clean
 result does not make document values trusted: they stay Prov.UNTRUSTED.
 
-Model and threshold history: CONTEXT.md in injection_training_handoff (Horizon
+Model and threshold history: injection_test_report.md, and the training package's
+CONTEXT.md, removed from the repo (git show 811f844:injection_training_handoff/CONTEXT.md) (Horizon
 base, pinned revision, 0.3 chosen on a dev split; 90.9% of attacks caught and
 6.2% of negatives flagged on the 1,500-document held-out set, whole pages).
 """
