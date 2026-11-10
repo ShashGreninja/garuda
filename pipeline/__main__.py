@@ -33,7 +33,7 @@ def make_session(settings: Settings) -> Session:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m pipeline", description="AI-assisted wallet (test networks only)")
     ap.add_argument("message", nargs="*", help="first message (optional)")
-    ap.add_argument("--doc", action="append", default=[], help="attach a .txt document (repeatable)")
+    ap.add_argument("--doc", action="append", default=[], help="attach a document: pdf, docx, xlsx, png/jpg/tiff/webp, txt/md, csv/tsv (repeatable)")
     ap.add_argument("--network", choices=NETWORKS, help="override PIPELINE_NETWORK")
     args = ap.parse_args(argv)
 
@@ -45,8 +45,11 @@ def main(argv: list[str] | None = None) -> int:
         session = make_session(settings)
         for path in args.doc:
             p = Path(path)
-            handle = session.add_document(p.name, p.read_text(encoding="utf-8"))
+            handle = session.add_document_file(p)
+            doc = session.documents[handle]
             print(f"Attached {p.name} as {handle}.")
+            for reason in doc.taint_reasons:
+                print(f"  note: {reason}")
     except (PipelineError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

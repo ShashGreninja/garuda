@@ -17,6 +17,7 @@ TEMPLATES: dict[str, str] = {
     "E_CLARIFY_LIMIT": "I still don't have {missing}. Let's start again: tell me the whole payment in one message.",
     "E_AMOUNT_INVALID": "{detail}",
     "E_DOCUMENT": "I found no usable payment in {name} ({detail}).",
+    "E_DOCUMENT_BLOCKED": "I can't use {name}: {detail}. Nothing from it was read.",
     "E_FLOW_BLOCKED": "A value from {source} can't be used for '{arg}' without your explicit choice.",
     "E_PAYLOAD_INVALID": "The payment details didn't pass the final check ({detail}). Nothing was sent.",
     "E_SAME_WALLET": "The payer and the payee are the same wallet ('{name}'). Nothing was sent.",
@@ -31,6 +32,7 @@ TEMPLATES: dict[str, str] = {
 # the privileged router/planner prompt, so it must never carry that text verbatim.
 MEMORY_TEMPLATES: dict[str, str] = {
     "E_DOCUMENT": "I found no usable payment in that document.",
+    "E_DOCUMENT_BLOCKED": "I couldn't use that document. Nothing from it was read.",
     "E_FLOW_BLOCKED": "A value from an untrusted source can't be used for '{arg}' without your explicit choice.",
 }
 

@@ -17,6 +17,8 @@ class Document:
     origin: str = "txt"            # "txt" | "ocr" | "native-fallback"
     removed_invisible: int = 0
     tainted: bool = False
+    taint_reasons: tuple[str, ...] = ()            # line numbers and labels only, never text
+    suspect_addresses: frozenset[str] = frozenset()  # lower-case; the injection rule caught them
 
 
 @dataclass
