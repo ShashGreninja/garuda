@@ -61,5 +61,6 @@ def check(manifest: dict, args: dict[str, Value], contacts: Contacts | None = No
             raise PipelineError("E_FLOW_BLOCKED", source=value.source, arg=arg)
         warnings.append(f"'{arg}' comes from {value.source} (untrusted)")
         if value.tainted:
-            warnings.append(f"{value.source} contained hidden characters; treat it with suspicion")
+            warnings.append(f"{value.source} contained hidden characters or lines that could not be verified; "
+                            "treat it with suspicion")
     return list(dict.fromkeys(warnings))   # same source for several args: say it once

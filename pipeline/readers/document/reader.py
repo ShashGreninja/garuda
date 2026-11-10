@@ -100,6 +100,9 @@ class DocumentReader:
                 except ValueError as exc:
                     diagnostics.append(f"chunk {i} item {j}: {exc}")
                     continue
+                if cand.fields["address"].lower() in doc.suspect_addresses:
+                    diagnostics.append(f"chunk {i} item {j}: the address sits next to an injection attempt, skipped")
+                    continue
                 if cand.fields["address"].lower() in own_addresses:
                     diagnostics.append(f"chunk {i} item {j}: your own wallet address, skipped")
                     continue
@@ -160,7 +163,7 @@ class DocumentReader:
     @staticmethod
     def describe(c: Candidate) -> str:
         name = f' "{c.fields["name"]}"' if c.fields.get("name") else ""
-        flag = " [hidden characters were removed from this document]" if c.tainted else ""
+        flag = " [hidden characters or unverified lines were removed from this document]" if c.tainted else ""
         return f'{c.fields["address"]}  {c.fields["amount"]} {c.fields["unit"]}{name}  (from {c.source}){flag}'
 
 

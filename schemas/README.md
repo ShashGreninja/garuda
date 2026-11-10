@@ -9,6 +9,8 @@ Language-neutral contracts, JSON Schema draft 2020-12. Code in any language vali
 | `utilities/eth_transfer/args.llm.json` | planner model for `eth_transfer` | `pipeline/core/models.py` |
 | `utilities/eth_transfer/args.schema.json` | the interpreter (merged call) | `pipeline/utilities/eth_transfer/handler.py` |
 | `readers/document/payments.llm.json` | document reader model (Q-LLM) | `pipeline/core/models.py`, then `pipeline/readers/document/reader.py` |
+| `doc/ocr_lines.schema.json` | `pipeline/ocr/adapter.py` (OCR message) | `pipeline/injection/detect.py`; mirrors `pipeline/core/doc_contract.py` |
+| `doc/scan.schema.json` | `pipeline/injection/detect.py` (scan message) | `pipeline/readers/document/ingest.py`; mirrors `pipeline/core/doc_contract.py` |
 | `engine/request.schema.json` | the pipeline | the pipeline before handing off; mirrors `docs/policy-engine/ARCHITECTURE.md#input-contract` |
 
 Conventions:

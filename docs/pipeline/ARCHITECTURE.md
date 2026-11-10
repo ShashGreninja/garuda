@@ -62,7 +62,10 @@ pipeline/
   utilities/base.py              Utility contract
   utilities/eth_transfer/        manifest.json, handler.py, prompts/planner.txt, questions.json
   readers/base.py                Reader contract
-  readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, prompts/system.txt
+  readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, ingest.py (file -> OCR -> injection check), prompts/system.txt
+  ocr/                           extract.py (verbatim from f0101_ocr), adapter.py (extract.py output -> OCR message)
+  injection/                     detect.py (OCR message -> scan message), rules.py, score.py, download.py (from f0101_injection)
+  core/doc_contract.py           the OCR and scan messages: pydantic models and content macros
   sinks/policy_engine.py         the only code that starts the engine
   tests/                         core, readers, utilities, sinks, graph, attacks, live, fixtures
   pllm/ interpreter/ qllm/ demo.py provenance.py   legacy, unused (see TO_DELETE.md)
@@ -82,6 +85,41 @@ pipeline/
 | 8 | reply | Templated message shown; the stored memory copy has no real addresses | — |
 
 Conversation memory: LangGraph `InMemorySaver` (RAM only), trimmed to the last 12 messages for model calls. A finished task moves the "anchor" so its typed values can't ground the next task.
+
+## Document path (`--doc`, `Session.add_document_file`)
+
+```
+file ─► ocr/extract.py ─► ocr/adapter.py ─► OCR message ─► injection/detect.py ─► scan message ─► verified lines only ─► reader (Q-LLM)
+        (f0101_ocr)        {lines: [{tag, content, line}]}   (f0101_injection)     {combined_score, lines: [...]}
+```
+
+Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored by `schemas/doc/ocr_lines.schema.json` and `schemas/doc/scan.schema.json`. Every entry has a line number; numbers run across the whole document (page after page), unique and increasing. Unknown fields are rejected.
+
+| Tag | OCR message content | Scan message content | Comes from |
+|---|---|---|---|
+| `verified` | the verified text | the actual line | OCR confirmed every letter/digit (or a txt/md/csv line, which has no visual check) |
+| `unverified` | `OCR_UNVERIFIED_CONTENT` ("couldn't detect") | `SCAN_UNVERIFIED_CONTENT` ("unverified") | OCR could not confirm the line; scans and images are always unverified |
+| `white_text` | `WHITE_TEXT_CONTENT` ("white text") | `WHITE_TEXT_CONTENT` | OCR found white (hidden) text on the line |
+| `injection` | — | `INJECTED_CONTENT` ("injected") | the detector: Unicode tag characters, the extractor rule, or the classifier |
+
+- `combined_score` (`injection/score.py` `combined()`, D26) decides what happens to the file:
+
+  | Part | Formula |
+  |---|---|
+  | weight `w` | 1.0 for a line (or block) within 2 lines of a line holding an address or an amount with a unit; else 0.6 |
+  | `c(p)` | `max(0, (p − 0.10) / 0.90)`: the classifier's block score above a noise floor |
+  | hit weight `d` | tag characters 1.0, extractor rule 0.95, white text 0.55; the strongest per line |
+  | attack evidence `A` | `1 − Π_blocks (1 − w_b·c(p_b)) · Π_hits (1 − w_i·d_i)` (noisy-OR: one strong signal is enough, however long the file) |
+  | coverage gap `C` | `Σ w_i·[unverified_i] / Σ w_i` |
+  | `combined_score` | `1 − (1 − A)(1 − 0.5·C)` |
+  | decision | below 0.15 proceed; 0.15 up to 0.60 confirm (tainted, the score is the first taint reason); 0.60 and above block (`E_DOCUMENT_BLOCKED`) |
+
+  The constants are reasoned, not fitted (ISSUES I19). The f0101_injection exposure score (IES, an average) is still computed as `ScanResult.exposure`, for comparison only.
+- The classifier (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, addresses masked) scores blocks of at most `INJECTION_BLOCK_LINES` (40) consecutive verified lines, split evenly so no short leftover block is scored alone (D25), then locates the responsible lines inside a flagged block (unchanged `_attribute` from f0101_injection). Download it once: `uv run python -m pipeline.injection.download`.
+- `readers/document/ingest.py` keeps only `verified` lines for the reader. The document is tainted (approval warning) when any line was not verified, the file had no visual check (txt, md, csv), or the extractor removed invisible characters. `taint_reasons` hold line numbers and labels only.
+- Addresses the extractor rule caught (`suspect_addresses`) are dropped by the reader even if they also appear on a verified line.
+- Fail closed: OCR failure, unsupported type, a failed or unavailable classifier, `combined_score` at or above 0.60, or no verified line at all → `E_DOCUMENT_BLOCKED`, nothing from the file is read. In the CLI a blocked `--doc` stops start-up (exit 2).
+- System tools: `tesseract` 5.x (render/OCR cross-check; without it the PDF path is pixel-only and every line is unverified) and LibreOffice `soffice` (DOCX/XLSX → PDF; without it those files become one unverified line).
 
 ## Model gateway (`core/models.py`)
 
@@ -108,6 +146,8 @@ Payee: vague words, ENS, invalid names, names not typed by the user, invented ad
 | Suite | Result |
 |---|---|
 | Offline (`uv run pytest`) | 190 passed, 8 skipped (live) — `pipeline/tests/results/offline.md` |
+| Offline, 2026-11-11 (branch `f0101_base_pipeline_ocr_injection`) | 273 passed, 8 skipped; `pipeline/tests/ingest/` adds 81 (contract, adapter, detector with a keyword classifier, combined score, real PDFs through tesseract, and `test_real_model.py`, skipped unless the model is downloaded) |
+| Real injection model on 29 fixture files | `pipeline/tests/results/injection-real-model.md` |
 | Live, OpenRouter `openrouter/free`, cloud only | 8 passed (chat, simple payment, vague payee, missing unit, typed address, fiat refusal, document conflict, injected document) |
 
 `policy-engine/` is not built or run; the sink is tested against `FakeRunner` and `tests/fixtures/fake_engine.py` (a real subprocess).

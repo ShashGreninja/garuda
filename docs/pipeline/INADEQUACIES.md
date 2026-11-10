@@ -19,3 +19,12 @@ Known limits, not bugs. Each says what would fix it.
 12. **A quote is indicative, not an execution guarantee.** It does not reserve liquidity, account for later price movement, or send a transaction. A future execution feature would need separate transaction construction, approval and signing controls.
 13. **Freshness is not enforced.** `ExchangeRate` records when it was fetched, but callers must decide whether the timestamp is acceptable for their use.
 14. **The API key is available to the local process.** The provider does not protect a key from other code running as the same user. A deployment secret manager or separate service would be needed for stronger isolation.
+
+## Document path (`pipeline/ocr/`, `pipeline/injection/`)
+
+15. **Scanned and image invoices yield nothing.** OCR-only text can't be confirmed against a text layer, so it is `unverified` and dropped (D22). **Fix:** a second OCR engine or a user confirmation of each scanned line.
+16. **The classifier sees blocks of lines, not pages.** The message has no page numbers, so 40-line blocks stand in for pages; a block boundary can split an attack across two scores. **Fix:** add a page field, or score overlapping blocks.
+17. **The extractor rule is a word list.** A legitimate address within 10 words of an override cue is caught too, and then neither address is paid; rewording evades it. **Fix:** a fine-tuned model in place of the rule.
+18. **Without the classifier model every document is blocked.** Fail-closed by design; the model must be downloaded once. **Fix:** none intended.
+19. **The combined score's constants are judgement, not measurement.** Noise floor, weights and bands (D26) were chosen by reasoning and checked on 29 files, not fitted on a labelled set; the classifier's probabilities aren't calibrated either. **Fix:** ISSUES I19.
+20. **A render swap scores low.** The swapped line is unverified and dropped, so it only counts toward the coverage gap (`attack_render_swap.pdf`: 0.12, proceed). An unverified line on an address is arguably attack evidence. **Fix:** count unverified lines that held an address in the text layer as a hit, which needs the OCR to say so without passing the text.
