@@ -2,10 +2,10 @@
 //! `lookup` and `build` are pure; `resolve` layers the prompts on top.
 
 use alloy_primitives::{Address, U256};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 
 use crate::store::{self, Data, Payee, Payer, Store};
-use crate::types::{PayeeRef, Request, ResolvedTx};
+use crate::types::{PayRequest, PayeeRef, ResolvedTx};
 use crate::{admin, prompt};
 
 #[derive(Debug, PartialEq)]
@@ -54,14 +54,42 @@ pub fn build(
     }
 }
 
-pub fn resolve(req: &Request, store: &mut Store, chain_id: u64) -> Result<ResolvedTx> {
+/// One `ResolvedTx` per payment, in file order. Two entries that resolve to the same address
+/// (a name and its address, or a new name typed as a saved address) stop the run.
+pub fn resolve(req: &PayRequest, store: &mut Store, chain_id: u64) -> Result<Vec<ResolvedTx>> {
     let payer = store.data.payer(&req.payer).cloned().ok_or_else(|| {
         anyhow!(
             "unknown wallet \"{}\": add it with `policy-engine payer add`",
             req.payer
         )
     })?;
-    let (address, saved) = match lookup(&req.payee, &store.data) {
+    let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
+    for p in &req.payments {
+        let (address, saved) = resolve_payee(&p.payee, store)?;
+        if let Some(first) = txs.iter().find(|t| t.payee_address == address) {
+            bail!(
+                "{address} appears twice in this request (also as {}): a payee may be paid only once per request",
+                first
+                    .payee_name
+                    .as_deref()
+                    .map_or_else(|| "a one-off payee".into(), |n| format!("\"{n}\""))
+            );
+        }
+        txs.push(build(
+            &payer,
+            address,
+            saved.as_ref(),
+            p.amount_wei,
+            &store.data,
+            chain_id,
+            store::now(),
+        ));
+    }
+    Ok(txs)
+}
+
+fn resolve_payee(payee: &PayeeRef, store: &mut Store) -> Result<(Address, Option<Payee>)> {
+    Ok(match lookup(payee, &store.data) {
         Lookup::Saved(p) => (p.address, Some(p)),
         Lookup::UnknownName(name) => {
             eprintln!("\"{name}\" isn't in your payee list.");
@@ -82,16 +110,7 @@ pub fn resolve(req: &Request, store: &mut Store, chain_id: u64) -> Result<Resolv
             eprintln!("{addr} isn't in your payee list.");
             (addr, offer_add(store, addr, None)?)
         }
-    };
-    Ok(build(
-        &payer,
-        address,
-        saved.as_ref(),
-        req.amount_wei,
-        &store.data,
-        chain_id,
-        store::now(),
-    ))
+    })
 }
 
 /// [Add] / [Not now] / [Never ask again]. Never-ask is keyed by the name, or the address.
@@ -181,6 +200,7 @@ mod tests {
             status: Status::Pending,
             tx_hash: None,
             overridden: false,
+            request: None,
         });
         let payer = Payer {
             name: "savings".into(),
@@ -205,5 +225,34 @@ mod tests {
         );
         assert!(!one_off.payee_known);
         assert_eq!((one_off.tx_cap_wei, one_off.weekly_cap_wei), (None, None));
+    }
+
+    #[test]
+    fn a_name_and_its_address_are_one_payee() {
+        use crate::types::Payment;
+        let path = crate::store::tests::temp_store_path("resolve-dup");
+        let mut store = Store::open(&path).unwrap();
+        store.data = data();
+        store.data.payers.push(Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(1),
+            account: "savings".into(),
+        });
+        let pay = |payees: Vec<PayeeRef>| PayRequest {
+            payer: "savings".into(),
+            payments: payees
+                .into_iter()
+                .map(|payee| Payment {
+                    payee,
+                    amount_wei: U256::from(1u64),
+                })
+                .collect(),
+        };
+        let alice = PayeeRef::Name("alice".into());
+        let alice_addr = PayeeRef::Address(Address::repeat_byte(0xa));
+        let err = resolve(&pay(vec![alice.clone(), alice_addr]), &mut store, 7).unwrap_err();
+        assert!(err.to_string().contains("appears twice"), "{err}");
+        assert_eq!(resolve(&pay(vec![alice]), &mut store, 7).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

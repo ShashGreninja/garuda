@@ -1,0 +1,1201 @@
+//! f030201. Local transaction history in SQLite.
+//!
+//! Two connections, on purpose:
+//!
+//! - [`Writer`] is the only thing that may insert or update a row. `run` holds it from
+//!   `reserve` (before broadcast) to `settle` (after the receipt), and the tag admin
+//!   commands use it.
+//! - [`Reader`] opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`. The `log`
+//!   command cannot change a ledger row, and so cannot change a weekly cap.
+//!
+//! Config (payers, payees, the policy password hash) stays in `store.json`. This file is
+//! created at `$XDG_STATE_HOME/policy-engine/policy-engine.db` by the first run.
+
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+
+use alloy_primitives::{Address, U256};
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::types::Value;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, params_from_iter,
+};
+use serde::Serialize;
+
+use crate::input::fmt_units;
+use crate::store::{LedgerEntry, Status};
+use crate::types::{CapBreach, Receipt};
+
+pub const SCHEMA_VERSION: i64 = 1;
+pub const DEFAULT_TAG: &str = "uncategorized";
+/// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
+pub const POLICY_VERSION: &str = "cedar-1";
+
+/// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
+pub fn default_path() -> Result<PathBuf> {
+    let base = match std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?)
+            .join(".local")
+            .join("state"),
+    };
+    Ok(base.join("policy-engine").join("policy-engine.db"))
+}
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS transactions (
+  tx_id                 TEXT PRIMARY KEY,
+  run_id                TEXT NOT NULL,
+  input_filename        TEXT,
+  input_filetype        TEXT,
+
+  chain_id              INTEGER NOT NULL,
+  network_name          TEXT NOT NULL,
+  tx_hash               TEXT UNIQUE,
+  block_number          INTEGER,
+  block_hash            TEXT,
+  confirmations         INTEGER NOT NULL DEFAULT 0,
+  status                TEXT NOT NULL CHECK (status IN
+                          ('pending','sent','reverted','confirmed','abandoned','dropped')),
+  nonce                 INTEGER,
+
+  payer_wallet_name     TEXT NOT NULL,
+  payer_address         TEXT NOT NULL,
+  payee_address         TEXT NOT NULL,
+  payee_name            TEXT,
+  payee_name_source     TEXT CHECK (payee_name_source IN
+                          ('saved_payee','invoice','user_typed','llm')),
+  counterparty_type     TEXT CHECK (counterparty_type IN
+                          ('person','organisation','contract','unknown')),
+  memo                  TEXT,
+
+  asset_type            TEXT NOT NULL CHECK (asset_type IN ('native','erc20')),
+  token_address         TEXT,
+  token_symbol          TEXT,
+  token_decimals        INTEGER,
+  amount_atomic         TEXT NOT NULL,
+  amount_gwei           INTEGER,
+
+  gas_limit             INTEGER,
+  gas_used              INTEGER,
+  gas_price_wei         TEXT,
+  max_fee_per_gas_wei   TEXT,
+  gas_cost_wei          TEXT,
+  total_cost_wei        TEXT,
+
+  occurred_at           INTEGER NOT NULL,
+  created_at            INTEGER NOT NULL,
+
+  overridden            INTEGER NOT NULL DEFAULT 0,
+  breaches              TEXT,
+  tx_cap_wei            TEXT,
+  weekly_cap_wei        TEXT,
+  week_total_before_wei TEXT,
+  policy_version        TEXT,
+  approval_decision     TEXT CHECK (approval_decision IN
+                          ('confirmed','cancelled','auto')),
+  approver              TEXT,
+
+  plan_id               INTEGER,
+  schedule_id           INTEGER,
+  invoice_id            TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS tags (
+  tag_id       TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  is_active    INTEGER NOT NULL DEFAULT 1,
+  created_at   INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS transaction_tags (
+  tx_id      TEXT NOT NULL REFERENCES transactions(tx_id),
+  tag_id     TEXT NOT NULL REFERENCES tags(tag_id),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tx_id, tag_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS attachments (
+  attachment_id TEXT PRIMARY KEY,
+  tx_id         TEXT NOT NULL REFERENCES transactions(tx_id),
+  filename      TEXT NOT NULL,
+  filetype      TEXT NOT NULL,
+  path          TEXT NOT NULL,
+  sha256        TEXT NOT NULL,
+  size          INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_tx_time    ON transactions (occurred_at, status);
+CREATE INDEX IF NOT EXISTS ix_tx_payee   ON transactions (payee_name, occurred_at);
+CREATE INDEX IF NOT EXISTS ix_tx_pending ON transactions (created_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS ix_tag_lookup ON transaction_tags (tag_id, tx_id);
+"#;
+
+/// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
+/// LLM reaches this struct except through the resolved `ResolvedTx` already checked by the
+/// engine.
+pub struct NewTx<'a> {
+    pub run_id: &'a str,
+    pub input_filename: Option<&'a str>,
+    pub input_filetype: Option<&'a str>,
+    pub chain_id: u64,
+    pub network_name: &'a str,
+    pub payer_wallet_name: &'a str,
+    pub payer_address: Address,
+    pub payee_address: Address,
+    pub payee_name: Option<&'a str>,
+    pub payee_name_source: Option<&'a str>,
+    pub counterparty_type: Option<&'a str>,
+    pub memo: Option<&'a str>,
+    pub amount_wei: U256,
+    pub amount_gwei: Option<i64>,
+    pub occurred_at: u64,
+    pub overridden: bool,
+    pub breaches: &'a [CapBreach],
+    pub tx_cap_wei: Option<U256>,
+    pub weekly_cap_wei: Option<U256>,
+    pub week_total_before_wei: U256,
+    pub policy_version: &'a str,
+    pub approver: Option<&'a str>,
+    pub tags: &'a [String],
+}
+
+/// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
+/// free of float maths.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TxRow {
+    pub tx_id: String,
+    pub occurred_at: i64,
+    pub occurred_utc: String,
+    pub created_at: i64,
+    pub status: String,
+    pub chain_id: i64,
+    pub network_name: String,
+    pub payer_wallet_name: String,
+    pub payer_address: String,
+    pub payee_name: Option<String>,
+    pub payee_address: String,
+    pub tags: Vec<String>,
+    pub amount_atomic: String,
+    pub amount_display: String,
+    pub asset_type: String,
+    pub token_symbol: Option<String>,
+    pub token_decimals: Option<i64>,
+    pub tx_hash: Option<String>,
+    pub block_number: Option<i64>,
+    pub gas_used: Option<i64>,
+    pub gas_cost_wei: Option<String>,
+    pub total_cost_wei: Option<String>,
+    pub overridden: bool,
+    pub memo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentRow {
+    pub attachment_id: String,
+    pub filename: String,
+    pub filetype: String,
+    pub path: String,
+    pub sha256: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagRow {
+    pub tag_id: String,
+    pub display_name: String,
+    pub is_active: bool,
+    pub tx_count: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingTx {
+    pub tx_id: String,
+    pub tx_hash: String,
+}
+
+/// Filters for `log`. `limit` of 0 means 20.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub status: Option<String>,
+    pub payee: Option<String>,
+    pub tags: Vec<String>,
+    pub tx_hash: Option<String>,
+    pub limit: u32,
+}
+
+pub struct Reader {
+    conn: Connection,
+}
+
+pub struct Writer {
+    conn: Connection,
+    path: PathBuf,
+}
+
+fn next_id(prefix: &str) -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{nanos:032x}-{seq:04x}")
+}
+
+pub fn run_id() -> String {
+    next_id("run")
+}
+
+fn ensure_parent(path: &Path) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// SQLite creates the `-wal` and `-shm` siblings itself, and with the process umask (often
+/// 0644) rather than the database's 0600. A database in a shared directory would then leak
+/// recent rows through the WAL. Chmod all three after every write.
+fn lock_down(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut targets = vec![path.to_path_buf()];
+    for suffix in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        targets.push(PathBuf::from(name));
+    }
+    for target in targets {
+        match fs::set_permissions(&target, fs::Permissions::from_mode(0o600)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("chmod 600 {}", target.display())),
+        }
+    }
+    Ok(())
+}
+
+fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, flags)
+        .with_context(|| format!("opening {}", path.display()))?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(conn)
+}
+
+fn schema_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
+}
+
+fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(SCHEMA)
+        .context("creating the transaction history schema")?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO tags (tag_id, display_name, is_active, created_at)
+         VALUES (?1, ?1, 1, ?2)",
+        params![DEFAULT_TAG, crate::store::now() as i64],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('engine_version', ?1)",
+        params![env!("CARGO_PKG_VERSION")],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('created_at', ?1)",
+        params![crate::store::now().to_string()],
+    )?;
+    Ok(())
+}
+
+impl Writer {
+    /// Creates the directory and the database on first use, then runs the schema migration.
+    pub fn open(path: &Path) -> Result<Writer> {
+        ensure_parent(path)?;
+        // Create the file with 0600 ourselves: SQLite would honour the umask (usually 022).
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("creating {}", path.display()))?;
+        #[cfg(unix)]
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("chmod 600 {}", path.display()))?;
+
+        let conn = open_connection(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             PRAGMA foreign_keys = ON;",
+        )?;
+        match schema_version(&conn)? {
+            0 => migrate(&conn)?,
+            v if v == SCHEMA_VERSION => {}
+            v if v > SCHEMA_VERSION => bail!(
+                "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
+                path.display()
+            ),
+            v => bail!(
+                "{} is schema v{v}, but this binary expects v{SCHEMA_VERSION}; run a newer policy-engine once to migrate",
+                path.display()
+            ),
+        }
+        lock_down(path)?;
+        Ok(Writer {
+            conn,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Records a pending row before broadcast. Returns the internal tx id.
+    pub fn reserve(&mut self, tx: &NewTx<'_>) -> Result<String> {
+        let id = next_id("tx");
+        let amount = tx.amount_wei.to_string();
+        let breaches = serde_json::to_string(tx.breaches)?;
+        let tx_cap = tx.tx_cap_wei.map(|v| v.to_string());
+        let weekly_cap = tx.weekly_cap_wei.map(|v| v.to_string());
+        let week_before = tx.week_total_before_wei.to_string();
+        let payer = format!("{:#x}", tx.payer_address);
+        let payee = format!("{:#x}", tx.payee_address);
+        let now = crate::store::now() as i64;
+        let overridden = if tx.overridden { 1 } else { 0 };
+
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        for tag in tx.tags {
+            let exists = dbtx
+                .query_row(
+                    "SELECT 1 FROM tags WHERE tag_id = ?1 AND is_active = 1",
+                    params![tag],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !exists {
+                bail!("unknown tag {tag:?}: add it with `policy-engine tag add {tag}`");
+            }
+        }
+
+        dbtx.execute(
+            "INSERT INTO transactions (
+               tx_id, run_id, input_filename, input_filetype,
+               chain_id, network_name, confirmations, status,
+               payer_wallet_name, payer_address, payee_address, payee_name,
+               payee_name_source, counterparty_type, memo,
+               asset_type, amount_atomic, amount_gwei,
+               occurred_at, created_at, overridden, breaches,
+               tx_cap_wei, weekly_cap_wei, week_total_before_wei,
+               policy_version, approval_decision, approver
+             ) VALUES (
+               ?1, ?2, ?3, ?4,
+               ?5, ?6, 0, 'pending',
+               ?7, ?8, ?9, ?10,
+               ?11, ?12, ?13,
+               'native', ?14, ?15,
+               ?16, ?17, ?18, ?19,
+               ?20, ?21, ?22,
+               ?23, 'confirmed', ?24
+             )",
+            params![
+                id,
+                tx.run_id,
+                tx.input_filename,
+                tx.input_filetype,
+                tx.chain_id as i64,
+                tx.network_name,
+                tx.payer_wallet_name,
+                payer,
+                payee,
+                tx.payee_name,
+                tx.payee_name_source,
+                tx.counterparty_type,
+                tx.memo,
+                amount,
+                tx.amount_gwei,
+                tx.occurred_at as i64,
+                now,
+                overridden,
+                breaches,
+                tx_cap,
+                weekly_cap,
+                week_before,
+                tx.policy_version,
+                tx.approver,
+            ],
+        )?;
+
+        for (i, tag) in tx.tags.iter().enumerate() {
+            dbtx.execute(
+                "INSERT INTO transaction_tags (tx_id, tag_id, is_primary) VALUES (?1, ?2, ?3)",
+                params![id, tag, if i == 0 { 1 } else { 0 }],
+            )?;
+        }
+
+        dbtx.commit()?;
+        lock_down(&self.path)?;
+        Ok(id)
+    }
+
+    /// Marks a reserved row sent or reverted, with the receipt's block and gas figures.
+    pub fn settle(
+        &mut self,
+        tx_id: &str,
+        receipt: &Receipt,
+        gas_limit: Option<u64>,
+        max_fee_wei: Option<U256>,
+    ) -> Result<()> {
+        let amount: String = self.conn.query_row(
+            "SELECT amount_atomic FROM transactions WHERE tx_id = ?1",
+            params![tx_id],
+            |r| r.get(0),
+        )?;
+        let amount = U256::from_str_radix(&amount, 10)?;
+
+        let gas_price = receipt.gas_price_wei.or(max_fee_wei);
+        let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
+        // A reverted transfer moved no value, so its only cost is gas.
+        let total = gas_cost.map(|c| {
+            if receipt.success {
+                amount.saturating_add(c)
+            } else {
+                c
+            }
+        });
+
+        let changed = self.conn.execute(
+            "UPDATE transactions SET
+               status = ?2,
+               tx_hash = ?3,
+               block_number = ?4,
+               confirmations = 1,
+               gas_limit = COALESCE(?5, gas_limit),
+               gas_used = ?6,
+               gas_price_wei = COALESCE(?7, gas_price_wei),
+               max_fee_per_gas_wei = COALESCE(?8, max_fee_per_gas_wei),
+               gas_cost_wei = ?9,
+               total_cost_wei = ?10
+             WHERE tx_id = ?1 AND status = 'pending'",
+            params![
+                tx_id,
+                if receipt.success { "sent" } else { "reverted" },
+                receipt.tx_hash,
+                receipt.block as i64,
+                gas_limit.map(|v| v as i64),
+                receipt.gas_used as i64,
+                gas_price.map(|v| v.to_string()),
+                max_fee_wei.map(|v| v.to_string()),
+                gas_cost.map(|v| v.to_string()),
+                total.map(|v| v.to_string()),
+            ],
+        )?;
+        if changed == 0 {
+            bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
+        }
+        lock_down(&self.path)?;
+        Ok(())
+    }
+
+    /// Pending rows with a hash on `chain_id`, older than `older_than_secs`, for `reconcile`.
+    pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
+        let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
+        let mut stmt = self.conn.prepare(
+            "SELECT tx_id, tx_hash FROM transactions
+             WHERE status = 'pending' AND tx_hash IS NOT NULL
+               AND chain_id = ?1 AND created_at < ?2
+             ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map(params![chain_id as i64, cutoff], |r| {
+            Ok(PendingTx {
+                tx_id: r.get(0)?,
+                tx_hash: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn tag_exists(&self, tag: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM tags WHERE tag_id = ?1 AND is_active = 1",
+                params![tag],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Adds a tag (or reactivates one). The id is the normalised name used by `--tag`.
+    pub fn add_tag(&mut self, name: &str) -> Result<String> {
+        let tag = crate::input::name(name).with_context(|| format!("tag {name:?}"))?;
+        self.conn.execute(
+            "INSERT INTO tags (tag_id, display_name, is_active, created_at)
+             VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT(tag_id) DO UPDATE SET is_active = 1",
+            params![tag, name.trim(), crate::store::now() as i64],
+        )?;
+        lock_down(&self.path)?;
+        Ok(tag)
+    }
+
+    /// Hides a tag without deleting history. Past transactions keep it.
+    pub fn set_tag_active(&mut self, name: &str, active: bool) -> Result<String> {
+        let tag = crate::input::name(name).with_context(|| format!("tag {name:?}"))?;
+        if !active && tag == DEFAULT_TAG {
+            bail!("`{DEFAULT_TAG}` cannot be hidden: it is the default for payments without a tag");
+        }
+        let changed = self.conn.execute(
+            "UPDATE tags SET is_active = ?2 WHERE tag_id = ?1",
+            params![tag, if active { 1 } else { 0 }],
+        )?;
+        if changed == 0 {
+            bail!("no tag called {tag:?}");
+        }
+        lock_down(&self.path)?;
+        Ok(tag)
+    }
+
+    /// One-time import of `store.json`'s old write-ahead ledger, so the weekly cap survives
+    /// the move to SQLite. Does nothing once the history has any row.
+    pub fn import_legacy(&mut self, entries: &[LedgerEntry]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))?;
+        if count > 0 {
+            return Ok(());
+        }
+
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for e in entries {
+            let tx_id = format!("legacy-{}", e.id);
+            let status = match e.status {
+                Status::Pending => "pending",
+                Status::Sent => "sent",
+                Status::Reverted => "reverted",
+            };
+            let amount = e.wei.to_string();
+            let gwei = crate::caps::amount_gwei(e.wei).ok();
+            dbtx.execute(
+                "INSERT OR IGNORE INTO transactions (
+                   tx_id, run_id, chain_id, network_name, status, tx_hash,
+                   payer_wallet_name, payer_address, payee_address,
+                   asset_type, amount_atomic, amount_gwei,
+                   occurred_at, created_at, overridden
+                 ) VALUES (
+                   ?1, 'legacy', ?2, 'legacy', ?3, ?4,
+                   'legacy', '', ?5,
+                   'native', ?6, ?7,
+                   ?8, ?9, ?10
+                 )",
+                params![
+                    tx_id,
+                    e.chain_id as i64,
+                    status,
+                    e.tx_hash,
+                    format!("{:#x}", e.payee),
+                    amount,
+                    gwei,
+                    e.timestamp as i64,
+                    e.timestamp as i64,
+                    if e.overridden { 1 } else { 0 },
+                ],
+            )?;
+            dbtx.execute(
+                "INSERT OR IGNORE INTO transaction_tags (tx_id, tag_id, is_primary)
+                 VALUES (?1, ?2, 1)",
+                params![tx_id, DEFAULT_TAG],
+            )?;
+        }
+        dbtx.commit()?;
+        lock_down(&self.path)?;
+        Ok(())
+    }
+
+    /// Puts the hash on a pending row whose send failed after broadcast, so `reconcile` can
+    /// check it later. Never touches a settled row or overwrites a hash (D67).
+    pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE transactions SET tx_hash = ?2
+             WHERE tx_id = ?1 AND status = 'pending' AND tx_hash IS NULL",
+            params![tx_id, tx_hash],
+        )?;
+        if changed == 0 {
+            bail!("history row {tx_id} is not pending without a hash; refusing to change it");
+        }
+        lock_down(&self.path)?;
+        Ok(())
+    }
+}
+
+impl Reader {
+    /// Opens the history read-only. It never takes a write lock and cannot change a row.
+    pub fn open(path: &Path) -> Result<Reader> {
+        let conn = open_connection(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.pragma_update(None, "query_only", true)?;
+        match schema_version(&conn)? {
+            0 => bail!(
+                "{} has no transaction history yet; run a payment first",
+                path.display()
+            ),
+            v if v == SCHEMA_VERSION => {}
+            v => bail!(
+                "{} is schema v{v}, but this binary expects v{SCHEMA_VERSION}; run a newer policy-engine once to migrate",
+                path.display()
+            ),
+        }
+        Ok(Reader { conn })
+    }
+
+    pub fn query(&self, f: &Filter) -> Result<Vec<TxRow>> {
+        let mut sql = String::from(
+            "SELECT t.tx_id, t.occurred_at,
+                    datetime(t.occurred_at, 'unixepoch') AS occurred_utc,
+                    t.created_at, t.status, t.chain_id, t.network_name,
+                    t.payer_wallet_name, t.payer_address,
+                    t.payee_name, t.payee_address,
+                    (SELECT GROUP_CONCAT(tt.tag_id, ',')
+                       FROM transaction_tags tt WHERE tt.tx_id = t.tx_id) AS tags,
+                    t.amount_atomic, t.asset_type, t.token_symbol, t.token_decimals,
+                    t.tx_hash, t.block_number, t.gas_used,
+                    t.gas_cost_wei, t.total_cost_wei, t.overridden, t.memo
+             FROM transactions t",
+        );
+        let mut clauses: Vec<String> = Vec::new();
+        let mut args: Vec<Value> = Vec::new();
+
+        if let Some(since) = f.since {
+            clauses.push("t.occurred_at >= ?".into());
+            args.push(Value::Integer(since));
+        }
+        if let Some(until) = f.until {
+            clauses.push("t.occurred_at < ?".into());
+            args.push(Value::Integer(until));
+        }
+        if let Some(status) = &f.status {
+            clauses.push("t.status = ?".into());
+            args.push(Value::Text(status.clone()));
+        }
+        if let Some(payee) = &f.payee {
+            clauses.push(
+                "(lower(t.payee_name) = lower(?) OR lower(t.payee_address) = lower(?))".into(),
+            );
+            args.push(Value::Text(payee.clone()));
+            args.push(Value::Text(payee.clone()));
+        }
+        for tag in &f.tags {
+            clauses.push(
+                "EXISTS (SELECT 1 FROM transaction_tags x WHERE x.tx_id = t.tx_id AND x.tag_id = ?)"
+                    .into(),
+            );
+            args.push(Value::Text(tag.clone()));
+        }
+        if let Some(hash) = &f.tx_hash {
+            clauses.push("lower(t.tx_hash) = lower(?)".into());
+            args.push(Value::Text(hash.clone()));
+        }
+
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY t.occurred_at DESC, t.created_at DESC LIMIT ?");
+        args.push(Value::Integer(i64::from(if f.limit == 0 {
+            20
+        } else {
+            f.limit
+        })));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args), |r| {
+            let tags = r
+                .get::<_, Option<String>>("tags")?
+                .map(|s| s.split(',').map(str::to_string).collect())
+                .unwrap_or_default();
+            Ok(TxRow {
+                tx_id: r.get("tx_id")?,
+                occurred_at: r.get("occurred_at")?,
+                occurred_utc: r.get("occurred_utc")?,
+                created_at: r.get("created_at")?,
+                status: r.get("status")?,
+                chain_id: r.get("chain_id")?,
+                network_name: r.get("network_name")?,
+                payer_wallet_name: r.get("payer_wallet_name")?,
+                payer_address: r.get("payer_address")?,
+                payee_name: r.get("payee_name")?,
+                payee_address: r.get("payee_address")?,
+                tags,
+                amount_atomic: r.get("amount_atomic")?,
+                amount_display: String::new(),
+                asset_type: r.get("asset_type")?,
+                token_symbol: r.get("token_symbol")?,
+                token_decimals: r.get("token_decimals")?,
+                tx_hash: r.get("tx_hash")?,
+                block_number: r.get("block_number")?,
+                gas_used: r.get("gas_used")?,
+                gas_cost_wei: r.get("gas_cost_wei")?,
+                total_cost_wei: r.get("total_cost_wei")?,
+                overridden: r.get::<_, i64>("overridden")? != 0,
+                memo: r.get("memo")?,
+            })
+        })?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            let mut row = row?;
+            // Everything shown by `log` comes from the database. Strip control characters so
+            // a tampered legacy row or a hostile RPC cannot write terminal escapes.
+            row.tx_id = clean(row.tx_id);
+            row.occurred_utc = clean(row.occurred_utc);
+            row.status = clean(row.status);
+            row.network_name = clean(row.network_name);
+            row.payer_wallet_name = clean(row.payer_wallet_name);
+            row.payer_address = clean(row.payer_address);
+            row.payee_name = clean_opt(row.payee_name);
+            row.payee_address = clean(row.payee_address);
+            row.tags = row.tags.into_iter().map(clean).collect();
+            row.tags.sort();
+            row.amount_atomic = clean(row.amount_atomic);
+            row.asset_type = clean(row.asset_type);
+            row.token_symbol = clean_opt(row.token_symbol);
+            row.tx_hash = clean_opt(row.tx_hash);
+            row.gas_cost_wei = clean_opt(row.gas_cost_wei);
+            row.total_cost_wei = clean_opt(row.total_cost_wei);
+            row.memo = clean_opt(row.memo);
+            row.amount_display =
+                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
+        Ok(self
+            .query(&Filter {
+                tx_hash: Some(hash.to_string()),
+                limit: 1,
+                ..Default::default()
+            })?
+            .into_iter()
+            .next())
+    }
+
+    pub fn attachments(&self, tx_id: &str) -> Result<Vec<AttachmentRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT attachment_id, filename, filetype, path, sha256, size
+             FROM attachments WHERE tx_id = ?1 ORDER BY filename",
+        )?;
+        let rows = stmt.query_map(params![tx_id], |r| {
+            Ok(AttachmentRow {
+                attachment_id: clean(r.get(0)?),
+                filename: clean(r.get(1)?),
+                filetype: clean(r.get(2)?),
+                path: clean(r.get(3)?),
+                sha256: clean(r.get(4)?),
+                size: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn list_tags(&self) -> Result<Vec<TagRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.tag_id, g.display_name, g.is_active,
+                    (SELECT COUNT(*) FROM transaction_tags tt WHERE tt.tag_id = g.tag_id)
+             FROM tags g ORDER BY g.tag_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(TagRow {
+                tag_id: clean(r.get(0)?),
+                display_name: clean(r.get(1)?),
+                is_active: r.get::<_, i64>(2)? != 0,
+                tx_count: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Let SQLite parse a date so the CLI does not carry its own calendar code.
+    pub fn epoch(&self, date: &str, modifier: Option<&str>) -> Result<i64> {
+        let text: Option<String> = match modifier {
+            Some(m) => {
+                let mut stmt = self.conn.prepare("SELECT strftime('%s', ?1, ?2)")?;
+                stmt.query_row(params![date, m], |r| r.get(0))?
+            }
+            None => {
+                let mut stmt = self.conn.prepare("SELECT strftime('%s', ?1)")?;
+                stmt.query_row(params![date], |r| r.get(0))?
+            }
+        };
+        let text = text.ok_or_else(|| anyhow!("{date:?} is not a date"))?;
+        text.parse()
+            .with_context(|| format!("SQLite returned {text:?} for {date:?}"))
+    }
+}
+
+fn clean(s: String) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn clean_opt(s: Option<String>) -> Option<String> {
+    s.map(clean)
+}
+
+fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
+    let Ok(raw) = U256::from_str_radix(amount, 10) else {
+        return amount.to_string();
+    };
+    let digits = match asset {
+        "native" => 18,
+        _ => match decimals {
+            Some(d) if (0..=19).contains(&d) => d as usize,
+            _ => return amount.to_string(),
+        },
+    };
+    let symbol = if asset == "native" { "ETH" } else { "" };
+    format!("{} {symbol}", fmt_units(raw, digits))
+        .trim_end()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::LedgerEntry;
+
+    fn temp_path(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pe-storage-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("history.db")
+    }
+
+    fn tx<'a>(tags: &'a [String], amount: U256) -> NewTx<'a> {
+        NewTx {
+            run_id: "run-test",
+            input_filename: Some("output.json"),
+            input_filetype: Some("json"),
+            chain_id: 11_155_111,
+            network_name: "sepolia",
+            payer_wallet_name: "savings",
+            payer_address: Address::repeat_byte(1),
+            payee_address: Address::repeat_byte(0xa),
+            payee_name: Some("alice"),
+            payee_name_source: Some("saved_payee"),
+            counterparty_type: None,
+            memo: None,
+            amount_wei: amount,
+            amount_gwei: crate::caps::amount_gwei(amount).ok(),
+            occurred_at: 1_000_000,
+            overridden: false,
+            breaches: &[],
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            week_total_before_wei: U256::ZERO,
+            policy_version: POLICY_VERSION,
+            approver: Some("tester"),
+            tags,
+        }
+    }
+
+    #[test]
+    fn reserve_query_and_settle() {
+        let path = temp_path("roundtrip");
+        let mut w = Writer::open(&path).unwrap();
+        w.add_tag("food").unwrap();
+        let tags = vec!["food".to_string()];
+        let id = w
+            .reserve(&tx(&tags, U256::from(5_000_000_000_000_000_000u64)))
+            .unwrap();
+
+        let r = Reader::open(&path).unwrap();
+        let rows = r
+            .query(&Filter {
+                tags: vec!["food".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].tx_id, id);
+        assert_eq!(rows[0].status, "pending");
+        assert_eq!(rows[0].tags, vec!["food"]);
+        assert!(rows[0].amount_display.starts_with('5'));
+
+        w.settle(
+            &id,
+            &Receipt {
+                tx_hash: "0xabc".into(),
+                block: 7,
+                gas_used: 21_000,
+                gas_price_wei: Some(U256::from(2u64)),
+                success: true,
+            },
+            Some(21_000),
+            Some(U256::from(3u64)),
+        )
+        .unwrap();
+        let rows = r.query(&Filter::default()).unwrap();
+        assert_eq!(rows[0].status, "sent");
+        assert_eq!(rows[0].tx_hash.as_deref(), Some("0xabc"));
+        assert_eq!(rows[0].gas_cost_wei.as_deref(), Some("42000"));
+
+        // A settled row is immutable: a late or hostile reconcile must not overwrite it.
+        let err = w
+            .settle(
+                &id,
+                &Receipt {
+                    tx_hash: "0xdef".into(),
+                    block: 8,
+                    gas_used: 21_000,
+                    gas_price_wei: None,
+                    success: false,
+                },
+                None,
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no longer pending"), "{err}");
+    }
+
+    #[test]
+    fn unknown_tags_are_rejected() {
+        let path = temp_path("unknown-tag");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = vec!["nope".to_string()];
+        let err = w
+            .reserve(&tx(&tags, U256::from(1u64)))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown tag"), "{err}");
+    }
+
+    #[test]
+    fn hiding_a_tag_blocks_new_use_but_keeps_history() {
+        let path = temp_path("hidden-tag");
+        let mut w = Writer::open(&path).unwrap();
+        w.add_tag("food").unwrap();
+        let tags = vec!["food".to_string()];
+        w.reserve(&tx(&tags, U256::from(1u64))).unwrap();
+        w.set_tag_active("food", false).unwrap();
+        assert!(!w.tag_exists("food").unwrap());
+        assert!(
+            w.reserve(&tx(&tags, U256::from(1u64)))
+                .unwrap_err()
+                .to_string()
+                .contains("unknown tag")
+        );
+        let r = Reader::open(&path).unwrap();
+        assert_eq!(
+            r.query(&Filter {
+                tags: vec!["food".into()],
+                ..Default::default()
+            })
+            .unwrap()
+            .len(),
+            1
+        );
+        assert!(w.set_tag_active(DEFAULT_TAG, false).is_err());
+    }
+
+    #[test]
+    fn reader_cannot_write() {
+        let path = temp_path("readonly");
+        Writer::open(&path).unwrap();
+        let r = Reader::open(&path).unwrap();
+        let err = r
+            .conn
+            .execute("DELETE FROM transactions", [])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("readonly") || err.contains("read-only"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_recorded_hash_makes_a_failed_send_reconcilable() {
+        let path = temp_path("record-hash");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = vec![DEFAULT_TAG.to_string()];
+        let id = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
+        // `pending` skips rows from the last `older_than` seconds; backdate this one.
+        let old = crate::store::now().saturating_sub(10) as i64;
+        w.conn
+            .execute(
+                "UPDATE transactions SET created_at = ?1 WHERE tx_id = ?2",
+                params![old, id],
+            )
+            .unwrap();
+        assert!(
+            w.pending(11_155_111, 0).unwrap().is_empty(),
+            "no hash, nothing to check"
+        );
+
+        let hash = format!("0x{}", "c".repeat(64));
+        w.record_hash(&id, &hash).unwrap();
+        let p = w.pending(11_155_111, 0).unwrap();
+        assert_eq!(
+            (p[0].tx_id.as_str(), p[0].tx_hash.as_str()),
+            (id.as_str(), hash.as_str())
+        );
+        assert!(
+            w.record_hash(&id, &hash).is_err(),
+            "a hash is never overwritten"
+        );
+
+        let receipt = Receipt {
+            tx_hash: hash.clone(),
+            block: 1,
+            gas_used: 1,
+            gas_price_wei: None,
+            success: true,
+        };
+        w.settle(&id, &receipt, None, None).unwrap();
+        assert!(
+            w.record_hash(&id, &hash).is_err(),
+            "a settled row is never changed"
+        );
+        assert!(w.pending(11_155_111, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_ledger_is_imported_once() {
+        let path = temp_path("legacy");
+        let mut w = Writer::open(&path).unwrap();
+        let entries = vec![LedgerEntry {
+            id: 1,
+            chain_id: 11_155_111,
+            payee: Address::repeat_byte(0xb),
+            wei: U256::from(9u64),
+            timestamp: 1_000_000,
+            status: Status::Sent,
+            tx_hash: Some("0xdead".into()),
+            overridden: true,
+            request: None,
+        }];
+        w.import_legacy(&entries).unwrap();
+        w.import_legacy(&entries).unwrap();
+        let r = Reader::open(&path).unwrap();
+        let rows = r.query(&Filter::default()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].tx_id, "legacy-1");
+        assert!(rows[0].overridden);
+    }
+
+    #[test]
+    fn pending_is_filtered_by_chain() {
+        let path = temp_path("pending-chain");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = [DEFAULT_TAG.to_string()];
+        let a = w.reserve(&tx(&tags, U256::from(1u64))).unwrap();
+        let mut other = tx(&tags, U256::from(2u64));
+        other.chain_id = 31_337;
+        other.network_name = "anvil";
+        let b = w.reserve(&other).unwrap();
+        // The normal write path has no hash while pending; force the state a legacy row or
+        // a future partial settle would leave behind.
+        let old = crate::store::now().saturating_sub(10) as i64;
+        w.conn
+            .execute(
+                "UPDATE transactions SET tx_hash = ?1, created_at = ?2 WHERE tx_id = ?3",
+                params![format!("0x{}", "a".repeat(64)), old, a],
+            )
+            .unwrap();
+        w.conn
+            .execute(
+                "UPDATE transactions SET tx_hash = ?1, created_at = ?2 WHERE tx_id = ?3",
+                params![format!("0x{}", "b".repeat(64)), old, b],
+            )
+            .unwrap();
+        let sepolia = w.pending(11_155_111, 0).unwrap();
+        assert_eq!(sepolia.len(), 1);
+        assert_eq!(sepolia[0].tx_id, a);
+        let anvil = w.pending(31_337, 0).unwrap();
+        assert_eq!(anvil.len(), 1);
+        assert_eq!(anvil[0].tx_id, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wal_and_shm_are_0600_in_a_shared_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("pe-storage-{}-wal", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("history.db");
+        let mut w = Writer::open(&path).unwrap();
+        w.reserve(&tx(&[DEFAULT_TAG.to_string()], U256::from(1u64)))
+            .unwrap();
+
+        let mut checked = 0;
+        for suffix in ["-wal", "-shm"] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            let p = PathBuf::from(name);
+            if p.exists() {
+                let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{p:?} must not be world-readable");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "SQLite should have created a WAL file");
+        drop(w);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let path = temp_path("clean");
+        let mut w = Writer::open(&path).unwrap();
+        let entries = vec![LedgerEntry {
+            id: 1,
+            chain_id: 11_155_111,
+            payee: Address::repeat_byte(0xc),
+            wei: U256::from(1u64),
+            timestamp: 1_000_000,
+            status: Status::Sent,
+            tx_hash: Some("\u{1b}[31mred".into()),
+            overridden: false,
+            request: None,
+        }];
+        w.import_legacy(&entries).unwrap();
+        let r = Reader::open(&path).unwrap();
+        let rows = r.query(&Filter::default()).unwrap();
+        let hash = rows[0].tx_hash.as_deref().unwrap();
+        assert!(!hash.contains('\u{1b}'), "escape survived: {hash:?}");
+    }
+}
