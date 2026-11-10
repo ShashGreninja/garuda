@@ -1,0 +1,41 @@
+{
+  "name": "winsol",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WinSol: the WinSol Chrome extension (chat, approvals, key vault) for the AI-assisted Ethereum wallet",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "mock:pipeline": "node dev/mock-pipeline.mjs",
+    "mock:engine": "node dev/mock-engine.mjs",
+    "dev": "vite --port 5174 --strictPort"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/instrument-serif": "5.2.8",
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
+    "@scure/bip32": "1.7.0",
+    "@scure/bip39": "1.6.0",
+    "idb": "8.0.4",
+    "preact": "10.29.8",
+    "valibot": "1.5.0",
+    "viem": "2.57.17"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "@types/chrome": "0.0.300",
+    "@types/node": "22.20.5",
+    "fake-indexeddb": "6.2.8",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "5.0.5"
+  }
+}
