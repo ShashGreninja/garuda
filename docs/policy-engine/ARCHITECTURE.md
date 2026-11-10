@@ -158,7 +158,7 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55). The history row for a single payment is written pending too: `reconcile` settles it once a hash exists, and one without a hash needs `clear-pending` and stays pending in the history (I32).
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55). The history row for a single payment is written pending too. When cast exits non-zero after printing a receipt, `cast::send` returns `cast::Unconfirmed` and `main.rs` stores its hash on that row, so `reconcile` can check it (D67). A row without a hash stays pending in the history; `clear-pending` settles the ledger entry only (I32).
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
@@ -196,11 +196,12 @@ Both are never committed.
 - **On disk:** directory `0700`, database `0600`, `journal_mode=WAL`, `synchronous=FULL`, `busy_timeout=5s`, foreign keys on. Schema version lives in `PRAGMA user_version`. The `-wal` and `-shm` files are chmodded to `0600` after every write.
 - **Two connections:** `storage::Writer` is the only writer (`reserve`, `settle`, tag admin, `reconcile`). `storage::Reader` opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`, so `log` cannot change a row and therefore cannot change a cap.
 - **Tables:** `transactions`, `tags`, `transaction_tags`, `attachments`, `meta`.
-- **Money:** `amount_atomic` is an exact decimal `TEXT`; `amount_gwei` is an `INTEGER` for SQL aggregates. SQLite has no unsigned 256-bit integer, and `SUM` on wei either overflows `i64` above 9.22 ETH or loses precision through `REAL`. Weekly totals are summed in Rust from the decimal strings.
+- **Money:** `amount_atomic` is an exact decimal `TEXT`; `amount_gwei` is an `INTEGER` for SQL aggregates. SQLite has no unsigned 256-bit integer, and `SUM` on wei either overflows `i64` above 9.22 ETH or loses precision through `REAL`.
 - **Fields deliberately absent:** `direction` (received ETH gets its own database), fiat values, timezone columns, tag hierarchy, and any LLM confidence/model metadata. See [INADEQUACIES.md](INADEQUACIES.md).
 - **Time:** `occurred_at` and `created_at` are Unix seconds in UTC. The client converts an IST calendar window to a UTC range before querying; the engine never guesses a timezone.
-- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal and must be added explicitly in a script. Hiding a tag keeps its history.
-- **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a row that `reconcile` can settle instead of a missing one.
+- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal, and saved only once the payment is approved; a script must add it first with `tag add`. Hiding a tag keeps its history.
+- **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a pending row instead of a missing one. `reconcile` can settle it only once it has a hash: a send that failed after cast printed a receipt (D67), or a legacy import.
+- **Approver:** `SUDO_USER`, falling back to `USER`, so a run through the `pe` wrapper records the human, not `policy-engine` (D67).
 - **Attachments:** rows point at files outside the database (`path`, `sha256`, `size`). Nothing writes them yet.
 - **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` once, tagged `uncategorized`, so `log` shows payments made before the upgrade.
 
@@ -219,15 +220,16 @@ policy-engine log --tx 0x…             # full row plus attachments
 policy-engine log --json | jq
 policy-engine log --csv > payments.csv
 
-policy-engine reconcile                # pending → sent; a reverted receipt is held
-policy-engine reconcile --accept-reverted   # also stops a reverted row counting (asks for the policy password)
+policy-engine reconcile                # pending rows with a hash → sent; a reverted receipt is held
+policy-engine reconcile --accept-reverted   # also marks reverted rows (asks for the policy password)
 ```
 
 `log` only reads. `reconcile` is the one write path in the history database outside `run`; it
 looks up pending rows older than 120 seconds by default and asks `cast receipt`. A reverted
 receipt only changes the row with `--accept-reverted` and the policy password, because one RPC
-provider must not be able to rewrite the record on its own. The weekly cap follows the config
-ledger, so `policy-engine clear-pending` is what settles it (D55, D66).
+provider must not be able to rewrite the record on its own. `reconcile` changes the history
+only: the weekly cap follows the config ledger, so `policy-engine clear-pending` is what
+settles it (D55, D66, D67).
 
 ## How RPC works
 

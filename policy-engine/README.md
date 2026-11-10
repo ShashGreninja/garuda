@@ -119,7 +119,9 @@ cargo run -- tag list
 cargo run -- tag remove food
 ```
 
-`tag remove` hides the tag and keeps it on past payments.
+`tag remove` hides the tag and keeps it on past payments. If you pass `run --tag` a tag that
+doesn't exist yet, the engine asks at the terminal whether to create it, and saves it only if
+you approve the payment.
 
 Read the history:
 
@@ -145,10 +147,11 @@ cargo run -- reconcile --network sepolia
 cargo run -- reconcile --network sepolia --accept-reverted
 ```
 
-It checks pending payments that have a transaction hash and leaves the rest alone. A reverted
-receipt only changes the row with `--accept-reverted`, which asks for the policy password,
-because one RPC provider must not be able to rewrite the record by itself. To settle the
-pending entry that still counts toward the cap, use `clear-pending`.
+It checks pending payments that have a transaction hash and leaves the rest alone. A pending
+row has a hash when `cast send` failed after printing a receipt. A reverted receipt changes the
+row only with `--accept-reverted`, which asks for the policy password, because one RPC provider
+must not be able to rewrite the record by itself. `reconcile` writes to the history and nothing
+else, so to settle the pending entry that still counts toward the cap, use `clear-pending`.
 
 ## Run as a separate user (spool)
 

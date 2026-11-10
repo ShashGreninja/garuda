@@ -426,3 +426,11 @@ The pipeline writes either a name or an address into `payee`:
 - **Why:** the parent branch reworked the ledger (validation on load, D53; the spool request hash, D60; `clear-pending`, D55) and the batch and multi-payee paths depend on it. Letting SQLite be the cap for single payments while the other paths read the ledger would make the same payment count in one place and not the other: an over-count after a crash, or a cap that frees itself when the two files disagree. One cap source for every path keeps the rule the user sees on the approval screen true everywhere.
 - **Cost:** a multi-payee or batch payment is absent from the history, so `log` totals can fall behind the cap, and `clear-pending` settles the ledger but not the history row. Both are tracked in [ISSUES.md](ISSUES.md) (I32, I34).
 - **Supersedes:** the part of D61 that made SQLite the weekly cap's source of truth.
+
+### D67. Review fixes: `reconcile` gets a hash, and the history is not the cap (2026-11-10)
+- **Hash on a failed send:** `Writer::reserve` writes no hash and only `settle` writes one, so before this `reconcile` could only ever see legacy imports. When `cast send` exits non-zero after printing a receipt, `cast::send` now returns `cast::Unconfirmed` with the validated hash, and `main.rs` stores it on the pending row with `Writer::record_hash` (only on a pending row without a hash). A failure with no receipt still leaves no hash (I32).
+- **What `--accept-reverted` protects:** since D66 the weekly cap counts `store.json`'s ledger, so the password on `reconcile --accept-reverted` guards the history record only. It frees no allowance; `clear-pending` does that (D55). The help text and ARCHITECTURE said otherwise and are corrected. No cap rule changed.
+- **Removed:** `Writer::week_total_wei`, unused since D66.
+- **Approver:** `SUDO_USER`, falling back to `USER`, so a run through the `pe` wrapper (D60) records the human.
+- **New tags after approval:** `select_tags` returns the tags to create, and `run` saves them only after the approval screen is confirmed, so a cancelled payment leaves no new tag.
+- **Not done:** an end-to-end test of `run` writing the history row. The approval screen needs a terminal, so the binary cannot be driven from `cargo test`; `storage` tests cover `reserve`, `record_hash`, `pending` and `settle` directly.

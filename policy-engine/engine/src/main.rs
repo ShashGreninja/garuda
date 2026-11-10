@@ -58,8 +58,8 @@ enum Cmd {
         /// Only rows older than this many seconds, so an in-flight send is left alone.
         #[arg(long, default_value_t = 120)]
         older_than: u64,
-        /// Accept a reverted receipt, which stops it counting toward the weekly cap.
-        /// Needs the policy password.
+        /// Also mark a row reverted when its receipt says so. Needs the policy password.
+        /// This changes the history only; the weekly cap counts `store.json` (D66).
         #[arg(long)]
         accept_reverted: bool,
     },
@@ -131,9 +131,11 @@ fn cancelled() -> Result<ExitCode> {
 }
 
 /// Resolves the tags the user picked before the payment. An unknown tag is offered for
-/// creation at a terminal; a script must add it first with `tag add`.
-fn select_tags(history: &mut storage::Writer, names: &[String]) -> Result<Vec<String>> {
+/// creation at a terminal; a script must add it first with `tag add`. Returns all the tags
+/// and the new ones, which the caller saves only after the payment is approved.
+fn select_tags(history: &storage::Writer, names: &[String]) -> Result<(Vec<String>, Vec<String>)> {
     let mut out = Vec::new();
+    let mut new = Vec::new();
     if names.is_empty() {
         out.push(storage::DEFAULT_TAG.to_string());
     }
@@ -143,13 +145,15 @@ fn select_tags(history: &mut storage::Writer, names: &[String]) -> Result<Vec<St
             if !prompt::confirm_new_tag(&tag)? {
                 bail!("tag \"{tag}\" is not saved; nothing was sent");
             }
-            history.add_tag(&tag)?;
+            new.push(tag.clone());
         }
         out.push(tag);
     }
     out.sort();
     out.dedup();
-    Ok(out)
+    new.sort();
+    new.dedup();
+    Ok((out, new))
 }
 
 /// The spool path (HANDOFF-PLAN.md): claim one request, run it like `run`, then file the
@@ -301,13 +305,16 @@ fn pay(
     let mut history = storage::Writer::open(db_path)?;
     // One-time move of the old JSON ledger, so `log` shows payments made before the upgrade.
     history.import_legacy(&store.data.ledger)?;
-    // Tags are chosen before anything is signed. An unknown tag never reaches the database.
-    let tags = select_tags(&mut history, tag_names)?;
+    // Tags are chosen before anything is signed. A new tag is saved only once approved.
+    let (tags, new_tags) = select_tags(&history, tag_names)?;
 
     let pre = cast::preflight(tx, net)?;
     println!("{}", approval::render(tx, &pre, net, &tags));
     if !approval::confirm(1)? {
         return cancelled();
+    }
+    for tag in &new_tags {
+        history.add_tag(tag)?;
     }
 
     let run_id = storage::run_id();
@@ -318,7 +325,10 @@ fn pay(
         .and_then(|p| p.extension())
         .map(|s| s.to_string_lossy().into_owned())
         .or_else(|| Some("json".to_string()));
-    let approver = std::env::var("USER").ok();
+    // Under the `pe` wrapper USER is `policy-engine`; SUDO_USER is the human who approved.
+    let approver = std::env::var("SUDO_USER")
+        .or_else(|_| std::env::var("USER"))
+        .ok();
     let payee_name_source = match (&tx.payee_name, tx.payee_known) {
         (Some(_), true) => Some("saved_payee"),
         (Some(_), false) => Some("user_typed"),
@@ -327,8 +337,8 @@ fn pay(
     // `resolve` filled this from the config ledger; take the amount back out for "before".
     let week_total_before = tx.week_total_wei.saturating_sub(tx.amount_wei);
 
-    // Write-ahead: recorded as pending before broadcast, so a crash leaves a pending row
-    // that `reconcile` can settle, never a missing one.
+    // Write-ahead: recorded as pending before broadcast, so a crash leaves a pending row,
+    // never a missing one. `reconcile` can settle it once it has a hash (D67).
     let entry = history.reserve(&storage::NewTx {
         run_id: &run_id,
         input_filename: input_filename.as_deref(),
@@ -358,16 +368,30 @@ fn pay(
     // The config ledger still holds the cap. On Err both entries stay pending and keep counting.
     let ledger_entry = store.reserve(tx, net.chain_id)?;
     let receipt = cast::send(tx, &pre, net);
-    if let Ok(r) = &receipt {
-        // The money moved. A history failure must not turn a sent payment into an error;
-        // the row stays pending, which over-counts the cap, never under-counts it.
-        if let Err(e) = history.settle(&entry, r, Some(pre.gas_units), Some(pre.gas_price_wei)) {
-            eprintln!(
-                "Warning: transaction {} was sent, but saving its receipt failed: {e}",
-                r.tx_hash
-            );
+    match &receipt {
+        Ok(r) => {
+            // The money moved. A history failure must not turn a sent payment into an
+            // error; the history row stays pending and the cap is unaffected (D66).
+            if let Err(e) = history.settle(&entry, r, Some(pre.gas_units), Some(pre.gas_price_wei))
+            {
+                eprintln!(
+                    "Warning: transaction {} was sent, but saving its receipt failed: {e}",
+                    r.tx_hash
+                );
+            }
+            store.settle(ledger_entry, r)?;
         }
-        store.settle(ledger_entry, r)?;
+        // Broadcast, outcome untrusted: keep the hash so `reconcile` can check it (D67).
+        Err(e) => {
+            if let Some(u) = e.downcast_ref::<cast::Unconfirmed>()
+                && let Err(h) = history.record_hash(&entry, &u.tx_hash)
+            {
+                eprintln!(
+                    "Warning: could not save hash {} to the history: {h}",
+                    u.tx_hash
+                );
+            }
+        }
     }
 
     let r = receipt?;
