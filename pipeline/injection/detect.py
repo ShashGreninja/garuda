@@ -23,7 +23,7 @@ Per OCR line, in order:
 The message has no page numbers, so blocks of lines stand in for the pages the
 classifier was tuned on (docs/pipeline/INADEQUACIES.md).
 
-combined_score is score.combined() (D22): a noisy-OR of the classifier's block
+combined_score is score.combined() (D26): a noisy-OR of the classifier's block
 scores and the deterministic hits (attack evidence), combined with the weighted share
 of unverified lines (coverage gap). `result.score.decision` is proceed / confirm /
 block; readers/document/ingest.py acts on it. f0101_injection's exposure score (IES)

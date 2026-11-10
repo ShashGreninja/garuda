@@ -77,9 +77,11 @@ class FakeRunner:
         self.payers = payers if payers is not None else {"savings": SAVINGS, "daily": DAILY}
         self.payees = payees if payees is not None else {"alice": ADDR2, "bob": "0x3333333333333333333333333333333333333333"}
         self.runs: list[dict] = []
+        self.lists: list[str] = []      # "payer" / "payee", one per `<what> list` call
 
     def __call__(self, cmd, **kw):
         if cmd[-1] == "list":
+            self.lists.append(cmd[-2])
             if not self.list_ok:
                 raise FileNotFoundError(cmd[0])
             if cmd[-2] == "payer":

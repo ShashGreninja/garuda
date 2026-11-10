@@ -19,6 +19,7 @@ TEMPLATES: dict[str, str] = {
     "E_DOCUMENT": "I found no usable payment in {name} ({detail}).",
     "E_DOCUMENT_BLOCKED": "I can't use {name}: {detail}. Nothing from it was read.",
     "E_FLOW_BLOCKED": "A value from {source} can't be used for '{arg}' without your explicit choice.",
+    "E_CONTACT_UNCONFIRMED": "'{arg}' was marked as one of your saved entries, but the policy engine doesn't confirm it. Nothing was sent.",
     "E_PAYLOAD_INVALID": "The payment details didn't pass the final check ({detail}). Nothing was sent.",
     "E_SAME_WALLET": "The payer and the payee are the same wallet ('{name}'). Nothing was sent.",
     "E_ENGINE_MISSING": "The policy engine isn't reachable (tried: {cmd}). Nothing was sent.",

@@ -30,9 +30,15 @@ _PAYEE_LINE = re.compile(r"^(?P<name>.+?)\s+(?P<addr>0x[0-9a-fA-F]{40})(?:\s|$)"
 
 @dataclass
 class Directory:
-    """Names the planner may see. Payee addresses are dropped as soon as they are parsed."""
+    """The user's wallets, plus payee names kept for cloud masking only.
+
+    Wallet names go into prompts (KNOWN WALLETS). Payee names never do: whether a
+    payee is saved is asked of the engine per name (`PolicyEngineSink.payee_saved`).
+    `mask_payees` exists only so CloudMasker can hide names before text reaches a
+    cloud model; nothing may use it to decide whether a payee is saved.
+    """
     wallets: dict[str, str] = field(default_factory=dict)   # name -> address (kept in code only)
-    payees: list[str] = field(default_factory=list)          # names only
+    mask_payees: list[str] = field(default_factory=list)     # names only; for CloudMasker, never prompts
     available: bool = False
 
     @property
@@ -114,7 +120,18 @@ class PolicyEngineSink:
         payers_out, payees_out = self._list("payer"), self._list("payee")
         if payers_out is None or payees_out is None:
             return Directory(available=False)
-        return Directory(wallets=parse_payers(payers_out), payees=parse_payees(payees_out), available=True)
+        return Directory(wallets=parse_payers(payers_out), mask_payees=parse_payees(payees_out), available=True)
+
+    def payee_saved(self, name: str) -> bool | None:
+        """Ask the engine whether `name` is a saved payee: True, False, or None if it can't be reached.
+
+        The engine has no single-name query yet (pipeline ISSUES), so this runs
+        `payee list`, answers for the one name, and discards the rest of the output.
+        """
+        out = self._list("payee")
+        if out is None:
+            return None
+        return name.strip().lower() in parse_payees(out)
 
     def run(self, payload: dict, network: str) -> EngineResult:
         if network not in NETWORKS:

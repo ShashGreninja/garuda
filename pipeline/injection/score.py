@@ -98,7 +98,7 @@ def fatal(reason: str) -> Exposure:
 
 
 # ======================================================================================
-# Combined score: what the scan message's `combined_score` carries (DECISIONS D22).
+# Combined score: what the scan message's `combined_score` carries (DECISIONS D26).
 #
 #   A  attack evidence   = 1 - prod_blocks(1 - w_b * c(p_b)) * prod_hits(1 - w_i * d_i)
 #   C  coverage gap      = sum_i(w_i * [line i unverified]) / sum_i(w_i)
@@ -118,7 +118,7 @@ def fatal(reason: str) -> Exposure:
 #
 # Decision: S < CONFIRM_AT -> proceed; CONFIRM_AT <= S < BLOCK_AT -> confirm (the
 # document is tainted); S >= BLOCK_AT -> block. Any failure is S = 1.0 (ScanFailed).
-# The constants are reasoned, not fitted yet (ISSUES I14).
+# The constants are reasoned, not fitted yet (ISSUES I19).
 # ======================================================================================
 NOISE_FLOOR = 0.10
 RELEVANT_WEIGHT = 1.0

@@ -1,4 +1,4 @@
-"""The combined-score formula (pipeline/injection/score.py combined(), DECISIONS D22), without OCR or a model."""
+"""The combined-score formula (pipeline/injection/score.py combined(), DECISIONS D26), without OCR or a model."""
 import pytest
 
 from pipeline.injection import score as sc

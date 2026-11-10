@@ -1,6 +1,6 @@
 ---
 name: commit-and-push
-description: How to commit and push in the EthereumFoundation repo. Use whenever committing or pushing, or asked to "commit", "push", "ship" or "save to git" in this repo. Every commit message MUST be run through the `humanizer:humanizer` skill first, with no exceptions. For opening or merging a pull request, use the `create-pr` skill; for docs and README changes, use `updating-docs`.
+description: How to commit and push in the EthereumFoundation repo. Use whenever committing or pushing, or asked to "commit", "push", "ship" or "save to git" in this repo. Every commit message MUST be run through the `humanizer:humanizer` skill first, with no exceptions. For opening a pull request (only when requesting a merge), use the `create-pr` skill; for reviewing or merging one, `merge-pr`; for docs and README changes, use `updating-docs`.
 ---
 
 # Commit and push (EthereumFoundation repo)

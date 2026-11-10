@@ -67,6 +67,7 @@ def test_missing_engine_binary():
         PolicyEngineSink(s).run(PAYLOAD, "anvil")
     assert e.value.code == "E_ENGINE_MISSING"
     assert PolicyEngineSink(s).directory().available is False
+    assert PolicyEngineSink(s).payee_saved("alice") is None
 
 
 def test_real_subprocess_with_the_fake_engine(tmp_path, monkeypatch):
@@ -75,7 +76,8 @@ def test_real_subprocess_with_the_fake_engine(tmp_path, monkeypatch):
     s = settings_for_tests(engine_cmd=(sys.executable, str(FAKE_ENGINE)))
     sink = PolicyEngineSink(s)
     d = sink.directory()
-    assert d.available and d.wallets == {"savings": SAVINGS} and d.payees == ["alice"]
+    assert d.available and d.wallets == {"savings": SAVINGS} and d.mask_payees == ["alice"]
+    assert sink.payee_saved("Alice") is True and sink.payee_saved("carol") is False
     assert sink.run(PAYLOAD, "anvil").sent
     entry = json.loads(log.read_text().strip())
     assert entry["payload"] == PAYLOAD and entry["argv"][0] == "run"

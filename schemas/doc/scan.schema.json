@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "doc/scan.schema.json",
   "title": "Scan message (injection detector -> pipeline)",
-  "description": "Mirror of ScanMessage in pipeline/core/doc_contract.py; change both together. JSON Schema counts 1.0 as an integer; the pydantic model rejects it. combined_score is pipeline/injection/score.py combined() (docs/pipeline DECISIONS D22).",
+  "description": "Mirror of ScanMessage in pipeline/core/doc_contract.py; change both together. JSON Schema counts 1.0 as an integer; the pydantic model rejects it. combined_score is pipeline/injection/score.py combined() (docs/pipeline DECISIONS D26).",
   "type": "object",
   "additionalProperties": false,
   "required": ["combined_score", "lines"],

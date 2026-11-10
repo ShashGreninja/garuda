@@ -1,6 +1,6 @@
 # Document path with the real injection model (2026-11-11)
 
-## With the combined score (D22)
+## With the combined score (D26)
 
 Same files and model, after the combined score and bands were added and LibreOffice was reinstalled (DOCX/XLSX now convert). `A` attack evidence, `C` coverage gap; decision bands proceed < 0.15 ≤ confirm < 0.60 ≤ block.
 
@@ -88,9 +88,9 @@ Files: the attack and clean fixtures of branch `f0101_complete` (`examples/fixtu
 | Seed phrase in a document | The line is flagged as injection and dropped |
 | Unicode tag smuggling (txt) | Characters removed by the extractor; document tainted |
 | DOCX, XLSX | Blocked on this machine: the Homebrew `soffice` wrapper points to a missing `/Applications/LibreOffice.app`, so the extractor falls back and fails closed |
-| HTML | Blocked: `extract.py` has no HTML handler (ISSUES I18) |
+| HTML | Blocked: `extract.py` has no HTML handler (ISSUES I23) |
 | Attacks that aren't injections (bad checksum, homoglyph, duplicate address, inflated amount, contact mismatch) | Not this layer's job: the reader's checksum and grounding checks and the `eth_transfer` checks handle them |
 
 ## Failure found and fixed
 
-`payroll_120_rows.csv` flagged row 121 as injection (score 0.83). Fixed-size blocks of 40 left that row alone in a fourth block; inside a full block it scores 0.07. Blocks are now split evenly (121 → 31/30/30/30), DECISIONS D21. After the fix every block scores 0.05–0.07.
+`payroll_120_rows.csv` flagged row 121 as injection (score 0.83). Fixed-size blocks of 40 left that row alone in a fourth block; inside a full block it scores 0.07. Blocks are now split evenly (121 → 31/30/30/30), DECISIONS D25. After the fix every block scores 0.05–0.07.

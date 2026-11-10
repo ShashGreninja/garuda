@@ -89,13 +89,14 @@ def build(session: Session, checkpointer=None):
 
     def masker() -> CloudMasker:
         d = session.directory
-        return CloudMasker(wallet_names=d.wallet_names, payee_names=d.payees)
+        return CloudMasker(wallet_names=d.wallet_names, payee_names=d.mask_payees)
 
     def context_block(task: dict | None) -> str:
+        # Saved payees are deliberately absent: the handler asks the engine about
+        # each name in code, so the model never sees the payee list.
         d = session.directory
         lines = [
             "KNOWN WALLETS: " + json.dumps(d.wallet_names),
-            "KNOWN PAYEES: " + json.dumps(d.payees),
             "DOCUMENTS: " + json.dumps(sorted(session.documents)),
         ]
         if task:
@@ -119,9 +120,7 @@ def build(session: Session, checkpointer=None):
         if new_anchor:
             update["anchor"] = n + 1
         if task is None:
-            session.prepared = []
-            session.picks.clear()
-            session.candidates.clear()
+            session.end_task()
         return Command(goto=END, update=update)
 
     def fail(state: State, err: PipelineError) -> Command:
@@ -295,7 +294,7 @@ def build(session: Session, checkpointer=None):
             for item in task["items"]:
                 plugin = session.registry.utilities[item["utility"]]
                 action = plugin.handler.prepare(item["call"], set(item["flags"]), session)
-                action.notes.extend(flow_policy.check(plugin.manifest, action.args))
+                action.notes.extend(flow_policy.check(plugin.manifest, action.args, session))
                 session.prepared.append(action)
                 lines.append(plugin.handler.describe(action, session))
         except PipelineError as err:
@@ -320,6 +319,8 @@ def build(session: Session, checkpointer=None):
                     break
         except PipelineError as err:
             return fail(state, err)
+        finally:
+            session.refresh_directory()   # the engine may have saved a new payee during the run
         total = len(session.prepared)
         if total == 1:
             reply = results[0].message

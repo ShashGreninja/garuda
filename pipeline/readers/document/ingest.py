@@ -12,7 +12,7 @@
   visual check (txt, md, csv), or when the extractor removed invisible characters.
 - OCR failure, a failed check, or no verified line at all: E_DOCUMENT_BLOCKED,
   nothing from the file is used (fail closed).
-- combined_score (injection/score.py, D22) decides: below CONFIRM_AT the file is used;
+- combined_score (injection/score.py, D26) decides: below CONFIRM_AT the file is used;
   from CONFIRM_AT the document is tainted with the score as a reason; at BLOCK_AT or
   above, E_DOCUMENT_BLOCKED.
 """
