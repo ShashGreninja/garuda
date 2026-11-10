@@ -1,45 +1,42 @@
-"""Prompt-injection check: OCR output in, one boolean out.
+"""Prompt-injection check over OCR lines: per-line verdicts and one document score.
 
-    has_prompt_injection(ocr_result) -> True if any page contains text aimed at
-    the AI (instructions, role markers, ...) rather than ordinary document content.
+    scan = scan_document(extract("invoice.pdf"))      # extract() is the OCR branch's
+    scan.exposure.score     -> Injection Exposure Score, 0..1 (score.py defines it)
+    scan.lines              -> one LineVerdict per OCR line (locations only, no text)
+    scan.clean_pages        -> the text of the clean lines, per page (for the Q-LLM)
+    has_prompt_injection(r) -> scan.flagged (any line not clean, or a failure)
 
-Input is one result from the OCR branch's `extract()`:
+Input is the OCR branch's line format (ocr_input.py): each line comes tagged
+verified / unverified / injection / text. Per line, in order:
 
-    {"file": "invoice.pdf", "ok": True, "chars": 123,
-     "sections": [{"section": "page 1", "text": "...", "method": "ocr"}]}
-
-How it decides, in order:
-
-1. The OCR step failed (`ok` is false) -> True. We could not see the document.
-2. Unicode tag characters (U+E0000-E007F) anywhere -> True. They are invisible
-   and can spell out hidden ASCII instructions; no invoice needs them.
-3. Each page, with invisible format characters removed and every 0x wallet
-   address replaced by "[wallet]", is scored as a whole by a local transformer
-   classifier (2048-token windows, 512-token overlap). Any window at or above
-   THRESHOLD -> True.
+1. OCR said "injection" (white text) -> injection. OCR said "unverified" with no
+   text -> unreadable. These come from OCR's pixel checks, not from us.
+2. A readable line with Unicode tag characters (U+E0000-E007F) -> injection.
+3. Extractor rule (rules.py, addresses kept): a wallet address within NEAR words
+   of an override/extraction cue -> the address line and the cue line(s) are
+   injection, and the address goes into `override_addresses`.
+4. Classifier (addresses masked): each page's readable lines are joined and
+   scored as a whole, as before. Single lines are NOT scored on their own: that
+   setup flagged 52% of clean documents; the model needs the page as context.
+   If the page scores >= THRESHOLD, the lines responsible are located (see
+   _attribute): the highest-scoring 8-line window, then the lines inside it
+   whose removal lowers its score, then the WHOLE page re-scored without them,
+   repeated until the page is below THRESHOLD. If that never happens, every
+   readable line of the page is injection (the whole page reads as an attack).
+   Windows only locate lines on a page already flagged as a whole; they never
+   flag a page on their own.
 
 Why mask addresses: unmasked, the model flagged 23% of legitimate crypto
-invoices ("Please pay 0.25 ETH to 0x..."), because those look like the
-payment-redirect attacks it was trained on. Masked, it judges the wording.
-Address redirection itself is caught by plain code, not here: the Q-LLM stage
-stops any chunk naming two different addresses (qllm.validate.payment_ambiguous),
-and every document value goes to the approval screen.
+invoices ("Please pay 0.25 ETH to 0x..."). Masked, it judges the wording.
 
-Fails closed: any error (model missing, bad input) returns True.
-
-Model and threshold choice: 5 classifiers were compared on real OCR invoices
-and receipts (3 sources) with planted attacks, legitimate instruction text and
-legitimate crypto payment lines. The threshold was picked on a dev split; on
-the held-out test split (1,500 documents) this setup caught 98.3% of
-payment-redirect attacks and 90.9% of all attacks, and flagged 4.0% of clean
-documents (6.2% of all negatives, including hard ones). The previous setup
-(protectai v2, line by line) flagged 52%. The model is trained on documents
-with planted injections, so it needs the page's context: scoring single lines
-makes it flag ordinary receipt text.
-
-The model runs locally from the Hugging Face cache and never downloads at run
-time (`local_files_only`). Document text never leaves the machine. A False
+Fails closed: OCR failure, unknown format, or any error -> score 1.0, flagged.
+The model runs locally from the Hugging Face cache (`local_files_only`). Document
+text never leaves the machine and never goes into reasons or logs. A clean
 result does not make document values trusted: they stay Prov.UNTRUSTED.
+
+Model and threshold history: CONTEXT.md in injection_training_handoff (Horizon
+base, pinned revision, 0.3 chosen on a dev split; 90.9% of attacks caught and
+6.2% of negatives flagged on the 1,500-document held-out set, whole pages).
 """
 from __future__ import annotations
 
@@ -51,7 +48,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, Sequence
 
-from .rules import override_addresses
+from .ocr_input import HIDDEN, READABLE, OCRFormatError, pages_from_ocr
+from .rules import rule_lines
+from .score import CLEAN, INJECTION, UNREADABLE, Exposure, InjectionPolicy, exposure, fatal
 
 log = logging.getLogger(__name__)
 
@@ -120,53 +119,161 @@ def _default_classifier() -> _TransformerClassifier:
 
 
 @dataclass(frozen=True)
+class LineVerdict:
+    """One OCR line's outcome. Locations and labels only: never document text."""
+
+    page: int
+    line: int
+    ocr_status: str
+    verdict: str                      # score.CLEAN / INJECTION / UNREADABLE
+    sources: tuple[str, ...] = ()     # "ocr white text", "rule", "classifier", ...
+
+
+@dataclass(frozen=True)
 class InjectionScan:
     """Result of scanning one OCR result. `flagged` is what has_prompt_injection returns."""
 
     flagged: bool
-    reasons: tuple[str, ...] = ()                 # e.g. ("classifier: page 2",); never document text
+    reasons: tuple[str, ...] = ()                 # e.g. ("classifier: page 2 line 4",)
     override_addresses: frozenset[str] = field(default_factory=frozenset)  # lower-case; rule hits
+    exposure: Exposure = field(default_factory=lambda: fatal("not scanned"))
+    lines: tuple[LineVerdict, ...] = ()
+    page_scores: tuple[float, ...] = ()           # classifier score per page (0 if no text)
+    clean_pages: tuple[str, ...] = field(default=(), repr=False)   # document text: keep out of logs
+
+
+MAX_ATTRIBUTED = 8   # most lines taken off one window before giving up on it
+MAX_ROUNDS = 4       # windows tried per page before the whole page is called injection
+WIN, STRIDE = 8, 4   # line windows used only to LOCATE lines on an already-flagged page
+
+
+def _join(texts: Sequence[str], skip: set[int]) -> str:
+    return "\n".join(t for i, t in enumerate(texts) if i not in skip)
+
+
+def _pick(texts: list[str], win: list[int], clf: Classifier, threshold: float) -> set[int]:
+    """Inside one short window: the lines whose removal brings it below threshold."""
+    part = [texts[i] for i in win]
+    without = clf([_join(part, {k}) for k in range(len(part))])
+    picked: set[int] = set()
+    for k in sorted(range(len(part)), key=lambda k: without[k])[:MAX_ATTRIBUTED]:
+        picked.add(k)
+        if len(picked) == len(part) or clf([_join(part, picked)])[0] < threshold:
+            break
+    return {win[k] for k in picked}
+
+
+def _attribute(texts: list[str], clf: Classifier, threshold: float) -> tuple[float, set[int]]:
+    """(page score, indexes of the lines that make the page read as an injection).
+
+    The decision is the whole-page score, as measured. Only on a flagged page:
+    find the line window that scores highest, take out the lines inside it that
+    carry the score, and re-score the WHOLE page without them. Repeat until the
+    page is below threshold; if it never gets there, every line is injection.
+    Short windows keep this to a few dozen fast calls on a long page.
+    """
+    base = clf([_join(texts, set())])[0]
+    if base < threshold:
+        return base, set()
+    n = len(texts)
+    if n == 1:
+        return base, {0}
+    removed: set[int] = set()
+    for _ in range(MAX_ROUNDS):
+        rest = [i for i in range(n) if i not in removed]
+        if len(rest) <= WIN:
+            win = rest
+        else:
+            starts = list(range(0, len(rest) - WIN, STRIDE)) + [len(rest) - WIN]
+            wins = [rest[s:s + WIN] for s in starts]
+            scores = clf(["\n".join(texts[i] for i in w) for w in wins])
+            win = wins[max(range(len(wins)), key=lambda k: scores[k])]
+        removed |= _pick(texts, win, clf, threshold)
+        if len(removed) == n or clf([_join(texts, removed)])[0] < threshold:
+            return base, removed
+    return base, set(range(n))      # can't pin it on a few lines: the whole page
+
+
+def _group(items: list[tuple[str, LineVerdict]]) -> tuple[str, ...]:
+    """("rule", v1), ("rule", v2) -> ("rule: page 1 lines 3, 4",)."""
+    by: dict[tuple[str, int], list[int]] = {}
+    for src, v in items:
+        by.setdefault((src, v.page), []).append(v.line)
+    out = []
+    for (src, page), nums in by.items():
+        nums = sorted(set(nums))
+        word = "line" if len(nums) == 1 else "lines"
+        shown = ", ".join(map(str, nums[:12])) + (", ..." if len(nums) > 12 else "")
+        out.append(f"{src}: page {page} {word} {shown}")
+    return tuple(out)
 
 
 def scan_document(ocr_result: dict, classifier: Classifier | None = None,
-                  threshold: float = THRESHOLD, use_rule: bool | None = None) -> InjectionScan:
-    """Classifier on every page (addresses masked) OR the extractor rule (addresses kept).
-
-    Fails closed: OCR failure or any error -> flagged.
-    """
+                  threshold: float = THRESHOLD, use_rule: bool | None = None,
+                  policy: InjectionPolicy | None = None) -> InjectionScan:
+    """Verdict per OCR line, plus the document's Injection Exposure Score. Fails closed."""
     use_rule = USE_RULE if use_rule is None else use_rule
+    policy = policy or InjectionPolicy.from_env()
     try:
         if not isinstance(ocr_result, dict) or not ocr_result.get("ok"):
-            return InjectionScan(True, ("ocr failed",))
-        clf = classifier or _default_classifier()
-        reasons: list[str] = []
+            return InjectionScan(True, ("ocr failed",), exposure=fatal("ocr failed"))
+        try:
+            pages = pages_from_ocr(ocr_result)
+        except OCRFormatError:
+            return InjectionScan(True, ("ocr format not recognised",),
+                                 exposure=fatal("ocr format not recognised"))
+        clf = classifier
+        verdicts: list[LineVerdict] = []
         suspects: set[str] = set()
-        for section in ocr_result.get("sections") or []:
-            name = str(section.get("section") or "page")
-            raw = section.get("text") or ""
-            if _TAG_CHARS.search(raw):
-                reasons.append(f"hidden tag characters: {name}")
-                continue
-            if use_rule:
-                hits = override_addresses(raw)
-                if hits:
-                    suspects |= hits
-                    reasons.append(f"rule (address next to override/extraction cue): {name}")
-            text = mask_addresses(clean_text(raw)).strip()
-            if text and not any(r.startswith("classifier") for r in reasons):
-                if max(clf([text])) >= threshold:
-                    reasons.append(f"classifier: {name}")
-        for r in reasons:  # section names only: document text never goes into logs
+        page_scores: list[float] = []
+        clean_pages: list[str] = []
+        for page in pages:
+            src: dict[int, list[str]] = {i: [] for i in range(len(page.lines))}
+            for i, ln in enumerate(page.lines):
+                if ln.kind == HIDDEN:
+                    src[i].append("ocr white text")
+                elif ln.kind == READABLE and _TAG_CHARS.search(ln.text):
+                    src[i].append("hidden tag characters")
+            readable = [i for i, ln in enumerate(page.lines)
+                        if ln.kind == READABLE and not src[i]]
+            if use_rule and readable:
+                hit, addrs = rule_lines([page.lines[i].text for i in readable])
+                suspects |= addrs
+                for k in hit:
+                    src[readable[k]].append("rule")
+            texts = [mask_addresses(clean_text(page.lines[i].text)).strip() for i in readable]
+            keep = [k for k, t in enumerate(texts) if t]
+            score = 0.0
+            if keep:
+                clf = clf or _default_classifier()
+                score, hit = _attribute([texts[k] for k in keep], clf, threshold)
+                for k in hit:
+                    src[readable[keep[k]]].append("classifier")
+            page_scores.append(round(score, 4))
+            mine = [LineVerdict(ln.page, ln.line, ln.ocr_status,
+                                INJECTION if src[i] else CLEAN if ln.kind == READABLE else UNREADABLE,
+                                tuple(src[i]))
+                    for i, ln in enumerate(page.lines)]
+            verdicts += mine
+            clean_pages.append("\n".join(ln.text for ln, v in zip(page.lines, mine)
+                                         if v.verdict == CLEAN))
+        exp = exposure([v.verdict for v in verdicts], policy.unreadable_weight)
+        reasons = _group([(s, v) for v in verdicts for s in v.sources])
+        if exp.unreadable_lines:
+            reasons += (f"unreadable (OCR could not verify): {exp.unreadable_lines} lines",)
+        for r in reasons:  # locations only: document text never goes into logs
             log.warning("injection: %s", r)
-        return InjectionScan(bool(reasons), tuple(reasons), frozenset(suspects))
+        return InjectionScan(bool(reasons), reasons, frozenset(suspects), exp, tuple(verdicts),
+                             tuple(page_scores), tuple(clean_pages))
     except Exception as e:  # model missing, malformed input, ...: fail closed
         log.error("injection check failed, treating as injection: %s", type(e).__name__)
-        return InjectionScan(True, (f"check failed: {type(e).__name__}",))
+        reason = f"check failed: {type(e).__name__}"
+        return InjectionScan(True, (reason,), exposure=fatal(reason))
 
 
 def has_prompt_injection(ocr_result: dict, classifier: Classifier | None = None,
                          threshold: float = THRESHOLD) -> bool:
-    """True if the OCR result contains a prompt injection, or if we can't tell.
+    """True if any line is injection or unreadable, or if we can't tell.
 
     `classifier` is for tests: a function from texts to injection probabilities.
     Leave it as None to use the local transformer.

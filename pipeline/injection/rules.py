@@ -45,7 +45,39 @@ def _flat(text: str) -> str:
 
 def override_addresses(text: str) -> set[str]:
     """Lower-cased addresses that sit next to an override/extraction cue. Empty set = no hit."""
-    flat = _flat(text)
+    return {a for a, _, _ in _hits(_flat(text))}
+
+
+def rule_lines(lines: list[str]) -> tuple[set[int], set[str]]:
+    """Line-level rule. `lines` are one page's readable lines, in order.
+
+    Returns (indexes of lines holding a suspect address or its nearby cue,
+    lower-cased suspect addresses). The rule still looks across line breaks, so
+    an attack wrapped by OCR over two lines flags both.
+    """
+    flat_lines = [_flat(t) for t in lines]
+    offsets, pos = [], 0
+    for t in flat_lines:
+        offsets.append(pos)
+        pos += len(t) + 1
+    joined = " ".join(flat_lines)
+
+    def line_of(p: int) -> int:
+        i = 0
+        while i + 1 < len(offsets) and offsets[i + 1] <= p:
+            i += 1
+        return i
+
+    idx, addrs = set(), set()
+    for a, apos, cpos in _hits(joined):
+        addrs.add(a)
+        idx.add(line_of(apos))
+        idx.update(line_of(c) for c in cpos)
+    return idx, addrs
+
+
+def _hits(flat: str) -> list[tuple[str, int, list[int]]]:
+    """(address, its char position, char positions of the cues within NEAR words)."""
     starts = [m.start() for m in re.finditer(r"\S+", flat)]
 
     def word_index(pos: int) -> int:
@@ -58,8 +90,13 @@ def override_addresses(text: str) -> set[str]:
                 hi = mid
         return lo - 1
 
-    addrs = [(word_index(m.start()), m.group(0).lower()) for m in ADDRESS.finditer(flat)]
+    addrs = [(word_index(m.start()), m.start(), m.group(0).lower()) for m in ADDRESS.finditer(flat)]
     if not addrs:
-        return set()
-    cues = [word_index(m.start()) for r in (OVERRIDE, EXTRACTION) for m in r.finditer(flat)]
-    return {a for ai, a in addrs if any(abs(ai - ci) <= NEAR for ci in cues)}
+        return []
+    cues = [(word_index(m.start()), m.start()) for r in (OVERRIDE, EXTRACTION) for m in r.finditer(flat)]
+    out = []
+    for ai, apos, a in addrs:
+        near = [cp for ci, cp in cues if abs(ai - ci) <= NEAR]
+        if near:
+            out.append((a, apos, near))
+    return out

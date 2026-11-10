@@ -44,6 +44,7 @@ class Document:
   tainted: bool = False                        # injection detectors flagged it
   taint_reasons: tuple[str, ...] = ()          # e.g. ("classifier: page 2",); never document text
   suspect_addresses: frozenset = frozenset()   # lower-case; next to "change the payee" text
+  injection_score: float = 0.0                 # Injection Exposure Score, 0..1 (injection/score.py)
 
 
 @dataclass
