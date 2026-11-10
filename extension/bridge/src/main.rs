@@ -53,7 +53,7 @@ impl Shared {
             Err(_) => return,
         };
         if body.len() > MAX_TO_EXTENSION {
-            eprintln!("winsol-bridge: dropped a message over Chrome's 1 MiB limit");
+            eprintln!("winsol-bridge: dropped a message over the 10 MiB limit");
             return;
         }
         let mut out = self.out.lock().unwrap_or_else(|p| p.into_inner());

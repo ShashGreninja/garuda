@@ -18,8 +18,9 @@ use crate::store::Data;
 
 /// `winsol-protocol/1`.
 pub const VERSION: u64 = 1;
-/// Most the bridge accepts from a client on `engine.sock`.
-pub const MAX_LINE: usize = 900 * 1024;
+/// Most the bridge accepts from a client on `engine.sock`. 10 MiB allows large
+/// approval requests with many payments without hitting the line limit.
+pub const MAX_LINE: usize = 10 * 1024 * 1024;
 /// The extension gives the user 5 minutes on an approval and 10 on a prompt; one read
 /// timeout covers both and a silent peer is treated as a dropped connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(660);
