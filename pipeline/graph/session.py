@@ -34,6 +34,38 @@ class Session:
     prepared: list[PreparedAction] = field(default_factory=list)
     task_texts: list[str] = field(default_factory=list)   # masked user texts of the current task
     emit: Callable[[str], None] = print                    # shows text to the user immediately
+    payee_lookups: dict[str, bool | None] = field(default_factory=dict)  # engine answers, current task only
+
+    # ---- engine lookups (code only; never put into a prompt) ------------------------
+    def payee_saved(self, name: str) -> bool | None:
+        """Is `name` a saved payee? Asked of the policy engine once per name per task."""
+        key = name.strip().lower()
+        if key not in self.payee_lookups:
+            self.payee_lookups[key] = self.sinks["policy_engine"].payee_saved(key)
+        return self.payee_lookups[key]
+
+    def is_wallet(self, name: str) -> bool | None:
+        if not self.directory.available:
+            return None
+        return name in self.directory.wallets
+
+    def is_own_address(self, address: str) -> bool | None:
+        if not self.directory.available:
+            return None
+        return address.lower() in self.directory.own_addresses
+
+    def end_task(self) -> None:
+        """Forget per-task state, so the next task asks the engine afresh."""
+        self.prepared = []
+        self.picks.clear()
+        self.candidates.clear()
+        self.payee_lookups.clear()
+
+    def refresh_directory(self) -> None:
+        """Re-read wallets and masking names after an engine run (it may have saved a new payee)."""
+        fresh = self.sinks["policy_engine"].directory()
+        if fresh.available:
+            self.directory = fresh
 
     def ingest(self, raw: str) -> str | None:
         """Raw user text -> masked text, or raise. The raw text goes no further than this."""

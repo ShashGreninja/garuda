@@ -89,29 +89,48 @@ def test_unsaved_payee_confirm_yes_goes_to_engine_by_name():
     assert outcome == "done" and r.runs[0]["payload"]["payee"] == "carol"
 
 
-def test_typo_suggestion_accepts_the_suggested_name():
+def test_typo_of_a_saved_name_is_a_new_payee_never_a_suggestion():
+    """The pipeline holds no payee list to suggest from: a near-miss is just an unsaved name."""
     c, g, r = chat()
     g.push("router", route()).push("planner", plan("alcie", "1", "ETH"))
-    c.say("pay 1 eth to alcie")
-    _, outcome = c.say("alice")
-    assert outcome == "done" and r.runs[0]["payload"]["payee"] == "alice"
+    reply, outcome = c.say("pay 1 eth to alcie")
+    assert outcome == "asked" and "alcie" in reply and "alice" not in reply
+    _, outcome = c.say("yes")
+    assert outcome == "done" and r.runs[0]["payload"]["payee"] == "alcie"
 
 
-def test_typo_suggestion_accepted_with_yes():
-    """Regression: the suggested name wasn't typed by the user, but a 'yes' must still be enough."""
+def test_prompts_never_contain_the_saved_payee_list():
+    c, g, r = chat(runner=FakeRunner(payees={"alice": ADDR2, "zebedee": ADDR}))
+    g.push("router", route()).push("planner", plan("alice", "1", "ETH"))
+    assert c.say("pay 1 eth to alice")[1] == "done"
+    for call in g.calls:
+        assert "KNOWN PAYEES" not in call["system"]
+        assert "zebedee" not in call["system"] and not any("zebedee" in m for m in call["messages"])
+
+
+def test_engine_is_asked_once_per_name_per_task():
     c, g, r = chat()
-    g.push("router", route()).push("planner", plan("alcie", "1", "ETH"))
-    c.say("pay 1 eth to alcie")
-    reply, outcome = c.say("yes")
-    assert outcome == "done", reply
-    assert r.runs[0]["payload"]["payee"] == "alice"
+    before = r.lists.count("payee")
+    g.push("router", route()).push("planner", plan("alice", "1", "ETH"))
+    assert c.say("pay 1 eth to alice")[1] == "done"
+    # one lookup for 'alice' (validate, prepare and flow_policy share it) + one refresh after the run
+    assert r.lists.count("payee") - before == 2
+    assert c.session.payee_lookups == {}      # forgotten when the task ends
 
 
-def test_typo_suggestion_no_keeps_the_typed_name():
-    c, g, r = chat()
-    g.push("router", route()).push("planner", plan("alcie", "1", "ETH"))
-    c.say("pay 1 eth to alcie")
-    assert c.say("no")[1] == "done" and r.runs[0]["payload"]["payee"] == "alcie"
+def test_payee_saved_by_the_engine_during_a_run_is_masked_afterwards():
+    class SavesCarol(FakeRunner):
+        def __call__(self, cmd, **kw):
+            if cmd[-1] != "list":
+                self.payees["carol"] = ADDR
+            return super().__call__(cmd, **kw)
+
+    c, g, r = chat(runner=SavesCarol())
+    assert "carol" not in c.session.directory.mask_payees
+    g.push("router", route()).push("planner", plan("carol", "1", "ETH"))
+    c.say("pay 1 eth to carol")
+    assert c.say("yes")[1] == "done"
+    assert "carol" in c.session.directory.mask_payees
 
 
 def test_no_to_unsaved_payee_cancels():

@@ -113,10 +113,24 @@ def test_two_calls_exceed_max_calls_per_turn():
     assert e.value.code == "E_UNSUPPORTED"
 
 
-def test_typo_of_saved_name_suggests_but_never_substitutes():
+def test_typo_of_saved_name_is_treated_as_a_new_payee():
     r, call, *_ = run(["pay 2 eth to alcie"], plan("alcie", "2", "ETH"))
-    assert isinstance(r, Confirm) and "alice" in r.question and r.on_yes == {"payee": "alice"}
+    assert isinstance(r, Confirm) and r.flag == "new_payee" and "alice" not in r.question
     assert call["payee"] == "alcie"
+
+
+def test_saved_payee_comes_from_the_engine_not_a_startup_list():
+    runner = FakeRunner()
+    s = make_session(runner=runner)
+    runner.payees["dave"] = ADDR          # saved in the engine after the pipeline started
+    a = ok(["pay 2 eth to dave"], plan("dave", "2", "ETH"), session=s)
+    assert a.args["payee"].source == "saved payee"
+
+
+def test_unreachable_engine_does_not_turn_a_name_into_a_new_payee():
+    s = make_session(runner=FakeRunner(list_ok=False))
+    a = ok(["pay 2 eth to carol"], plan("carol", "2", "ETH"), session=s)
+    assert a.args["payee"].source == "typed by you (not saved)"
 
 
 def test_unsaved_payee_needs_confirmation_then_goes_to_engine_by_name():

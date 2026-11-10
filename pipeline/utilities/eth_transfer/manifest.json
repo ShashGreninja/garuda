@@ -22,5 +22,9 @@
     "payee": "user_pick",
     "amount": "user_pick"
   },
+  "contact_kinds": {
+    "payer": "wallet",
+    "payee": "payee"
+  },
   "cloud": {"planner": true}
 }

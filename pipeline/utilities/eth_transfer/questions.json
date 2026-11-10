@@ -11,7 +11,6 @@
   "payer_unknown": "'{payer}' isn't one of your wallets ({wallets}). Which one should pay?",
   "confirm_amount_words": "Just to check: {amount} {unit}? (yes / no)",
   "confirm_amount_multiple": "You mentioned more than one amount. Send {amount} {unit}{to_text}? (yes / no)",
-  "confirm_suggestion": "I don't have '{payee}' saved. Did you mean '{suggestion}'? Reply yes for '{suggestion}', no to keep '{payee}' (the policy engine will then ask you for its address), or cancel.",
   "confirm_new_payee": "I don't have '{payee}' saved. Continue anyway? The policy engine will ask you for its address and offer to save it. (yes / no)",
   "confirm_own_wallet": "{payee_text} is your own wallet '{wallet}'. Send {amount} {unit} from '{payer}' to it? (yes / no)",
   "confirm_doc_amount": "You said {user_amount} {user_unit}, but the document says {doc_amount} {doc_unit}. Use the document's amount? (yes / no)",

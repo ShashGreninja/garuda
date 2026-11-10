@@ -151,6 +151,53 @@ def test_unlisted_argument_defaults_to_never():
         flow_policy.check(MANIFEST, {"memo": Value("x", Prov.UNTRUSTED, "doc", picked=True)})
 
 
+# ---- flow_policy checks "saved" labels itself (vulnerabilities H8) -----------------------
+CONTACT_MANIFEST = {"untrusted_allowed": {}, "contact_kinds": {"payer": "wallet", "payee": "payee"}}
+
+
+class Contacts:
+    def __init__(self, payees=("alice",), wallets=("savings",), own=("0x" + "11" * 20,)):
+        self.payees, self.wallets, self.own = set(payees), set(wallets), {a.lower() for a in own}
+
+    def payee_saved(self, name):
+        return name in self.payees
+
+    def is_wallet(self, name):
+        return name in self.wallets
+
+    def is_own_address(self, address):
+        return address.lower() in self.own
+
+
+@pytest.mark.parametrize("arg,value", [("payee", "alice"), ("payer", "savings"), ("payee", "0x" + "11" * 20)])
+def test_confirmed_contact_labels_pass(arg, value):
+    assert flow_policy.check(CONTACT_MANIFEST, {arg: Value(value, Prov.CONTACT, "saved")}, Contacts()) == []
+
+
+@pytest.mark.parametrize("arg,value", [("payee", "mallory"), ("payer", "mallory"), ("payee", EVIL)])
+def test_a_handler_lying_about_saved_data_is_blocked(arg, value):
+    with pytest.raises(PipelineError) as e:
+        flow_policy.check(CONTACT_MANIFEST, {arg: Value(value, Prov.CONTACT, "saved")}, Contacts())
+    assert e.value.code == "E_CONTACT_UNCONFIRMED"
+
+
+def test_contact_label_is_blocked_when_it_cannot_be_checked():
+    v = {"payee": Value("alice", Prov.CONTACT, "saved")}
+    for manifest, contacts in ((CONTACT_MANIFEST, None), (MANIFEST, Contacts())):
+        with pytest.raises(PipelineError) as e:
+            flow_policy.check(manifest, v, contacts)
+        assert e.value.code == "E_CONTACT_UNCONFIRMED"
+
+
+def test_contact_label_is_blocked_when_the_engine_is_unreachable():
+    class Down(Contacts):
+        def payee_saved(self, name):
+            return None
+
+    with pytest.raises(PipelineError):
+        flow_policy.check(CONTACT_MANIFEST, {"payee": Value("alice", Prov.CONTACT, "saved")}, Down())
+
+
 # ---- leaks -------------------------------------------------------------------------------
 def test_secret_in_a_clarification_answer_is_dropped_and_task_survives():
     c, g, r = chat()

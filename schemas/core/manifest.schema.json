@@ -25,6 +25,10 @@
       "type": "object",
       "additionalProperties": {"enum": ["never", "user_pick", "flagged"]}
     },
+    "contact_kinds": {
+      "type": "object",
+      "additionalProperties": {"enum": ["wallet", "payee"]}
+    },
     "cloud": {
       "type": "object",
       "additionalProperties": false,

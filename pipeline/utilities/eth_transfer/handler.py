@@ -5,7 +5,9 @@ plain code:
 - grounding: the amount, unit and payee name must appear in what the user typed
   for this task (masked text, so addresses are tokens);
 - vague payees ("this person"), ENS names, invalid names -> ask;
-- unsaved payees and likely typos -> confirm, never substitute silently;
+- unsaved payees -> confirm (asked of the policy engine per name; the payee list
+  is never in a prompt, and a near-miss name is never substituted). The engine
+  then asks for the address and offers to save it;
 - own wallet as payee -> confirm; same wallet as payer and payee -> stop;
 - amounts as words, several amounts, document vs typed amount -> confirm;
 - unsupported requests (tokens, fiat, other networks, "all my ETH", schedules,
@@ -15,7 +17,6 @@ schemas/engine/request.schema.json.
 """
 from __future__ import annotations
 
-import difflib
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -206,7 +207,6 @@ class EthTransfer:
     def validate(self, call: dict, flags: set[str], session) -> Check:
         texts = session.task_texts
         joined = "\n".join(texts)
-        d = session.directory
         kind, payee = call.get("payee_kind"), call.get("payee")
         amount, unit = call.get("amount"), call.get("unit")
         amount_text = f"{amount} {unit}" if amount and unit else (f"{amount}" if amount else "the payment")
@@ -223,10 +223,7 @@ class EthTransfer:
                 return Missing(["payee"], self.q["payee_ens"].format(payee=payee))
             if not NAME_RE.fullmatch(payee):
                 return Missing(["payee"], self.q["payee_invalid"].format(payee=payee[:40]))
-            # A name the user accepted from our own suggestion (a saved payee) needn't be typed.
-            if not _contains_phrase(joined, payee) and not (
-                "suggested_payee" in flags and payee in d.payees
-            ):
+            if not _contains_phrase(joined, payee):
                 return Missing(["payee"], self.q["payee_ungrounded"].format(amount_text=amount_text))
         elif kind == "address":
             if session.vault.get(payee) is None:
@@ -295,22 +292,16 @@ class EthTransfer:
                 return Confirm("own_wallet", self.q["confirm_own_wallet"].format(
                     payee_text=payee if kind == "address" else f"'{payee}'", wallet=own,
                     amount=amount, unit=unit, payer=payer_name))
-        elif kind == "name" and d.available and payee not in d.payees and "new_payee" not in flags:
-            close = difflib.get_close_matches(payee, d.payees, n=1, cutoff=0.75)
-            if close:
-                return Confirm(
-                    "suggested_payee",
-                    self.q["confirm_suggestion"].format(payee=payee, suggestion=close[0]),
-                    on_yes={"payee": close[0]}, on_no={}, answers={close[0]: {"payee": close[0]}},
-                    flag_no="new_payee",
-                )
+        elif kind == "name" and "new_payee" not in flags and session.payee_saved(payee) is False:
+            # None (engine unreachable) is not "unsaved": the engine checks the name again when it runs.
             return Confirm("new_payee", self.q["confirm_new_payee"].format(payee=payee))
         return Ok()
 
     @staticmethod
     def _own_wallet(call: dict, session) -> str | None:
         d = session.directory
-        if call.get("payee_kind") == "name" and call["payee"] in d.wallets and call["payee"] not in d.payees:
+        if (call.get("payee_kind") == "name" and call["payee"] in d.wallets
+                and session.payee_saved(call["payee"]) is not True):
             return call["payee"]
         if call.get("payee_kind") == "address":
             entry = session.vault.get(call["payee"])
@@ -326,7 +317,7 @@ class EthTransfer:
         notes: list[str] = []
         own = self._own_wallet(call, session)
         if kind == "name" and own is None:
-            saved = payee in session.directory.payees
+            saved = session.payee_saved(payee) is True
             payee_v = Value(payee, Prov.CONTACT if saved else Prov.USER,
                             "saved payee" if saved else "typed by you (not saved)")
             payee_out = payee
