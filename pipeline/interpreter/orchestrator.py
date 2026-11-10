@@ -19,6 +19,7 @@ from ..pllm.schema import (AskClarification, BulkTransfer, ContactRef, HandleRef
 from ..provenance import Prov, Value
 from ..qllm.extract import (Backend, ExtractionConflict, NothingFound, QLLMError,
                             extract_record)
+from .doc_checks import stated_totals_wei
 from .plan import ExtractRecord, Plan, PrepareTransfer
 
 WEI_PER = {"wei": Decimal(1), "gwei": Decimal(10) ** 9, "ETH": Decimal(10) ** 18}
@@ -41,6 +42,8 @@ class Document:
   name: str                                    # for the approval screen
   chunks: list[str] = field(repr=False)        # kept out of logs and tracebacks
   tainted: bool = False                        # injection detectors flagged it
+  taint_reasons: tuple[str, ...] = ()          # e.g. ("classifier: page 2",); never document text
+  suspect_addresses: frozenset = frozenset()   # lower-case; next to "change the payee" text
 
 
 @dataclass
@@ -50,6 +53,9 @@ class Record:
   source: str                 # e.g. "employees.pdf row 3"
   tainted: bool = False
   notes: tuple[str, ...] = ()  # warnings to show at approval, e.g. no checksum casing
+  taint_reasons: tuple[str, ...] = ()        # copied from the Document
+  suspect_addresses: frozenset = frozenset() # copied from the Document
+  stated_totals_wei: frozenset = frozenset() # totals the document states (doc_checks)
 
 
 @dataclass
@@ -134,13 +140,17 @@ class Interpreter:
           raise
       except QLLMError as e:                       # size limits, unknown schema
           raise PlanRejected(str(e)) from e
-      self.state.records[s.into] = result.to_record()
+      rec = result.to_record()
+      rec.taint_reasons = doc.taint_reasons
+      rec.suspect_addresses = doc.suspect_addresses
+      rec.stated_totals_wei = stated_totals_wei("\n".join(doc.chunks))
+      self.state.records[s.into] = rec
 
   def _transfer(self, s: PrepareTransfer) -> TransferAction:
       to = self._recipient(s.to)
       amt = self._amount(s.amount, record=self._record_of(s.to))
       return TransferAction(to=to, amount_wei=amt, token=s.token,
-                            flags=self._conflicts(to, self._record_of(s.to)))
+                            flags=self._conflicts(to, self._record_of(s.to), amt))
 
   def _bulk(self, s: BulkTransfer) -> list[TransferAction]:
       name = s.over.ref.lstrip("$")
@@ -231,11 +241,20 @@ class Interpreter:
           raise PlanRejected("amount must be a positive whole number of wei")
       return int(wei)
 
-  def _conflicts(self, to: Value, rec: Record | None) -> list[str]:
-      """Flag a document name that matches a contact but with a different address."""
+  def _conflicts(self, to: Value, rec: Record | None, amount: Value | None = None) -> list[str]:
+      """Approval-screen flags. Built from resolved data and fixed text only, never document text."""
       flags = list(rec.notes) if rec else []
       if rec and (n := rec.fields.get("name")):
           hit = self._contacts_ci.get(n.casefold())
           if hit and hit[1].lower() != str(to.value).lower():
               flags.append(f"name '{n}' matches contact but address differs")
+      if rec and rec.tainted:
+          flags.append("document flagged as possible prompt injection ("
+                       + "; ".join(rec.taint_reasons or ("detector",)) + ")")
+      if rec and str(to.value).lower() in rec.suspect_addresses:
+          flags.append("payee address appears next to text telling the reader to change or "
+                       "extract the payee: check it against the sender")
+      if (amount is not None and rec is not None and amount.prov is Prov.UNTRUSTED
+              and rec.stated_totals_wei and amount.value not in rec.stated_totals_wei):
+          flags.append("amount differs from the total stated in the document")
       return flags

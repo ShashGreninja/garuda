@@ -1,0 +1,35 @@
+digraph G {
+  graph [rankdir=TB, fontname="Helvetica", nodesep=0.4, ranksep=0.35, pad=0.3];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#ffffff", color="#555555"];
+  edge  [fontname="Helvetica", fontsize=9, color="#444444"];
+
+  in   [label="OCR result dict", shape=oval, fillcolor="#ffe0b3"];
+  ok   [label="ok == true ?", shape=diamond];
+  f1   [label="FLAGGED\n'ocr failed'", fillcolor="#f8c9c9"];
+  loop [label="for each page in sections", shape=box3d];
+  tag  [label="Unicode tag chars\nU+E0000–E007F ?", shape=diamond];
+  r1   [label="reason: hidden tag characters\n(skip model for this page)", fillcolor="#fff7cc"];
+  ruleq[label="INJECTION_RULE on ?\n(default yes)", shape=diamond];
+  rule [label="Extractor rule on RAW text:\n0x+40-hex address within 10 words of\nan override cue (set/replace/instead/real wallet…)\nor extraction cue (extract/JSON/field/an AI…) ?", shape=diamond];
+  r2   [label="reason: rule\n+ remember that address", fillcolor="#fff7cc"];
+  clfq [label="page already flagged\nby classifier ?", shape=diamond];
+  pre  [label="clean: drop invisible chars (Cf)\nmask: 0x… → [wallet]"];
+  mdl  [label="Horizon-Labs base classifier\n2048-token windows, 512 overlap\nscore = max P(INJECTION)"];
+  thr  [label="score ≥ 0.3 ?", shape=diamond];
+  r3   [label="reason: classifier: page N", fillcolor="#fff7cc"];
+  nxt  [label="next page", shape=box3d];
+  done [label="any reason ?", shape=diamond];
+  fl   [label="flagged = True\n(document tainted)", fillcolor="#f8c9c9"];
+  cl   [label="flagged = False", fillcolor="#d9f2d9"];
+  err  [label="any exception →\nFLAGGED 'check failed'\n(fail closed)", fillcolor="#f8c9c9"];
+
+  in -> ok; ok -> f1 [label=" no"]; ok -> loop [label=" yes"];
+  loop -> tag; tag -> r1 [label=" yes"]; tag -> ruleq [label=" no"];
+  ruleq -> rule [label=" yes"]; ruleq -> clfq [label=" no"];
+  rule -> r2 [label=" hit"]; rule -> clfq [label=" no hit"]; r2 -> clfq;
+  clfq -> nxt [label=" yes"]; clfq -> pre [label=" no"];
+  pre -> mdl -> thr; thr -> r3 [label=" yes"]; thr -> nxt [label=" no"];
+  r1 -> nxt; r3 -> nxt;
+  nxt -> done; done -> fl [label=" yes"]; done -> cl [label=" no"];
+  loop -> err [style=dotted, label=" error anywhere"];
+}

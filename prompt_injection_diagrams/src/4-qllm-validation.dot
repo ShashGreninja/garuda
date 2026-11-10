@@ -1,0 +1,28 @@
+digraph G {
+  graph [rankdir=TB, fontname="Helvetica", nodesep=0.5, ranksep=0.4, pad=0.3];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#ffffff", color="#555555"];
+  edge  [fontname="Helvetica", fontsize=9, color="#444444"];
+
+  chunk [label="chunk text\n(≤ 8000 chars)", shape=oval, fillcolor="#ffe0b3"];
+  amb   [label="> 1 distinct address\nin the chunk ?", shape=diamond];
+  conf0 [label="ExtractionConflict\n→ STOP", fillcolor="#f8c9c9"];
+  raw   [label="Q-LLM raw JSON\n{address, amount, unit, name}", fillcolor="#ffe0b3"];
+  sch   [label="matches schema ?", shape=diamond];
+  cmp   [label="address, amount,\nunit all filled ?", shape=diamond];
+  vp    [label="validate_payment:\n0x+40 hex · EIP-55 ok ·\npositive decimal · ETH/gwei/wei ·\nwhole wei · name ≤ 64", shape=diamond];
+  gr    [label="address + amount appear\nverbatim in the chunk ?", shape=diamond];
+  cand  [label="candidate"];
+  skip  [label="diagnostic:\nskip chunk", fillcolor="#eeeeee"];
+  merge [label="all candidates: same\naddress and same wei ?", shape=diamond];
+  okx   [label="one Extraction →\nRecord (UNTRUSTED)", fillcolor="#ffe0b3"];
+  conf  [label="ExtractionConflict\n→ STOP", fillcolor="#f8c9c9"];
+  nf    [label="NothingFound\n→ STOP", fillcolor="#f8c9c9"];
+
+  chunk -> amb; amb -> conf0 [label=" yes"]; amb -> raw [label=" no"];
+  raw -> sch; sch -> cmp [label=" yes"]; sch -> skip [label=" no"];
+  cmp -> vp [label=" yes"]; cmp -> skip [label=" no"];
+  vp -> gr [label=" valid"]; vp -> skip [label=" invalid"];
+  gr -> cand [label=" yes"]; gr -> skip [label=" no"];
+  cand -> merge; merge -> okx [label=" yes"]; merge -> conf [label=" no"];
+  skip -> nf [style=dashed, label=" no candidates\nin any chunk"];
+}
