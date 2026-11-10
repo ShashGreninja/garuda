@@ -498,6 +498,7 @@ pub fn ledger_receipt(o: &Outcome) -> Option<Receipt> {
         tx_hash: hash.to_string(),
         block: 0,
         gas_used: 0,
+        gas_price_wei: None,
         success,
     };
     match o {
@@ -579,6 +580,7 @@ mod tests {
                     tx_hash: "0xh".into(),
                     block: 1,
                     gas_used: 1,
+                    gas_price_wei: None,
                     success,
                 },
                 logs,

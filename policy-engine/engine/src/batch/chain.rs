@@ -407,6 +407,7 @@ fn parse_sent(text: &str) -> Result<Sent> {
             tx_hash: tx_hash.to_string(),
             block: json_u64(get("blockNumber")?)?,
             gas_used: json_u64(get("gasUsed")?)?,
+            gas_price_wei: None,
             success: json_u64(get("status")?)? != 0,
         },
         contract,

@@ -80,8 +80,12 @@ cargo run -- payee list
 ## Run a payment
 
 ```sh
-cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia
+cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia --tag food
 ```
+
+`--tag` is the category the user picked before the payment. If the tag does not exist, a
+terminal run offers to create it. A script must add it first with `tag add`. Without `--tag`,
+the payment is recorded under `uncategorized`.
 
 The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
 
@@ -96,6 +100,58 @@ cargo run -- clear-pending --network sepolia
 ```
 
 The command looks up each pending payment's transaction hash, or a hash you give it. If there's no receipt, you say whether it was paid. Answering "not paid" needs the policy password.
+
+## History and tags
+
+A single-payment `run` (and `next` for a `pay` request) is recorded in SQLite before it is
+broadcast, then updated from the receipt. The default file is
+`$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to
+`~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file.
+
+The weekly cap still counts the ledger in `store.json` for every command, so it also covers
+multi-payee and batch payments, which do not write a history row yet (D66, I34).
+
+Tags are a flat list owned by the user. Add one before a payment:
+
+```sh
+cargo run -- tag add food
+cargo run -- tag list
+cargo run -- tag remove food
+```
+
+`tag remove` hides the tag and keeps it on past payments. If you pass `run --tag` a tag that
+doesn't exist yet, the engine asks at the terminal whether to create it, and saves it only if
+you approve the payment.
+
+Read the history:
+
+```sh
+cargo run -- log
+cargo run -- log --since 7d --tag food
+cargo run -- log --month 2026-06
+cargo run -- log --payee alice --status pending
+cargo run -- log --tx 0x...
+cargo run -- log --json
+cargo run -- log --csv
+```
+
+`--since` and `--until` accept a span (`7d`, `24h`, `30m`), a date (`2026-06-30`), a month
+(`2026-06`) or a year (`2026`). `--until` is exclusive. Times are stored in UTC, so convert
+the user's local window to UTC before you pass it in.
+
+`log` opens the database read-only, so it cannot change a payment or a cap. `reconcile` is the
+only command in the history database outside `run` that writes:
+
+```sh
+cargo run -- reconcile --network sepolia
+cargo run -- reconcile --network sepolia --accept-reverted
+```
+
+It checks pending payments that have a transaction hash and leaves the rest alone. A pending
+row has a hash when `cast send` failed after printing a receipt. A reverted receipt changes the
+row only with `--accept-reverted`, which asks for the policy password, because one RPC provider
+must not be able to rewrite the record by itself. `reconcile` writes to the history and nothing
+else, so to settle the pending entry that still counts toward the cap, use `clear-pending`.
 
 ## Run as a separate user (spool)
 
@@ -232,7 +288,7 @@ Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycl
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-`tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`.
+`tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`. The `storage` and `log` unit tests use a temporary database and need no chain.
 
 `tests/spool.rs` runs `policy-engine next` on a temporary spool with no chain. It covers an empty inbox, an invalid request, a `recurring` request and a `pay` that fails before signing, and checks the `share/directory.json` export.
 
@@ -244,11 +300,13 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cd ../contracts && forge test
 ```
 
-## Store
+## Store and history
 
-The default path is `$XDG_CONFIG_HOME/policy-engine/store.json`, falling back to `~/.config/policy-engine/store.json`. Use `--store <path>` to choose another file.
+Config lives in `$XDG_CONFIG_HOME/policy-engine/store.json`, falling back to `~/.config/policy-engine/store.json`. Use `--store <path>` for another file. It holds the payer and payee lists, caps, the Argon2id hash of the policy password, and the spend ledger the weekly cap counts.
 
-The store is written with `0600` permissions, locked for the duration of a run, and never committed. It contains the payer and payee lists, caps, the Argon2id hash of the policy password, and the spend ledger.
+History lives in `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file. It holds transaction rows, tags and attachment pointers, and the ledger is copied into it once on the first run.
+
+Both files are written with `0600` permissions and are never committed.
 
 When the engine runs as its own user, every save also writes `share/directory.json`, which holds the payer and payee names and addresses and nothing else. The pipeline reads saved names from there.
 

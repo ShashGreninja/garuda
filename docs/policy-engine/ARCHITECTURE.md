@@ -14,9 +14,13 @@ pipeline output (JSON file)
       any no → prompt::over_cap_warning for each → one password::authorize_override
            → policy::allows(true) for each    or cancel
   one payment:
+  → storage::Writer::open  open SQLite history; import the old config ledger once
+  → tag selection          the user's tag; an unknown tag is offered for creation
   → cast::preflight        chain-id, balance, gas price and estimate
-  → approval::render + confirm
-  → store.reserve → cast::send → store.settle   sent / reverted (unknown stays pending)
+  → approval::render(tags) + confirm
+  → history.reserve        history row written as pending
+  → store.reserve → cast::send → history.settle + store.settle   sent / reverted
+                           (an unknown outcome stays pending in both)
   several payments (f020203, see "Multi-payee pay runs" below):
   → multi::run             saved mode (A, B, B.1, B.2) → decider → live estimates →
                            one approval screen with the mode reminder ([m] needs the
@@ -41,12 +45,14 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
 | `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
+| `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
+| `log.rs` | f030201 | `log` query and format paths, `reconcile` |
 | `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
 
-Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, engine side implemented in D60: `policy-engine next`, global `--spool` (default `$HOME/spool`), `share/directory.json` export, `request` hash on ledger entries).
+Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, engine side implemented in D60: `policy-engine next`, global `--spool` (default `$HOME/spool`), `share/directory.json` export, `request` hash on ledger entries). History, tags and `reconcile` are planned in [PLAN-f030201.md](PLAN-f030201.md) (D61-D65); D58 removed the older branch plans.
 
 ## Input contract
 
@@ -74,7 +80,7 @@ Each name maps to one address, and each address to one name.
 
 ## Caps and the policy password
 
-- **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment.
+- **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment. It is counted from the config ledger in `store.json`, for single payments, multi-payee runs and batch runs alike (D66).
 - **Over a cap:** the engine shows a warning, then offers `[Enter policy password]` or `[Cancel]`. Three wrong tries cancel the transaction.
 - **Password storage and entry:** only an Argon2id PHC hash is stored. The password is read without echo from a terminal only, with no flag, env var or pipe path. It is held in `Zeroizing<String>`.
 - **What needs the password:** overriding a cap, raising or removing a cap, removing a payee or changing its address, and changing the password.
@@ -152,7 +158,7 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55).
+- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55). The history row for a single payment is written pending too. When cast exits non-zero after printing a receipt, `cast::send` returns `cast::Unconfirmed` and `main.rs` stores its hash on that row, so `reconcile` can check it (D67). A row without a hash stays pending in the history; `clear-pending` settles the ledger entry only (I32).
 
 `cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
 
@@ -161,9 +167,20 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - `tests/render.rs`: exact snapshots for a known payee within caps, a one-off payee, and a password override. Every snapshot asserts that both full addresses appear.
 - `tests/anvil.rs`: one serialized test that starts anvil, points `HOME` at a throwaway directory, creates a keystore there with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, a mismatched `--from`, and sending the most preflight allows.
 
-## Store and ledger
+## Store and history
 
-`$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it). It is never committed.
+Two files, two jobs.
+
+| File | Holds | Path |
+|---|---|---|
+| `store.json` | Configuration: payers, payees, never-ask list, password hash, and the ledger the weekly cap counts | `$XDG_CONFIG_HOME/policy-engine/store.json` (fallback `~/.config`; `--store`) |
+| `policy-engine.db` | Transaction history for `log`, the tag list, and `reconcile` | `$XDG_STATE_HOME/policy-engine/policy-engine.db` (fallback `~/.local/state`; `--db`) |
+
+Both are never committed.
+
+### `store.json` (config)
+
+`$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it).
 
 - **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for the whole run, because locking `store.json` itself would be lost on rename. A second run fails straight away instead of waiting.
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
@@ -171,6 +188,48 @@ Step 3 exists because `cast estimate` fails with a raw RPC error when the accoun
 - **`neverAsk`:** a list of normalised names and addresses.
 - **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?}`. `request` is the SHA-256 of the spool request the payment came from (`policy-engine next`, D60), for audit only. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
 - **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
+
+### `policy-engine.db` (history)
+
+`$XDG_STATE_HOME/policy-engine/policy-engine.db` (falls back to `~/.local/state`; `--db` overrides it). It records payments for `log`, `tag` and `reconcile`; the weekly cap does not read it (D61, D66).
+
+- **On disk:** directory `0700`, database `0600`, `journal_mode=WAL`, `synchronous=FULL`, `busy_timeout=5s`, foreign keys on. Schema version lives in `PRAGMA user_version`. The `-wal` and `-shm` files are chmodded to `0600` after every write.
+- **Two connections:** `storage::Writer` is the only writer (`reserve`, `settle`, tag admin, `reconcile`). `storage::Reader` opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`, so `log` cannot change a row and therefore cannot change a cap.
+- **Tables:** `transactions`, `tags`, `transaction_tags`, `attachments`, `meta`.
+- **Money:** `amount_atomic` is an exact decimal `TEXT`; `amount_gwei` is an `INTEGER` for SQL aggregates. SQLite has no unsigned 256-bit integer, and `SUM` on wei either overflows `i64` above 9.22 ETH or loses precision through `REAL`.
+- **Fields deliberately absent:** `direction` (received ETH gets its own database), fiat values, timezone columns, tag hierarchy, and any LLM confidence/model metadata. See [INADEQUACIES.md](INADEQUACIES.md).
+- **Time:** `occurred_at` and `created_at` are Unix seconds in UTC. The client converts an IST calendar window to a UTC range before querying; the engine never guesses a timezone.
+- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal, and saved only once the payment is approved; a script must add it first with `tag add`. Hiding a tag keeps its history.
+- **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a pending row instead of a missing one. `reconcile` can settle it only once it has a hash: a send that failed after cast printed a receipt (D67), or a legacy import.
+- **Approver:** `SUDO_USER`, falling back to `USER`, so a run through the `pe` wrapper records the human, not `policy-engine` (D67).
+- **Attachments:** rows point at files outside the database (`path`, `sha256`, `size`). Nothing writes them yet.
+- **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` once, tagged `uncategorized`, so `log` shows payments made before the upgrade.
+
+### History commands
+
+```
+policy-engine tag add food
+policy-engine tag list
+policy-engine tag remove food          # hides it; history keeps the tag
+
+policy-engine log                      # last 20
+policy-engine log --since 7d --tag food
+policy-engine log --month 2026-06
+policy-engine log --payee alice --status pending
+policy-engine log --tx 0x…             # full row plus attachments
+policy-engine log --json | jq
+policy-engine log --csv > payments.csv
+
+policy-engine reconcile                # pending rows with a hash → sent; a reverted receipt is held
+policy-engine reconcile --accept-reverted   # also marks reverted rows (asks for the policy password)
+```
+
+`log` only reads. `reconcile` is the one write path in the history database outside `run`; it
+looks up pending rows older than 120 seconds by default and asks `cast receipt`. A reverted
+receipt only changes the row with `--accept-reverted` and the policy password, because one RPC
+provider must not be able to rewrite the record on its own. `reconcile` changes the history
+only: the weekly cap follows the config ledger, so `policy-engine clear-pending` is what
+settles it (D55, D66, D67).
 
 ## How RPC works
 

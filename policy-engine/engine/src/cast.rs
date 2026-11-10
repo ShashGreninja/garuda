@@ -220,16 +220,37 @@ pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> 
         // Never treat a failed cast as success. If it printed a receipt anyway, name the
         // hash so the user can look it up; the ledger entry stays pending either way.
         if let Ok(r) = parse_receipt(&stdout) {
-            bail!(
-                "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
-                out.status,
-                r.tx_hash
-            );
+            return Err(Unconfirmed {
+                status: out.status,
+                tx_hash: r.tx_hash,
+            }
+            .into());
         }
         return Err(cast_failed(&stdout, out.status, net));
     }
     parse_receipt(&stdout)
 }
+
+/// `cast send` exited non-zero after printing a receipt, so the transaction was broadcast
+/// but its outcome is not trusted. `run` keeps the hash on the pending history row so
+/// `reconcile` can check it (D67). `tx_hash` passed `parse_hash`.
+#[derive(Debug)]
+pub struct Unconfirmed {
+    pub status: ExitStatus,
+    pub tx_hash: String,
+}
+
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
+            self.status, self.tx_hash
+        )
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let out = Command::new("cast")
@@ -333,11 +354,12 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
         .get("transactionHash")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("cast printed no transactionHash, so nothing was broadcast"))?;
+    let tx_hash = parse_hash(tx_hash).context("transactionHash")?;
     let status = v
         .get("status")
         .ok_or_else(|| anyhow!("cast receipt has no status"))?;
     Ok(Receipt {
-        tx_hash: tx_hash.to_string(),
+        tx_hash,
         block: json_u64(
             v.get("blockNumber")
                 .ok_or_else(|| anyhow!("cast receipt has no blockNumber"))?,
@@ -346,8 +368,18 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
             v.get("gasUsed")
                 .ok_or_else(|| anyhow!("cast receipt has no gasUsed"))?,
         )?,
+        gas_price_wei: v
+            .get("effectiveGasPrice")
+            .or_else(|| v.get("gasPrice"))
+            .and_then(|p| json_u256(p).ok()),
         success: json_u64(status)? != 0,
     })
+}
+
+/// Reads one receipt over RPC. Used by `policy-engine reconcile`, never by `run`.
+pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
+    let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
+    parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// cast prints quantities as hex strings in --json, but accept decimal and JSON numbers too.
@@ -370,6 +402,36 @@ fn parse_u64(s: &str) -> Result<u64> {
         s.parse()
             .with_context(|| format!("bad decimal quantity {s:?}"))
     }
+}
+
+fn json_u256(v: &Value) -> Result<U256> {
+    match v {
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                U256::from_str_radix(hex, 16).with_context(|| format!("bad hex quantity {s:?}"))
+            } else {
+                U256::from_str_radix(s, 10).with_context(|| format!("bad decimal quantity {s:?}"))
+            }
+        }
+        Value::Number(n) => U256::from_str_radix(&n.to_string(), 10)
+            .with_context(|| format!("bad receipt number {n}")),
+        other => bail!("expected a receipt quantity, got {other}"),
+    }
+}
+
+/// A transaction hash is exactly 32 bytes of hex. The value reaches SQLite and the
+/// terminal, so a hostile RPC cannot use it to carry control characters.
+fn parse_hash(s: &str) -> Result<String> {
+    let s = s.trim();
+    let hex = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or("");
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{s:?} is not a 32-byte 0x transaction hash");
+    }
+    Ok(format!("0x{}", hex.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -436,21 +498,35 @@ mod tests {
 
     #[test]
     fn receipts_keep_reverts_apart_from_failures() {
-        let ok = parse_receipt(
-            r#"{"transactionHash":"0xabc","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}"#,
-        )
+        let ok_hash = format!("0x{}", "a".repeat(64));
+        let ok = parse_receipt(&format!(
+            r#"{{"transactionHash":"{ok_hash}","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}}"#
+        ))
         .unwrap();
         assert!(ok.success);
         assert_eq!((ok.block, ok.gas_used), (2, 21_000));
+        assert_eq!(ok.tx_hash, ok_hash);
 
-        let reverted = parse_receipt(
-            r#"{"transactionHash":"0xdef","blockNumber":3,"gasUsed":21000,"status":"0x0"}"#,
-        )
+        let reverted_hash = format!("0x{}", "b".repeat(64));
+        let reverted = parse_receipt(&format!(
+            r#"{{"transactionHash":"{reverted_hash}","blockNumber":3,"gasUsed":21000,"status":"0x0"}}"#
+        ))
         .unwrap();
         assert!(!reverted.success);
 
         // An error envelope has no transaction hash, so it is not a receipt.
         assert!(parse_receipt(r#"{"success":false,"errors":[{"message":"boom"}]}"#).is_err());
+        // A short or non-hex hash must never reach SQLite or the terminal.
+        assert!(
+            parse_receipt(
+                r#"{"transactionHash":"0xabc","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+            )
+            .is_err()
+        );
+        assert!(parse_receipt(
+            r#"{"transactionHash":"0x\u001b[31mred","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+        )
+        .is_err());
     }
 
     #[test]

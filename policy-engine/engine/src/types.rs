@@ -2,6 +2,7 @@
 //! Changing anything here affects both branches: tell the other side first.
 
 use alloy_primitives::{Address, U256};
+use serde::Serialize;
 
 /// What a pipeline output asks for, after parsing and validation (see `input/`).
 /// The variant comes from the file's `intent`; screens and policy branch on the variant,
@@ -82,13 +83,14 @@ pub struct ResolvedTx {
     pub cap_breaches: Vec<CapBreach>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CapKind {
     PerTx,
     Weekly,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CapBreach {
     pub kind: CapKind,
     pub cap_wei: U256,
@@ -116,6 +118,8 @@ pub struct Receipt {
     pub tx_hash: String,
     pub block: u64,
     pub gas_used: u64,
+    /// What the chain actually charged per gas. `None` when cast did not print it.
+    pub gas_price_wei: Option<U256>,
     /// False when the transaction was mined but reverted.
     pub success: bool,
 }

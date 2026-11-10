@@ -10,7 +10,9 @@ use crate::input::{fmt_eth, fmt_units};
 use crate::types::{CapKind, Network, Preflight, ResolvedTx};
 
 /// Plain-English summary plus a before/after figure. Pure, so it can be snapshot-tested.
-pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
+/// `tags` are the categories the user picked before the payment; they are shown so the
+/// approval covers what will be recorded, not only what will be sent.
+pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network, tags: &[String]) -> String {
     // Gas is at most units x max fee; the chain charges the real base fee + tip, which is
     // lower. Preflight has already checked that amount + max gas fits. Saturating maths here
     // only matters if a caller builds a Preflight by hand; it must never panic the screen.
@@ -28,6 +30,9 @@ pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
         tx.payee_name.as_deref().unwrap_or("one-off payee")
     ));
     lines.push(format!("        {}", tx.payee_address));
+    if !tags.is_empty() {
+        lines.push(format!("  Tag   {}", tags.join(", ")));
+    }
 
     lines.push(String::new());
     lines.push(format!(
@@ -61,7 +66,7 @@ pub fn render(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> String {
 /// A single payment gets the `render` screen unchanged.
 pub fn render_all(txs: &[ResolvedTx], pres: &[Preflight], net: &Network) -> String {
     if let ([tx], [pre]) = (txs, pres) {
-        return render(tx, pre, net);
+        return render(tx, pre, net, &[]);
     }
     let payments = txs
         .iter()

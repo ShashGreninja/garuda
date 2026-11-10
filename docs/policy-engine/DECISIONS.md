@@ -388,3 +388,49 @@ The pipeline writes either a name or an address into `payee`:
 - **Fixes:** INADEQUACIES #21 (`batch.json`) and #26 (`settings.json`) are removed: they now share #1's protection, and #1 is narrowed to installs that skip the setup script.
 - **Rejected:** filing by exit code (can't tell a denial from a revert); leaving a refused file in `inbox/` (blocks the queue); exporting for any `--store` path (tests would write into the developer's `~/share`).
 - **Status:** implemented (I11). The setup script is syntax-checked but not yet run as root.
+
+### D61. Payment history moves to SQLite, in its own file (2026-11-09)
+- **Choice:** history lives in `$XDG_STATE_HOME/policy-engine/policy-engine.db`. `store.json` keeps configuration (payers, payees, password hash) and the ledger it already had. A single-payment `run` also writes a history row, so `log`, the tag list and `reconcile` have a queryable record; `store.json`'s ledger is copied into `transactions` once by `import_legacy`, tagged `uncategorized`, so `log` shows payments made before the upgrade.
+- **Why:** every `reserve`/`settle` rewrote the whole JSON file, there was no read command, and the same list served both the cap and any future audit. SQLite gives indexes, concurrent readers and a real query language without running a server. Keeping the file separate means the config lock does not block a `log` read.
+- **Read/write split:** `storage::Reader` opens `SQLITE_OPEN_READ_ONLY` with `query_only=ON`; only `storage::Writer` may insert or update. A bug in the read path cannot change a weekly cap.
+- **Dependency:** `rusqlite` with the `bundled` feature, so the build carries its own SQLite and does not need a system package.
+- **Write-ahead:** kept from D8. `reserve` commits before broadcast and `settle` fills the receipt, so a crash leaves a pending row that `reconcile` can settle.
+- **Refined by:** D66, which leaves the weekly cap on the config ledger after the f0302 merge.
+
+### D62. Tags are chosen before the payment and are a flat, user-owned list (2026-11-09)
+- **Choice:** `run --tag` carries the tag the user picked. `tags` and `transaction_tags` are a many-to-many pair, so one payment can carry several. Unknown tags are offered for creation at a terminal; a script must add one first with `tag add`. `uncategorized` is seeded, and `tag remove` hides a tag instead of deleting it.
+- **Why:** the user selects the tag, so the LLM never classifies a payment and there is nothing to audit or reclassify. A flat list matches how the user names their own categories; a hierarchy would be an invented structure. Storing several tags keeps `food` plus `subscription` possible.
+- **Rejected:** `parent_id`, aliases, tag kinds, `confidence`, `llm_model`, `llm_prompt_version` and `raw_label`. They only make sense if an LLM assigns the tag.
+
+### D63. Time is stored in UTC; the client converts the calendar window (2026-11-09)
+- **Choice:** `occurred_at` and `created_at` are Unix seconds. The client turns "June" or "the past 4 days" into a `[from, to)` UTC range before querying. No `tz_name`, `tz_offset_minutes`, `local_date` or `local_month` columns.
+- **Why:** one stored representation cannot be wrong for two clients in different timezones. The client already knows the user's offset, including DST, at the moment of the request.
+- **Limit:** a client with the wrong offset produces a wrong month. Recorded in [INADEQUACIES.md](INADEQUACIES.md).
+
+### D64. Wei is exact text; gwei is the SQL aggregate (2026-11-09)
+- **Choice:** `amount_atomic` is `TEXT` (canonical decimal), and `amount_gwei` is `INTEGER`. Weekly totals are summed in Rust from the decimal strings.
+- **Why:** SQLite's `SUM` on wei overflows `i64` above about 9.22 ETH and falls back to `REAL`, losing precision. `i64::MAX` gwei is about 9.2 billion ETH, so the gwei column is safe for aggregates, and it matches the unit Cedar already compares (D2). Exact values stay in the text column for display and reconciliation.
+- **Rejected:** `INTEGER` wei (overflows), `REAL` wei (rounds), and a split high/low pair (exact but every query and insert pays for it).
+
+### D65. Red-team fixes for history and reconcile (2026-11-10)
+- **WAL permissions:** SQLite creates `-wal` and `-shm` with the process umask. In a shared directory they were `0644` while the database was `0600`, exposing recent rows. `Writer` now chmods all three to `0600` after every write, and a test runs in a `0755` directory.
+- **Reverted receipts need the password:** `reconcile` used to mark a pending row `reverted` from one RPC response. A lying provider could rewrite the record. Reverts now need `--accept-reverted` and `password::check`; the default leaves the row pending.
+- **Settled rows are immutable:** `settle` now updates `WHERE status = 'pending'` and errors otherwise, so a late reconcile cannot overwrite a sent row.
+- **Receipt hashes are validated:** `parse_receipt` requires `0x` plus 64 hex. A hostile RPC can no longer store control characters in `tx_hash`; `Reader` also strips control characters from every string it returns, so `log` cannot emit terminal escapes from a tampered legacy row.
+- **The tag is on the approval screen:** `approval::render` takes the selected tags and prints them, so a payment cannot be recorded under a category the user never saw.
+- **Chain filter:** `reconcile` only looks at pending rows whose `chain_id` matches the chosen network.
+
+### D66. The config ledger stays the source of the weekly cap; SQLite is the history (2026-11-10)
+- **Numbering:** this branch's decisions were written as D27-D31 on top of the doc set before f0302 landed; they are now D61-D65.
+- **Choice:** after merging `f0302-logging-tagging-engine-user-and-handoff`, every payment path (single `run` and `next`, `multi::run`, `batch run`) reserves and settles in `store.json`'s ledger, and the weekly cap counts that ledger, as f0302 has it since D53-D60. The SQLite row is written for single-payment runs only and feeds `log`, the tag list and `reconcile`.
+- **Why:** the parent branch reworked the ledger (validation on load, D53; the spool request hash, D60; `clear-pending`, D55) and the batch and multi-payee paths depend on it. Letting SQLite be the cap for single payments while the other paths read the ledger would make the same payment count in one place and not the other: an over-count after a crash, or a cap that frees itself when the two files disagree. One cap source for every path keeps the rule the user sees on the approval screen true everywhere.
+- **Cost:** a multi-payee or batch payment is absent from the history, so `log` totals can fall behind the cap, and `clear-pending` settles the ledger but not the history row. Both are tracked in [ISSUES.md](ISSUES.md) (I32, I34).
+- **Supersedes:** the part of D61 that made SQLite the weekly cap's source of truth.
+
+### D67. Review fixes: `reconcile` gets a hash, and the history is not the cap (2026-11-10)
+- **Hash on a failed send:** `Writer::reserve` writes no hash and only `settle` writes one, so before this `reconcile` could only ever see legacy imports. When `cast send` exits non-zero after printing a receipt, `cast::send` now returns `cast::Unconfirmed` with the validated hash, and `main.rs` stores it on the pending row with `Writer::record_hash` (only on a pending row without a hash). A failure with no receipt still leaves no hash (I32).
+- **What `--accept-reverted` protects:** since D66 the weekly cap counts `store.json`'s ledger, so the password on `reconcile --accept-reverted` guards the history record only. It frees no allowance; `clear-pending` does that (D55). The help text and ARCHITECTURE said otherwise and are corrected. No cap rule changed.
+- **Removed:** `Writer::week_total_wei`, unused since D66.
+- **Approver:** `SUDO_USER`, falling back to `USER`, so a run through the `pe` wrapper (D60) records the human.
+- **New tags after approval:** `select_tags` returns the tags to create, and `run` saves them only after the approval screen is confirmed, so a cancelled payment leaves no new tag.
+- **Not done:** an end-to-end test of `run` writing the history row. The approval screen needs a terminal, so the binary cannot be driven from `cargo test`; `storage` tests cover `reserve`, `record_hash`, `pending` and `settle` directly.

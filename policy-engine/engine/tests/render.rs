@@ -63,7 +63,8 @@ fn assert_full_addresses(screen: &str, tx: &ResolvedTx) {
 #[test]
 fn known_payee_within_caps() {
     let tx = known_tx();
-    let screen = approval::render(&tx, &preflight(), &network());
+    let tags = ["food".to_string()];
+    let screen = approval::render(&tx, &preflight(), &network(), &tags);
 
     let expected = "\
 You are about to send 0.25 ETH from \"savings\" to \"alice\" on Sepolia (testnet).
@@ -72,6 +73,7 @@ You are about to send 0.25 ETH from \"savings\" to \"alice\" on Sepolia (testnet
         0x52908400098527886E0F7030069857D2E4169EE7
   To    alice
         0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
+  Tag   food
 
   1.5 ETH  ─── 0.25 ETH ───▶  ≥ 1.249958 ETH
   before       payment        after gas
@@ -96,7 +98,7 @@ fn one_off_payee_has_no_cap() {
     tx.weekly_cap_wei = None;
     tx.week_total_wei = tx.amount_wei;
 
-    let screen = approval::render(&tx, &preflight(), &network());
+    let screen = approval::render(&tx, &preflight(), &network(), &[]);
 
     let expected = "\
 You are about to send 0.25 ETH from \"savings\" to a one-off payee on Sepolia (testnet).
@@ -129,7 +131,7 @@ fn cap_override_is_loud() {
         attempted_wei: eth("0.25").unwrap(),
     }];
 
-    let screen = approval::render(&tx, &preflight(), &network());
+    let screen = approval::render(&tx, &preflight(), &network(), &[]);
 
     let expected = "\
 You are about to send 0.25 ETH from \"savings\" to \"alice\" on Sepolia (testnet).
@@ -163,7 +165,7 @@ fn anvil_says_it_is_not_real_money() {
         chain_id: 31_337,
         rpc_url: "http://127.0.0.1:8545".to_string(),
     };
-    let screen = approval::render(&tx, &preflight(), &net);
+    let screen = approval::render(&tx, &preflight(), &net, &[]);
     assert!(screen.contains("anvil (local test chain)"));
     assert!(screen.contains("anvil local chain (chain 31337): no real value"));
 }
@@ -215,6 +217,6 @@ fn batch_of_one_is_the_single_screen() {
     let tx = known_tx();
     assert_eq!(
         approval::render_all(std::slice::from_ref(&tx), &[preflight()], &network()),
-        approval::render(&tx, &preflight(), &network())
+        approval::render(&tx, &preflight(), &network(), &[])
     );
 }
