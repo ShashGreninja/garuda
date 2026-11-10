@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 
 use crate::input::{self, fmt_eth};
+use crate::storage;
 use crate::store::{Payee, Payer, Store};
 use crate::{password, prompt};
 
@@ -51,6 +52,20 @@ pub enum PayeeCmd {
 pub enum PasswordCmd {
     Set,
     Change,
+}
+
+/// Tags are chosen by the user before a transaction; the engine never invents one.
+#[derive(Subcommand)]
+pub enum TagCmd {
+    /// Add a tag that can be picked with `run --tag`
+    Add {
+        name: String,
+    },
+    List,
+    /// Hide a tag without deleting its history
+    Remove {
+        name: String,
+    },
 }
 
 /// Saves a payee; creates the policy password first if this is the first cap.
@@ -98,15 +113,7 @@ pub fn payer(cmd: PayerCmd, path: &Path) -> Result<()> {
         } => {
             let name = input::name(&name)?;
             let address = input::address(&address)?;
-            // Account is passed to `cast --account`: keep it a plain file name.
-            if account.is_empty()
-                || !account
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-                || account.starts_with('.')
-            {
-                bail!("keystore account must be a plain name like `savings` (a-z, 0-9, . _ -)");
-            }
+            input::account(&account)?;
             if let Some(p) = store
                 .data
                 .payers
@@ -238,6 +245,145 @@ pub fn password(cmd: PasswordCmd, path: &Path) -> Result<()> {
     password::create(&mut store)?;
     store.save()?;
     println!("Policy password saved.");
+    Ok(())
+}
+
+pub fn tag(cmd: TagCmd, db: &Path) -> Result<()> {
+    match cmd {
+        TagCmd::Add { name } => {
+            let mut writer = storage::Writer::open(db)?;
+            let tag = writer.add_tag(&name)?;
+            println!("Saved tag \"{tag}\".");
+        }
+        TagCmd::List => {
+            if !db.exists() {
+                println!("No tags yet.");
+                return Ok(());
+            }
+            let reader = storage::Reader::open(db)?;
+            let tags = reader.list_tags()?;
+            if tags.is_empty() {
+                println!("No tags yet.");
+                return Ok(());
+            }
+            println!("{:<20} {:>6}  status", "tag", "used");
+            for t in tags {
+                println!(
+                    "{:<20} {:>6}  {}",
+                    t.tag_id,
+                    t.tx_count,
+                    if t.is_active { "active" } else { "hidden" }
+                );
+            }
+        }
+        TagCmd::Remove { name } => {
+            let mut writer = storage::Writer::open(db)?;
+            let tag = writer.set_tag_active(&name, false)?;
+            println!("Hid tag \"{tag}\". Past transactions keep it.");
+        }
+    }
+    Ok(())
+}
+
+/// `clear-pending`: settles payments left pending by a failed or abandoned send, so they stop
+/// holding the weekly allowance forever. A transaction hash lets the chain decide; without
+/// one the user does, and "not paid" needs the policy password (if set) because it frees
+/// allowance: marking a sent payment unpaid would let the cap be spent twice.
+pub fn clear_pending(network: &str, path: &Path) -> Result<()> {
+    use crate::batch::chain::{Chain, Keys};
+    use crate::store::{Status, now};
+    use crate::types::Receipt;
+    use dialoguer::{Input, Select};
+
+    let net = crate::cast::network(network)?;
+    let mut store = Store::open(path)?;
+    let c = Chain {
+        net: &net,
+        keys: Keys::User,
+    };
+    c.check_chain()?;
+    let pending: Vec<_> = store
+        .data
+        .ledger
+        .iter()
+        .filter(|e| e.status == Status::Pending && e.chain_id == net.chain_id)
+        .cloned()
+        .collect();
+    if pending.is_empty() {
+        println!("Nothing is pending on {}.", net.name);
+        return Ok(());
+    }
+    let marked = |paid: bool| Receipt {
+        tx_hash: if paid {
+            "marked-paid"
+        } else {
+            "marked-not-paid"
+        }
+        .into(),
+        block: 0,
+        gas_used: 0,
+        gas_price_wei: None,
+        success: paid,
+    };
+    for e in pending {
+        let who = store.data.payee_by_address(e.payee).map_or_else(
+            || e.payee.to_string(),
+            |p| format!("\"{}\" ({})", p.name, e.payee),
+        );
+        eprintln!(
+            "\nPending #{}: {} ETH to {who}, {} h ago.",
+            e.id,
+            fmt_eth(e.wei),
+            now().saturating_sub(e.timestamp) / 3600
+        );
+        let mut hash = e.tx_hash.clone();
+        loop {
+            if let Some(h) = &hash {
+                if let Some(r) = c.receipt(h)? {
+                    println!(
+                        "{} in block {}: {}.",
+                        r.tx_hash,
+                        r.block,
+                        if r.success {
+                            "paid"
+                        } else {
+                            "reverted, not paid"
+                        }
+                    );
+                    store.settle(e.id, &r)?;
+                    break;
+                }
+                eprintln!("No receipt for {h}.");
+            }
+            eprintln!("Check the wallet's history on a block explorer before answering.");
+            let choice = Select::new()
+                .with_prompt(format!("Pending #{}", e.id))
+                .items([
+                    "Leave it pending",
+                    "Check a transaction hash",
+                    "It was paid",
+                    "It was NOT paid (stop counting it toward the weekly cap)",
+                ])
+                .default(0)
+                .interact()?;
+            match choice {
+                1 => {
+                    let h: String = Input::new()
+                        .with_prompt("Transaction hash (0x...)")
+                        .interact_text()?;
+                    hash = Some(h.trim().to_string());
+                }
+                2 => break store.settle(e.id, &marked(true))?,
+                3 => {
+                    if store.data.password_hash.is_some() {
+                        password::check(&store)?;
+                    }
+                    break store.settle(e.id, &marked(false))?;
+                }
+                _ => break,
+            }
+        }
+    }
     Ok(())
 }
 

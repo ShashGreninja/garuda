@@ -70,7 +70,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use alloy_primitives::{Address, U256};
 

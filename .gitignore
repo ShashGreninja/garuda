@@ -1,4 +1,6 @@
 target/
+.env
+__pycache__/
 .agents/settings.local.json
 .agents/worktrees/
 
@@ -15,3 +17,7 @@ flow.md
 
 uv.lock
 
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/deployments/anvil.env

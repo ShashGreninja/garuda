@@ -15,3 +15,8 @@
 | I11 | `openrouter/free` routes each call to a different free model, so live behaviour varies run to run. Live tests passed 8/8 on 2026-11-09 but aren't a stable regression signal; pin `OPENROUTER_MODEL` for reproducible runs. | f0101_pllm | Open |
 | I12 | `pipeline/hello.py` appeared in the working tree (not created by the agent). Decide whether it stays. | Adarsh_Jha | Open |
 | I13 | Nothing of the rebuild is committed. Commit with `commit-and-push` (humanizer, no push requested yet). | Adarsh_Jha | Open |
+| I14 | The returned rate has no cache or freshness policy. | f04_exchangeratefetch | Open |
+| I15 | The Uniswap API key is supplied through the caller's environment and requires deployment-secret handling. | f04_exchangeratefetch | Open |
+| I16 | The provider currently supports only Sepolia ETH/USDC. | f04_exchangeratefetch | Open |
+| I17 | After the f03 merge the engine rejects the pipeline's request shape `{payer, payee, amount}` ("missing or invalid intent", policy-engine D30). `schemas/engine/request.schema.json` and `pipeline/sinks/policy_engine.py` must move to the `pay` intent with `payees`/`amounts` lists and the spool `inbox/` handoff in `docs/PIPELINE-OUTPUT.md`. | f0101_base_pipeline | Open |
+| I18 | The engine has no single-name query, so `PolicyEngineSink.payee_saved` runs `payee list` and keeps one answer (D19). Ask the engine owner for `policy-engine payee check <name>` (exit 0 saved, 1 not saved, no other output); then switch `payee_saved` to it. Under the two-user spool setup (policy-engine D59) the login user can't run engine commands at all, so lookups return "unreachable" there until this exists or the pipeline reads `share/directory.json`. | f0101_base_pipeline (request to the engine owner) | Open |

@@ -61,3 +61,28 @@ Amounts, units and payee names must appear in the user's messages since the last
 ### D15. Accepting a typo suggestion counts as choosing a saved payee (2026-11-09)
 
 Found while tracing `flow_example_human.md` example 4: "Did you mean 'alice'?" → "yes" failed grounding, because "alice" wasn't typed. `Confirm` now has `flag_no`; the suggestion records `suggested_payee` on yes (grounding accepts a saved payee with that flag) and `new_payee` on no. `flow_policy.check` also stopped repeating the same taint warning per argument.
+
+
+### D16. Use the Uniswap Trading API for indicative rates (2026-11-09)
+
+- **Choice:** Fetch exact-input ETH/USDC quotes from `https://trade-api.gateway.uniswap.org/v1/quote`.
+- **Reason:** The feature needs a current off-chain rate and does not need to implement pool discovery or swap execution.
+
+### D17. Keep the provider quote-only (2026-11-09)
+
+- **Choice:** Return validated rate data and never sign or broadcast transactions.
+- **Reason:** Rate retrieval has a smaller trust and key-management surface and can be consumed independently by other pipeline features.
+
+### D18. Use a provider-owned quote address (2026-11-09)
+
+- **Choice:** Supply a fixed nonzero address internally when the caller does not provide one.
+- **Reason:** Uniswap requires `swapper` in the quote schema, but indicative quote callers should not need to own or disclose a wallet address.
+
+### D19. Saved payees are asked of the engine per name, never put in a prompt (2026-11-10)
+
+- **Choice:** The router and planner prompts no longer carry `KNOWN PAYEES`. `eth_transfer` asks the policy engine whether each payee name is saved (`Session.payee_saved`, cached per task). A name the engine doesn't have always gets the "new payee, confirm?" question; typo suggestions are dropped. `KNOWN WALLETS` stays in the prompt, since the planner needs it to pick the payer. `CloudMasker` keeps a payee name list in memory (`Directory.mask_payees`) so names stay masked from the cloud.
+- **flow_policy:** `flow_policy.check` now confirms every `Prov.CONTACT` label itself through the session (payee names with the engine, wallets against the payer list), declared per argument in the manifest's `contact_kinds`. An unconfirmed label raises `E_CONTACT_UNCONFIRMED`. This closes H8 in `pipeline/vulnerabilities_to_fix.md` for saved-data labels.
+- **Adding payees:** left to the engine. `policy-engine run` already asks for an unknown name's address and offers Add / Not now / Never ask again; the pipeline adds nothing of its own.
+- **Reason:** The model doesn't need the whole payee list to copy a name the user typed, and the list shouldn't sit in every prompt. A suggestion needs the list, and the engine never fuzzy-matches names either.
+- **Rejected:** a pipeline-side "save this payee?" prompt after the send (it would repeat the engine's own offer); dropping cloud masking of names (names would reach OpenRouter in clear text).
+- **Supersedes:** D15 (no suggestion is offered any more, so `suggested_payee` is gone).

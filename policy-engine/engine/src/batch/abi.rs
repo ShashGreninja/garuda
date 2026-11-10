@@ -1,0 +1,306 @@
+//! f020202. Contract bytecode compiled into the engine, and calldata encoding.
+//!
+//! The hex files are `forge inspect` output for `policy-engine/contracts` (solc 0.8.30, pinned
+//! in its foundry.toml). `tests/batch_anvil.rs` rebuilds them with forge and fails if they
+//! differ, so the engine never deploys code that isn't the reviewed source.
+
+use alloy_primitives::{Address, B256, U256, address, hex, keccak256};
+
+pub const BATCH_PAYER_INIT: &str = include_str!("../../../contracts/bytecode/BatchPayer.hex");
+/// f020203: a recorded BatchPayer must have exactly this runtime code to be used for
+/// `payChunk`; one deployed before `payChunk` existed has a different hash.
+pub const BATCH_PAYER_RUNTIME: &str =
+    include_str!("../../../contracts/bytecode/BatchPayer.runtime.hex");
+pub const BATCH_EXECUTOR_INIT: &str = include_str!("../../../contracts/bytecode/BatchExecutor.hex");
+pub const BATCH_EXECUTOR_RUNTIME: &str =
+    include_str!("../../../contracts/bytecode/BatchExecutor.runtime.hex");
+pub const RECURRING_INIT: &str = include_str!("../../../contracts/bytecode/RecurringPayment.hex");
+
+/// `pay(address[],uint256[])`
+pub const PAY_SELECTOR: [u8; 4] = [0x08, 0x4c, 0xe7, 0x08];
+/// `owner()`
+pub const OWNER_SELECTOR: [u8; 4] = [0x8d, 0xa5, 0xcb, 0x5b];
+
+/// The deterministic CREATE2 deployer (Arachnid's), present on Sepolia and on anvil, so the
+/// shared BatchExecutor has one address per chain that anyone can verify.
+pub const CREATE2_DEPLOYER: Address = address!("4e59b44847b379578588920cA78FbF26c0B4956C");
+pub const EXECUTOR_SALT: B256 = B256::ZERO;
+
+/// EIP-7702 delegation indicator: an account delegated to `x` has code `0xef0100 || x`.
+pub fn delegation_code(target: Address) -> Vec<u8> {
+    let mut code = vec![0xef, 0x01, 0x00];
+    code.extend_from_slice(target.as_slice());
+    code
+}
+
+pub fn bytes(hex_str: &str) -> Vec<u8> {
+    hex::decode(hex_str.trim()).expect("embedded bytecode is valid hex")
+}
+
+pub fn executor_address() -> Address {
+    CREATE2_DEPLOYER.create2(EXECUTOR_SALT, keccak256(bytes(BATCH_EXECUTOR_INIT)))
+}
+
+/// Calldata for the CREATE2 deployer: salt followed by init code.
+pub fn executor_deploy_calldata() -> Vec<u8> {
+    let mut data = EXECUTOR_SALT.to_vec();
+    data.extend(bytes(BATCH_EXECUTOR_INIT));
+    data
+}
+
+/// ABI encoding of `pay(address[] to, uint256[] amounts)`.
+pub fn pay_calldata(payments: &[(Address, U256)]) -> Vec<u8> {
+    let n = payments.len();
+    let word = |v: U256| v.to_be_bytes::<32>();
+    let mut out = Vec::with_capacity(super::plan::calldata_len(n) as usize);
+    out.extend_from_slice(&PAY_SELECTOR);
+    // Head: offsets of the two dynamic arrays, measured from the start of the arguments.
+    out.extend_from_slice(&word(U256::from(64u64)));
+    out.extend_from_slice(&word(U256::from(64 + 32 + 32 * n as u64)));
+    out.extend_from_slice(&word(U256::from(n as u64)));
+    for (to, _) in payments {
+        out.extend_from_slice(B256::left_padding_from(to.as_slice()).as_slice());
+    }
+    out.extend_from_slice(&word(U256::from(n as u64)));
+    for (_, amount) in payments {
+        out.extend_from_slice(&word(*amount));
+    }
+    out
+}
+
+/// f020203. True when `code` is today's BatchPayer (the one with `payChunk`) owned by
+/// `owner`. forge's runtime bytecode leaves the immutable `owner` as zero words, so the
+/// owner's padded word is zeroed in the deployed code before comparing; it must appear.
+pub fn is_current_batch_payer(code: &[u8], owner: Address) -> bool {
+    let word = B256::left_padding_from(owner.as_slice());
+    let runtime = bytes(BATCH_PAYER_RUNTIME);
+    if code.len() != runtime.len() {
+        return false;
+    }
+    let mut norm = code.to_vec();
+    let mut found = false;
+    let mut i = 0;
+    while i + 32 <= norm.len() {
+        if norm[i..i + 32] == word[..] && runtime[i..i + 32] == [0u8; 32] {
+            norm[i..i + 32].fill(0);
+            found = true;
+            i += 32;
+        } else {
+            i += 1;
+        }
+    }
+    found && norm == runtime
+}
+
+/// f020203. `payChunk(bytes32,address[],uint256[],bool)`, on both BatchPayer and BatchExecutor.
+pub const PAY_CHUNK_SIG: &str = "payChunk(bytes32,address[],uint256[],bool)";
+pub const CHUNK_PAID_SIG: &str = "ChunkPaid(bytes32,uint256,uint256,uint256)";
+pub const PAYMENT_FAILED_SIG: &str = "PaymentFailed(bytes32,uint256,address,uint256)";
+
+pub fn selector(sig: &str) -> [u8; 4] {
+    let h = keccak256(sig.as_bytes());
+    [h[0], h[1], h[2], h[3]]
+}
+
+/// ABI encoding of `payChunk(chunk, to, amounts, atomic)`.
+pub fn pay_chunk_calldata(chunk: B256, payments: &[(Address, U256)], atomic: bool) -> Vec<u8> {
+    let n = payments.len() as u64;
+    let word = |v: U256| v.to_be_bytes::<32>();
+    let mut out = Vec::with_capacity(pay_chunk_calldata_len(payments.len()) as usize);
+    out.extend_from_slice(&selector(PAY_CHUNK_SIG));
+    out.extend_from_slice(chunk.as_slice());
+    // Head: chunk, offset of `to`, offset of `amounts`, atomic (4 words = 128 bytes).
+    out.extend_from_slice(&word(U256::from(128u64)));
+    out.extend_from_slice(&word(U256::from(128 + 32 + 32 * n)));
+    out.extend_from_slice(&word(U256::from(atomic as u64)));
+    out.extend_from_slice(&word(U256::from(n)));
+    for (to, _) in payments {
+        out.extend_from_slice(B256::left_padding_from(to.as_slice()).as_slice());
+    }
+    out.extend_from_slice(&word(U256::from(n)));
+    for (_, amount) in payments {
+        out.extend_from_slice(&word(*amount));
+    }
+    out
+}
+
+/// Selector, 4 head words, two lengths, 64 bytes a payee.
+pub fn pay_chunk_calldata_len(k: usize) -> u64 {
+    4 + 6 * 32 + 64 * k as u64
+}
+
+/// What a chunk's logs say happened, read only from logs emitted by `emitter` (the
+/// BatchPayer, or the delegated account itself) under this chunk's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkOutcome {
+    pub paid: u64,
+    /// Indices into the chunk's list.
+    pub failed: Vec<u64>,
+}
+
+pub fn chunk_outcome(
+    logs: &[super::chain::Log],
+    emitter: Address,
+    chunk: B256,
+) -> Option<ChunkOutcome> {
+    let paid_topic = keccak256(CHUNK_PAID_SIG.as_bytes());
+    let failed_topic = keccak256(PAYMENT_FAILED_SIG.as_bytes());
+    let word = |d: &[u8], i: usize| -> Option<U256> {
+        d.get(i * 32..(i + 1) * 32).map(U256::from_be_slice)
+    };
+    let mut summary = None;
+    let mut failed = Vec::new();
+    for l in logs {
+        if l.address != emitter || l.topics.get(1) != Some(&chunk) {
+            continue;
+        }
+        if l.topics.first() == Some(&paid_topic) {
+            let paid = word(&l.data, 0)?;
+            let nfail = word(&l.data, 1)?;
+            summary = Some((u64::try_from(paid).ok()?, u64::try_from(nfail).ok()?));
+        } else if l.topics.first() == Some(&failed_topic) {
+            failed.push(u64::try_from(word(&l.data, 0)?).ok()?);
+        }
+    }
+    let (paid, nfail) = summary?;
+    // The summary and the individual failure logs must agree, or the receipt is not trusted.
+    (nfail == failed.len() as u64).then_some(ChunkOutcome { paid, failed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executor_address_is_the_documented_one() {
+        // ARCHITECTURE.md and ISSUES.md I13 name this address; it moves with the bytecode
+        // (D49 added `payChunk`). `cast create2 --deployer <CREATE2_DEPLOYER> --salt 0x00..00
+        // --init-code <BatchExecutor.hex>` gives the same.
+        assert_eq!(
+            executor_address(),
+            address!("B26016289b4E1bbD38e252D2459f69cb3Ff3cc8A")
+        );
+    }
+
+    #[test]
+    fn pay_chunk_calldata_matches_cast_abi_encoding() {
+        // `cast calldata "payChunk(bytes32,address[],uint256[],bool)" 0x..07 "[0x..01,0x..02]" "[5,7]" false`
+        let a = Address::with_last_byte(1);
+        let b = Address::with_last_byte(2);
+        let got = hex::encode(pay_chunk_calldata(
+            B256::with_last_byte(7),
+            &[(a, U256::from(5u64)), (b, U256::from(7u64))],
+            false,
+        ));
+        let want = concat!(
+            "9d742208",
+            "0000000000000000000000000000000000000000000000000000000000000007",
+            "0000000000000000000000000000000000000000000000000000000000000080",
+            "00000000000000000000000000000000000000000000000000000000000000e0",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000001",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000005",
+            "0000000000000000000000000000000000000000000000000000000000000007",
+        );
+        assert_eq!(got, want);
+        assert_eq!(
+            pay_chunk_calldata(B256::ZERO, &[(a, U256::from(1u64)); 10], true).len() as u64,
+            pay_chunk_calldata_len(10)
+        );
+    }
+
+    #[test]
+    fn chunk_outcome_reads_only_this_chunk_from_this_emitter() {
+        use super::super::chain::Log;
+        let me = Address::with_last_byte(0xaa);
+        let chunk = B256::with_last_byte(1);
+        let words = |ws: &[u64]| -> Vec<u8> {
+            ws.iter()
+                .flat_map(|w| U256::from(*w).to_be_bytes::<32>())
+                .collect()
+        };
+        let log = |addr, topic: &str, ch, data| Log {
+            address: addr,
+            topics: vec![keccak256(topic.as_bytes()), ch],
+            data,
+        };
+        let logs = vec![
+            log(me, PAYMENT_FAILED_SIG, chunk, words(&[1, 9, 4])),
+            log(me, CHUNK_PAID_SIG, chunk, words(&[2, 1, 4])),
+            // Another chunk, and a look-alike from someone else: both ignored.
+            log(
+                me,
+                CHUNK_PAID_SIG,
+                B256::with_last_byte(2),
+                words(&[9, 0, 0]),
+            ),
+            log(
+                Address::with_last_byte(1),
+                PAYMENT_FAILED_SIG,
+                chunk,
+                words(&[0, 9, 1]),
+            ),
+        ];
+        assert_eq!(
+            chunk_outcome(&logs, me, chunk),
+            Some(ChunkOutcome {
+                paid: 2,
+                failed: vec![1]
+            })
+        );
+        // No summary, or a summary that disagrees with the failure logs: not trusted.
+        assert_eq!(chunk_outcome(&logs[..1], me, chunk), None);
+        let bad = vec![log(me, CHUNK_PAID_SIG, chunk, words(&[1, 2, 0]))];
+        assert_eq!(chunk_outcome(&bad, me, chunk), None);
+    }
+
+    #[test]
+    fn pay_calldata_matches_cast_abi_encoding() {
+        // `cast calldata "pay(address[],uint256[])" "[0x..01,0x..02]" "[5,7]"`
+        let a = Address::with_last_byte(1);
+        let b = Address::with_last_byte(2);
+        let got = hex::encode(pay_calldata(&[
+            (a, U256::from(5u64)),
+            (b, U256::from(7u64)),
+        ]));
+        let want = concat!(
+            "084ce708",
+            "0000000000000000000000000000000000000000000000000000000000000040",
+            "00000000000000000000000000000000000000000000000000000000000000a0",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000001",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000002",
+            "0000000000000000000000000000000000000000000000000000000000000005",
+            "0000000000000000000000000000000000000000000000000000000000000007",
+        );
+        assert_eq!(got, want);
+        assert_eq!(
+            pay_calldata(&[(a, U256::from(1u64)); 10]).len() as u64,
+            super::super::plan::calldata_len(10)
+        );
+    }
+
+    #[test]
+    fn selectors_are_the_keccak_of_their_signatures() {
+        assert_eq!(keccak256("pay(address[],uint256[])")[..4], PAY_SELECTOR);
+        assert_eq!(keccak256("owner()")[..4], OWNER_SELECTOR);
+    }
+
+    #[test]
+    fn embedded_bytecode_decodes_and_executor_address_is_stable() {
+        for code in [
+            BATCH_PAYER_INIT,
+            BATCH_EXECUTOR_INIT,
+            BATCH_EXECUTOR_RUNTIME,
+            RECURRING_INIT,
+        ] {
+            assert!(!bytes(code).is_empty());
+        }
+        assert_eq!(executor_address(), executor_address());
+        assert_eq!(delegation_code(executor_address()).len(), 23);
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "thinking-red-team": {
+      "source": "tjboudreaux/cc-thinking-skills",
+      "sourceType": "github",
+      "skillPath": "skills/thinking-red-team/SKILL.md",
+      "computedHash": "2d1416aa5c5c5867753bc5081f087b550ea9961dcfa6cbae695323af0e9bff9e"
+    }
+  }
+}
