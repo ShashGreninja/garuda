@@ -122,3 +122,53 @@ Flow under test: chat / document → **pipeline** (LLM, untrusted) → JSON in s
 | X4 | Same-OS-user attacker: edits store, replaces bridge binary or NM host manifest [out of scope, document only] |
 | X5 | Dependencies: pinned versions, `cast`/Foundry version drift, npm/cargo/uv supply chain |
 | X6 | Off-chain rate quote: stale timestamp, API key leakage, unsupported pair [known #12–14] |
+
+## Derived from confirmed bugs (added during the pentest)
+
+| ID | Edge case | From | Result |
+|---|---|---|---|
+| E10 | A user-typed tx hash settles a ledger entry or a batch cycle without checking it is that payment's transaction | BUG-001 | BUG-001 (`clear-pending`), BUG-002 (`batch clear-pending --tx`); `reconcile` uses its own stored hash: held |
+| E11 | The two-user setup's sudoers rule allows any arguments (`--store`, `--db`, `--spool`) | BUG-010 | BUG-010 |
+| E12 | Gwei rounding the other way: an amount *under* the cap in wei but over it in gwei | INADEQUACIES #10 | BUG-014 |
+| E13 | Flag-looking keystore account names (`-x`, `--unlocked`) | E9 | BUG-015 (cast refuses today) |
+| T7 | One negative `eth_getTransactionByHash` after a failed broadcast settles "not paid" | BUG-004 | BUG-004 (serve). CLI multi path re-reads the pending nonce first: held, relies on a fresh `pending` count |
+| T8 | The nonce that gets signed comes from the RPC (`pending`) | BUG-004 | BUG-005 (serve reproduced; CLI paths share the root cause) |
+| T9 | Several payments that each fit the balance but not together | T3 | BUG-003 (serve); CLI `preflight_all`: held |
+| W10 | The engine's `tx.result` decides whether WinSol's own ceilings count a signed payment | BUG-004 | BUG-007 |
+| W11 | Address poisoning that matches only the suffix (or only the prefix) | A5 | BUG-008 |
+| X7 | A local failure (disk, permissions) after a transaction was published | X1 | BUG-013 |
+| X8 | An unknown outcome whose hash is known but never stored | BUG-005 | BUG-006 |
+| C8 | Self-paying 1-unit, 1-day plans accepted in bulk (calendar spam) | C3, C6 | BUG-011 |
+| D11 | File name shown raw (escape codes, `<ADDR_n>` tokens) in the pick list and "Attached" line | D6, H1 | BUG-016 |
+| P14 | A conflicting unit word just outside the C2 fix's ±12-character window | C2 fix | BUG-017 |
+| P15 | Planner names a wallet the user never mentioned | M6 | BUG-018 |
+| D12 | ZIP-based formats (`.xlsx`) inflated in-process with no size limit | D5 | BUG-019 (`.docx` not run) |
+| P16 | Non-ASCII digits as a pick answer | M10 | BUG-020 |
+| P17 | Seed phrase in wallet layout (numbered), hex key split by whitespace | M2 | BUG-021 |
+| P18 | Fiat amounts phrased with code-before-number or slang | M5 | BUG-022 |
+| W12 | A client that stops reading while the bridge writes to it | W2 | BUG-023 |
+| W13 | `created_at` in the future (expiry measured from engine time) | A9 | BUG-024 |
+| C9 | Random lifecycle sequences vs. charge invariants | C2, C3 | held (`PentestInvariant.t.sol`) |
+
+## Coverage of this round (E → X)
+
+| Section | Tested and held | Bugs | Not run this round |
+|---|---|---|---|
+| E. Engine policy | Input parsing (amounts, names, addresses, lists, dates), Cedar fail-closed, wei/gwei rounding on the allow side, store validation, store lock, cap loosening needs password (`set-cap`, `remove`, `password change`), `reconcile --accept-reverted` needs password, SQL parameterised | BUG-001, 002, 009, 010, 014, 015 | Unicode normalisation of the policy password (E4) |
+| T. Transactions and RPC | Chain id checked and bound into the signed transaction (a lying `eth_chainId` can't redirect to another chain), signed-vs-unsigned byte check and signer recovery, gas ceiling 100k per plain payment, receipt hash validation | BUG-003, 004, 005, 006 | Live Sepolia (no funded keystore), gas spike beyond known #8 |
+| B. Batch, recurring, 7702 | Recurring `caps[i]` from the pipeline only tightens (saved caps still apply), mandate fingerprint, `BatchPayer`/`BatchExecutor` access control and value checks, payee gas stipend | BUG-002, 011 | B4 (7702 delegation replaced/revoked), B6 (watchdog killed mid-run) |
+| W. WinSol and bridge | Chain id pinned in schema, transfer/batch decode and comparison, canonical encoding, no access lists, contract creation blocked, nonce ledger, expiry re-checked at signing, vault backoff, per-socket type allowlist, token compare, socket modes, sanitizer (controls, bidi, zero-width), manifest/CSP | BUG-007, 008 | W5 vault crypto review, W6 clickjacking (known #7), Playwright run of the real extension (I6) |
+| C. Contracts | Hub: access control on every lifecycle call, entry consumed before external calls, `nonReentrant` everywhere, delegation code hash, per-call gas cap, missed periods skipped | BUG-011 | Fuzz/invariant campaign, fee-on-transfer token |
+| X. Cross-cutting | No secrets, keystores or keyed RPC URLs tracked; injection model pinned to a commit; rate provider refuses redirects | BUG-012, 013 | X2 clock skew (needs same-user access), X3 `/proc/<pid>/environ` (known #15) |
+
+Sections P, D and H (pipeline, documents, handoff) were out of scope for this round.
+
+## Coverage of the pipeline round (P, D, H)
+
+Scripted planner/reader models stand in for a confused or injected LLM; no live model or network.
+
+| Section | Tested and held | Bugs | Not run this round |
+|---|---|---|---|
+| P. Chat and LLM | C1 fix (picks cleared at task end), C3 fix for chat turns with no task, payee name/address/ENS grounding, address-token existence, sink payload schema + private temp file + `shell=False` + network allowlist | BUG-017, 018, 020 | C3 with a pending task (pasted text still grounds; the user did paste it, so not kept), live-model prompt injection (P8), secret-scan bypasses (known M2) |
+| D. Documents | Candidate `name` cleaned (H1 fix), reader address/amount grounding, suspect-address drop, own-wallet drop, flow policy needs a pick | BUG-016, 019 | PDF render swap (D1), `.docx` bomb, classifier band edges (D7) |
+| H. Handoff | Spool claim: `O_NOFOLLOW`, FIFO, `nlink == 1`, 64 KiB limit, copy to `processing/` (engine tests); pipeline payload revalidated in the sink | none | H6 flood |
