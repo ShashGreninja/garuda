@@ -31,6 +31,9 @@ pub mod spool;
 pub mod log;
 pub mod storage;
 
-// f03_cli_test (pipeline queries and config proposals, D68-D70)
+// f03_engine_refactor (pipeline queries and config proposals, D69-D71)
 pub mod config;
 pub mod query;
+
+// f0301 (WinSol: the engine as a client of winsol-bridge's engine.sock)
+pub mod winsol;

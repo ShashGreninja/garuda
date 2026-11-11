@@ -435,7 +435,14 @@ The pipeline writes either a name or an address into `payee`:
 - **New tags after approval:** `select_tags` returns the tags to create, and `run` saves them only after the approval screen is confirmed, so a cancelled payment leaves no new tag.
 - **Not done:** an end-to-end test of `run` writing the history row. The approval screen needs a terminal, so the binary cannot be driven from `cargo test`; `storage` tests cover `reserve`, `record_hash`, `pending` and `settle` directly.
 
-### D68. Secrets, not sudo: `pe` stops asking for the sudo password (2026-11-11)
+### D68. WinSol client: `policy-engine serve` (2026-11-11)
+- **Choice:** `serve` connects to `winsol-bridge`'s `engine.sock` and answers `review`. The extension asks for the policy password and the approval, and signs; the engine builds unsigned transfers with `cast mktx --raw-unsigned`, checks each signed one against its unsigned bytes and the payer's address (`winsol/verify.rs`, k256 and rlp, both already in `Cargo.lock`), and publishes with `cast publish`. One plain transfer per payment, so the extension can decode every transaction. Recurring requests stay on `batch`. Closes extension ISSUES I2.
+- **One request at a time:** a `review` that arrives while another request waits for a password or approval is queued and run in order afterwards, not dropped. A request already running or queued is not queued twice. The queue survives a reconnect to the bridge, because the extension that asked is still waiting.
+- **Size limit stays at 900 KiB:** the bridge forwards an engine line to the extension in one Native Messaging frame, and Chrome disconnects a host that sends a frame over 1 MiB. Raising the engine or bridge limit (proposed in PR #26) would turn an over-large approval into a lost connection. Instead the engine measures the approval first and stops the request with `request.error` code `too_large`.
+- **Request ids:** `review` names a spool file. `spool::claim_named` accepts only 1-64 letters, digits, `_` or `-`, so the id can't reach outside `inbox/`.
+- **A broadcast the node refused:** when `cast publish` fails and the node doesn't know the transaction's hash, the history row becomes `abandoned` and the ledger entry is settled not paid, so the cap is freed. If the node knows the hash or can't be asked, the outcome is unknown and both stay pending.
+
+### D69. Secrets, not sudo: `pe` stops asking for the sudo password (2026-11-11)
 - **Choice:** the sudoers rule becomes `<human> ALL=(policy-engine) NOPASSWD: /usr/local/bin/policy-engine`. What protects the money is the two secrets the engine asks for itself: the keystore password (every `cast send`) and the policy password (anything that loosens policy or adds trust).
 - **Why:** typing the sudo password on every `pe` command was the main usability cost of D59, and it only guarded the same commands the two secrets already guard, except for adding a payee.
 - **`payee add` needs the policy password** (or creates it when none is set), as does saving a payee from the prompt during a payment (`admin::save_new_payee`). A saved payee is shown as known on the approval screen, so adding one adds trust.
@@ -443,14 +450,14 @@ The pipeline writes either a name or an address into `payee`:
 - **Cost:** any process running as the human can now run `pe`, read history through it, and answer `[y]` on a screen through a pty. It still can't sign or loosen policy without a secret. If no policy password is set yet, such a process could set one first, so the setup script now says to set it straight away (INADEQUACIES #39).
 - **Supersedes** the "no `NOPASSWD`" line of D59 and HANDOFF-PLAN.md.
 
-### D69. The pipeline reads through `pe query`, behind a switch that stays on (2026-11-11)
+### D70. The pipeline reads through `pe query`, behind a switch that stays on (2026-11-11)
 - **Choice:** `query directory | caps | schema | sql` print JSON and answer only while `pipelineReads` is set in `store.json`. `pipeline allow` (policy password) sets it and `pipeline deny` clears it. It doesn't expire.
-- **Why not time-limited grants:** the user found re-granting every few hours unfriendly. Since D68 the switch isn't a security wall anyway (anything running as the human can run `pe pipeline status` and `query`); it is the user's statement that the pipeline may ask. The data it exposes can't move money.
+- **Why not time-limited grants:** the user found re-granting every few hours unfriendly. Since D69 the switch isn't a security wall anyway (anything running as the human can run `pe pipeline status` and `query`); it is the user's statement that the pipeline may ask. The data it exposes can't move money.
 - **Analytics:** the model gets the question and `query schema` only, and writes one `SELECT`; the engine runs it in a sandbox (ARCHITECTURE, "Pipeline queries"); the pipeline shows the rows and the SQL to the user and never feeds rows back to the model. Rejected: a fixed query grammar (the user wants the model to write the query the engine runs) and letting the model see rows (a cloud backend would get the payment history).
 - **Reads don't take the store lock** (`store::load`), so the pipeline can ask while `next` waits at an approval screen.
 - **Not done:** turning `*_gwei` result columns into ETH. The pipeline converts integers exactly; the schema notes tell the model to name such columns `*_gwei`.
 
-### D70. Config changes from the pipeline are proposals: the `config` intent (2026-11-11)
+### D71. Config changes from the pipeline are proposals: the `config` intent (2026-11-11)
 - **Choice:** a new intent, `{"intent":"config","changes":[...]}` with `payee_add`, `payee_set_cap`, `payee_remove` and `tag_add` (PIPELINE-OUTPUT 3.2). It goes through the spool like a payment. `next` applies all the changes to a copy of the store (any failure rejects the file), shows one line per change, asks `[y]/[n]`, then the policy password if any change adds a payee, loosens a cap or removes a capped payee, then saves. Applied → `done/`, otherwise `rejected/`.
 - **Why:** prompt injection in a document must not be able to change policy. The user approves every change, and the policy password guards the risky ones, like `payee set-cap`.
 - **Left out on purpose:** payers, the policy password, keystores, batching settings and `pipeline allow`. Those stay admin commands only the user runs.

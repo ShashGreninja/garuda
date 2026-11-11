@@ -1,4 +1,4 @@
-//! f03_cli_test. `query`: read-only answers for the pipeline, as JSON on stdout (D69).
+//! f03_cli_test. `query`: read-only answers for the pipeline, as JSON on stdout (D70).
 //!
 //! Answers only while `pipeline allow` is on. Nothing here writes: the store is read without
 //! its lock (`store::load`) and the history through `storage::Reader`'s read-only connection.

@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Spool (D59, D60, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md); engine side implemented, pipeline side open):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json` or `pe query directory`, not `store.json` (policy-engine I30). Questions about caps and history go through `pe query` (section 8, D69). |
+| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Spool (D59, D60, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md); engine side implemented, pipeline side open):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json` or `pe query directory`, not `store.json` (policy-engine I30). Questions about caps and history go through `pe query` (section 8, D70). |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -117,7 +117,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 |---|---|---|---|---|---|
 | `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]` | `input/recurring.rs` | TBD | f02_recurring |
-| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D70) | f03_cli_test |
+| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_cli_test |
 
 `[]` marks a parallel list (2.4).
 
@@ -138,11 +138,11 @@ Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start
 
 ### 3.2 Field rules for `config`
 
-A `config` file proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list at `next` (D70). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
+A `config` file proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list at `next` (D71). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
-| `payee_add` | `name`, `address`, optional `tx_cap`, optional `weekly_cap` | Always (a saved payee looks trusted on the approval screen, D68) |
+| `payee_add` | `name`, `address`, optional `tx_cap`, optional `weekly_cap` | Always (a saved payee looks trusted on the approval screen, D69) |
 | `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
 | `payee_remove` | `name` | When the payee has a cap |
 | `tag_add` | `name` | Never |
@@ -265,7 +265,7 @@ The pipeline isn't on `main` yet, so this is a single coordinated switch, not a 
 
 ## 8. Reading from the engine (`pe query`)
 
-The pipeline can ask the engine questions through `pe query <command>`. It gets JSON on stdout and a non-zero exit on refusal. `pe query` answers only while the user has turned reads on with `pe pipeline allow`, which stays on until `pe pipeline deny` (D69). Nothing here writes. Changes go through a `config` file (3.2).
+The pipeline can ask the engine questions through `pe query <command>`. It gets JSON on stdout and a non-zero exit on refusal. `pe query` answers only while the user has turned reads on with `pe pipeline allow`, which stays on until `pe pipeline deny` (D70). Nothing here writes. Changes go through a `config` file (3.2).
 
 | Command | Returns |
 |---|---|

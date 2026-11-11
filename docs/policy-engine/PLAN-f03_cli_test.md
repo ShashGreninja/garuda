@@ -2,7 +2,7 @@
 
 **Branch:** `f03_cli_test` (parent `f03`) · **Status:** engine side implemented (2026-11-11); the pipeline side is I36.
 
-Background: [DECISIONS.md](DECISIONS.md) (D68, D69, D70) · [ARCHITECTURE.md](ARCHITECTURE.md) ("Pipeline queries and config proposals") · [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) (3.2, 8) · [INADEQUACIES.md](INADEQUACIES.md) (#39, #40)
+Background: [DECISIONS.md](DECISIONS.md) (D69, D70, D71) · [ARCHITECTURE.md](ARCHITECTURE.md) ("Pipeline queries and config proposals") · [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) (3.2, 8) · [INADEQUACIES.md](INADEQUACIES.md) (#39, #40)
 
 ## Goal
 

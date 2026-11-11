@@ -2,7 +2,7 @@
 
 use std::process::{Command, ExitStatus, Output, Stdio};
 
-use alloy_primitives::U256;
+use alloy_primitives::{Address, U256, keccak256};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
@@ -380,6 +380,94 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
 pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The payer's next nonce, counting transactions still in the mempool (WinSol).
+pub fn nonce(net: &Network, who: Address) -> Result<u64> {
+    u64_out(
+        &cast(net, &["nonce", &who.to_string(), "--block", "pending"])?,
+        "nonce",
+    )
+}
+
+/// The tip WinSol's transactions carry: the node's suggestion, never above the max fee.
+pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
+    let out = cast(net, &["rpc", "eth_maxPriorityFeePerGas"])?;
+    let v: Value =
+        serde_json::from_slice(&out.stdout).context("eth_maxPriorityFeePerGas is not JSON")?;
+    Ok(json_u256(&v)?.min(max_fee_wei))
+}
+
+/// An unsigned EIP-1559 transfer for WinSol's vault to sign (`cast mktx --raw-unsigned`),
+/// with preflight's gas limit and max fee. No key is involved; `--from` only fills the sender.
+pub fn mktx_unsigned(
+    net: &Network,
+    tx: &ResolvedTx,
+    pre: &Preflight,
+    nonce: u64,
+    tip_wei: U256,
+) -> Result<String> {
+    let out = cast(
+        net,
+        &[
+            "mktx",
+            "--raw-unsigned",
+            &tx.payee_address.to_string(),
+            "--value",
+            &tx.amount_wei.to_string(),
+            "--from",
+            &tx.payer_address.to_string(),
+            "--nonce",
+            &nonce.to_string(),
+            "--chain",
+            &net.chain_id.to_string(),
+            "--gas-limit",
+            &pre.gas_units.to_string(),
+            "--gas-price",
+            &pre.gas_price_wei.to_string(),
+            "--priority-gas-price",
+            &tip_wei.to_string(),
+        ],
+    )?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let hex = text.strip_prefix("0x02").unwrap_or("");
+    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("cast mktx returned {text:?}, not an unsigned type 2 transaction");
+    }
+    Ok(text)
+}
+
+/// `cast publish --async`: broadcasts a signed transaction and returns its hash.
+pub fn publish(net: &Network, raw: &str) -> Result<String> {
+    let out = cast(net, &["publish", "--async", raw])?;
+    parse_hash(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The hash a signed transaction has on chain: keccak256 of its bytes.
+pub fn raw_tx_hash(raw: &str) -> Result<String> {
+    let hex = raw.trim().strip_prefix("0x").unwrap_or("");
+    let bytes = alloy_primitives::hex::decode(hex).context("the signed transaction is not hex")?;
+    Ok(keccak256(bytes).to_string())
+}
+
+/// Whether the node has the transaction, in its mempool or in a block.
+pub fn knows_tx(net: &Network, hash: &str) -> Result<bool> {
+    let out = cast(net, &["rpc", "eth_getTransactionByHash", hash])?;
+    let v: Value = serde_json::from_slice(&out.stdout).context("eth_getTransactionByHash")?;
+    Ok(!v.is_null())
+}
+
+/// Polls for the receipt every 250 ms, `tries` times. `Err` leaves the outcome unknown.
+pub fn wait_receipt(net: &Network, hash: &str, tries: u32) -> Result<Receipt> {
+    for _ in 0..tries {
+        let out = cast(net, &["rpc", "eth_getTransactionReceipt", hash])?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if text.trim() != "null" {
+            return parse_receipt(&text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    bail!("no receipt for {hash} after {} s", tries / 4)
 }
 
 /// cast prints quantities as hex strings in --json, but accept decimal and JSON numbers too.

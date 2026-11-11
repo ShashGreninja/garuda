@@ -29,6 +29,20 @@ pipeline output (JSON file)
                            per-payment outcomes → store.settle → report
 ```
 
+With WinSol (`policy-engine serve`, D68) the extension stands in for the terminal and holds the keys:
+
+```
+review <id> from the extension (queued FIFO while another request runs)
+  → spool::claim_named     inbox/<id>.json → processing/
+  → input::parse → resolve (saved names, or a bare address as a one-off payee)
+  → policy::allows         over a cap: password.request, three tries
+  → cast::preflight → cast::mktx_unsigned (one EIP-1559 transfer per payment)
+  → approval.request       refused with `too_large` if over the 900 KiB line limit
+  → approval.result → winsol::verify::check (same nine fields, signed by the payer)
+  → history.reserve + store.reserve → cast::publish → cast::wait_receipt
+  → tx.result per transaction; a broadcast the node never took is settled not paid
+```
+
 The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
 
 ## Modules and owners
@@ -47,8 +61,9 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | `log` query and format paths, `reconcile` |
-| `query.rs`, `config.rs`, `input/config.rs` | f03_cli_test | `query` (read-only JSON for the pipeline: directory, caps, schema, sandboxed SQL) and the `config` intent (proposed payee and tag changes, applied after approval), D68-D70 |
+| `query.rs`, `config.rs`, `input/config.rs` | f03_cli_test | `query` (read-only JSON for the pipeline: directory, caps, schema, sandboxed SQL) and the `config` intent (proposed payee and tag changes, applied after approval), D69-D71 |
 | `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
+| `src/winsol/`, `tests/winsol.rs`, `spool::claim_named` | f0301 | `policy-engine serve`: the engine as a client of `winsol-bridge`'s `engine.sock` (D68). Reviews the spool request WinSol names, asks for the policy password and the approval there, checks every signed transaction, publishes with `cast publish` |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
@@ -94,14 +109,14 @@ Each name maps to one address, and each address to one name.
 | Command | Password needed |
 |---|---|
 | `payer add <name> <address> <keystore-account>`, `payer list` | No |
-| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]` (also saving a payee from the prompt during a payment) | Yes, or creates one if none is set (D68) |
+| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]` (also saving a payee from the prompt during a payment) | Yes, or creates one if none is set (D69) |
 | `payee list` | No |
 | `payee set-cap <name>` (interactive: asks for the per-tx cap, then the weekly cap; for each, Enter keeps it, an ETH amount sets it, `none` removes it) | Only when raising or removing a cap |
 | `payee remove <name>` | Only if the payee has a cap |
 | `password set`, `password change` | `change` needs the old one |
-| `pipeline allow` / `pipeline deny` / `pipeline status` | `allow` only. It sets `pipelineReads` in `store.json`, which stays until changed (D69) |
+| `pipeline allow` / `pipeline deny` / `pipeline status` | `allow` only. It sets `pipelineReads` in `store.json`, which stays until changed (D70) |
 
-Since D68, `pe` runs without a sudo password, so anything running as the user can run these commands. A change that loosens policy or adds trust is gated by the policy password, and a send by the keystore password; both are typed at a terminal.
+Since D69, `pe` runs without a sudo password, so anything running as the user can run these commands. A change that loosens policy or adds trust is gated by the policy password, and a send by the keystore password; both are typed at a terminal.
 
 ## Pipeline queries and config proposals (`f03_cli_test`)
 

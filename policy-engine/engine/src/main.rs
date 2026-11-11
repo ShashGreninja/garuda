@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use policy_engine::types::{Network, PayRequest, Request};
 use policy_engine::{
     admin, approval, batch, caps, cast, config, input, log, multi, password, policy, prompt, query,
-    resolve, spool, storage, store,
+    resolve, spool, storage, store, winsol,
 };
 
 #[derive(Parser)]
@@ -91,6 +91,14 @@ enum Cmd {
     /// Turn the pipeline's read access (`query`) on or off
     #[command(subcommand)]
     Pipeline(admin::PipelineCmd),
+    /// Answer WinSol: review spool requests the extension names, approve and sign there, publish here
+    Serve {
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+        /// Handle this one spool request id, then exit
+        #[arg(long)]
+        one: Option<String>,
+    },
 }
 
 fn main() -> Result<ExitCode> {
@@ -130,6 +138,14 @@ fn main() -> Result<ExitCode> {
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
         Cmd::Query(c) => query::run(c, &store_path, &db_path).map(|_| ExitCode::SUCCESS),
         Cmd::Pipeline(c) => admin::pipeline(c, &store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Serve { network, one } => {
+            let spool = match cli.spool {
+                Some(p) => p,
+                None => spool::default_dir()?,
+            };
+            let net = cast::network(&network)?;
+            winsol::serve(&net, &spool, &store_path, &db_path, one.as_deref())
+        }
     }
 }
 

@@ -57,7 +57,7 @@ fn temp_home(tag: &str) -> TempHome {
 }
 
 /// A `config` request is only a proposal: without a terminal to approve it, nothing changes
-/// and it is filed under `rejected/` (D70).
+/// and it is filed under `rejected/` (D71).
 #[test]
 fn config_request_changes_nothing_without_approval() {
     let home = temp_home("config");
@@ -80,7 +80,7 @@ fn config_request_changes_nothing_without_approval() {
     assert_eq!(fs::read(&store).unwrap(), before);
 }
 
-/// `query` answers only while the switch is on, and never writes (D69).
+/// `query` answers only while the switch is on, and never writes (D70).
 #[test]
 fn query_needs_the_switch() {
     let home = temp_home("query");
@@ -117,7 +117,7 @@ fn next_files_requests_and_store_exports_names() {
     }
     fs::create_dir_all(home.0.join("share")).unwrap();
 
-    // `payee add` needs the policy password at a terminal (D68), so the store is written
+    // `payee add` needs the policy password at a terminal (D69), so the store is written
     // here; opening the default store exports names and addresses only.
     write_store(&home.0, false);
     let out = pe(&home.0, &["next"]);

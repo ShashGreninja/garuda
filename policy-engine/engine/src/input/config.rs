@@ -1,4 +1,4 @@
-//! `intent: "config"`: a list of proposed changes to saved payees and tags (D70).
+//! `intent: "config"`: a list of proposed changes to saved payees and tags (D71).
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;

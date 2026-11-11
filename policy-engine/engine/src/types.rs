@@ -15,7 +15,7 @@ pub enum Request {
 }
 
 /// `intent: "config"`: changes the pipeline proposes to saved payees and tags. Nothing is
-/// applied until the user approves them at `next` (D70).
+/// applied until the user approves them at `next` (D71).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigRequest {
     pub changes: Vec<ConfigChange>,

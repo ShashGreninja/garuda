@@ -1,8 +1,8 @@
-//! f03_cli_test. Applies a `config` request after the user approves it (D70).
+//! f03_cli_test. Applies a `config` request after the user approves it (D71).
 //!
 //! The changes are applied to a copy of the store first, so one that can't apply rejects
 //! the whole request before anything is shown. Adding a payee, loosening a cap and removing
-//! a capped payee need the policy password (D68). The screen shows only parsed names
+//! a capped payee need the policy password (D69). The screen shows only parsed names
 //! (`input::name`) and checksummed addresses.
 
 use std::io::IsTerminal;

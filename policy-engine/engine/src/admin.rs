@@ -1,6 +1,6 @@
 //! f010201. `payer`, `payee` and `password` subcommands.
 //! Anything that loosens policy or adds trust (add a payee, raise/remove a cap, remove a capped
-//! payee, turn on pipeline reads) needs the password (D68).
+//! payee, turn on pipeline reads) needs the password (D69).
 
 use std::io::IsTerminal;
 use std::path::Path;
@@ -70,7 +70,7 @@ pub enum TagCmd {
 }
 
 /// Saves a payee. A saved payee looks trusted on the approval screen, so this needs the
-/// policy password, or creates it if none is set yet (D68).
+/// policy password, or creates it if none is set yet (D69).
 pub fn save_new_payee(store: &mut Store, payee: Payee) -> Result<()> {
     store.data.add_payee(payee)?;
     match store.data.password_hash {
@@ -80,7 +80,7 @@ pub fn save_new_payee(store: &mut Store, payee: Payee) -> Result<()> {
     store.save()
 }
 
-/// Whether `query` answers the pipeline. Stays as set until changed (D69).
+/// Whether `query` answers the pipeline. Stays as set until changed (D70).
 #[derive(Subcommand)]
 pub enum PipelineCmd {
     /// Let `query` answer (needs the policy password)

@@ -52,7 +52,7 @@ Today the handoff is `policy-engine run <file>`: the pipeline writes a JSON file
 
   This covers `next`, `run`, `payer`, `payee`, `password`, `settings`, `batch` and `clear-pending`. `sudo` asks for the human's password (no `NOPASSWD`), so a process running as the human can't use it silently.
 
-  **Changed by D68 (2026-11-11):** the rule is now `NOPASSWD`, so `pe` no longer asks for the sudo password. A process running as the human can run `pe`. Sending still needs the keystore password, and loosening policy or adding a payee needs the policy password; both are asked by the engine at a terminal. The OS user split still keeps every engine file out of the human's processes' reach.
+  **Changed by D69 (2026-11-11):** the rule is now `NOPASSWD`, so `pe` no longer asks for the sudo password. A process running as the human can run `pe`. Sending still needs the keystore password, and loosening policy or adding a payee needs the policy password; both are asked by the engine at a terminal. The OS user split still keeps every engine file out of the human's processes' reach.
 
 ### Layout
 
@@ -107,7 +107,7 @@ The claimed copy's name and folder are the audit record: what the model proposed
 3. Copy `cast` and the built `policy-engine` into `/usr/local/bin` (`secure_path` skips `~/.foundry/bin`, and the engine user can't read the human's home).
 4. Write `/etc/sudoers.d/policy-engine` (checked with `visudo -c`):
    ```
-   <human> ALL=(policy-engine) NOPASSWD: /usr/local/bin/policy-engine   # NOPASSWD since D68
+   <human> ALL=(policy-engine) NOPASSWD: /usr/local/bin/policy-engine   # NOPASSWD since D69
    Defaults>policy-engine env_keep += "POLICY_RPC_URL"
    ```
 5. Install the `pe` wrapper.
@@ -129,7 +129,7 @@ The claimed copy's name and folder are the audit record: what the model proposed
 - Unit: claim refuses a symlink, a FIFO, a hard link (`nlink > 1`), a file over 64 KiB and a dot file; claims the oldest; the copy is `0600` and the inbox file is gone.
 - Unit: `directory.json` holds only names and addresses and is rewritten on save.
 - Unit: a reserved ledger entry carries the run's request hash.
-- Integration (`tests/spool.rs`, the binary with a temporary `HOME`, no chain): empty inbox, invalid JSON → `rejected/`, `recurring` → `done/` with the `pe batch plan` hint, a `pay` that fails before signing → `rejected/`, and opening the default store exports `share/directory.json` (since D68 `payee add` needs the policy password, so the test writes the store directly). A `config` request without a terminal is filed under `rejected/` and changes nothing; `query` refuses while `pipelineReads` is off (D69, D70). Sending through `next` needs a terminal for the approval screen, so it isn't automated; `next` calls the same `pay` flow as `run`, which `anvil.rs` and `multi_anvil.rs` cover (D60).
+- Integration (`tests/spool.rs`, the binary with a temporary `HOME`, no chain): empty inbox, invalid JSON → `rejected/`, `recurring` → `done/` with the `pe batch plan` hint, a `pay` that fails before signing → `rejected/`, and opening the default store exports `share/directory.json` (since D69 `payee add` needs the policy password, so the test writes the store directly). A `config` request without a terminal is filed under `rejected/` and changes nothing; `query` refuses while `pipelineReads` is off (D70, D71). Sending through `next` needs a terminal for the approval screen, so it isn't automated; `next` calls the same `pay` flow as `run`, which `anvil.rs` and `multi_anvil.rs` cover (D60).
 - The user and group separation can only be checked after running the setup script. The README gets a short manual check: as the human, `cat` the store fails, `ls inbox/` fails, writing into `inbox/` works, `cat share/directory.json` works.
 
 ## What this does and doesn't protect
