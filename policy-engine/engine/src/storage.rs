@@ -32,7 +32,6 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 pub const SCHEMA_VERSION: i64 = 1;
-pub const WEEK_SECS: u64 = 7 * 24 * 60 * 60;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -641,25 +640,19 @@ impl Writer {
         Ok(())
     }
 
-    /// Exact 7-day total in wei. Summed in Rust from the decimal strings, because SQLite
-    /// has no unsigned 256-bit integer and `SUM` would overflow or lose precision.
-    pub fn week_total_wei(&self, payee: Address, chain_id: u64, now: u64) -> Result<U256> {
-        let cutoff = now.saturating_sub(WEEK_SECS) as i64;
-        let mut stmt = self.conn.prepare(
-            "SELECT amount_atomic FROM transactions
-             WHERE chain_id = ?1 AND payee_address = ?2
-               AND status IN ('pending','sent','confirmed')
-               AND occurred_at > ?3",
+    /// Puts the hash on a pending row whose send failed after broadcast, so `reconcile` can
+    /// check it later. Never touches a settled row or overwrites a hash (D67).
+    pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE transactions SET tx_hash = ?2
+             WHERE tx_id = ?1 AND status = 'pending' AND tx_hash IS NULL",
+            params![tx_id, tx_hash],
         )?;
-        let rows = stmt.query_map(
-            params![chain_id as i64, format!("{payee:#x}"), cutoff],
-            |r| r.get::<_, String>(0),
-        )?;
-        let mut total = U256::ZERO;
-        for row in rows {
-            total = total.saturating_add(U256::from_str_radix(&row?, 10)?);
+        if changed == 0 {
+            bail!("history row {tx_id} is not pending without a hash; refusing to change it");
         }
-        Ok(total)
+        lock_down(&self.path)?;
+        Ok(())
     }
 }
 
@@ -1052,29 +1045,49 @@ mod tests {
     }
 
     #[test]
-    fn week_total_counts_pending_and_excludes_reverted() {
-        let path = temp_path("week");
+    fn a_recorded_hash_makes_a_failed_send_reconcilable() {
+        let path = temp_path("record-hash");
         let mut w = Writer::open(&path).unwrap();
         let tags = vec![DEFAULT_TAG.to_string()];
-        let id1 = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
-        w.reserve(&tx(&tags, U256::from(4u64))).unwrap();
-        w.settle(
-            &id1,
-            &Receipt {
-                tx_hash: "0x1".into(),
-                block: 1,
-                gas_used: 1,
-                gas_price_wei: None,
-                success: false,
-            },
-            None,
-            None,
-        )
-        .unwrap();
-        let total = w
-            .week_total_wei(Address::repeat_byte(0xa), 11_155_111, 1_000_100)
+        let id = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
+        // `pending` skips rows from the last `older_than` seconds; backdate this one.
+        let old = crate::store::now().saturating_sub(10) as i64;
+        w.conn
+            .execute(
+                "UPDATE transactions SET created_at = ?1 WHERE tx_id = ?2",
+                params![old, id],
+            )
             .unwrap();
-        assert_eq!(total, U256::from(4u64), "only the pending row counts");
+        assert!(
+            w.pending(11_155_111, 0).unwrap().is_empty(),
+            "no hash, nothing to check"
+        );
+
+        let hash = format!("0x{}", "c".repeat(64));
+        w.record_hash(&id, &hash).unwrap();
+        let p = w.pending(11_155_111, 0).unwrap();
+        assert_eq!(
+            (p[0].tx_id.as_str(), p[0].tx_hash.as_str()),
+            (id.as_str(), hash.as_str())
+        );
+        assert!(
+            w.record_hash(&id, &hash).is_err(),
+            "a hash is never overwritten"
+        );
+
+        let receipt = Receipt {
+            tx_hash: hash.clone(),
+            block: 1,
+            gas_used: 1,
+            gas_price_wei: None,
+            success: true,
+        };
+        w.settle(&id, &receipt, None, None).unwrap();
+        assert!(
+            w.record_hash(&id, &hash).is_err(),
+            "a settled row is never changed"
+        );
+        assert!(w.pending(11_155_111, 0).unwrap().is_empty());
     }
 
     #[test]

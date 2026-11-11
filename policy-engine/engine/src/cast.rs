@@ -220,16 +220,37 @@ pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> 
         // Never treat a failed cast as success. If it printed a receipt anyway, name the
         // hash so the user can look it up; the ledger entry stays pending either way.
         if let Ok(r) = parse_receipt(&stdout) {
-            bail!(
-                "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
-                out.status,
-                r.tx_hash
-            );
+            return Err(Unconfirmed {
+                status: out.status,
+                tx_hash: r.tx_hash,
+            }
+            .into());
         }
         return Err(cast_failed(&stdout, out.status, net));
     }
     parse_receipt(&stdout)
 }
+
+/// `cast send` exited non-zero after printing a receipt, so the transaction was broadcast
+/// but its outcome is not trusted. `run` keeps the hash on the pending history row so
+/// `reconcile` can check it (D67). `tx_hash` passed `parse_hash`.
+#[derive(Debug)]
+pub struct Unconfirmed {
+    pub status: ExitStatus,
+    pub tx_hash: String,
+}
+
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
+            self.status, self.tx_hash
+        )
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let out = Command::new("cast")
