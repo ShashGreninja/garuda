@@ -11,6 +11,36 @@ use serde::Serialize;
 pub enum Request {
     Pay(PayRequest),
     Recurring(RecurringRequest),
+    Config(ConfigRequest),
+}
+
+/// `intent: "config"`: changes the pipeline proposes to saved payees and tags. Nothing is
+/// applied until the user approves them at `next` (D70).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigRequest {
+    pub changes: Vec<ConfigChange>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfigChange {
+    PayeeAdd {
+        name: String,
+        address: Address,
+        tx_cap_wei: Option<U256>,
+        weekly_cap_wei: Option<U256>,
+    },
+    /// `None` = leave unchanged, `Some(None)` = remove the cap, `Some(Some(x))` = set it.
+    PayeeSetCap {
+        name: String,
+        tx_cap_wei: Option<Option<U256>>,
+        weekly_cap_wei: Option<Option<U256>>,
+    },
+    PayeeRemove {
+        name: String,
+    },
+    TagAdd {
+        name: String,
+    },
 }
 
 /// `intent: "pay"`: one payer, one or more one-off payments (distinct payees).

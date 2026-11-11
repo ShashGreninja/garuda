@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use policy_engine::types::{Network, PayRequest, Request};
 use policy_engine::{
-    admin, approval, batch, caps, cast, input, log, multi, password, policy, prompt, resolve,
-    spool, storage, store,
+    admin, approval, batch, caps, cast, config, input, log, multi, password, policy, prompt, query,
+    resolve, spool, storage, store,
 };
 
 #[derive(Parser)]
@@ -85,6 +85,12 @@ enum Cmd {
     },
     /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
     Settings,
+    /// Read-only answers for the pipeline, as JSON (only while `pipeline allow` is on)
+    #[command(subcommand)]
+    Query(query::QueryCmd),
+    /// Turn the pipeline's read access (`query`) on or off
+    #[command(subcommand)]
+    Pipeline(admin::PipelineCmd),
 }
 
 fn main() -> Result<ExitCode> {
@@ -122,6 +128,8 @@ fn main() -> Result<ExitCode> {
             admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
         }
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Query(c) => query::run(c, &store_path, &db_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Pipeline(c) => admin::pipeline(c, &store_path).map(|_| ExitCode::SUCCESS),
     }
 }
 
@@ -192,6 +200,25 @@ fn next(spool: &Path, network: &str, store_path: &Path, db_path: &Path) -> Resul
             );
             return Ok(ExitCode::SUCCESS);
         }
+        Ok(Request::Config(r)) => {
+            let applied = config::run(&r, &mut store, db_path);
+            let folder = if matches!(applied, Ok(true)) {
+                "done"
+            } else {
+                "rejected"
+            };
+            println!(
+                "Request filed in {}.",
+                spool::finish(&c.path, folder)?.display()
+            );
+            return applied.map(|ok| {
+                if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
+            });
+        }
         Err(e) => {
             let to = spool::finish(&c.path, "rejected")?;
             return Err(e.context(format!("invalid request, moved to {}", to.display())));
@@ -240,6 +267,15 @@ fn run(
             bail!(
                 "recurring payments run with `policy-engine batch plan|setup|run <file>`; nothing was sent"
             )
+        }
+        Request::Config(r) => {
+            let mut store = store::Store::open(store_path)?;
+            let ok = config::run(&r, &mut store, db_path)?;
+            return Ok(if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            });
         }
     };
     // Holds an exclusive lock until dropped, so two runs can't share a weekly allowance.

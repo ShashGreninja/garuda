@@ -68,7 +68,7 @@ A payee is a name, its address and optional caps:
 cargo run -- payee add alice 0xAliceAddress --tx-cap 0.5 --weekly-cap 1
 ```
 
-Caps are in ETH. The first cap asks you to create the policy password. That password is separate from the keystore password and is used to override a cap or loosen policy.
+Caps are in ETH. Adding a payee asks for the policy password, or asks you to create one if you haven't yet. That password is separate from the keystore password and is used to add payees, override a cap or loosen policy.
 
 List what is saved:
 
@@ -162,7 +162,9 @@ cd policy-engine/engine && cargo build --release && cd ../..
 sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
 ```
 
-The script creates the `policy-engine` user and the `pe-submit` group and adds you to the group. It lays out `/var/lib/policy-engine`, copies `cast` and `policy-engine` into `/usr/local/bin`, lets you run the engine as that user with your password, and installs `pe`, a wrapper for `sudo -u policy-engine policy-engine`. You can run it again safely. At the end it prints what's left to do: log out and back in, move your keystores and store across, and point the pipeline at the inbox.
+The script creates the `policy-engine` user and the `pe-submit` group and adds you to the group. It lays out `/var/lib/policy-engine`, copies `cast` and `policy-engine` into `/usr/local/bin`, lets you run the engine as that user without typing your sudo password, and installs `pe`, a wrapper for `sudo -u policy-engine policy-engine`. You can run it again safely. At the end it prints what's left to do: log out and back in, set the policy password, move your keystores and store across, and point the pipeline at the inbox.
+
+The engine still asks for your keystore password on every send, and for the policy password before anything that adds a payee or loosens policy. Set the policy password straight after setup with `pe password set`.
 
 After that, every engine command goes through `pe`:
 
@@ -172,6 +174,20 @@ pe next --network sepolia
 ```
 
 `pe next` claims the oldest request in `/var/lib/policy-engine/spool/inbox`, copies it into the engine's own folder, and runs it the way `run` does, with the same checks, approval screen and password. The copy goes to `spool/done/` if anything was signed and to `spool/rejected/` if nothing was. While a payment's outcome is unknown it stays in `spool/processing/`; settle it with `pe clear-pending`. A `recurring` request goes to `done/`, and `pe next` prints the `pe batch plan` command for it. `sudo` passes `POLICY_RPC_URL` through and drops the rest of your environment.
+
+`pe next` also takes `config` requests, where the pipeline proposes adding or removing a payee, changing a cap or adding a tag. It lists the changes and applies them only if you say yes, and it asks for the policy password when a change adds a payee, raises or removes a cap, or removes a payee that has one.
+
+The pipeline can also read from the engine with `pe query`, which prints JSON. It answers only after you turn reads on, and they stay on until you turn them off:
+
+```sh
+pe pipeline allow          # asks for the policy password; `pe pipeline deny` turns reads off
+pe query directory
+pe query caps --network sepolia
+pe query schema
+pe query sql "SELECT payee_name, SUM(amount_gwei) AS total_gwei FROM transactions WHERE status IN ('sent','confirmed') GROUP BY 1"
+```
+
+`query sql` runs one read-only `SELECT` over the `transactions`, `tags` and `transaction_tags` tables and refuses anything else. The pipeline's model writes that query from your question and `query schema`, and it never sees the rows.
 
 To check the separation, run these as your login user:
 

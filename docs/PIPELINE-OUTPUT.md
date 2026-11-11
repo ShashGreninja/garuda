@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Spool (D59, D60, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md); engine side implemented, pipeline side open):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json`, not `store.json` (policy-engine I30). |
+| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Spool (D59, D60, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md); engine side implemented, pipeline side open):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json` or `pe query directory`, not `store.json` (policy-engine I30). Questions about caps and history go through `pe query` (section 8, D69). |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -117,6 +117,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 |---|---|---|---|---|---|
 | `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]` | `input/recurring.rs` | TBD | f02_recurring |
+| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D70) | f03_cli_test |
 
 `[]` marks a parallel list (2.4).
 
@@ -134,6 +135,19 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 For `recurring`, element `i` reads as: pay `amounts[i]` to `payees[i]` on `starts[i]`, then every `every[i]`, `counts[i]` times in all, and never more than `caps[i]` in one deduction. Each payee can have its own schedule.
 
 Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start day, clamped to the end of shorter months; `counts` is at most 1,000; each payment counts toward the weekly cap when it is sent; the user's own `policy-engine batch run` sends later payments after an approval screen; a failed send stops the run (D30, D31, and D41 on `f020202_BatchAndSend`). A `starts` before the day of a mandate's first `batch run` is refused (I19, D43). Payments made by the keeper of `f020201_smart_cont`'s hub skip the engine's caps and ledger, a known limit (I18, D45).
+
+### 3.2 Field rules for `config`
+
+A `config` file proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list at `next` (D70). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
+
+| `change` | Fields | Needs the policy password |
+|---|---|---|
+| `payee_add` | `name`, `address`, optional `tx_cap`, optional `weekly_cap` | Always (a saved payee looks trusted on the approval screen, D68) |
+| `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
+| `payee_remove` | `name` | When the payee has a cap |
+| `tag_add` | `name` | Never |
+
+Names follow section 1's name rules, addresses section 1's address rules, and caps section 1's `amount` rules. If any change can't apply (an unknown payee, a duplicate name or address), the whole file is rejected before anything is shown. No change can touch payers, the policy password, keystores, batching settings or pipeline access: those are admin commands the user runs.
 
 ---
 
@@ -248,3 +262,29 @@ The pipeline isn't on `main` yet, so this is a single coordinated switch, not a 
 - Addresses are always validated (EIP-55 or all lowercase). Amounts are always decimal strings.
 - Anything the pipeline adds for display (a memo, a reason) is LLM text and is never shown on the approval screen as fact.
 - A parse failure stops the run. Nothing is sent.
+
+## 8. Reading from the engine (`pe query`)
+
+The pipeline can ask the engine questions through `pe query <command>`. It gets JSON on stdout and a non-zero exit on refusal. `pe query` answers only while the user has turned reads on with `pe pipeline allow`, which stays on until `pe pipeline deny` (D69). Nothing here writes. Changes go through a `config` file (3.2).
+
+| Command | Returns |
+|---|---|
+| `pe query directory` | `{"payers": [{name, address}], "payees": [{name, address}]}`, the same shape as `directory.json` |
+| `pe query caps [--network sepolia]` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth}]}`. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days |
+| `pe query schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags` and `transaction_tags` |
+| `pe query sql '<SELECT>'` | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |
+
+**Analytics flow (the pipeline's side):**
+1. Give the model the user's question plus `pe query schema`, and nothing else: no documents and no data.
+2. The model writes one `SELECT`. Run it with `pe query sql`.
+3. Pipeline code shows the user the rows and the SQL itself, so they can check that it answers their question.
+4. Rows never go back to the model.
+5. If the model backend isn't local, warn the user before sending the prompt.
+
+**What `query sql` refuses:**
+- anything but a single `SELECT`;
+- tables other than the three above;
+- functions outside a fixed list (no `load_extension`, `ATTACH`, `PRAGMA` or table-valued functions);
+- queries running longer than 2 seconds.
+
+Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.

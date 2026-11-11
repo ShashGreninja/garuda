@@ -47,6 +47,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | `log` query and format paths, `reconcile` |
+| `query.rs`, `config.rs`, `input/config.rs` | f03_cli_test | `query` (read-only JSON for the pipeline: directory, caps, schema, sandboxed SQL) and the `config` intent (proposed payee and tag changes, applied after approval), D68-D70 |
 | `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
@@ -93,10 +94,34 @@ Each name maps to one address, and each address to one name.
 | Command | Password needed |
 |---|---|
 | `payer add <name> <address> <keystore-account>`, `payer list` | No |
-| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]`, `payee list` | No (creates one if this is the first cap) |
+| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]` (also saving a payee from the prompt during a payment) | Yes, or creates one if none is set (D68) |
+| `payee list` | No |
 | `payee set-cap <name>` (interactive: asks for the per-tx cap, then the weekly cap; for each, Enter keeps it, an ETH amount sets it, `none` removes it) | Only when raising or removing a cap |
 | `payee remove <name>` | Only if the payee has a cap |
 | `password set`, `password change` | `change` needs the old one |
+| `pipeline allow` / `pipeline deny` / `pipeline status` | `allow` only. It sets `pipelineReads` in `store.json`, which stays until changed (D69) |
+
+Since D68, `pe` runs without a sudo password, so anything running as the user can run these commands. A change that loosens policy or adds trust is gated by the policy password, and a send by the keystore password; both are typed at a terminal.
+
+## Pipeline queries and config proposals (`f03_cli_test`)
+
+```
+pipeline ── pe query directory | caps | schema | sql '<SELECT>' ──▶ JSON (only while pipelineReads is on)
+pipeline ── {"intent":"config", ...} into inbox/ ──▶ pe next ──▶ config::run:
+             preview on a copy of the store (any failure rejects the file)
+             → screen: one line per change, [needs policy password] marked
+             → [y]/[n] → policy password if any line needs it → store.save → tags into the history
+             → done/ if applied, rejected/ otherwise
+```
+
+- **`query` reads without the store lock** (`store::load`), so it works while `next` is waiting at an approval screen. `save` replaces the file by rename, so a read sees a whole file.
+- **`query sql` sandbox** (`query::sandbox`):
+  - `storage::Reader`'s connection, opened `SQLITE_OPEN_READ_ONLY` with `query_only=ON`;
+  - a rusqlite authorizer (feature `hooks`) that allows `SELECT`, recursive CTEs, reads of `transactions`, `tags` and `transaction_tags` in `main`, and calls to the functions in `query::FUNCTIONS`, and denies everything else;
+  - a progress handler that stops the query after 2 seconds;
+  - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
+- **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), not the history DB.
+- The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.
 
 ## Cedar
 

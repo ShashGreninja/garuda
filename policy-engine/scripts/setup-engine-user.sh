@@ -40,11 +40,13 @@ chmod g+s "$HOME_DIR/share" # install -m doesn't keep setgid on every system
 install -o root -g root -m 0755 "$CAST_BIN" /usr/local/bin/cast
 install -o root -g root -m 0755 "$ENGINE_BIN" /usr/local/bin/policy-engine
 
-# 4. sudo: the human may run only the engine, as the engine user, with their password.
+# 4. sudo: the human may run only the engine, as the engine user, without a password (D68).
+#    What protects the money is the keystore password (every send) and the policy password
+#    (anything that loosens policy or adds a payee), both asked by the engine itself.
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 cat >"$tmp" <<SUDOERS
-$HUMAN ALL=($ENGINE_USER) /usr/local/bin/policy-engine
+$HUMAN ALL=($ENGINE_USER) NOPASSWD: /usr/local/bin/policy-engine
 Defaults>$ENGINE_USER env_keep += "POLICY_RPC_URL"
 SUDOERS
 visudo -cf "$tmp" >/dev/null
@@ -60,11 +62,15 @@ chmod 0755 /usr/local/bin/pe
 cat <<DONE
 Done. Remaining manual steps:
   1. Log out and back in, so $HUMAN is in the $GROUP group.
-  2. Move your keystores to the engine user, then delete your copies:
+  2. Set the policy password now, before anything else running as $HUMAN can:
+       pe password set
+     (Skip this if you move in a store that already has one, step 4.)
+  3. Move your keystores to the engine user, then delete your copies:
        sudo install -o $E -g $E -m 0600 ~/.foundry/keystores/<account> $HOME_DIR/.foundry/keystores/
-  3. Re-add wallets and payees with 'pe payer add' and 'pe payee add', or move an existing store in:
+  4. Re-add wallets and payees with 'pe payer add' and 'pe payee add', or move an existing store in:
        sudo install -o $E -g $E -m 0600 ~/.config/policy-engine/store.json $HOME_DIR/.config/policy-engine/
-  4. Point the pipeline at $HOME_DIR/spool/inbox and
+  5. Point the pipeline at $HOME_DIR/spool/inbox and
        PIPELINE_DIRECTORY=$HOME_DIR/share/directory.json
-  5. Then run 'pe next' to claim and approve each request.
+     To let it read caps and history ('pe query ...'), turn reads on: pe pipeline allow
+  6. Then run 'pe next' to claim and approve each request.
 DONE

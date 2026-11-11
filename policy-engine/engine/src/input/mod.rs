@@ -2,6 +2,7 @@
 //! the strict per-intent parser; the name/address/ETH parsers below are shared by every
 //! intent and by the other input paths (prompts, admin).
 
+mod config;
 mod pay;
 mod recurring;
 
@@ -35,6 +36,7 @@ pub fn parse(json: &str) -> Result<Request> {
     match env.intent.as_str() {
         "pay" => Ok(Request::Pay(pay::parse(json)?)),
         "recurring" => Ok(Request::Recurring(recurring::parse(json)?)),
+        "config" => Ok(Request::Config(config::parse(json)?)),
         other => bail!("unknown intent {other:?}"),
     }
 }

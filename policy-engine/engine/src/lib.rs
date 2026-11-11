@@ -30,3 +30,7 @@ pub mod spool;
 // f030201
 pub mod log;
 pub mod storage;
+
+// f03_cli_test (pipeline queries and config proposals, D68-D70)
+pub mod config;
+pub mod query;

@@ -33,43 +33,99 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+const ALICE: &str = "0x0000000000000000000000000000000000000001";
+
+fn alice_directory() -> serde_json::Value {
+    serde_json::json!({"payers": [], "payees": [{"name": "alice", "address": ALICE}]})
+}
+
+fn write_store(home: &Path, pipeline_reads: bool) {
+    let dir = home.join(".config/policy-engine");
+    fs::create_dir_all(&dir).unwrap();
+    let store = serde_json::json!({
+        "payees": [{"name": "alice", "address": ALICE, "weeklyCapWei": "0x16345785d8a0000"}],
+        "pipelineReads": pipeline_reads,
+    });
+    fs::write(dir.join("store.json"), store.to_string()).unwrap();
+}
+
+fn temp_home(tag: &str) -> TempHome {
+    let home =
+        TempHome(std::env::temp_dir().join(format!("pe-spool-it-{}-{tag}", std::process::id())));
+    let _ = fs::remove_dir_all(&home.0);
+    home
+}
+
+/// A `config` request is only a proposal: without a terminal to approve it, nothing changes
+/// and it is filed under `rejected/` (D70).
+#[test]
+fn config_request_changes_nothing_without_approval() {
+    let home = temp_home("config");
+    let spool = home.0.join("spool");
+    for d in ["inbox", "processing", "done", "rejected"] {
+        fs::create_dir_all(spool.join(d)).unwrap();
+    }
+    write_store(&home.0, false);
+    let store = home.0.join(".config/policy-engine/store.json");
+    let before = fs::read(&store).unwrap();
+    fs::write(
+        spool.join("inbox/1.json"),
+        r#"{"intent":"config","changes":[{"change":"payee_set_cap","name":"alice","weekly_cap":"none"}]}"#,
+    )
+    .unwrap();
+    let out = pe(&home.0, &["next"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("interactive terminal"));
+    assert_eq!(files(&spool.join("rejected")).len(), 1);
+    assert_eq!(fs::read(&store).unwrap(), before);
+}
+
+/// `query` answers only while the switch is on, and never writes (D69).
+#[test]
+fn query_needs_the_switch() {
+    let home = temp_home("query");
+    write_store(&home.0, false);
+    let out = pe(&home.0, &["query", "directory"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("pipeline allow"));
+
+    write_store(&home.0, true);
+    let out = pe(&home.0, &["query", "directory"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v, alice_directory());
+
+    let out = pe(&home.0, &["query", "caps"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["payees"][0]["weekly_left_eth"], "0.1");
+
+    // `pipeline allow` needs the policy password at a terminal; here there is none.
+    let out = pe(&home.0, &["pipeline", "allow"]);
+    assert!(!out.status.success());
+}
+
 #[test]
 fn next_files_requests_and_store_exports_names() {
-    let home = TempHome(std::env::temp_dir().join(format!("pe-spool-it-{}", std::process::id())));
-    let _ = fs::remove_dir_all(&home.0);
+    let home = temp_home("next");
     let spool = home.0.join("spool");
     for d in ["inbox", "processing", "done", "rejected"] {
         fs::create_dir_all(spool.join(d)).unwrap();
     }
     fs::create_dir_all(home.0.join("share")).unwrap();
 
-    // Saving the default store exports names and addresses only.
-    let out = pe(
-        &home.0,
-        &[
-            "payee",
-            "add",
-            "alice",
-            "0x0000000000000000000000000000000000000001",
-        ],
-    );
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let dir: serde_json::Value =
-        serde_json::from_slice(&fs::read(home.0.join("share/directory.json")).unwrap()).unwrap();
-    assert_eq!(
-        dir,
-        serde_json::json!({"payers": [], "payees": [
-            {"name": "alice", "address": "0x0000000000000000000000000000000000000001"}
-        ]})
-    );
-
+    // `payee add` needs the policy password at a terminal (D68), so the store is written
+    // here; opening the default store exports names and addresses only.
+    write_store(&home.0, false);
     let out = pe(&home.0, &["next"]);
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("Inbox empty"));
+    let dir: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.0.join("share/directory.json")).unwrap()).unwrap();
+    assert_eq!(dir, alice_directory());
 
     let valid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pipeline-outputs/valid");
     let inbox = spool.join("inbox");

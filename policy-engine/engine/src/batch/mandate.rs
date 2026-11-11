@@ -97,6 +97,9 @@ pub fn parse(json: &str) -> Result<MandateFile> {
         Request::Pay(_) => {
             bail!("this is a one-off `pay` request: run it with `policy-engine run`, not `batch`")
         }
+        Request::Config(_) => {
+            bail!("this is a `config` request: claim it with `policy-engine next`, not `batch`")
+        }
     }
 }
 

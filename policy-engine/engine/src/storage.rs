@@ -678,6 +678,11 @@ impl Reader {
         Ok(Reader { conn })
     }
 
+    /// The read-only connection, for `query sql`, which adds its own sandbox (D69).
+    pub(crate) fn into_connection(self) -> Connection {
+        self.conn
+    }
+
     pub fn query(&self, f: &Filter) -> Result<Vec<TxRow>> {
         let mut sql = String::from(
             "SELECT t.tx_id, t.occurred_at,

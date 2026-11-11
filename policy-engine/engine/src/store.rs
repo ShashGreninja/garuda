@@ -95,6 +95,9 @@ pub struct Data {
     pub never_ask: Vec<String>,
     #[serde(default)]
     pub ledger: Vec<LedgerEntry>,
+    /// `pipeline allow` / `deny`: whether `query` answers. Stays until changed (D69).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pipeline_reads: bool,
 }
 
 impl Data {
@@ -184,35 +187,23 @@ pub fn share_dir() -> Result<PathBuf> {
     )
 }
 
-#[derive(Serialize)]
-struct Named<'a> {
-    name: &'a str,
-    address: Address,
-}
-
-#[derive(Serialize)]
-struct Directory<'a> {
-    payers: Vec<Named<'a>>,
-    payees: Vec<Named<'a>>,
-}
-
-/// Writes `dir/directory.json` (0640, fsync, rename): names and addresses only, the shape the
-/// pipeline reads (`PIPELINE_DIRECTORY`). No caps, ledger, never-ask list or password hash.
-pub fn export_names(data: &Data, dir: &Path) -> Result<()> {
-    let d = Directory {
-        payers: (data.payers.iter())
-            .map(|p| Named {
-                name: &p.name,
-                address: p.address,
-            })
-            .collect(),
-        payees: (data.payees.iter())
-            .map(|p| Named {
-                name: &p.name,
-                address: p.address,
-            })
-            .collect(),
+/// Names and addresses only, the shape the pipeline reads (`directory.json`, `query directory`).
+/// No caps, ledger, never-ask list or password hash.
+pub fn names(data: &Data) -> serde_json::Value {
+    let list = |v: Vec<(&String, &Address)>| -> Vec<serde_json::Value> {
+        v.into_iter()
+            .map(|(n, a)| serde_json::json!({"name": n, "address": a}))
+            .collect()
     };
+    serde_json::json!({
+        "payers": list(data.payers.iter().map(|p| (&p.name, &p.address)).collect()),
+        "payees": list(data.payees.iter().map(|p| (&p.name, &p.address)).collect()),
+    })
+}
+
+/// Writes `dir/directory.json` (0640, fsync, rename) with [`names`] (`PIPELINE_DIRECTORY`).
+pub fn export_names(data: &Data, dir: &Path) -> Result<()> {
+    let d = names(data);
     let tmp = dir.join(".directory.json.tmp");
     let mut f = OpenOptions::new()
         .create(true)
@@ -224,6 +215,21 @@ pub fn export_names(data: &Data, dir: &Path) -> Result<()> {
     f.sync_all()?;
     fs::rename(&tmp, dir.join("directory.json"))
         .with_context(|| format!("exporting names to {}", dir.display()))
+}
+
+/// Reads and validates the store without locking it, for read-only commands (`query`), which
+/// must keep working while `next` holds the lock. `save` renames, so this sees a whole file.
+pub fn load(path: &Path) -> Result<Data> {
+    let data: Data = match fs::read_to_string(path) {
+        Ok(text) => {
+            serde_json::from_str(&text).with_context(|| format!("{} is corrupt", path.display()))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    data.validate()
+        .with_context(|| format!("{} was edited outside policy-engine", path.display()))?;
+    Ok(data)
 }
 
 impl Store {
@@ -245,14 +251,7 @@ impl Store {
             .open(path.with_extension("lock"))?;
         lock.try_lock()
             .map_err(|_| anyhow!("another policy-engine run is using {}", path.display()))?;
-        let data: Data = match fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text)
-                .with_context(|| format!("{} is corrupt", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        data.validate()
-            .with_context(|| format!("{} was edited outside policy-engine", path.display()))?;
+        let data = load(path)?;
         let share = match default_path() {
             Ok(d) if d == path => Some(share_dir()?),
             _ => None,
