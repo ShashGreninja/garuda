@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use policy_engine::types::{Network, PayRequest, Request};
 use policy_engine::{
     admin, approval, batch, caps, cast, input, log, multi, password, policy, prompt, resolve,
-    spool, storage, store,
+    spool, storage, store, winsol,
 };
 
 #[derive(Parser)]
@@ -85,6 +85,14 @@ enum Cmd {
     },
     /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
     Settings,
+    /// Answer WinSol: review spool requests the extension names, approve and sign there, publish here
+    Serve {
+        #[arg(long, default_value = "sepolia")]
+        network: String,
+        /// Handle this one spool request id, then exit
+        #[arg(long)]
+        one: Option<String>,
+    },
 }
 
 fn main() -> Result<ExitCode> {
@@ -122,6 +130,14 @@ fn main() -> Result<ExitCode> {
             admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
         }
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::Serve { network, one } => {
+            let spool = match cli.spool {
+                Some(p) => p,
+                None => spool::default_dir()?,
+            };
+            let net = cast::network(&network)?;
+            winsol::serve(&net, &spool, &store_path, &db_path, one.as_deref())
+        }
     }
 }
 

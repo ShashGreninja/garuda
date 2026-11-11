@@ -30,3 +30,6 @@ pub mod spool;
 // f030201
 pub mod log;
 pub mod storage;
+
+// f0301 (WinSol: the engine as a client of winsol-bridge's engine.sock)
+pub mod winsol;

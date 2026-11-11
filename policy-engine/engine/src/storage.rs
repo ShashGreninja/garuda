@@ -519,6 +519,18 @@ impl Writer {
         Ok(())
     }
 
+    /// Marks a reserved row abandoned: it was never broadcast, so it stops counting.
+    pub fn abandon(&mut self, tx_id: &str) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE transactions SET status = 'abandoned' WHERE tx_id = ?1 AND status = 'pending'",
+            params![tx_id],
+        )?;
+        if changed == 0 {
+            bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
+        }
+        lock_down(&self.path)
+    }
+
     /// Pending rows with a hash on `chain_id`, older than `older_than_secs`, for `reconcile`.
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
@@ -1088,6 +1100,30 @@ mod tests {
             "a settled row is never changed"
         );
         assert!(w.pending(11_155_111, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_a_pending_row_is_abandoned() {
+        let path = temp_path("abandon");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = vec![DEFAULT_TAG.to_string()];
+        let id = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
+        w.reserve(&tx(&tags, U256::from(4u64))).unwrap();
+        w.abandon(&id).unwrap();
+        let rows = Reader::open(&path)
+            .unwrap()
+            .query(&Filter::default())
+            .unwrap();
+        let status = |want: &str| {
+            rows.iter()
+                .find(|r| r.tx_id == want)
+                .unwrap()
+                .status
+                .clone()
+        };
+        assert_eq!(status(&id), "abandoned");
+        assert_eq!(rows.iter().filter(|r| r.status == "pending").count(), 1);
+        assert!(w.abandon(&id).is_err(), "an abandoned row stays abandoned");
     }
 
     #[test]
