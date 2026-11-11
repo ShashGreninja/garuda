@@ -1,0 +1,780 @@
+//! `wallet`: the terminal front end of the AI-assisted wallet. The user types; the pipeline
+//! (a mock for now, `pipeline.rs`) turns it into a request; the policy engine daemon checks
+//! it and asks back through prompts (approval card, passwords), which open here as modals.
+//! Approval cards are drawn only from the engine's resolved fields.
+
+mod pipeline;
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use engine_proto::{Admin, Answer, Card, FromEngine, Prompt, Query, ToEngine};
+use ratatui::Frame;
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use serde_json::Value;
+use zeroize::{Zeroize, Zeroizing};
+
+use pipeline::Reply;
+
+fn main() -> Result<()> {
+    let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
+    let mut payer = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--socket" => socket = args.next().context("--socket needs a path")?.into(),
+            "--payer" => payer = Some(args.next().context("--payer needs a wallet name")?),
+            "-h" | "--help" => {
+                println!(
+                    "wallet [--socket PATH] [--payer WALLET]\n\n{}",
+                    pipeline::HELP
+                );
+                return Ok(());
+            }
+            other => bail!("unknown argument {other:?}; see --help"),
+        }
+    }
+    let stream = UnixStream::connect(&socket).with_context(|| {
+        format!(
+            "connecting to the policy engine at {} (is `policy-engine daemon` running, and are you in its group?)",
+            socket.display()
+        )
+    })?;
+    let (tx, rx) = mpsc::channel();
+    let reader = stream.try_clone()?;
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(m) = serde_json::from_str::<FromEngine>(&line) {
+                let _ = tx.send(Some(m));
+            }
+        }
+        let _ = tx.send(None);
+    });
+    let mut app = App {
+        w: stream,
+        n: 0,
+        log: vec![(
+            Who::Note,
+            format!(
+                "Connected to {}. Type `help` for examples.",
+                socket.display()
+            ),
+        )],
+        input: String::new(),
+        modal: None,
+        pending: HashMap::new(),
+        payer,
+        ready: None,
+    };
+    app.hello();
+    let mut terminal = ratatui::init();
+    let result = app.run(&mut terminal, &rx);
+    ratatui::restore();
+    result
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    You,
+    Wallet,
+    Error,
+    Note,
+}
+
+/// What a request was, so its result is shown the right way.
+enum Kind {
+    Hello,
+    Sql,
+    Caps,
+    Directory,
+    Submit,
+    Admin,
+}
+
+struct Modal {
+    id: String,
+    prompt: Prompt,
+    input: Zeroizing<String>,
+    /// `NewPassword`: the first entry, waiting for the repeat.
+    first: Option<Zeroizing<String>>,
+    note: Option<String>,
+}
+
+struct Ready {
+    network: String,
+    chain_id: u64,
+    pipeline_reads: bool,
+}
+
+struct App {
+    w: UnixStream,
+    n: u32,
+    log: Vec<(Who, String)>,
+    input: String,
+    modal: Option<Modal>,
+    pending: HashMap<String, Kind>,
+    payer: Option<String>,
+    ready: Option<Ready>,
+}
+
+impl App {
+    fn run(
+        &mut self,
+        terminal: &mut ratatui::DefaultTerminal,
+        rx: &mpsc::Receiver<Option<FromEngine>>,
+    ) -> Result<()> {
+        loop {
+            terminal.draw(|f| self.draw(f))?;
+            if event::poll(Duration::from_millis(50))?
+                && let Event::Key(k) = event::read()?
+                && k.kind == KeyEventKind::Press
+                && !self.key(k)?
+            {
+                return Ok(());
+            }
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    Some(m) => self.engine(m),
+                    None => {
+                        self.say(Who::Error, "The engine closed the connection.");
+                        self.modal = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn say(&mut self, who: Who, text: impl Into<String>) {
+        self.log.push((who, text.into()));
+    }
+
+    fn send(&mut self, kind: Kind, msg: impl FnOnce(String) -> ToEngine) {
+        self.n += 1;
+        let id = format!("w{}", self.n);
+        self.pending.insert(id.clone(), kind);
+        let mut line = engine_proto::line(&msg(id));
+        if let Err(e) = self.w.write_all(&line) {
+            self.say(Who::Error, format!("Could not reach the engine: {e}"));
+        }
+        line.zeroize();
+    }
+
+    fn hello(&mut self) {
+        self.send(Kind::Hello, |id| ToEngine::Hello {
+            id,
+            version: engine_proto::VERSION,
+        });
+    }
+
+    /// False to quit.
+    fn key(&mut self, k: KeyEvent) -> Result<bool> {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+            return Ok(false);
+        }
+        if self.modal.is_some() {
+            self.modal_key(k);
+            return Ok(true);
+        }
+        match k.code {
+            KeyCode::Char(c) => self.input.push(c),
+            KeyCode::Backspace => {
+                self.input.pop();
+            }
+            KeyCode::Esc => return Ok(false),
+            KeyCode::Enter => {
+                let text = std::mem::take(&mut self.input);
+                if matches!(text.trim(), "quit" | "exit") {
+                    return Ok(false);
+                }
+                if !text.trim().is_empty() {
+                    self.say(Who::You, text.trim());
+                    self.act(pipeline::interpret(&text, self.payer.as_deref()));
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn act(&mut self, reply: Reply) {
+        match reply {
+            Reply::Chat(text) => self.say(Who::Wallet, text),
+            Reply::Submit(request) => {
+                self.say(Who::Note, format!("pipeline output: {request}"));
+                self.send(Kind::Submit, |id| ToEngine::Submit { id, request });
+            }
+            Reply::Query(query) => {
+                let kind = match &query {
+                    Query::Sql { sql } => {
+                        self.say(Who::Note, format!("SQL: {sql}"));
+                        Kind::Sql
+                    }
+                    Query::Caps => Kind::Caps,
+                    Query::Directory => Kind::Directory,
+                    Query::Schema => Kind::Sql,
+                };
+                self.send(kind, |id| ToEngine::Query { id, query });
+            }
+            Reply::Admin(op) => self.send(Kind::Admin, |id| ToEngine::Admin { id, op }),
+            Reply::AddWallet { name, path } => match read_keystore(&path) {
+                Ok(keystore) => {
+                    self.say(
+                        Who::Note,
+                        format!("Sending the keystore {path} (still encrypted) to the engine."),
+                    );
+                    self.send(Kind::Admin, |id| ToEngine::Admin {
+                        id,
+                        op: Admin::PayerAdd { name, keystore },
+                    });
+                }
+                Err(e) => self.say(Who::Error, format!("{e:#}")),
+            },
+        }
+    }
+
+    fn engine(&mut self, m: FromEngine) {
+        match m {
+            FromEngine::Ready {
+                network,
+                chain_id,
+                payers,
+                pipeline_reads,
+                password_set,
+                re,
+                ..
+            } => {
+                self.pending.remove(&re);
+                if self.payer.is_none() {
+                    self.payer = payers.first().cloned();
+                }
+                if self.ready.is_none() {
+                    if payers.is_empty() {
+                        self.say(
+                            Who::Wallet,
+                            "No wallet yet. Add one: add wallet <name> <Foundry keystore file>",
+                        );
+                    }
+                    if !password_set {
+                        self.say(Who::Wallet, "No policy password yet. Set one: set password");
+                    }
+                }
+                self.ready = Some(Ready {
+                    network,
+                    chain_id,
+                    pipeline_reads,
+                });
+            }
+            FromEngine::Prompt { id, prompt, .. } => {
+                let note = match &prompt {
+                    Prompt::Approve { wrong_tries, .. }
+                    | Prompt::Password { wrong_tries, .. }
+                    | Prompt::KeystorePassword { wrong_tries, .. }
+                        if *wrong_tries > 0 =>
+                    {
+                        Some(format!("Wrong password ({wrong_tries}/3)."))
+                    }
+                    _ => None,
+                };
+                self.modal = Some(Modal {
+                    id,
+                    prompt,
+                    input: Zeroizing::new(String::new()),
+                    first: None,
+                    note,
+                });
+            }
+            FromEngine::Done {
+                re,
+                ok,
+                code,
+                message,
+                data,
+            } => {
+                self.modal = None;
+                let kind = self.pending.remove(&re);
+                if !ok {
+                    let text = if message.is_empty() {
+                        code
+                    } else {
+                        format!("{message} ({code})")
+                    };
+                    self.say(Who::Error, text);
+                    if let Some(txs) = data.get("txs") {
+                        self.say(Who::Wallet, show_txs(txs));
+                    }
+                    return;
+                }
+                let text = match kind {
+                    Some(Kind::Sql) => show_rows(&data),
+                    Some(Kind::Caps) => show_caps(&data),
+                    Some(Kind::Directory) => show_directory(&data),
+                    Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
+                    _ => message,
+                };
+                self.say(Who::Wallet, text);
+                if matches!(kind, Some(Kind::Admin | Kind::Submit)) {
+                    self.hello();
+                }
+            }
+        }
+    }
+
+    fn modal_key(&mut self, k: KeyEvent) {
+        let Some(m) = self.modal.as_mut() else { return };
+        let answer = match (&m.prompt, k.code) {
+            (Prompt::Confirm { .. }, KeyCode::Char('y' | 'Y')) => Some(Answer::Yes),
+            (Prompt::Confirm { .. }, KeyCode::Char('n' | 'N') | KeyCode::Esc) => Some(Answer::No),
+            (Prompt::Confirm { .. }, _) => None,
+            (_, KeyCode::Esc) => Some(Answer::Cancel),
+            (_, KeyCode::Backspace) => {
+                m.input.pop();
+                None
+            }
+            (_, KeyCode::Char(c)) => {
+                m.input.push(c);
+                None
+            }
+            (Prompt::NewPassword, KeyCode::Enter) => match m.first.take() {
+                None if m.input.chars().count() < 8 => {
+                    m.note = Some("Use at least 8 characters.".into());
+                    m.input.zeroize();
+                    None
+                }
+                None => {
+                    m.first = Some(std::mem::replace(
+                        &mut m.input,
+                        Zeroizing::new(String::new()),
+                    ));
+                    m.note = None;
+                    None
+                }
+                Some(first) if *first == *m.input => Some(Answer::Secret {
+                    secret: first.to_string(),
+                }),
+                Some(_) => {
+                    m.note = Some("They didn't match; start again.".into());
+                    m.input.zeroize();
+                    None
+                }
+            },
+            (_, KeyCode::Enter) => Some(Answer::Secret {
+                secret: m.input.to_string(),
+            }),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            let re = m.id.clone();
+            self.modal = None;
+            let mut line = engine_proto::line(&ToEngine::Answer {
+                id: format!("a{re}"),
+                re,
+                answer,
+            });
+            if let Err(e) = self.w.write_all(&line) {
+                self.say(Who::Error, format!("Could not reach the engine: {e}"));
+            }
+            line.zeroize();
+        }
+    }
+
+    fn draw(&self, f: &mut Frame) {
+        let [head, body, input] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(3),
+            Constraint::Length(3),
+        ])
+        .areas(f.area());
+        let status = match &self.ready {
+            Some(r) => format!(
+                " wallet · {} ({}) · paying from {} · pipeline reads {}",
+                r.network,
+                r.chain_id,
+                self.payer.as_deref().unwrap_or("(no wallet)"),
+                if r.pipeline_reads { "on" } else { "off" }
+            ),
+            None => " wallet · connecting…".into(),
+        };
+        f.render_widget(
+            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
+            head,
+        );
+
+        let width = body.width.saturating_sub(2).max(10) as usize;
+        let mut lines: Vec<Line> = Vec::new();
+        for (who, text) in &self.log {
+            let (prefix, style) = match who {
+                Who::You => (
+                    "you  ",
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                Who::Wallet => ("     ", Style::new()),
+                Who::Error => ("  !  ", Style::new().fg(Color::Red)),
+                Who::Note => ("  ·  ", Style::new().fg(Color::DarkGray)),
+            };
+            for (i, chunk) in wrap(text, width.saturating_sub(5)).into_iter().enumerate() {
+                let p = if i == 0 { prefix } else { "     " };
+                lines.push(Line::from(vec![
+                    Span::styled(p, style),
+                    Span::styled(chunk, style),
+                ]));
+            }
+        }
+        let height = body.height.saturating_sub(2) as usize;
+        let scroll = lines.len().saturating_sub(height) as u16;
+        f.render_widget(
+            Paragraph::new(lines)
+                .block(Block::default().borders(Borders::ALL))
+                .scroll((scroll, 0)),
+            body,
+        );
+        f.render_widget(
+            Paragraph::new(format!("> {}", self.input)).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Ask (Esc quits) "),
+            ),
+            input,
+        );
+        if self.modal.is_none() {
+            f.set_cursor_position((input.x + 3 + self.input.chars().count() as u16, input.y + 1));
+        }
+        if let Some(m) = &self.modal {
+            self.draw_modal(f, m);
+        }
+    }
+
+    fn draw_modal(&self, f: &mut Frame, m: &Modal) {
+        let (title, mut lines, ask, keys) = match &m.prompt {
+            Prompt::Approve { card, .. } => (
+                " Approve payment ",
+                card_lines(card),
+                format!("Keystore password for {}: ", card.payer_name),
+                "Enter approve and sign · Esc decline",
+            ),
+            Prompt::Password {
+                reason, details, ..
+            } => {
+                let mut l = vec![Line::raw(format!(
+                    "The policy password is needed: {reason}."
+                ))];
+                l.extend(details.iter().map(|d| Line::raw(format!("  {d}"))));
+                (
+                    " Password ",
+                    l,
+                    "Password: ".into(),
+                    "Enter send · Esc cancel",
+                )
+            }
+            Prompt::KeystorePassword { wallet, .. } => (
+                " Add wallet ",
+                vec![Line::raw(format!(
+                    "Type the keystore password of \"{wallet}\" to show which address it holds."
+                ))],
+                "Keystore password: ".into(),
+                "Enter send · Esc cancel",
+            ),
+            Prompt::NewPassword => (
+                " Choose the policy password ",
+                vec![
+                    Line::raw("It guards going over a cap and loosening policy."),
+                    Line::raw("At least 8 characters. Nobody can recover it for you."),
+                ],
+                if m.first.is_some() {
+                    "Repeat it: "
+                } else {
+                    "New password: "
+                }
+                .into(),
+                "Enter next · Esc cancel",
+            ),
+            Prompt::Confirm { lines } => (
+                " Proposed change ",
+                lines
+                    .iter()
+                    .map(|l| {
+                        let mark = if l.needs_password {
+                            "  [needs policy password]"
+                        } else {
+                            ""
+                        };
+                        Line::raw(format!("• {}{mark}", l.text))
+                    })
+                    .collect(),
+                String::new(),
+                "y apply · n cancel",
+            ),
+        };
+        lines.push(Line::raw(""));
+        if !ask.is_empty() {
+            lines.push(Line::from(vec![
+                Span::styled(ask, Style::new().add_modifier(Modifier::BOLD)),
+                Span::raw("•".repeat(m.input.chars().count())),
+            ]));
+        }
+        if let Some(note) = &m.note {
+            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Red)));
+        }
+        lines.push(Line::styled(keys, Style::new().fg(Color::DarkGray)));
+        // Rows after wrapping, so the key hint at the bottom is never cut off.
+        let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
+        let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
+        let area = centered(f.area(), rows as u16 + 2);
+        f.render_widget(Clear, area);
+        f.render_widget(
+            Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(title)
+                    .border_style(Style::new().fg(Color::Yellow)),
+            ),
+            area,
+        );
+    }
+}
+
+/// The approval card. Every value comes from the engine's resolved data.
+fn card_lines(c: &Card) -> Vec<Line<'static>> {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let row =
+        |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:<9}"), bold), Span::raw(v)]);
+    let mut l = vec![
+        row("Network", format!("{} (chain {})", c.network, c.chain_id)),
+        row("From", format!("{}  {}", c.payer_name, c.payer_address)),
+        row("Balance", format!("{} ETH", c.balance_eth)),
+    ];
+    for p in &c.payments {
+        let who = match (&p.payee_name, p.saved) {
+            (Some(n), true) => format!("{n} (saved)"),
+            (Some(n), false) => format!("{n} (NOT SAVED)"),
+            (None, _) => "a new address (NOT SAVED)".into(),
+        };
+        l.push(Line::raw(""));
+        l.push(row("To", who));
+        l.push(row("", p.payee_address.clone()));
+        l.push(row("Amount", format!("{} ETH", p.amount_eth)));
+        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} ETH"));
+        l.push(row(
+            "Caps",
+            format!(
+                "per payment {} · weekly {} · this week {} ETH",
+                cap(&p.tx_cap_eth),
+                cap(&p.weekly_cap_eth),
+                p.week_total_eth
+            ),
+        ));
+        if p.over_cap {
+            l.push(Line::styled(
+                "         OVER CAP: allowed with the policy password",
+                Style::new().fg(Color::Red),
+            ));
+        }
+    }
+    l.push(Line::raw(""));
+    l.push(row(
+        "Total",
+        format!("{} ETH + gas up to {} ETH", c.total_eth, c.max_fee_eth),
+    ));
+    l
+}
+
+fn centered(r: Rect, height: u16) -> Rect {
+    let w = r.width.saturating_sub(4).min(100);
+    let h = height.min(r.height);
+    Rect::new(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h)
+}
+
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let chars: Vec<char> = line.chars().collect();
+        if chars.is_empty() {
+            out.push(String::new());
+        }
+        for chunk in chars.chunks(width.max(1)) {
+            out.push(chunk.iter().collect());
+        }
+    }
+    out
+}
+
+fn read_keystore(path: &str) -> Result<Value> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => {
+            PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(rest)
+        }
+        None => PathBuf::from(path),
+    };
+    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_slice(&bytes)
+        .with_context(|| format!("{} is not a keystore file", path.display()))
+}
+
+/// Exact: whole gwei to ETH with up to 9 decimals.
+fn gwei_to_eth(g: i64) -> String {
+    let (sign, g) = if g < 0 {
+        ("-", g.unsigned_abs())
+    } else {
+        ("", g as u64)
+    };
+    let frac = format!("{:09}", g % 1_000_000_000);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        format!("{sign}{}", g / 1_000_000_000)
+    } else {
+        format!("{sign}{}.{frac}", g / 1_000_000_000)
+    }
+}
+
+fn cell(v: &Value, gwei: bool) -> String {
+    match v {
+        Value::Null => "-".into(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) if gwei => n.as_i64().map_or(n.to_string(), gwei_to_eth),
+        other => other.to_string(),
+    }
+}
+
+/// Query rows as a table. `*_gwei` columns are shown in ETH.
+fn show_rows(data: &Value) -> String {
+    let cols: Vec<&str> = data["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let gwei: Vec<bool> = cols.iter().map(|c| c.ends_with("_gwei")).collect();
+    let mut table: Vec<Vec<String>> = vec![
+        cols.iter()
+            .map(|c| {
+                c.strip_suffix("_gwei")
+                    .map_or(c.to_string(), |b| format!("{b}_eth"))
+            })
+            .collect(),
+    ];
+    for r in data["rows"].as_array().into_iter().flatten() {
+        let r = r.as_array().cloned().unwrap_or_default();
+        table.push(
+            r.iter()
+                .enumerate()
+                .map(|(i, v)| cell(v, gwei.get(i) == Some(&true)))
+                .collect(),
+        );
+    }
+    if table.len() == 1 {
+        return "No rows.".into();
+    }
+    let widths: Vec<usize> = (0..cols.len())
+        .map(|i| {
+            table
+                .iter()
+                .map(|r| r.get(i).map_or(0, |c| c.chars().count()))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut out: Vec<String> = table
+        .iter()
+        .map(|r| {
+            r.iter()
+                .enumerate()
+                .map(|(i, c)| format!("{c:<w$}", w = widths[i]))
+                .collect::<Vec<_>>()
+                .join("  ")
+        })
+        .collect();
+    if data["truncated"] == Value::Bool(true) {
+        out.push("(only the first rows)".into());
+    }
+    out.join("\n")
+}
+
+fn show_caps(data: &Value) -> String {
+    let rows: Vec<String> = data["payees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let s = |k: &str| p[k].as_str().map_or("none".into(), |v| format!("{v} ETH"));
+            format!(
+                "{}: per payment {}, weekly {}, paid this week {}, left {}",
+                p["name"].as_str().unwrap_or("?"),
+                s("tx_cap_eth"),
+                s("weekly_cap_eth"),
+                s("week_total_eth"),
+                s("weekly_left_eth")
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        "No saved payees.".into()
+    } else {
+        rows.join("\n")
+    }
+}
+
+fn show_directory(data: &Value) -> String {
+    let list = |k: &str| -> Vec<String> {
+        data[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                format!(
+                    "  {}  {}",
+                    p["name"].as_str().unwrap_or("?"),
+                    p["address"].as_str().unwrap_or("?")
+                )
+            })
+            .collect()
+    };
+    let mut out = vec!["Wallets:".to_string()];
+    out.extend(list("payers"));
+    out.push("Payees:".into());
+    out.extend(list("payees"));
+    out.join("\n")
+}
+
+fn show_txs(txs: &Value) -> String {
+    txs.as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            format!(
+                "{} to {}{}",
+                t["status"].as_str().unwrap_or("?"),
+                t["payee_address"].as_str().unwrap_or("?"),
+                t["tx_hash"]
+                    .as_str()
+                    .map_or(String::new(), |h| format!("  tx {h}"))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gwei_is_shown_exactly_in_eth() {
+        assert_eq!(gwei_to_eth(10_000_000), "0.01");
+        assert_eq!(gwei_to_eth(1_000_000_001), "1.000000001");
+        assert_eq!(gwei_to_eth(0), "0");
+        let t = show_rows(
+            &json!({"columns": ["total_gwei", "n"], "rows": [[10_000_000, 1]], "truncated": false}),
+        );
+        assert!(t.starts_with("total_eth") && t.contains("0.01"), "{t}");
+    }
+}

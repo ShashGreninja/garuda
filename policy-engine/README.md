@@ -2,7 +2,9 @@
 
 The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it with Foundry's `cast` on Sepolia or a local anvil chain.
 
-The pipeline hands the engine one JSON file per request. Its `intent` field says what kind of request it is, and the engine runs `pay` today:
+It runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want ("pay vinay 0.01"). A mock pipeline in `wallet` turns that into a request, and the engine answers with an approval card. You approve a payment by typing the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, and wipes it afterwards.
+
+Each request is one JSON object. Its `intent` field says what kind of request it is, and the engine runs `pay` and `config` today:
 
 ```json
 { "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
@@ -36,9 +38,30 @@ cast --version
 anvil --version
 ```
 
+## Try the wallet on anvil
+
+This runs everything as your own user, with no root and nothing installed:
+
+```sh
+policy-engine/scripts/demo.sh
+```
+
+It starts anvil on port 8545, creates a demo keystore (you choose its password), gives it 10 test ETH, starts the daemon on a private socket and opens the wallet. Everything lives in one temporary folder that is deleted when you quit; set `KEEP=1` to keep it. The script prints these commands to type in the wallet:
+
+```text
+set password
+add wallet savings <the keystore file it printed>
+add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
+pay vinay 0.01
+allow reads
+how much did I spend this week
+```
+
+`set password` chooses the policy password, which you need to add a payee, go over a cap or loosen policy. `add wallet` asks for the keystore password to check which address the file holds, then hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer, and the rows never go back to the pipeline. Type `help` for everything else.
+
 ## Create a keystore account
 
-The engine never handles a private key. It passes a Foundry keystore name to `cast --account`, and `cast` decrypts the key and signs locally.
+Keys stay in Foundry keystores. The daemon decrypts one in memory only while signing a payment you approved, with the password you typed on the card (D74). The command-line path below passes the keystore name to `cast --account` instead, and `cast` decrypts and signs.
 
 Create a new account:
 
@@ -53,6 +76,10 @@ cast wallet import savings --interactive
 ```
 
 Both commands ask for a keystore password. Do not pass `--private-key`. The interactive prompt keeps the key out of your shell history and the process list.
+
+## Use the command line
+
+The rest of this section is the older command-line path. It still covers what the daemon doesn't do yet: multi-payee runs with batching, recurring payments, tags on a payment, `reconcile` and `clear-pending`. The commands work on whatever store you point them at. Once the engine runs as a service, only its own user can open that store.
 
 ## Add a payer and a payee
 
@@ -153,60 +180,38 @@ row only with `--accept-reverted`, which asks for the policy password, because o
 must not be able to rewrite the record by itself. `reconcile` writes to the history and nothing
 else, so to settle the pending entry that still counts toward the cap, use `clear-pending`.
 
-## Run as a separate user (spool)
+## Run the engine as a service
 
-The setup script moves the engine's state to its own OS user, `policy-engine`, so the pipeline and anything else you run can't edit your store or use your keystore. The pipeline drops requests into an inbox it can write to but can't read, and you claim them one at a time with `pe next`. This works on Linux, or on WSL with the engine and the pipeline both in the Linux filesystem.
+On Linux, the setup script installs the engine as a systemd service under its own user, `policy-engine`. Your programs can't read its store, history or keystores, or attach to the process.
 
 ```sh
-cd policy-engine/engine && cargo build --release && cd ../..
+cd policy-engine && cargo build --release && cd ..
 sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
 ```
 
-The script creates the `policy-engine` user and the `pe-submit` group and adds you to the group. It lays out `/var/lib/policy-engine`, copies `cast` and `policy-engine` into `/usr/local/bin`, lets you run the engine as that user without typing your sudo password, and installs `pe`, a wrapper for `sudo -u policy-engine policy-engine`. You can run it again safely. At the end it prints what's left to do: log out and back in, set the policy password, move your keystores and store across, and point the pipeline at the inbox.
+The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service` and starts it. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
 
-The engine still asks for your keystore password on every send, and for the policy password before anything that adds a payee or loosens policy. Set the policy password straight after setup with `pe password set`.
-
-After that, every engine command goes through `pe`:
+Log out and back in so the group applies, then open the wallet and set it up:
 
 ```sh
-pe payee list
-pe next --network sepolia
+wallet
 ```
 
-`pe next` claims the oldest request in `/var/lib/policy-engine/spool/inbox`, copies it into the engine's own folder, and runs it the way `run` does, with the same checks, approval screen and password. The copy goes to `spool/done/` if anything was signed and to `spool/rejected/` if nothing was. While a payment's outcome is unknown it stays in `spool/processing/`; settle it with `pe clear-pending`. A `recurring` request goes to `done/`, and `pe next` prints the `pe batch plan` command for it. `sudo` passes `POLICY_RPC_URL` through and drops the rest of your environment.
-
-`pe next` also takes `config` requests, where the pipeline proposes adding or removing a payee, changing a cap or adding a tag. It lists the changes and applies them only if you say yes, and it asks for the policy password when a change adds a payee, raises or removes a cap, or removes a payee that has one.
-
-The pipeline can also read from the engine with `pe query`, which prints JSON. It answers only after you turn reads on, and they stay on until you turn them off:
-
-```sh
-pe pipeline allow          # asks for the policy password; `pe pipeline deny` turns reads off
-pe query directory
-pe query caps --network sepolia
-pe query schema
-pe query sql "SELECT payee_name, SUM(amount_gwei) AS total_gwei FROM transactions WHERE status IN ('sent','confirmed') GROUP BY 1"
+```text
+set password
+add wallet savings ~/.foundry/keystores/savings
 ```
 
-`query sql` runs one read-only `SELECT` over the `transactions`, `tags` and `transaction_tags` tables and refuses anything else. The pipeline's model writes that query from your question and `query schema`, and it never sees the rows.
+The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
+
+Anything you run as yourself can open the socket, the same way the wallet does. It still can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
 ```sh
 cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
-ls /var/lib/policy-engine/spool/inbox                         # Permission denied
-echo '{}' > /var/lib/policy-engine/spool/inbox/test.json      # works
-cat /var/lib/policy-engine/share/directory.json               # works: names and addresses only
+ls /var/lib/policy-engine/.foundry/keystores                 # Permission denied
 ```
-
-## Approve in WinSol
-
-With the WinSol extension and `winsol-bridge` running, `serve` moves the approval screen and the signing from the terminal into the browser. The keys stay in WinSol's vault and never reach the engine.
-
-```sh
-cargo run -- serve --network sepolia
-```
-
-The engine connects to `$WINSOL_HOME/engine.sock` (default `~/.winsol`) and retries every 2 seconds until the bridge is up. When the extension asks it to review a spool request, it runs the same checks as `run` (names, caps and the policy password, which WinSol asks for), builds one unsigned transfer per payment and sends them to WinSol for approval. Before publishing, it checks that each signed transaction is the one you approved and that the payer signed it. A review that arrives while another request is waiting is queued and handled next. `--one <id>` handles one request and exits. Payee names must already be saved, and a bare address is paid as a one-off payee with no cap. Recurring requests still go through `batch`.
 
 ## Batching mode
 
@@ -311,21 +316,20 @@ Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycl
 ## Tests
 
 ```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd policy-engine
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`. The `storage` and `log` unit tests use a temporary database and need no chain.
 
-`tests/spool.rs` runs `policy-engine next` on a temporary spool with no chain. It covers an empty inbox, an invalid request, a `recurring` request and a `pay` that fails before signing, and checks the `share/directory.json` export.
-
-`tests/winsol.rs` runs the `serve` request flow against anvil, with a fake bridge that signs with a test key. It covers an approved payment, a rejected one, a signature over a different payee, an over-cap payment that needs the password, and an unknown payee name.
+`tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, and that the history answers a SQL query.
 
 `tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
 
 `tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
 
 ```sh
-cd ../contracts && forge test
+cd contracts && forge test
 ```
 
 ## Store and history
@@ -334,9 +338,7 @@ Config lives in `$XDG_CONFIG_HOME/policy-engine/store.json`, falling back to `~/
 
 History lives in `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file. It holds transaction rows, tags and attachment pointers, and the ledger is copied into it once on the first run.
 
-Both files are written with `0600` permissions and are never committed.
-
-When the engine runs as its own user, every save also writes `share/directory.json`, which holds the payer and payee names and addresses and nothing else. The pipeline reads saved names from there.
+Both files are written with `0600` permissions and are never committed. Under the service, `HOME` is `/var/lib/policy-engine`, so they live under that folder, and the keystores are in `/var/lib/policy-engine/.foundry/keystores`.
 
 ## More detail
 

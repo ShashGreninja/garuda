@@ -76,7 +76,7 @@ pub struct LedgerEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_hash: Option<String>,
     pub overridden: bool,
-    /// SHA-256 of the spool request this payment came from (`policy-engine next`), for audit.
+    /// SHA-256 of the request this payment came from (the daemon's `submit`), for audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
 }
@@ -172,22 +172,11 @@ pub struct Store {
     path: PathBuf,
     _lock: File,
     pub data: Data,
-    /// Where `save` exports saved names for the pipeline (`share/directory.json`, D59).
-    /// Set only for the default store, and skipped while the folder doesn't exist.
-    pub share: Option<PathBuf>,
     /// Hash recorded on ledger entries reserved by this run (`LedgerEntry::request`).
     pub request: Option<String>,
 }
 
-/// `$HOME/share`: readable by the `pe-submit` group once the setup script has run.
-pub fn share_dir() -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?)
-            .join("share"),
-    )
-}
-
-/// Names and addresses only, the shape the pipeline reads (`directory.json`, `query directory`).
+/// Names and addresses only, the shape the pipeline reads (`query directory`).
 /// No caps, ledger, never-ask list or password hash.
 pub fn names(data: &Data) -> serde_json::Value {
     let list = |v: Vec<(&String, &Address)>| -> Vec<serde_json::Value> {
@@ -201,24 +190,8 @@ pub fn names(data: &Data) -> serde_json::Value {
     })
 }
 
-/// Writes `dir/directory.json` (0640, fsync, rename) with [`names`] (`PIPELINE_DIRECTORY`).
-pub fn export_names(data: &Data, dir: &Path) -> Result<()> {
-    let d = names(data);
-    let tmp = dir.join(".directory.json.tmp");
-    let mut f = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .mode(0o640)
-        .open(&tmp)?;
-    f.write_all(serde_json::to_string_pretty(&d)?.as_bytes())?;
-    f.sync_all()?;
-    fs::rename(&tmp, dir.join("directory.json"))
-        .with_context(|| format!("exporting names to {}", dir.display()))
-}
-
 /// Reads and validates the store without locking it, for read-only commands (`query`), which
-/// must keep working while `next` holds the lock. `save` renames, so this sees a whole file.
+/// must keep working while a payment holds the lock. `save` renames, so this sees a whole file.
 pub fn load(path: &Path) -> Result<Data> {
     let data: Data = match fs::read_to_string(path) {
         Ok(text) => {
@@ -252,22 +225,10 @@ impl Store {
         lock.try_lock()
             .map_err(|_| anyhow!("another policy-engine run is using {}", path.display()))?;
         let data = load(path)?;
-        let share = match default_path() {
-            Ok(d) if d == path => Some(share_dir()?),
-            _ => None,
-        };
-        // A store moved in by hand has never been saved here: export it now.
-        if let Some(dir) = &share
-            && dir.is_dir()
-            && !dir.join("directory.json").exists()
-        {
-            export_names(&data, dir)?;
-        }
         Ok(Store {
             path: path.to_path_buf(),
             _lock: lock,
             data,
-            share,
             request: None,
         })
     }
@@ -283,11 +244,7 @@ impl Store {
             .open(&tmp)?;
         f.write_all(serde_json::to_string_pretty(&self.data)?.as_bytes())?;
         f.sync_all()?;
-        fs::rename(&tmp, &self.path).with_context(|| format!("saving {}", self.path.display()))?;
-        match &self.share {
-            Some(dir) if dir.is_dir() => export_names(&self.data, dir),
-            _ => Ok(()),
-        }
+        fs::rename(&tmp, &self.path).with_context(|| format!("saving {}", self.path.display()))
     }
 
     /// Records a pending ledger entry before broadcast; returns its id.
@@ -439,13 +396,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reserve_records_request_and_save_exports_names_only() {
+    fn reserve_records_request_and_names_are_names_only() {
         let path = temp_store_path("export");
-        let share = path.parent().unwrap().join("share");
         let mut s = Store::open(&path).unwrap();
-        s.save().unwrap(); // No share folder: export skipped.
-        fs::create_dir_all(&share).unwrap();
-        s.share = Some(share.clone());
         s.request = Some("ab".repeat(32));
         s.data.password_hash = Some("secret-hash".into());
         s.data
@@ -462,14 +415,14 @@ pub(crate) mod tests {
         assert_eq!(s.data.ledger[0].id, id);
         assert_eq!(s.data.ledger[0].request.as_deref(), Some(&*"ab".repeat(32)));
 
-        let text = fs::read_to_string(share.join("directory.json")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let v = names(&s.data);
         assert_eq!(
             v,
             serde_json::json!({"payers": [], "payees": [
                 {"name": "alice", "address": Address::repeat_byte(0xa)}
             ]})
         );
+        let text = v.to_string();
         assert!(!text.contains("secret") && !text.contains("ledger"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

@@ -1,22 +1,17 @@
-//! f03_cli_test. Applies a `config` request after the user approves it (D71).
+//! f03_engine_refactor. Previews a `config` request; the daemon applies it after approval (D71).
 //!
 //! The changes are applied to a copy of the store first, so one that can't apply rejects
 //! the whole request before anything is shown. Adding a payee, loosening a cap and removing
 //! a capped payee need the policy password (D69). The screen shows only parsed names
 //! (`input::name`) and checksummed addresses.
 
-use std::io::IsTerminal;
-use std::path::Path;
-
 use alloy_primitives::U256;
-use anyhow::{Result, anyhow, bail};
-use dialoguer::Confirm;
+use anyhow::{Result, anyhow};
 
 use crate::admin::loosens;
 use crate::input::fmt_eth;
-use crate::store::{Data, Payee, Store};
+use crate::store::{Data, Payee};
 use crate::types::{ConfigChange, ConfigRequest};
-use crate::{password, storage};
 
 fn cap(c: Option<U256>) -> String {
     c.map_or_else(|| "none".into(), |w| format!("{} ETH", fmt_eth(w)))
@@ -91,46 +86,6 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
     }
     new.validate()?;
     Ok((new, lines, tags))
-}
-
-/// Shows the changes, asks for approval (and the password when needed), then saves.
-/// Ok(true) only when the changes were applied.
-pub fn run(req: &ConfigRequest, store: &mut Store, db_path: &Path) -> Result<bool> {
-    let (mut new, lines, tags) = preview(&store.data, req)?;
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        bail!("approving a config change needs an interactive terminal; nothing changed");
-    }
-    println!("\nThe pipeline proposes these changes. Nothing changes until you approve.\n");
-    for (i, (text, pw)) in lines.iter().enumerate() {
-        let note = if *pw { "  [needs policy password]" } else { "" };
-        println!("  {}. {text}{note}", i + 1);
-    }
-    println!();
-    let ok = Confirm::new()
-        .with_prompt("Apply these changes? [y] apply / [n] cancel")
-        .default(false)
-        .interact()?;
-    if !ok {
-        println!("Cancelled. Nothing changed.");
-        return Ok(false);
-    }
-    if lines.iter().any(|(_, pw)| *pw) {
-        match store.data.password_hash {
-            Some(_) => password::check(store)?,
-            None => password::create(store)?,
-        }
-        new.password_hash = store.data.password_hash.clone();
-    }
-    store.data = new;
-    store.save()?;
-    if !tags.is_empty() {
-        let mut history = storage::Writer::open(db_path)?;
-        for t in &tags {
-            history.add_tag(t)?;
-        }
-    }
-    println!("Applied {} change(s).", lines.len());
-    Ok(true)
 }
 
 #[cfg(test)]

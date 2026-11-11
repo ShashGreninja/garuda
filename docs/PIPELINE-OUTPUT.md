@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One JSON file per request, passed as `policy-engine run <file>`. The example in the README commands is `pipeline-outputs/valid/pay.json`. **Spool (D59, D60, [HANDOFF-PLAN.md](policy-engine/HANDOFF-PLAN.md); engine side implemented, pipeline side open):** the pipeline writes `.<uuid4>.tmp` (`O_CREAT \| O_EXCL`, mode `0644`) into the engine's `inbox/`, fsyncs, then renames it to `<uuid4>.json`; at most 64 KiB; one file per request. The user runs `pe next`. Saved names come from the engine's `share/directory.json` or `pe query directory`, not `store.json` (policy-engine I30). Questions about caps and history go through `pe query` (section 8, D70). |
+| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Saved names come from `query directory`; caps and history from `query` (section 8, D70). The legacy CLI still takes a file (`policy-engine run <file>`, engine user only); the example is `pipeline-outputs/valid/pay.json`. The spool (D59, D60) was removed in D73. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -117,7 +117,7 @@ One row per intent. A row is added when the intent's shape is agreed, before cod
 |---|---|---|---|---|---|
 | `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]` | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Parsed | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]` | `input/recurring.rs` | TBD | f02_recurring |
-| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_cli_test |
+| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
 
 `[]` marks a parallel list (2.4).
 
@@ -138,7 +138,7 @@ Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start
 
 ### 3.2 Field rules for `config`
 
-A `config` file proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list at `next` (D71). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
+A `config` request proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list (the daemon's `prompt.confirm`, D71, D72). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
@@ -263,20 +263,20 @@ The pipeline isn't on `main` yet, so this is a single coordinated switch, not a 
 - Anything the pipeline adds for display (a memo, a reason) is LLM text and is never shown on the approval screen as fact.
 - A parse failure stops the run. Nothing is sent.
 
-## 8. Reading from the engine (`pe query`)
+## 8. Reading from the engine (`query`)
 
-The pipeline can ask the engine questions through `pe query <command>`. It gets JSON on stdout and a non-zero exit on refusal. `pe query` answers only while the user has turned reads on with `pe pipeline allow`, which stays on until `pe pipeline deny` (D70). Nothing here writes. Changes go through a `config` file (3.2).
+The pipeline asks the engine questions with `query` messages on the socket ([ENGINE-SOCKET.md](ENGINE-SOCKET.md)). The answer is a `done` whose `data` holds the JSON below, or `ok: false` with code `refused`. `query` answers only while the user has allowed pipeline reads (`admin pipeline_allow`, policy password), which stays on until `pipeline_deny` (D70). Nothing here writes. Changes go through a `config` request (3.2).
 
-| Command | Returns |
+| `query.what` | Returns |
 |---|---|
-| `pe query directory` | `{"payers": [{name, address}], "payees": [{name, address}]}`, the same shape as `directory.json` |
-| `pe query caps [--network sepolia]` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth}]}`. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days |
-| `pe query schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags` and `transaction_tags` |
-| `pe query sql '<SELECT>'` | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |
+| `directory` | `{"payers": [{name, address}], "payees": [{name, address}]}` |
+| `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days |
+| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags` and `transaction_tags` |
+| `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |
 
 **Analytics flow (the pipeline's side):**
-1. Give the model the user's question plus `pe query schema`, and nothing else: no documents and no data.
-2. The model writes one `SELECT`. Run it with `pe query sql`.
+1. Give the model the user's question plus `query schema`, and nothing else: no documents and no data.
+2. The model writes one `SELECT`. Send it as `query sql`.
 3. Pipeline code shows the user the rows and the SQL itself, so they can check that it answers their question.
 4. Rows never go back to the model.
 5. If the model backend isn't local, warn the user before sending the prompt.

@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use policy_engine::types::{Network, PayRequest, Request};
 use policy_engine::{
-    admin, approval, batch, caps, cast, config, input, log, multi, password, policy, prompt, query,
-    resolve, spool, storage, store, winsol,
+    admin, approval, batch, caps, cast, daemon, input, log, multi, password, policy, prompt,
+    resolve, storage, store,
 };
 
 #[derive(Parser)]
@@ -25,18 +25,17 @@ struct Cli {
     #[arg(long, global = true)]
     db: Option<PathBuf>,
 
-    /// Spool folder the pipeline submits to (default: $HOME/spool)
-    #[arg(long, global = true)]
-    spool: Option<PathBuf>,
-
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Claim the oldest request the pipeline submitted to the spool, then check, approve and send it
-    Next {
+    /// Serve clients (the wallet, the pipeline) on a Unix socket: the normal way to run the engine
+    Daemon {
+        /// Socket path; its folder is created 0750
+        #[arg(long, default_value = engine_proto::DEFAULT_SOCKET)]
+        socket: PathBuf,
         #[arg(long, default_value = "sepolia")]
         network: String,
     },
@@ -85,20 +84,6 @@ enum Cmd {
     },
     /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
     Settings,
-    /// Read-only answers for the pipeline, as JSON (only while `pipeline allow` is on)
-    #[command(subcommand)]
-    Query(query::QueryCmd),
-    /// Turn the pipeline's read access (`query`) on or off
-    #[command(subcommand)]
-    Pipeline(admin::PipelineCmd),
-    /// Answer WinSol: review spool requests the extension names, approve and sign there, publish here
-    Serve {
-        #[arg(long, default_value = "sepolia")]
-        network: String,
-        /// Handle this one spool request id, then exit
-        #[arg(long)]
-        one: Option<String>,
-    },
 }
 
 fn main() -> Result<ExitCode> {
@@ -112,13 +97,16 @@ fn main() -> Result<ExitCode> {
         None => storage::default_path()?,
     };
     match cli.cmd {
-        Cmd::Next { network } => {
-            let spool = match cli.spool {
-                Some(p) => p,
-                None => spool::default_dir()?,
-            };
-            next(&spool, &network, &store_path, &db_path)
-        }
+        Cmd::Daemon { socket, network } => daemon::run(
+            &socket,
+            daemon::Ctx {
+                net: cast::network(&network)?,
+                store_path,
+                db_path,
+                busy: Default::default(),
+            },
+        )
+        .map(|_| ExitCode::SUCCESS),
         Cmd::Run { file, network, tag } => run(&file, &network, &store_path, &db_path, &tag),
         Cmd::Log(args) => log::run(args, &db_path).map(|_| ExitCode::SUCCESS),
         Cmd::Reconcile {
@@ -136,16 +124,6 @@ fn main() -> Result<ExitCode> {
             admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
         }
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
-        Cmd::Query(c) => query::run(c, &store_path, &db_path).map(|_| ExitCode::SUCCESS),
-        Cmd::Pipeline(c) => admin::pipeline(c, &store_path).map(|_| ExitCode::SUCCESS),
-        Cmd::Serve { network, one } => {
-            let spool = match cli.spool {
-                Some(p) => p,
-                None => spool::default_dir()?,
-            };
-            let net = cast::network(&network)?;
-            winsol::serve(&net, &spool, &store_path, &db_path, one.as_deref())
-        }
     }
 }
 
@@ -180,95 +158,6 @@ fn select_tags(history: &storage::Writer, names: &[String]) -> Result<(Vec<Strin
     Ok((out, new))
 }
 
-/// The spool path (HANDOFF-PLAN.md): claim one request, run it like `run`, then file the
-/// engine's copy under `done/` (something was signed) or `rejected/` (nothing was). A send
-/// whose outcome is unknown leaves it in `processing/`, next to its pending ledger entries.
-fn next(spool: &Path, network: &str, store_path: &Path, db_path: &Path) -> Result<ExitCode> {
-    let net = cast::network(network)?;
-    // Holds an exclusive lock until dropped: one claim and one run at a time.
-    let mut store = store::Store::open(store_path)?;
-    for p in spool::stuck(spool)? {
-        eprintln!(
-            "warning: {} is still in processing/ (a run crashed or a send is pending; see `clear-pending`)",
-            p.display()
-        );
-    }
-    let Some(c) = spool::claim(spool)? else {
-        println!("Inbox empty.");
-        return Ok(ExitCode::SUCCESS);
-    };
-    println!(
-        "Claimed {} (sha256 {}); {} more waiting.",
-        c.path.display(),
-        c.sha256,
-        c.left
-    );
-    let parsed = std::str::from_utf8(&c.bytes)
-        .map_err(anyhow::Error::from)
-        .and_then(input::parse);
-    let req = match parsed {
-        Ok(Request::Pay(r)) => r,
-        Ok(Request::Recurring(_)) => {
-            let to = spool::finish(&c.path, "done")?;
-            println!(
-                "Recurring payments are planned and sent with `batch`. Next: pe batch plan {}",
-                to.display()
-            );
-            return Ok(ExitCode::SUCCESS);
-        }
-        Ok(Request::Config(r)) => {
-            let applied = config::run(&r, &mut store, db_path);
-            let folder = if matches!(applied, Ok(true)) {
-                "done"
-            } else {
-                "rejected"
-            };
-            println!(
-                "Request filed in {}.",
-                spool::finish(&c.path, folder)?.display()
-            );
-            return applied.map(|ok| {
-                if ok {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::from(1)
-                }
-            });
-        }
-        Err(e) => {
-            let to = spool::finish(&c.path, "rejected")?;
-            return Err(e.context(format!("invalid request, moved to {}", to.display())));
-        }
-    };
-    store.request = Some(c.sha256.clone());
-    let before = store.data.ledger.len();
-    let result = pay(
-        &req,
-        &net,
-        &mut store,
-        store_path,
-        db_path,
-        &[],
-        Some(&c.path),
-    );
-    let reserved = &store.data.ledger[before..];
-    let folder = if reserved.iter().any(|e| e.status == store::Status::Pending) {
-        None
-    } else if reserved.is_empty() {
-        Some("rejected")
-    } else {
-        Some("done")
-    };
-    match folder {
-        Some(f) => println!("Request filed in {}.", spool::finish(&c.path, f)?.display()),
-        None => eprintln!(
-            "Request left in {}: a payment's outcome is unknown.",
-            c.path.display()
-        ),
-    }
-    result
-}
-
 fn run(
     file: &Path,
     network: &str,
@@ -284,14 +173,8 @@ fn run(
                 "recurring payments run with `policy-engine batch plan|setup|run <file>`; nothing was sent"
             )
         }
-        Request::Config(r) => {
-            let mut store = store::Store::open(store_path)?;
-            let ok = config::run(&r, &mut store, db_path)?;
-            return Ok(if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
-            });
+        Request::Config(_) => {
+            bail!("config requests are approved through the daemon (`wallet`); nothing changed")
         }
     };
     // Holds an exclusive lock until dropped, so two runs can't share a weekly allowance.

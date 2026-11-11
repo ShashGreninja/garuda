@@ -1,6 +1,6 @@
 # Policy Engine: Architecture
 
-The extraction pipeline (out of scope) writes `output.json`. An LLM shaped that data, so the engine treats it as untrusted. The engine resolves names to addresses, applies the user's rules, shows a human exactly what will happen, and only then sends through `cast` on a testnet.
+The pipeline produces a request in the `output.json` format and sends it to the daemon over `engine.sock`. An LLM shaped that data, so the engine treats it as untrusted. The engine resolves names to addresses, applies the user's rules, shows a human exactly what will happen, and only then sends through `cast` on a testnet.
 
 ## Flow
 
@@ -29,18 +29,17 @@ pipeline output (JSON file)
                            per-payment outcomes → store.settle → report
 ```
 
-With WinSol (`policy-engine serve`, D68) the extension stands in for the terminal and holds the keys:
+That is the legacy terminal path (`policy-engine run`), still used by multi-payee runs and `batch`. The normal path is the daemon (`policy-engine daemon`, D72), with the `wallet` TUI or the pipeline as its client:
 
 ```
-review <id> from the extension (queued FIFO while another request runs)
-  → spool::claim_named     inbox/<id>.json → processing/
+client ── submit {pay} over /run/policy-engine/engine.sock (engine-proto, one JSON object per line)
   → input::parse → resolve (saved names, or a bare address as a one-off payee)
-  → policy::allows         over a cap: password.request, three tries
+  → policy::allows         over a cap: prompt.password (policy password), three tries
   → cast::preflight → cast::mktx_unsigned (one EIP-1559 transfer per payment)
-  → approval.request       refused with `too_large` if over the 900 KiB line limit
-  → approval.result → winsol::verify::check (same nine fields, signed by the payer)
-  → history.reserve + store.reserve → cast::publish → cast::wait_receipt
-  → tx.result per transaction; a broadcast the node never took is settled not paid
+  → prompt.approve         the card, from resolved data only; the answer is the keystore password
+  → daemon::sign::unlock_file → sign → check (same nine fields, signed by the payer); key wiped
+  → history.reserve + store.reserve → cast::publish → cast::wait_receipt → settle
+  → done {txs: [...]}; a broadcast the node never took is settled not paid
 ```
 
 The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
@@ -61,14 +60,16 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | `log` query and format paths, `reconcile` |
-| `query.rs`, `config.rs`, `input/config.rs` | f03_cli_test | `query` (read-only JSON for the pipeline: directory, caps, schema, sandboxed SQL) and the `config` intent (proposed payee and tag changes, applied after approval), D69-D71 |
-| `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
-| `src/winsol/`, `tests/winsol.rs`, `spool::claim_named` | f0301 | `policy-engine serve`: the engine as a client of `winsol-bridge`'s `engine.sock` (D68). Reviews the spool request WinSol names, asks for the policy password and the approval there, checks every signed transaction, publishes with `cast publish` |
+| `query.rs`, `config.rs`, `input/config.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL) and the `config` intent's preview (proposed payee and tag changes), D70, D71 |
+| `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the socket server, prompts, the pay flow, `config` approval, admin over the socket, in-process signing from a keystore (`daemon/sign.rs`), D72-D74 |
+| `policy-engine/proto/` (`engine-proto`) | f03_engine_refactor | The `engine.sock` message types, shared by the daemon and its clients ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)) |
+| `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI and the **mock** pipeline (`pipeline.rs`) the real pipeline replaces |
+| `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user) |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
 
-Plan: [HANDOFF-PLAN.md](HANDOFF-PLAN.md) (pipeline → engine handoff through a spool owned by a separate `policy-engine` OS user, decided in D29 and D59, engine side implemented in D60: `policy-engine next`, global `--spool` (default `$HOME/spool`), `share/directory.json` export, `request` hash on ledger entries). History, tags and `reconcile` are planned in [PLAN-f030201.md](PLAN-f030201.md) (D61-D65); D58 removed the older branch plans.
+Plans: [PLAN-f03_engine_refactor.md](PLAN-f03_engine_refactor.md) (the daemon, D72-D74); history, tags and `reconcile` in [PLAN-f030201.md](PLAN-f030201.md) (D61-D65). D58 removed the older branch plans; D73 removed the spool (D59, D60) and its HANDOFF-PLAN.
 
 ## Input contract
 
@@ -78,7 +79,7 @@ Live: `{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x…"], "amo
 
 ## Shared types (`src/types.rs`)
 
-`Request` comes out of parsing: an enum with one variant per intent (`Pay(PayRequest)`, `Recurring(RecurringRequest)`), so screens and policy branch on the variant, never on the intent string. `ResolvedTx` is the fully resolved transaction, and it's the only thing `cast.rs` and `approval.rs` see. `CapBreach` records which cap was exceeded and by how much. `Network`, `Preflight` and `Receipt` are the chain-facing types. See the file for the fields.
+`Request` comes out of parsing: an enum with one variant per intent (`Pay(PayRequest)`, `Recurring(RecurringRequest)`, `Config(ConfigRequest)`), so screens and policy branch on the variant, never on the intent string. `ResolvedTx` is the fully resolved transaction, and it's the only thing `cast.rs` and `approval.rs` see. `CapBreach` records which cap was exceeded and by how much. `Network`, `Preflight` and `Receipt` are the chain-facing types. See the file for the fields.
 
 ## Resolution rules
 
@@ -98,13 +99,24 @@ Each name maps to one address, and each address to one name.
 
 - **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment. It is counted from the config ledger in `store.json`, for single payments, multi-payee runs and batch runs alike (D66).
 - **Over a cap:** the engine shows a warning, then offers `[Enter policy password]` or `[Cancel]`. Three wrong tries cancel the transaction.
-- **Password storage and entry:** only an Argon2id PHC hash is stored. The password is read without echo from a terminal only, with no flag, env var or pipe path. It is held in `Zeroizing<String>`.
-- **What needs the password:** overriding a cap, raising or removing a cap, removing a payee or changing its address, and changing the password.
-- **What doesn't:** adding a payee, adding a first cap, or lowering a cap.
+- **Password storage and entry:** only an Argon2id PHC hash is stored. The legacy CLI reads it without echo from a terminal; the daemon gets it as the answer to `prompt.password` from its client (the wallet reads it without echo, D72). It is held in `Zeroizing<String>`. There is no flag, env var or file path.
+- **What needs the password:** overriding a cap, adding a payee (D69), raising or removing a cap, removing a capped payee or changing its address, allowing pipeline reads, and changing the password.
+- **What doesn't:** adding a first cap, lowering a cap, adding a tag, adding a wallet (its keystore password is needed instead).
 - **Setup:** the first cap set triggers password creation. The override flow can never create a password.
 - **Rules:** at least 8 characters, typed twice when created.
 
-## Admin commands
+## Admin
+
+Over the socket (the normal path, D72), from the `wallet`:
+
+| Request | Asks |
+|---|---|
+| `admin password_set` | the old policy password if one is set, then a new one (`prompt.new_password`) |
+| `admin payer_add {name, keystore}` | the keystore password (`prompt.keystore_password`), which proves the address; the keystore is stored still encrypted in `~/.foundry/keystores/<name>` of the engine user |
+| `admin pipeline_allow` / `pipeline_deny` | `allow`: the policy password (or creates one). Sets `pipelineReads` in `store.json`, which stays until changed (D70) |
+| `submit {"intent":"config", ...}` (payee add / set-cap / remove, tag add) | `prompt.confirm`, then the policy password when a change adds a payee, loosens a cap or removes a capped payee |
+
+Legacy CLI (runs only as the engine user; no sudo rule exists since D72):
 
 | Command | Password needed |
 |---|---|
@@ -114,28 +126,35 @@ Each name maps to one address, and each address to one name.
 | `payee set-cap <name>` (interactive: asks for the per-tx cap, then the weekly cap; for each, Enter keeps it, an ETH amount sets it, `none` removes it) | Only when raising or removing a cap |
 | `payee remove <name>` | Only if the payee has a cap |
 | `password set`, `password change` | `change` needs the old one |
-| `pipeline allow` / `pipeline deny` / `pipeline status` | `allow` only. It sets `pipelineReads` in `store.json`, which stays until changed (D70) |
 
-Since D69, `pe` runs without a sudo password, so anything running as the user can run these commands. A change that loosens policy or adds trust is gated by the policy password, and a send by the keystore password; both are typed at a terminal.
-
-## Pipeline queries and config proposals (`f03_cli_test`)
+## The daemon and `engine.sock` (`f03_engine_refactor`, D72-D74)
 
 ```
-pipeline ── pe query directory | caps | schema | sql '<SELECT>' ──▶ JSON (only while pipelineReads is on)
-pipeline ── {"intent":"config", ...} into inbox/ ──▶ pe next ──▶ config::run:
-             preview on a copy of the store (any failure rejects the file)
-             → screen: one line per change, [needs policy password] marked
-             → [y]/[n] → policy password if any line needs it → store.save → tags into the history
-             → done/ if applied, rejected/ otherwise
+wallet (TUI) ── mock pipeline (pipeline.rs; the real pipeline later, same replies)
+   │
+   └── /run/policy-engine/engine.sock   0660, group pe-clients, JSON lines (engine-proto)
+          │
+     policy-engine daemon               systemd, User=policy-engine, hardened unit
+          owns store.json, policy-engine.db, encrypted keystores
 ```
 
-- **`query` reads without the store lock** (`store::load`), so it works while `next` is waiting at an approval screen. `save` replaces the file by rename, so a read sees a whole file.
+- **Protocol:** [../ENGINE-SOCKET.md](../ENGINE-SOCKET.md). Every client message has an `id`; the engine answers with prompts and one `done` per request. Answering a prompt is the only way a request moves on.
+- **Concurrency:** one thread per connection. `submit` and `admin` take one process-wide lock, so state changes run one at a time; a connection waiting at a prompt refuses its own other requests with `busy`. `query` takes no lock, so another client can read while the first waits at a card.
+- **Signing (D74):** the approval card's answer is the payer's keystore password. `daemon::sign::unlock_file` decrypts the Foundry keystore (scrypt, AES-128-CTR, keccak MAC; RustCrypto `scrypt`, `aes`, `ctr`) into a `k256` `SigningKey` that lives only inside `pay::approve_and_sign` and is zeroized on drop. Each unsigned transaction (`cast mktx --raw-unsigned`) is signed in-process (`r` and `s` without leading zeros, so the RLP is canonical), then `check`ed against the approved bytes and the payer's address, then sent with `cast publish`. The key never leaves the process: no argv, env, pipe, file or socket. A wrong password re-shows the card (3 tries); the decrypted key's address must equal the payer's.
+- **Process hardening:** `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0` at start; the socket is bound under `umask 0117`, so it is 0660 from the first moment; each read line is zeroized after parsing (it may hold a password). The systemd unit adds `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `MemoryDenyWriteExecute`, an empty capability set and `LimitCORE=0` (`policy-engine/scripts/policy-engine.service`).
+- **Approver:** the history row's `approver` is the client's login name from `SO_PEERCRED`.
+- **Not on the daemon yet:** `recurring` (`unsupported`), the multi-payee modes and batching (several payments in one `pay` are sent as plain transfers with consecutive nonces), tags on a payment, `reconcile`, `clear-pending`. Those stay on the legacy CLI.
+
+### Pipeline queries
+
+- **`query` reads without the store lock** (`store::load`), so it works while a payment waits at its card. `save` replaces the file by rename, so a read sees a whole file.
 - **`query sql` sandbox** (`query::sandbox`):
   - `storage::Reader`'s connection, opened `SQLITE_OPEN_READ_ONLY` with `query_only=ON`;
   - a rusqlite authorizer (feature `hooks`) that allows `SELECT`, recursive CTEs, reads of `transactions`, `tags` and `transaction_tags` in `main`, and calls to the functions in `query::FUNCTIONS`, and denies everything else;
   - a progress handler that stops the query after 2 seconds;
   - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
 - **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), not the history DB.
+- **`config`** is previewed on a copy of the store (`config::preview`; any failure refuses the whole request), shown as `prompt.confirm`, then saved after the password where needed. Tags go into the history.
 - The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.
 
 ## Cedar
@@ -226,7 +245,7 @@ Both are never committed.
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?}`. `request` is the SHA-256 of the spool request the payment came from (`policy-engine next`, D60), for audit only. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
 - **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
 
 ### `policy-engine.db` (history)
@@ -241,7 +260,7 @@ Both are never committed.
 - **Time:** `occurred_at` and `created_at` are Unix seconds in UTC. The client converts an IST calendar window to a UTC range before querying; the engine never guesses a timezone.
 - **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal, and saved only once the payment is approved; a script must add it first with `tag add`. Hiding a tag keeps its history.
 - **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a pending row instead of a missing one. `reconcile` can settle it only once it has a hash: a send that failed after cast printed a receipt (D67), or a legacy import.
-- **Approver:** `SUDO_USER`, falling back to `USER`, so a run through the `pe` wrapper records the human, not `policy-engine` (D67).
+- **Approver:** on the daemon, the client's login name from `SO_PEERCRED` (D72); on the legacy CLI, `SUDO_USER`, falling back to `USER` (D67).
 - **Attachments:** rows point at files outside the database (`path`, `sha256`, `size`). Nothing writes them yet.
 - **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` once, tagged `uncategorized`, so `log` shows payments made before the upgrade.
 
@@ -273,7 +292,7 @@ settles it (D55, D66, D67).
 
 ## How RPC works
 
-`cast` talks to a node's HTTP JSON-RPC endpoint. **Signing happens locally** with the Foundry keystore (`--account`), so the provider only sees the signed transaction.
+`cast` talks to a node's HTTP JSON-RPC endpoint. **Signing happens locally**: in the daemon from the Foundry keystore (D74), on the legacy CLI by `cast send --account`, so the provider only sees the signed transaction.
 
 | Step | cast | RPC |
 |---|---|---|

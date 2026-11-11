@@ -1,0 +1,365 @@
+//! f03_engine_refactor. `policy-engine daemon`: the engine as a long-running process behind
+//! a Unix socket (D72). Clients (the wallet, later the pipeline) send JSON lines from
+//! `engine-proto`; the daemon asks the user through them (approval card, policy password)
+//! and is the only process that reads the store, the history or the keystores.
+//!
+//! Isolation: run as the `policy-engine` OS user (systemd), the socket is 0660 so only the
+//! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
+//! signing key exists only while the approval card's keystore password is being used.
+
+pub mod conn;
+pub mod pay;
+pub mod sign;
+
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, ToEngine, VERSION};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use crate::store::{self, Payer, Store};
+use crate::types::{ConfigRequest, Network, Request};
+use crate::{config, input, password, query, storage};
+
+use conn::{Conn, Outcome, Read, Stop, stop};
+
+const PASSWORD_TRIES: u32 = 3;
+const MIN_PASSWORD: usize = 8;
+
+/// What every connection shares.
+pub struct Ctx {
+    pub net: Network,
+    pub store_path: PathBuf,
+    pub db_path: PathBuf,
+    /// One request that changes state at a time, across connections.
+    pub busy: Mutex<()>,
+}
+
+pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
+    harden();
+    if let Some(dir) = socket.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o750)
+            .create(dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
+    }
+    // A socket left by a previous run; connecting to it would fail anyway.
+    let _ = std::fs::remove_file(socket);
+    // umask, not a chmod after bind: the socket is never connectable by others, even briefly.
+    // SAFETY: umask only changes this process's file creation mask.
+    let old = unsafe { libc::umask(0o117) };
+    let listener = UnixListener::bind(socket);
+    unsafe { libc::umask(old) };
+    let listener = listener.with_context(|| format!("binding {}", socket.display()))?;
+    eprintln!(
+        "policy-engine daemon: {} on {}, store {}",
+        socket.display(),
+        ctx.net.name,
+        ctx.store_path.display()
+    );
+    let ctx = Arc::new(ctx);
+    for stream in listener.incoming() {
+        match stream {
+            Ok(s) => {
+                let ctx = Arc::clone(&ctx);
+                std::thread::spawn(move || serve(s, &ctx));
+            }
+            Err(e) => eprintln!("accept: {e}"),
+        }
+    }
+    Ok(())
+}
+
+/// No ptrace attach or /proc/<pid>/mem by the user's processes, and no core file that could
+/// hold a key or a password.
+fn harden() {
+    // SAFETY: plain syscalls on this process with constant arguments.
+    unsafe {
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        let zero = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::setrlimit(libc::RLIMIT_CORE, &zero);
+    }
+}
+
+fn serve(stream: UnixStream, ctx: &Ctx) {
+    let mut c = match Conn::new(stream) {
+        Ok(c) => c,
+        Err(e) => return eprintln!("connection: {e}"),
+    };
+    loop {
+        match c.read() {
+            Ok(Read::Msg(m)) => handle(&mut c, ctx, m),
+            Ok(Read::Bad(why)) => c.done("", Err(stop("bad_message", why))),
+            Ok(Read::Eof) | Err(_) => return,
+        }
+    }
+}
+
+fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
+    match m {
+        ToEngine::Hello { id, version } => {
+            if version != VERSION {
+                return c.done(
+                    &id,
+                    Err(stop(
+                        "bad_version",
+                        format!("this engine speaks version {VERSION}"),
+                    )),
+                );
+            }
+            let msg = match store::load(&ctx.store_path) {
+                Ok(d) => FromEngine::Ready {
+                    re: id,
+                    version: VERSION,
+                    network: ctx.net.name.into(),
+                    chain_id: ctx.net.chain_id,
+                    payers: d.payers.iter().map(|p| p.name.clone()).collect(),
+                    password_set: d.password_hash.is_some(),
+                    pipeline_reads: d.pipeline_reads,
+                },
+                Err(e) => return c.done(&id, Err(e.into())),
+            };
+            let _ = c.send(&msg);
+        }
+        ToEngine::Query { id, query } => {
+            let r = query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
+                .map(|data| (String::new(), data))
+                .map_err(|e| stop("refused", format!("{e:#}")));
+            c.done(&id, r);
+        }
+        ToEngine::Submit { id, request } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let r = submit(c, ctx, &id, &request);
+            c.done(&id, r);
+        }
+        ToEngine::Admin { id, op } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let r = admin(c, ctx, &id, op);
+            c.done(&id, r);
+        }
+        ToEngine::Answer { id, .. } => c.done(
+            &id,
+            Err(stop("no_prompt", "nothing is waiting for an answer")),
+        ),
+    }
+}
+
+fn submit(c: &mut Conn, ctx: &Ctx, re: &str, request: &Value) -> Outcome {
+    let text = request.to_string();
+    let sha256 = alloy_primitives::hex::encode(Sha256::digest(text.as_bytes()));
+    match input::parse(&text).map_err(|e| stop("bad_request", format!("{e:#}")))? {
+        Request::Pay(r) => pay::run(c, ctx, re, r, sha256),
+        Request::Config(r) => apply_config(c, ctx, re, &r),
+        Request::Recurring(_) => Err(stop(
+            "unsupported",
+            "recurring payments don't run through the daemon yet",
+        )),
+    }
+}
+
+/// Shows the proposed changes, asks yes/no, then the policy password when a change loosens
+/// policy or adds trust, then saves. Nothing changes before both.
+fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
+    let mut store = Store::open(&ctx.store_path)?;
+    let (mut new, lines, tags) =
+        config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    let lines: Vec<ConfigLine> = lines
+        .into_iter()
+        .map(|(text, needs_password)| ConfigLine {
+            text,
+            needs_password,
+        })
+        .collect();
+    let needs_password = lines.iter().any(|l| l.needs_password);
+    if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
+        return Err(stop("declined", "the user declined the change"));
+    }
+    if needs_password {
+        policy_password(c, re, &mut store, "a change loosens policy", vec![], true)?;
+        new.password_hash = store.data.password_hash.clone();
+    }
+    store.data = new;
+    store.save()?;
+    if !tags.is_empty() {
+        let mut history = storage::Writer::open(&ctx.db_path)?;
+        for t in &tags {
+            history.add_tag(t)?;
+        }
+    }
+    Ok((
+        format!("applied {} change(s)", req.changes.len()),
+        Value::Null,
+    ))
+}
+
+/// Asks for the policy password, up to three tries. With `create` and no password set yet,
+/// asks the user to choose one instead (the caller saves the store).
+pub fn policy_password(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    reason: &str,
+    details: Vec<String>,
+    create: bool,
+) -> Result<(), Stop> {
+    let Some(phc) = store.data.password_hash.clone() else {
+        if !create {
+            return Err(stop("no_password", "no policy password is set"));
+        }
+        return new_password(c, re, store);
+    };
+    for wrong_tries in 0..PASSWORD_TRIES {
+        let prompt = Prompt::Password {
+            reason: reason.into(),
+            details: details.clone(),
+            wrong_tries,
+        };
+        match c.ask(re, prompt)? {
+            Answer::Secret { secret } => {
+                if password::verify(&phc, &Zeroizing::new(secret)) {
+                    return Ok(());
+                }
+            }
+            _ => return Err(stop("declined", "the user cancelled")),
+        }
+    }
+    Err(stop("wrong_password", "three wrong policy passwords"))
+}
+
+fn new_password(c: &mut Conn, re: &str, store: &mut Store) -> Result<(), Stop> {
+    match c.ask(re, Prompt::NewPassword)? {
+        Answer::Secret { secret } => {
+            let secret = Zeroizing::new(secret);
+            if secret.chars().count() < MIN_PASSWORD {
+                return Err(stop(
+                    "weak_password",
+                    format!("use at least {MIN_PASSWORD} characters"),
+                ));
+            }
+            store.data.password_hash = Some(password::hash(&secret)?);
+            Ok(())
+        }
+        _ => Err(stop("declined", "no password was chosen")),
+    }
+}
+
+fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
+    let mut store = Store::open(&ctx.store_path)?;
+    let message = match op {
+        Admin::PasswordSet => {
+            if store.data.password_hash.is_some() {
+                policy_password(
+                    c,
+                    re,
+                    &mut store,
+                    "change the policy password",
+                    vec![],
+                    false,
+                )?;
+            }
+            new_password(c, re, &mut store)?;
+            "policy password set"
+        }
+        Admin::PipelineAllow => {
+            policy_password(
+                c,
+                re,
+                &mut store,
+                "let the pipeline read history and caps",
+                vec![],
+                true,
+            )?;
+            store.data.pipeline_reads = true;
+            "pipeline reads are on"
+        }
+        Admin::PipelineDeny => {
+            store.data.pipeline_reads = false;
+            "pipeline reads are off"
+        }
+        Admin::PayerAdd { name, keystore } => {
+            let payer = add_payer(c, re, &mut store, &name, &keystore)?;
+            store.save()?;
+            return Ok((
+                format!("wallet \"{}\" added", payer.name),
+                json!({"name": payer.name, "address": payer.address}),
+            ));
+        }
+    };
+    store.save()?;
+    Ok((message.into(), Value::Null))
+}
+
+/// Copies a keystore (still encrypted) into the engine's keystore folder after its password
+/// proves which address it holds. Adding a wallet adds no trust: every send from it needs
+/// that password again.
+fn add_payer(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    name: &str,
+    keystore: &Value,
+) -> Result<Payer, Stop> {
+    let name = input::name(name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    input::account(&name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    if store.data.payer(&name).is_some() {
+        return Err(stop("exists", format!("a wallet called \"{name}\" exists")));
+    }
+    let bytes = serde_json::to_vec(keystore).map_err(anyhow::Error::from)?;
+    let mut address = None;
+    for wrong_tries in 0..PASSWORD_TRIES {
+        let prompt = Prompt::KeystorePassword {
+            wallet: name.clone(),
+            wrong_tries,
+        };
+        let secret = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => Zeroizing::new(secret),
+            _ => return Err(stop("declined", "the user cancelled")),
+        };
+        match sign::unlock(&bytes, &secret).map_err(|e| stop("bad_request", format!("{e:#}")))? {
+            Some(key) => {
+                address = Some(sign::address_of(&key));
+                break;
+            }
+            None => continue,
+        }
+    }
+    let address =
+        address.ok_or_else(|| stop("wrong_password", "three wrong keystore passwords"))?;
+    if let Some(p) = store.data.payers.iter().find(|p| p.address == address) {
+        return Err(stop(
+            "exists",
+            format!("{address} is already the wallet \"{}\"", p.name),
+        ));
+    }
+    let dir = pay::keystore_dir()?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(anyhow::Error::from)?;
+    let path = dir.join(&name);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    std::io::Write::write_all(&mut f, &bytes).map_err(anyhow::Error::from)?;
+    let payer = Payer {
+        name: name.clone(),
+        address,
+        account: name,
+    };
+    store.data.payers.push(payer.clone());
+    store.data.validate()?;
+    Ok(payer)
+}

@@ -1,0 +1,300 @@
+//! f03_engine_refactor. One client connection on `engine.sock`: JSON lines in both
+//! directions (`engine-proto`), prompts and their answers.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+use engine_proto::{Answer, FromEngine, MAX_LINE, Prompt, ToEngine};
+use serde_json::Value;
+use zeroize::Zeroize;
+
+/// How long a prompt waits for the user before the request stops.
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A request that stopped, with the stable code the client shows its own words for.
+#[derive(Debug)]
+pub struct Stop {
+    pub code: &'static str,
+    pub message: String,
+    pub data: Value,
+}
+
+pub fn stop(code: &'static str, why: impl std::fmt::Display) -> Stop {
+    Stop {
+        code,
+        message: why.to_string(),
+        data: Value::Null,
+    }
+}
+
+/// `?` on an engine error stops the request with `engine_error`.
+impl From<anyhow::Error> for Stop {
+    fn from(e: anyhow::Error) -> Stop {
+        stop("engine_error", format!("{e:#}"))
+    }
+}
+
+pub type Outcome = std::result::Result<(String, Value), Stop>;
+
+pub enum Read {
+    Msg(ToEngine),
+    Bad(String),
+    Eof,
+}
+
+pub struct Conn {
+    r: BufReader<UnixStream>,
+    w: UnixStream,
+    prompts: u64,
+    /// The connecting user's login name (SO_PEERCRED), recorded as the approver.
+    pub peer: Option<String>,
+}
+
+impl Conn {
+    pub fn new(stream: UnixStream) -> std::io::Result<Conn> {
+        let peer = peer_user(&stream);
+        Ok(Conn {
+            r: BufReader::new(stream.try_clone()?),
+            w: stream,
+            prompts: 0,
+            peer,
+        })
+    }
+
+    /// One message. The line buffer is wiped after parsing, since it may hold a password.
+    pub fn read(&mut self) -> std::io::Result<Read> {
+        Ok(match read_line_limited(&mut self.r, MAX_LINE)? {
+            Line::Eof => Read::Eof,
+            Line::TooLong => Read::Bad(format!("line over {MAX_LINE} bytes")),
+            Line::Data(mut bytes) => {
+                let parsed = serde_json::from_slice::<ToEngine>(&bytes);
+                bytes.zeroize();
+                match parsed {
+                    Ok(m) => Read::Msg(m),
+                    Err(e) => Read::Bad(e.to_string()),
+                }
+            }
+        })
+    }
+
+    pub fn send(&mut self, msg: &FromEngine) -> std::io::Result<()> {
+        self.w.write_all(&engine_proto::line(msg))
+    }
+
+    pub fn done(&mut self, re: &str, result: Outcome) {
+        let msg = match result {
+            Ok((message, data)) => FromEngine::Done {
+                re: re.into(),
+                ok: true,
+                code: "ok".into(),
+                message,
+                data,
+            },
+            Err(s) => FromEngine::Done {
+                re: re.into(),
+                ok: false,
+                code: s.code.into(),
+                message: s.message,
+                data: s.data,
+            },
+        };
+        if let Err(e) = self.send(&msg) {
+            eprintln!("request {re}: could not send the result: {e}");
+        }
+    }
+
+    /// Sends `prompt` for request `re` and waits for its answer. Anything else that arrives
+    /// meanwhile is refused with `busy` (one request at a time per connection).
+    pub fn ask(&mut self, re: &str, prompt: Prompt) -> std::result::Result<Answer, Stop> {
+        self.prompts += 1;
+        let id = format!("p{}", self.prompts);
+        self.send(&FromEngine::Prompt {
+            id: id.clone(),
+            re: re.into(),
+            prompt,
+        })
+        .map_err(|e| stop("disconnected", e))?;
+        self.w.set_read_timeout(Some(PROMPT_TIMEOUT)).ok();
+        let answer = loop {
+            match self.read() {
+                Ok(Read::Msg(ToEngine::Answer { re: r, answer, .. })) if r == id => {
+                    break Ok(answer);
+                }
+                Ok(Read::Msg(other)) => {
+                    let other_id = match &other {
+                        ToEngine::Hello { id, .. }
+                        | ToEngine::Submit { id, .. }
+                        | ToEngine::Query { id, .. }
+                        | ToEngine::Admin { id, .. }
+                        | ToEngine::Answer { id, .. } => id.clone(),
+                    };
+                    self.done(
+                        &other_id,
+                        Err(stop("busy", "waiting for an answer to a prompt")),
+                    );
+                }
+                Ok(Read::Bad(why)) => self.done("", Err(stop("bad_message", why))),
+                Ok(Read::Eof) => break Err(stop("disconnected", "the client went away")),
+                Err(e) => break Err(stop("expired", format!("no answer: {e}"))),
+            }
+        };
+        self.w.set_read_timeout(None).ok();
+        answer
+    }
+}
+
+/// The login name of the user on the other end of the socket.
+fn peer_user(s: &UnixStream) -> Option<String> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt writes at most `len` bytes into `cred`, a plain C struct.
+    let rc = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let mut buf = vec![0 as libc::c_char; 1024];
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: getpwuid_r fills `pw` with pointers into `buf`, which outlives their use.
+    let rc = unsafe { libc::getpwuid_r(cred.uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() {
+        return Some(format!("uid {}", cred.uid));
+    }
+    // SAFETY: pw_name points to a NUL-terminated string inside `buf`.
+    let name = unsafe { std::ffi::CStr::from_ptr(pw.pw_name) };
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// One line from a socket: data, a line that was too long (its bytes were discarded up to the
+/// newline), or a clean end of input.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Line {
+    Data(Vec<u8>),
+    TooLong,
+    Eof,
+}
+
+/// Reads one `\n`-terminated line without ever buffering more than `max` bytes. A long line
+/// is dropped byte by byte, so the connection stays at the next line boundary (the bridge
+/// does the same; PROTOCOL.md 1.2).
+pub fn read_line_limited<R: BufRead>(r: &mut R, max: usize) -> std::io::Result<Line> {
+    let mut out = Vec::new();
+    let mut too_long = false;
+    loop {
+        let (consumed, done) = {
+            let buf = match r.fill_buf() {
+                Ok(b) => b,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            if buf.is_empty() {
+                return Ok(if out.is_empty() && !too_long {
+                    Line::Eof
+                } else if too_long {
+                    Line::TooLong
+                } else {
+                    // A final line without a newline is still a line.
+                    Line::Data(out)
+                });
+            }
+            match buf.iter().position(|&b| b == b'\n') {
+                Some(i) => {
+                    if !too_long {
+                        if out.len() + i > max {
+                            too_long = true;
+                        } else {
+                            out.extend_from_slice(&buf[..i]);
+                        }
+                    }
+                    (i + 1, true)
+                }
+                None => {
+                    if !too_long {
+                        if out.len() + buf.len() > max {
+                            too_long = true;
+                        } else {
+                            out.extend_from_slice(buf);
+                        }
+                    }
+                    (buf.len(), false)
+                }
+            }
+        };
+        r.consume(consumed);
+        if done {
+            return Ok(if too_long {
+                Line::TooLong
+            } else {
+                Line::Data(out)
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn an_over_long_line_is_dropped_without_losing_the_next_one() {
+        let mut data = vec![b'{'; 10];
+        data.extend(std::iter::repeat_n(b'x', 500));
+        data.push(b'\n');
+        data.extend_from_slice(b"{\"type\":\"hello\"}\n");
+        let mut r = Cursor::new(data);
+        assert_eq!(read_line_limited(&mut r, 100).unwrap(), Line::TooLong);
+        assert_eq!(
+            read_line_limited(&mut r, 100).unwrap(),
+            Line::Data(br#"{"type":"hello"}"#.to_vec())
+        );
+        assert_eq!(read_line_limited(&mut r, 100).unwrap(), Line::Eof);
+    }
+
+    #[test]
+    fn a_prompt_refuses_other_requests_until_answered() {
+        let (engine, client) = UnixStream::pair().unwrap();
+        let mut conn = Conn::new(engine).unwrap();
+        assert!(conn.peer.is_some());
+        let mut w = client.try_clone().unwrap();
+        let mut r = BufReader::new(client);
+        w.write_all(b"not json\n").unwrap();
+        w.write_all(&engine_proto::line(&ToEngine::Query {
+            id: "c2".into(),
+            query: engine_proto::Query::Caps,
+        }))
+        .unwrap();
+        w.write_all(&engine_proto::line(&ToEngine::Answer {
+            id: "c3".into(),
+            re: "p1".into(),
+            answer: Answer::No,
+        }))
+        .unwrap();
+        assert_eq!(conn.ask("c1", Prompt::NewPassword).unwrap(), Answer::No);
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            lines.push(serde_json::from_str::<FromEngine>(&l).unwrap());
+        }
+        assert!(matches!(&lines[0], FromEngine::Prompt { id, re, .. } if id == "p1" && re == "c1"));
+        assert!(matches!(&lines[1], FromEngine::Done { code, .. } if code == "bad_message"));
+        assert!(
+            matches!(&lines[2], FromEngine::Done { re, code, .. } if re == "c2" && code == "busy")
+        );
+    }
+}

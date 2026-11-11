@@ -1,6 +1,6 @@
 //! f010201. `payer`, `payee` and `password` subcommands.
 //! Anything that loosens policy or adds trust (add a payee, raise/remove a cap, remove a capped
-//! payee, turn on pipeline reads) needs the password (D69).
+//! payee) needs the password (D69). Pipeline reads are switched over the socket (`daemon`).
 
 use std::io::IsTerminal;
 use std::path::Path;
@@ -78,38 +78,6 @@ pub fn save_new_payee(store: &mut Store, payee: Payee) -> Result<()> {
         None => password::create(store)?,
     }
     store.save()
-}
-
-/// Whether `query` answers the pipeline. Stays as set until changed (D70).
-#[derive(Subcommand)]
-pub enum PipelineCmd {
-    /// Let `query` answer (needs the policy password)
-    Allow,
-    /// Stop `query` answering
-    Deny,
-    /// Show whether `query` answers
-    Status,
-}
-
-pub fn pipeline(cmd: PipelineCmd, path: &Path) -> Result<()> {
-    let mut store = Store::open(path)?;
-    let on = match cmd {
-        PipelineCmd::Status => store.data.pipeline_reads,
-        PipelineCmd::Allow => {
-            password::check(&store)?;
-            true
-        }
-        PipelineCmd::Deny => false,
-    };
-    if on != store.data.pipeline_reads {
-        store.data.pipeline_reads = on;
-        store.save()?;
-    }
-    println!(
-        "Pipeline reads are {}.",
-        if on { "on: `query` answers" } else { "off" }
-    );
-    Ok(())
 }
 
 fn optional_eth(s: Option<String>) -> Result<Option<U256>> {

@@ -1,7 +1,8 @@
-//! f03_cli_test. `query`: read-only answers for the pipeline, as JSON on stdout (D70).
+//! f03_engine_refactor. `query`: read-only answers for the pipeline over the socket (D70).
 //!
-//! Answers only while `pipeline allow` is on. Nothing here writes: the store is read without
-//! its lock (`store::load`) and the history through `storage::Reader`'s read-only connection.
+//! Answers only while pipeline reads are allowed. Nothing here writes: the store is read
+//! without its lock (`store::load`) and the history through `storage::Reader`'s read-only
+//! connection.
 //! The model writes the SQL for `query sql` from `query schema`; the rows go to the user,
 //! never back to the model (that rule is the pipeline's to keep).
 
@@ -10,30 +11,15 @@ use std::time::{Duration, Instant};
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
-use clap::Subcommand;
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
 use serde_json::{Value, json};
 
 use crate::input::fmt_eth;
+use crate::storage;
 use crate::store::{self, Data};
-use crate::{cast, storage};
-
-#[derive(Subcommand)]
-pub enum QueryCmd {
-    /// Run one read-only SELECT on the history (tables: transactions, tags, transaction_tags)
-    Sql { sql: String },
-    /// The history tables' schema and notes, for the model that writes `query sql`
-    Schema,
-    /// Saved payees with their caps and what is left of each weekly cap
-    Caps {
-        #[arg(long, default_value = "sepolia")]
-        network: String,
-    },
-    /// Saved wallet and payee names with their addresses
-    Directory,
-}
+use engine_proto::Query;
 
 /// Tables a query may read. `attachments` (file paths) and `meta` are left out.
 const TABLES: &[&str] = &["transactions", "tags", "transaction_tags"];
@@ -87,23 +73,22 @@ or occurred_at >= unixepoch('2026-11-01').
 Names: payee_name is NULL for a payee that isn't saved; payee_address is always set. Tags join \
 through transaction_tags.tag_id = tags.tag_id.";
 
-pub fn run(cmd: QueryCmd, store_path: &Path, db_path: &Path) -> Result<()> {
+/// The answer to `q`, or an error when pipeline reads are off or the query is refused.
+pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Result<Value> {
     let data = store::load(store_path)?;
     if !data.pipeline_reads {
-        bail!("pipeline reads are off; turn them on with `pe pipeline allow`");
+        bail!("pipeline reads are off; the user can allow them");
     }
-    let out = match cmd {
-        QueryCmd::Sql { sql } => {
+    Ok(match q {
+        Query::Sql { sql } => {
             let mut conn = storage::Reader::open(db_path)?.into_connection();
             sandbox(&mut conn)?;
-            select(&conn, &sql)?
+            select(&conn, sql)?
         }
-        QueryCmd::Schema => schema(&storage::Reader::open(db_path)?.into_connection())?,
-        QueryCmd::Caps { network } => caps(&data, cast::network(&network)?.chain_id, store::now()),
-        QueryCmd::Directory => store::names(&data),
-    };
-    println!("{}", serde_json::to_string_pretty(&out)?);
-    Ok(())
+        Query::Schema => schema(&storage::Reader::open(db_path)?.into_connection())?,
+        Query::Caps => caps(&data, chain_id, store::now()),
+        Query::Directory => store::names(&data),
+    })
 }
 
 fn schema(conn: &Connection) -> Result<Value> {
@@ -315,7 +300,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pe-query-{}-off", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = dir.join("store.json");
-        let err = run(QueryCmd::Directory, &store, &dir.join("h.db")).unwrap_err();
-        assert!(err.to_string().contains("pipeline allow"));
+        let err = answer(&Query::Directory, &store, &dir.join("h.db"), 1).unwrap_err();
+        assert!(err.to_string().contains("pipeline reads are off"));
     }
 }

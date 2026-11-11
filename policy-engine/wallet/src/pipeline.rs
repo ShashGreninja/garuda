@@ -1,0 +1,236 @@
+//! The pipeline seam. `interpret` turns what the user typed into one thing to do. This is a
+//! rule-based **mock**: the real pipeline (an LLM reading text and documents) replaces it
+//! and must produce the same replies: pipeline outputs (docs/PIPELINE-OUTPUT.md) to submit,
+//! SQL written from `query schema` for analytics, and admin requests.
+//!
+//! What the engine answers never comes back here: query rows go to the user only.
+
+use engine_proto::{Admin, Query};
+use serde_json::{Value, json};
+
+#[derive(Debug, PartialEq)]
+pub enum Reply {
+    /// Something to tell the user.
+    Chat(String),
+    /// A pipeline output for the engine (`pay` or `config`).
+    Submit(Value),
+    Query(Query),
+    Admin(Admin),
+    /// Add a wallet from a Foundry keystore file (the wallet reads the file).
+    AddWallet {
+        name: String,
+        path: String,
+    },
+}
+
+pub const HELP: &str = "Try:
+  pay vinay 0.01            pay 0.01 eth to vinay from savings
+  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
+  set vinay weekly cap 0.5  set vinay tx cap none
+  remove payee vinay        add tag rent
+  caps   payees   history   how much did I spend this week [to vinay] [on rent]
+  add wallet savings ~/.foundry/keystores/savings
+  set password   allow reads   deny reads   quit";
+
+pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+    let lower = text.trim().to_lowercase();
+    let w: Vec<&str> = lower.split_whitespace().collect();
+    // Original spelling, for addresses and paths.
+    let orig: Vec<&str> = text.split_whitespace().collect();
+    match w.as_slice() {
+        [] => Reply::Chat(String::new()),
+        ["help"] | ["?"] => Reply::Chat(HELP.into()),
+        ["pay" | "send", ..] => pay(&w[1..], default_payer),
+        ["add", "payee", name, _addr, ..] => {
+            let mut change = json!({"change": "payee_add", "name": name, "address": orig[3]});
+            if let Some(c) = after(&w, &["weekly", "cap"]) {
+                change["weekly_cap"] = json!(c);
+            }
+            if let Some(c) = after(&w, &["tx", "cap"]) {
+                change["tx_cap"] = json!(c);
+            }
+            config(change)
+        }
+        ["set", name, kind @ ("weekly" | "tx"), "cap", rest @ ..] => {
+            let value = rest.iter().find(|t| **t != "to");
+            match value {
+                Some(v) => config(
+                    json!({"change": "payee_set_cap", "name": name, format!("{kind}_cap"): v}),
+                ),
+                None => Reply::Chat("Set it to what? An amount in ETH, or none.".into()),
+            }
+        }
+        ["remove", "payee", name] => config(json!({"change": "payee_remove", "name": name})),
+        ["add", "tag", name] => config(json!({"change": "tag_add", "name": name})),
+        ["add", "wallet", name, _path] => Reply::AddWallet {
+            name: name.to_string(),
+            path: orig[3].to_string(),
+        },
+        ["caps" | "limits"] => Reply::Query(Query::Caps),
+        ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
+        ["history"] => Reply::Query(Query::Sql {
+            sql: "SELECT datetime(occurred_at, 'unixepoch') AS time, \
+                  coalesce(payee_name, payee_address) AS payee, amount_gwei, status \
+                  FROM transactions ORDER BY occurred_at DESC LIMIT 10"
+                .into(),
+        }),
+        ["set", "password"] => Reply::Admin(Admin::PasswordSet),
+        ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
+        ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
+        _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
+        _ => Reply::Chat(format!("I didn't get that.\n{HELP}")),
+    }
+}
+
+fn config(change: Value) -> Reply {
+    Reply::Submit(json!({"intent": "config", "changes": [change]}))
+}
+
+/// The word after the sequence `seq`, if any.
+fn after<'a>(w: &[&'a str], seq: &[&str]) -> Option<&'a str> {
+    w.windows(seq.len() + 1)
+        .find(|win| win[..seq.len()] == *seq)
+        .map(|win| win[seq.len()])
+}
+
+fn is_amount(t: &str) -> bool {
+    !t.is_empty()
+        && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && t.contains(|c: char| c.is_ascii_digit())
+}
+
+/// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`.
+fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
+    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
+        return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
+    };
+    let payer = after(w, &["from"]).or(default_payer);
+    let payee = after(w, &["to"]).or_else(|| {
+        w.iter()
+            .take_while(|t| **t != "from")
+            .find(|t| !is_amount(t) && !matches!(**t, "eth" | "to"))
+            .copied()
+    });
+    match (payee, payer) {
+        (None, _) => Reply::Chat("Pay whom?".into()),
+        (_, None) => Reply::Chat(
+            "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
+        ),
+        (Some(payee), Some(payer)) => Reply::Submit(json!({
+            "intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount],
+        })),
+    }
+}
+
+/// "How much did I spend this week to vinay on rent": the model's job is to write this SQL
+/// from `query schema`; the mock fills a template. Names are checked before they go in.
+fn spent(w: &[&str]) -> Reply {
+    let window = if w.contains(&"today") {
+        "'start of day'"
+    } else if w.contains(&"month") {
+        "'-30 days'"
+    } else if w.contains(&"ever") || w.contains(&"total") {
+        "'-100 years'"
+    } else {
+        "'-7 days'"
+    };
+    let mut sql = format!(
+        "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+         FROM transactions t WHERE t.status IN ('sent','confirmed') \
+         AND t.occurred_at >= unixepoch('now', {window})"
+    );
+    let safe = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if let Some(name) = after(w, &["to"]).filter(|n| safe(n)) {
+        sql += &format!(" AND t.payee_name = '{name}'");
+    }
+    if let Some(tag) = after(w, &["on"]).filter(|n| safe(n)) {
+        sql +=
+            &format!(" AND t.tx_id IN (SELECT tx_id FROM transaction_tags WHERE tag_id = '{tag}')");
+    }
+    Reply::Query(Query::Sql { sql })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn submitted(text: &str) -> Value {
+        match interpret(text, Some("savings")) {
+            Reply::Submit(v) => v,
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn phrases_become_pipeline_outputs_the_engine_accepts() {
+        let cases = [
+            (
+                "pay vinay 0.01",
+                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]}),
+            ),
+            (
+                "Send 0.5 ETH to vinay from rent",
+                json!({"intent":"pay","payer":"rent","payees":["vinay"],"amounts":["0.5"]}),
+            ),
+            (
+                "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5",
+                json!({"intent":"config","changes":[{"change":"payee_add","name":"vinay",
+                    "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5"}]}),
+            ),
+            (
+                "set vinay tx cap to none",
+                json!({"intent":"config","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none"}]}),
+            ),
+            (
+                "remove payee vinay",
+                json!({"intent":"config","changes":[{"change":"payee_remove","name":"vinay"}]}),
+            ),
+            (
+                "add tag rent",
+                json!({"intent":"config","changes":[{"change":"tag_add","name":"rent"}]}),
+            ),
+        ];
+        for (text, want) in cases {
+            let got = submitted(text);
+            assert_eq!(got, want, "{text}");
+            policy_engine::input::parse(&got.to_string())
+                .unwrap_or_else(|e| panic!("{text}: {e:#}"));
+        }
+    }
+
+    #[test]
+    fn questions_become_queries_and_the_rest_is_chat() {
+        assert_eq!(interpret("caps", None), Reply::Query(Query::Caps));
+        let Reply::Query(Query::Sql { sql }) =
+            interpret("how much did I spend this week to vinay on rent", None)
+        else {
+            panic!()
+        };
+        assert!(sql.contains("payee_name = 'vinay'") && sql.contains("tag_id = 'rent'"));
+        // A name that could break out of the string is left out of the SQL.
+        let Reply::Query(Query::Sql { sql }) = interpret("how much did I spend to x'or'1", None)
+        else {
+            panic!()
+        };
+        assert!(!sql.contains("x'"));
+        assert!(matches!(
+            interpret("pay vinay", Some("savings")),
+            Reply::Chat(_)
+        ));
+        assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
+        assert!(matches!(
+            interpret("what's the weather", None),
+            Reply::Chat(_)
+        ));
+        assert_eq!(
+            interpret("add wallet savings /tmp/Key", None),
+            Reply::AddWallet {
+                name: "savings".into(),
+                path: "/tmp/Key".into()
+            }
+        );
+    }
+}

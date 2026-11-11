@@ -382,7 +382,7 @@ pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The payer's next nonce, counting transactions still in the mempool (WinSol).
+/// The payer's next nonce, counting transactions still in the mempool (the daemon's pay flow).
 pub fn nonce(net: &Network, who: Address) -> Result<u64> {
     u64_out(
         &cast(net, &["nonce", &who.to_string(), "--block", "pending"])?,
@@ -390,7 +390,7 @@ pub fn nonce(net: &Network, who: Address) -> Result<u64> {
     )
 }
 
-/// The tip WinSol's transactions carry: the node's suggestion, never above the max fee.
+/// The tip the daemon's transactions carry: the node's suggestion, never above the max fee.
 pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
     let out = cast(net, &["rpc", "eth_maxPriorityFeePerGas"])?;
     let v: Value =
@@ -398,7 +398,7 @@ pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
     Ok(json_u256(&v)?.min(max_fee_wei))
 }
 
-/// An unsigned EIP-1559 transfer for WinSol's vault to sign (`cast mktx --raw-unsigned`),
+/// An unsigned EIP-1559 transfer for the daemon to sign (`cast mktx --raw-unsigned`),
 /// with preflight's gas limit and max fee. No key is involved; `--from` only fills the sender.
 pub fn mktx_unsigned(
     net: &Network,

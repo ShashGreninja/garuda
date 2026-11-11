@@ -1,0 +1,414 @@
+//! f03_engine_refactor. A `pay` request over the socket (D72), in `policy-engine run`'s
+//! order with the client standing in for the terminal:
+//! resolve → Cedar (over a cap: the policy password) → preflight → unsigned transactions →
+//! approval card (the keystore password approves and signs) → write-ahead → `cast publish`
+//! → receipts. Adapted from WinSol's `review` flow, which signed in the extension.
+
+use std::path::PathBuf;
+
+use alloy_primitives::U256;
+use anyhow::anyhow;
+use engine_proto::{Answer, Card, CardPayment, Prompt};
+use serde_json::json;
+use zeroize::Zeroizing;
+
+use crate::input::fmt_eth;
+use crate::store::{self, Payer, Store};
+use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
+use crate::{caps, cast, policy, resolve, storage};
+
+use super::conn::{Conn, Outcome, Stop, stop};
+use super::{Ctx, policy_password, sign};
+
+/// Three wrong keystore passwords and the request is declined, like cast's prompt.
+const KEYSTORE_TRIES: u32 = 3;
+/// Receipt polls: 120 × 250 ms (30 s) after publishing, which covers two Sepolia blocks.
+const RECEIPT_TRIES: u32 = 120;
+
+pub fn run(c: &mut Conn, ctx: &Ctx, re: &str, req: PayRequest, sha256: String) -> Outcome {
+    // Holds the store's lock for this request only; queries read without it.
+    let mut store = Store::open(&ctx.store_path)?;
+    store.request = Some(sha256);
+    let payer = store.data.payer(&req.payer).cloned().ok_or_else(|| {
+        stop(
+            "unknown_payer",
+            format!("no wallet called \"{}\"; add one first", req.payer),
+        )
+    })?;
+
+    let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
+    override_caps(c, re, &mut store, &mut txs)?;
+
+    let pres: Vec<Preflight> = txs
+        .iter()
+        .map(|t| {
+            cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
+        })
+        .collect::<Result<_, _>>()?;
+    let unsigned = build_unsigned(&txs, &pres, &ctx.net, &payer)?;
+    let card = card(&ctx.net, &payer, &txs, &pres);
+    let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
+    publish(c, ctx, &mut store, &payer, &txs, &pres, &signed)
+}
+
+/// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
+/// password, through a `config` request); a bare address is a one-off payee with no cap.
+fn resolve_all(
+    req: &PayRequest,
+    payer: &Payer,
+    store: &Store,
+    net: &Network,
+) -> Result<Vec<ResolvedTx>, Stop> {
+    let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
+    for p in &req.payments {
+        let (address, saved) = match resolve::lookup(&p.payee, &store.data) {
+            resolve::Lookup::Saved(p) => (p.address, Some(p)),
+            resolve::Lookup::UnknownName(name) => {
+                return Err(stop(
+                    "unknown_payee",
+                    format!("\"{name}\" is not a saved payee; add it first"),
+                ));
+            }
+            resolve::Lookup::UnknownAddress(a) => (a, None),
+        };
+        if txs.iter().any(|t| t.payee_address == address) {
+            return Err(stop(
+                "duplicate_payee",
+                format!("{address} appears twice in this request"),
+            ));
+        }
+        txs.push(resolve::build(
+            payer,
+            address,
+            saved.as_ref(),
+            p.amount_wei,
+            &store.data,
+            net.chain_id,
+            store::now(),
+        ));
+    }
+    Ok(txs)
+}
+
+/// Cedar per payment. Payments over a cap need the policy password (never created here).
+fn override_caps(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    txs: &mut [ResolvedTx],
+) -> Result<(), Stop> {
+    let mut over = Vec::new();
+    for (i, tx) in txs.iter().enumerate() {
+        // A Cedar evaluation error is a denial.
+        if !policy::allows(tx, false).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
+            if caps::breaches(tx).is_empty() {
+                return Err(stop(
+                    "policy_denied",
+                    format!("the policy denied the payment to {}", tx.payee_address),
+                ));
+            }
+            over.push(i);
+        }
+    }
+    if over.is_empty() {
+        return Ok(());
+    }
+    let details: Vec<String> = over
+        .iter()
+        .flat_map(|&i| {
+            let tx = &txs[i];
+            let who = tx
+                .payee_name
+                .clone()
+                .unwrap_or_else(|| tx.payee_address.to_string());
+            caps::breaches(tx).into_iter().map(move |b| {
+                let cap = match b.kind {
+                    CapKind::PerTx => "per-payment",
+                    CapKind::Weekly => "weekly",
+                };
+                format!(
+                    "{who}: {} ETH against a {cap} cap of {} ETH",
+                    fmt_eth(b.attempted_wei),
+                    fmt_eth(b.cap_wei)
+                )
+            })
+        })
+        .collect();
+    policy_password(c, re, store, "a payment is over its cap", details, false)?;
+    for &i in &over {
+        if !policy::allows(&txs[i], true).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
+            return Err(stop(
+                "policy_denied",
+                format!(
+                    "the payment to {} is denied even with the password",
+                    txs[i].payee_address
+                ),
+            ));
+        }
+        txs[i].cap_breaches = caps::breaches(&txs[i]);
+    }
+    Ok(())
+}
+
+/// One plain transfer per payment, with consecutive nonces.
+fn build_unsigned(
+    txs: &[ResolvedTx],
+    pres: &[Preflight],
+    net: &Network,
+    payer: &Payer,
+) -> Result<Vec<String>, Stop> {
+    let first = cast::nonce(net, payer.address)?;
+    let tip = cast::priority_fee(net, pres[0].gas_price_wei)?;
+    txs.iter()
+        .zip(pres)
+        .enumerate()
+        .map(|(i, (tx, pre))| {
+            let nonce = first
+                .checked_add(i as u64)
+                .ok_or_else(|| anyhow!("nonce overflow"))?;
+            Ok(cast::mktx_unsigned(net, tx, pre, nonce, tip)?)
+        })
+        .collect()
+}
+
+/// The approval card, from resolved data only.
+fn card(net: &Network, payer: &Payer, txs: &[ResolvedTx], pres: &[Preflight]) -> Card {
+    let eth = |w: Option<U256>| w.map(fmt_eth);
+    let sum =
+        |f: &dyn Fn(usize) -> U256| (0..txs.len()).fold(U256::ZERO, |a, i| a.saturating_add(f(i)));
+    Card {
+        network: net.name.into(),
+        chain_id: net.chain_id,
+        payer_name: payer.name.clone(),
+        payer_address: payer.address.to_string(),
+        balance_eth: fmt_eth(pres.iter().map(|p| p.balance_wei).min().unwrap_or_default()),
+        payments: txs
+            .iter()
+            .map(|t| CardPayment {
+                payee_name: t.payee_name.clone(),
+                payee_address: t.payee_address.to_string(),
+                saved: t.payee_known,
+                amount_eth: fmt_eth(t.amount_wei),
+                tx_cap_eth: eth(t.tx_cap_wei),
+                weekly_cap_eth: eth(t.weekly_cap_wei),
+                week_total_eth: fmt_eth(t.week_total_wei),
+                over_cap: !t.cap_breaches.is_empty(),
+            })
+            .collect(),
+        total_eth: fmt_eth(sum(&|i| txs[i].amount_wei)),
+        max_fee_eth: fmt_eth(sum(&|i| {
+            U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
+        })),
+    }
+}
+
+/// Shows the card until the right keystore password signs every transaction, or the user
+/// declines. The key exists only inside this function.
+fn approve_and_sign(
+    c: &mut Conn,
+    re: &str,
+    payer: &Payer,
+    card: Card,
+    unsigned: &[String],
+) -> Result<Vec<String>, Stop> {
+    let path = keystore_dir()?.join(&payer.account);
+    for wrong_tries in 0..KEYSTORE_TRIES {
+        let prompt = Prompt::Approve {
+            card: card.clone(),
+            wrong_tries,
+        };
+        let password = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => Zeroizing::new(secret),
+            _ => return Err(stop("declined", "the user declined the payment")),
+        };
+        let Some(key) = sign::unlock_file(&path, &password)? else {
+            eprintln!("request {re}: wrong keystore password");
+            continue;
+        };
+        if sign::address_of(&key) != payer.address {
+            return Err(stop(
+                "keystore_mismatch",
+                format!(
+                    "the keystore for \"{}\" holds a different address",
+                    payer.name
+                ),
+            ));
+        }
+        return unsigned
+            .iter()
+            .map(|u| sign::sign(&key, u).map_err(|e| stop("signing_failed", format!("{e:#}"))))
+            .collect();
+    }
+    Err(stop(
+        "wrong_password",
+        "three wrong keystore passwords; nothing was sent",
+    ))
+}
+
+/// The engine user's Foundry keystores: `$HOME/.foundry/keystores`.
+pub fn keystore_dir() -> anyhow::Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?)
+            .join(".foundry")
+            .join("keystores"),
+    )
+}
+
+/// Records every payment pending before anything is broadcast, publishes each signed
+/// transaction, waits for its receipt and settles both ledgers.
+fn publish(
+    c: &mut Conn,
+    ctx: &Ctx,
+    store: &mut Store,
+    payer: &Payer,
+    txs: &[ResolvedTx],
+    pres: &[Preflight],
+    raws: &[String],
+) -> Outcome {
+    let net = &ctx.net;
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    history.import_legacy(&store.data.ledger)?;
+    let run = storage::run_id();
+    let tags = vec![storage::DEFAULT_TAG.to_string()];
+    let mut rows = Vec::with_capacity(txs.len());
+    for tx in txs {
+        let source = match (&tx.payee_name, tx.payee_known) {
+            (Some(_), true) => Some("saved_payee"),
+            (Some(_), false) => Some("user_typed"),
+            (None, _) => None,
+        };
+        rows.push(history.reserve(&storage::NewTx {
+            run_id: &run,
+            input_filename: None,
+            input_filetype: Some("json"),
+            chain_id: net.chain_id,
+            network_name: net.name,
+            payer_wallet_name: &payer.name,
+            payer_address: payer.address,
+            payee_address: tx.payee_address,
+            payee_name: tx.payee_name.as_deref(),
+            payee_name_source: source,
+            counterparty_type: None,
+            memo: None,
+            amount_wei: tx.amount_wei,
+            amount_gwei: caps::amount_gwei(tx.amount_wei).ok(),
+            occurred_at: store::now(),
+            overridden: !tx.cap_breaches.is_empty(),
+            breaches: &tx.cap_breaches,
+            tx_cap_wei: tx.tx_cap_wei,
+            weekly_cap_wei: tx.weekly_cap_wei,
+            week_total_before_wei: tx.week_total_wei.saturating_sub(tx.amount_wei),
+            policy_version: storage::POLICY_VERSION,
+            approver: c.peer.as_deref(),
+            tags: &tags,
+        })?);
+    }
+    let mut entries = Vec::with_capacity(txs.len());
+    for tx in txs {
+        entries.push(store.reserve(tx, net.chain_id)?);
+    }
+
+    let mut results = Vec::with_capacity(txs.len());
+    let (mut sent, mut unknown) = (0, false);
+    for (i, raw) in raws.iter().enumerate() {
+        let to = txs[i].payee_address.to_string();
+        let hash = match cast::publish(net, raw) {
+            Ok(h) => h,
+            Err(e) => {
+                // `cast publish` can fail before or after the node took the transaction.
+                // If the node can't say, the outcome is unknown, which never frees the cap.
+                match cast::raw_tx_hash(raw).and_then(|h| cast::knows_tx(net, &h).map(|k| (h, k))) {
+                    Ok((_, false)) => {
+                        history.abandon(&rows[i])?;
+                        store.settle_not_paid(entries[i])?;
+                        eprintln!("payment to {to} refused by the node ({e:#}); not paid");
+                        results.push(json!({"payee_address": to, "status": "failed"}));
+                    }
+                    found => {
+                        unknown = true;
+                        let hash = found.ok().map(|(h, _)| h);
+                        results.push(
+                            json!({"payee_address": to, "status": "unknown", "tx_hash": hash}),
+                        );
+                    }
+                }
+                continue;
+            }
+        };
+        match cast::wait_receipt(net, &hash, RECEIPT_TRIES) {
+            Ok(receipt) => {
+                if let Err(e) = history.settle(
+                    &rows[i],
+                    &receipt,
+                    Some(pres[i].gas_units),
+                    Some(pres[i].gas_price_wei),
+                ) {
+                    eprintln!(
+                        "sent {}, but its history row failed: {e:#}",
+                        receipt.tx_hash
+                    );
+                }
+                store.settle(entries[i], &receipt)?;
+                let status = if receipt.success { "sent" } else { "reverted" };
+                if receipt.success {
+                    sent += 1;
+                }
+                results.push(json!({
+                    "payee_address": to, "status": status,
+                    "tx_hash": receipt.tx_hash, "block": receipt.block,
+                }));
+            }
+            Err(e) => {
+                // Left pending on purpose: an unknown outcome must never under-count.
+                unknown = true;
+                eprintln!("{hash}: outcome unknown: {e:#}");
+                results.push(json!({"payee_address": to, "status": "unknown", "tx_hash": hash}));
+            }
+        }
+    }
+    let data = json!({ "txs": results });
+    if unknown {
+        return Err(Stop {
+            code: "unknown_outcome",
+            message: "a payment may have gone out; it stays pending until reconciled".into(),
+            data,
+        });
+    }
+    if sent < txs.len() {
+        return Err(Stop {
+            code: "not_sent",
+            message: format!("{sent} of {} payments went through", txs.len()),
+            data,
+        });
+    }
+    Ok((format!("sent {sent} payment(s)"), data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_adds_up() {
+        let mut a = policy::tests::tx(1, 1, None, None);
+        let mut b = policy::tests::tx(2, 2, None, None);
+        a.payee_address = alloy_primitives::Address::repeat_byte(2);
+        b.payee_address = alloy_primitives::Address::repeat_byte(3);
+        let pre = Preflight {
+            balance_wei: U256::from(10u64).pow(U256::from(18u64)),
+            gas_units: 21_000,
+            gas_price_wei: U256::from(1_000_000_000u64),
+        };
+        let payer = Payer {
+            name: "savings".into(),
+            address: alloy_primitives::Address::repeat_byte(1),
+            account: "savings".into(),
+        };
+        let net = cast::network("anvil").unwrap();
+        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre]);
+        assert_eq!(card.total_eth, fmt_eth(U256::from(3_000_000_000u64)));
+        assert_eq!(card.max_fee_eth, "0.000042");
+        assert_eq!(card.payments.len(), 2);
+        assert_eq!(card.balance_eth, "1");
+    }
+}

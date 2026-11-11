@@ -462,3 +462,25 @@ The pipeline writes either a name or an address into `payee`:
 - **Why:** prompt injection in a document must not be able to change policy. The user approves every change, and the policy password guards the risky ones, like `payee set-cap`.
 - **Left out on purpose:** payers, the policy password, keystores, batching settings and `pipeline allow`. Those stay admin commands only the user runs.
 - **No Cedar action:** the gate is the approval and the password, as for the admin commands.
+
+### D72. The engine runs as a daemon behind a Unix socket (2026-11-11)
+- **Choice:** `policy-engine daemon` serves clients on `/run/policy-engine/engine.sock`, one JSON object per line ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md), types in `policy-engine/proto`). It runs as a systemd service under the `policy-engine` user (`scripts/policy-engine.service`). The socket is 0660 with group `pe-clients`; the user is the group's member. There is no sudoers rule and no `pe` wrapper.
+- **Why:** running every command through `sudo -u policy-engine` and a spool was the main friction (the user asked for a prompt followed directly by the approval gate). A long-running process under its own user keeps the isolation (the user's processes can't read the store, history or keystores, attach a debugger, or replace the binary) while the client only sends requests and answers prompts.
+- **Threat model (agreed with the user):** the LLM, not other software running as the user. A socket tells the engine the peer's uid, not which program it is, so "only the pipeline can talk to it" means "only processes of a `pe-clients` member". Pipeline code is trusted (CaMeL); model output can't reach the code that answers prompts. Caps are the backstop against anything else (INADEQUACIES #41).
+- **Prompts over the socket:** the approval card, the policy password, a new policy password, the keystore password for a new wallet, and config confirmation. The card is built from resolved data only (`engine-proto::Card`), never from request text.
+- **Admin moves onto the socket:** `password_set`, `payer_add`, `pipeline_allow/deny`, and payee and tag changes as `config` requests. The policy password rules are those of D69: adding a payee, loosening a cap, removing a capped payee and allowing reads need it.
+- **Not moved yet:** `recurring`, multi-payee modes and batching, `reconcile`, `clear-pending` and tags on a payment stay on the legacy CLI, reachable only as the engine user. Several payments in one daemon `pay` are plain transfers with consecutive nonces, as WinSol's flow did.
+- **Supersedes** the sudo parts of D59 and D69 (`NOPASSWD` rule, `pe`).
+
+### D73. WinSol and the spool are removed (2026-11-11)
+- **Choice:** the user dropped the browser extension: `extension/`, `docs/extension/`, `src/winsol/`, `tests/winsol.rs` and `policy-engine serve` are deleted. The spool (`spool.rs`, `next`, `--spool`, `inbox/`, `share/directory.json`, the `pe-submit` group, HANDOFF-PLAN.md) is deleted too: the socket carries requests and names (`query directory`).
+- **Kept from WinSol:** the engine's review flow (now `daemon/pay.rs`), the unsigned-transaction build (`cast::mktx_unsigned`), `cast publish` with the "did the node take it" check, and the signed-transaction check (now `daemon::sign::check`).
+- **Supersedes** D59, D60 and D68. `query` and `pipeline allow/deny` (D70) and the `config` intent (D71) move from CLI commands and the spool to socket messages; their rules don't change.
+
+### D74. Signing in the daemon, with the keystore password on every transaction (2026-11-11)
+- **Choice:** the approval card is answered with the payer's keystore password. The daemon decrypts the Foundry keystore in its own memory, signs the approved transactions with `k256`, checks each against the approved bytes and the payer's address, wipes the key, and publishes with `cast publish`. Three wrong passwords decline the payment.
+- **Why the password stays:** the user chose to keep the keystore password per transaction rather than unlock once per boot.
+- **Why not `cast send --account`:** a daemon has no terminal for cast's `/dev/tty` prompt, and the other ways to hand cast the password (`--password` in argv, which `/proc` shows to every user; `ETH_PASSWORD` or a password file) expose it more than decrypting in-process does. The key never leaves the process.
+- **Rejected:** encrypting the key with the policy password and decrypting it with the keystore password (raised by the user): a symmetric key can't be split across two passwords that way, and only the policy password's Argon2id hash is stored, which can't serve as a key.
+- **Supported keystores:** Web3 Secret Storage v3 with scrypt and AES-128-CTR, which is what Foundry writes. Others are refused.
+- **Safety rule wording:** AGENTS.md's "never handle private keys" now says that keys are decrypted only inside the daemon's signing call, from a keystore, with the user's password; nothing writes, logs or passes a key.
