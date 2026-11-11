@@ -121,3 +121,10 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Why A and C stay apart:** an unverified line is missing evidence, not an attack. `C` alone tops out at 0.5, so a fully unverified file is confirmed, never blocked by the score (it is blocked anyway when no line is verified).
 - **White text at 0.55, not 0.7 as first proposed:** its text is withheld and never read, and 0.7 near the amount would block the white-text invoice outright; 0.55 keeps it at "confirm".
 - **Constants are not fitted yet** (ISSUES I19). Results on 29 files: `pipeline/tests/results/injection-real-model.md`.
+
+### D27. Send the `pay` intent through `policy-engine run <file>`, not the spool (2026-11-11)
+
+- **Choice:** `eth_transfer.prepare` emits `{"intent": "pay", "payer": ..., "payees": [<one>], "amounts": [<one>]}` (docs/PIPELINE-OUTPUT.md), checked against `schemas/engine/request.schema.json`; `PolicyEngineSink.run` also checks the two lists have the same length. The handoff stays `policy-engine run <file> --network <net>` with the terminal attached, run as the user's own account with the engine's default store.
+- **Reason:** the merged engine rejects the retired `{payer, payee, amount}` shape (policy-engine D30), so no payment could reach a send. The team chose to keep the pipeline calling the engine directly for now instead of moving to the HANDOFF-PLAN.md spool.
+- **Cost:** HANDOFF-PLAN.md keeps `run <file>` for development and tests only. Running it from the pipeline gives up the two-user isolation: the pipeline runs as the account that owns `store.json` and the keystores. The engine still re-validates every field, enforces caps and the Cedar policy, and shows the approval screen.
+- **Resolves:** I17.

@@ -1,6 +1,6 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/policy-engine/ARCHITECTURE.md#input-contract](../policy-engine/ARCHITECTURE.md#input-contract), and mirrored in `schemas/engine/request.schema.json`.
+The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload is the `pay` intent (`{"intent": "pay", "payer", "payees": [...], "amounts": [...]}`, one payee as a list of one), defined once in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) and mirrored in `schemas/engine/request.schema.json`. The pipeline hands it over with `policy-engine run <file>`, not the spool in HANDOFF-PLAN.md (D27).
 
 It follows CaMeL: privileged models (router, planner) see only trusted, masked input and pick what to do; a quarantined model (reader) reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. The design and its reasoning are in [PLAN-f0101_pllm.md](PLAN-f0101_pllm.md); this file describes what is in the repo.
 
