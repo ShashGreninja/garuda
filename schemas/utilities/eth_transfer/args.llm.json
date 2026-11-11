@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "utilities/eth_transfer/args.llm.json",
+  "title": "eth_transfer planner output",
+  "description": "Flat schema the planner fills. 'calls.maxItems' is set at load time from the manifest's max_calls_per_turn.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["calls", "missing", "unsupported"],
+  "properties": {
+    "calls": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["payer", "payee_kind", "payee", "amount", "amount_words", "unit"],
+        "properties": {
+          "payer": {"type": ["string", "null"], "maxLength": 32},
+          "payee_kind": {"enum": ["name", "address", "document", null]},
+          "payee": {"type": ["string", "null"], "maxLength": 64},
+          "amount": {"type": ["string", "null"], "maxLength": 40},
+          "amount_words": {"type": ["string", "null"], "maxLength": 40},
+          "unit": {"enum": ["ETH", "gwei", "wei", null]}
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {"enum": ["payee", "amount", "unit", "payer"]}
+    },
+    "unsupported": {
+      "enum": ["multiple_payments", "token", "fiat", "network", "relative_amount", "schedule", "not_a_payment", null]
+    }
+  }
+}

@@ -1,7 +1,7 @@
 //! f010201. store.json: password hash, payers, payees, never-ask list, spend ledger.
 //!
-//! ponytail: plain local file. Anything running as the user can edit it (see INADEQUACIES.md #1);
-//! upgrade path is an OS keychain or a separate privileged signer process.
+//! Protected by running the engine as its own OS user (D29, D59, `scripts/setup-engine-user.sh`):
+//! the file is 0600 in that user's home. Run as your login user, anything you run can edit it.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -13,6 +13,7 @@ use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::input;
 use crate::types::{Receipt, ResolvedTx};
 
 pub const WEEK_SECS: u64 = 7 * 24 * 60 * 60;
@@ -75,6 +76,9 @@ pub struct LedgerEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_hash: Option<String>,
     pub overridden: bool,
+    /// SHA-256 of the spool request this payment came from (`policy-engine next`), for audit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -120,6 +124,34 @@ impl Data {
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
     }
 
+    /// The rules the CLI enforces on input, checked again on load: a hand-edited store must not
+    /// put a name on the approval screen, or an account into `cast`, that the CLI would refuse,
+    /// nor give one name two addresses. It can't detect a valid-looking edit (INADEQUACIES #1).
+    pub fn validate(&self) -> Result<()> {
+        let mut names = std::collections::HashSet::new();
+        let mut addresses = std::collections::HashSet::new();
+        for p in &self.payers {
+            if input::name(&p.name)? != p.name {
+                bail!("wallet name {:?} isn't in normal form", p.name);
+            }
+            input::account(&p.account)?;
+            if !names.insert(&p.name) || !addresses.insert(p.address) {
+                bail!("wallet \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        names.clear();
+        addresses.clear();
+        for p in &self.payees {
+            if input::name(&p.name)? != p.name {
+                bail!("payee name {:?} isn't in normal form", p.name);
+            }
+            if !names.insert(&p.name) || !addresses.insert(p.address) {
+                bail!("payee \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a payee, refusing duplicate names or addresses (one name <-> one address).
     pub fn add_payee(&mut self, payee: Payee) -> Result<()> {
         if let Some(p) = self.payee_by_name(&payee.name) {
@@ -137,6 +169,61 @@ pub struct Store {
     path: PathBuf,
     _lock: File,
     pub data: Data,
+    /// Where `save` exports saved names for the pipeline (`share/directory.json`, D59).
+    /// Set only for the default store, and skipped while the folder doesn't exist.
+    pub share: Option<PathBuf>,
+    /// Hash recorded on ledger entries reserved by this run (`LedgerEntry::request`).
+    pub request: Option<String>,
+}
+
+/// `$HOME/share`: readable by the `pe-submit` group once the setup script has run.
+pub fn share_dir() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow!("HOME is not set"))?)
+            .join("share"),
+    )
+}
+
+#[derive(Serialize)]
+struct Named<'a> {
+    name: &'a str,
+    address: Address,
+}
+
+#[derive(Serialize)]
+struct Directory<'a> {
+    payers: Vec<Named<'a>>,
+    payees: Vec<Named<'a>>,
+}
+
+/// Writes `dir/directory.json` (0640, fsync, rename): names and addresses only, the shape the
+/// pipeline reads (`PIPELINE_DIRECTORY`). No caps, ledger, never-ask list or password hash.
+pub fn export_names(data: &Data, dir: &Path) -> Result<()> {
+    let d = Directory {
+        payers: (data.payers.iter())
+            .map(|p| Named {
+                name: &p.name,
+                address: p.address,
+            })
+            .collect(),
+        payees: (data.payees.iter())
+            .map(|p| Named {
+                name: &p.name,
+                address: p.address,
+            })
+            .collect(),
+    };
+    let tmp = dir.join(".directory.json.tmp");
+    let mut f = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o640)
+        .open(&tmp)?;
+    f.write_all(serde_json::to_string_pretty(&d)?.as_bytes())?;
+    f.sync_all()?;
+    fs::rename(&tmp, dir.join("directory.json"))
+        .with_context(|| format!("exporting names to {}", dir.display()))
 }
 
 impl Store {
@@ -158,16 +245,31 @@ impl Store {
             .open(path.with_extension("lock"))?;
         lock.try_lock()
             .map_err(|_| anyhow!("another policy-engine run is using {}", path.display()))?;
-        let data = match fs::read_to_string(path) {
+        let data: Data = match fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text)
                 .with_context(|| format!("{} is corrupt", path.display()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
+        data.validate()
+            .with_context(|| format!("{} was edited outside policy-engine", path.display()))?;
+        let share = match default_path() {
+            Ok(d) if d == path => Some(share_dir()?),
+            _ => None,
+        };
+        // A store moved in by hand has never been saved here: export it now.
+        if let Some(dir) = &share
+            && dir.is_dir()
+            && !dir.join("directory.json").exists()
+        {
+            export_names(&data, dir)?;
+        }
         Ok(Store {
             path: path.to_path_buf(),
             _lock: lock,
             data,
+            share,
+            request: None,
         })
     }
 
@@ -183,7 +285,10 @@ impl Store {
         f.write_all(serde_json::to_string_pretty(&self.data)?.as_bytes())?;
         f.sync_all()?;
         fs::rename(&tmp, &self.path).with_context(|| format!("saving {}", self.path.display()))?;
-        Ok(())
+        match &self.share {
+            Some(dir) if dir.is_dir() => export_names(&self.data, dir),
+            _ => Ok(()),
+        }
     }
 
     /// Records a pending ledger entry before broadcast; returns its id.
@@ -198,6 +303,7 @@ impl Store {
             status: Status::Pending,
             tx_hash: None,
             overridden: !tx.cap_breaches.is_empty(),
+            request: self.request.clone(),
         });
         self.save()?;
         Ok(id)
@@ -218,6 +324,21 @@ impl Store {
         };
         e.tx_hash = Some(receipt.tx_hash.clone());
         self.save()
+    }
+
+    /// Settles a reserved entry the node refused, so it stops counting toward the cap. Only
+    /// for a transaction the node is known not to hold; an unknown outcome stays pending.
+    pub fn settle_not_paid(&mut self, entry: u64) -> Result<()> {
+        self.settle(
+            entry,
+            &Receipt {
+                tx_hash: "marked-not-paid".into(),
+                block: 0,
+                gas_used: 0,
+                gas_price_wei: None,
+                success: false,
+            },
+        )
     }
 }
 
@@ -241,6 +362,7 @@ pub(crate) mod tests {
             status,
             tx_hash: None,
             overridden: false,
+            request: None,
         }
     }
 
@@ -276,6 +398,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn hand_edited_names_are_refused_on_load() {
+        let path = temp_store_path("validate");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let a = "0x0000000000000000000000000000000000000001";
+        let b = "0x0000000000000000000000000000000000000002";
+        for (payees, ok) in [
+            (format!(r#"[{{"name":"alice","address":"{a}"}}]"#), true),
+            (
+                format!(r#"[{{"name":"Alice\u001b[2J","address":"{a}"}}]"#),
+                false,
+            ),
+            (
+                format!(
+                    r#"[{{"name":"alice","address":"{a}"}},{{"name":"alice","address":"{b}"}}]"#
+                ),
+                false,
+            ),
+        ] {
+            fs::write(&path, format!(r#"{{"payees":{payees}}}"#)).unwrap();
+            assert_eq!(Store::open(&path).is_ok(), ok, "{payees}");
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn save_roundtrip_lock_and_perms() {
         use std::os::unix::fs::PermissionsExt;
         let path = temp_store_path("store");
@@ -290,5 +437,54 @@ pub(crate) mod tests {
         assert_eq!(mode, 0o600);
         drop(s);
         assert_eq!(Store::open(&path).unwrap().data.never_ask, vec!["carol"]);
+    }
+
+    #[test]
+    fn reserve_records_request_and_save_exports_names_only() {
+        let path = temp_store_path("export");
+        let share = path.parent().unwrap().join("share");
+        let mut s = Store::open(&path).unwrap();
+        s.save().unwrap(); // No share folder: export skipped.
+        fs::create_dir_all(&share).unwrap();
+        s.share = Some(share.clone());
+        s.request = Some("ab".repeat(32));
+        s.data.password_hash = Some("secret-hash".into());
+        s.data
+            .add_payee(Payee {
+                name: "alice".into(),
+                address: Address::repeat_byte(0xa),
+                tx_cap_wei: Some(U256::from(1u64)),
+                weekly_cap_wei: None,
+            })
+            .unwrap();
+        let id = s
+            .reserve(&crate::policy::tests::tx(1, 0, None, None), 1)
+            .unwrap();
+        assert_eq!(s.data.ledger[0].id, id);
+        assert_eq!(s.data.ledger[0].request.as_deref(), Some(&*"ab".repeat(32)));
+
+        let text = fs::read_to_string(share.join("directory.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"payers": [], "payees": [
+                {"name": "alice", "address": Address::repeat_byte(0xa)}
+            ]})
+        );
+        assert!(!text.contains("secret") && !text.contains("ledger"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_refused_payment_stops_counting() {
+        let path = temp_store_path("not-paid");
+        let mut s = Store::open(&path).unwrap();
+        let tx = crate::policy::tests::tx(1, 0, None, None);
+        let id = s.reserve(&tx, 1).unwrap();
+        assert_eq!(s.data.week_total(tx.payee_address, 1, now()), tx.amount_wei);
+        s.settle_not_paid(id).unwrap();
+        assert_eq!(s.data.ledger[0].status, Status::Reverted);
+        assert_eq!(s.data.week_total(tx.payee_address, 1, now()), U256::ZERO);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

@@ -2,7 +2,7 @@
 
 use std::process::{Command, ExitStatus, Output, Stdio};
 
-use alloy_primitives::U256;
+use alloy_primitives::{Address, U256, keccak256};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
@@ -48,6 +48,20 @@ fn rpc_override() -> Result<Option<String>> {
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(e) => Err(e).context("POLICY_RPC_URL"),
     }
+}
+
+/// Most gas a plain ETH payment may use. An EOA takes 21,000 and a wallet contract's
+/// `receive` a few thousand more; a payee whose code burns more is refused, because caps
+/// limit the value sent but not the gas the payer pays on top.
+pub const MAX_PAYMENT_GAS: u64 = 100_000;
+
+pub fn check_payment_gas(gas_units: u64, payee: alloy_primitives::Address) -> Result<()> {
+    if gas_units > MAX_PAYMENT_GAS {
+        bail!(
+            "refusing: paying {payee} would use {gas_units} gas, over the {MAX_PAYMENT_GAS} allowed for one ETH payment (the payee's code runs on receipt)"
+        );
+    }
+    Ok(())
 }
 
 /// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
@@ -111,6 +125,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
+    check_payment_gas(gas_units, tx.payee_address)?;
 
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
@@ -137,6 +152,36 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
+/// `preflight` for every payment, then the check a batch needs on top: the balance must
+/// cover all payments plus all max gas fees together, not just each one alone.
+pub fn preflight_all(txs: &[ResolvedTx], net: &Network) -> Result<Vec<Preflight>> {
+    let pres = txs
+        .iter()
+        .map(|tx| preflight(tx, net))
+        .collect::<Result<Vec<_>>>()?;
+    let needed = txs
+        .iter()
+        .zip(&pres)
+        .try_fold(U256::ZERO, |sum, (tx, pre)| {
+            U256::from(pre.gas_units)
+                .checked_mul(pre.gas_price_wei)?
+                .checked_add(tx.amount_wei)?
+                .checked_add(sum)
+        })
+        .ok_or_else(|| anyhow!("payments plus gas do not fit in 256 bits"))?;
+    let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
+    if balance < needed {
+        bail!(
+            "insufficient funds: \"{}\" has {} ETH, but these {} payments plus gas need {} ETH",
+            txs[0].payer_name,
+            fmt_eth(balance),
+            txs.len(),
+            fmt_eth(needed)
+        );
+    }
+    Ok(pres)
+}
+
 /// `cast send` with --account (never --private-key), signed with preflight's gas limit and
 /// max fee so the node's balance check matches the one preflight did; parses the receipt.
 pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {
@@ -161,28 +206,51 @@ pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> 
         .arg("--json")
         // The URL may carry an API key: keep it out of argv (and so out of `ps`).
         .env("ETH_RPC_URL", &net.rpc_url)
-        // cast owns the password prompt, so it needs the terminal. Only stdout is ours.
+        // cast reads the keystore password from /dev/tty (rpassword), not from stderr, so
+        // stderr can be captured and scrubbed of a keyed RPC URL before the user sees it.
         .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .stdout(Stdio::piped())
         .output()
         .context("running `cast send` (is Foundry installed and on PATH?)")?;
+    pass_stderr(&out, &net.rpc_url);
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         // Never treat a failed cast as success. If it printed a receipt anyway, name the
         // hash so the user can look it up; the ledger entry stays pending either way.
         if let Ok(r) = parse_receipt(&stdout) {
-            bail!(
-                "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
-                out.status,
-                r.tx_hash
-            );
+            return Err(Unconfirmed {
+                status: out.status,
+                tx_hash: r.tx_hash,
+            }
+            .into());
         }
         return Err(cast_failed(&stdout, out.status, net));
     }
     parse_receipt(&stdout)
 }
+
+/// `cast send` exited non-zero after printing a receipt, so the transaction was broadcast
+/// but its outcome is not trusted. `run` keeps the hash on the pending history row so
+/// `reconcile` can check it (D67). `tx_hash` passed `parse_hash`.
+#[derive(Debug)]
+pub struct Unconfirmed {
+    pub status: ExitStatus,
+    pub tx_hash: String,
+}
+
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
+            self.status, self.tx_hash
+        )
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let out = Command::new("cast")
@@ -207,18 +275,42 @@ fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
     let detail = error_detail(&String::from_utf8_lossy(&out.stdout))
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
-    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    let detail = scrub(&detail, &net.rpc_url);
     anyhow!("cast {what} failed ({}): {detail}", out.status)
 }
 
 fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
     let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
-    let detail = detail.replace(&net.rpc_url, &redact(&net.rpc_url));
+    let detail = scrub(&detail, &net.rpc_url);
     anyhow!("`cast send` failed ({status}): {detail}")
 }
 
+/// Prints a `cast send`'s stderr (warnings, errors) with the RPC URL's secrets removed.
+pub(crate) fn pass_stderr(out: &Output, rpc_url: &str) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        eprint!("{}", scrub(&err, rpc_url));
+    }
+}
+
+/// Removes the URL's secret parts (user info, path, query) from `text`, also where cast
+/// prints them on their own or without a trailing slash.
+pub fn scrub(text: &str, url: &str) -> String {
+    let mut out = text.replace(url, &redact(url));
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    if let Some((user, _)) = authority.rsplit_once('@') {
+        out = out.replace(user, "***");
+    }
+    let tail = tail.trim_end_matches('/');
+    if !tail.is_empty() {
+        out = out.replace(tail, "/***");
+    }
+    out
+}
+
 /// `scheme://host[:port]` only: drops user info, path and query, where API keys live.
-fn redact(url: &str) -> String {
+pub fn redact(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit('@').next().unwrap_or(host);
@@ -262,11 +354,12 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
         .get("transactionHash")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("cast printed no transactionHash, so nothing was broadcast"))?;
+    let tx_hash = parse_hash(tx_hash).context("transactionHash")?;
     let status = v
         .get("status")
         .ok_or_else(|| anyhow!("cast receipt has no status"))?;
     Ok(Receipt {
-        tx_hash: tx_hash.to_string(),
+        tx_hash,
         block: json_u64(
             v.get("blockNumber")
                 .ok_or_else(|| anyhow!("cast receipt has no blockNumber"))?,
@@ -275,8 +368,106 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
             v.get("gasUsed")
                 .ok_or_else(|| anyhow!("cast receipt has no gasUsed"))?,
         )?,
+        gas_price_wei: v
+            .get("effectiveGasPrice")
+            .or_else(|| v.get("gasPrice"))
+            .and_then(|p| json_u256(p).ok()),
         success: json_u64(status)? != 0,
     })
+}
+
+/// Reads one receipt over RPC. Used by `policy-engine reconcile`, never by `run`.
+pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
+    let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
+    parse_receipt(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The payer's next nonce, counting transactions still in the mempool (WinSol).
+pub fn nonce(net: &Network, who: Address) -> Result<u64> {
+    u64_out(
+        &cast(net, &["nonce", &who.to_string(), "--block", "pending"])?,
+        "nonce",
+    )
+}
+
+/// The tip WinSol's transactions carry: the node's suggestion, never above the max fee.
+pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
+    let out = cast(net, &["rpc", "eth_maxPriorityFeePerGas"])?;
+    let v: Value =
+        serde_json::from_slice(&out.stdout).context("eth_maxPriorityFeePerGas is not JSON")?;
+    Ok(json_u256(&v)?.min(max_fee_wei))
+}
+
+/// An unsigned EIP-1559 transfer for WinSol's vault to sign (`cast mktx --raw-unsigned`),
+/// with preflight's gas limit and max fee. No key is involved; `--from` only fills the sender.
+pub fn mktx_unsigned(
+    net: &Network,
+    tx: &ResolvedTx,
+    pre: &Preflight,
+    nonce: u64,
+    tip_wei: U256,
+) -> Result<String> {
+    let out = cast(
+        net,
+        &[
+            "mktx",
+            "--raw-unsigned",
+            &tx.payee_address.to_string(),
+            "--value",
+            &tx.amount_wei.to_string(),
+            "--from",
+            &tx.payer_address.to_string(),
+            "--nonce",
+            &nonce.to_string(),
+            "--chain",
+            &net.chain_id.to_string(),
+            "--gas-limit",
+            &pre.gas_units.to_string(),
+            "--gas-price",
+            &pre.gas_price_wei.to_string(),
+            "--priority-gas-price",
+            &tip_wei.to_string(),
+        ],
+    )?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let hex = text.strip_prefix("0x02").unwrap_or("");
+    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("cast mktx returned {text:?}, not an unsigned type 2 transaction");
+    }
+    Ok(text)
+}
+
+/// `cast publish --async`: broadcasts a signed transaction and returns its hash.
+pub fn publish(net: &Network, raw: &str) -> Result<String> {
+    let out = cast(net, &["publish", "--async", raw])?;
+    parse_hash(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The hash a signed transaction has on chain: keccak256 of its bytes.
+pub fn raw_tx_hash(raw: &str) -> Result<String> {
+    let hex = raw.trim().strip_prefix("0x").unwrap_or("");
+    let bytes = alloy_primitives::hex::decode(hex).context("the signed transaction is not hex")?;
+    Ok(keccak256(bytes).to_string())
+}
+
+/// Whether the node has the transaction, in its mempool or in a block.
+pub fn knows_tx(net: &Network, hash: &str) -> Result<bool> {
+    let out = cast(net, &["rpc", "eth_getTransactionByHash", hash])?;
+    let v: Value = serde_json::from_slice(&out.stdout).context("eth_getTransactionByHash")?;
+    Ok(!v.is_null())
+}
+
+/// Polls for the receipt every 250 ms, `tries` times. `Err` leaves the outcome unknown.
+pub fn wait_receipt(net: &Network, hash: &str, tries: u32) -> Result<Receipt> {
+    for _ in 0..tries {
+        let out = cast(net, &["rpc", "eth_getTransactionReceipt", hash])?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if text.trim() != "null" {
+            return parse_receipt(&text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    bail!("no receipt for {hash} after {} s", tries / 4)
 }
 
 /// cast prints quantities as hex strings in --json, but accept decimal and JSON numbers too.
@@ -301,6 +492,36 @@ fn parse_u64(s: &str) -> Result<u64> {
     }
 }
 
+fn json_u256(v: &Value) -> Result<U256> {
+    match v {
+        Value::String(s) => {
+            let s = s.trim();
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                U256::from_str_radix(hex, 16).with_context(|| format!("bad hex quantity {s:?}"))
+            } else {
+                U256::from_str_radix(s, 10).with_context(|| format!("bad decimal quantity {s:?}"))
+            }
+        }
+        Value::Number(n) => U256::from_str_radix(&n.to_string(), 10)
+            .with_context(|| format!("bad receipt number {n}")),
+        other => bail!("expected a receipt quantity, got {other}"),
+    }
+}
+
+/// A transaction hash is exactly 32 bytes of hex. The value reaches SQLite and the
+/// terminal, so a hostile RPC cannot use it to carry control characters.
+fn parse_hash(s: &str) -> Result<String> {
+    let s = s.trim();
+    let hex = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or("");
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("{s:?} is not a 32-byte 0x transaction hash");
+    }
+    Ok(format!("0x{}", hex.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +541,26 @@ mod tests {
         for bad in ["mainnet", "", "hoodi"] {
             assert!(network(bad).is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn payment_gas_ceiling() {
+        let a = alloy_primitives::Address::ZERO;
+        assert!(check_payment_gas(21_000, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS + 1, a).is_err());
+    }
+
+    #[test]
+    fn scrub_hides_the_key_in_any_form() {
+        let url = "https://user:PW@sepolia.infura.io/v3/SECRETKEY/";
+        let text = format!(
+            "error sending request for url ({url}) / https://sepolia.infura.io/v3/SECRETKEY: user:PW"
+        );
+        let s = scrub(&text, url);
+        assert!(!s.contains("SECRETKEY") && !s.contains("PW"), "{s}");
+        assert!(s.contains("sepolia.infura.io"), "{s}");
+        assert_eq!(scrub("no url here", "http://127.0.0.1:8545"), "no url here");
     }
 
     #[test]
@@ -345,21 +586,35 @@ mod tests {
 
     #[test]
     fn receipts_keep_reverts_apart_from_failures() {
-        let ok = parse_receipt(
-            r#"{"transactionHash":"0xabc","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}"#,
-        )
+        let ok_hash = format!("0x{}", "a".repeat(64));
+        let ok = parse_receipt(&format!(
+            r#"{{"transactionHash":"{ok_hash}","blockNumber":"0x2","gasUsed":"0x5208","status":"0x1"}}"#
+        ))
         .unwrap();
         assert!(ok.success);
         assert_eq!((ok.block, ok.gas_used), (2, 21_000));
+        assert_eq!(ok.tx_hash, ok_hash);
 
-        let reverted = parse_receipt(
-            r#"{"transactionHash":"0xdef","blockNumber":3,"gasUsed":21000,"status":"0x0"}"#,
-        )
+        let reverted_hash = format!("0x{}", "b".repeat(64));
+        let reverted = parse_receipt(&format!(
+            r#"{{"transactionHash":"{reverted_hash}","blockNumber":3,"gasUsed":21000,"status":"0x0"}}"#
+        ))
         .unwrap();
         assert!(!reverted.success);
 
         // An error envelope has no transaction hash, so it is not a receipt.
         assert!(parse_receipt(r#"{"success":false,"errors":[{"message":"boom"}]}"#).is_err());
+        // A short or non-hex hash must never reach SQLite or the terminal.
+        assert!(
+            parse_receipt(
+                r#"{"transactionHash":"0xabc","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+            )
+            .is_err()
+        );
+        assert!(parse_receipt(
+            r#"{"transactionHash":"0x\u001b[31mred","blockNumber":1,"gasUsed":1,"status":"0x1"}"#
+        )
+        .is_err());
     }
 
     #[test]
