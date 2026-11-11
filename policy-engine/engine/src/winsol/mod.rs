@@ -1,4 +1,4 @@
-//! f030204. The policy engine as a client of `winsol-bridge`'s `engine.sock`.
+//! f0301. The policy engine as a client of `winsol-bridge`'s `engine.sock`.
 //!
 //! Before this, the approval screen was a terminal prompt and the engine signed with a
 //! Foundry keystore. With WinSol the user approves in the extension instead: the engine
@@ -50,7 +50,7 @@ pub fn serve(
         net.name,
         conn::socket_path(&home).display()
     );
-    // Queue of request IDs that arrived while the engine was busy.
+    // Request ids the extension asked for while the engine was busy with another.
     let mut pending: VecDeque<String> = VecDeque::new();
     loop {
         match conn::Conn::open(&home) {
@@ -61,6 +61,9 @@ pub fn serve(
                 }
                 if let Some(id) = one {
                     flow::review(&mut c, &ctx, id, &mut pending);
+                    for other in pending {
+                        eprintln!("not reviewing {other}: --one handles a single request");
+                    }
                     return Ok(ExitCode::SUCCESS);
                 }
                 if let Err(e) = answer(&mut c, &ctx, store_path, &mut pending) {
@@ -88,8 +91,20 @@ fn announce(c: &mut conn::Conn, net: &Network, store_path: &Path) -> Result<()> 
     }
 }
 
-fn answer(c: &mut conn::Conn, ctx: &Ctx, store_path: &Path, pending: &mut VecDeque<String>) -> Result<()> {
+fn answer(
+    c: &mut conn::Conn,
+    ctx: &Ctx,
+    store_path: &Path,
+    pending: &mut VecDeque<String>,
+) -> Result<()> {
     loop {
+        // Reviews that arrived while another ran, oldest first. They survive a reconnect:
+        // the extension that asked is still waiting for them.
+        if let Some(next) = pending.pop_front() {
+            eprintln!("processing queued review {next}");
+            flow::review(c, ctx, &next, pending);
+            continue;
+        }
         let msg = match c.read_message().context("reading a message")? {
             conn::Incoming::Msg(msg) => msg,
             // One unusable line must not cost the connection: the bridge keeps the socket
@@ -103,14 +118,7 @@ fn answer(c: &mut conn::Conn, ctx: &Ctx, store_path: &Path, pending: &mut VecDeq
             }
         };
         match msg {
-            conn::Msg::Review { request, .. } => {
-                flow::review(c, ctx, &request, pending);
-                // After handling a review, check if there are pending reviews to process
-                while let Some(next_id) = pending.pop_front() {
-                    eprintln!("processing queued review {next_id}");
-                    flow::review(c, ctx, &next_id, pending);
-                }
-            }
+            conn::Msg::Review { request, .. } => flow::review(c, ctx, &request, pending),
             conn::Msg::DirectoryGet { .. } => match Store::open(store_path) {
                 Ok(store) => c.directory(&store.data)?,
                 // A run holds the lock: the names can wait for the next request.

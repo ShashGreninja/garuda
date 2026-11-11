@@ -11,12 +11,11 @@ pub const VERSION: u64 = 1;
 
 /// Extension → bridge frame limit: an 8 MiB attachment as base64 plus the envelope.
 pub const MAX_FROM_EXTENSION: usize = 12 * 1024 * 1024;
-/// Bridge → extension: 10 MiB allows large approval requests with many payments.
-pub const MAX_TO_EXTENSION: usize = 10 * 1024 * 1024;
+/// Bridge → extension: Chrome refuses frames over 1 MiB.
+pub const MAX_TO_EXTENSION: usize = 1024 * 1024;
 /// Per-line limits for what clients send.
 pub const MAX_FROM_PIPELINE: usize = 256 * 1024;
-/// Engine → bridge: 10 MiB allows large approval requests with many payments.
-pub const MAX_FROM_ENGINE: usize = 10 * 1024 * 1024;
+pub const MAX_FROM_ENGINE: usize = 900 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {

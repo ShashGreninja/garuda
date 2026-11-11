@@ -332,13 +332,21 @@ fn wait_password(
                     Secret::Cancelled => None,
                 });
             }
-            // A second review while this one runs is queued: one request at a time.
-            Msg::Review { request: other, .. } => {
-                eprintln!("request {request}: queuing review of {other} while busy");
-                pending.push_back(other);
-            }
+            Msg::Review { request: other, .. } => queue(pending, request, other),
             _ => {}
         }
+    }
+}
+
+/// A review that arrives while another runs waits its turn: one request at a time. One
+/// already queued, or the running one again, is not queued twice; a second claim would only
+/// fail with `unknown_request`.
+pub fn queue(pending: &mut VecDeque<String>, current: &str, other: String) {
+    if other == current || pending.contains(&other) {
+        eprintln!("request {current}: review of {other} is already running or queued");
+    } else {
+        eprintln!("request {current}: queuing review of {other} while busy");
+        pending.push_back(other);
     }
 }
 
@@ -439,6 +447,19 @@ fn send_approval(
         "balance_wei": balance.to_string(),
         "txs": entries,
     });
+    // The bridge refuses an engine line over `MAX_LINE` (it must fit Chrome's 1 MiB frame
+    // once forwarded), so a request with too many payments stops here, cleanly, with a code
+    // the extension knows. 256 bytes covers the type, id and request fields added next.
+    let size = serde_json::to_vec(&body).map_or(usize::MAX, |b| b.len());
+    if size + 256 > super::conn::MAX_LINE {
+        return Err(stop(
+            "too_large",
+            format!(
+                "the approval for {} payments is {size} bytes, over the bridge's line limit",
+                built.len()
+            ),
+        ));
+    }
     let msg_id = conn
         .approval_request(id, body)
         .map_err(|e| stop("engine_error", e))?;
@@ -518,11 +539,7 @@ fn wait_approval(
                 }
                 return Ok(raws);
             }
-            // A second review while this one runs is queued: one request at a time.
-            Msg::Review { request: other, .. } => {
-                eprintln!("request {request}: queuing review of {other} while busy");
-                pending.push_back(other);
-            }
+            Msg::Review { request: other, .. } => queue(pending, request, other),
             _ => {}
         }
     }
@@ -548,7 +565,10 @@ fn publish(
         .map_err(|e| stop("engine_error", e))?;
     let run = storage::run_id();
     let tags = vec![storage::DEFAULT_TAG.to_string()];
-    let approver = std::env::var("USER").ok();
+    // Under the `pe` wrapper USER is `policy-engine`; SUDO_USER is the human (D67).
+    let approver = std::env::var("SUDO_USER")
+        .or_else(|_| std::env::var("USER"))
+        .ok();
     let payee_name_source = match (&txs[0].payee_name, txs[0].payee_known) {
         (Some(_), true) => Some("saved_payee"),
         (Some(_), false) => Some("user_typed"),
@@ -693,6 +713,16 @@ fn total(txs: &[ResolvedTx]) -> U256 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_review_is_queued_once() {
+        let mut q = VecDeque::new();
+        queue(&mut q, "r-1", "r-2".into());
+        queue(&mut q, "r-1", "r-2".into());
+        queue(&mut q, "r-1", "r-1".into());
+        queue(&mut q, "r-1", "r-3".into());
+        assert_eq!(q, ["r-2", "r-3"]);
+    }
 
     #[test]
     fn totals_add_up() {

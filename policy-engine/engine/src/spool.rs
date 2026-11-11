@@ -51,6 +51,35 @@ pub fn stuck(spool: &Path) -> Result<Vec<PathBuf>> {
 /// Claims the oldest `inbox/*.json` (mtime, then name), skipping dot files (half-written).
 /// `Ok(None)` when the inbox is empty. A file that fails a check is unlinked and refused.
 pub fn claim(spool: &Path) -> Result<Option<Claimed>> {
+    let waiting = waiting(spool)?;
+    match waiting.first() {
+        Some((_, name)) => take(spool, name, waiting.len() - 1).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Claims `inbox/<id>.json`, the request WinSol named in `review`. `Ok(None)` when it isn't
+/// waiting (never submitted, or already claimed). The id comes from the extension, so it is
+/// checked before it becomes part of a path.
+pub fn claim_named(spool: &Path, id: &str) -> Result<Option<Claimed>> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        bail!("request id {id:?} is not 1-64 letters, digits, '_' or '-'");
+    }
+    let name = format!("{id}.json");
+    let waiting = waiting(spool)?;
+    if !waiting.iter().any(|(_, n)| *n == name) {
+        return Ok(None);
+    }
+    take(spool, &name, waiting.len() - 1).map(Some)
+}
+
+/// `inbox/*.json` oldest first (mtime, then name), skipping dot files (half-written).
+fn waiting(spool: &Path) -> Result<Vec<(i64, String)>> {
     let inbox = spool.join("inbox");
     let mut waiting = Vec::new();
     for e in fs::read_dir(&inbox).with_context(|| format!("reading {}", inbox.display()))? {
@@ -63,10 +92,12 @@ pub fn claim(spool: &Path) -> Result<Option<Claimed>> {
         waiting.push((mtime, name));
     }
     waiting.sort();
-    let Some((_, name)) = waiting.first() else {
-        return Ok(None);
-    };
-    let src = inbox.join(name);
+    Ok(waiting)
+}
+
+/// Copies `inbox/<name>` into `processing/` and unlinks it; `left` is what stays waiting.
+fn take(spool: &Path, name: &str, left: usize) -> Result<Claimed> {
+    let src = spool.join("inbox").join(name);
     let read = read_checked(&src);
     // Unlink whatever happened: a refused entry would otherwise block the queue. The engine
     // owns `inbox/`, so the sticky bit lets it remove the pipeline's files.
@@ -78,12 +109,12 @@ pub fn claim(spool: &Path) -> Result<Option<Claimed>> {
         .map(|b| format!("{b:02x}"))
         .collect();
     let path = write_copy(&spool.join("processing"), &stamp(&sha256), &bytes)?;
-    Ok(Some(Claimed {
+    Ok(Claimed {
         path,
         bytes,
         sha256,
-        left: waiting.len() - 1,
-    }))
+        left,
+    })
 }
 
 /// Moves a claimed copy into `done/` or `rejected/`; returns the new path.
@@ -213,6 +244,26 @@ mod tests {
 
         assert_eq!(claim(&s).unwrap().unwrap().bytes, b"first");
         assert!(claim(&s).unwrap().is_none(), "dot files are never claimed");
+        let _ = fs::remove_dir_all(&s);
+    }
+
+    #[test]
+    fn claims_by_name_and_never_outside_the_inbox() {
+        let s = spool("named");
+        let inbox = s.join("inbox");
+        fs::write(inbox.join("r-1.json"), "one").unwrap();
+        fs::write(inbox.join("r-2.json"), "two").unwrap();
+        fs::write(s.join("secret.json"), "outside").unwrap();
+
+        let c = claim_named(&s, "r-2").unwrap().unwrap();
+        assert_eq!((c.bytes.as_slice(), c.left), (&b"two"[..], 1));
+        assert!(claim_named(&s, "r-2").unwrap().is_none(), "claimed once");
+        assert!(claim_named(&s, "nope").unwrap().is_none());
+        for bad in ["", "../secret", "a/b", ".r-1", &"x".repeat(65)] {
+            assert!(claim_named(&s, bad).is_err(), "{bad:?} must be refused");
+        }
+        assert!(s.join("secret.json").exists());
+        assert!(inbox.join("r-1.json").exists());
         let _ = fs::remove_dir_all(&s);
     }
 

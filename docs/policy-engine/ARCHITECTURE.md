@@ -29,6 +29,20 @@ pipeline output (JSON file)
                            per-payment outcomes → store.settle → report
 ```
 
+With WinSol (`policy-engine serve`, D68) the extension stands in for the terminal and holds the keys:
+
+```
+review <id> from the extension (queued FIFO while another request runs)
+  → spool::claim_named     inbox/<id>.json → processing/
+  → input::parse → resolve (saved names, or a bare address as a one-off payee)
+  → policy::allows         over a cap: password.request, three tries
+  → cast::preflight → cast::mktx_unsigned (one EIP-1559 transfer per payment)
+  → approval.request       refused with `too_large` if over the 900 KiB line limit
+  → approval.result → winsol::verify::check (same nine fields, signed by the payer)
+  → history.reserve + store.reserve → cast::publish → cast::wait_receipt
+  → tx.result per transaction; a broadcast the node never took is settled not paid
+```
+
 The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
 
 ## Modules and owners
@@ -48,6 +62,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | `log` query and format paths, `reconcile` |
 | `spool.rs`, `tests/spool.rs`, `policy-engine/scripts/setup-engine-user.sh` | f030203 | The pipeline → engine spool: claim checks, copy into `processing/`, filing into `done/` / `rejected/`; the one-time setup for the `policy-engine` OS user |
+| `src/winsol/`, `tests/winsol.rs`, `spool::claim_named` | f0301 | `policy-engine serve`: the engine as a client of `winsol-bridge`'s `engine.sock` (D68). Reviews the spool request WinSol names, asks for the policy password and the approval there, checks every signed transaction, publishes with `cast publish` |
 | `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |

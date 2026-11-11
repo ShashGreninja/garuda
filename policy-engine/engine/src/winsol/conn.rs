@@ -18,9 +18,10 @@ use crate::store::Data;
 
 /// `winsol-protocol/1`.
 pub const VERSION: u64 = 1;
-/// Most the bridge accepts from a client on `engine.sock`. 10 MiB allows large
-/// approval requests with many payments without hitting the line limit.
-pub const MAX_LINE: usize = 10 * 1024 * 1024;
+/// Most the bridge accepts from a client on `engine.sock` (its `MAX_FROM_ENGINE`). It stays
+/// under Chrome's 1 MiB limit on a native message, because the bridge forwards the line to
+/// the extension in one frame; a larger limit would get the bridge disconnected by Chrome.
+pub const MAX_LINE: usize = 900 * 1024;
 /// The extension gives the user 5 minutes on an approval and 10 on a prompt; one read
 /// timeout covers both and a silent peer is treated as a dropped connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(660);
@@ -626,10 +627,13 @@ mod tests {
         let mut big = br#"{"type":"review","id":"x","request":"r-2","pad":""#.to_vec();
         big.extend(std::iter::repeat_n(b'x', MAX_LINE));
         big.extend_from_slice(b"\"}\n");
-        bridge.write_all(&big).unwrap();
-        bridge
-            .write_all(b"{\"type\":\"directory.get\",\"id\":\"m-3\"}\n")
-            .unwrap();
+        // From another thread: the line is larger than the socket buffer.
+        let writer = std::thread::spawn(move || {
+            bridge.write_all(&big).unwrap();
+            bridge
+                .write_all(b"{\"type\":\"directory.get\",\"id\":\"m-3\"}\n")
+                .unwrap();
+        });
 
         match conn.read_message().unwrap() {
             Incoming::Bad { why, request } => {
@@ -645,5 +649,6 @@ mod tests {
             Incoming::Msg(Msg::DirectoryGet { id }) => assert_eq!(id, "m-3"),
             other => panic!("{other:?}"),
         }
+        writer.join().unwrap();
     }
 }

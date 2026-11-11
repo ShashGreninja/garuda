@@ -182,6 +182,16 @@ echo '{}' > /var/lib/policy-engine/spool/inbox/test.json      # works
 cat /var/lib/policy-engine/share/directory.json               # works: names and addresses only
 ```
 
+## Approve in WinSol
+
+With the WinSol extension and `winsol-bridge` running, `serve` moves the approval screen and the signing from the terminal into the browser. The keys stay in WinSol's vault and never reach the engine.
+
+```sh
+cargo run -- serve --network sepolia
+```
+
+The engine connects to `$WINSOL_HOME/engine.sock` (default `~/.winsol`) and retries every 2 seconds until the bridge is up. When the extension asks it to review a spool request, it runs the same checks as `run` (names, caps and the policy password, which WinSol asks for), builds one unsigned transfer per payment and sends them to WinSol for approval. Before publishing, it checks that each signed transaction is the one you approved and that the payer signed it. A review that arrives while another request is waiting is queued and handled next. `--one <id>` handles one request and exits. Payee names must already be saved, and a bare address is paid as a one-off payee with no cap. Recurring requests still go through `batch`.
+
 ## Batching mode
 
 A request with several payees runs in the mode you saved:
@@ -291,6 +301,8 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 `tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`. The `storage` and `log` unit tests use a temporary database and need no chain.
 
 `tests/spool.rs` runs `policy-engine next` on a temporary spool with no chain. It covers an empty inbox, an invalid request, a `recurring` request and a `pay` that fails before signing, and checks the `share/directory.json` export.
+
+`tests/winsol.rs` runs the `serve` request flow against anvil, with a fake bridge that signs with a test key. It covers an approved payment, a rejected one, a signature over a different payee, an over-cap payment that needs the password, and an unknown payee name.
 
 `tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
 

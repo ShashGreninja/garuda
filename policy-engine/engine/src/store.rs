@@ -325,6 +325,21 @@ impl Store {
         e.tx_hash = Some(receipt.tx_hash.clone());
         self.save()
     }
+
+    /// Settles a reserved entry the node refused, so it stops counting toward the cap. Only
+    /// for a transaction the node is known not to hold; an unknown outcome stays pending.
+    pub fn settle_not_paid(&mut self, entry: u64) -> Result<()> {
+        self.settle(
+            entry,
+            &Receipt {
+                tx_hash: "marked-not-paid".into(),
+                block: 0,
+                gas_used: 0,
+                gas_price_wei: None,
+                success: false,
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -457,6 +472,19 @@ pub(crate) mod tests {
             ]})
         );
         assert!(!text.contains("secret") && !text.contains("ledger"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_refused_payment_stops_counting() {
+        let path = temp_store_path("not-paid");
+        let mut s = Store::open(&path).unwrap();
+        let tx = crate::policy::tests::tx(1, 0, None, None);
+        let id = s.reserve(&tx, 1).unwrap();
+        assert_eq!(s.data.week_total(tx.payee_address, 1, now()), tx.amount_wei);
+        s.settle_not_paid(id).unwrap();
+        assert_eq!(s.data.ledger[0].status, Status::Reverted);
+        assert_eq!(s.data.week_total(tx.payee_address, 1, now()), U256::ZERO);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

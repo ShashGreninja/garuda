@@ -1,4 +1,4 @@
-//! f030204. The engine's half of the WinSol protocol, end to end against `anvil`.
+//! f0301. The engine's half of the WinSol protocol, end to end against `anvil`.
 //!
 //! A fake bridge stands in for `winsol-bridge` and the extension: it accepts the engine's
 //! `hello`, reads `approval.request`, signs the unsigned transactions with a local key and
