@@ -345,7 +345,8 @@ class EthTransfer:
             wei = int(Decimal(call["amount"]) * UNIT_WEI[call["unit"]])
             amount_v = Value(wei, Prov.USER, f"typed: {call['amount']} {call['unit']}")
 
-        payload = {"payer": payer_name, "payee": payee_out, "amount": _eth_string(wei)}
+        # The `pay` intent (docs/PIPELINE-OUTPUT.md): one payee is a list of one.
+        payload = {"intent": "pay", "payer": payer_name, "payees": [payee_out], "amounts": [_eth_string(wei)]}
         problems = schemas.errors(schemas.load("engine/request.schema.json"), payload)
         if problems:
             raise PipelineError("E_PAYLOAD_INVALID", detail="; ".join(problems))
@@ -357,13 +358,14 @@ class EthTransfer:
         )
 
     def describe(self, action: PreparedAction, session) -> str:
-        p, payee, amount = action.payload, action.args["payee"], action.payload["amount"]
+        p, payee = action.payload, action.args["payee"]
+        to, amount = p["payees"][0], p["amounts"][0]
         if payee.prov is Prov.UNTRUSTED:
-            who = f"{p['payee']} (from {payee.source}; untrusted, chosen by you)"
-        elif p["payee"].startswith("0x"):
-            who = f"{p['payee']} ({payee.source})"
+            who = f"{to} (from {payee.source}; untrusted, chosen by you)"
+        elif to.startswith("0x"):
+            who = f"{to} ({payee.source})"
         else:
-            who = f"'{p['payee']}' ({payee.source})"
+            who = f"'{to}' ({payee.source})"
         line = f"Send {amount} ETH from your wallet '{p['payer']}' to {who} on {session.settings.network}."
         extra = [f"  note: {n}" for n in action.notes]
         return "\n".join([line, *extra])

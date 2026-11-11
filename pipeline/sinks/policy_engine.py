@@ -137,6 +137,8 @@ class PolicyEngineSink:
         if network not in NETWORKS:
             raise PipelineError("E_CONFIG", detail=f"network {network!r} is not allowed")
         problems = schemas.errors(schemas.load("engine/request.schema.json"), payload)
+        if not problems and len(payload["payees"]) != len(payload["amounts"]):
+            problems = ["payees and amounts must have the same length"]   # PIPELINE-OUTPUT.md 2.4
         if problems:
             raise PipelineError("E_PAYLOAD_INVALID", detail="; ".join(problems))
         tmp = tempfile.mkdtemp(prefix="pipeline-")
