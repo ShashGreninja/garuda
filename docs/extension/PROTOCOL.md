@@ -121,7 +121,7 @@ Engine → extension:
 | `password.request` | `request`, `reason` (`over_cap`), `breaches` (list of `{payee_address, cap: "tx" \| "weekly", over_wei}`) | The policy password is needed |
 | `approval.request` | see 2.4 | Show the approval card and sign on YES |
 | `tx.result` | `request`, `tx`, `status` (`sent`, `reverted`, `failed`, `unknown`), `hash` (optional, 0x + 64 hex) | What happened to one transaction. `failed` means it never reached the chain. |
-| `request.error` | `request`, `code` (`[a-z_]{1,40}`) | The engine stopped the request (policy deny, bad file, expired …) |
+| `request.error` | `request`, `code` (`[a-z_]{1,40}`) | The engine stopped the request (policy deny, bad file, expired …). `too_large`: the approval would not fit one `engine.sock` line. |
 | `directory` | `wallets` (list of `{name, address}`), `payees` (list of `{name, address}`) | Names for the address book |
 | `engine.status` | `state` (`ready`, `busy`), `network` (`sepolia`, `anvil`) | Health |
 
