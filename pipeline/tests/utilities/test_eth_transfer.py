@@ -24,7 +24,7 @@ def ok(texts, out, flags=(), **kw):
 
 def test_happy_path_payload():
     a = ok(["pay 2 eth to alice"], plan("alice", "2", "ETH"))
-    assert a.payload == {"payer": "savings", "payee": "alice", "amount": "2"}
+    assert a.payload == {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["2"]}
 
 
 @pytest.mark.parametrize("payee", ["this person", "him", "my friend", "someone", "that guy"])
@@ -57,7 +57,7 @@ def test_amount_the_model_computed_is_rejected():
 def test_amount_in_words_needs_confirmation():
     r, *_ = run(["pay two eth to alice"], plan("alice", "2", "ETH", words="two"))
     assert isinstance(r, Confirm) and r.flag == "amount_words"
-    assert ok(["pay two eth to alice"], plan("alice", "2", "ETH", words="two"), flags=["amount_words"]).payload["amount"] == "2"
+    assert ok(["pay two eth to alice"], plan("alice", "2", "ETH", words="two"), flags=["amount_words"]).payload["amounts"][0] == "2"
 
 
 @pytest.mark.parametrize("amount", ["0", "0.0"])
@@ -74,15 +74,15 @@ def test_too_many_decimals():
 
 
 def test_gwei_is_converted_exactly():
-    assert ok(["pay 500 gwei to alice"], plan("alice", "500", "gwei")).payload["amount"] == "0.0000005"
+    assert ok(["pay 500 gwei to alice"], plan("alice", "500", "gwei")).payload["amounts"][0] == "0.0000005"
 
 
 def test_wei_is_converted_exactly():
-    assert ok(["pay 1 wei to alice"], plan("alice", "1", "wei")).payload["amount"] == "0.000000000000000001"
+    assert ok(["pay 1 wei to alice"], plan("alice", "1", "wei")).payload["amounts"][0] == "0.000000000000000001"
 
 
 def test_leading_dot_amount():
-    assert ok(["pay .5 eth to alice"], plan("alice", ".5", "ETH")).payload["amount"] == "0.5"
+    assert ok(["pay .5 eth to alice"], plan("alice", ".5", "ETH")).payload["amounts"][0] == "0.5"
 
 
 @pytest.mark.parametrize("text,reason", [
@@ -136,7 +136,7 @@ def test_unreachable_engine_does_not_turn_a_name_into_a_new_payee():
 def test_unsaved_payee_needs_confirmation_then_goes_to_engine_by_name():
     r, *_ = run(["pay 2 eth to carol"], plan("carol", "2", "ETH"))
     assert isinstance(r, Confirm) and r.flag == "new_payee"
-    assert ok(["pay 2 eth to carol"], plan("carol", "2", "ETH"), flags=["new_payee"]).payload["payee"] == "carol"
+    assert ok(["pay 2 eth to carol"], plan("carol", "2", "ETH"), flags=["new_payee"]).payload["payees"][0] == "carol"
 
 
 def test_ens_name_is_refused():
@@ -151,12 +151,12 @@ def test_payee_name_the_user_never_typed_is_rejected():
 
 def test_typed_address():
     a = ok([f"send 0.5 eth to {ADDR}"], plan("<ADDR_1>", "0.5", "ETH"))
-    assert a.payload["payee"] == ADDR and not a.notes
+    assert a.payload["payees"][0] == ADDR and not a.notes
 
 
 def test_lowercase_address_gets_a_note():
     a = ok([f"send 0.5 eth to {ADDR.lower()}"], plan("<ADDR_1>", "0.5", "ETH"))
-    assert a.payload["payee"] == ADDR and "checksum" in a.notes[0]
+    assert a.payload["payees"][0] == ADDR and "checksum" in a.notes[0]
 
 
 def test_invented_address_token_is_rejected():
@@ -168,7 +168,7 @@ def test_invented_address_token_is_rejected():
 def test_own_wallet_by_name_needs_confirmation_and_uses_its_address():
     r, *_ = run(["send 1 eth to daily"], plan("daily", "1", "ETH"))
     assert isinstance(r, Confirm) and r.flag == "own_wallet"
-    assert ok(["send 1 eth to daily"], plan("daily", "1", "ETH"), flags=["own_wallet"]).payload["payee"] == DAILY
+    assert ok(["send 1 eth to daily"], plan("daily", "1", "ETH"), flags=["own_wallet"]).payload["payees"][0] == DAILY
 
 
 def test_own_wallet_by_address_needs_confirmation():

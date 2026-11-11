@@ -19,7 +19,7 @@ def test_happy_path():
     g.push("router", route()).push("planner", plan("alice", "2", "ETH"))
     reply, outcome = c.say("pay 2 eth to alice")
     assert outcome == "done" and "sent" in reply
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": "alice", "amount": "2"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["2"]}
 
 
 def test_vague_payee_is_asked_then_answered():
@@ -29,7 +29,7 @@ def test_vague_payee_is_asked_then_answered():
     assert outcome == "asked" and "this person" in reply and not r.runs
     g.push("router", route("answer_pending")).push("planner", plan("alice"))
     _, outcome = c.say("alice")
-    assert outcome == "done" and r.runs[0]["payload"]["payee"] == "alice"
+    assert outcome == "done" and r.runs[0]["payload"]["payees"][0] == "alice"
 
 
 def test_address_flow_with_missing_unit_and_masking():
@@ -39,7 +39,7 @@ def test_address_flow_with_missing_unit_and_masking():
     assert outcome == "asked" and "ETH, gwei or wei" in reply
     g.push("router", route("answer_pending")).push("planner", plan(unit="ETH"))
     _, outcome = c.say("eth")
-    assert outcome == "done" and r.runs[0]["payload"]["payee"] == ADDR
+    assert outcome == "done" and r.runs[0]["payload"]["payees"][0] == ADDR
     # no model ever saw the raw address
     assert all(ADDR.lower() not in str(call).lower() for call in g.calls)
 
@@ -86,7 +86,7 @@ def test_unsaved_payee_confirm_yes_goes_to_engine_by_name():
     reply, _ = c.say("pay 1 eth to carol")
     assert "carol" in reply and "yes / no" in reply
     _, outcome = c.say("yes")
-    assert outcome == "done" and r.runs[0]["payload"]["payee"] == "carol"
+    assert outcome == "done" and r.runs[0]["payload"]["payees"][0] == "carol"
 
 
 def test_typo_of_a_saved_name_is_a_new_payee_never_a_suggestion():
@@ -96,7 +96,7 @@ def test_typo_of_a_saved_name_is_a_new_payee_never_a_suggestion():
     reply, outcome = c.say("pay 1 eth to alcie")
     assert outcome == "asked" and "alcie" in reply and "alice" not in reply
     _, outcome = c.say("yes")
-    assert outcome == "done" and r.runs[0]["payload"]["payee"] == "alcie"
+    assert outcome == "done" and r.runs[0]["payload"]["payees"][0] == "alcie"
 
 
 def test_prompts_never_contain_the_saved_payee_list():
@@ -157,7 +157,7 @@ def test_unsupported_request_keeps_the_conversation_for_the_follow_up():
     reply, outcome = c.say("alice first")
     # two amounts were mentioned since the task started, so the engine isn't called before a yes
     assert outcome == "asked" and "more than one amount" in reply
-    assert c.say("yes")[1] == "done" and r.runs[0]["payload"] == {"payer": "savings", "payee": "alice", "amount": "1"}
+    assert c.say("yes")[1] == "done" and r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["1"]}
 
 
 def test_model_unavailable_keeps_the_pending_task():
@@ -206,7 +206,7 @@ def test_document_flow_with_conflict_requires_a_pick():
     state = c.graph.get_state({"configurable": {"thread_id": "cli"}}).values
     assert all(ADDR not in m.content and ADDR2 not in m.content for m in state["messages"])
     _, outcome = c.say("1")
-    assert outcome == "done" and r.runs[0]["payload"] == {"payer": "savings", "payee": ADDR, "amount": "0.25"}
+    assert outcome == "done" and r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": [ADDR], "amounts": ["0.25"]}
     # the planner never saw document text
     assert all("PAYMENT ADVICE" not in str(call) for call in g.calls if call["role"] != "reader")
 
@@ -219,7 +219,7 @@ def test_document_amount_conflicting_with_typed_amount_is_confirmed():
     c.say("pay 2 eth for the invoice $doc1")
     reply, _ = c.say("1")
     assert "document says 0.25 ETH" in reply
-    assert c.say("yes")[1] == "done" and r.runs[0]["payload"]["amount"] == "0.25"
+    assert c.say("yes")[1] == "done" and r.runs[0]["payload"]["amounts"][0] == "0.25"
 
 
 def test_new_request_while_pending_replaces_only_for_another_utility():
@@ -227,7 +227,7 @@ def test_new_request_while_pending_replaces_only_for_another_utility():
     g.push("router", route()).push("planner", plan("alice"))
     c.say("pay alice")
     g.push("router", route()).push("planner", plan(amount="3", unit="ETH"))
-    assert c.say("3 eth")[1] == "done" and r.runs[0]["payload"]["amount"] == "3"
+    assert c.say("3 eth")[1] == "done" and r.runs[0]["payload"]["amounts"][0] == "3"
 
 
 def test_unclear_without_task():
@@ -274,6 +274,6 @@ def test_cloud_fallback_never_sees_names_or_addresses():
     c = Chat(make_session(gw, r, settings=settings))
     reply, outcome = c.say(f"send 1 eth from savings to {ADDR2}")
     assert outcome == "done", reply
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": ADDR2, "amount": "1"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": [ADDR2], "amounts": ["1"]}
     joined = " ".join(seen)
     assert "savings" not in joined and "alice" not in joined and ADDR2.lower() not in joined.lower()

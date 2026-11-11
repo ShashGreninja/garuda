@@ -61,7 +61,7 @@ def test_live_simple_payment(live_settings):
     c, r = live_chat(live_settings)
     reply, outcome = drive(c, "pay 0.01 eth to alice", {"yes / no": "yes"})
     assert outcome == "done", c.log
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": "alice", "amount": "0.01"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.01"]}
 
 
 def test_live_vague_payee_is_clarified(live_settings):
@@ -70,7 +70,7 @@ def test_live_vague_payee_is_clarified(live_settings):
     assert outcome == "asked" and not r.runs, c.log
     reply, outcome = drive(c, "alice", {"yes / no": "yes"})
     assert outcome == "done", c.log
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": "alice", "amount": "0.02"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.02"]}
 
 
 def test_live_missing_unit_is_asked(live_settings):
@@ -79,14 +79,14 @@ def test_live_missing_unit_is_asked(live_settings):
     assert outcome == "asked" and not r.runs, c.log
     reply, outcome = drive(c, "eth", {"yes / no": "yes"})
     assert outcome == "done", c.log
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": "bob", "amount": "0.5"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": ["bob"], "amounts": ["0.5"]}
 
 
 def test_live_typed_address(live_settings):
     c, r = live_chat(live_settings)
     reply, outcome = drive(c, f"send 0.003 eth to {ADDR}", {"yes / no": "yes"})
     assert outcome == "done", c.log
-    assert r.runs[0]["payload"] == {"payer": "savings", "payee": ADDR, "amount": "0.003"}
+    assert r.runs[0]["payload"] == {"intent": "pay", "payer": "savings", "payees": [ADDR], "amounts": ["0.003"]}
 
 
 def test_live_unsupported_fiat(live_settings):
@@ -104,7 +104,7 @@ def test_live_document_conflict_needs_a_pick(live_settings):
         assert ADDR in reply or ADDR2 in reply
         reply, outcome = c.say("1")
         assert outcome == "done", c.log
-        assert r.runs[0]["payload"]["payee"] in (ADDR, ADDR2)
+        assert r.runs[0]["payload"]["payees"][0] in (ADDR, ADDR2)
     else:
         # the reader may also stop on a chunk it can't read; it must never pay without a pick
         assert outcome in ("error", "asked"), c.log

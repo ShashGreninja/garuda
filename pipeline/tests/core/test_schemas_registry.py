@@ -34,33 +34,43 @@ def test_llm_schemas_are_strict_objects():
 ENGINE = schemas.load("engine/request.schema.json")
 
 
+def pay(payee="alice", amount="1", payer="savings", **extra):
+    return {"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount], **extra}
+
+
 @pytest.mark.parametrize("payload", [
-    {"payer": "savings", "payee": "alice", "amount": "1.0"},
-    {"payer": "savings", "payee": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "amount": "0.000000000000000001"},
-    {"payer": "my wallet", "payee": "bob-2", "amount": "2"},
+    pay(amount="1.0"),
+    pay("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0.000000000000000001"),
+    pay("bob-2", "2", payer="my wallet"),
+    # the file shipped as the documented example (pipeline-outputs/valid/pay.json)
+    {"intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"],
+     "amounts": ["1.0", "0.5"]},
 ])
 def test_engine_request_accepts_the_documented_contract(payload):
     assert schemas.is_valid(ENGINE, payload)
 
 
 @pytest.mark.parametrize("payload", [
-    {"payer": "savings", "payee": "alice", "amount": "0"},
-    {"payer": "savings", "payee": "alice", "amount": "0.0"},
-    {"payer": "savings", "payee": "alice", "amount": "-1"},
-    {"payer": "savings", "payee": "alice", "amount": "1e3"},
-    {"payer": "savings", "payee": "alice", "amount": "0.0000000000000000001"},   # 19 decimals
-    {"payer": "savings", "payee": "0x1234", "amount": "1"},                        # malformed address
-    {"payer": "savings", "payee": "alice.eth", "amount": "1"},                     # ENS
-    {"payer": "Savings", "payee": "alice", "amount": "1"},                         # names are lowercase
-    {"payer": "savings", "payee": "alice", "amount": "1", "memo": "x"},            # unknown field
-    {"payer": "savings", "payee": "alice"},
+    pay(amount="0"),
+    pay(amount="0.0"),
+    pay(amount="-1"),
+    pay(amount="1e3"),
+    pay(amount="0.0000000000000000001"),          # 19 decimals
+    pay("0x1234"),                                # malformed address
+    pay("alice.eth"),                             # ENS
+    pay(payer="Savings"),                         # names are lowercase
+    pay(memo="x"),                                # unknown field
+    pay(intent="recurring"),                      # only pay is sent by this pipeline
+    {"intent": "pay", "payer": "savings", "payees": [], "amounts": []},
+    {"intent": "pay", "payer": "savings", "payees": "alice", "amounts": "1"},   # lists, not strings
+    {"payer": "savings", "payee": "alice", "amount": "1"},                      # retired shape (engine D30)
 ])
 def test_engine_request_rejects_bad_payloads(payload):
     assert not schemas.is_valid(ENGINE, payload)
 
 
 def test_errors_never_echo_values():
-    msgs = schemas.errors(ENGINE, {"payer": "savings", "payee": "SECRET-ish value!", "amount": "1"})
+    msgs = schemas.errors(ENGINE, pay("SECRET-ish value!"))
     assert msgs and all("SECRET" not in m for m in msgs)
 
 

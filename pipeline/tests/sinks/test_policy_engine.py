@@ -10,7 +10,7 @@ from pipeline.sinks.policy_engine import PolicyEngineSink, parse_payees, parse_p
 from pipeline.tests.helpers import ADDR2, SAVINGS, FakeRunner, settings_for_tests
 
 FAKE_ENGINE = Path(__file__).resolve().parent.parent / "fixtures" / "fake_engine.py"
-PAYLOAD = {"payer": "savings", "payee": "alice", "amount": "0.1"}
+PAYLOAD = {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.1"]}
 
 
 def test_parse_engine_list_output_keeps_names_and_drops_payee_addresses():
@@ -52,7 +52,18 @@ def test_wsl_command_gets_a_translated_path_and_store_flag():
 def test_invalid_payload_never_reaches_the_engine():
     r = FakeRunner()
     with pytest.raises(PipelineError) as e:
-        PolicyEngineSink(settings_for_tests(), runner=r).run({**PAYLOAD, "amount": "0"}, "anvil")
+        PolicyEngineSink(settings_for_tests(), runner=r).run({**PAYLOAD, "amounts": ["0"]}, "anvil")
+    assert e.value.code == "E_PAYLOAD_INVALID" and not r.runs
+
+
+@pytest.mark.parametrize("payload", [
+    {**PAYLOAD, "payees": ["alice", "bob"]},                      # more payees than amounts
+    {"payer": "savings", "payee": "alice", "amount": "0.1"},      # retired shape: the engine rejects it
+])
+def test_payloads_the_engine_would_reject_never_reach_it(payload):
+    r = FakeRunner()
+    with pytest.raises(PipelineError) as e:
+        PolicyEngineSink(settings_for_tests(), runner=r).run(payload, "anvil")
     assert e.value.code == "E_PAYLOAD_INVALID" and not r.runs
 
 

@@ -23,7 +23,8 @@ def main(argv: list[str]) -> int:
     if len(args) == 4 and args[0] == "run" and args[2] == "--network":
         with open(args[1], encoding="utf-8") as f:
             payload = json.load(f)
-        if set(payload) != {"payer", "payee", "amount"}:
+        # The real engine rejects anything but an intent shape (PIPELINE-OUTPUT.md, D30).
+        if set(payload) != {"intent", "payer", "payees", "amounts"} or payload["intent"] != "pay":
             return 3
         with open(os.environ["FAKE_ENGINE_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps({"argv": args, "payload": payload}) + "\n")
