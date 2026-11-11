@@ -1,0 +1,6 @@
+{
+  "intent": "pay",
+  "payer": "savings",
+  "payees": [],
+  "amounts": []
+}

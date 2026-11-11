@@ -1,0 +1,12 @@
+{
+  "intent": "pay",
+  "payer": "savings",
+  "payees": [
+    "alice",
+    "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"
+  ],
+  "amounts": [
+    "0.1",
+    "0.1"
+  ]
+}

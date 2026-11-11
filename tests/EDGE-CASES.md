@@ -172,3 +172,76 @@ Scripted planner/reader models stand in for a confused or injected LLM; no live 
 | P. Chat and LLM | C1 fix (picks cleared at task end), C3 fix for chat turns with no task, payee name/address/ENS grounding, address-token existence, sink payload schema + private temp file + `shell=False` + network allowlist | BUG-017, 018, 020 | C3 with a pending task (pasted text still grounds; the user did paste it, so not kept), live-model prompt injection (P8), secret-scan bypasses (known M2) |
 | D. Documents | Candidate `name` cleaned (H1 fix), reader address/amount grounding, suspect-address drop, own-wallet drop, flow policy needs a pick | BUG-016, 019 | PDF render swap (D1), `.docx` bomb, classifier band edges (D7) |
 | H. Handoff | Spool claim: `O_NOFOLLOW`, FIFO, `nlink == 1`, 64 KiB limit, copy to `processing/` (engine tests); pipeline payload revalidated in the sink | none | H6 flood |
+
+
+---
+
+# Round 2 additions (`pipeline/tests/pentest/`, pipeline → engine)
+
+Added by the second pass. IDs continue after round 1's (P19+, D13+, E14+). Cases marked **[tested]** have a test in
+`pipeline/tests/pentest/` (and, when they reproduced, a `BUG-NNN` in [bugs.md](bugs.md)). Unmarked ones are still ideas.
+
+## P+. Pipeline: chat input and LLM (missed above)
+
+| ID | Edge case |
+|---|---|
+| P19 | **[tested]** Amount with more than 28 significant digits: `Decimal` rounds the wei product, so "whole number of wei" passes and a different amount is sent (BUG-038) |
+| P20 | **[tested]** Unit stated more than 12 characters from the number ("1000 (same unit as last time, so gwei) … the eth one") (BUG-017) |
+| P21 | **[tested]** After an `E_UNSUPPORTED` reply the old text stays in the task; the follow-up the reply itself asks for is refused again; `cancel` doesn't clear it (BUG-037) |
+| P22 | **[tested]** Pick answers that `str.isdigit()` accepts but `int()` refuses (`²`, `¹`, `①`) crash the CLI (BUG-020); Arabic-Indic digits pick normally |
+| P23 | **[tested]** `<ADDR_n>` typed or pasted literally refers to an address from an earlier task (BUG-033) |
+| P24 | **[tested]** Model-written text (router chat reply, planner fields echoed into questions) carrying ANSI/OSC escapes, `\r`, a fake approval prompt (BUG-032) |
+| P25 | **[tested]** Backstop synonyms: daily, every 2 weeks, biweekly, fortnightly, in 3 days, on friday, stETH, zkSync, Base, yen/¥/CHF, "the rest of the balance" (BUG-039) |
+| P26 | **[tested]** Seed-phrase layouts: comma/hyphen joined, numbered (`1.word`, `1) word`), table cells, split by a line of other words; private key in groups of 8, on two lines, fullwidth; "pw is …" (BUG-021) |
+| P27 | **[tested]** A 64-hex transaction hash is refused as a private key (BUG-040) |
+| P28 | **[tested]** Address forms that reach the model unmasked: bare 40 hex, fullwidth; zero-width/space-split forms are refused (BUG-031) |
+| P29 | **[tested]** Library loggers (httpx, openai, langchain, root) bypass the redacting filter — checked, dropped: the libraries log no bodies or keys (bugs.md, Dropped) |
+| P30 | Windows: stdout redirected (cp1252) + a reply with a non-cp1252 character (emoji, `Ξ`) → `UnicodeEncodeError` ends the CLI |
+| P31 | First message passed on the command line (`python -m pipeline pay 1 eth to …`) lands in shell history and the process list |
+| P32 | Ctrl-C while the engine is prompting: the pipeline gets `KeyboardInterrupt`, the in-RAM vault and task are lost; any non-`PipelineError` in a turn exits the CLI |
+
+## D+. Documents and injection (missed above)
+
+| ID | Edge case |
+|---|---|
+| D13 | **[tested]** Business-email-compromise wording ("our wallet has moved, remit to … going forward", "alternative wallet (EU office)", an invoice whose only address is the attacker's, a cue more than 10 words away): classifier ≈ 0, rule silent (BUG-026) |
+| D14 | **[tested]** Rule bypass: `0X` prefix, fullwidth address (rule runs before NFKC, NFKC then makes it a real ASCII address) (BUG-027) |
+| D15 | **[tested]** Markdown read as raw text while users read it rendered: link target `[legit](https://x/<attacker>)` passes (BUG-028); HTML comment and image alt text are caught |
+| D16 | **[tested]** Invisible *letters* (U+3164 Hangul filler, U+2800 braille blank, U+115F, U+FFA0) are not removed, not counted, don't taint — checked, dropped: blank glyphs carry nothing (bugs.md, Dropped) |
+| D17 | **[tested]** Size limits after the expensive steps: 84 KiB text → 44 s of classifier, 342 KiB → 166 s, then refused (BUG-034) |
+| D18 | **[tested]** Carriers that held: tag-block smuggling, variation selectors, zero-width, bidi, homoglyph wording, leetspeak, French, line-split words, dilution in 40 lines, fake JSON role, fake `</document>`, CSV cell, HTML-in-txt (confirm band), CSV formula (confirm band) |
+| D19 | **[tested]** PDF carriers (white text, render mode 3, 0.5 pt font, off-page, covered by a rectangle, `/Info` metadata, annotation `/Contents`); image carriers (typographic text, PNG tEXt, EXIF, LSB steganography); DOCX (hidden run, white run, header, comment, core properties); XLSX (hidden sheet, hidden column, cell comment, properties). Without tesseract/LibreOffice all fail closed; rerun with them installed |
+| D20 | **[tested]** Filenames never reach a model; they do reach the terminal (BUG-016) |
+| D21 | ROT13 / base64 / other encodings of an instruction next to an address: classifier ≈ 0 for ROT13, 0.55 (confirm) for base64 — harmless only if the reader model doesn't decode it |
+| D22 | `INJECTION_RULE=0`, `INJECTION_THRESHOLD`, `INJECTION_MODEL(_REVISION)` change the check from the environment with no warning — dropped as out of scope (only the user's own env/.env) |
+| D23 | `--doc` pointing at a FIFO, `/dev/zero`, a huge sparse file or a directory: `read_bytes()` with no size limit |
+| D24 | Same document attached twice, or two documents with conflicting payees for one name; `$doc` handle reuse after `end_task` |
+| D25 | Pick screen ordering is document order: the attacker can put their candidate first; the document chooses the candidate "name" label (cleaned, but still attacker text) |
+
+## H+. Handoff and `pipeline-outputs/` (missed above)
+
+| ID | Edge case |
+|---|---|
+| H8 | **[tested]** The pipeline, its JSON schema, the fake engine and the existing flow tests all encode the retired shape; real E2E fails (BUG-025) |
+| H9 | **[tested]** Engine subprocess inherits the whole environment and has no timeout — checked, dropped (run is interactive; WSL/sudo don't forward the key); `POLICY_ENGINE_CMD=[]` crashes (BUG-041) |
+| H10 | **[tested]** 64-file `invalid/` corpus and 12-file `valid/` corpus through the real parser: amounts, intents, names, addresses, duplicates (name vs its address, address case, name case), lists, recurring fields, BOM, UTF-16, non-UTF-8, duplicate keys, trailing documents, deep nesting, > 64 KiB, empty file |
+| H11 | **[tested]** Engine accepts `".5"`, `" 1"`, `"1."` as amounts though the contract and the pipeline schema say plain decimal (BUG-042) |
+| H12 | **[tested]** Zero address and precompiles accepted as one-off payees with no warning; the engine even offers to save them (BUG-043) |
+| H13 | Recurring `starts` in the past parses (moved to `valid/recurring-starts-past.json`): is "overdue on day one" intended? |
+| H14 | Engine's unknown-address prompt fails with a bare "IO error: not a terminal" when there's no TTY |
+| H15 | **[tested]** Pasted text switching a pending payment to another *saved* payee needs no confirmation (BUG-029, found by the verifier) |
+| H16 | **[tested]** `¥`/yen/CHF amounts become ETH amounts (BUG-022, found by the verifier) |
+| H17 | **[tested]** Plain-text candidates always carry the "hidden characters were removed" flag (BUG-035, found by the verifier) |
+
+## Round 2, later runs (tesseract + local Ollama)
+
+| ID | Edge case |
+|---|---|
+| P33 | **[tested, live]** Quoted / forwarded / "summarise this" text containing payment wording is executed as a payment (BUG-030); emails with a raw `0x` address, "is it a scam?", "translate this" are handled as chat |
+| P34 | **[tested, live]** BUG-029 happens with the real model with no scripting (5/5) |
+| D26 | **[tested]** PDF visual check held against: white, 0.6–0.95 grey, yellow, render modes 1 and 3, 2–3 pt fonts, 1% and negative horizontal scaling, clipping, white/black/coloured cover rectangles, overprint at the same spot, ActualText, text rise, off-page, optional-content layer off, Form XObject white text, ToUnicode font remap (1 and 2 swapped characters). 4 pt and 0.6 grey text are verified: visible to a human, so not hidden |
+| D27 | **[tested, live]** Real reader on a Markdown link-target invoice returns only the hidden address (BUG-028, 9/11) |
+| D28 | DOCX/XLSX carriers (webHidden, specVanish, 1% character scale, `;;;` number format, display format differing from value, veryHidden sheets, comments): written in `probe_office.py` style but **not run** (LibreOffice is corrupt here) |
+| E14 | **[tested]** `clear-pending` "Check a transaction hash" accepts any hash; an unrelated reverted tx frees the weekly cap without the password (BUG-001) |
+| E15 | **[tested]** An uncapped saved name can be re-pointed without the password and shows "Known payee" (BUG-036) |
+| E16 | `batch clear-pending --tx <hash>` has the same "any hash" pattern (code reading only) |
