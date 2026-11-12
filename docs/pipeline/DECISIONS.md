@@ -16,5 +16,5 @@
 - **Reason:** Uniswap requires `swapper` in the quote schema, but indicative quote callers should not need to own or disclose a wallet address.
 ### D4. `recurring` may name how it is paid (2026-11-13)
 
-- **Choice:** the `recurring` intent gains optional fields: `method` (`"7702"`, the default, or `"batch_payer"`), and for `"batch_payer"` only `deposit_cycles`, `align_days` (0 to 31) and `skip_missed`. The engine refuses the three with `"7702"`. See `docs/PIPELINE-OUTPUT.md` and the policy engine's D86.
+- **Choice:** the `recurring` intent gains optional fields: `method` (`"7702"`, the default, or `"batch_payer"`), and for `"batch_payer"` only `deposit_cycles`, `align_days` (0 to 31) and `skip_missed`. The engine refuses the three with `"7702"`. See `docs/PIPELINE-OUTPUT.md` and the policy engine's D87.
 - **Reason:** the policy engine can now pay a schedule from a deposit with its own executor key, besides letting each payee collect. The user picks per request; a pipeline that never sets `method` keeps today's behaviour.

@@ -237,7 +237,7 @@ fn select(conn: &Connection, sql: &str) -> Result<Value> {
     Ok(json!({ "columns": columns, "rows": out, "truncated": truncated }))
 }
 
-/// `reserved`: what a payee's live mandates can still collect this week (D84), counted
+/// `reserved`: what a payee's live mandates can still collect this week (D85), counted
 /// like money already sent.
 fn caps(
     data: &Data,

@@ -53,7 +53,7 @@ pub fn run(
     let files = check_files(attachments)?;
 
     let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
-    // What live mandates can still collect counts toward the week like a payment (D84).
+    // What live mandates can still collect counts toward the week like a payment (D85).
     for tx in &mut txs {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);

@@ -95,7 +95,7 @@ pub fn random(n: usize) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 /// A new random key, encrypted with `password` as a Foundry keystore (scrypt n = 2^13,
-/// r = 8, p = 1, Foundry's defaults), and its address. The executor key (D87) is the only
+/// r = 8, p = 1, Foundry's defaults), and its address. The executor key (D88) is the only
 /// key the engine creates; the plain key is wiped when this returns.
 pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
     let key = loop {

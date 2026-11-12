@@ -4,6 +4,7 @@
 //! Approval cards are drawn only from the engine's resolved fields.
 
 mod llm;
+mod panel;
 mod pipeline;
 
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, ToEngine};
@@ -63,31 +64,14 @@ fn main() -> Result<()> {
         let _ = engine_tx.send(Ev::Closed);
     });
     let groq = llm::Groq::from_env();
-    let mut app = App {
-        w: stream,
-        n: 0,
-        log: vec![(
-            Who::Note,
-            format!(
-                "Connected to {}. Type `help` for examples.",
-                socket.display()
-            ),
-        )],
-        input: String::new(),
-        modal: None,
-        pending: HashMap::new(),
-        payer,
-        ready: None,
-        tx,
-        groq,
-        history: Vec::new(),
-        directory: Value::Null,
-        schema: Value::Null,
-        tags: Value::Null,
-        thinking: false,
-        files: Vec::new(),
-        files_sent: false,
-    };
+    let mut app = App::new(stream, tx, payer, groq);
+    app.say(
+        Who::Note,
+        format!(
+            "Connected to {}. Type `help` for examples.",
+            socket.display()
+        ),
+    );
     app.hello();
     let mut terminal = ratatui::init();
     let result = app.run(&mut terminal, &rx);
@@ -125,6 +109,8 @@ enum Ctx {
     Directory,
     Schema,
     Tags,
+    /// The side panel's latest payments.
+    History,
 }
 
 /// What reaches the event loop: engine messages and the model's answers.
@@ -174,12 +160,56 @@ struct App {
     files: Vec<Attachment>,
     /// The files went out with a request; cleared when it succeeds, kept if it doesn't.
     files_sent: bool,
+    /// The side panel: shown (when wide enough), which view, its history rows and scroll.
+    panel: bool,
+    view: panel::View,
+    rows: Value,
+    scroll: u16,
+    refreshed: Instant,
+    /// The last approval card and how its request ended (`None` while it runs).
+    last_card: Option<(Card, Option<String>)>,
 }
+
+/// How often the panel's history is fetched again while idle.
+const REFRESH: Duration = Duration::from_secs(30);
 
 /// Turns of history kept for the model.
 const HISTORY: usize = 12;
 
 impl App {
+    fn new(
+        w: UnixStream,
+        tx: mpsc::Sender<Ev>,
+        payer: Option<String>,
+        groq: Option<llm::Groq>,
+    ) -> App {
+        App {
+            w,
+            n: 0,
+            log: Vec::new(),
+            input: String::new(),
+            modal: None,
+            pending: HashMap::new(),
+            payer,
+            ready: None,
+            tx,
+            groq,
+            history: Vec::new(),
+            directory: Value::Null,
+            schema: Value::Null,
+            tags: Value::Null,
+            thinking: false,
+            files: Vec::new(),
+            files_sent: false,
+            panel: true,
+            view: panel::View::Card,
+            rows: Value::Null,
+            scroll: 0,
+            refreshed: Instant::now(),
+            last_card: None,
+        }
+    }
+
     fn run(
         &mut self,
         terminal: &mut ratatui::DefaultTerminal,
@@ -193,6 +223,9 @@ impl App {
                 && !self.key(k)?
             {
                 return Ok(());
+            }
+            if self.refreshed.elapsed() >= REFRESH {
+                self.refresh();
             }
             while let Ok(ev) = rx.try_recv() {
                 match ev {
@@ -229,6 +262,36 @@ impl App {
         line.zeroize();
     }
 
+    /// Asks for the panel's latest payments, unless a request is open: the engine would
+    /// answer `busy` while it waits at a prompt.
+    fn refresh(&mut self) {
+        self.refreshed = Instant::now();
+        let reads = self.ready.as_ref().is_some_and(|r| r.pipeline_reads);
+        if !reads {
+            self.rows = Value::Null;
+            return;
+        }
+        if self
+            .pending
+            .values()
+            .any(|k| matches!(k, Kind::Submit | Kind::Admin))
+        {
+            return;
+        }
+        self.send(Kind::Context(Ctx::History), |id| ToEngine::Query {
+            id,
+            query: Query::Log {
+                since: None,
+                until: None,
+                month: None,
+                tags: Vec::new(),
+                payee: None,
+                status: None,
+                limit: panel::ROWS,
+            },
+        });
+    }
+
     fn hello(&mut self) {
         self.send(Kind::Hello, |id| ToEngine::Hello {
             id,
@@ -246,6 +309,19 @@ impl App {
             return Ok(true);
         }
         match k.code {
+            KeyCode::F(2) => self.panel = !self.panel,
+            KeyCode::F(3) | KeyCode::Tab => {
+                self.panel = true;
+                self.view = match self.view {
+                    panel::View::Card => panel::View::History,
+                    panel::View::History => panel::View::Card,
+                };
+            }
+            KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::Down => {
+                let n = self.rows.as_array().map_or(0, Vec::len);
+                self.scroll = (self.scroll + 1).min(n.saturating_sub(1) as u16);
+            }
             KeyCode::Char(c) => self.input.push(c),
             KeyCode::Backspace => {
                 self.input.pop();
@@ -272,6 +348,16 @@ impl App {
                                 self.files.push(a);
                             }
                             Err(e) => self.say(Who::Error, format!("{e:#}")),
+                        }
+                        return Ok(true);
+                    }
+                    if let Some(what) = text.strip_prefix("panel ") {
+                        match what.trim() {
+                            "on" => self.panel = true,
+                            "off" => self.panel = false,
+                            "card" => (self.panel, self.view) = (true, panel::View::Card),
+                            "history" => (self.panel, self.view) = (true, panel::View::History),
+                            _ => self.say(Who::Error, "panel on, off, card or history"),
                         }
                         return Ok(true);
                     }
@@ -468,8 +554,14 @@ impl App {
                     self.schema = Value::Null;
                     self.tags = Value::Null;
                 }
+                self.refresh();
             }
             FromEngine::Prompt { id, prompt, .. } => {
+                if let Prompt::Approve { card, .. } = &prompt {
+                    self.last_card = Some((card.clone(), None));
+                    // A card waiting for approval is what the panel shows.
+                    self.view = panel::View::Card;
+                }
                 let note = match &prompt {
                     Prompt::Approve { wrong_tries, .. }
                     | Prompt::Password { wrong_tries, .. }
@@ -502,10 +594,18 @@ impl App {
                         Ctx::Directory => self.directory = data,
                         Ctx::Schema => self.schema = data,
                         Ctx::Tags => self.tags = data,
+                        Ctx::History => self.rows = data,
                     }
                     return;
                 }
                 self.modal = None;
+                if let Some((_, outcome @ None)) = &mut self.last_card {
+                    *outcome = Some(if ok {
+                        message.clone()
+                    } else {
+                        format!("{message} ({code})")
+                    });
+                }
                 if !ok {
                     let text = if message.is_empty() {
                         code
@@ -655,6 +755,30 @@ impl App {
             head,
         );
 
+        let body = if self.panel && f.area().width >= panel::MIN_WIDTH {
+            let side = (body.width * 2 / 5).max(panel::MIN_PANEL);
+            let [chat, side] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(side)]).areas(body);
+            let card = match &self.modal {
+                Some(Modal {
+                    prompt: Prompt::Approve { card, .. },
+                    ..
+                }) => Some(panel::Shown {
+                    card,
+                    waiting: true,
+                    outcome: None,
+                }),
+                _ => self.last_card.as_ref().map(|(card, outcome)| panel::Shown {
+                    card,
+                    waiting: false,
+                    outcome: outcome.as_deref(),
+                }),
+            };
+            panel::draw(f, side, self.view, card, &self.rows, self.scroll);
+            chat
+        } else {
+            body
+        };
         let width = body.width.saturating_sub(2).max(10) as usize;
         let mut lines: Vec<Line> = Vec::new();
         for (who, text) in &self.log {
@@ -688,7 +812,7 @@ impl App {
                 Block::default()
                     .borders(Borders::ALL)
                     .title(if self.files.is_empty() {
-                        " Ask (Esc quits) ".to_string()
+                        " Ask (Esc quits · F2 panel · F3 card/history) ".to_string()
                     } else {
                         let names: Vec<String> = self.files.iter().map(file_label).collect();
                         format!(" Ask (Esc quits) · 📎 {} ", names.join(", "))
@@ -1283,6 +1407,128 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    /// The panel follows the engine: an approval card shows as waiting, then with its
+    /// outcome; the history comes from a quiet `log` query sent once reads are on, and is
+    /// not asked for while a request is open (the engine would answer `busy`).
+    fn the_panel_follows_the_engine() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None, None);
+        let mut sent = BufReader::new(engine);
+        let mut next = || {
+            let mut line = String::new();
+            sent.read_line(&mut line).unwrap();
+            serde_json::from_str::<ToEngine>(&line).unwrap()
+        };
+        let ready = |reads: bool| FromEngine::Ready {
+            re: "w0".into(),
+            version: engine_proto::VERSION,
+            network: "anvil".into(),
+            chain_id: 31337,
+            payers: vec!["savings".into()],
+            password_set: true,
+            pipeline_reads: reads,
+        };
+        app.engine(ready(false));
+        assert!(app.pending.is_empty(), "reads off: nothing asked");
+        app.engine(ready(true));
+        let ToEngine::Query {
+            id,
+            query: Query::Log { limit, .. },
+        } = next()
+        else {
+            panic!("expected the history query");
+        };
+        assert_eq!(limit, panel::ROWS);
+        let rows = json!([{"status": "sent", "payeeName": "vinay", "amountDisplay": "0.01 ETH",
+            "occurredUtc": "2026-11-12T10:00:00Z", "txHash": "0xa"}]);
+        app.engine(FromEngine::Done {
+            re: id,
+            ok: true,
+            code: "ok".into(),
+            message: String::new(),
+            data: rows.clone(),
+        });
+        assert_eq!(app.rows, rows);
+        assert!(app.log.is_empty(), "the panel's query is quiet");
+
+        // A payment: no history query while it is open; its card is kept with the outcome.
+        app.act(Reply::Submit(json!({"intent": "pay"}), Vec::new()), None);
+        let ToEngine::Submit { id, .. } = next() else {
+            panic!("expected the submit")
+        };
+        app.refresh();
+        assert_eq!(app.pending.len(), 1, "no query while a request is open");
+        let card = Card {
+            network: "anvil".into(),
+            chain_id: 31337,
+            payer_name: "savings".into(),
+            payer_address: "0xabc".into(),
+            balance_eth: "1".into(),
+            payments: Vec::new(),
+            total_eth: "0.01".into(),
+            max_fee_eth: "0.0001".into(),
+            tags: Vec::new(),
+            files: Vec::new(),
+            notes: Vec::new(),
+        };
+        app.view = panel::View::History;
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: id.clone(),
+            prompt: Prompt::Approve {
+                card: card.clone(),
+                wrong_tries: 0,
+            },
+        });
+        assert_eq!(app.last_card, Some((card.clone(), None)));
+        assert_eq!(
+            app.view,
+            panel::View::Card,
+            "a waiting card brings the card view"
+        );
+        app.engine(FromEngine::Done {
+            re: id,
+            ok: false,
+            code: "declined".into(),
+            message: "the user declined the payment".into(),
+            data: Value::Null,
+        });
+        assert_eq!(
+            app.last_card,
+            Some((
+                card,
+                Some("the user declined the payment (declined)".into())
+            ))
+        );
+
+        // Toggles: typed and keys.
+        app.input = "panel history".into();
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!((app.panel, app.view), (true, panel::View::History));
+        app.key(KeyEvent::from(KeyCode::F(2))).unwrap();
+        assert!(!app.panel);
+        app.key(KeyEvent::from(KeyCode::Tab)).unwrap();
+        assert_eq!((app.panel, app.view), (true, panel::View::Card));
+
+        // Drawn beside the chat when wide enough, hidden when narrow.
+        let screen = |app: &App, w: u16| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            let b = t.backend().buffer().clone();
+            b.content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        let wide = screen(&app, 120);
+        assert!(
+            wide.contains("Last card") && wide.contains("Outcome  the user declined"),
+            "{wide}"
+        );
+        assert!(!screen(&app, 80).contains("Last card"));
+        app.view = panel::View::History;
+        assert!(screen(&app, 120).contains("vinay 0.01 ETH"));
     }
 
     #[test]

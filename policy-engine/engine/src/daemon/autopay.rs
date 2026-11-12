@@ -1,4 +1,4 @@
-//! daemon-recurring commit 2. Recurring payments paid from a deposit (D86, D87): a
+//! daemon-recurring commit 2. Recurring payments paid from a deposit (D87, D88): a
 //! `recurring` request with `method: "batch_payer"`.
 //!
 //! The payer approves one card: it deploys the payer's own `RecurringPayer` with the
@@ -7,7 +7,7 @@
 //! executor call `runDue` for every mandate with a cycle due, with no prompt. The executor
 //! can do nothing else: no new mandates, no withdrawal, no other payee or amount.
 //!
-//! The executor key (D87) is the one key the engine creates. It is a Foundry keystore per
+//! The executor key (D88) is the one key the engine creates. It is a Foundry keystore per
 //! payer under `executors/`, beside the store, encrypted with a random password kept in the
 //! same 0600 directory, so the daemon can sign runs unattended. It holds gas money only.
 //!
@@ -103,7 +103,7 @@ fn contract_of(
         .transpose()
 }
 
-// ---- The executor key (D87) ----
+// ---- The executor key (D88) ----
 
 fn executors_dir(store_path: &Path) -> PathBuf {
     store_path

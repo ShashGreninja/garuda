@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS mandate_events (
 ) STRICT;
 "#;
 
-/// v5 (daemon-recurring commit 2, D86): mandates paid from a RecurringPayer deposit by the
+/// v5 (daemon-recurring commit 2, D87): mandates paid from a RecurringPayer deposit by the
 /// engine's executor. `contract_address` is NULL for an EIP-7702 mandate (the wallet holds
 /// it). `mandate_events` is rebuilt for the new kinds and an amount; rows with
 /// `mandate_id = 0` are about the contract, not one mandate (deposits, withdrawals, the

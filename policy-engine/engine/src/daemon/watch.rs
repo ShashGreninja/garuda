@@ -262,9 +262,14 @@ fn replace(
         .iter()
         .map(|r| {
             let amount = U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default();
+            // Checksummed, as on the payment's own card (the history keeps it lowercase).
+            let address = r
+                .payee_address
+                .parse::<alloy_primitives::Address>()
+                .map_or(r.payee_address.clone(), |a| a.to_string());
             match &r.payee_name {
-                Some(n) => format!("{n} ({}) {} ETH", r.payee_address, fmt_eth(amount)),
-                None => format!("{} {} ETH", r.payee_address, fmt_eth(amount)),
+                Some(n) => format!("{n} ({address}) {} ETH", fmt_eth(amount)),
+                None => format!("{address} {} ETH", fmt_eth(amount)),
             }
         })
         .collect();

@@ -62,7 +62,7 @@ pub struct Payment {
 pub struct RecurringRequest {
     pub payer: String,
     pub payments: Vec<RecurringPayment>,
-    /// How the daemon pays it (`method`, D86): the payee collects, or the engine's executor
+    /// How the daemon pays it (`method`, D87): the payee collects, or the engine's executor
     /// pays from a deposit.
     pub method: RecurringMethod,
     /// `batch_payer` only: deposit this many cycles per payee now; `None` = the whole schedule.
@@ -75,7 +75,7 @@ pub struct RecurringRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RecurringMethod {
-    /// EIP-7702: the payer's account holds the mandates and each payee collects (D84).
+    /// EIP-7702: the payer's account holds the mandates and each payee collects (D85).
     #[default]
     Eip7702,
     /// A RecurringPayer contract holds a deposit; the engine's executor key pays due cycles.

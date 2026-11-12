@@ -1,4 +1,4 @@
-//! daemon-recurring. Recurring payments on the daemon (D84): EIP-7702 mandates that the
+//! daemon-recurring. Recurring payments on the daemon (D85): EIP-7702 mandates that the
 //! payer signs once and each payee collects.
 //!
 //! A `recurring` request becomes one card and one keystore prompt. The approved transaction
@@ -641,7 +641,7 @@ pub fn change(
     scan(net, store, &mut history)?;
     let mine = history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?;
     let ch = chain(net);
-    // A RecurringPayer mandate is changed by a call to its contract (D86); the rest, and a
+    // A RecurringPayer mandate is changed by a call to its contract (D87); the rest, and a
     // revoke, by a self-call to the delegated wallet.
     let id = match op {
         Op::Pause(id) | Op::Resume(id, _) | Op::Cancel(id) => Some(id),
@@ -900,7 +900,7 @@ pub(super) fn small(v: U256) -> u64 {
 
 /// Reads every mandate holder's logs since the last scan and logs what they say. Holders
 /// are the wallets a mandate transaction was signed for and their RecurringPayer contracts
-/// (`mandate_scan:` keys); a contract's rows are logged under its wallet (`rp:` keys, D86).
+/// (`mandate_scan:` keys); a contract's rows are logged under its wallet (`rp:` keys, D87).
 /// Returns how many cycles were newly logged.
 pub fn scan(
     net: &Network,
@@ -1129,7 +1129,7 @@ pub fn list(ctx: &Ctx) -> anyhow::Result<Value> {
     let out: Vec<Value> = rows
         .iter()
         .map(|m| {
-            // The contract holding it: the delegated wallet, or its RecurringPayer (D86).
+            // The contract holding it: the delegated wallet, or its RecurringPayer (D87).
             let holder: Address = m
                 .contract_address
                 .as_deref()

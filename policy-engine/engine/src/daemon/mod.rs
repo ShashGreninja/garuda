@@ -597,8 +597,8 @@ pub fn reconcile(
         }
         settled += 1;
     }
-    // Due cycles of deposit-paid mandates, run by the executor key (D86, D87), then the
-    // cycles paid or collected since the last look (D84). A failure here never blocks
+    // Due cycles of deposit-paid mandates, run by the executor key (D87, D88), then the
+    // cycles paid or collected since the last look (D85). A failure here never blocks
     // settling payments; the next round tries again.
     if let Err(e) = autopay::tick(net, store_path, history) {
         eprintln!("recurring runs: {e:#}");

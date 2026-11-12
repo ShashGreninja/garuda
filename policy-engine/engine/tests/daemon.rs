@@ -1207,7 +1207,7 @@ fn mandate_status(home: &Path, id: u64) -> String {
         .unwrap()
 }
 
-/// D84: recurring payments signed once and collected by the payees, from creation to
+/// D85: recurring payments signed once and collected by the payees, from creation to
 /// revocation, and how every collected cycle is logged.
 fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     use policy_engine::batch::{abi, mandate};
@@ -1539,7 +1539,7 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     rpc(&["anvil_setCode", &payer_s, "0x"]);
 }
 
-/// D86 and D87: recurring payments paid from a deposit by the engine's executor key, on the
+/// D87 and D88: recurring payments paid from a deposit by the engine's executor key, on the
 /// same wallet as the 7702 ones (their ids can't clash). Nobody approves a cycle; each is
 /// logged once; a short deposit is reported, not skipped; the executor can be replaced.
 fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
