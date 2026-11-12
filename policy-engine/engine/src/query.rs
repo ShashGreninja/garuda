@@ -79,11 +79,13 @@ or occurred_at >= unixepoch('2026-11-01').
 Names: payee_name is NULL for a payee that isn't saved; payee_address is always set. Tags join \
 through transaction_tags.tag_id = tags.tag_id.
 Recurring payments: each collected cycle is a transactions row with schedule_id (the mandate's id), \
-cycle (0-based) and due_at (Unix seconds); approval_decision is 'auto' and gas is NULL (the payee paid \
-it). mandates holds each schedule (every_days 0 = monthly, start_day in days since 1970-01-01, \
-status active/paused/cancelled/revoked); join on chain_id, payer_address and \
+cycle (0-based) and due_at (Unix seconds); approval_decision is 'auto' and gas is NULL (the payee or \
+the engine's executor paid it). mandates holds each schedule (every_days 0 = monthly, start_day in \
+days since 1970-01-01, status active/paused/cancelled/revoked; contract_address is set when it is paid \
+from a deposit by the executor, NULL when the payee collects); join on chain_id, payer_address and \
 mandates.mandate_id = transactions.schedule_id. mandate_events logs created/paused/resumed/\
-cancelled/revoked.";
+cancelled/revoked, and for deposit-paid mandates run (executor gas in gas_cost_wei), unpaid, \
+deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads.

@@ -84,6 +84,54 @@ pub fn unlock(keystore: &[u8], password: &str) -> Result<Option<SigningKey>> {
     ))
 }
 
+/// Bytes from the kernel's CSPRNG.
+pub fn random(n: usize) -> Result<Zeroizing<Vec<u8>>> {
+    use std::io::Read;
+    let mut b = Zeroizing::new(vec![0u8; n]);
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .context("reading /dev/urandom")?;
+    Ok(b)
+}
+
+/// A new random key, encrypted with `password` as a Foundry keystore (scrypt n = 2^13,
+/// r = 8, p = 1, Foundry's defaults), and its address. The executor key (D87) is the only
+/// key the engine creates; the plain key is wiped when this returns.
+pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
+    let key = loop {
+        if let Ok(k) = SigningKey::from_slice(&random(32)?) {
+            break k;
+        }
+    };
+    let (salt, iv) = (random(32)?, random(16)?);
+    let params = scrypt::Params::new(13, 8, 1).map_err(|e| anyhow!("scrypt parameters: {e}"))?;
+    let mut dk = Zeroizing::new([0u8; 32]);
+    scrypt::scrypt(password.as_bytes(), &salt, &params, dk.as_mut())
+        .map_err(|e| anyhow!("scrypt: {e}"))?;
+    let mut ciphertext = key.to_bytes().to_vec();
+    ctr::Ctr128BE::<aes::Aes128>::new_from_slices(&dk[..16], &iv)
+        .map_err(|_| anyhow!("iv is not 16 bytes"))?
+        .apply_keystream(&mut ciphertext);
+    let mut mac_input = dk[16..32].to_vec();
+    mac_input.extend_from_slice(&ciphertext);
+    let address = address_of(&key);
+    let h = |b: &[u8]| alloy_primitives::hex::encode(b);
+    let json = serde_json::json!({
+        "address": h(address.as_slice()),
+        "crypto": {
+            "cipher": "aes-128-ctr",
+            "cipherparams": { "iv": h(&iv) },
+            "ciphertext": h(&ciphertext),
+            "kdf": "scrypt",
+            "kdfparams": { "dklen": 32, "n": 8192, "p": 1, "r": 8, "salt": h(&salt) },
+            "mac": h(keccak256(&mac_input).as_slice()),
+        },
+        "id": h(&random(16)?),
+        "version": 3,
+    });
+    Ok((serde_json::to_vec(&json)?, address))
+}
+
 /// `unlock` from a file.
 pub fn unlock_file(path: &Path, password: &str) -> Result<Option<SigningKey>> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -437,6 +485,16 @@ pub fn check(unsigned: &str, signed: &str, payer: Address) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_keystore_unlocks_with_its_password_only() {
+        let (json, address) = new_keystore("pw").unwrap();
+        let key = unlock(&json, "pw").unwrap().unwrap();
+        assert_eq!(address_of(&key), address);
+        assert!(unlock(&json, "other").unwrap().is_none());
+        assert_ne!(new_keystore("pw").unwrap().1, address);
+    }
+
     use super::*;
 
     /// An unsigned EIP-1559 transfer built the way `cast mktx --raw-unsigned` builds it.

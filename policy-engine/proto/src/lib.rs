@@ -195,6 +195,31 @@ pub enum Admin {
     MandateRevoke {
         payer: String,
     },
+    /// Adds ETH (decimal strings, empty for none) to `payer`'s RecurringPayer deposit and/or
+    /// its executor's gas money (a card, the keystore password).
+    RecurringFund {
+        payer: String,
+        #[serde(default)]
+        deposit: String,
+        #[serde(default)]
+        gas: String,
+    },
+    /// Takes `amount` ETH of the deposit back (all of it when absent); with `sweep_gas` the
+    /// executor also returns its gas money.
+    RecurringWithdraw {
+        payer: String,
+        #[serde(default)]
+        amount: Option<String>,
+        #[serde(default)]
+        sweep_gas: bool,
+    },
+    /// Replaces `payer`'s executor key with a new one.
+    RecurringRotate {
+        payer: String,
+    },
+    /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
+    /// run limits. Takes minutes.
+    Calibrate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

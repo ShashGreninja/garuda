@@ -20,6 +20,12 @@ pub const MANDATE_EXECUTOR_INIT: &str =
     include_str!("../../../contracts/bytecode/MandateExecutor.hex");
 pub const MANDATE_EXECUTOR_RUNTIME: &str =
     include_str!("../../../contracts/bytecode/MandateExecutor.runtime.hex");
+/// daemon-recurring commit 2: one per payer, paying mandates from a deposit when the
+/// engine's executor key calls `runDue`.
+pub const RECURRING_PAYER_INIT: &str =
+    include_str!("../../../contracts/bytecode/RecurringPayer.hex");
+pub const RECURRING_PAYER_RUNTIME: &str =
+    include_str!("../../../contracts/bytecode/RecurringPayer.runtime.hex");
 
 /// `pay(address[],uint256[])`
 pub const PAY_SELECTOR: [u8; 4] = [0x08, 0x4c, 0xe7, 0x08];
@@ -72,6 +78,20 @@ pub const MANDATE_ADDED_SIG: &str =
     "MandateAdded(uint256,address,uint128,uint128,uint32,uint32,uint32)";
 pub const MANDATE_CHANGED_SIG: &str = "MandateChanged(uint256,uint8)";
 pub const CYCLE_PAID_SIG: &str = "CyclePaid(uint256,address,uint32,uint32,uint256)";
+pub const CYCLES_SKIPPED_SIG: &str = "CyclesSkipped(uint256,uint32,uint32)";
+/// RecurringPayer: `addMandates(list, terms)`, terms = (alignDays, skipMissed).
+pub const RP_ADD_MANDATES_SIG: &str =
+    "addMandates((address,uint128,uint128,uint32,uint32,uint32,uint32,bool,bool)[],(uint8,bool))";
+pub const RUN_DUE_SIG: &str = "runDue(uint256[])";
+pub const DUE_NOW_SIG: &str = "dueNow(uint256)";
+pub const WITHDRAW_SIG: &str = "withdraw(uint256)";
+pub const SET_EXECUTOR_SIG: &str = "setExecutor(address)";
+pub const CYCLE_UNPAID_SIG: &str = "CycleUnpaid(uint256,uint32,uint32,uint8)";
+pub const DEPOSITED_SIG: &str = "Deposited(address,uint256)";
+pub const WITHDRAWN_SIG: &str = "Withdrawn(uint256)";
+pub const EXECUTOR_SET_SIG: &str = "ExecutorSet(address)";
+/// RecurringPayer numbers its mandates from here (`FIRST_ID`), above any MandateExecutor id.
+pub const RP_FIRST_ID: u64 = 1_000_001;
 /// `every` for a monthly mandate (`MandateLib.MONTHLY`); any other value is days.
 pub const MONTHLY: u32 = 0;
 
@@ -91,11 +111,24 @@ fn word_u(v: U256) -> [u8; 32] {
     v.to_be_bytes::<32>()
 }
 
-/// ABI encoding of `addMandates(list)`: an array of static tuples, nine words each.
-pub fn add_mandates_calldata(list: &[NewMandate]) -> Vec<u8> {
+/// ABI encoding of `addMandates(list)`: an array of static tuples, nine words each. With
+/// `terms` it is RecurringPayer's `addMandates(list, (alignDays, skipMissed))`.
+pub fn add_mandates_calldata(list: &[NewMandate], terms: Option<(u8, bool)>) -> Vec<u8> {
     let w = |n: u64| word_u(U256::from(n));
-    let mut out = selector(ADD_MANDATES_SIG).to_vec();
-    out.extend_from_slice(&w(32));
+    let mut out = match terms {
+        None => {
+            let mut o = selector(ADD_MANDATES_SIG).to_vec();
+            o.extend_from_slice(&w(32));
+            o
+        }
+        Some((align, skip)) => {
+            let mut o = selector(RP_ADD_MANDATES_SIG).to_vec();
+            o.extend_from_slice(&w(3 * 32));
+            o.extend_from_slice(&w(u64::from(align)));
+            o.extend_from_slice(&w(u64::from(skip)));
+            o
+        }
+    };
     out.extend_from_slice(&w(list.len() as u64));
     for m in list {
         out.extend_from_slice(B256::left_padding_from(m.payee.as_slice()).as_slice());
@@ -108,6 +141,31 @@ pub fn add_mandates_calldata(list: &[NewMandate]) -> Vec<u8> {
         out.extend_from_slice(&w(0));
         out.extend_from_slice(&w(0));
     }
+    out
+}
+
+/// `runDue(ids)`.
+pub fn run_due_calldata(ids: &[u64]) -> Vec<u8> {
+    let mut out = selector(RUN_DUE_SIG).to_vec();
+    out.extend_from_slice(&word_u(U256::from(32u64)));
+    out.extend_from_slice(&word_u(U256::from(ids.len())));
+    for id in ids {
+        out.extend_from_slice(&word_u(U256::from(*id)));
+    }
+    out
+}
+
+/// Init code deploying a RecurringPayer whose executor is `executor`.
+pub fn recurring_payer_init(executor: Address) -> Vec<u8> {
+    let mut out = bytes(RECURRING_PAYER_INIT);
+    out.extend_from_slice(B256::left_padding_from(executor.as_slice()).as_slice());
+    out
+}
+
+/// One-word calls: `withdraw(amount)`, `setExecutor(addr)`.
+pub fn word_call(sig: &str, v: U256) -> Vec<u8> {
+    let mut out = selector(sig).to_vec();
+    out.extend_from_slice(&word_u(v));
     out
 }
 
@@ -145,8 +203,17 @@ pub fn pay_calldata(payments: &[(Address, U256)]) -> Vec<u8> {
 /// `owner`. forge's runtime bytecode leaves the immutable `owner` as zero words, so the
 /// owner's padded word is zeroed in the deployed code before comparing; it must appear.
 pub fn is_current_batch_payer(code: &[u8], owner: Address) -> bool {
+    is_runtime_owned_by(code, BATCH_PAYER_RUNTIME, owner)
+}
+
+/// `is_current_batch_payer` for the RecurringPayer.
+pub fn is_recurring_payer(code: &[u8], owner: Address) -> bool {
+    is_runtime_owned_by(code, RECURRING_PAYER_RUNTIME, owner)
+}
+
+fn is_runtime_owned_by(code: &[u8], runtime_hex: &str, owner: Address) -> bool {
     let word = B256::left_padding_from(owner.as_slice());
-    let runtime = bytes(BATCH_PAYER_RUNTIME);
+    let runtime = bytes(runtime_hex);
     if code.len() != runtime.len() {
         return false;
     }
@@ -428,8 +495,35 @@ mod tests {
         );
         let want = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert_eq!(
-            format!("0x{}", hex::encode(add_mandates_calldata(&list))),
+            format!("0x{}", hex::encode(add_mandates_calldata(&list, None))),
             want
+        );
+        let out = std::process::Command::new("cast")
+            .args([
+                "calldata",
+                RP_ADD_MANDATES_SIG,
+                &format!("[({a},5,6,20000,7,4,0,false,false)]"),
+                "(3,true)",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            format!(
+                "0x{}",
+                hex::encode(add_mandates_calldata(&list[..1], Some((3, true))))
+            ),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+        let out = std::process::Command::new("cast")
+            .args(["calldata", RUN_DUE_SIG, "[1000001,1000002]"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            format!(
+                "0x{}",
+                hex::encode(run_due_calldata(&[1_000_001, 1_000_002]))
+            ),
+            String::from_utf8_lossy(&out.stdout).trim()
         );
         let mut pause = selector("pause(uint256)").to_vec();
         pause.extend_from_slice(&U256::from(3u64).to_be_bytes::<32>());

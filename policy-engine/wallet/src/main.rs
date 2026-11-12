@@ -1149,8 +1149,13 @@ fn show_mandates(data: &Value) -> String {
         .map(|m| {
             let s = |k: &str| m[k].as_str().unwrap_or("-").to_string();
             let paid = m["paid"].as_u64().map_or("?".into(), |p| p.to_string());
+            let due = if m["method"] == "batch_payer" {
+                "due now (paid from the deposit)"
+            } else {
+                "collectable now"
+            };
             format!(
-                "#{} {} -> {}  {} ETH {}  paid {paid}/{}  {}  next {}  collectable now {} ETH",
+                "#{} {} -> {}  {} ETH {}  paid {paid}/{}  {}  next {}  {due} {} ETH",
                 m["id"],
                 s("payer"),
                 m["payee"]
@@ -1165,6 +1170,21 @@ fn show_mandates(data: &Value) -> String {
             )
         })
         .collect();
+    let mut lines = lines;
+    for d in data["deposits"].as_array().into_iter().flatten() {
+        let s = |k: &str| d[k].as_str().unwrap_or("-").to_string();
+        lines.push(format!(
+            "deposit {} ETH in {} (still to pay {} ETH); executor {} has {} ETH for gas",
+            s("deposit_eth"),
+            s("contract"),
+            s("owed_eth"),
+            s("executor"),
+            s("executor_gas_eth")
+        ));
+        for w in d["warnings"].as_array().into_iter().flatten() {
+            lines.push(format!("  warning: {}", w.as_str().unwrap_or_default()));
+        }
+    }
     if lines.is_empty() {
         "No recurring payments.".into()
     } else {

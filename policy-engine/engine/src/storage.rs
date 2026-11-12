@@ -33,9 +33,10 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 4;
-/// The version `SCHEMA` itself creates; `V4` is applied on top of it.
+pub const SCHEMA_VERSION: i64 = 5;
+/// The version `SCHEMA` itself creates; `V4` then `V5` are applied on top of it.
 const V3: i64 = 3;
+const V4_VERSION: i64 = 4;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -203,6 +204,32 @@ CREATE TABLE IF NOT EXISTS mandate_events (
 ) STRICT;
 "#;
 
+/// v5 (daemon-recurring commit 2, D86): mandates paid from a RecurringPayer deposit by the
+/// engine's executor. `contract_address` is NULL for an EIP-7702 mandate (the wallet holds
+/// it). `mandate_events` is rebuilt for the new kinds and an amount; rows with
+/// `mandate_id = 0` are about the contract, not one mandate (deposits, withdrawals, the
+/// executor, executor runs).
+const V5: &str = r#"
+ALTER TABLE mandates ADD COLUMN contract_address TEXT;
+CREATE TABLE mandate_events_v5 (
+  chain_id      INTEGER NOT NULL,
+  payer_address TEXT NOT NULL,
+  mandate_id    INTEGER NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('created','paused','resumed','cancelled','revoked',
+                  'run','unpaid','deposit','withdraw','executor')),
+  tx_hash       TEXT NOT NULL,
+  gas_cost_wei  TEXT,
+  approver      TEXT,
+  at            INTEGER NOT NULL,
+  amount_wei    TEXT,
+  UNIQUE (chain_id, payer_address, mandate_id, kind, tx_hash)
+) STRICT;
+INSERT INTO mandate_events_v5 (chain_id, payer_address, mandate_id, kind, tx_hash, gas_cost_wei, approver, at)
+  SELECT chain_id, payer_address, mandate_id, kind, tx_hash, gas_cost_wei, approver, at FROM mandate_events;
+DROP TABLE mandate_events;
+ALTER TABLE mandate_events_v5 RENAME TO mandate_events;
+"#;
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -225,6 +252,8 @@ pub struct MandateRow {
     pub approver: Option<String>,
     pub created_at: i64,
     pub created_tx_hash: Option<String>,
+    /// The RecurringPayer holding it; `None` for an EIP-7702 mandate (the wallet holds it).
+    pub contract_address: Option<String>,
 }
 
 impl MandateRow {
@@ -523,7 +552,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 => {}
+            V3 | V4_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -534,11 +563,17 @@ impl Writer {
                 path.display()
             ),
         }
-        if v < SCHEMA_VERSION {
+        if v < V4_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V4} PRAGMA user_version = {V4_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v4")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V5} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v5")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -980,8 +1015,8 @@ impl Writer {
             "INSERT OR IGNORE INTO mandates (
                chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-               request_sha256, approver, created_at, created_tx_hash
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+               request_sha256, approver, created_at, created_tx_hash, contract_address
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
             params![
                 m.chain_id as i64,
                 m.payer_address,
@@ -1000,9 +1035,46 @@ impl Writer {
                 m.approver,
                 m.created_at,
                 m.created_tx_hash,
+                m.contract_address,
             ],
         )?;
         lock_down(&self.path)
+    }
+
+    /// Records something a RecurringPayer did that moves no mandate's status: an executor
+    /// `run` (its gas), a cycle it couldn't pay (`unpaid`), a `deposit`, a `withdraw` or a new
+    /// `executor`. `mandate_id` is 0 unless it is about one mandate. Returns whether it was new.
+    #[allow(clippy::too_many_arguments)]
+    pub fn payer_event(
+        &mut self,
+        (chain_id, payer): (u64, &str),
+        mandate_id: u64,
+        kind: &str,
+        tx_hash: &str,
+        gas_cost_wei: Option<U256>,
+        amount_wei: Option<U256>,
+        at: u64,
+    ) -> Result<bool> {
+        if !matches!(kind, "run" | "unpaid" | "deposit" | "withdraw" | "executor") {
+            bail!("unknown payer event {kind:?}");
+        }
+        let new = self.conn.execute(
+            "INSERT OR IGNORE INTO mandate_events
+               (chain_id, payer_address, mandate_id, kind, tx_hash, gas_cost_wei, amount_wei, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                chain_id as i64,
+                payer,
+                mandate_id as i64,
+                kind,
+                tx_hash,
+                gas_cost_wei.map(|g| g.to_string()),
+                amount_wei.map(|a| a.to_string()),
+                at as i64
+            ],
+        )? == 1;
+        lock_down(&self.path)?;
+        Ok(new)
     }
 
     /// Records a lifecycle event (`created`, `paused`, `resumed`, `cancelled` or `revoked`)
@@ -1128,13 +1200,13 @@ impl Writer {
 
     /// Every `meta` entry whose key starts with `prefix`.
     pub fn meta_like(&self, prefix: &str) -> Result<Vec<(String, String)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT key, value FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
-        )?;
-        let rows = stmt
-            .query_map(params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
+        meta_like(&self.conn, prefix)
+    }
+
+    pub fn drop_meta(&mut self, key: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM meta WHERE key = ?1", params![key])?;
+        Ok(())
     }
 
     pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
@@ -1322,6 +1394,10 @@ impl Reader {
         mandates(&self.conn, chain_id, payer)
     }
 
+    pub fn meta_like(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        meta_like(&self.conn, prefix)
+    }
+
     pub fn reserved(&self, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
         reserved(&self.conn, chain_id, payee, now)
     }
@@ -1390,11 +1466,21 @@ impl Reader {
     }
 }
 
+fn meta_like(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT key, value FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+    )?;
+    let rows = stmt
+        .query_map(params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec<MandateRow>> {
     let mut stmt = conn.prepare(
         "SELECT chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                 amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-                request_sha256, approver, created_at, created_tx_hash
+                request_sha256, approver, created_at, created_tx_hash, contract_address
          FROM mandates WHERE chain_id = ?1 AND (?2 IS NULL OR payer_address = ?2)
          ORDER BY payer_address, mandate_id",
     )?;
@@ -1418,6 +1504,7 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
                 approver: clean_opt(r.get(14)?),
                 created_at: r.get(15)?,
                 created_tx_hash: r.get(16)?,
+                contract_address: r.get(17)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1894,7 +1981,49 @@ mod tests {
             approver: Some("tester".into()),
             created_at: 1,
             created_tx_hash: Some("0xc0".into()),
+            contract_address: None,
         }
+    }
+
+    #[test]
+    fn a_v4_history_migrates_to_v5_and_keeps_its_events() {
+        let path = temp_path("v4");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            migrate(&conn).unwrap();
+            conn.execute_batch(&format!(
+                "{V4} PRAGMA user_version = 4;
+                 INSERT INTO mandate_events VALUES (31337, '0x1', 1, 'created', '0xc0', '7', 'me', 5);"
+            ))
+            .unwrap();
+        }
+        let mut w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), 5);
+        let kept: (String, Option<String>) = w
+            .conn
+            .query_row(
+                "SELECT gas_cost_wei, amount_wei FROM mandate_events WHERE tx_hash = '0xc0'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("7".into(), None));
+        let key = (31337, "0x1");
+        let one = Some(U256::from(1u64));
+        assert!(
+            w.payer_event(key, 0, "deposit", "0xd", None, one, 6)
+                .unwrap()
+        );
+        assert!(
+            !w.payer_event(key, 0, "deposit", "0xd", None, one, 6)
+                .unwrap()
+        );
+        assert!(w.payer_event(key, 0, "lunch", "0xd", None, one, 6).is_err());
+        let mut m = mandate(1_000_001);
+        m.contract_address = Some("0x0202020202020202020202020202020202020202".into());
+        w.add_mandate(&m).unwrap();
+        assert_eq!(w.mandates(31337, None).unwrap()[0], m);
     }
 
     fn cycle<'a>(m: &'a MandateRow, n: u32, hash: &'a str) -> Cycle<'a> {
@@ -1930,7 +2059,7 @@ mod tests {
             assert_eq!(schema_version(&conn).unwrap(), 3);
         }
         let mut w = Writer::open(&path).unwrap();
-        assert_eq!(schema_version(&w.conn).unwrap(), 4);
+        assert_eq!(schema_version(&w.conn).unwrap(), 5);
         let (cycle, due): (Option<i64>, Option<i64>) = w
             .conn
             .query_row(

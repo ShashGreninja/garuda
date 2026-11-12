@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::types::{Every, RecurringPayment, RecurringRequest};
+use crate::types::{Every, RecurringMethod, RecurringPayment, RecurringRequest};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +17,18 @@ struct Raw {
     every: Vec<String>,
     counts: Vec<u32>,
     caps: Vec<String>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    deposit_cycles: Option<u32>,
+    #[serde(default)]
+    align_days: Option<u8>,
+    #[serde(default)]
+    skip_missed: Option<bool>,
 }
+
+/// The most days early a cycle may be paid (RecurringPayer's `MAX_ALIGN_DAYS`, the CLI's).
+pub const MAX_ALIGN_DAYS: u8 = 31;
 
 pub fn parse(json: &str) -> Result<RecurringRequest> {
     let raw: Raw = serde_json::from_str(json)?;
@@ -59,7 +70,33 @@ pub fn parse(json: &str) -> Result<RecurringRequest> {
             cap_wei,
         });
     }
-    Ok(RecurringRequest { payer, payments })
+    let method = match raw.method.as_deref() {
+        None | Some("7702") => RecurringMethod::Eip7702,
+        Some("batch_payer") => RecurringMethod::BatchPayer,
+        Some(other) => bail!("method: {other:?} must be \"7702\" or \"batch_payer\""),
+    };
+    if method == RecurringMethod::Eip7702
+        && (raw.deposit_cycles.is_some() || raw.align_days.is_some() || raw.skip_missed.is_some())
+    {
+        bail!(
+            "deposit_cycles, align_days and skip_missed need method \"batch_payer\"; with \"7702\" each payee collects"
+        );
+    }
+    if raw.deposit_cycles == Some(0) {
+        bail!("deposit_cycles: must be at least 1");
+    }
+    let align_days = raw.align_days.unwrap_or(0);
+    if align_days > MAX_ALIGN_DAYS {
+        bail!("align_days: {align_days} is above {MAX_ALIGN_DAYS}");
+    }
+    Ok(RecurringRequest {
+        payer,
+        payments,
+        method,
+        deposit_cycles: raw.deposit_cycles,
+        align_days,
+        skip_missed: raw.skip_missed.unwrap_or(false),
+    })
 }
 
 /// A real calendar date written exactly `YYYY-MM-DD`.
@@ -112,6 +149,41 @@ mod tests {
         ] {
             assert!(date(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn method_and_its_knobs() {
+        let rec = |extra: &str| {
+            crate::input::parse(&format!(
+                r#"{{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"],"starts":["2026-12-15"],"every":["week"],"counts":[4],"caps":["1"]{extra}}}"#
+            ))
+            .map_err(|e| format!("{e:#}"))
+        };
+        let Request::Recurring(r) = rec("").unwrap() else {
+            panic!("not recurring")
+        };
+        assert_eq!(
+            (r.method, r.deposit_cycles, r.align_days, r.skip_missed),
+            (RecurringMethod::Eip7702, None, 0, false)
+        );
+        let Request::Recurring(r) =
+            rec(r#","method":"batch_payer","deposit_cycles":2,"align_days":3,"skip_missed":true"#)
+                .unwrap()
+        else {
+            panic!("not recurring")
+        };
+        assert_eq!(
+            (r.method, r.deposit_cycles, r.align_days, r.skip_missed),
+            (RecurringMethod::BatchPayer, Some(2), 3, true)
+        );
+        assert!(
+            rec(r#","method":"7702","align_days":1"#)
+                .unwrap_err()
+                .contains("batch_payer")
+        );
+        assert!(rec(r#","method":"hub""#).unwrap_err().contains("method"));
+        assert!(rec(r#","method":"batch_payer","align_days":32"#).is_err());
+        assert!(rec(r#","method":"batch_payer","deposit_cycles":0"#).is_err());
     }
 
     #[test]

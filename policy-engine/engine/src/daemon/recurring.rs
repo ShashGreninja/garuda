@@ -23,11 +23,11 @@ use crate::batch::mandate::{self, Every};
 use crate::batch::run::{describe_code, max_fee};
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Store};
-use crate::types::{Network, PayRequest, Payment, Receipt, RecurringRequest};
+use crate::types::{Network, PayRequest, Payment, Receipt, RecurringMethod, RecurringRequest};
 use crate::{cast, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, pay, sign, watch};
+use super::{Ctx, autopay, pay, sign, watch};
 
 /// Gas an EIP-7702 authorization costs on top of the call (PER_EMPTY_ACCOUNT_COST).
 const AUTH_GAS: u64 = 25_000;
@@ -44,7 +44,7 @@ const CANCEL_ALL_SIG: &str = "cancelAll()";
 const MANDATE_SIG: &str = "mandate(uint256)";
 const COLLECTABLE_SIG: &str = "collectable(uint256)";
 
-fn chain(net: &Network) -> Chain<'_> {
+pub(super) fn chain(net: &Network) -> Chain<'_> {
     Chain {
         net,
         keys: Keys::User,
@@ -55,7 +55,7 @@ fn hex0x(b: &[u8]) -> String {
     format!("0x{}", alloy_primitives::hex::encode(b))
 }
 
-fn scan_key(chain_id: u64, payer: Address) -> String {
+pub(super) fn scan_key(chain_id: u64, payer: Address) -> String {
     format!("mandate_scan:{chain_id}:{payer:#x}")
 }
 
@@ -82,7 +82,7 @@ fn every_days(every: Every) -> u32 {
     }
 }
 
-fn describe_every(days: u32) -> String {
+pub(super) fn describe_every(days: u32) -> String {
     match days {
         0 => "monthly".into(),
         1 => "daily".into(),
@@ -162,13 +162,13 @@ fn estimate_self(
 }
 
 /// Room for the state the estimate didn't see (a cold slot, a new mandate's first write).
-fn with_margin(gas: u64) -> u64 {
+pub(super) fn with_margin(gas: u64) -> u64 {
     gas + gas / 5 + 10_000
 }
 
 /// Transactions approved on one card, in nonce order: built before the prompt, or (a type
 /// 4) only once the key exists, because its authorization is signed with it.
-enum Unsigned {
+pub(super) enum Unsigned {
     Ready(String),
     SetCode {
         to: Address,
@@ -178,16 +178,20 @@ enum Unsigned {
     },
 }
 
-struct Plan<'a> {
-    payer: &'a Payer,
-    nonce: u64,
-    fee: U256,
-    tip: U256,
-    txs: Vec<Unsigned>,
+pub(super) struct Plan<'a> {
+    pub payer: &'a Payer,
+    pub nonce: u64,
+    pub fee: U256,
+    pub tip: U256,
+    pub txs: Vec<Unsigned>,
 }
 
 impl Plan<'_> {
-    fn sign_all(&self, key: &k256::ecdsa::SigningKey, chain_id: u64) -> Result<Vec<String>, Stop> {
+    pub(super) fn sign_all(
+        &self,
+        key: &k256::ecdsa::SigningKey,
+        chain_id: u64,
+    ) -> Result<Vec<String>, Stop> {
         let failed = |e: anyhow::Error| stop("signing_failed", format!("{e:#}"));
         let mut out = Vec::with_capacity(self.txs.len());
         for (i, t) in self.txs.iter().enumerate() {
@@ -235,7 +239,7 @@ impl Plan<'_> {
 /// saved in `broadcasts` first, so the watchdog can speed it up or cancel it. Stops at the
 /// first one that isn't mined successfully.
 #[allow(clippy::too_many_arguments)]
-fn send_all(
+pub(super) fn send_all(
     c: &mut Conn,
     ctx: &Ctx,
     re: &str,
@@ -299,7 +303,13 @@ fn send_all(
     Ok(receipts)
 }
 
-fn card(net: &Network, payer: &Payer, balance: U256, max_fee: U256, notes: Vec<String>) -> Card {
+pub(super) fn card(
+    net: &Network,
+    payer: &Payer,
+    balance: U256,
+    max_fee: U256,
+    notes: Vec<String>,
+) -> Card {
     Card {
         network: net.name.into(),
         chain_id: net.chain_id,
@@ -364,18 +374,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     }
     pay::override_caps(c, re, &mut store, &mut txs)?;
 
-    let ch = chain(net);
-    let exec = abi::mandate_executor_address();
-    let exec_code = ch.code(exec)?;
-    let deploy = exec_code.is_empty();
-    if !deploy && exec_code != abi::bytes(abi::MANDATE_EXECUTOR_RUNTIME) {
-        return Err(stop(
-            "unsupported",
-            format!("{exec} holds code that is not the engine's MandateExecutor"),
-        ));
-    }
-    let code = payer_code(&ch, &payer)?;
-    let delegate = matches!(code, Code::Delegate { .. });
+    // What both methods register and show: resolved data only.
     let list: Vec<NewMandate> = file
         .mandates
         .iter()
@@ -389,7 +388,75 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             count: m.cycles,
         })
         .collect();
-    let data = abi::add_mandates_calldata(&list);
+    let mut schedule = Vec::new();
+    let mut lifetime = U256::ZERO;
+    for (m, t) in file.mandates.iter().zip(&txs) {
+        let all = m.amount_wei.saturating_mul(U256::from(m.cycles));
+        lifetime = lifetime.saturating_add(all);
+        let who = t
+            .payee_name
+            .clone()
+            .unwrap_or_else(|| t.payee_address.to_string());
+        schedule.push(format!(
+            "{who}: {} ETH {}, {} time(s) from {} ({} ETH in all)",
+            fmt_eth(m.amount_wei),
+            describe_every(every_days(m.every)),
+            m.cycles,
+            mandate::fmt_day(m.start),
+            fmt_eth(all)
+        ));
+    }
+    let payments: Vec<CardPayment> = txs
+        .iter()
+        .map(|t| CardPayment {
+            payee_name: t.payee_name.clone(),
+            payee_address: t.payee_address.to_string(),
+            saved: t.payee_known,
+            amount_eth: fmt_eth(t.amount_wei),
+            tx_cap_eth: t.tx_cap_wei.map(fmt_eth),
+            weekly_cap_eth: t.weekly_cap_wei.map(fmt_eth),
+            week_total_eth: fmt_eth(t.week_total_wei),
+            over_cap: !t.cap_breaches.is_empty(),
+        })
+        .collect();
+    let record = json!({
+        "approver": c.peer,
+        "request": sha256,
+        "overridden": txs.iter().map(|t| !t.cap_breaches.is_empty()).collect::<Vec<_>>(),
+    });
+    if req.method == RecurringMethod::BatchPayer {
+        return autopay::create(
+            c,
+            ctx,
+            re,
+            autopay::Setup {
+                payer: &payer,
+                mandates: &file.mandates,
+                list: &list,
+                schedule,
+                lifetime,
+                payments,
+                record,
+                deposit_cycles: req.deposit_cycles,
+                terms: (req.align_days, req.skip_missed),
+            },
+            (&mut store, &mut history),
+        );
+    }
+
+    let ch = chain(net);
+    let exec = abi::mandate_executor_address();
+    let exec_code = ch.code(exec)?;
+    let deploy = exec_code.is_empty();
+    if !deploy && exec_code != abi::bytes(abi::MANDATE_EXECUTOR_RUNTIME) {
+        return Err(stop(
+            "unsupported",
+            format!("{exec} holds code that is not the engine's MandateExecutor"),
+        ));
+    }
+    let code = payer_code(&ch, &payer)?;
+    let delegate = matches!(code, Code::Delegate { .. });
+    let data = abi::add_mandates_calldata(&list, None);
     let fee = max_fee(&ch)?;
     let tip = cast::priority_fee(net, fee)?;
     let nonce = cast::nonce(net, payer.address)?;
@@ -468,23 +535,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     let mut notes = vec![
         "Nothing is paid now. Each payee collects the payments below as they fall due, without asking you again.".to_string(),
     ];
-    let mut lifetime = U256::ZERO;
-    for (m, t) in file.mandates.iter().zip(&txs) {
-        let all = m.amount_wei.saturating_mul(U256::from(m.cycles));
-        lifetime = lifetime.saturating_add(all);
-        let who = t
-            .payee_name
-            .clone()
-            .unwrap_or_else(|| t.payee_address.to_string());
-        notes.push(format!(
-            "{who}: {} ETH {}, {} time(s) from {} ({} ETH in all)",
-            fmt_eth(m.amount_wei),
-            describe_every(every_days(m.every)),
-            m.cycles,
-            mandate::fmt_day(m.start),
-            fmt_eth(all)
-        ));
-    }
+    notes.extend(schedule);
     notes.push(format!(
         "{} ETH over the whole schedule. Pause or cancel any time (`mandates`).",
         fmt_eth(lifetime)
@@ -508,19 +559,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     }
     let mut card = card(net, &payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(lifetime);
-    card.payments = txs
-        .iter()
-        .map(|t| CardPayment {
-            payee_name: t.payee_name.clone(),
-            payee_address: t.payee_address.to_string(),
-            saved: t.payee_known,
-            amount_eth: fmt_eth(t.amount_wei),
-            tx_cap_eth: t.tx_cap_wei.map(fmt_eth),
-            weekly_cap_eth: t.weekly_cap_wei.map(fmt_eth),
-            week_total_eth: fmt_eth(t.week_total_wei),
-            over_cap: !t.cap_breaches.is_empty(),
-        })
-        .collect();
+    card.payments = payments;
     let raws = pay::approve_with_key(c, re, &payer, card, |key| plan.sign_all(key, net.chain_id))?;
 
     // From here the scan can find the mandates even if this request never sees a receipt.
@@ -529,11 +568,6 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
         let head = ch.block_number()?;
         history.set_meta(&key, &head.to_string())?;
     }
-    let record = json!({
-        "approver": c.peer,
-        "request": sha256,
-        "overridden": txs.iter().map(|t| !t.cap_breaches.is_empty()).collect::<Vec<_>>(),
-    });
     let receipts = send_all(
         c,
         ctx,
@@ -607,7 +641,32 @@ pub fn change(
     scan(net, store, &mut history)?;
     let mine = history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?;
     let ch = chain(net);
-    if !matches!(payer_code(&ch, &payer)?, Code::Ours) {
+    // A RecurringPayer mandate is changed by a call to its contract (D86); the rest, and a
+    // revoke, by a self-call to the delegated wallet.
+    let id = match op {
+        Op::Pause(id) | Op::Resume(id, _) | Op::Cancel(id) => Some(id),
+        Op::Revoke => None,
+    };
+    let held_by = id
+        .and_then(|id| mine.iter().find(|m| m.mandate_id == id))
+        .and_then(|m| m.contract_address.clone());
+    let target: Address = match &held_by {
+        Some(a) => a.parse().map_err(|_| {
+            stop(
+                "bad_request",
+                format!("mandate contract {a} is not an address"),
+            )
+        })?,
+        None => payer.address,
+    };
+    let mine: Vec<storage::MandateRow> = match held_by {
+        Some(_) => mine,
+        None => mine
+            .into_iter()
+            .filter(|m| m.contract_address.is_none())
+            .collect(),
+    };
+    if target == payer.address && !matches!(payer_code(&ch, &payer)?, Code::Ours) {
         return Err(stop(
             "not_found",
             format!("\"{}\" has no recurring payments set up", payer.name),
@@ -677,7 +736,7 @@ pub fn change(
     let fee = max_fee(&ch)?;
     let tip = cast::priority_fee(net, fee)?;
     let nonce = cast::nonce(net, payer.address)?;
-    let gas = with_margin(ch.estimate(payer.address, &data, U256::ZERO, payer.address)?);
+    let gas = with_margin(ch.estimate(target, &data, U256::ZERO, payer.address)?);
     let mut plan = Plan {
         payer: &payer,
         nonce,
@@ -686,7 +745,7 @@ pub fn change(
         txs: vec![Unsigned::Ready(cast::mktx_call(
             net,
             payer.address,
-            Some(payer.address),
+            Some(target),
             &data,
             U256::ZERO,
             gas,
@@ -767,7 +826,7 @@ pub fn change(
     ))
 }
 
-fn gas_cost(r: &Receipt) -> U256 {
+pub(super) fn gas_cost(r: &Receipt) -> U256 {
     U256::from(r.gas_used).saturating_mul(r.gas_price_wei.unwrap_or_default())
 }
 
@@ -780,17 +839,21 @@ struct ChainLog {
     tx_hash: String,
 }
 
-fn logs(ch: &Chain, payer: Address, from: u64, to: u64) -> anyhow::Result<Vec<ChainLog>> {
+fn logs(ch: &Chain, holder: Address, from: u64, to: u64) -> anyhow::Result<Vec<ChainLog>> {
     let topics: Vec<String> = [
         abi::MANDATE_ADDED_SIG,
         abi::MANDATE_CHANGED_SIG,
         abi::CYCLE_PAID_SIG,
+        abi::CYCLE_UNPAID_SIG,
+        abi::DEPOSITED_SIG,
+        abi::WITHDRAWN_SIG,
+        abi::EXECUTOR_SET_SIG,
     ]
     .iter()
     .map(|s| keccak256(s.as_bytes()).to_string())
     .collect();
     let filter = json!({
-        "address": payer,
+        "address": holder,
         "fromBlock": format!("{from:#x}"),
         "toBlock": format!("{to:#x}"),
         "topics": [topics],
@@ -825,19 +888,20 @@ fn logs(ch: &Chain, payer: Address, from: u64, to: u64) -> anyhow::Result<Vec<Ch
 }
 
 /// Word `i` of ABI data, as a number (a malformed log reads as zero and is refused later).
-fn word(data: &[u8], i: usize) -> U256 {
+pub(super) fn word(data: &[u8], i: usize) -> U256 {
     data.get(i * 32..i * 32 + 32)
         .map(U256::from_be_slice)
         .unwrap_or_default()
 }
 
-fn small(v: U256) -> u64 {
+pub(super) fn small(v: U256) -> u64 {
     u64::try_from(v).unwrap_or(u64::MAX)
 }
 
-/// Reads every payer's mandate logs since the last scan and logs what they say. Payers are
-/// the ones a mandate transaction was signed for (`mandate_scan:` keys). Returns how many
-/// cycles were newly logged.
+/// Reads every mandate holder's logs since the last scan and logs what they say. Holders
+/// are the wallets a mandate transaction was signed for and their RecurringPayer contracts
+/// (`mandate_scan:` keys); a contract's rows are logged under its wallet (`rp:` keys, D86).
+/// Returns how many cycles were newly logged.
 pub fn scan(
     net: &Network,
     store: &mut Store,
@@ -849,14 +913,16 @@ pub fn scan(
     if payers.is_empty() {
         return Ok(0);
     }
+    let owners = autopay::owners(history, net.chain_id)?;
     let latest = ch.block_number()?;
     let mut cycles = 0;
     for (key, done) in payers {
-        let payer: Address = key[prefix.len()..].parse()?;
+        let holder: Address = key[prefix.len()..].parse()?;
+        let payer = owners.get(&holder).copied().unwrap_or(holder);
         let mut from = done.parse::<u64>()? + 1;
         while from <= latest {
             let to = latest.min(from + SCAN_SPAN - 1);
-            let found = logs(&ch, payer, from, to)?;
+            let found = logs(&ch, holder, from, to)?;
             let mut times = std::collections::HashMap::new();
             let mut nth = std::collections::HashMap::<String, usize>::new();
             for l in &found {
@@ -869,7 +935,15 @@ pub fn scan(
                     ])?)?;
                     e.insert(t);
                 }
-                cycles += apply(net, store, history, payer, l, times[&l.block], &mut nth)?;
+                cycles += apply(
+                    net,
+                    store,
+                    history,
+                    (payer, holder),
+                    l,
+                    times[&l.block],
+                    &mut nth,
+                )?;
             }
             store.save()?;
             history.set_meta(&key, &to.to_string())?;
@@ -895,17 +969,46 @@ fn apply(
     net: &Network,
     store: &mut Store,
     history: &mut storage::Writer,
-    payer: Address,
+    (payer, holder): (Address, Address),
     l: &ChainLog,
     time: u64,
     nth: &mut std::collections::HashMap<String, usize>,
 ) -> anyhow::Result<usize> {
-    let (Some(topic), Some(id)) = (l.topics.first(), l.topics.get(1)) else {
+    let payer_hex = format!("{payer:#x}");
+    let key = (net.chain_id, payer_hex.as_str());
+    let Some(topic) = l.topics.first() else {
+        return Ok(0);
+    };
+    // RecurringPayer's own events: about the contract, not one mandate (mandate id 0).
+    let contract_event = [
+        (abi::DEPOSITED_SIG, "deposit", Some(word(&l.data, 0))),
+        (abi::WITHDRAWN_SIG, "withdraw", Some(word(&l.data, 0))),
+        (abi::EXECUTOR_SET_SIG, "executor", None),
+    ]
+    .into_iter()
+    .find(|(sig, _, _)| *topic == keccak256(sig.as_bytes()));
+    if let Some((_, kind, amount)) = contract_event {
+        history.payer_event(key, 0, kind, &l.tx_hash, None, amount, time)?;
+        return Ok(0);
+    }
+    let Some(id) = l.topics.get(1) else {
         return Ok(0);
     };
     let id = small(U256::from_be_bytes(id.0));
-    let payer_hex = format!("{payer:#x}");
-    let key = (net.chain_id, payer_hex.as_str());
+    if *topic == keccak256(abi::CYCLE_UNPAID_SIG.as_bytes()) {
+        eprintln!(
+            "{}: mandate {id} cycle {} could not be paid ({})",
+            l.tx_hash,
+            small(word(&l.data, 0)),
+            if small(word(&l.data, 2)) == 1 {
+                "the deposit is short"
+            } else {
+                "the payee refused it"
+            }
+        );
+        history.payer_event(key, id, "unpaid", &l.tx_hash, None, None, time)?;
+        return Ok(0);
+    }
     let payer_name = store
         .data
         .payers
@@ -941,6 +1044,7 @@ fn apply(
             approver: rec["approver"].as_str().map(str::to_string),
             created_at: time as i64,
             created_tx_hash: Some(l.tx_hash.clone()),
+            contract_address: (holder != payer).then(|| format!("{holder:#x}")),
         };
         history.add_mandate(&row)?;
         // The setup's gas, shared by the mandates it created.
@@ -1025,15 +1129,26 @@ pub fn list(ctx: &Ctx) -> anyhow::Result<Value> {
     let out: Vec<Value> = rows
         .iter()
         .map(|m| {
-            let payer: Address = m.payer_address.parse().unwrap_or_default();
+            // The contract holding it: the delegated wallet, or its RecurringPayer (D86).
+            let holder: Address = m
+                .contract_address
+                .as_deref()
+                .unwrap_or(&m.payer_address)
+                .parse()
+                .unwrap_or_default();
             let call = |sig: &str| {
-                ch.call(payer, &abi::mandate_call(sig, m.mandate_id, None))
+                ch.call(holder, &abi::mandate_call(sig, m.mandate_id, None))
                     .ok()
             };
             // `mandate(id)`: the struct's nine words; `paid` is the seventh.
             let onchain = call(MANDATE_SIG).filter(|d| d.len() >= 9 * 32);
             let paid = onchain.as_ref().map(|d| small(word(d, 6)) as u32);
-            let now = call(COLLECTABLE_SIG).filter(|d| d.len() >= 64);
+            let now = call(if m.contract_address.is_some() {
+                abi::DUE_NOW_SIG
+            } else {
+                COLLECTABLE_SIG
+            })
+            .filter(|d| d.len() >= 64);
             let amount = U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default();
             let live = matches!(m.status.as_str(), "active" | "paused");
             let next = paid
@@ -1043,6 +1158,8 @@ pub fn list(ctx: &Ctx) -> anyhow::Result<Value> {
                 "payer": m.payer_wallet_name,
                 "payer_address": m.payer_address,
                 "id": m.mandate_id,
+                "method": if m.contract_address.is_some() { "batch_payer" } else { "7702" },
+                "contract": m.contract_address,
                 "payee": m.payee_name,
                 "payee_address": m.payee_address,
                 "amount_eth": fmt_eth(amount),
@@ -1057,7 +1174,11 @@ pub fn list(ctx: &Ctx) -> anyhow::Result<Value> {
             })
         })
         .collect();
-    Ok(json!({ "chain_id": ctx.net.chain_id, "mandates": out }))
+    Ok(json!({
+        "chain_id": ctx.net.chain_id,
+        "mandates": out,
+        "deposits": autopay::wallets(ctx, &rows)?,
+    }))
 }
 
 #[cfg(test)]
