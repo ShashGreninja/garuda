@@ -129,6 +129,9 @@ pub enum Query {
     Tags,
     /// Payments whose outcome isn't known yet.
     Pending,
+    /// Recurring payments (mandates) on this chain, with their state on chain: cycles paid,
+    /// collectable now, and the next due date.
+    Mandates,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +171,29 @@ pub enum Admin {
     /// Turns the watchdog on or off: whether a stuck payment brings up a `Stuck` prompt.
     Watchdog {
         on: bool,
+    },
+    /// Stops a payee collecting mandate `id` of wallet `payer` until it is resumed (a card,
+    /// the keystore password).
+    MandatePause {
+        payer: String,
+        id: u64,
+    },
+    /// Lets the payee collect again. Cycles that fell due while paused are skipped unless
+    /// `pay_missed`.
+    MandateResume {
+        payer: String,
+        id: u64,
+        #[serde(default)]
+        pay_missed: bool,
+    },
+    /// Ends mandate `id` for good.
+    MandateCancel {
+        payer: String,
+        id: u64,
+    },
+    /// Cancels every mandate of `payer` and removes the wallet's EIP-7702 delegation.
+    MandateRevoke {
+        payer: String,
     },
 }
 

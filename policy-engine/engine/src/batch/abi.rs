@@ -15,6 +15,11 @@ pub const BATCH_EXECUTOR_INIT: &str = include_str!("../../../contracts/bytecode/
 pub const BATCH_EXECUTOR_RUNTIME: &str =
     include_str!("../../../contracts/bytecode/BatchExecutor.runtime.hex");
 pub const RECURRING_INIT: &str = include_str!("../../../contracts/bytecode/RecurringPayment.hex");
+/// The daemon's recurring delegate: a payer delegates to it once and its payees collect.
+pub const MANDATE_EXECUTOR_INIT: &str =
+    include_str!("../../../contracts/bytecode/MandateExecutor.hex");
+pub const MANDATE_EXECUTOR_RUNTIME: &str =
+    include_str!("../../../contracts/bytecode/MandateExecutor.runtime.hex");
 
 /// `pay(address[],uint256[])`
 pub const PAY_SELECTOR: [u8; 4] = [0x08, 0x4c, 0xe7, 0x08];
@@ -46,6 +51,74 @@ pub fn executor_deploy_calldata() -> Vec<u8> {
     let mut data = EXECUTOR_SALT.to_vec();
     data.extend(bytes(BATCH_EXECUTOR_INIT));
     data
+}
+
+/// The shared MandateExecutor's address on every chain (CREATE2, salt 0).
+pub fn mandate_executor_address() -> Address {
+    CREATE2_DEPLOYER.create2(EXECUTOR_SALT, keccak256(bytes(MANDATE_EXECUTOR_INIT)))
+}
+
+/// Calldata for the CREATE2 deployer that deploys the MandateExecutor.
+pub fn mandate_executor_deploy_calldata() -> Vec<u8> {
+    let mut data = EXECUTOR_SALT.to_vec();
+    data.extend(bytes(MANDATE_EXECUTOR_INIT));
+    data
+}
+
+/// `MandateLib.Mandate`, as `addMandates` takes it.
+pub const ADD_MANDATES_SIG: &str =
+    "addMandates((address,uint128,uint128,uint32,uint32,uint32,uint32,bool,bool)[])";
+pub const MANDATE_ADDED_SIG: &str =
+    "MandateAdded(uint256,address,uint128,uint128,uint32,uint32,uint32)";
+pub const MANDATE_CHANGED_SIG: &str = "MandateChanged(uint256,uint8)";
+pub const CYCLE_PAID_SIG: &str = "CyclePaid(uint256,address,uint32,uint32,uint256)";
+/// `every` for a monthly mandate (`MandateLib.MONTHLY`); any other value is days.
+pub const MONTHLY: u32 = 0;
+
+/// One mandate for `addMandates`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMandate {
+    pub payee: Address,
+    pub amount: U256,
+    pub cap: U256,
+    /// Days since 1970-01-01 (UTC).
+    pub start: u32,
+    pub every: u32,
+    pub count: u32,
+}
+
+fn word_u(v: U256) -> [u8; 32] {
+    v.to_be_bytes::<32>()
+}
+
+/// ABI encoding of `addMandates(list)`: an array of static tuples, nine words each.
+pub fn add_mandates_calldata(list: &[NewMandate]) -> Vec<u8> {
+    let w = |n: u64| word_u(U256::from(n));
+    let mut out = selector(ADD_MANDATES_SIG).to_vec();
+    out.extend_from_slice(&w(32));
+    out.extend_from_slice(&w(list.len() as u64));
+    for m in list {
+        out.extend_from_slice(B256::left_padding_from(m.payee.as_slice()).as_slice());
+        out.extend_from_slice(&word_u(m.amount));
+        out.extend_from_slice(&word_u(m.cap));
+        for v in [m.start, m.every, m.count, 0] {
+            out.extend_from_slice(&w(u64::from(v)));
+        }
+        // paused, cancelled: ignored by the contract.
+        out.extend_from_slice(&w(0));
+        out.extend_from_slice(&w(0));
+    }
+    out
+}
+
+/// Calldata of a one-argument self-call such as `pause(uint256)`.
+pub fn mandate_call(sig: &str, id: u64, flag: Option<bool>) -> Vec<u8> {
+    let mut out = selector(sig).to_vec();
+    out.extend_from_slice(&word_u(U256::from(id)));
+    if let Some(f) = flag {
+        out.extend_from_slice(&word_u(U256::from(f as u64)));
+    }
+    out
 }
 
 /// ABI encoding of `pay(address[] to, uint256[] amounts)`.
@@ -311,5 +384,55 @@ mod tests {
         }
         assert_eq!(executor_address(), executor_address());
         assert_eq!(delegation_code(executor_address()).len(), 23);
+    }
+
+    /// Same bytes as `cast calldata`, when Foundry is installed (the anvil tests need it).
+    #[test]
+    fn add_mandates_calldata_matches_cast() {
+        let a = Address::repeat_byte(0x11);
+        let list = [
+            NewMandate {
+                payee: a,
+                amount: U256::from(5u64),
+                cap: U256::from(6u64),
+                start: 20_000,
+                every: 7,
+                count: 4,
+            },
+            NewMandate {
+                payee: Address::repeat_byte(0x22),
+                amount: U256::from(1u64),
+                cap: U256::from(1u64),
+                start: 20_001,
+                every: MONTHLY,
+                count: 12,
+            },
+        ];
+        let Ok(out) = std::process::Command::new("cast")
+            .args([
+                "calldata",
+                ADD_MANDATES_SIG,
+                &format!(
+                    "[({a},5,6,20000,7,4,0,false,false),({},1,1,20001,0,12,0,false,false)]",
+                    Address::repeat_byte(0x22)
+                ),
+            ])
+            .output()
+        else {
+            return;
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let want = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(
+            format!("0x{}", hex::encode(add_mandates_calldata(&list))),
+            want
+        );
+        let mut pause = selector("pause(uint256)").to_vec();
+        pause.extend_from_slice(&U256::from(3u64).to_be_bytes::<32>());
+        assert_eq!(mandate_call("pause(uint256)", 3, None), pause);
     }
 }

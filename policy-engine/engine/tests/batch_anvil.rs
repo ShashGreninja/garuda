@@ -121,6 +121,12 @@ fn bytecode_matches_forge() {
             "deployedBytecode",
         ),
         ("RecurringPayment", abi::RECURRING_INIT, "bytecode"),
+        ("MandateExecutor", abi::MANDATE_EXECUTOR_INIT, "bytecode"),
+        (
+            "MandateExecutor",
+            abi::MANDATE_EXECUTOR_RUNTIME,
+            "deployedBytecode",
+        ),
     ] {
         let out = Command::new("forge")
             .args(["inspect", name, field])

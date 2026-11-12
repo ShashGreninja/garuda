@@ -10,7 +10,7 @@ Each request is one JSON object. Its `intent` field says what kind of request it
 { "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. It checks `recurring` files but doesn't run them yet. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below); on the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -69,6 +69,8 @@ To pay several people at once, put them in one request: `pay vinay 0.01 and rahu
 
 If a payment isn't mined within 3 blocks, or its fee drops below the network's base fee, the wallet asks what to do: wait 3 more blocks, speed it up, cancel it or stop watching. Speeding up sends the same payment again at the same nonce with higher fees. Cancelling sends 0 ETH to your own wallet at that nonce, so the payment can't go through. Either way you see a card first and approve it with your keystore password, and the daemon records whichever transaction gets mined. For a payment that was already left pending, type `speed up <hash>` or `cancel <hash>`. `watchdog off` stops the questions and `watchdog on` brings them back.
 
+To pay someone on a schedule, type `every week pay vinay 0.01 4 times` (`every day` and `every month` work too; add `start 2026-12-01` to begin later). You approve the whole schedule once, on one card, with your keystore password. The first time, your wallet gets an EIP-7702 delegation to the engine's MandateExecutor contract, and on a network that doesn't have the contract yet the same card deploys it. From then on each payee collects their own payments as they fall due, from any wallet, by calling `collect(id)` on your wallet's address, and you aren't asked again. A payment the payee doesn't collect stays collectable, so a payee who waits three weeks takes three payments at once. `mandates` lists your schedules and what each payee can collect now. `pause mandate 3`, `resume mandate 3` and `cancel mandate 3` each show a card; add `pay missed` to the resume to keep the payments that fell due while it was paused. `revoke mandates` cancels them all and removes the delegation. Each collected payment shows up in `history` as `recurring: vinay #3 2/4` and counts toward the payee's weekly cap in the week it was due. What a schedule can still collect this week counts against the cap too.
+
 To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
 
 ## Create a keystore account
@@ -91,7 +93,7 @@ Both commands ask for a keystore password. Do not pass `--private-key`. The inte
 
 ## Use the command line
 
-The rest of this section is the older command-line path. It still covers what the daemon doesn't do yet: multi-payee runs with batching, recurring payments, tags on a payment, `reconcile` and `clear-pending`. The commands work on whatever store you point them at. Once the engine runs as a service, only its own user can open that store.
+The rest of this section is the older command-line path. It still covers what the daemon doesn't do yet: multi-payee runs with batching, recurring payments through `batch`, tags on a payment, `reconcile` and `clear-pending`. The commands work on whatever store you point them at. Once the engine runs as a service, only its own user can open that store.
 
 ## Add a payer and a payee
 

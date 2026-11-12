@@ -114,6 +114,7 @@ enum Kind {
     Log,
     Tx,
     Tags,
+    Mandates,
     Submit,
     Admin,
     /// Fetched quietly for the model's context.
@@ -387,6 +388,7 @@ impl App {
                     Query::Log { .. } | Query::Pending => Kind::Log,
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
+                    Query::Mandates => Kind::Mandates,
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -544,6 +546,7 @@ impl App {
                     Some(Kind::Log) => show_log(&data),
                     Some(Kind::Tx) => show_tx(&data),
                     Some(Kind::Tags) => show_tags(&data),
+                    Some(Kind::Mandates) => show_mandates(&data),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
                     Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
                     _ => message,
@@ -1097,8 +1100,13 @@ fn show_log(rows: &Value) -> String {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            // A collected recurring cycle: which mandate, and which payment of how many.
+            let recurring = match (r["mandate"].as_str(), r["cycle"].as_str()) {
+                (Some(m), Some(c)) => format!("  recurring: {m} {c}"),
+                _ => String::new(),
+            };
             format!(
-                "{}  {:<9} {} -> {}  {}  [{}]  tx {}",
+                "{}  {:<9} {} -> {}  {}  [{}]  tx {}{recurring}",
                 s(r, "occurredUtc"),
                 s(r, "status"),
                 s(r, "payerWalletName"),
@@ -1130,6 +1138,38 @@ fn show_tx(data: &Value) -> String {
         );
     }
     out
+}
+
+/// Recurring payments: what each pays, how far along it is, and what its payee can take now.
+fn show_mandates(data: &Value) -> String {
+    let lines: Vec<String> = data["mandates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let s = |k: &str| m[k].as_str().unwrap_or("-").to_string();
+            let paid = m["paid"].as_u64().map_or("?".into(), |p| p.to_string());
+            format!(
+                "#{} {} -> {}  {} ETH {}  paid {paid}/{}  {}  next {}  collectable now {} ETH",
+                m["id"],
+                s("payer"),
+                m["payee"]
+                    .as_str()
+                    .map_or(s("payee_address"), str::to_string),
+                s("amount_eth"),
+                s("every"),
+                m["count"],
+                s("status"),
+                s("next_due"),
+                s("collectable_eth"),
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        "No recurring payments.".into()
+    } else {
+        lines.join("\n")
+    }
 }
 
 fn show_tags(data: &Value) -> String {

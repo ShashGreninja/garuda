@@ -35,6 +35,9 @@ pub const HELP: &str = "Try:
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
   pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
   speed up 0x…   cancel 0x…   watchdog on|off   (for a payment stuck unmined)
+  every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]  (payees collect)
+  mandates   pause mandate 3   resume mandate 3 [pay missed]   cancel mandate 3
+  revoke mandates [from savings]
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
@@ -61,6 +64,9 @@ pub fn is_command(text: &str) -> bool {
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
+            | ["mandates"]
+            | ["pause" | "resume" | "cancel", "mandate", ..]
+            | ["revoke", "mandates", ..]
     )
 }
 
@@ -138,6 +144,37 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["cancel", _] => Reply::Admin(Admin::Cancel {
             hash: orig[1].to_string(),
         }),
+        ["mandates"] => Reply::Query(Query::Mandates),
+        [
+            "every",
+            every @ ("day" | "week" | "month"),
+            "pay",
+            rest @ ..,
+        ] => recurring(every, rest, default_payer),
+        [verb @ ("pause" | "resume" | "cancel"), "mandate", id, ..] => {
+            let Some(payer) = after(&w, &["from"]).or(default_payer) else {
+                return Reply::Chat("From which wallet? Say: pause mandate 3 from savings".into());
+            };
+            let Ok(id) = id.trim_start_matches('#').parse::<u64>() else {
+                return Reply::Chat("Which mandate? Its number, from `mandates`.".into());
+            };
+            let payer = payer.to_string();
+            Reply::Admin(match *verb {
+                "pause" => Admin::MandatePause { payer, id },
+                "resume" => Admin::MandateResume {
+                    payer,
+                    id,
+                    pay_missed: w.contains(&"missed"),
+                },
+                _ => Admin::MandateCancel { payer, id },
+            })
+        }
+        ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
+            Some(p) => Reply::Admin(Admin::MandateRevoke {
+                payer: p.to_string(),
+            }),
+            None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
+        },
         ["watchdog", on @ ("on" | "off")] => Reply::Admin(Admin::Watchdog { on: *on == "on" }),
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
@@ -240,6 +277,47 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
             tags(w),
         ),
     }
+}
+
+/// "every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]": one mandate, its
+/// cap per payment the amount itself. Starts today unless a start is given.
+fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
+    let (Some(payee), Some(amount)) = (w.first(), w.get(1).filter(|t| is_amount(t))) else {
+        return Reply::Chat("Say: every week pay vinay 0.01 4 times".into());
+    };
+    let Some(count) = w.get(2).and_then(|t| t.parse::<u32>().ok()) else {
+        return Reply::Chat("How many times? Say: every week pay vinay 0.01 4 times".into());
+    };
+    let Some(payer) = after(w, &["from"]).or(default_payer) else {
+        return Reply::Chat(
+            "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
+        );
+    };
+    let start = after(w, &["start"])
+        .map(str::to_string)
+        .unwrap_or_else(today);
+    Reply::Submit(
+        json!({"intent": "recurring", "payer": payer, "payees": [payee], "amounts": [amount],
+               "starts": [start], "every": [every], "counts": [count], "caps": [amount]}),
+        Vec::new(),
+    )
+}
+
+/// Today's UTC date, `YYYY-MM-DD` (H. Hinnant's civil-from-days).
+fn today() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// "How much did I spend this week to vinay on rent": the model's job is to write this SQL
@@ -451,5 +529,45 @@ mod tests {
                 path: "/tmp/Key".into()
             }
         );
+    }
+
+    #[test]
+    fn mandates_commands() {
+        assert_eq!(interpret("mandates", None), Reply::Query(Query::Mandates));
+        assert_eq!(
+            interpret("pause mandate 3", Some("savings")),
+            Reply::Admin(Admin::MandatePause {
+                payer: "savings".into(),
+                id: 3
+            })
+        );
+        assert_eq!(
+            interpret("resume mandate #3 pay missed from main", Some("savings")),
+            Reply::Admin(Admin::MandateResume {
+                payer: "main".into(),
+                id: 3,
+                pay_missed: true
+            })
+        );
+        assert_eq!(
+            interpret("revoke mandates", Some("savings")),
+            Reply::Admin(Admin::MandateRevoke {
+                payer: "savings".into()
+            })
+        );
+        let Reply::Submit(v, _) = interpret(
+            "every week pay vinay 0.01 4 times start 2026-12-01",
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(
+            v,
+            json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
+                   "amounts": ["0.01"], "starts": ["2026-12-01"], "every": ["week"],
+                   "counts": [4], "caps": ["0.01"]})
+        );
+        assert_eq!(today().len(), 10);
+        assert!(is_command("cancel mandate 2"));
     }
 }

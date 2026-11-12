@@ -11,6 +11,7 @@
 //! Config (payers, payees, the policy password hash) stays in `store.json`. This file is
 //! created at `$XDG_STATE_HOME/policy-engine/policy-engine.db` by the first run.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,7 +33,9 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
+/// The version `SCHEMA` itself creates; `V4` is applied on top of it.
+const V3: i64 = 3;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -155,6 +158,109 @@ CREATE TABLE IF NOT EXISTS broadcasts (
 CREATE INDEX IF NOT EXISTS ix_broadcast_first ON broadcasts (first_hash, created_at);
 "#;
 
+/// v4: recurring payments (EIP-7702 mandates). Applied after `SCHEMA` on every path, so
+/// `SCHEMA`'s `transactions` keeps the v1 column list that `migrate_v2` copies with `*`.
+/// A collected cycle is a `transactions` row with `schedule_id` (the on-chain mandate id),
+/// `cycle` (0-based) and `due_at`; the unique index makes logging a cycle twice a no-op.
+const V4: &str = r#"
+ALTER TABLE transactions ADD COLUMN cycle INTEGER;
+ALTER TABLE transactions ADD COLUMN due_at INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_cycle
+  ON transactions (chain_id, payer_address, schedule_id, cycle) WHERE schedule_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS mandates (
+  chain_id        INTEGER NOT NULL,
+  payer_address   TEXT NOT NULL,
+  mandate_id      INTEGER NOT NULL,
+  payer_wallet_name TEXT NOT NULL,
+  payee_address   TEXT NOT NULL,
+  payee_name      TEXT,
+  amount_atomic   TEXT NOT NULL,
+  cap_atomic      TEXT NOT NULL,
+  every_days      INTEGER NOT NULL,  -- 0 = monthly
+  start_day       INTEGER NOT NULL,  -- UTC days since 1970-01-01
+  count           INTEGER NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN ('active','paused','cancelled','revoked')),
+  overridden      INTEGER NOT NULL DEFAULT 0,
+  request_sha256  TEXT,
+  approver        TEXT,
+  created_at      INTEGER NOT NULL,
+  created_tx_hash TEXT,
+  PRIMARY KEY (chain_id, payer_address, mandate_id)
+) STRICT;
+
+-- Payer-signed lifecycle transactions, one row per mandate they touched.
+CREATE TABLE IF NOT EXISTS mandate_events (
+  chain_id      INTEGER NOT NULL,
+  payer_address TEXT NOT NULL,
+  mandate_id    INTEGER NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('created','paused','resumed','cancelled','revoked')),
+  tx_hash       TEXT NOT NULL,
+  gas_cost_wei  TEXT,
+  approver      TEXT,
+  at            INTEGER NOT NULL,
+  UNIQUE (chain_id, payer_address, mandate_id, kind, tx_hash)
+) STRICT;
+"#;
+
+/// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MandateRow {
+    pub chain_id: u64,
+    pub payer_address: String,
+    pub mandate_id: u64,
+    pub payer_wallet_name: String,
+    pub payee_address: String,
+    pub payee_name: Option<String>,
+    pub amount_atomic: String,
+    pub cap_atomic: String,
+    /// Days between cycles; 0 = monthly.
+    pub every_days: u32,
+    pub start_day: i64,
+    pub count: u32,
+    pub status: String,
+    pub overridden: bool,
+    pub request_sha256: Option<String>,
+    pub approver: Option<String>,
+    pub created_at: i64,
+    pub created_tx_hash: Option<String>,
+}
+
+impl MandateRow {
+    /// UTC day cycle `n` (0-based) falls due, by the same maths as the contract.
+    pub fn due_day(&self, n: u32) -> i64 {
+        use crate::batch::mandate::{Every, Mandate};
+        Mandate {
+            id: String::new(),
+            payee: crate::types::PayeeRef::Address(Address::ZERO),
+            amount_wei: U256::ZERO,
+            start: self.start_day,
+            every: match self.every_days {
+                0 => Every::Monthly,
+                d => Every::Days(d),
+            },
+            cycles: self.count,
+            cap_wei: None,
+        }
+        .due(n)
+    }
+}
+
+/// One cycle a payee collected (a `CyclePaid` log).
+pub struct Cycle<'a> {
+    pub mandate: &'a MandateRow,
+    pub network_name: &'a str,
+    pub cycle: u32,
+    /// UTC day the cycle fell due.
+    pub due_day: i64,
+    pub amount_wei: U256,
+    pub tx_hash: &'a str,
+    pub block_number: u64,
+    pub block_hash: Option<&'a str>,
+    pub block_time: u64,
+}
+
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
 /// LLM reaches this struct except through the resolved `ResolvedTx` already checked by the
 /// engine.
@@ -213,6 +319,12 @@ pub struct TxRow {
     pub total_cost_wei: Option<String>,
     pub overridden: bool,
     pub memo: Option<String>,
+    /// For a collected recurring cycle: the mandate (payee name or address, then `#id`)…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mandate: Option<String>,
+    /// …and which cycle of how many, 1-based, e.g. `3/12`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -331,7 +443,7 @@ fn schema_version(conn: &Connection) -> Result<i64> {
 fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(SCHEMA)
         .context("creating the transaction history schema")?;
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    conn.pragma_update(None, "user_version", V3)?;
     conn.execute(
         "INSERT OR IGNORE INTO tags (tag_id, display_name, is_active, created_at)
          VALUES (?1, ?1, 1, ?2)",
@@ -367,7 +479,7 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
          DROP TABLE transactions;
          ALTER TABLE transactions_v2 RENAME TO transactions;
          {SCHEMA}
-         PRAGMA user_version = {SCHEMA_VERSION};
+         PRAGMA user_version = {V3};
          COMMIT;"
     ));
     if done.is_err() {
@@ -401,15 +513,17 @@ impl Writer {
              PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;",
         )?;
-        match schema_version(&conn)? {
+        let v = schema_version(&conn)?;
+        match v {
             0 => migrate(&conn)?,
             1 => migrate_v2(&conn)?,
             // v3 only adds the `broadcasts` table.
             2 => conn
                 .execute_batch(&format!(
-                    "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                    "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
+            V3 => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -419,6 +533,12 @@ impl Writer {
                 "{} is schema v{v}, but this binary expects v{SCHEMA_VERSION}; run a newer policy-engine once to migrate",
                 path.display()
             ),
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V4} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v4")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -853,6 +973,179 @@ impl Writer {
         Ok(Some((first, all)))
     }
 
+    /// Logs a mandate the payer approved (or found on chain by the scan). A mandate already
+    /// logged keeps its row.
+    pub fn add_mandate(&mut self, m: &MandateRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO mandates (
+               chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
+               amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
+               request_sha256, approver, created_at, created_tx_hash
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+            params![
+                m.chain_id as i64,
+                m.payer_address,
+                m.mandate_id as i64,
+                m.payer_wallet_name,
+                m.payee_address,
+                m.payee_name,
+                m.amount_atomic,
+                m.cap_atomic,
+                m.every_days,
+                m.start_day,
+                m.count,
+                m.status,
+                m.overridden as i64,
+                m.request_sha256,
+                m.approver,
+                m.created_at,
+                m.created_tx_hash,
+            ],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// Records a lifecycle event (`created`, `paused`, `resumed`, `cancelled` or `revoked`)
+    /// and moves the mandate to the matching status. Recording the same event twice (the
+    /// request, then the scan) changes nothing. Returns whether it was new.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mandate_event(
+        &mut self,
+        (chain_id, payer): (u64, &str),
+        mandate_id: u64,
+        kind: &str,
+        tx_hash: &str,
+        gas_cost_wei: Option<U256>,
+        approver: Option<&str>,
+        at: u64,
+    ) -> Result<bool> {
+        let status = match kind {
+            "created" | "resumed" => "active",
+            "paused" => "paused",
+            "cancelled" => "cancelled",
+            "revoked" => "revoked",
+            other => bail!("unknown mandate event {other:?}"),
+        };
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let new = dbtx.execute(
+            "INSERT OR IGNORE INTO mandate_events
+               (chain_id, payer_address, mandate_id, kind, tx_hash, gas_cost_wei, approver, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                chain_id as i64,
+                payer,
+                mandate_id as i64,
+                kind,
+                tx_hash,
+                gas_cost_wei.map(|g| g.to_string()),
+                approver,
+                at as i64
+            ],
+        )? == 1;
+        // A cancelled mandate can only be revoked after, and a revoked one never changes.
+        if new {
+            dbtx.execute(
+                "UPDATE mandates SET status = ?4
+                 WHERE chain_id = ?1 AND payer_address = ?2 AND mandate_id = ?3
+                   AND status != 'revoked' AND (status != 'cancelled' OR ?4 = 'revoked')",
+                params![chain_id as i64, payer, mandate_id as i64, status],
+            )?;
+        }
+        dbtx.commit()?;
+        lock_down(&self.path)?;
+        Ok(new)
+    }
+
+    /// Logs a collected cycle as a `sent` row, approved `auto` by the mandate. The payee paid
+    /// the gas, so there is none, and no nonce: the row is never pending. Returns the row's
+    /// id, the same every time for the same cycle (a second call changes nothing).
+    pub fn record_cycle(&mut self, c: &Cycle<'_>) -> Result<String> {
+        let m = c.mandate;
+        let id = format!(
+            "cycle-{}-{}-{}-{}",
+            m.chain_id, m.payer_address, m.mandate_id, c.cycle
+        );
+        let amount = c.amount_wei.to_string();
+        self.conn.execute(
+            "INSERT OR IGNORE INTO transactions (
+               tx_id, run_id, chain_id, network_name, tx_hash, block_number, block_hash,
+               confirmations, status, payer_wallet_name, payer_address, payee_address,
+               payee_name, payee_name_source, asset_type, amount_atomic, total_cost_wei,
+               occurred_at, created_at, overridden, policy_version, approval_decision,
+               approver, schedule_id, cycle, due_at
+             ) VALUES (
+               ?1, ?2, ?3, ?4, ?2, ?5, ?6,
+               1, 'sent', ?7, ?8, ?9,
+               ?10, ?11, 'native', ?12, ?12,
+               ?13, ?14, ?15, ?16, 'auto',
+               ?17, ?18, ?19, ?20
+             )",
+            params![
+                id,
+                c.tx_hash,
+                m.chain_id as i64,
+                c.network_name,
+                c.block_number as i64,
+                c.block_hash,
+                m.payer_wallet_name,
+                m.payer_address,
+                m.payee_address,
+                m.payee_name,
+                m.payee_name.as_ref().map(|_| "saved_payee"),
+                amount,
+                c.block_time as i64,
+                crate::store::now() as i64,
+                m.overridden as i64,
+                POLICY_VERSION,
+                m.approver,
+                m.mandate_id as i64,
+                c.cycle,
+                c.due_day * 86_400,
+            ],
+        )?;
+        lock_down(&self.path)?;
+        Ok(id)
+    }
+
+    pub fn mandates(&self, chain_id: u64, payer: Option<&str>) -> Result<Vec<MandateRow>> {
+        mandates(&self.conn, chain_id, payer)
+    }
+
+    pub fn reserved(&self, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
+        reserved(&self.conn, chain_id, payee, now)
+    }
+
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Every `meta` entry whose key starts with `prefix`.
+    pub fn meta_like(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT key, value FROM meta WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+        )?;
+        let rows = stmt
+            .query_map(params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_meta(&mut self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        lock_down(&self.path)
+    }
+
     pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE transactions SET tx_hash = ?2
@@ -905,7 +1198,13 @@ impl Reader {
                        FROM transaction_tags tt WHERE tt.tx_id = t.tx_id) AS tags,
                     t.amount_atomic, t.asset_type, t.token_symbol, t.token_decimals,
                     t.tx_hash, t.block_number, t.gas_used,
-                    t.gas_cost_wei, t.total_cost_wei, t.overridden, t.memo
+                    t.gas_cost_wei, t.total_cost_wei, t.overridden, t.memo,
+                    CASE WHEN t.schedule_id IS NOT NULL THEN
+                      COALESCE(t.payee_name, t.payee_address) || ' #' || t.schedule_id END AS mandate,
+                    CASE WHEN t.cycle IS NOT NULL THEN
+                      (t.cycle + 1) || '/' || COALESCE((SELECT m.count FROM mandates m
+                         WHERE m.chain_id = t.chain_id AND m.payer_address = t.payer_address
+                           AND m.mandate_id = t.schedule_id), '?') END AS cycle
              FROM transactions t",
         );
         let mut clauses: Vec<String> = Vec::new();
@@ -984,6 +1283,8 @@ impl Reader {
                 total_cost_wei: r.get("total_cost_wei")?,
                 overridden: r.get::<_, i64>("overridden")? != 0,
                 memo: r.get("memo")?,
+                mandate: r.get("mandate")?,
+                cycle: r.get("cycle")?,
             })
         })?;
 
@@ -1009,11 +1310,20 @@ impl Reader {
             row.gas_cost_wei = clean_opt(row.gas_cost_wei);
             row.total_cost_wei = clean_opt(row.total_cost_wei);
             row.memo = clean_opt(row.memo);
+            row.mandate = clean_opt(row.mandate);
             row.amount_display =
                 display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
             out.push(row);
         }
         Ok(out)
+    }
+
+    pub fn mandates(&self, chain_id: u64, payer: Option<&str>) -> Result<Vec<MandateRow>> {
+        mandates(&self.conn, chain_id, payer)
+    }
+
+    pub fn reserved(&self, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
+        reserved(&self.conn, chain_id, payee, now)
     }
 
     pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
@@ -1078,6 +1388,76 @@ impl Reader {
         text.parse()
             .with_context(|| format!("SQLite returned {text:?} for {date:?}"))
     }
+}
+
+fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec<MandateRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
+                amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
+                request_sha256, approver, created_at, created_tx_hash
+         FROM mandates WHERE chain_id = ?1 AND (?2 IS NULL OR payer_address = ?2)
+         ORDER BY payer_address, mandate_id",
+    )?;
+    let rows = stmt
+        .query_map(params![chain_id as i64, payer], |r| {
+            Ok(MandateRow {
+                chain_id: r.get::<_, i64>(0)? as u64,
+                payer_address: r.get(1)?,
+                mandate_id: r.get::<_, i64>(2)? as u64,
+                payer_wallet_name: clean(r.get(3)?),
+                payee_address: r.get(4)?,
+                payee_name: clean_opt(r.get(5)?),
+                amount_atomic: r.get(6)?,
+                cap_atomic: r.get(7)?,
+                every_days: r.get(8)?,
+                start_day: r.get(9)?,
+                count: r.get(10)?,
+                status: r.get(11)?,
+                overridden: r.get::<_, i64>(12)? != 0,
+                request_sha256: r.get(13)?,
+                approver: clean_opt(r.get(14)?),
+                created_at: r.get(15)?,
+                created_tx_hash: r.get(16)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// What `payee`'s live (active or paused) mandates still owe in cycles due less than a week
+/// either side of `now`: money the payee can collect, without asking, inside any weekly
+/// window that also holds a payment made now. Added to the payee's week total for caps.
+/// ponytail: counts the 14 days around `now`, more than any one window holds, and a cycle
+/// skipped on resume until it is a week old; both only err toward refusing.
+fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
+    let payee = format!("{payee:#x}");
+    let week = crate::store::WEEK_SECS as i64;
+    let now = now as i64;
+    let mut collected =
+        conn.prepare("SELECT cycle FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 AND schedule_id = ?3")?;
+    let mut total = U256::ZERO;
+    for m in mandates(conn, chain_id, None)? {
+        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+            continue;
+        }
+        let paid: HashSet<u32> = collected
+            .query_map(
+                params![chain_id as i64, m.payer_address, m.mandate_id as i64],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let amount = U256::from_str_radix(&m.amount_atomic, 10)?;
+        for n in 0..m.count {
+            let due = m.due_day(n) * 86_400;
+            if due >= now + week {
+                break;
+            }
+            if due > now - week && !paid.contains(&n) {
+                total = total.saturating_add(amount);
+            }
+        }
+    }
+    Ok(total)
 }
 
 fn clean(s: String) -> String {
@@ -1493,5 +1873,246 @@ mod tests {
         let rows = r.query(&Filter::default()).unwrap();
         let hash = rows[0].tx_hash.as_deref().unwrap();
         assert!(!hash.contains('\u{1b}'), "escape survived: {hash:?}");
+    }
+
+    fn mandate(id: u64) -> MandateRow {
+        MandateRow {
+            chain_id: 31337,
+            payer_address: "0x0101010101010101010101010101010101010101".into(),
+            mandate_id: id,
+            payer_wallet_name: "savings".into(),
+            payee_address: "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a".into(),
+            payee_name: Some("alice".into()),
+            amount_atomic: "100".into(),
+            cap_atomic: "150".into(),
+            every_days: 7,
+            start_day: 20_000,
+            count: 12,
+            status: "active".into(),
+            overridden: false,
+            request_sha256: Some("ab".repeat(32)),
+            approver: Some("tester".into()),
+            created_at: 1,
+            created_tx_hash: Some("0xc0".into()),
+        }
+    }
+
+    fn cycle<'a>(m: &'a MandateRow, n: u32, hash: &'a str) -> Cycle<'a> {
+        Cycle {
+            mandate: m,
+            network_name: "anvil",
+            cycle: n,
+            due_day: m.start_day + 7 * i64::from(n),
+            amount_wei: U256::from(100u64),
+            tx_hash: hash,
+            block_number: 9,
+            block_hash: Some("0xb9"),
+            block_time: 1_728_000_123,
+        }
+    }
+
+    #[test]
+    fn a_v3_history_migrates_to_v4() {
+        let path = temp_path("v3");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            migrate(&conn).unwrap();
+            conn.execute(
+                "INSERT INTO transactions (tx_id, run_id, chain_id, network_name, status,
+                   payer_wallet_name, payer_address, payee_address, asset_type, amount_atomic,
+                   occurred_at, created_at, tx_hash)
+                 VALUES ('old', 'r', 1, 'anvil', 'sent', 'savings', '0x1', '0x2', 'native', '5',
+                   1, 1, '0xold')",
+                [],
+            )
+            .unwrap();
+            assert_eq!(schema_version(&conn).unwrap(), 3);
+        }
+        let mut w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), 4);
+        let (cycle, due): (Option<i64>, Option<i64>) = w
+            .conn
+            .query_row(
+                "SELECT cycle, due_at FROM transactions WHERE tx_id = 'old'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((cycle, due), (None, None));
+        w.add_mandate(&mandate(1)).unwrap();
+        drop(w);
+        // Opening again is a no-op, and a reader sees both.
+        Writer::open(&path).unwrap();
+        let r = Reader::open(&path).unwrap();
+        assert_eq!(r.mandates(31337, None).unwrap().len(), 1);
+        let old = r.by_hash("0xold").unwrap().unwrap();
+        assert_eq!((old.mandate, old.cycle), (None, None));
+    }
+
+    #[test]
+    fn a_cycle_is_logged_once() {
+        let path = temp_path("cycle");
+        let mut w = Writer::open(&path).unwrap();
+        let m = mandate(3);
+        w.add_mandate(&m).unwrap();
+        let a = w.record_cycle(&cycle(&m, 0, "0xc1")).unwrap();
+        // The scan reading the same log again, even with another id, adds nothing.
+        assert_eq!(w.record_cycle(&cycle(&m, 0, "0xc1")).unwrap(), a);
+        let b = w.record_cycle(&cycle(&m, 1, "0xc2")).unwrap();
+        let c = w.record_cycle(&cycle(&m, 2, "0xc2")).unwrap();
+        let mut other = m.clone();
+        other.mandate_id = 4;
+        w.add_mandate(&other).unwrap();
+        w.record_cycle(&cycle(&other, 0, "0xc2")).unwrap();
+        let count: i64 = w
+            .conn
+            .query_row("SELECT COUNT(*) FROM transactions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 4);
+        assert!(w.pending(31337, 0).unwrap().is_empty());
+
+        let r = Reader::open(&path).unwrap();
+        let row = r.by_hash("0xc1").unwrap().unwrap();
+        assert_eq!(row.tx_id, a);
+        assert_eq!(row.status, "sent");
+        assert_eq!(row.mandate.as_deref(), Some("alice #3"));
+        assert_eq!(row.cycle.as_deref(), Some("1/12"));
+        assert_eq!(row.amount_atomic, "100");
+        assert_eq!(row.gas_cost_wei, None);
+        assert_eq!(row.occurred_at, 1_728_000_123);
+        let (decision, due, nonce): (String, i64, Option<i64>) = w
+            .conn
+            .query_row(
+                "SELECT approval_decision, due_at, nonce FROM transactions WHERE tx_id = ?1",
+                params![b],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (decision.as_str(), due, nonce),
+            ("auto", 20_007 * 86_400, None)
+        );
+        // Two cycles collected in one transaction share its hash.
+        let both = r
+            .query(&Filter {
+                tx_hash: Some("0xc2".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(both.len(), 3);
+        assert!(both.iter().any(|t| t.tx_id == c));
+    }
+
+    #[test]
+    fn mandate_events_record_the_lifecycle() {
+        let path = temp_path("events");
+        let mut w = Writer::open(&path).unwrap();
+        let m = mandate(1);
+        w.add_mandate(&m).unwrap();
+        // Adding it again (the scan finding it) keeps the approved row.
+        w.add_mandate(&MandateRow {
+            approver: None,
+            ..m.clone()
+        })
+        .unwrap();
+        let key = (31337, m.payer_address.as_str());
+        let ev = |w: &mut Writer, kind: &str, hash: &str| {
+            w.mandate_event(
+                key,
+                1,
+                kind,
+                hash,
+                Some(U256::from(7u64)),
+                Some("tester"),
+                5,
+            )
+            .unwrap()
+        };
+        let status = |w: &Writer| w.mandates(31337, None).unwrap()[0].status.clone();
+        assert!(ev(&mut w, "created", "0xa"));
+        assert!(!ev(&mut w, "created", "0xa"));
+        assert!(ev(&mut w, "paused", "0xb"));
+        assert_eq!(status(&w), "paused");
+        assert!(ev(&mut w, "resumed", "0xc"));
+        assert_eq!(status(&w), "active");
+        assert!(ev(&mut w, "cancelled", "0xd"));
+        assert!(ev(&mut w, "revoked", "0xe"));
+        assert_eq!(status(&w), "revoked");
+        // Nothing revives a cancelled or revoked mandate.
+        assert!(ev(&mut w, "resumed", "0xf"));
+        assert_eq!(status(&w), "revoked");
+        assert!(
+            w.mandate_event(key, 1, "deleted", "0x1", None, None, 5)
+                .is_err()
+        );
+        assert_eq!(
+            w.mandates(31337, None).unwrap()[0].approver.as_deref(),
+            Some("tester")
+        );
+        let n: i64 = w
+            .conn
+            .query_row("SELECT COUNT(*) FROM mandate_events", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 6);
+    }
+
+    #[test]
+    fn reserved_cycles_reduce_weekly_headroom() {
+        let path = temp_path("reserved");
+        let mut w = Writer::open(&path).unwrap();
+        let alice = Address::repeat_byte(0xa);
+        let day = 86_400i64;
+        // Weekly from day 20000, 12 cycles of 100 wei: cycle n is due on day 20000 + 7n.
+        let m = mandate(1);
+        w.add_mandate(&m).unwrap();
+        let at = |d: i64| (d * day + 3600) as u64;
+        // Before the start, only cycle 0 (6 days out) is within a week.
+        assert_eq!(
+            w.reserved(31337, alice, at(19_994)).unwrap(),
+            U256::from(100u64)
+        );
+        assert_eq!(w.reserved(31337, alice, at(19_990)).unwrap(), U256::ZERO);
+        // Day 20010: cycle 1 (3 days ago) and cycle 2 (in 4 days).
+        assert_eq!(
+            w.reserved(31337, alice, at(20_010)).unwrap(),
+            U256::from(200u64)
+        );
+        // Collecting cycle 1 moves it to the ledger: it stops being reserved.
+        w.record_cycle(&cycle(&m, 1, "0xc1")).unwrap();
+        assert_eq!(
+            w.reserved(31337, alice, at(20_010)).unwrap(),
+            U256::from(100u64)
+        );
+        // Another payee, and a cancelled mandate, reserve nothing for alice.
+        assert_eq!(
+            w.reserved(31337, Address::repeat_byte(0xb), at(20_010))
+                .unwrap(),
+            U256::ZERO
+        );
+        w.mandate_event(
+            (31337, &m.payer_address),
+            1,
+            "cancelled",
+            "0xd",
+            None,
+            None,
+            1,
+        )
+        .unwrap();
+        assert_eq!(w.reserved(31337, alice, at(20_010)).unwrap(), U256::ZERO);
+        // After the last cycle nothing is left.
+        let mut m2 = mandate(2);
+        m2.count = 2;
+        w.add_mandate(&m2).unwrap();
+        assert_eq!(w.reserved(31337, alice, at(20_030)).unwrap(), U256::ZERO);
+        assert_eq!(
+            // Mandate 2's cycle 1 (day 20007); its cycle 0 is eight days old.
+            Reader::open(&path)
+                .unwrap()
+                .reserved(31337, alice, at(20_008))
+                .unwrap(),
+            U256::from(100u64)
+        );
     }
 }

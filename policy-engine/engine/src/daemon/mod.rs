@@ -10,6 +10,7 @@
 pub mod batch;
 pub mod conn;
 pub mod pay;
+pub mod recurring;
 pub mod sign;
 pub mod watch;
 
@@ -158,6 +159,17 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             };
             let _ = c.send(&msg);
         }
+        ToEngine::Query {
+            id,
+            query: engine_proto::Query::Mandates,
+        } => {
+            // Reads the chain too, so it is answered here rather than in `query`.
+            let r = query::reads_allowed(&ctx.store_path)
+                .and_then(|_| recurring::list(ctx))
+                .map(|data| (String::new(), data))
+                .map_err(|e| stop("refused", format!("{e:#}")));
+            c.done(&id, r);
+        }
         ToEngine::Query { id, query } => {
             let r = query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
                 .map(|data| (String::new(), data))
@@ -205,10 +217,7 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
             Err(stop("bad_request", "attachments go with a payment"))
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
-        Request::Recurring(_) => Err(stop(
-            "unsupported",
-            "recurring payments don't run through the daemon yet",
-        )),
+        Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
     }
 }
 
@@ -411,6 +420,29 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             store.save()?;
             return Ok((format!("batching mode is {}", m.label()), Value::Null));
         }
+        Admin::MandatePause { payer, id } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Pause(id));
+        }
+        Admin::MandateResume {
+            payer,
+            id,
+            pay_missed,
+        } => {
+            return recurring::change(
+                c,
+                ctx,
+                re,
+                &mut store,
+                &payer,
+                recurring::Op::Resume(id, pay_missed),
+            );
+        }
+        Admin::MandateCancel { payer, id } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Cancel(id));
+        }
+        Admin::MandateRevoke { payer } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Revoke);
+        }
         Admin::PayerAdd { name, keystore } => {
             let payer = add_payer(c, re, &mut store, &name, &keystore)?;
             store.save()?;
@@ -519,6 +551,11 @@ pub fn reconcile(
             store.settle(id, &receipt)?;
         }
         settled += 1;
+    }
+    // Cycles payees collected since the last look (D84). A failure here never blocks
+    // settling payments; the next round reads the same logs again.
+    if let Err(e) = recurring::scan(net, store, history) {
+        eprintln!("recurring scan: {e:#}");
     }
     Ok(settled)
 }
