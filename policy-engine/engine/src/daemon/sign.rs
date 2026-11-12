@@ -121,6 +121,55 @@ pub fn sign(key: &SigningKey, unsigned: &str) -> Result<String> {
     Ok(raw)
 }
 
+/// A sent transaction's nonce, gas limit and fees (tip, max fee).
+pub struct Priced {
+    pub nonce: u64,
+    pub gas: u64,
+    pub tip: alloy_primitives::U256,
+    pub max_fee: alloy_primitives::U256,
+}
+
+/// Reads a signed type 2 transaction's nonce, gas and fees.
+pub fn priced(signed: &str) -> Result<Priced> {
+    let raw = decode_hex(signed)?;
+    let p = parse(&raw)?;
+    let rlp = rlp::Rlp::new(&p.unsigned[1..]);
+    let u = |i: usize| -> Result<alloy_primitives::U256> {
+        let b = rlp.at(i)?.data()?.to_vec();
+        alloy_primitives::U256::try_from_be_slice(&b).ok_or_else(|| anyhow!("field {i} is too big"))
+    };
+    let small =
+        |i: usize| -> Result<u64> { u64::try_from(u(i)?).map_err(|_| anyhow!("field {i}")) };
+    Ok(Priced {
+        nonce: small(1)?,
+        tip: u(2)?,
+        max_fee: u(3)?,
+        gas: small(4)?,
+    })
+}
+
+/// The same transaction, unsigned, with new fees: a speed-up changes nothing else, so it
+/// pays the same payees the same amounts at the same nonce (D83).
+pub fn repriced(
+    signed: &str,
+    tip: alloy_primitives::U256,
+    max_fee: alloy_primitives::U256,
+) -> Result<String> {
+    let p = parse(&decode_hex(signed)?)?;
+    let rlp = rlp::Rlp::new(&p.unsigned[1..]);
+    let mut s = RlpStream::new_list(UNSIGNED_FIELDS);
+    for i in 0..UNSIGNED_FIELDS {
+        match i {
+            2 => s.append(&trim(&tip.to_be_bytes::<32>())),
+            3 => s.append(&trim(&max_fee.to_be_bytes::<32>())),
+            _ => s.append_raw(rlp.at(i)?.as_raw(), 1),
+        };
+    }
+    let mut out = vec![TYPE_2];
+    out.extend_from_slice(&s.out());
+    Ok(format!("0x{}", alloy_primitives::hex::encode(&out)))
+}
+
 fn trim(b: &[u8]) -> Vec<u8> {
     b.iter().copied().skip_while(|&x| x == 0).collect()
 }
@@ -327,5 +376,28 @@ mod tests {
         assert!(printed.contains(&address_of(&k).to_string()), "{printed}");
         assert!(unlock_file(&file, "wrong").unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_speed_up_changes_only_the_fees() {
+        use alloy_primitives::U256;
+        let u = unsigned(7, 5);
+        let p = priced(&u).unwrap();
+        let gwei = |n: u64| U256::from(n * 1_000_000_000);
+        assert_eq!(
+            (p.nonce, p.gas, p.tip, p.max_fee),
+            (7, 21_000, gwei(1), gwei(2))
+        );
+        let r = repriced(&u, gwei(3), gwei(4)).unwrap();
+        let q = priced(&r).unwrap();
+        assert_eq!(
+            (q.nonce, q.gas, q.tip, q.max_fee),
+            (7, 21_000, gwei(3), gwei(4))
+        );
+        assert_eq!(repriced(&r, gwei(1), gwei(2)).unwrap(), u);
+        // From a signed transaction too, which is what the daemon keeps.
+        let signed = sign(&key(7), &u).unwrap();
+        assert_eq!(priced(&signed).unwrap().max_fee, gwei(2));
+        assert_eq!(repriced(&signed, gwei(1), gwei(2)).unwrap(), u);
     }
 }

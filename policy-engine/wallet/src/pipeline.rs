@@ -34,6 +34,7 @@ pub const HELP: &str = "Try:
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
   pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
+  speed up 0x…   cancel 0x…   watchdog on|off   (for a payment stuck unmined)
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
@@ -54,6 +55,9 @@ pub fn is_command(text: &str) -> bool {
             | ["add", "wallet", _, _]
             | ["clear", "pending"]
             | ["batch", "mode", _]
+            | ["speed", "up", _]
+            | ["cancel", _]
+            | ["watchdog", "on" | "off"]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -128,6 +132,13 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["batch", "mode", m] => Reply::Admin(Admin::BatchMode {
             mode: m.to_uppercase(),
         }),
+        ["speed", "up", _] => Reply::Admin(Admin::SpeedUp {
+            hash: orig[2].to_string(),
+        }),
+        ["cancel", _] => Reply::Admin(Admin::Cancel {
+            hash: orig[1].to_string(),
+        }),
+        ["watchdog", on @ ("on" | "off")] => Reply::Admin(Admin::Watchdog { on: *on == "on" }),
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),
@@ -380,6 +391,23 @@ mod tests {
         );
         // The mode decides who is paid when one payment fails: never the model's call.
         assert!(is_command("batch mode b.2"));
+        assert!(is_command("speed up 0xAb"));
+        assert_eq!(
+            interpret("speed up 0xAb", None),
+            Reply::Admin(Admin::SpeedUp {
+                hash: "0xAb".into()
+            })
+        );
+        assert_eq!(
+            interpret("cancel 0xAb", None),
+            Reply::Admin(Admin::Cancel {
+                hash: "0xAb".into()
+            })
+        );
+        assert_eq!(
+            interpret("watchdog off", None),
+            Reply::Admin(Admin::Watchdog { on: false })
+        );
         assert_eq!(
             interpret("batch mode b.2", None),
             Reply::Admin(Admin::BatchMode { mode: "B.2".into() })

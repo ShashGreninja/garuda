@@ -562,6 +562,18 @@ impl App {
             (Prompt::Confirm { .. }, KeyCode::Char('y' | 'Y')) => Some(Answer::Yes),
             (Prompt::Confirm { .. }, KeyCode::Char('n' | 'N')) => Some(Answer::No),
             (Prompt::Confirm { .. }, _) => None,
+            (Prompt::Stuck { .. }, KeyCode::Char(c)) => match c {
+                'w' => Some("wait"),
+                's' => Some("speed_up"),
+                'c' => Some("cancel"),
+                'x' => Some("stop"),
+                _ => None,
+            }
+            .map(|choice| Answer::Choice {
+                choice: choice.into(),
+            }),
+            (Prompt::Stuck { .. }, KeyCode::Esc) => Some(Answer::Cancel),
+            (Prompt::Stuck { .. }, _) => None,
             (_, KeyCode::Esc) => Some(Answer::Cancel),
             (_, KeyCode::Backspace) => {
                 m.input.pop();
@@ -748,6 +760,12 @@ impl App {
                     .collect(),
                 String::new(),
                 "y yes · n no · Esc stop",
+            ),
+            Prompt::Stuck { lines, .. } => (
+                " Payment stuck ",
+                lines.iter().map(|l| Line::raw(format!("• {l}"))).collect(),
+                String::new(),
+                "w wait 3 more blocks · s speed up · c cancel · x stop watching",
             ),
         };
         lines.push(Line::raw(""));

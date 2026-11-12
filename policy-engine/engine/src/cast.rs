@@ -468,6 +468,16 @@ pub fn mined_nonce(net: &Network, who: Address) -> Result<u64> {
     )
 }
 
+/// The latest block's number and base fee: what decides whether a payment is stuck.
+pub fn head(net: &Network) -> Result<(u64, U256)> {
+    let block = u64_out(&cast(net, &["block-number"])?, "block number")?;
+    let out = cast(net, &["base-fee"])?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let fee = U256::from_str_radix(text.trim(), 10)
+        .with_context(|| format!("cast base-fee returned {text:?}"))?;
+    Ok((block, fee))
+}
+
 /// `cast publish --async`: broadcasts a signed transaction and returns its hash.
 pub fn publish(net: &Network, raw: &str) -> Result<String> {
     let out = cast(net, &["publish", "--async", raw])?;

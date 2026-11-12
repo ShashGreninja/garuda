@@ -43,7 +43,8 @@ A CLI-based, AI-assisted wallet: the user types a request, and the next thing th
 | Tags: an unknown tag is refused; the model suggests a new one and adds it with `tag_add` only if the user agrees | Done (D80) |
 | Move recurring, multi-payee, tags, reconcile onto the daemon | Open, I38 (tags, reconcile: D76, D77; multi-payee and BatchPayer batching: D81) |
 | Nonce check on clear pending; stop publishing at the first refused transaction | Done (D82) |
-| Watchdog for stuck transactions: `speed up`, `cancel`, `watchdog on\|off` | Open, next commit |
+| Watchdog for stuck transactions: `speed up`, `cancel`, `watchdog on\|off` | Done (D83) |
+| Side panel in the wallet: the card and the history, toggleable | Open, next commit |
 | RPM / .deb | Open, I39 |
 | Real pipeline in place of the mock | Open, I36, I40 |
 | Tell the other branch owners about the shared files and the WinSol removal | Open, I37 |

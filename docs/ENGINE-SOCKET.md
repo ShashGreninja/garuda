@@ -31,8 +31,8 @@ Every client message has an `id` (any string, unique per connection). Every engi
 | `submit` | `request`: a pipeline output; `tags[]` and `attachments[]` (optional, `pay` only; an attachment is `{filename, content}` with the bytes base64) | `pay` and `config` run; `recurring` → `unsupported`. No tags: `uncategorized`. A tag that doesn't exist is refused with `unknown_tag` before anything is asked; tags are created only by a `config` `tag_add` (D80) |
 | `sequence` | `steps[]`: 1 to 8 of `{request, tags[], attachments[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
 | `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
-| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81) | `clear_pending`: below |
-| `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel` | The only way past a prompt |
+| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81), `speed_up` / `cancel` (+ `hash`: any hash the payment went out under; an `approve` card, no policy password; `data`: `{tx_hash, first_hash}`), `watchdog` (+ `on`: bool; no password) (D83) | `clear_pending`: below |
+| `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel`, `choice` (+ `choice`, for `stuck`) | The only way past a prompt |
 
 History queries (`policy-engine log`'s filters, D76):
 
@@ -64,6 +64,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 | `new_password` | | `secret` (8+ characters) | No policy password yet and one is needed |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add`: proves which address the keystore holds |
 | `confirm` | `lines[]` (`text`, `needs_password`) | `yes` / `no` (`cancel` stops a `clear_pending`) | A `config` request; each stuck payment in `clear_pending` |
+| `stuck` | `lines[]` (engine-written: the payments, why it is stuck, what waits behind it, a failed last try), `choices[]` | `choice` with `choice`: `wait`, `speed_up`, `cancel` or `stop`; anything else stops watching | A payment not mined after 3 blocks, under the base fee, or 60 s without a block, while the watchdog is on (D83). `speed_up` and `cancel` are followed by an `approve` card |
 
 Three wrong passwords end the request (`wrong_password`). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
 
@@ -84,7 +85,8 @@ Three wrong passwords end the request (`wrong_password`). A prompt waits at most
 | `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name or tag must be saved first (a `config` request) |
 | `policy_denied` | Cedar said no, even with the password |
 | `preflight_failed`, `keystore_mismatch`, `signing_failed` | Stopped before anything was sent |
-| `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which. Unknown ones stay pending, with their hash recorded, until reconciled |
+| `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which (`status` `cancelled`: a cancel was mined at its nonce, D83). Unknown ones stay pending, with their hash recorded, until reconciled; `speed_up` / `cancel` take that hash |
+| `not_found`, `not_pending`, `already_mined`, `cancelled` | `speed_up` / `cancel`: no such transaction from the daemon, the payment is settled, its nonce is used, or a speed-up after a cancel |
 | `refused` | A `query` the engine won't answer (reads off, or the SQL sandbox refused it) |
 | `busy`, `no_prompt`, `disconnected`, `expired`, `unsupported`, `engine_error` | As named |
 

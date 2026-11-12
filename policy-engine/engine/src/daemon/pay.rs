@@ -21,7 +21,7 @@ use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, input, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password, sign};
+use super::{Ctx, batch, policy_password, sign, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -121,7 +121,7 @@ pub fn run(
         f.store(&dir)?;
     }
     publish(
-        c,
+        (c, re),
         ctx,
         (&mut store, &mut history),
         (&payer, &run),
@@ -475,7 +475,7 @@ pub fn keystore_dir() -> anyhow::Result<PathBuf> {
 /// the rest: their nonces would sit behind a gap that never fills, so they are not sent.
 #[allow(clippy::too_many_arguments)]
 fn publish(
-    c: &mut Conn,
+    (c, re): (&mut Conn, &str),
     ctx: &Ctx,
     (store, history): (&mut Store, &mut storage::Writer),
     (payer, run): (&Payer, &str),
@@ -545,7 +545,8 @@ fn publish(
 
     let mut status = vec![("not_sent", None::<String>); txs.len()];
     let mut stopped = false;
-    for (o, raw) in outs.iter().zip(raws) {
+    let mut watching = !store.data.watchdog_off;
+    for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
             for &i in &o.items {
                 history.abandon(&rows[i])?;
@@ -557,45 +558,98 @@ fn publish(
             not_paid(history, store)?;
             continue;
         }
-        let hash = match cast::publish(net, raw) {
+        // Write-ahead (D83): the hash is keccak256 of the signed bytes, so it is saved in both
+        // ledgers before the broadcast. A crash or an unclear `cast publish` error can then
+        // never leave a transaction on chain that the ledgers can't find.
+        let hash = match cast::raw_tx_hash(raw) {
             Ok(h) => h,
             Err(e) => {
+                eprintln!("the signed transaction can't be hashed ({e:#}); not sent");
                 stopped = true;
-                // `cast publish` can fail before or after the node took the transaction.
-                // If the node can't say, the outcome is unknown, which never frees the cap.
-                match cast::raw_tx_hash(raw).and_then(|h| cast::knows_tx(net, &h).map(|k| (h, k))) {
-                    Ok((_, false)) => {
-                        eprintln!("refused by the node ({e:#}); this and later payments not sent");
-                        not_paid(history, store)?;
-                        for &i in &o.items {
-                            status[i] = ("failed", None);
-                        }
-                    }
-                    found => {
-                        let h = found.ok().map(|(h, _)| h);
-                        for &i in &o.items {
-                            if let Some(h) = &h {
-                                record_hash(history, store, &rows[i], entries[i], h);
-                            }
-                            status[i] = ("unknown", h.clone());
-                        }
-                    }
+                not_paid(history, store)?;
+                for &i in &o.items {
+                    status[i] = ("failed", None);
                 }
                 continue;
             }
         };
+        if let Err(e) = history.add_broadcast(&hash, &hash, "original", raw) {
+            eprintln!("{hash}: saving the signed transaction: {e:#}");
+        }
         for &i in &o.items {
             record_hash(history, store, &rows[i], entries[i], &hash);
             status[i] = ("unknown", Some(hash.clone()));
         }
-        let receipt = match cast::wait_receipt(net, &hash, RECEIPT_TRIES) {
-            Ok(r) => r,
+        if let Err(e) = cast::publish(net, raw) {
+            stopped = true;
+            // `cast publish` can fail before or after the node took the transaction. Only a
+            // node that says it doesn't hold it makes the payment not sent; otherwise the
+            // outcome is unknown, which never frees the cap.
+            if let Ok(false) = cast::knows_tx(net, &hash) {
+                eprintln!("refused by the node ({e:#}); this and later payments not sent");
+                for &i in &o.items {
+                    if let Err(e) = history.forget_hash(&rows[i], &hash) {
+                        eprintln!("{hash}: {e:#}");
+                    }
+                    status[i] = ("failed", None);
+                }
+                if let Err(e) = history.drop_broadcast(&hash) {
+                    eprintln!("{hash}: {e:#}");
+                }
+                not_paid(history, store)?;
+            }
+            continue;
+        }
+        let what: Vec<String> = o
+            .items
+            .iter()
+            .map(|&i| {
+                let t = &txs[i];
+                let who = t
+                    .payee_name
+                    .clone()
+                    .unwrap_or_else(|| t.payee_address.to_string());
+                format!("Paying {who} {} ETH ({hash})", fmt_eth(t.amount_wei))
+            })
+            .collect();
+        let behind = outs.len() - n - 1;
+        let waited = watch::wait(
+            c,
+            ctx,
+            re,
+            history,
+            payer,
+            &hash,
+            &what,
+            behind,
+            &mut watching,
+        );
+        let receipt = match waited {
+            watch::Waited::Mined(r, false) => r,
+            watch::Waited::Mined(r, true) => {
+                // The cancel landed at this nonce: these payments were not made, and the
+                // rest of the request is not sent (the user stopped it).
+                stopped = true;
+                for &i in &o.items {
+                    batch::settle_cancelled(
+                        history,
+                        store,
+                        (&rows[i], Some(entries[i])),
+                        &r,
+                        o.items.len() as u64,
+                        watch::signed_of(history, &r.tx_hash),
+                    )?;
+                    status[i] = ("cancelled", Some(r.tx_hash.clone()));
+                }
+                continue;
+            }
             // Left pending on purpose: an unknown outcome must never under-count.
-            Err(e) => {
-                eprintln!("{hash}: outcome unknown: {e:#}");
+            watch::Waited::Unknown => {
+                eprintln!("{hash}: outcome unknown");
                 continue;
             }
         };
+        let hash = receipt.tx_hash.clone();
         let payees: Vec<_> = o.items.iter().map(|&i| txs[i].payee_address).collect();
         let paid = batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees);
         for (&i, p) in o.items.iter().zip(paid) {
@@ -606,7 +660,8 @@ fn publish(
                 (&rows[i], Some(entries[i])),
                 &receipt,
                 (p, o.items.len() as u64),
-                Some((o.gas, fee)),
+                // The fees of the transaction that was mined: a speed-up's, if it was one.
+                watch::signed_of(history, &receipt.tx_hash).or(Some((o.gas, fee))),
             )?;
             status[i] = (
                 match (p, receipt.success) {
@@ -628,7 +683,9 @@ fn publish(
     if status.iter().any(|(s, _)| *s == "unknown") {
         return Err(Stop {
             code: "unknown_outcome",
-            message: "a payment may have gone out; it stays pending until reconciled".into(),
+            message: "a payment may have gone out; it stays pending until reconciled \
+                      (`speed up <hash>` or `cancel <hash>` if it is stuck)"
+                .into(),
             data,
         });
     }

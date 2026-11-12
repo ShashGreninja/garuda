@@ -170,6 +170,12 @@ impl Client {
 
     /// Answers the prompt `p` and returns what comes next.
     fn answer(&mut self, p: &FromEngine, answer: Answer) -> FromEngine {
+        self.answer_only(p, answer);
+        self.recv()
+    }
+
+    /// Answers the prompt `p` without waiting for what comes next.
+    fn answer_only(&mut self, p: &FromEngine, answer: Answer) {
         let FromEngine::Prompt { id: re, .. } = p else {
             panic!("expected a prompt, got {p:?}");
         };
@@ -179,7 +185,6 @@ impl Client {
             re: re.clone(),
             answer,
         });
-        self.recv()
     }
 }
 
@@ -525,6 +530,8 @@ fn daemon_end_to_end() {
 
     // No block within the receipt wait: the outcome is unknown, but the hash is recorded, so
     // reconcile settles both ledgers once it is mined.
+    // With the watchdog off: it is on by default, and would ask about this one (D83).
+    assert!(done(c.admin(Admin::Watchdog { on: false })).0);
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
     let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
@@ -713,6 +720,7 @@ fn daemon_end_to_end() {
     assert_eq!(code, "unknown_payee");
 
     batching_edges(&mut c, &url, payer);
+    watchdog(&mut c, &url, &home.0, payer);
 }
 
 /// Sets the saved batching mode (the policy password is asked).
@@ -818,7 +826,11 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
         *status = Some("abandoned".into());
         *payee = Some(dave.into());
     }
-    assert_eq!(done(c.query(abandoned)).2.as_array().unwrap().len(), 1);
+    let rows = done(c.query(abandoned)).2;
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    // The hash was recorded before the broadcast; the node refused it, so it is gone again.
+    assert!(data["txs"][0]["tx_hash"].is_null(), "{data}");
+    assert!(rows[0]["txHash"].is_null(), "{rows}");
     let p = c.submit(pay_to(&[carol], &["0.001"]));
     let (ok, why, data) = approve(c, &p);
     assert!(ok, "{why} {data}");
@@ -850,4 +862,272 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     let (_, _, tx) = done(c.query(Query::Tx { hash: late }));
     assert_eq!(tx["transaction"]["status"], "sent");
     assert_eq!(tx["same_transaction"][0]["status"], "sent");
+}
+
+/// The newest history row: `(status, tx_hash, max_fee_per_gas_wei, gas_cost_wei,
+/// total_cost_wei, amount)`, read straight from the database.
+fn last_row(
+    home: &Path,
+) -> (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+) {
+    let db = rusqlite::Connection::open_with_flags(
+        home.join("state/history.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    db.query_row(
+        "SELECT status, tx_hash, max_fee_per_gas_wei, gas_cost_wei, total_cost_wei, amount_atomic
+         FROM transactions ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        [],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
+    )
+    .unwrap()
+}
+
+/// The kinds of every transaction saved for the payment first sent as `first`, oldest first.
+fn broadcasts(home: &Path, first: &str) -> Vec<String> {
+    let db = rusqlite::Connection::open_with_flags(
+        home.join("state/history.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut q = db
+        .prepare("SELECT kind FROM broadcasts WHERE first_hash = ?1 ORDER BY created_at, rowid")
+        .unwrap();
+    q.query_map([first], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// D83 on anvil with automine off. A block whose base fee is far above the payment's max
+/// fee leaves it unminable, so the watchdog asks. At every step both ledgers must say what
+/// the chain says: pending with the first hash until something is mined, nothing saved
+/// for a card that was declined or a transaction the node refused, and once mined, the
+/// hash, fees and status of the transaction that actually landed.
+fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    let rpc = |args: &[&str]| {
+        let mut a = vec!["rpc"];
+        a.extend_from_slice(args);
+        a.extend(["--rpc-url", url]);
+        cast(&a)
+    };
+    let pool = || rpc(&["txpool_content"]);
+    let wait_for = |what: &dyn Fn(&str) -> bool| {
+        for _ in 0..200 {
+            if what(&pool()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the transaction pool never changed: {}", pool());
+    };
+    let max_fee_of = |hash: &str| {
+        U256::from_str(cast(&["tx", hash, "maxFeePerGas", "--rpc-url", url]).trim()).unwrap()
+    };
+    let ledger_last = || {
+        let e = ledger(home).last().unwrap().clone();
+        (
+            e["status"].as_str().unwrap().to_string(),
+            e["txHash"].as_str().map(String::from),
+        )
+    };
+    // Pending, under `hash`, in both ledgers.
+    let pending_under = |hash: &str| {
+        let row = last_row(home);
+        assert_eq!(
+            (row.0.as_str(), row.1.as_deref()),
+            ("pending", Some(hash)),
+            "{row:?}"
+        );
+        assert_eq!(ledger_last(), ("pending".into(), Some(hash.to_string())));
+    };
+    // Sends the keystore password, waits for the payment to reach the pool, then mines a
+    // block whose base fee it can't pay. Returns the stuck prompt and the payment's hash.
+    let stuck = |c: &mut Client, card: &FromEngine| -> (FromEngine, String) {
+        c.answer_only(card, secret(KEYSTORE_PASSWORD));
+        wait_for(&|p| p.contains("\"hash\""));
+        let base: u128 = cast(&["base-fee", "--rpc-url", url])
+            .trim()
+            .parse()
+            .unwrap();
+        rpc(&[
+            "anvil_setNextBlockBaseFeePerGas",
+            &(base * 4 + 10_000_000_000).to_string(),
+        ]);
+        rpc(&["evm_mine"]);
+        let p = c.recv();
+        let Prompt::Stuck { lines, choices } = prompt(&p) else {
+            panic!("{p:?}");
+        };
+        assert_eq!(choices, &["wait", "speed_up", "cancel", "stop"]);
+        assert!(
+            lines.iter().any(|l| l.contains("under the base fee")),
+            "{lines:?}"
+        );
+        let hash = lines[0]
+            .rsplit('(')
+            .next()
+            .unwrap()
+            .trim_end_matches(')')
+            .to_string();
+        assert!(hash.starts_with("0x"), "{lines:?}");
+        (p, hash)
+    };
+    let choose = |c: &mut Client, p: &FromEngine, choice: &str| {
+        c.answer(
+            p,
+            Answer::Choice {
+                choice: choice.into(),
+            },
+        )
+    };
+    let stuck_lines = |p: &FromEngine| match prompt(p) {
+        Prompt::Stuck { lines, .. } => lines.clone(),
+        other => panic!("{other:?}"),
+    };
+    let pay1 =
+        || json!({"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": ["0.001"]});
+    let wei = |s: &Option<String>| U256::from_str(s.as_deref().unwrap()).unwrap();
+
+    assert!(done(c.admin(Admin::Watchdog { on: true })).0);
+    rpc(&["evm_setAutomine", "false"]);
+
+    // Speed up. The hash is recorded before the broadcast, so it is there while stuck.
+    let p = c.submit(pay1());
+    let (p, first) = stuck(c, &p);
+    pending_under(&first);
+    assert_eq!(broadcasts(home, &first), ["original"]);
+    // A declined card saves nothing, and the next prompt says it wasn't sent.
+    let card = choose(c, &p, "speed_up");
+    assert!(
+        card_notes(&card)[0].starts_with("Speed up nonce"),
+        "{card:?}"
+    );
+    assert_eq!(broadcasts(home, &first), ["original"]);
+    let p = c.answer(&card, Answer::Cancel);
+    assert!(
+        stuck_lines(&p)
+            .iter()
+            .any(|l| l.contains("The last speed_up was not sent")),
+        "{p:?}"
+    );
+    assert_eq!(broadcasts(home, &first), ["original"]);
+    pending_under(&first);
+    // Approved: saved as a speed-up, but the payment stays pending under its first hash
+    // until a block says which one landed.
+    let card = choose(c, &p, "speed_up");
+    c.answer_only(&card, secret(KEYSTORE_PASSWORD));
+    // anvil drops a transaction it can't mine, so the pool holds only the replacement.
+    wait_for(&|p| p.contains("\"hash\"") && !p.contains(&first));
+    assert_eq!(broadcasts(home, &first), ["original", "speed_up"]);
+    pending_under(&first);
+    rpc(&["evm_mine"]);
+    let (ok, code, data) = done(c.recv());
+    assert!(ok, "{code} {data}");
+    let fast = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    assert_ne!(fast, first);
+    // Settled by the transaction that was mined: its hash and its own max fee.
+    let row = last_row(home);
+    assert_eq!(
+        (row.0.as_str(), row.1.as_deref()),
+        ("sent", Some(fast.as_str())),
+        "{row:?}"
+    );
+    assert_eq!(wei(&row.2), max_fee_of(&fast));
+    assert_eq!(wei(&row.4), wei(&Some(row.5.clone())) + wei(&row.3));
+    assert_eq!(ledger_last(), ("sent".into(), Some(fast.clone())));
+
+    // Cancel. One the node refuses (no ETH for its gas) is not kept; the next one lands,
+    // and the payment is `dropped`: no value moved, the cancel's gas is the only cost.
+    let vinay_before = balance(url, VINAY);
+    let p = c.submit(pay1());
+    let (p, first) = stuck(c, &p);
+    let card = choose(c, &p, "cancel");
+    assert!(card_notes(&card)[0].starts_with("Cancel nonce"), "{card:?}");
+    let funds = balance(url, &payer.to_string());
+    rpc(&["anvil_setBalance", &payer.to_string(), "0x1"]);
+    let p = c.answer(&card, secret(KEYSTORE_PASSWORD));
+    assert!(
+        stuck_lines(&p)
+            .iter()
+            .any(|l| l.contains("The last cancel was not sent")),
+        "{p:?}"
+    );
+    assert_eq!(broadcasts(home, &first), ["original"]);
+    pending_under(&first);
+    rpc(&[
+        "anvil_setBalance",
+        &payer.to_string(),
+        &format!("{funds:#x}"),
+    ]);
+    let card = choose(c, &p, "cancel");
+    c.answer_only(&card, secret(KEYSTORE_PASSWORD));
+    wait_for(&|p| p.contains("\"hash\"") && !p.contains(&first));
+    assert_eq!(broadcasts(home, &first), ["original", "cancel"]);
+    pending_under(&first);
+    rpc(&["evm_mine"]);
+    let (ok, code, data) = done(c.recv());
+    assert!(!ok && code == "not_sent", "{code} {data}");
+    assert_eq!(data["txs"][0]["status"], "cancelled");
+    let cancel = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    let row = last_row(home);
+    assert_eq!(
+        (row.0.as_str(), row.1.as_deref()),
+        ("dropped", Some(cancel.as_str())),
+        "{row:?}"
+    );
+    assert_eq!(row.4, row.3, "a cancelled payment costs gas only: {row:?}");
+    assert_eq!(ledger_last(), ("reverted".into(), Some(cancel)));
+    assert_eq!(balance(url, VINAY), vinay_before);
+
+    // Stop watching: unknown, still pending under its first hash. `speed up <first hash>`
+    // then re-signs it on its own; it stays pending until mined, and reconcile settles it
+    // by the hash that was mined.
+    let p = c.submit(pay1());
+    let (p, first) = stuck(c, &p);
+    let (ok, code, _) = done(choose(c, &p, "stop"));
+    assert!(!ok && code == "unknown_outcome");
+    pending_under(&first);
+    let card = c.admin(Admin::SpeedUp {
+        hash: first.clone(),
+    });
+    assert_eq!(broadcasts(home, &first), ["original"]);
+    let (ok, code, data) = approve(c, &card);
+    assert!(ok, "{code} {data}");
+    let fast = data["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(broadcasts(home, &first), ["original", "speed_up"]);
+    pending_under(&first);
+    rpc(&["evm_mine"]);
+    rpc(&["evm_setAutomine", "true"]);
+    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    assert_eq!(d["settled"], json!(1), "{d}");
+    let row = last_row(home);
+    assert_eq!(
+        (row.0.as_str(), row.1.as_deref()),
+        ("sent", Some(fast.as_str())),
+        "{row:?}"
+    );
+    assert_eq!(wei(&row.2), max_fee_of(&fast));
+    assert_eq!(ledger_last(), ("sent".into(), Some(fast)));
+    // Nothing left to speed up.
+    assert_eq!(
+        done(c.admin(Admin::SpeedUp { hash: first })).1,
+        "not_pending"
+    );
 }

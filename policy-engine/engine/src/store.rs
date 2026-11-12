@@ -102,6 +102,9 @@ pub struct Data {
     /// `pipeline allow` / `deny`: whether `query` answers. Stays until changed (D70).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pipeline_reads: bool,
+    /// `watchdog off`: the daemon stops asking about stuck payments (D83). On by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watchdog_off: bool,
 }
 
 impl Data {

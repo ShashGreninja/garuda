@@ -346,6 +346,30 @@ pub fn settle(
     }
 }
 
+/// Settles one payment that a mined cancel kept from going out (D83): history `dropped`,
+/// ledger not counting, the cancel's gas split like a batch's.
+pub fn settle_cancelled(
+    history: &mut storage::Writer,
+    store: &mut crate::store::Store,
+    (row, entry): (&str, Option<u64>),
+    receipt: &Receipt,
+    share: u64,
+    signed: Option<(u64, U256)>,
+) -> anyhow::Result<()> {
+    let r = Receipt {
+        success: false,
+        gas_used: receipt.gas_used / share.max(1),
+        ..receipt.clone()
+    };
+    if let Err(e) = history.settle_cancelled(row, &r, signed.map(|s| s.0), signed.map(|s| s.1)) {
+        eprintln!("{}: history row {row}: {e:#}", receipt.tx_hash);
+    }
+    match entry {
+        Some(id) => store.settle(id, &r),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

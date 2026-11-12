@@ -32,7 +32,7 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -141,6 +141,18 @@ CREATE INDEX IF NOT EXISTS ix_tx_payee   ON transactions (payee_name, occurred_a
 CREATE INDEX IF NOT EXISTS ix_tx_pending ON transactions (created_at) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS ix_tag_lookup ON transaction_tags (tag_id, tx_id);
 CREATE INDEX IF NOT EXISTS ix_tx_hash    ON transactions (tx_hash);
+
+-- Every signed transaction the daemon broadcast, so a stuck one can be re-signed at its
+-- nonce: `first_hash` is the hash the payments were recorded with, and speed-ups and
+-- cancels of it share it (D83). Signed transactions are public once broadcast.
+CREATE TABLE IF NOT EXISTS broadcasts (
+  tx_hash    TEXT PRIMARY KEY,
+  first_hash TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('original','speed_up','cancel')),
+  raw        TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_broadcast_first ON broadcasts (first_hash, created_at);
 "#;
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -230,7 +242,12 @@ pub struct PendingTx {
     pub run_id: String,
     pub payer_address: String,
     pub payee_address: String,
+    pub payee_name: Option<String>,
+    pub amount_wei: String,
 }
+
+/// A broadcast transaction: `(tx_hash, kind, signed raw)`.
+pub type Broadcast = (String, String, String);
 
 /// Filters for `log`. `limit` of 0 means 20.
 #[derive(Debug, Clone, Default)]
@@ -350,7 +367,7 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
          DROP TABLE transactions;
          ALTER TABLE transactions_v2 RENAME TO transactions;
          {SCHEMA}
-         PRAGMA user_version = 2;
+         PRAGMA user_version = {SCHEMA_VERSION};
          COMMIT;"
     ));
     if done.is_err() {
@@ -387,6 +404,12 @@ impl Writer {
         match schema_version(&conn)? {
             0 => migrate(&conn)?,
             1 => migrate_v2(&conn)?,
+            // v3 only adds the `broadcasts` table.
+            2 => conn
+                .execute_batch(&format!(
+                    "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                ))
+                .context("migrating the history to schema v3")?,
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -503,6 +526,33 @@ impl Writer {
         gas_limit: Option<u64>,
         max_fee_wei: Option<U256>,
     ) -> Result<()> {
+        let status = if receipt.success { "sent" } else { "reverted" };
+        self.settle_as(tx_id, receipt, (gas_limit, max_fee_wei), status)
+    }
+
+    /// Settles a row whose payment never went out because a cancel was mined at its nonce
+    /// (D83): `dropped`, with the cancel's hash and its gas as the only cost.
+    pub fn settle_cancelled(
+        &mut self,
+        tx_id: &str,
+        receipt: &Receipt,
+        gas_limit: Option<u64>,
+        max_fee_wei: Option<U256>,
+    ) -> Result<()> {
+        let r = Receipt {
+            success: false,
+            ..receipt.clone()
+        };
+        self.settle_as(tx_id, &r, (gas_limit, max_fee_wei), "dropped")
+    }
+
+    fn settle_as(
+        &mut self,
+        tx_id: &str,
+        receipt: &Receipt,
+        (gas_limit, max_fee_wei): (Option<u64>, Option<U256>),
+        status: &str,
+    ) -> Result<()> {
         let amount: String = self.conn.query_row(
             "SELECT amount_atomic FROM transactions WHERE tx_id = ?1",
             params![tx_id],
@@ -536,7 +586,7 @@ impl Writer {
              WHERE tx_id = ?1 AND status = 'pending'",
             params![
                 tx_id,
-                if receipt.success { "sent" } else { "reverted" },
+                status,
                 receipt.tx_hash,
                 receipt.block as i64,
                 gas_limit.map(|v| v as i64),
@@ -552,6 +602,26 @@ impl Writer {
         }
         lock_down(&self.path)?;
         Ok(())
+    }
+
+    /// Removes the hash from a pending row whose transaction the node refused: the hash was
+    /// recorded before broadcast (D83) and never existed on chain.
+    pub fn forget_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE transactions SET tx_hash = NULL
+             WHERE tx_id = ?1 AND status = 'pending' AND tx_hash = ?2",
+            params![tx_id, tx_hash],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// Forgets a broadcast the node refused (saved before it was sent, D83).
+    pub fn drop_broadcast(&mut self, tx_hash: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM broadcasts WHERE tx_hash = ?1",
+            params![tx_hash],
+        )?;
+        lock_down(&self.path)
     }
 
     /// Marks a reserved row abandoned: it was never broadcast, so it stops counting.
@@ -570,7 +640,8 @@ impl Writer {
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address FROM transactions
+            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic
+             FROM transactions
              WHERE status = 'pending' AND tx_hash IS NOT NULL
                AND chain_id = ?1 AND created_at < ?2
              ORDER BY created_at",
@@ -582,6 +653,8 @@ impl Writer {
                 run_id: r.get(2)?,
                 payer_address: r.get(3)?,
                 payee_address: r.get(4)?,
+                payee_name: r.get(5)?,
+                amount_wei: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -738,6 +811,46 @@ impl Writer {
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)),
             )
             .optional()?)
+    }
+
+    /// Saves a signed transaction that was broadcast. `kind` is `original`, `speed_up` or
+    /// `cancel`; an original is its own `first_hash`.
+    pub fn add_broadcast(
+        &mut self,
+        first_hash: &str,
+        tx_hash: &str,
+        kind: &str,
+        raw: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO broadcasts (tx_hash, first_hash, kind, raw, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![tx_hash, first_hash, kind, raw, crate::store::now() as i64],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// The first hash of `hash` (itself for an original) and every broadcast sharing it,
+    /// oldest first, as `(tx_hash, kind, raw)`.
+    pub fn broadcasts(&self, hash: &str) -> Result<Option<(String, Vec<Broadcast>)>> {
+        let Some(first) = self
+            .conn
+            .query_row(
+                "SELECT first_hash FROM broadcasts WHERE tx_hash = ?1",
+                params![hash],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT tx_hash, kind, raw FROM broadcasts WHERE first_hash = ?1 ORDER BY created_at, rowid",
+        )?;
+        let all = stmt
+            .query_map(params![first], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some((first, all)))
     }
 
     pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {

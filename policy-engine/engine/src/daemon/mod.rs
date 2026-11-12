@@ -11,6 +11,7 @@ pub mod batch;
 pub mod conn;
 pub mod pay;
 pub mod sign;
+pub mod watch;
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -377,6 +378,18 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             return Ok((format!("tag \"{tag}\" removed"), Value::Null));
         }
         Admin::ClearPending => return clear_pending(c, ctx, re, &mut store),
+        // Same payments, higher fees, signed on a card: no policy password (D83).
+        Admin::SpeedUp { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), false),
+        Admin::Cancel { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), true),
+        // Only changes whether the daemon asks about stuck payments: no password.
+        Admin::Watchdog { on } => {
+            store.data.watchdog_off = !on;
+            store.save()?;
+            return Ok((
+                format!("watchdog {}", if on { "on" } else { "off" }),
+                Value::Null,
+            ));
+        }
         Admin::BatchMode { mode } => {
             let m = Mode::ALL
                 .into_iter()
@@ -433,8 +446,20 @@ pub fn reconcile(
     );
     let mut settled = 0;
     for hash in hashes {
-        // One look, no waiting: no receipt yet means next round.
-        let Ok(receipt) = cast::wait_receipt(net, &hash, 1) else {
+        // One look at each hash it went out under, newest first, no waiting: no receipt yet
+        // means next round. A mined cancel means none of its payments were made (D83).
+        let sent = match history.broadcasts(&hash)? {
+            Some((_, all)) => all
+                .into_iter()
+                .rev()
+                .map(|(h, k, _)| (h, k == "cancel"))
+                .collect(),
+            None => vec![(hash.clone(), false)],
+        };
+        let Some((receipt, cancelled)) = sent
+            .iter()
+            .find_map(|(h, cancel)| cast::wait_receipt(net, h, 1).ok().map(|r| (r, *cancel)))
+        else {
             continue;
         };
         let mine: Vec<_> = rows.iter().filter(|p| p.tx_hash == hash).collect();
@@ -443,6 +468,7 @@ pub fn reconcile(
             .filter_map(|p| p.payee_address.parse().ok())
             .collect();
         let paid = match mine.first() {
+            _ if cancelled => vec![Some(false); mine.len()],
             Some(p) if payees.len() == mine.len() => batch::outcomes(
                 net,
                 store_path,
@@ -462,7 +488,19 @@ pub fn reconcile(
                 .iter()
                 .find(|e| e.status == Status::Pending && e.history_id.as_deref() == Some(&p.tx_id))
                 .map(|e| e.id);
-            batch::settle(history, store, (&p.tx_id, entry), &receipt, (paid, n), None)?;
+            let signed = watch::signed_of(history, &receipt.tx_hash);
+            if cancelled {
+                batch::settle_cancelled(history, store, (&p.tx_id, entry), &receipt, n, signed)?;
+            } else {
+                batch::settle(
+                    history,
+                    store,
+                    (&p.tx_id, entry),
+                    &receipt,
+                    (paid, n),
+                    signed,
+                )?;
+            }
         }
         // Ledger entries with no history row: single payments from before D77.
         let ids: Vec<u64> = store

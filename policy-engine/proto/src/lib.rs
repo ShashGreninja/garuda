@@ -156,6 +156,19 @@ pub enum Admin {
     BatchMode {
         mode: String,
     },
+    /// Re-signs a pending transaction at its nonce with higher fees (keystore password on a
+    /// card). `hash` is any hash the payment was sent under.
+    SpeedUp {
+        hash: String,
+    },
+    /// Replaces a pending transaction with a 0 ETH send to the payer at its nonce.
+    Cancel {
+        hash: String,
+    },
+    /// Turns the watchdog on or off: whether a stuck payment brings up a `Stuck` prompt.
+    Watchdog {
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +181,10 @@ pub enum Answer {
         secret: String,
     },
     Cancel,
+    /// One of a `Stuck` prompt's `choices`.
+    Choice {
+        choice: String,
+    },
 }
 
 /// Engine → client.
@@ -219,6 +236,12 @@ pub enum Prompt {
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
     /// `No` drops it.
     Confirm { lines: Vec<ConfigLine> },
+    /// The watchdog: a sent payment isn't mined. Answer `Choice` with one of `choices`
+    /// (`wait`, `speed_up`, `cancel`, `stop`); speed up and cancel then show a card.
+    Stuck {
+        lines: Vec<String>,
+        choices: Vec<String>,
+    },
 }
 
 /// Built by the engine from resolved data only; no pipeline or model text.
