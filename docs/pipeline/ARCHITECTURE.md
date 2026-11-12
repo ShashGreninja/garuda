@@ -23,7 +23,7 @@ Guide for adding a capability: `.agents/skills/adding-a-utility/SKILL.md`.
 
 | Task | Command |
 |---|---|
-| Chat | `uv run python -m pipeline` (`--doc invoice.txt`, `--network anvil`) |
+| Chat | `uv run python -m pipeline` (`--doc invoice.txt`, `--network anvil`, `--quiet` hides progress lines) |
 | Offline tests | `uv run pytest` (fake models, fake engine; no network) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (OpenRouter, key from `pipeline/.env`) |
 | Results file | add `PIPELINE_TEST_RESULTS=1` → `pipeline/tests/results/{offline,live}.{json,md}` |
@@ -55,8 +55,9 @@ Never call `python` directly. Python 3.14, uv project with `package = false`.
 schemas/                         JSON Schemas (language-neutral contracts), see schemas/README.md
 pipeline/
   __main__.py                    CLI
+  cli_progress.py                CLI renderer for progress events (spinner, phase times, total)
   core/                          config, paths, errors, schemas loader, registry, model gateway,
-                                 provenance, flow_policy, jsonparse, security/{secrets,vault,logging}
+                                 provenance, flow_policy, jsonparse, progress, security/{secrets,vault,logging}
   graph/                         session.py (vault, documents, directory: never checkpointed), build.py (LangGraph)
   prompts/router.txt             router system prompt
   utilities/base.py              Utility contract
@@ -127,6 +128,22 @@ Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored
 - Local: `ChatOllama(format=<schema>)`. Cloud: `ChatOpenAI` at `https://openrouter.ai/api/v1`, `temperature=0`, `max_retries=2`, `provider.data_collection=deny`.
 - The schema is also put in the system prompt; the first JSON object in the reply is parsed and validated with `jsonschema`; one repair attempt per backend; then the next backend; then `E_MODEL_UNAVAILABLE`.
 - Cloud input is masked by `CloudMasker` (wallet/payee names → `<WALLET_n>`/`<PAYEE_n>`, emails/phones → `<PII_n>`, document addresses → `<CADDR_n>`) and the reply is mapped back.
+
+## Progress events (`core/progress.py`, `cli_progress.py`)
+
+- An `Event` is `(phase, status)` only: no text, no metadata, nothing from the user, a model or a document (D28). Each interface brings its own wording.
+- Only LLM steps are phases. Deterministic steps (checks, payee lookup, prepare, OCR, the injection classifier) emit nothing.
+
+  | Phase | Emitted by | Covers |
+  |---|---|---|
+  | `understanding` | `ModelGateway.invoke_json` (role `router`) | the router call, its repair attempt and the cloud fallback |
+  | `planning` | `ModelGateway.invoke_json` (role `planner`) | one planner call; a second utility gives a second phase |
+  | `reading_document` | `DocumentReader.extract` | the whole chunk loop (the per-chunk `reader` calls fold into it) |
+  | `engine` (not displayed) | `PolicyEngineSink.run` | the engine holding the terminal |
+
+- Status: `start`, then `end` or `failed` (the call raised). One phase is open at a time (`PhaseEmitter`); a phase opened inside another is folded into it.
+- The sink is the `progress` attribute on the gateway and the engine sink (`make_session(settings, progress)`), default no-op. A sink that raises is logged and ignored; it never breaks a turn.
+- CLI (`CliProgress`, stderr): on a terminal a spinner (`⠋⠙⠹…`, ASCII `|/-\` if the console can't encode it) with a live timer, redrawn with `\r` and space padding (no ANSI codes); when the phase ends the line becomes `✓ <line> 1.4s` (`✗` on failure). Each phase start picks one of 3-4 fixed lines at random, never the same twice in a row. Not a terminal: finished lines only. After the turn: `Total <t>`, wall time minus the time the engine held the terminal, printed only if an LLM phase ran. `--quiet` turns it all off.
 
 ## Saved payees (2026-11-10)
 

@@ -128,3 +128,10 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** the merged engine rejects the retired `{payer, payee, amount}` shape (policy-engine D30), so no payment could reach a send. The team chose to keep the pipeline calling the engine directly for now instead of moving to the HANDOFF-PLAN.md spool.
 - **Cost:** HANDOFF-PLAN.md keeps `run <file>` for development and tests only. Running it from the pipeline gives up the two-user isolation: the pipeline runs as the account that owns `store.json` and the keystores. The engine still re-validates every field, enforces caps and the Cedar policy, and shows the approval screen.
 - **Resolves:** I17.
+
+### D28. Progress is an in-process event callback with fixed wording per interface, not SSE or token streaming (2026-11-13)
+
+- **Choice:** the gateway, the document reader and the engine sink emit `(phase, status)` events to a callback (`core/progress.py`). Phases exist only for LLM steps (`understanding`, `planning`, `reading_document`) plus a hidden `engine` marker. The CLI renders them on stderr as a spinner with one of 3-4 predefined lines per phase picked at random, the phase's time and a turn total that leaves out the engine's time.
+- **Reason:** the CLI showed nothing until a turn finished. The CLI runs the graph in-process, so there is no HTTP to put SSE on; a callback works for the CLI now and can feed a socket (WinSol) or an SSE endpoint later. Model output is untrusted until it passes the schema, so it is never streamed. Events carry no text or metadata, so nothing from the user, a model or a document can reach the status line, and no payee name or address leaks through it.
+- **Rejected:** LangGraph `stream_mode="custom"` (document loading at startup runs outside the graph); showing role, backend, retry or chunk counts (the user asked for generic lines only).
+- **Cost:** the total includes silent deterministic steps, so it is usually more than the sum of the phase times. A web UI or WinSol still needs its own transport and renderer.

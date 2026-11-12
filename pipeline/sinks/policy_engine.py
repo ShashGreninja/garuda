@@ -23,6 +23,7 @@ from pathlib import PureWindowsPath
 from ..core import schemas
 from ..core.config import NETWORKS, Settings
 from ..core.errors import PipelineError
+from ..core.progress import Phase, PhaseEmitter
 
 _PAYER_LINE = re.compile(r"^(?P<name>.+?)\s+(?P<addr>0x[0-9a-fA-F]{40})\s+keystore:")
 _PAYEE_LINE = re.compile(r"^(?P<name>.+?)\s+(?P<addr>0x[0-9a-fA-F]{40})(?:\s|$)")
@@ -89,7 +90,7 @@ def parse_payees(text: str) -> list[str]:
     return sorted(set(names))
 
 
-class PolicyEngineSink:
+class PolicyEngineSink(PhaseEmitter):
     name = "policy_engine"
 
     def __init__(self, settings: Settings, runner=subprocess.run):
@@ -151,7 +152,9 @@ class PolicyEngineSink:
             arg = to_wsl_path(path) if self._uses_wsl else path
             cmd = self._base() + ["run", arg, "--network", network]
             try:
-                done = self.runner(cmd, shell=False)
+                # The engine takes the terminal from here: renderers stop drawing and pause their clocks.
+                with self.phase(Phase.ENGINE):
+                    done = self.runner(cmd, shell=False)
             except (FileNotFoundError, PermissionError, OSError) as exc:
                 raise PipelineError("E_ENGINE_MISSING", cmd=" ".join(self.settings.engine_cmd)) from exc
             return EngineResult(exit_code=done.returncode)

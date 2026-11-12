@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 
 from eth_utils import is_checksum_address, to_checksum_address
@@ -23,6 +24,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from ...core import schemas
 from ...core.errors import PipelineError
+from ...core.progress import Phase
 from ...core.security.vault import ADDRESS, CloudMasker, has_checksum_casing
 
 # Matches every mask-token shape the vault/cloud masker can produce (<ADDR_1>,
@@ -84,6 +86,12 @@ class DocumentReader:
         parts = self.chunks(doc)
         if not parts:
             raise PipelineError("E_DOCUMENT", name=doc.name, detail="the document is empty")
+        # One READING_DOCUMENT phase for the whole loop, not one per chunk.
+        open_phase = getattr(self.gateway, "phase", None)
+        with open_phase(Phase.READING_DOCUMENT) if open_phase else nullcontext():
+            return self._extract(doc, parts, own_addresses)
+
+    def _extract(self, doc: Document, parts: list[str], own_addresses: set[str]) -> list[Candidate]:
         found: dict[tuple[str, int], Candidate] = {}
         diagnostics: list[str] = []
         for i, chunk in enumerate(parts):
