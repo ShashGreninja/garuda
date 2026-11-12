@@ -38,7 +38,7 @@ pub const HELP: &str = "Try:
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
-  set password   allow reads   deny reads   quit
+  set password (change it)   allow reads   deny reads   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,

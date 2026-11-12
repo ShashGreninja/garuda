@@ -21,7 +21,7 @@ use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, input, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password, sign, watch};
+use super::{Ctx, batch, policy_password, sign, tries, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -110,7 +110,7 @@ pub fn run(
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
-    let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
+    let signed = approve_and_sign(c, (re, &ctx.store_path), &payer, card, &unsigned)?;
     // Stored before anything is written or sent, so a failure here sends nothing.
     let dir = ctx
         .db_path
@@ -330,7 +330,7 @@ fn override_caps(
             })
         })
         .collect();
-    policy_password(c, re, store, "a payment is over its cap", details, false)?;
+    policy_password(c, re, store, "a payment is over its cap", details)?;
     for &i in &over {
         if !policy::allows(&txs[i], true).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
             return Err(stop(
@@ -418,15 +418,17 @@ fn card(
 }
 
 /// Shows the card until the right keystore password signs every transaction, or the user
-/// declines. The key exists only inside this function.
+/// declines. The key exists only inside this function. Wrong guesses count towards the
+/// backoff kept next to `store` (`tries`).
 pub fn approve_and_sign(
     c: &mut Conn,
-    re: &str,
+    (re, store): (&str, &Path),
     payer: &Payer,
     card: Card,
     unsigned: &[String],
 ) -> Result<Vec<String>, Stop> {
     let path = keystore_dir()?.join(&payer.account);
+    tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
         let prompt = Prompt::Approve {
             card: card.clone(),
@@ -438,8 +440,10 @@ pub fn approve_and_sign(
         };
         let Some(key) = sign::unlock_file(&path, &password)? else {
             eprintln!("request {re}: wrong keystore password");
+            tries::wrong(store, "keystore")?;
             continue;
         };
+        tries::right(store, "keystore")?;
         if sign::address_of(&key) != payer.address {
             return Err(stop(
                 "keystore_mismatch",

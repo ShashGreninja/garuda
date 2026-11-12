@@ -241,6 +241,10 @@ impl Store {
     }
 
     /// Atomic: write a 0600 temp file, fsync, rename over store.json.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn save(&self) -> Result<()> {
         let tmp = self.path.with_extension("tmp");
         let mut f = OpenOptions::new()

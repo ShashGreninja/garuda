@@ -46,6 +46,11 @@ MemoryDenyWriteExecute=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 LimitCORE=0
+# Bounds the daemon sets too (BUG-01/02/03/05); these catch what it missed. Tasks covers
+# connection threads and the cast processes it runs.
+MemoryMax=1G
+TasksMax=128
+LimitNOFILE=256
 
 [Install]
 WantedBy=multi-user.target

@@ -46,10 +46,9 @@ This runs everything as your own user, with no root and nothing installed:
 policy-engine/scripts/demo.sh
 ```
 
-It starts anvil on port 8545, creates a demo keystore (you choose its password), gives it 10 test ETH, starts the daemon on a private socket and opens the wallet. Everything lives in one temporary folder that is deleted when you quit; set `KEEP=1` to keep it. The script prints these commands to type in the wallet:
+It starts anvil on port 8545, creates a demo keystore (you choose its password) and gives it 10 test ETH. It then asks you to choose the policy password, starts the daemon on a private socket and opens the wallet. Everything lives in one temporary folder that is deleted when you quit; set `KEEP=1` to keep it. The script prints these commands to type in the wallet:
 
 ```text
-set password
 add wallet savings <the keystore file it printed>
 add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
 pay vinay 0.01
@@ -57,7 +56,7 @@ allow reads
 how much did I spend this week
 ```
 
-`set password` chooses the policy password, which you need to add a payee, go over a cap or loosen policy. `add wallet` asks for the keystore password to check which address the file holds, then hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
 
 To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`) before you start the wallet. The wallet then sends what you type to Groq, turns its answer into the same requests the mock makes, and answers history questions in a sentence under the table. `GROQ_MODEL` picks another model. Use it only with dummy data: the model sees your payees' addresses, the history schema and the rows a question returns (D75). You type `set password`, `allow reads`, `deny reads`, `add wallet`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel` and `watchdog` yourself, and they never go to the model.
 
@@ -67,7 +66,7 @@ One line can hold several requests. With Groq, "add rahul 0x… as a payee with 
 
 To pay several people at once, put them in one request: `pay vinay 0.01 and rahul 0.02` (with Groq, any wording works). Your batching mode decides how they go out. In mode B, the default, they all go in one transaction, so either everyone is paid or no one is. Mode B.2 also batches them, but a payment that fails is skipped and its ETH refunded while the rest go through. Mode B.1 fails per chunk, and through the daemon everything fits in one chunk, so it acts like B. In mode A each payment is its own transaction and fails on its own. A payee whose address holds contract code always gets its own transaction. The first batch from a wallet deploys a small BatchPayer contract that only that wallet can call; you approve the deploy on its own card, and then the payments' card shows the mode and which payments share a transaction. `batch mode A` (or B, B.1, B.2) changes the mode and asks for the policy password.
 
-If a payment isn't mined within 3 blocks, or its fee drops below the network's base fee, the wallet asks what to do: wait 3 more blocks, speed it up, cancel it or stop watching. Speeding up sends the same payment again at the same nonce with higher fees. Cancelling sends 0 ETH to your own wallet at that nonce, so the payment can't go through. Either way you see a card first and approve it with your keystore password, and the daemon records whichever transaction gets mined. For a payment that was already left pending, type `speed up <hash>` or `cancel <hash>`. `watchdog off` stops the questions and `watchdog on` brings them back.
+If a payment isn't mined within 3 blocks, or its fee drops below the network's base fee, the wallet asks what to do: wait 3 more blocks, speed it up, cancel it or stop watching. Speeding up sends the same payment again at the same nonce with higher fees. Cancelling sends 0 ETH to your own wallet at that nonce, so the payment can't go through. Either way you see a card first and approve it with your keystore password, and the daemon records whichever transaction gets mined. For a payment that was already left pending, type `speed up <hash>` or `cancel <hash>`. `watchdog off` stops the questions and asks for the policy password; `watchdog on` brings them back.
 
 To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
 
@@ -203,7 +202,7 @@ cd policy-engine && cargo build --release && cd ..
 sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
 ```
 
-The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service` and starts it. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
+The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
 
 Log out and back in so the group applies, then open the wallet and set it up:
 
@@ -212,7 +211,6 @@ wallet
 ```
 
 ```text
-set password
 add wallet savings ~/.foundry/keystores/savings
 ```
 

@@ -12,6 +12,9 @@ use zeroize::Zeroize;
 
 /// How long a prompt waits for the user before the request stops.
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long one write may block. A client that stops reading would otherwise hold the
+/// request, and with it `Ctx::busy`, for ever (BUG-08).
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A request that stopped, with the stable code the client shows its own words for.
 #[derive(Debug)]
@@ -46,8 +49,9 @@ pub enum Read {
 
 pub struct Conn {
     r: BufReader<UnixStream>,
-    w: UnixStream,
     prompts: u64,
+    /// A write failed or timed out: the connection is finished.
+    dead: bool,
     /// The connecting user's login name (SO_PEERCRED), recorded as the approver.
     pub peer: Option<String>,
 }
@@ -55,16 +59,21 @@ pub struct Conn {
 impl Conn {
     pub fn new(stream: UnixStream) -> std::io::Result<Conn> {
         let peer = peer_user(&stream);
+        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
         Ok(Conn {
-            r: BufReader::new(stream.try_clone()?),
-            w: stream,
+            // One descriptor per connection: writes go through the reader's own stream.
+            r: BufReader::new(stream),
             prompts: 0,
+            dead: false,
             peer,
         })
     }
 
     /// One message. The line buffer is wiped after parsing, since it may hold a password.
     pub fn read(&mut self) -> std::io::Result<Read> {
+        if self.dead {
+            return Ok(Read::Eof);
+        }
         Ok(match read_line_limited(&mut self.r, MAX_LINE)? {
             Line::Eof => Read::Eof,
             Line::TooLong => Read::Bad(format!("line over {MAX_LINE} bytes")),
@@ -72,6 +81,10 @@ impl Conn {
                 let parsed = serde_json::from_slice::<ToEngine>(&bytes);
                 bytes.zeroize();
                 match parsed {
+                    // The id is echoed and logged: no newlines or escapes from a client (BUG-06).
+                    Ok(m) if !valid_id(id_of(&m)) => {
+                        Read::Bad("an id is 1 to 64 of A-Z a-z 0-9 _ . : -".into())
+                    }
                     Ok(m) => Read::Msg(m),
                     Err(e) => Read::Bad(e.to_string()),
                 }
@@ -80,7 +93,13 @@ impl Conn {
     }
 
     pub fn send(&mut self, msg: &FromEngine) -> std::io::Result<()> {
-        self.w.write_all(&engine_proto::line(msg))
+        if self.dead {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        let r = self.r.get_ref().write_all(&engine_proto::line(msg));
+        // Half a line may have gone out: nothing more can be framed on this connection.
+        self.dead = r.is_err();
+        r
     }
 
     pub fn done(&mut self, re: &str, result: Outcome) {
@@ -116,21 +135,14 @@ impl Conn {
             prompt,
         })
         .map_err(|e| stop("disconnected", e))?;
-        self.w.set_read_timeout(Some(PROMPT_TIMEOUT)).ok();
+        self.r.get_ref().set_read_timeout(Some(PROMPT_TIMEOUT)).ok();
         let answer = loop {
             match self.read() {
                 Ok(Read::Msg(ToEngine::Answer { re: r, answer, .. })) if r == id => {
                     break Ok(answer);
                 }
                 Ok(Read::Msg(other)) => {
-                    let other_id = match &other {
-                        ToEngine::Hello { id, .. }
-                        | ToEngine::Submit { id, .. }
-                        | ToEngine::Sequence { id, .. }
-                        | ToEngine::Query { id, .. }
-                        | ToEngine::Admin { id, .. }
-                        | ToEngine::Answer { id, .. } => id.clone(),
-                    };
+                    let other_id = id_of(&other).to_string();
                     self.done(
                         &other_id,
                         Err(stop("busy", "waiting for an answer to a prompt")),
@@ -140,10 +152,32 @@ impl Conn {
                 Ok(Read::Eof) => break Err(stop("disconnected", "the client went away")),
                 Err(e) => break Err(stop("expired", format!("no answer: {e}"))),
             }
+            // A client that stopped reading ends its request, and the lock with it.
+            if self.dead {
+                break Err(stop("disconnected", "the client stopped reading"));
+            }
         };
-        self.w.set_read_timeout(None).ok();
+        self.r.get_ref().set_read_timeout(None).ok();
         answer
     }
+}
+
+pub fn id_of(m: &ToEngine) -> &str {
+    match m {
+        ToEngine::Hello { id, .. }
+        | ToEngine::Submit { id, .. }
+        | ToEngine::Sequence { id, .. }
+        | ToEngine::Query { id, .. }
+        | ToEngine::Admin { id, .. }
+        | ToEngine::Answer { id, .. } => id,
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
 /// The login name of the user on the other end of the socket.

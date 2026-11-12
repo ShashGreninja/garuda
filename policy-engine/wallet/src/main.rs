@@ -510,6 +510,7 @@ impl App {
                 payers,
                 pipeline_reads,
                 password_set,
+                watchdog,
                 re,
                 ..
             } => {
@@ -525,7 +526,18 @@ impl App {
                         );
                     }
                     if !password_set {
-                        self.say(Who::Wallet, "No policy password yet. Set one: set password");
+                        self.say(
+                            Who::Wallet,
+                            "No policy password yet. It is set outside the wallet, as the engine \
+                             user: sudo -u policy-engine policy-engine password set",
+                        );
+                    }
+                    if !watchdog {
+                        self.say(
+                            Who::Wallet,
+                            "The watchdog is off: you won't be asked about stuck payments. \
+                             Turn it on: watchdog on",
+                        );
                     }
                 }
                 self.ready = Some(Ready {
@@ -1371,6 +1383,7 @@ mod tests {
             payers: vec!["savings".into()],
             password_set: true,
             pipeline_reads: reads,
+            watchdog: true,
         };
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");

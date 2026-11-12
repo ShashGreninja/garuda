@@ -368,16 +368,51 @@ fn daemon_end_to_end() {
         matches!(c.recv(), FromEngine::Ready { password_set: false, ref payers, .. } if payers.is_empty())
     );
 
-    // The policy password, chosen once.
-    let p = c.admin(Admin::PasswordSet);
-    assert_eq!(prompt(&p), &Prompt::NewPassword);
-    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // No client can choose the first policy password, or do what needs one before it is
+    // set: the first to ask would own it (BUG-12). It is set outside the socket.
+    for op in [
+        Admin::PasswordSet,
+        Admin::PipelineAllow,
+        Admin::PayerAdd {
+            name: "savings".into(),
+            keystore: keystore.clone(),
+        },
+        Admin::Watchdog { on: false },
+    ] {
+        assert_eq!(done(c.admin(op)).1, "no_password");
+    }
+    {
+        let mut store =
+            policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
+        store.data.password_hash = Some(policy_engine::password::hash(POLICY_PASSWORD).unwrap());
+        store.save().unwrap();
+    }
 
-    // A wallet from a keystore: its password proves the address; a wrong one is re-asked.
+    // A request id that could forge a log line is refused before anything runs (BUG-06).
+    c.send(&ToEngine::Admin {
+        id: "c1\npolicy-engine: approved".into(),
+        op: Admin::PipelineDeny,
+    });
+    assert_eq!(done(c.recv()).1, "bad_message");
+
+    // Wrong policy passwords: after three in a row the daemon waits before asking again,
+    // across requests (BUG-04). The test clears the wait by hand.
+    let p = c.admin(Admin::PipelineAllow);
+    let p = c.answer(&p, secret("wrong-1"));
+    let p = c.answer(&p, secret("wrong-2"));
+    assert_eq!(done(c.answer(&p, secret("wrong-3"))).1, "locked");
+    let (_, code, _) = done(c.admin(Admin::PipelineAllow));
+    assert_eq!(code, "locked");
+    std::fs::remove_file(home.0.join("state/tries.json")).unwrap();
+
+    // A wallet from a keystore: the policy password, then the keystore's own password proves
+    // the address; a wrong one is re-asked.
     let p = c.admin(Admin::PayerAdd {
         name: "savings".into(),
         keystore,
     });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }));
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
     let p = c.answer(&p, secret("wrong"));
     assert!(matches!(
         prompt(&p),
@@ -531,7 +566,10 @@ fn daemon_end_to_end() {
     // No block within the receipt wait: the outcome is unknown, but the hash is recorded, so
     // reconcile settles both ledgers once it is mined.
     // With the watchdog off: it is on by default, and would ask about this one (D83).
-    assert!(done(c.admin(Admin::Watchdog { on: false })).0);
+    // Turning it off hides stuck payments, so it needs the policy password (BUG-10).
+    let p = c.admin(Admin::Watchdog { on: false });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }));
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
     let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));

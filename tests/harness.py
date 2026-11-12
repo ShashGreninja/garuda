@@ -209,6 +209,40 @@ class Daemon:
     def keystore_dir(self) -> Path:
         return self.home / ".foundry" / "keystores"
 
+    def set_policy_password(self, password: str = POLICY_PASSWORD) -> None:
+        """The first policy password, set the way the user does: `policy-engine password set`
+        at a terminal, as the engine's user. The socket refuses to create one (BUG-12)."""
+        import pty
+
+        env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.home / "config"),
+            "XDG_STATE_HOME": str(self.home / "state"),
+            "PATH": ENV_PATH,
+        }
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(str(BINARY), [str(BINARY), "password", "set"], env)
+        out = b""
+        answered = 0
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+            # One answer per prompt: "New policy password", then "Repeat it".
+            if out.count(b"New policy password") + out.count(b"Repeat it") > answered:
+                answered += 1
+                os.write(fd, password.encode() + b"\r")
+        _, status = os.waitpid(pid, 0)
+        if status != 0 or b"saved" not in out:
+            raise RuntimeError(f"password set failed: {out[-500:]!r}")
+
 
 class Client:
     """One socket connection; the same wire format as the wallet."""
@@ -301,15 +335,15 @@ def setup_engine(d: Daemon, fund: bool = True) -> tuple[Client, str]:
     ready = c.hello()
     assert ready["type"] == "ready", ready
 
-    p = c.admin({"op": "password_set"})
-    assert p["type"] == "prompt" and p["prompt"]["kind"] == "new_password", p
-    done = c.answer(p, secret(POLICY_PASSWORD))
-    assert done.get("ok"), done
+    d.set_policy_password()
 
     address, keystore = new_keystore(d.home / "mine")
     if fund:
         d.anvil.set_balance(address, hex(5 * 10**18))
     p = c.admin({"op": "payer_add", "name": "savings", "keystore": keystore})
+    # Adding a wallet needs the policy password first (BUG-09).
+    assert p["type"] == "prompt" and p["prompt"]["kind"] == "password", p
+    p = c.answer(p, secret(POLICY_PASSWORD))
     assert p["type"] == "prompt" and p["prompt"]["kind"] == "keystore_password", p
     done = c.answer(p, secret(KEYSTORE_PASSWORD))
     assert done.get("ok"), done

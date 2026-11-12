@@ -59,7 +59,15 @@ pub fn unlock(keystore: &[u8], password: &str) -> Result<Option<SigningKey>> {
         );
     }
     let k = &c.kdfparams;
-    if k.dklen != 32 || !k.n.is_power_of_two() || k.n < 2 || k.n > 1 << 20 {
+    // scrypt allocates 128 * r * n bytes before the MAC can say anything, and the client
+    // chose these numbers: bound the memory, not just n (Foundry's own keystores use 8 MiB).
+    if k.dklen != 32
+        || !k.n.is_power_of_two()
+        || k.n < 2
+        || !(1..=32).contains(&k.r)
+        || !(1..=8).contains(&k.p)
+        || 128 * u64::from(k.r) * k.n > MAX_SCRYPT_BYTES
+    {
         bail!("keystore scrypt parameters are out of range");
     }
     let params = scrypt::Params::new(k.n.trailing_zeros() as u8, k.r, k.p)
@@ -181,6 +189,8 @@ fn hex(s: &str, what: &str) -> Result<Vec<u8>> {
 
 /// EIP-1559 transaction type byte.
 const TYPE_2: u8 = 0x02;
+/// The most scrypt may allocate to try a keystore password (`128 * r * n`).
+const MAX_SCRYPT_BYTES: u64 = 256 << 20;
 /// chain id, nonce, tip, max fee, gas, to, value, data, access list.
 const UNSIGNED_FIELDS: usize = 9;
 /// … plus y parity, r and s.
@@ -399,5 +409,28 @@ mod tests {
         let signed = sign(&key(7), &u).unwrap();
         assert_eq!(priced(&signed).unwrap().max_fee, gwei(2));
         assert_eq!(repriced(&signed, gwei(1), gwei(2)).unwrap(), u);
+    }
+
+    /// BUG-01: a client's keystore sets scrypt's memory; anything over the bound is refused
+    /// before scrypt runs (128 GiB here would abort the daemon).
+    #[test]
+    fn scrypt_memory_is_bounded_before_it_runs() {
+        let ks = |n: u64, r: u32, p: u32| {
+            serde_json::json!({"crypto": {"cipher": "aes-128-ctr", "cipherparams": {"iv": "00"},
+                "ciphertext": "00", "kdf": "scrypt", "mac": "00",
+                "kdfparams": {"dklen": 32, "n": n, "r": r, "p": p, "salt": "00"}}})
+            .to_string()
+        };
+        for (n, r, p) in [
+            (1 << 20, 1024, 1),
+            (1 << 20, 8, 1),
+            (1 << 13, 8, 9),
+            (1 << 13, 0, 1),
+        ] {
+            let e = unlock(ks(n, r, p).as_bytes(), "x").unwrap_err();
+            assert!(e.to_string().contains("out of range"), "{n} {r} {p}: {e}");
+        }
+        // Foundry's own parameters (n = 2^13, r = 8, p = 1) get as far as the MAC.
+        assert!(unlock(ks(1 << 13, 8, 1).as_bytes(), "x").unwrap().is_none());
     }
 }

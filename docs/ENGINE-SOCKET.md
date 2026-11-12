@@ -11,8 +11,9 @@ The pipeline (and the `wallet` TUI that hosts it) reaches the policy engine only
 | Framing | One JSON object per line, UTF-8, `\n`-terminated, at most 1 MiB. A line that is too long or not a known message gets `done` with code `bad_message` and `re: ""`; the connection stays open |
 | Unknown fields | Refused, in every message |
 | Version | `hello.version` must be `1` |
+| Limits | At most 32 connections at once; more are closed at accept. A write to a client that stops reading times out after 10 s and ends that connection, its request and its hold on the lock (D85) |
 
-Every client message has an `id` (any string, unique per connection). Every engine message about it carries `re: <id>`. A request ends with exactly one `done`.
+Every client message has an `id`: 1 to 64 of `A-Z a-z 0-9 _ . : -`, unique per connection (anything else is `bad_message`, since the id is echoed and logged; D85). Every engine message about it carries `re: <id>`. A request ends with exactly one `done`.
 
 ## 2. Client → engine
 
@@ -31,7 +32,7 @@ Every client message has an `id` (any string, unique per connection). Every engi
 | `submit` | `request`: a pipeline output; `tags[]` and `attachments[]` (optional, `pay` only; an attachment is `{filename, content}` with the bytes base64) | `pay` and `config` run; `recurring` → `unsupported`. No tags: `uncategorized`. A tag that doesn't exist is refused with `unknown_tag` before anything is asked; tags are created only by a `config` `tag_add` (D80) |
 | `sequence` | `steps[]`: 1 to 8 of `{request, tags[], attachments[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
 | `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
-| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81), `speed_up` / `cancel` (+ `hash`: any hash the payment went out under; an `approve` card, no policy password; `data`: `{tx_hash, first_hash}`), `watchdog` (+ `on`: bool; no password) (D83) | `clear_pending`: below |
+| `admin` | `op.op`: `password_set` (changes it: the old one first; the first one is never set over the socket, D85), `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted, at most 8 KiB; policy password; at most 32 wallets; D85), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81), `speed_up` / `cancel` (+ `hash`: any hash the payment went out under; an `approve` card, no policy password; `data`: `{tx_hash, first_hash}`), `watchdog` (+ `on`: bool; off needs the policy password, on doesn't) (D83, D85) | `clear_pending`: below. Everything that needs the policy password answers `no_password` while none is set |
 | `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel`, `choice` (+ `choice`, for `stuck`) | The only way past a prompt |
 
 History queries (`policy-engine log`'s filters, D76):
@@ -50,7 +51,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 ## 3. Engine → client
 
 ```json
-{"type":"ready","re":"c1","version":1,"network":"sepolia","chain_id":11155111,"payers":["savings"],"password_set":true,"pipeline_reads":false}
+{"type":"ready","re":"c1","version":1,"network":"sepolia","chain_id":11155111,"payers":["savings"],"password_set":true,"pipeline_reads":false,"watchdog":true}
 {"type":"prompt","id":"p1","re":"c2","prompt":{"kind":"approve","card":{...},"wrong_tries":0}}
 {"type":"done","re":"c2","ok":true,"code":"ok","message":"sent 1 payment(s)","data":{"txs":[{"payee_address":"0x...","status":"sent","tx_hash":"0x...","block":12}]}}
 ```
@@ -61,12 +62,12 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 |---|---|---|---|
 | `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs); `cancel` declines | Every payment (D74) |
 | `password` | `reason`, `details[]`, `wrong_tries` | `secret` = the **policy password**; `cancel` | Over a cap; a config change that loosens policy; `pipeline_allow`; changing the password |
-| `new_password` | | `secret` (8+ characters) | No policy password yet and one is needed |
+| `new_password` | | `secret` (8+ characters) | `password_set`, after the old password |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add`: proves which address the keystore holds |
 | `confirm` | `lines[]` (`text`, `needs_password`) | `yes` / `no` (`cancel` stops a `clear_pending`) | A `config` request; each stuck payment in `clear_pending` |
 | `stuck` | `lines[]` (engine-written: the payments, why it is stuck, what waits behind it, a failed last try), `choices[]` | `choice` with `choice`: `wait`, `speed_up`, `cancel` or `stop`; anything else stops watching | A payment not mined after 3 blocks, under the base fee, or 60 s without a block, while the watchdog is on (D83). `speed_up` and `cancel` are followed by an `approve` card |
 
-Three wrong passwords end the request (`wrong_password`). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
+Three wrong passwords end the request (`wrong_password`). Wrong guesses also count across requests and restarts, per kind (policy, keystore): after three in a row the engine refuses that password's requests with `locked` for 30 s, doubling per further wrong guess up to 15 minutes; a right one resets it (D85). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
 
 **The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`, `tags[]` (all existing), `notes[]` (engine-written lines on how it is sent: the batching mode and its example, which payments share a transaction, a one-time BatchPayer deploy; D81), `files[]` (`name, size bytes, sha256 <12 hex>` per attachment, stored if approved).
 
@@ -80,7 +81,7 @@ Three wrong passwords end the request (`wrong_password`). A prompt waits at most
 |---|---|
 | `ok` | Done; `data` holds the answer (`query`), `{"txs": [...]}` (`pay`), the new wallet (`payer_add`) or `{settled, cleared, left, waiting}` (`clear_pending`) |
 | `declined` | The user said no or cancelled |
-| `wrong_password`, `weak_password`, `no_password` | Password problems; nothing changed or was sent |
+| `wrong_password`, `weak_password`, `no_password`, `locked` | Password problems; nothing changed or was sent. `no_password`: none is set, and it is set only outside the socket (`policy-engine password set` as the engine user). `locked`: too many wrong guesses; the message says how long to wait |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |
 | `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name or tag must be saved first (a `config` request) |
 | `policy_denied` | Cedar said no, even with the password |
