@@ -3,8 +3,9 @@
 Steps: sanitize -> chunk (LangChain RecursiveCharacterTextSplitter) -> one model
 call per chunk inside a random tag -> jsonschema -> plain-code validation
 (eth-utils checksum, decimal amount, unit) -> grounding (address and amount
-appear verbatim in that chunk) -> merge duplicates -> drop the user's own
-wallet addresses.
+appear verbatim in that chunk) -> source lines (evidence.py: a field found only
+on image OCR lines gets code 1 with its line and page numbers) -> merge
+duplicates -> drop the user's own wallet addresses.
 
 The model sees one chunk and the schema. It never sees the user's request,
 names, memory or other chunks, and it has no tools. Error messages never
@@ -30,6 +31,7 @@ from ...core.security.vault import ADDRESS, CloudMasker, has_checksum_casing
 # must never be allowed to pose as a token that later gets unmasked to a real value.
 _MASK_TOKEN = re.compile(r"<(?:ADDR|WALLET|PAYEE|PII|CADDR)_[0-9]{1,3}>")
 from ..base import Candidate, Document
+from .evidence import SourceNotFound, amount_pattern, locate
 
 MAX_CHARS = 200_000
 MAX_CHUNKS = 50
@@ -100,6 +102,13 @@ class DocumentReader:
                 except ValueError as exc:
                     diagnostics.append(f"chunk {i} item {j}: {exc}")
                     continue
+                if doc.scan_lines:
+                    try:
+                        cand.unverified = locate(doc.scan_lines, cand.fields["address"],
+                                                 cand.fields["amount"], cand.fields["unit"])
+                    except SourceNotFound as exc:
+                        diagnostics.append(f"chunk {i} item {j}: {exc}, skipped")
+                        continue
                 if cand.fields["address"].lower() in doc.suspect_addresses:
                     diagnostics.append(f"chunk {i} item {j}: the address sits next to an injection attempt, skipped")
                     continue
@@ -142,10 +151,7 @@ class DocumentReader:
         # e.g. an invoice number or a date).
         if not any(m.group(0).lower() == address.lower() for m in ADDRESS.finditer(chunk)):
             raise ValueError("value not found verbatim in the chunk")
-        unit_words = {"wei": "wei", "gwei": "gwei", "ETH": r"eth|ether|ethers|Ξ"}[unit]
-        if not re.search(
-            rf"(?<![0-9.]){re.escape(amount)}(?![0-9.])\s*(?:{unit_words})\b", chunk, re.IGNORECASE
-        ):
+        if not amount_pattern(amount, unit).search(chunk):
             raise ValueError("value not found verbatim in the chunk")
         return Candidate(
             fields={
@@ -163,8 +169,10 @@ class DocumentReader:
     @staticmethod
     def describe(c: Candidate) -> str:
         name = f' "{c.fields["name"]}"' if c.fields.get("name") else ""
-        flag = " [hidden characters or unverified lines were removed from this document]" if c.tainted else ""
-        return f'{c.fields["address"]}  {c.fields["amount"]} {c.fields["unit"]}{name}  (from {c.source}){flag}'
+        flag = " [this document has hidden characters, flagged or unverified lines: check the values]" if c.tainted else ""
+        line = f'{c.fields["address"]}  {c.fields["amount"]} {c.fields["unit"]}{name}  (from {c.source}){flag}'
+        extra = [f"      unverified {u.describe(field)}" for field, u in c.unverified.items()]
+        return "\n".join([line, *extra])
 
 
 __all__ = ["DocumentReader", "ADDRESS"]

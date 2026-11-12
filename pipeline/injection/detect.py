@@ -1,33 +1,28 @@
 """Prompt-injection check: OCR message in, scan message out (pipeline/core/doc_contract.py).
 
     result = scan(ocr_message)              # OcrMessage from pipeline/ocr/adapter.py
-    result.message                          # ScanMessage: combined_score + one entry per line
+    result.message                          # ScanMessage: one entry per line
     result.suspect_addresses                # addresses the extractor rule caught (lower-case)
     result.reasons                          # locations and labels only, never document text
 
 Per OCR line, in order:
 
-1. `white_text` stays `white_text`, `unverified` stays `unverified` (their content
-   becomes the scan message's macro). These come from OCR's pixel checks.
-2. A `verified` line with Unicode tag characters (U+E0000-E007F) -> `injection`.
+1. OCR `white_text` lines become scan `injection` lines with the `white text` macro.
+   Lines the classifier flags (step 4) carry `injection detected`; lines flagged only
+   by tag characters (2) or the rule (3) carry `white text`.
+2. Any line with Unicode tag characters (U+E0000-E007F) -> `injection`.
 3. Extractor rule (rules.py, addresses kept): a wallet address within NEAR words of
    an override/extraction cue -> the address line and the cue line(s) are `injection`,
    and the address goes into `suspect_addresses`.
-4. Classifier (addresses masked): the remaining verified lines are grouped into
-   blocks of BLOCK_LINES consecutive lines and each block is scored as a whole
+4. Classifier (addresses masked): every line is grouped into blocks of BLOCK_LINES
+   consecutive lines and each block is checked as a whole
    (the model was tuned on whole pages; single lines flagged 52% of clean
    documents). On a block at or above THRESHOLD the responsible lines are located
    with _attribute (from branch f0101_injection) and become `injection`.
-5. Everything else stays `verified` with its exact text.
+5. Other unverified image lines keep OCR text; unverified text-layer lines use
+   `ocr not detected`. Verified lines keep their exact text.
 
-The message has no page numbers, so blocks of lines stand in for the pages the
-classifier was tuned on (docs/pipeline/INADEQUACIES.md).
-
-combined_score is score.combined() (D26): a noisy-OR of the classifier's block
-scores and the deterministic hits (attack evidence), combined with the weighted share
-of unverified lines (coverage gap). `result.score.decision` is proceed / confirm /
-block; readers/document/ingest.py acts on it. f0101_injection's exposure score (IES)
-is still computed as `exposure`, for comparison only.
+Page, global line number, and origin are preserved on every output line.
 
 Fails closed: any error, including a missing model, raises ScanFailed and the
 document is not used. The model runs locally from the Hugging Face cache
@@ -40,15 +35,14 @@ import logging
 import os
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, Sequence
 
-from ..core.doc_contract import (INJECTED_CONTENT, SCAN_UNVERIFIED_CONTENT, WHITE_TEXT_CONTENT, OcrMessage,
-                                 OcrTag, ScanLine, ScanMessage, ScanTag)
+from ..core.doc_contract import (INJECTED_CONTENT, OCR_UNVERIFIED_CONTENT, SCAN_UNVERIFIED_CONTENT,
+                                 WHITE_TEXT_CONTENT, LineOrigin, OcrMessage, OcrTag, ScanLine,
+                                 ScanMessage, ScanTag)
 from .rules import rule_lines
-from .score import CLEAN, INJECTION, UNREADABLE, CombinedScore, Exposure, combined, exposure, relevance_weights
-
 log = logging.getLogger(__name__)
 
 MODEL = os.environ.get("INJECTION_MODEL", "Horizon-Labs/prompt-injection-guard-base")
@@ -65,10 +59,7 @@ WINDOW, OVERLAP = 2048, 512  # tokens; the model card's recipe for long untruste
 
 _TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
-# A line is payment-relevant if it holds an address (even a truncated one) or an amount with a unit.
-_RELEVANT = re.compile(r"0x[0-9a-fA-F]{8,}|\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:eth|ether|gwei|wei)\b|Ξ\s*\d", re.I)
-
-# Scores a batch of texts: one injection probability (0..1) per text.
+# Classifies a batch of texts: one injection probability (0..1) per text.
 Classifier = Callable[[Sequence[str]], list[float]]
 
 
@@ -99,7 +90,7 @@ class _TransformerClassifier:
             model, revision=revision, local_files_only=True).eval()
         self.label = self.model.config.label2id[INJECTION_LABEL]
 
-    def score(self, text: str) -> float:
+    def probability(self, text: str) -> float:
         """Max injection probability over overlapping windows of one text."""
         enc = self.tok(text, truncation=True, max_length=WINDOW, stride=OVERLAP,
                        return_overflowing_tokens=True, padding=True, return_tensors="pt",
@@ -109,7 +100,7 @@ class _TransformerClassifier:
             return self.model(**enc).logits.softmax(-1)[:, self.label].max().item()
 
     def __call__(self, texts: Sequence[str]) -> list[float]:
-        return [self.score(t) for t in texts]
+        return [self.probability(t) for t in texts]
 
 
 @lru_cache(maxsize=1)
@@ -144,7 +135,7 @@ def _pick(texts: list[str], win: list[int], clf: Classifier, threshold: float) -
 
 
 def _attribute(texts: list[str], clf: Classifier, threshold: float) -> tuple[float, set[int]]:
-    """(block score, indexes of the lines that make the block read as an injection)."""
+    """(block injection probability, indexes of lines identified as injection)."""
     base = clf([_join(texts, set())])[0]
     if base < threshold:
         return base, set()
@@ -159,8 +150,8 @@ def _attribute(texts: list[str], clf: Classifier, threshold: float) -> tuple[flo
         else:
             starts = list(range(0, len(rest) - WIN, STRIDE)) + [len(rest) - WIN]
             wins = [rest[s:s + WIN] for s in starts]
-            scores = clf(["\n".join(texts[i] for i in w) for w in wins])
-            win = wins[max(range(len(wins)), key=lambda k: scores[k])]
+            probabilities = clf(["\n".join(texts[i] for i in w) for w in wins])
+            win = wins[max(range(len(wins)), key=lambda k: probabilities[k])]
         removed |= _pick(texts, win, clf, threshold)
         if len(removed) == n or clf([_join(texts, removed)])[0] < threshold:
             return base, removed
@@ -171,11 +162,8 @@ def _attribute(texts: list[str], clf: Classifier, threshold: float) -> tuple[flo
 @dataclass(frozen=True)
 class ScanResult:
     message: ScanMessage
-    score: CombinedScore
     suspect_addresses: frozenset[str] = frozenset()
     reasons: tuple[str, ...] = ()
-    exposure: Exposure | None = None
-    block_scores: tuple[float, ...] = field(default=())
 
     @property
     def flagged(self) -> bool:
@@ -234,13 +222,11 @@ def _scan(message: OcrMessage, classifier: Classifier | None, threshold: float,
     lines = message.lines
     hits: dict[int, list[str]] = {}      # position in `lines` -> sources that call it injection
     for i, ln in enumerate(lines):
-        if ln.tag is OcrTag.VERIFIED and _TAG_CHARS.search(ln.content):
+        if _TAG_CHARS.search(ln.content) and ln.content not in (WHITE_TEXT_CONTENT, OCR_UNVERIFIED_CONTENT):
             hits.setdefault(i, []).append("hidden tag characters")
 
-    candidates = [i for i, ln in enumerate(lines) if ln.tag is OcrTag.VERIFIED and i not in hits]
+    candidates = list(range(len(lines)))
     suspects: set[str] = set()
-    block_scores: list[float] = []
-    scored_blocks: list[tuple[list[int], float]] = []
     clf = classifier
     for block in _blocks(candidates, block_lines):
         if use_rule:
@@ -251,30 +237,28 @@ def _scan(message: OcrMessage, classifier: Classifier | None, threshold: float,
         texts = [mask_addresses(clean_text(lines[i].content)).strip() for i in block]
         keep = [k for k, t in enumerate(texts) if t]
         if not keep:
-            block_scores.append(0.0)
             continue
         clf = clf or default_classifier()
-        score, flagged = _attribute([texts[k] for k in keep], clf, threshold)
-        block_scores.append(round(score, 4))
-        scored_blocks.append((block, score))
+        _, flagged = _attribute([texts[k] for k in keep], clf, threshold)
         for k in flagged:
             hits.setdefault(block[keep[k]], []).append("classifier")
 
     out: list[ScanLine] = []
-    verdicts: list[str] = []
     for i, ln in enumerate(lines):
         if ln.tag is OcrTag.WHITE_TEXT:
-            out.append(ScanLine(tag=ScanTag.WHITE_TEXT, content=WHITE_TEXT_CONTENT, line=ln.line))
-            verdicts.append(INJECTION)
-        elif ln.tag is OcrTag.UNVERIFIED:
-            out.append(ScanLine(tag=ScanTag.UNVERIFIED, content=SCAN_UNVERIFIED_CONTENT, line=ln.line))
-            verdicts.append(UNREADABLE)
+            out.append(ScanLine(tag=ScanTag.INJECTION, content=WHITE_TEXT_CONTENT, line=ln.line,
+                                page=ln.page, origin=ln.origin))
         elif i in hits:
-            out.append(ScanLine(tag=ScanTag.INJECTION, content=INJECTED_CONTENT, line=ln.line))
-            verdicts.append(INJECTION)
+            content = INJECTED_CONTENT if "classifier" in hits[i] else WHITE_TEXT_CONTENT
+            out.append(ScanLine(tag=ScanTag.INJECTION, content=content, line=ln.line,
+                                page=ln.page, origin=ln.origin))
+        elif ln.tag is OcrTag.UNVERIFIED:
+            content = ln.content if ln.origin is LineOrigin.IMAGE else SCAN_UNVERIFIED_CONTENT
+            out.append(ScanLine(tag=ScanTag.UNVERIFIED, content=content, line=ln.line,
+                                page=ln.page, origin=ln.origin))
         else:
-            out.append(ScanLine(tag=ScanTag.VERIFIED, content=ln.content, line=ln.line))
-            verdicts.append(CLEAN)
+            out.append(ScanLine(tag=ScanTag.VERIFIED, content=ln.content, line=ln.line,
+                                page=ln.page, origin=ln.origin))
 
     reasons = _group({lines[i].line: src for i, src in hits.items()})
     white = [ln.line for ln in lines if ln.tag is OcrTag.WHITE_TEXT]
@@ -285,21 +269,10 @@ def _scan(message: OcrMessage, classifier: Classifier | None, threshold: float,
         reasons += (f"unverified (OCR could not confirm): {len(unread)} lines",)
     for r in reasons:  # locations only: document text never goes into logs
         log.warning("injection: %s", r)
-    relevant = [ln.tag is OcrTag.VERIFIED and bool(_RELEVANT.search(ln.content)) for ln in lines]
-    det_hits = {i: list(src) for i, src in hits.items()}
-    for i, ln in enumerate(lines):
-        if ln.tag is OcrTag.WHITE_TEXT:
-            det_hits.setdefault(i, []).append("white text")
-    final = combined(relevance_weights(relevant), [ln.tag is OcrTag.UNVERIFIED for ln in lines],
-                     scored_blocks, det_hits)
-    log.info("injection: %s -> %s", final.summary(), final.decision)
     return ScanResult(
-        message=ScanMessage(combined_score=final.score, lines=out),
-        score=final,
+        message=ScanMessage(lines=out),
         suspect_addresses=frozenset(suspects),
         reasons=reasons,
-        exposure=exposure(verdicts, 0.5),
-        block_scores=tuple(block_scores),
     )
 
 

@@ -17,13 +17,13 @@ def test_each_status_maps_to_its_tag_and_content():
         ("unverified", "not able to read"),
         ("injection", "white text detected"),
         ("unverified", "text read only by OCR from a scan"),
-        ("ocr", "unknown status"),
+        ("unknown", "unknown status"),
     ]))
     assert [(ln.tag, ln.content, ln.line) for ln in msg.lines] == [
         (OcrTag.VERIFIED, "INVOICE #1", 1),
         (OcrTag.UNVERIFIED, OCR_UNVERIFIED_CONTENT, 2),
         (OcrTag.WHITE_TEXT, WHITE_TEXT_CONTENT, 3),
-        (OcrTag.UNVERIFIED, OCR_UNVERIFIED_CONTENT, 4),   # scan text is never passed on as verified
+        (OcrTag.UNVERIFIED, OCR_UNVERIFIED_CONTENT, 4),
         (OcrTag.UNVERIFIED, OCR_UNVERIFIED_CONTENT, 5),   # unknown status fails closed
     ]
     assert checked

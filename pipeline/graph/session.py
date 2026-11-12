@@ -91,7 +91,7 @@ class Session:
         return handle
 
     def add_document_file(self, path: str | Path) -> str:
-        """OCR -> injection check -> verified lines only (readers/document/ingest.py)."""
+        """OCR -> injection check -> save tagged lines; the reader text is every line, with placeholders (D31)."""
         from ..readers.document.ingest import read_file
 
         reading = read_file(path, classifier=self.injection_classifier)
@@ -99,6 +99,7 @@ class Session:
         doc = self.documents[handle]
         doc.taint_reasons = reading.taint_reasons
         doc.suspect_addresses = reading.result.suspect_addresses
+        doc.scan_lines = tuple(reading.result.message.lines)
         doc.tainted = doc.tainted or reading.tainted
         return handle
 

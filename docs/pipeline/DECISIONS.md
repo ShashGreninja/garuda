@@ -121,3 +121,44 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Why A and C stay apart:** an unverified line is missing evidence, not an attack. `C` alone tops out at 0.5, so a fully unverified file is confirmed, never blocked by the score (it is blocked anyway when no line is verified).
 - **White text at 0.55, not 0.7 as first proposed:** its text is withheld and never read, and 0.7 near the amount would block the white-text invoice outright; 0.55 keeps it at "confirm".
 - **Constants are not fitted yet** (ISSUES I19). Results on 29 files: `pipeline/tests/results/injection-real-model.md`.
+
+### D27. Remove document-level risk scoring (2026-11-12)
+
+Supersedes D26. Remove IES and combined document risk scores, their score bands, and score fields from the scan contract. The detector still tags injection, white-text, and unverified lines, and the reader continues to use verified lines only. A document can proceed when it has verified text even if other lines were flagged; OCR/classifier failures and documents with no verified text remain blocked. This avoids rejecting an entire document based on an aggregate score while keeping line-level filtering.
+
+### D28. Keep page-aware OCR lines and classify image OCR text (2026-11-12)
+
+The in-memory scan record carries page, global line number, origin (`text` or `image`), tag, and content. Image OCR text stays available as `unverified`; unverified text-layer lines use `ocr not detected`; injection and white-text lines use `white text`. The classifier processes every line, while the document reader continues to extract candidate payment values only from `verified` lines.
+
+### D29. Retain image-only documents in the session (2026-11-12)
+
+Supersedes D27's no-verified-text blocking clause for image OCR. If a document has no verified text but has recognized image OCR text, keep its complete tagged scan record in RAM. The document reader still receives verified lines only, so this change retains image content for follow-up handling without treating it as verified payment data.
+
+### D30. Nothing detected: the reader gets every line with text (2026-11-12)
+
+Changes D28's verified-only reader input. `ScanMessage.reader_text()` decides what the Q-LLM reads: when the scan tags no line `injection` (no classifier, rule, tag-character or white-text hit), every line that carries real text goes to the reader, in order: verified lines and unverified image OCR text. Unverified text-layer lines are skipped because they hold only the `ocr not detected` placeholder (their text is discarded in `ocr/adapter.py`). When any line is tagged `injection`, the reader gets verified lines only, as before.
+
+- **Why:** scanned and image invoices yielded nothing (INADEQUACIES 15) even when the classifier found nothing wrong.
+- **What still holds:** the document stays tainted when any line is unverified, every reader value is `Prov.UNTRUSTED`, and `suspect_addresses` are dropped.
+- **What is weaker:** unverified image OCR text is now read by the model when the scan is clean, so a misread digit or a classifier miss in image text can reach a candidate (INADEQUACIES 15).
+
+
+### D31. The reader gets every line, with placeholders where text was withheld (2026-11-12)
+
+Supersedes D30's verified-only fallback. `ScanMessage.reader_text()` now returns every scan line in order, whether or not anything was detected: verified lines and image OCR text as read, and each withheld line as its placeholder. A flagged block therefore reaches the reader whole, with only its flagged lines replaced.
+
+- **Placeholders:** a line the injection classifier flagged carries `injection detected` (`INJECTED_CONTENT`); OCR white text, and lines flagged only by hidden tag characters or the extractor rule, carry `white text`; unverified text-layer lines carry `ocr not detected`. The scan contract (`doc_contract.py`, `schemas/doc/scan.schema.json`) allows either `injection detected` or `white text` on an `injection` line.
+- **Why:** dropping a whole document's image text, or a flagged block's clean lines, because one line was flagged lost real payment data; the placeholders show the reader where text was removed without passing that text.
+- **Reader prompt:** rule 8 tells the reader that placeholder lines hold no values.
+- **What still holds:** withheld text never reaches a model; the document is tainted when any line is not verified or flagged; reader values stay `Prov.UNTRUSTED`; `suspect_addresses` are dropped.
+
+### D32. Image-only document values go to the engine as `unverified`, code 1 (2026-11-12)
+
+The reader (Q-LLM) fills payments as before. Plain code then decides where each value came from (`readers/document/evidence.py`): it looks the address and the amount with its unit up in `Document.scan_lines`. A field that appears on lines that are all `verified` somewhere in the document is verified. A field found only where an image OCR line takes part is unverified with code 1 (`UNVERIFIED_IMAGE_OCR`: read by OCR from an image, nothing to check it against), with its line and page numbers. A field found on no line drops the candidate.
+
+- **Payload:** `eth_transfer` adds an optional `unverified` list to the engine payload: `[{"field": "payee"|"amount", "code": 1, "lines": [4], "pages": [2]}]`. It holds field names, codes, line and page numbers only, never document text, so nothing from the document or a model reaches the approval screen as text. The key is left out when nothing is unverified. A typed amount is never listed. `schemas/engine/request.schema.json` allows the field (codes `[1]` only, at most 50 lines and pages per entry).
+- **Why plain code and not the model:** the model's own claim about where a value came from is untrusted like everything else it returns; the scan record holds the trusted tag, origin, line and page of every line.
+- **Why only code 1:** image OCR lines are the only non-verified lines whose text reaches the reader. Text-layer lines OCR couldn't confirm, white text and flagged lines reach it as placeholders, so a value can't come from them; when such a value is needed, the user has to give it.
+- **Why one verified occurrence wins:** if the same address or amount also stands on verified lines, that string is confirmed by the text layer, whatever line the model copied it from.
+- **Codes:** listed in `UNVERIFIED_CODES` (`core/doc_contract.py`); a code is only ever added, never renumbered or reused.
+- **Not changed:** reader values stay `Prov.UNTRUSTED`, the document taint and its warning stay, and the payload keeps its `{payer, payee, amount}` shape (I17 is still open), so an entry needs no payment index yet. The engine doesn't accept the field until its owner adds it (I26).

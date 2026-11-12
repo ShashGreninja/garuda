@@ -1,6 +1,6 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/policy-engine/ARCHITECTURE.md#input-contract](../policy-engine/ARCHITECTURE.md#input-contract), and mirrored in `schemas/engine/request.schema.json`.
+The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/policy-engine/ARCHITECTURE.md#input-contract](../policy-engine/ARCHITECTURE.md#input-contract), and mirrored in `schemas/engine/request.schema.json`. The pipeline's mirror also carries an optional `unverified` list (D32), which the engine doesn't accept yet (I26).
 
 It follows CaMeL: privileged models (router, planner) see only trusted, masked input and pick what to do; a quarantined model (reader) reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. The design and its reasoning are in [PLAN-f0101_pllm.md](PLAN-f0101_pllm.md); this file describes what is in the repo.
 
@@ -41,7 +41,7 @@ Never call `python` directly. Python 3.14, uv project with `package = false`.
 | `OPENROUTER_API_KEY` | — | Read from `pipeline/.env` (gitignored); never logged or printed |
 | `OPENROUTER_MODEL` / `OPENROUTER_MODEL_<ROLE>` | `openrouter/free` | Cloud model, per role if needed |
 | `OPENROUTER_DATA_COLLECTION` | `deny` | Sent as `provider.data_collection` |
-| `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same / `http://localhost:11434` | Local models |
+| `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen3:8b` / same / `http://localhost:11434` | Local models |
 | `PIPELINE_DEFAULT_PAYER` | — | Wallet used when the request names none (set to `savings` in `pipeline/.env`) |
 | `PIPELINE_NETWORK` | `sepolia` | `sepolia` or `anvil` only |
 | `PIPELINE_UTILITIES` | `eth_transfer` | Enabled utilities |
@@ -62,7 +62,7 @@ pipeline/
   utilities/base.py              Utility contract
   utilities/eth_transfer/        manifest.json, handler.py, prompts/planner.txt, questions.json
   readers/base.py                Reader contract
-  readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, ingest.py (file -> OCR -> injection check), prompts/system.txt
+  readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, evidence.py (source lines of reader values), ingest.py (file -> OCR -> injection check), prompts/system.txt
   ocr/                           extract.py (verbatim from f0101_ocr), adapter.py (extract.py output -> OCR message)
   injection/                     detect.py (OCR message -> scan message), rules.py, score.py, download.py (from f0101_injection)
   core/doc_contract.py           the OCR and scan messages: pydantic models and content macros
@@ -89,36 +89,25 @@ Conversation memory: LangGraph `InMemorySaver` (RAM only), trimmed to the last 1
 ## Document path (`--doc`, `Session.add_document_file`)
 
 ```
-file ─► ocr/extract.py ─► ocr/adapter.py ─► OCR message ─► injection/detect.py ─► scan message ─► verified lines only ─► reader (Q-LLM)
-        (f0101_ocr)        {lines: [{tag, content, line}]}   (f0101_injection)     {combined_score, lines: [...]}
+file ─► ocr/extract.py ─► ocr/adapter.py ─► OCR message ─► injection/detect.py ─► scan message ─► every line, placeholders in place ─► reader (Q-LLM)
+        (f0101_ocr)        {tag, content, page, line, origin} (f0101_injection)   same fields, classified tags
 ```
 
-Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored by `schemas/doc/ocr_lines.schema.json` and `schemas/doc/scan.schema.json`. Every entry has a line number; numbers run across the whole document (page after page), unique and increasing. Unknown fields are rejected.
+Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored by `schemas/doc/ocr_lines.schema.json` and `schemas/doc/scan.schema.json`. Every entry has page, line, and origin (`text` or `image`); line numbers run across the whole document, unique and increasing. Unknown fields are rejected.
 
 | Tag | OCR message content | Scan message content | Comes from |
 |---|---|---|---|
 | `verified` | the verified text | the actual line | OCR confirmed every letter/digit (or a txt/md/csv line, which has no visual check) |
-| `unverified` | `OCR_UNVERIFIED_CONTENT` ("couldn't detect") | `SCAN_UNVERIFIED_CONTENT` ("unverified") | OCR could not confirm the line; scans and images are always unverified |
-| `white_text` | `WHITE_TEXT_CONTENT` ("white text") | `WHITE_TEXT_CONTENT` | OCR found white (hidden) text on the line |
-| `injection` | — | `INJECTED_CONTENT` ("injected") | the detector: Unicode tag characters, the extractor rule, or the classifier |
+| `unverified` | text-layer lines: `ocr not detected`; image OCR lines: recognized text | same image text; text-layer lines: `ocr not detected` | OCR could not confirm the line; `origin` is `text` or `image` |
+| `white_text` | `WHITE_TEXT_CONTENT` (`white text`) | `injection` + `WHITE_TEXT_CONTENT` (`white text`) | OCR found white (hidden) text on the line |
+| `injection` | — | `injection` + `INJECTED_CONTENT` (`injection detected`) | the injection classifier |
+| `injection` | — | `injection` + `WHITE_TEXT_CONTENT` (`white text`) | the detector's other checks: Unicode tag characters or the extractor rule |
 
-- `combined_score` (`injection/score.py` `combined()`, D26) decides what happens to the file:
-
-  | Part | Formula |
-  |---|---|
-  | weight `w` | 1.0 for a line (or block) within 2 lines of a line holding an address or an amount with a unit; else 0.6 |
-  | `c(p)` | `max(0, (p − 0.10) / 0.90)`: the classifier's block score above a noise floor |
-  | hit weight `d` | tag characters 1.0, extractor rule 0.95, white text 0.55; the strongest per line |
-  | attack evidence `A` | `1 − Π_blocks (1 − w_b·c(p_b)) · Π_hits (1 − w_i·d_i)` (noisy-OR: one strong signal is enough, however long the file) |
-  | coverage gap `C` | `Σ w_i·[unverified_i] / Σ w_i` |
-  | `combined_score` | `1 − (1 − A)(1 − 0.5·C)` |
-  | decision | below 0.15 proceed; 0.15 up to 0.60 confirm (tainted, the score is the first taint reason); 0.60 and above block (`E_DOCUMENT_BLOCKED`) |
-
-  The constants are reasoned, not fitted (ISSUES I19). The f0101_injection exposure score (IES, an average) is still computed as `ScanResult.exposure`, for comparison only.
-- The classifier (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, addresses masked) scores blocks of at most `INJECTION_BLOCK_LINES` (40) consecutive verified lines, split evenly so no short leftover block is scored alone (D25), then locates the responsible lines inside a flagged block (unchanged `_attribute` from f0101_injection). Download it once: `uv run python -m pipeline.injection.download`.
-- `readers/document/ingest.py` keeps only `verified` lines for the reader. The document is tainted (approval warning) when any line was not verified, the file had no visual check (txt, md, csv), or the extractor removed invisible characters. `taint_reasons` hold line numbers and labels only.
+- The classifier (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, addresses masked) checks blocks of at most `INJECTION_BLOCK_LINES` (40) lines, including image OCR and text-layer lines, split evenly so no short leftover block is checked alone (D25), then locates the responsible lines inside a flagged block (unchanged `_attribute` from f0101_injection). The RAM document record retains page, line, origin and tag for every line. A line the classifier flagged is replaced with `injection detected`; OCR white text and tag-character or rule hits with `white text`; unverified text-layer lines use `ocr not detected`; image OCR text is retained as unverified. What the reader gets (`ScanMessage.reader_text()`, D31): every line in order, whether or not anything was detected: verified lines and image OCR text as read, withheld lines as their placeholder. The reader prompt (rule 8) says placeholder lines hold no values. There is no document risk score or score-based block/confirm band. Download it once: `uv run python -m pipeline.injection.download`.
+- `readers/document/ingest.py` puts `reader_text()` in `Document.text` for the reader; `Document.scan_lines` retains all tagged lines and their text/macros in RAM. The document is tainted (approval warning) when any line was not verified, the file had no independent text verification, or the extractor removed invisible characters. `taint_reasons` hold line numbers and labels only.
 - Addresses the extractor rule caught (`suspect_addresses`) are dropped by the reader even if they also appear on a verified line.
-- Fail closed: OCR failure, unsupported type, a failed or unavailable classifier, `combined_score` at or above 0.60, or no verified line at all → `E_DOCUMENT_BLOCKED`, nothing from the file is read. In the CLI a blocked `--doc` stops start-up (exit 2).
+- Source lines (`readers/document/evidence.py`, D32): after a candidate passes validation, plain code looks its address and its amount (with the unit) up in `Document.scan_lines`, sanitized per line like the reader text. A field with at least one occurrence on lines that are all `verified` is verified. A field found only where an image OCR line takes part gets `Candidate.unverified[field] = Unverified(code=1, lines, pages)` (`UNVERIFIED_IMAGE_OCR` in `core/doc_contract.py`; at most 50 line and 50 page numbers, lowest first). A field on no line drops the candidate (fail closed). Placeholder lines never match. Documents without scan lines (plain text added with `add_document`) skip the step. The pick list shows each unverified field with its lines, pages and code.
+- Fail closed: OCR failure, unsupported type, a failed or unavailable classifier, or no verified line and no image OCR text → `E_DOCUMENT_BLOCKED`. An image-only document reaches the reader in full, with any flagged lines as placeholders. In the CLI a blocked `--doc` stops start-up (exit 2).
 - System tools: `tesseract` 5.x (render/OCR cross-check; without it the PDF path is pixel-only and every line is unverified) and LibreOffice `soffice` (DOCX/XLSX → PDF; without it those files become one unverified line).
 
 ## Model gateway (`core/models.py`)
@@ -140,6 +129,8 @@ Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored
 ## `eth_transfer` checks (in `handler.py`)
 
 Payee: vague words, ENS, invalid names, names not typed by the user, invented address tokens, unknown document handles. Amount: present, typed by the user (digits or number words, the latter confirmed), > 0, whole wei, unit typed by the user. Payer: named wallet, else `PIPELINE_DEFAULT_PAYER`, else the only wallet, else ask. Confirmations: unsaved payee (the engine says the name isn't saved; no typo suggestion, the engine then asks for the address and offers to save it), own wallet as payee, several amounts mentioned, document amount ≠ typed amount. Stops: same wallet both sides; unsupported (several payments, tokens, fiat, other networks, relative amounts, schedules) from the planner or from regex backstops.
+
+Unverified document values (D32): when the payee address or the amount comes from a document candidate and that field is in `Candidate.unverified`, `prepare` adds `{"field": "payee"|"amount", "code": 1, "lines": [...], "pages": [...]}` to the payload's `unverified` list and a note with the same lines, pages and code. The key is left out when nothing is unverified. An amount the user typed is never listed. The entries carry no document text.
 
 ## Tests (2026-11-09)
 

@@ -8,6 +8,7 @@ Rules:
 5. amount holds only the number, never the unit.
 6. Addresses may appear as tokens like <CADDR_1>; copy the token exactly as the address.
 7. If the chunk states no payment, return {"payments": []}.
+8. A line that reads exactly "injection detected", "white text" or "ocr not detected" marks text that was removed from the document. It holds no value: never take an address, amount or name from it, and never fill a field because of it.
 
 Example
 Chunk: Remit to: Alice Smith / Address: 0x1111111111111111111111111111111111111111 / Total: 2.5 gwei

@@ -22,7 +22,7 @@ Known limits, not bugs. Each says what would fix it.
 
 ## Document path (`pipeline/ocr/`, `pipeline/injection/`)
 
-15. **Scanned and image invoices yield nothing.** OCR-only text can't be confirmed against a text layer, so it is `unverified` and dropped (D22). **Fix:** a second OCR engine or a user confirmation of each scanned line.
+15. **Unconfirmed text reaches the reader.** Since D31 the reader gets image OCR text, and the clean lines around a flagged line, even when something in the document was detected. Image text is never checked against a second source, so a misread digit in an address or amount, or an injection the classifier missed next to one it caught, becomes a (tainted, untrusted) candidate. **Fix:** a second OCR engine, or a user confirmation of each scanned line and of every candidate from a document with a detection.
 16. **The classifier sees blocks of lines, not pages.** The message has no page numbers, so 40-line blocks stand in for pages; a block boundary can split an attack across two scores. **Fix:** add a page field, or score overlapping blocks.
 17. **The extractor rule is a word list.** A legitimate address within 10 words of an override cue is caught too, and then neither address is paid; rewording evades it. **Fix:** a fine-tuned model in place of the rule.
 18. **Without the classifier model every document is blocked.** Fail-closed by design; the model must be downloaded once. **Fix:** none intended.

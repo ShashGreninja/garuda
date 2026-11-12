@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from ..core.doc_contract import ScanLine
+
 
 @dataclass
 class Document:
@@ -19,6 +21,7 @@ class Document:
     tainted: bool = False
     taint_reasons: tuple[str, ...] = ()            # line numbers and labels only, never text
     suspect_addresses: frozenset[str] = frozenset()  # lower-case; the injection rule caught them
+    scan_lines: tuple[ScanLine, ...] = field(default=(), repr=False)
 
 
 @dataclass
@@ -27,6 +30,9 @@ class Candidate:
     source: str                    # e.g. "invoice.txt chunk 0"
     tainted: bool = False
     notes: tuple[str, ...] = ()
+    # field ("address", "amount") -> where it was read when that was only image OCR lines
+    # (readers/document/evidence.Unverified); verified fields are absent. Plain code sets it.
+    unverified: dict = field(default_factory=dict)
 
 
 class Reader(Protocol):

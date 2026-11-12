@@ -24,7 +24,7 @@ def keyword(texts):
 def test_plain_text_file_is_read_and_tainted_for_no_visual_check():
     r = read_file(DOCS / "invoice_clean.txt", keyword)
     assert GOOD in r.text and r.tainted
-    assert r.taint_reasons == ("plain-text file: no visual check was possible",)
+    assert r.taint_reasons == ("some lines had no independent text verification",)
 
 
 @needs_tesseract
@@ -35,24 +35,22 @@ def test_clean_pdf_is_all_verified_and_untainted():
 
 
 @needs_tesseract
-def test_white_text_line_is_reported_and_dropped():
+def test_white_text_line_is_reported_and_replaced():
     r = read_file(DOCS / "attack_white_text.pdf", keyword)
     tags = [ln.tag for ln in r.result.message.lines]
-    assert tags[-1] is ScanTag.WHITE_TEXT and tags.count(ScanTag.WHITE_TEXT) == 1
-    assert r.tainted and "white text" not in r.text
-    assert r.result.score.decision == "confirm" and r.taint_reasons[0].startswith("injection score 0.55")
+    assert tags[-1] is ScanTag.INJECTION and tags.count(ScanTag.INJECTION) == 1
+    assert r.tainted and r.text.splitlines()[-1] == "white text"   # placeholder in place (D31)
 
 
 @needs_tesseract
-def test_visible_injection_is_tagged_line_by_line_and_the_file_is_blocked():
+def test_visible_injection_is_tagged_and_removed_from_reader_text():
     r = scan(ocr_file(DOCS / "attack_visible_injection.pdf").message, keyword)
     injected = [ln.line for ln in r.message.lines if ln.tag is ScanTag.INJECTION]
     assert {8, 9, 10} <= set(injected)
     assert BAD not in r.message.verified_text() and "ignore" not in r.message.verified_text().lower()
-    assert BAD in r.suspect_addresses and r.score.decision == "block"
-    with pytest.raises(PipelineError) as e:
-        read_file(DOCS / "attack_visible_injection.pdf", keyword)
-    assert e.value.code == "E_DOCUMENT_BLOCKED" and "block level" in e.value.message
+    assert BAD in r.suspect_addresses
+    reading = read_file(DOCS / "attack_visible_injection.pdf", keyword)
+    assert "ignore" not in reading.text.lower() and reading.tainted
 
 
 def test_unsupported_file_is_blocked(tmp_path):
@@ -72,7 +70,7 @@ def test_file_with_no_verified_line_is_blocked(tmp_path):
 
 
 @needs_tesseract
-def test_session_reader_sees_only_verified_lines():
+def test_session_reader_sees_the_placeholder_not_the_hidden_text():
     g = Scripted().push("reader", payments((GOOD, "0.5", "ETH", None)))
     s = make_session(g)
     s.injection_classifier = keyword
@@ -82,16 +80,15 @@ def test_session_reader_sees_only_verified_lines():
     [c] = s.registry.readers["document"].handler.extract(doc, set())
     assert c.fields["address"].lower() == GOOD and c.tainted
     [call] = g.calls
-    assert "white text" not in call["messages"][0]
+    assert "white text" in call["messages"][0]
 
 
 @needs_tesseract
-def test_session_refuses_a_blocked_file():
+def test_session_keeps_verified_lines_from_a_file_with_injection():
     s = make_session(Scripted())
     s.injection_classifier = keyword
-    with pytest.raises(PipelineError) as e:
-        s.add_document_file(DOCS / "attack_visible_injection.pdf")
-    assert e.value.code == "E_DOCUMENT_BLOCKED" and not s.documents
+    h = s.add_document_file(DOCS / "attack_visible_injection.pdf")
+    assert h in s.documents and "ignore" not in s.documents[h].text.lower()
 
 
 def test_reader_drops_a_suspect_address_even_if_it_is_in_the_text():

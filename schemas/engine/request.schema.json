@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "engine/request.schema.json",
   "title": "Policy engine input",
-  "description": "Mirror of docs/policy-engine/ARCHITECTURE.md#input-contract. That section is the source of truth; change both together.",
+  "description": "Mirror of docs/policy-engine/ARCHITECTURE.md#input-contract. That section is the source of truth; change both together. `unverified` is a pipeline proposal the engine doesn't accept yet (pipeline ISSUES I26).",
   "type": "object",
   "additionalProperties": false,
   "required": ["payer", "payee", "amount"],
@@ -19,6 +19,23 @@
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
       "not": {"pattern": "^0(\\.0+)?$"}
+    },
+    "unverified": {
+      "description": "Document values read only from image OCR lines (pipeline D32). Field, code, line and page numbers only; never document text. Left out when nothing is unverified.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "code", "lines", "pages"],
+        "properties": {
+          "field": {"enum": ["payee", "amount"]},
+          "code": {"enum": [1]},
+          "lines": {"type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+          "pages": {"type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}}
+        }
+      }
     }
   }
 }

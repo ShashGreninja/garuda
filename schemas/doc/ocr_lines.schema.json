@@ -17,10 +17,12 @@
         "properties": {
           "tag": {"enum": ["verified", "unverified", "white_text"]},
           "content": {"type": "string", "minLength": 1, "maxLength": 4000},
-          "line": {"type": "integer", "minimum": 1}
+          "line": {"type": "integer", "minimum": 1},
+          "page": {"type": "integer", "minimum": 1},
+          "origin": {"enum": ["text", "image"]}
         },
         "allOf": [
-          {"if": {"properties": {"tag": {"const": "unverified"}}}, "then": {"properties": {"content": {"const": "couldn't detect"}}}},
+          {"if": {"properties": {"tag": {"const": "unverified"}}, "anyOf": [{"not": {"required": ["origin"]}}, {"properties": {"origin": {"const": "text"}}}]}, "then": {"properties": {"content": {"const": "ocr not detected"}}}},
           {"if": {"properties": {"tag": {"const": "white_text"}}}, "then": {"properties": {"content": {"const": "white text"}}}}
         ]
       }

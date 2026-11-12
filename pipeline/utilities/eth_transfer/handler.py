@@ -13,7 +13,9 @@ plain code:
 - unsupported requests (tokens, fiat, other networks, "all my ETH", schedules,
   several payments) -> a fixed message.
 The payload is built from resolved values only and checked against
-schemas/engine/request.schema.json.
+schemas/engine/request.schema.json. A document value that was read only from
+image OCR lines adds an `unverified` entry (field, code 1, line and page
+numbers; never document text), set by plain code in readers/document/evidence.py.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from ...core import schemas
+from ...core.doc_contract import UNVERIFIED_CODES
 from ...core.errors import PipelineError
 from ...core.provenance import Prov, Value
 from ...core.security.vault import TOKEN
@@ -67,6 +70,14 @@ def _eth_string(wei: int) -> str:
     d = (Decimal(wei) / UNIT_WEI["ETH"]).normalize()
     s = format(d, "f")
     return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def _unverified_note(entry: dict) -> str:
+    """Plain-code text for one payload `unverified` entry: field, lines, pages, code."""
+    lines = ", ".join(map(str, entry["lines"]))
+    pages = ", ".join(map(str, entry["pages"]))
+    return (f"The {entry['field']} was not verified: document line(s) {lines} (page {pages}), "
+            f"code {entry['code']} ({UNVERIFIED_CODES[entry['code']]}). Check it against a source you trust.")
 
 
 def numbers_in(texts: list[str]) -> set[Decimal]:
@@ -315,6 +326,7 @@ class EthTransfer:
         payer_name, payer_prov = self._resolve_payer(call, session)  # validate() already passed
         kind, payee = call["payee_kind"], call["payee"]
         notes: list[str] = []
+        unverified: list[dict] = []
         own = self._own_wallet(call, session)
         if kind == "name" and own is None:
             saved = session.payee_saved(payee) is True
@@ -336,16 +348,23 @@ class EthTransfer:
             payee_v = Value(cand.fields["address"], Prov.UNTRUSTED, cand.source, tainted=cand.tainted, picked=True)
             payee_out = cand.fields["address"]
             notes.extend(cand.notes)
+            if "address" in cand.unverified:
+                unverified.append(cand.unverified["address"].as_payload("payee"))
 
         if kind == "document" and call.get("amount") is None:
             cand = self._doc_candidate(call, session)
             wei = cand.fields["amount_wei"]
             amount_v = Value(wei, Prov.UNTRUSTED, cand.source, tainted=cand.tainted, picked=True)
+            if "amount" in cand.unverified:
+                unverified.append(cand.unverified["amount"].as_payload("amount"))
         else:
             wei = int(Decimal(call["amount"]) * UNIT_WEI[call["unit"]])
             amount_v = Value(wei, Prov.USER, f"typed: {call['amount']} {call['unit']}")
 
         payload = {"payer": payer_name, "payee": payee_out, "amount": _eth_string(wei)}
+        if unverified:
+            payload["unverified"] = unverified
+            notes.extend(_unverified_note(u) for u in unverified)
         problems = schemas.errors(schemas.load("engine/request.schema.json"), payload)
         if problems:
             raise PipelineError("E_PAYLOAD_INVALID", detail="; ".join(problems))

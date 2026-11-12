@@ -2,12 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "doc/scan.schema.json",
   "title": "Scan message (injection detector -> pipeline)",
-  "description": "Mirror of ScanMessage in pipeline/core/doc_contract.py; change both together. JSON Schema counts 1.0 as an integer; the pydantic model rejects it. combined_score is pipeline/injection/score.py combined() (docs/pipeline DECISIONS D26).",
+  "description": "Mirror of ScanMessage in pipeline/core/doc_contract.py; change both together.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["combined_score", "lines"],
+  "required": ["lines"],
   "properties": {
-    "combined_score": {"type": "number", "minimum": 0, "maximum": 1},
     "lines": {
       "type": "array",
       "maxItems": 20000,
@@ -16,14 +15,15 @@
         "additionalProperties": false,
         "required": ["tag", "content", "line"],
         "properties": {
-          "tag": {"enum": ["verified", "injection", "unverified", "white_text"]},
+          "tag": {"enum": ["verified", "injection", "unverified"]},
           "content": {"type": "string", "minLength": 1, "maxLength": 4000},
-          "line": {"type": "integer", "minimum": 1}
+          "line": {"type": "integer", "minimum": 1},
+          "page": {"type": "integer", "minimum": 1},
+          "origin": {"enum": ["text", "image"]}
         },
         "allOf": [
-          {"if": {"properties": {"tag": {"const": "injection"}}}, "then": {"properties": {"content": {"const": "injected"}}}},
-          {"if": {"properties": {"tag": {"const": "unverified"}}}, "then": {"properties": {"content": {"const": "unverified"}}}},
-          {"if": {"properties": {"tag": {"const": "white_text"}}}, "then": {"properties": {"content": {"const": "white text"}}}}
+          {"if": {"properties": {"tag": {"const": "injection"}}}, "then": {"properties": {"content": {"enum": ["injection detected", "white text"]}}}},
+          {"if": {"properties": {"tag": {"const": "unverified"}}, "anyOf": [{"not": {"required": ["origin"]}}, {"properties": {"origin": {"const": "text"}}}]}, "then": {"properties": {"content": {"const": "ocr not detected"}}}}
         ]
       }
     }

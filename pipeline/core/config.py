@@ -83,8 +83,8 @@ def parse_cmd(raw: str | None) -> list[str]:
 
 @dataclass(frozen=True)
 class Settings:
-    pllm_model: str = "qwen2.5:7b-instruct"
-    qllm_model: str = "qwen2.5:7b-instruct"
+    pllm_model: str = "qwen3:8b"
+    qllm_model: str = "qwen3:8b"
     ollama_host: str = "http://localhost:11434"
     backends: tuple[str, ...] = ("local", "cloud")
     allow_cloud: bool = False
