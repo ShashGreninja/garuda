@@ -15,7 +15,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Admin, Answer, FromEngine, Prompt, Query, ToEngine};
+use engine_proto::{Admin, Answer, FromEngine, Prompt, Query, Step, ToEngine};
 use policy_engine::daemon;
 use policy_engine::types::Network;
 use serde_json::{Value, json};
@@ -133,6 +133,12 @@ impl Client {
         let id = self.id();
         let tags = tags.iter().map(|t| t.to_string()).collect();
         self.send(&ToEngine::Submit { id, request, tags });
+        self.recv()
+    }
+
+    fn sequence(&mut self, steps: Vec<Step>) -> FromEngine {
+        let id = self.id();
+        self.send(&ToEngine::Sequence { id, steps });
         self.recv()
     }
 
@@ -543,6 +549,42 @@ fn daemon_end_to_end() {
             .find(|t| t["tagId"] == "new1")
             .unwrap()["isActive"],
         false
+    );
+
+    // One prompt, two pipeline outputs: add a payee, then pay them. Each step asks as its own
+    // submit would; declining the first stops the second.
+    let rahul = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+    let steps = vec![
+        Step {
+            request: json!({"intent": "config", "changes": [
+                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
+            ]}),
+            tags: vec![],
+        },
+        Step {
+            request: json!({"intent": "pay", "payer": "savings", "payees": ["rahul"], "amounts": ["0.02"]}),
+            tags: vec!["rent".into()],
+        },
+    ];
+    let p = c.sequence(steps.clone());
+    let (ok, code, data) = done(c.answer(&p, Answer::No));
+    assert_eq!((ok, code.as_str()), (false, "declined"));
+    assert_eq!(data["steps"].as_array().unwrap().len(), 1);
+    let before = balance(&url, rahul);
+    let p = c.sequence(steps);
+    let p = c.answer(&p, Answer::Yes);
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(card.payments[0].payee_name.as_deref(), Some("rahul"));
+    assert_eq!(card.payments[0].tx_cap_eth.as_deref(), Some("0.05"));
+    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["steps"][1]["data"]["txs"][0]["status"], "sent");
+    assert_eq!(
+        balance(&url, rahul) - before,
+        U256::from(20_000_000_000_000_000u64)
     );
 
     // What the daemon doesn't do (yet), and names it doesn't know.

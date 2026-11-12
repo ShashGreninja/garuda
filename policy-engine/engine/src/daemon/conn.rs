@@ -126,6 +126,7 @@ impl Conn {
                     let other_id = match &other {
                         ToEngine::Hello { id, .. }
                         | ToEngine::Submit { id, .. }
+                        | ToEngine::Sequence { id, .. }
                         | ToEngine::Query { id, .. }
                         | ToEngine::Admin { id, .. }
                         | ToEngine::Answer { id, .. } => id.clone(),

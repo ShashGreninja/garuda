@@ -5,7 +5,7 @@
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
-use engine_proto::{Admin, Query};
+use engine_proto::{Admin, Query, Step};
 use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
@@ -14,6 +14,8 @@ pub enum Reply {
     Chat(String),
     /// A pipeline output for the engine (`pay` or `config`), with tags for a `pay`.
     Submit(Value, Vec<String>),
+    /// Several pipeline outputs from one prompt, run in order by the engine.
+    Sequence(Vec<Step>),
     Query(Query),
     Admin(Admin),
     /// Add a wallet from a Foundry keystore file (the wallet reads the file).
@@ -31,6 +33,7 @@ pub const HELP: &str = "Try:
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
   pending   clear pending
+  several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
   set password   allow reads   deny reads   quit";
 
@@ -55,6 +58,31 @@ pub fn is_command(text: &str) -> bool {
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+    let parts: Vec<&str> = text
+        .split(';')
+        .flat_map(|p| p.split(" then "))
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() < 2 {
+        return one(text, default_payer);
+    }
+    let mut steps = Vec::new();
+    for p in parts {
+        match one(p, default_payer) {
+            Reply::Submit(request, tags) => steps.push(Step { request, tags }),
+            Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
+            _ => {
+                return Reply::Chat(format!(
+                    "\"{p}\": only payments and changes can be combined"
+                ));
+            }
+        }
+    }
+    Reply::Sequence(steps)
+}
+
+fn one(text: &str, default_payer: Option<&str>) -> Reply {
     let lower = text.trim().to_lowercase();
     let w: Vec<&str> = lower.split_whitespace().collect();
     // Original spelling, for addresses and paths.
@@ -251,6 +279,27 @@ mod tests {
             policy_engine::input::parse(&got.to_string())
                 .unwrap_or_else(|e| panic!("{text}: {e:#}"));
         }
+    }
+
+    #[test]
+    fn one_prompt_can_hold_several_requests() {
+        let Reply::Sequence(steps) = interpret(
+            "add payee rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC tx cap 5 then pay rahul 2",
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].request["changes"][0]["tx_cap"], "5");
+        assert_eq!(
+            steps[0].request["changes"][0]["address"],
+            "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+        );
+        assert_eq!(steps[1].request["payees"], json!(["rahul"]));
+        assert!(matches!(
+            interpret("pay vinay 1; caps", Some("savings")),
+            Reply::Chat(_)
+        ));
     }
 
     #[test]

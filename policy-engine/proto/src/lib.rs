@@ -30,6 +30,13 @@ pub enum ToEngine {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
     },
+    /// Several pipeline outputs from one prompt (add a payee, then pay them), run in order
+    /// under one lock. Each step asks the user exactly as its own `submit` would; the first
+    /// that doesn't succeed stops the rest.
+    Sequence {
+        id: String,
+        steps: Vec<Step>,
+    },
     /// Read-only; answered only while the user has allowed pipeline reads.
     Query {
         id: String,
@@ -45,6 +52,15 @@ pub enum ToEngine {
         re: String,
         answer: Answer,
     },
+}
+
+/// One step of a `Sequence`: what a `submit` carries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub request: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

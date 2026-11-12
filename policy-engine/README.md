@@ -63,6 +63,8 @@ To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or expor
 
 To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. A tag that doesn't exist yet shows on the card as new, and the engine creates it only if you approve. With reads on, `history` lists payments (`history 7d`, `history 2026-06 tag rent to vinay`), `tx <hash>` shows one payment, `tags` lists your tags and `pending` shows payments whose outcome isn't known yet. `remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password.
 
+One line can hold several requests. With Groq, "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" becomes two steps; with the mock, separate them with `;` or `then`. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
+
 ## Create a keystore account
 
 Keys stay in Foundry keystores. The daemon decrypts one in memory only while signing a payment you approved, with the password you typed on the card (D74). The command-line path below passes the keystore name to `cast --account` instead, and `cast` decrypts and signs.

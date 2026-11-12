@@ -19,6 +19,7 @@ Every client message has an `id` (any string, unique per connection). Every engi
 ```json
 {"type":"hello","id":"c1","version":1}
 {"type":"submit","id":"c2","request":{"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]},"tags":["rent"]}
+{"type":"sequence","id":"c6","steps":[{"request":{"intent":"config","changes":[...]}},{"request":{"intent":"pay",...},"tags":["rent"]}]}
 {"type":"query","id":"c3","query":{"what":"sql","sql":"SELECT ..."}}
 {"type":"admin","id":"c4","op":{"op":"pipeline_allow"}}
 {"type":"answer","id":"c5","re":"p1","answer":{"kind":"secret","secret":"..."}}
@@ -28,6 +29,7 @@ Every client message has an `id` (any string, unique per connection). Every engi
 |---|---|---|
 | `hello` | `version` | Answered with `ready`, not `done` |
 | `submit` | `request`: a pipeline output; `tags[]` (optional, `pay` only) | `pay` and `config` run; `recurring` → `unsupported`. No tags: `uncategorized`. A tag that doesn't exist is listed in the card's `new_tags` and created only if the card is approved (D76) |
+| `sequence` | `steps[]`: 1 to 8 of `{request, tags[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
 | `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
 | `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending` | `clear_pending`: below |
 | `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel` | The only way past a prompt |

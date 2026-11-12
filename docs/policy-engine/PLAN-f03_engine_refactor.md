@@ -38,6 +38,7 @@ A CLI-based, AI-assisted wallet: the user types a request, and the next thing th
 | `tests/daemon.rs` on anvil | Done |
 | Groq as the wallet's model for testing (sees everything, dummy data) | Done (D75) |
 | Tags, `log`, `tx`, reconcile and clear pending on the socket; hashes recorded before the receipt wait | Done (D76, D77) |
+| Several pipeline outputs from one prompt (`sequence`) | Done (D78) |
 | Move recurring, multi-payee, tags, reconcile onto the daemon | Open, I38 |
 | RPM / .deb | Open, I39 |
 | Real pipeline in place of the mock | Open, I36, I40 |

@@ -312,6 +312,15 @@ impl App {
                 self.say(Who::Note, format!("pipeline output: {request}{shown}"));
                 self.send(Kind::Submit, |id| ToEngine::Submit { id, request, tags });
             }
+            Reply::Sequence(steps) => {
+                for (i, s) in steps.iter().enumerate() {
+                    self.say(
+                        Who::Note,
+                        format!("pipeline output {}/{}: {}", i + 1, steps.len(), s.request),
+                    );
+                }
+                self.send(Kind::Submit, |id| ToEngine::Sequence { id, steps });
+            }
             Reply::Query(query) => {
                 let kind = match &query {
                     Query::Sql { sql } => {
@@ -442,6 +451,12 @@ impl App {
                     if let Some(txs) = data.get("txs") {
                         self.say(Who::Wallet, show_txs(txs));
                     }
+                    if data.get("steps").is_some() {
+                        self.say(Who::Wallet, show_steps(&data["steps"]));
+                    }
+                    if matches!(kind, Some(Kind::Submit)) {
+                        self.hello();
+                    }
                     return;
                 }
                 if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.groq) {
@@ -461,6 +476,7 @@ impl App {
                     Some(Kind::Tx) => show_tx(&data),
                     Some(Kind::Tags) => show_tags(&data),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
+                    Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
                     _ => message,
                 };
                 self.say(Who::Wallet, text);
@@ -970,6 +986,29 @@ fn show_tags(data: &Value) -> String {
         })
         .collect();
     lines.join("\n")
+}
+
+/// What each step of a sequence did.
+fn show_steps(steps: &Value) -> String {
+    steps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut line = format!(
+                "{}. {} ({})",
+                i + 1,
+                s["message"].as_str().unwrap_or(""),
+                s["code"].as_str().unwrap_or("?")
+            );
+            if let Some(txs) = s["data"].get("txs") {
+                line += &format!("\n{}", show_txs(txs));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn show_txs(txs: &Value) -> String {

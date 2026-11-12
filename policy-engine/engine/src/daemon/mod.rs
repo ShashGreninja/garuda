@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, ToEngine, VERSION};
+use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, Step, ToEngine, VERSION};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -33,6 +33,7 @@ use conn::{Conn, Outcome, Read, Stop, stop};
 
 const PASSWORD_TRIES: u32 = 3;
 const MIN_PASSWORD: usize = 8;
+const MAX_STEPS: usize = 8;
 /// How often pending payments are looked up on chain (and once at start).
 const RECONCILE_EVERY: Duration = Duration::from_secs(300);
 
@@ -164,6 +165,11 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             let r = submit(c, ctx, &id, &request, &tags);
             c.done(&id, r);
         }
+        ToEngine::Sequence { id, steps } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let r = sequence(c, ctx, &id, &steps);
+            c.done(&id, r);
+        }
         ToEngine::Admin { id, op } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
             let r = admin(c, ctx, &id, op);
@@ -187,6 +193,46 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, request: &Value, tags: &[String]) -
             "recurring payments don't run through the daemon yet",
         )),
     }
+}
+
+/// Runs each step as its own `submit` would, in order, holding the busy lock throughout so
+/// no other request lands between them. Stops at the first step that doesn't succeed: a
+/// later step (paying a payee) may depend on an earlier one (adding them).
+fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
+    // ponytail: a fixed bound keeps one prompt from queueing unbounded work; raise if needed.
+    if steps.is_empty() || steps.len() > MAX_STEPS {
+        return Err(stop(
+            "bad_request",
+            format!("a sequence has 1 to {MAX_STEPS} steps"),
+        ));
+    }
+    let mut done = Vec::with_capacity(steps.len());
+    for (i, step) in steps.iter().enumerate() {
+        match submit(c, ctx, re, &step.request, &step.tags) {
+            Ok((message, data)) => {
+                done.push(json!({"ok": true, "code": "ok", "message": message, "data": data}))
+            }
+            Err(e) => {
+                done.push(
+                    json!({"ok": false, "code": e.code, "message": e.message, "data": e.data}),
+                );
+                return Err(Stop {
+                    code: e.code,
+                    message: format!(
+                        "step {} of {} stopped ({}); the steps after it did not run",
+                        i + 1,
+                        steps.len(),
+                        e.message
+                    ),
+                    data: json!({ "steps": done }),
+                });
+            }
+        }
+    }
+    Ok((
+        format!("all {} steps done", steps.len()),
+        json!({ "steps": done }),
+    ))
 }
 
 /// Shows the proposed changes, asks yes/no, then the policy password when a change loosens

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
-use engine_proto::Query;
+use engine_proto::{Query, Step};
 use serde_json::{Value, json};
 
 use crate::pipeline::Reply;
@@ -119,6 +119,7 @@ pub fn system(directory: &Value, schema: &Value, tags: &Value, payer: Option<&st
 {{"action":"directory"}}
 {{"action":"log","since":"<7d, 24h, 2026-06-01>"|null,"month":"<2026-06>"|null,"tags":["<tag>", ...],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
 {{"action":"tags"}}
+{{"action":"steps","steps":[<a pay or config action>, ...]}}
 
 A <change> is one of:
 {{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}
@@ -133,6 +134,7 @@ Rules:
 - "What are my caps / limits" is "caps"; "who can I pay / my wallets / my payees" is "directory".
 - "Show / list my payments" is "log"; "what tags do I have" is "tags". Totals and counts stay "sql".
 - Tags: put a pay's category in "tags" when the user gives one (rent, food, ...), else []. Reuse an existing tag's exact name when one fits; a new tag is created only if the user approves the payment.
+- One message that asks for several payments or changes (e.g. "add rahul 0x... with a 5 ETH cap and send him 2 ETH") is one "steps" action, in the order they must run: the config that adds a payee before the pay to them. Only pay and config actions go in steps.
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads and adding wallets are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`).
 
 Default wallet: {}
@@ -156,6 +158,27 @@ pub fn reply(content: &str, payer: Option<&str>) -> Reply {
 
 fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
     let v: Value = serde_json::from_str(content.trim()).context("not JSON")?;
+    if v["action"] == "steps" {
+        let mut steps = Vec::new();
+        for s in v["steps"].as_array().context("\"steps\" is not a list")? {
+            match action(s, payer)? {
+                Reply::Submit(request, tags) => steps.push(Step { request, tags }),
+                _ => bail!("only pay and config actions can be steps"),
+            }
+        }
+        return Ok(match steps.len() {
+            0 => bail!("no steps"),
+            1 => {
+                let s = steps.remove(0);
+                Reply::Submit(s.request, s.tags)
+            }
+            _ => Reply::Sequence(steps),
+        });
+    }
+    action(&v, payer)
+}
+
+fn action(v: &Value, payer: Option<&str>) -> Result<Reply> {
     let field = |k: &str| v.get(k).filter(|x| !x.is_null());
     let text_list = |k: &str| -> Result<Vec<String>> {
         field(k)
@@ -297,6 +320,38 @@ mod tests {
         };
         assert_eq!(v["payees"], json!(["vinay"]), "{content}");
         assert_eq!(v["amounts"], json!(["0.01"]), "{content}");
+
+        let messages = vec![
+            messages[0].clone(),
+            json!({"role": "user", "content": "add rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC as a payee with a cap of 5 ETH and send him 2 ETH"}),
+        ];
+        let content = g.chat(&messages, true).unwrap();
+        let Reply::Sequence(steps) = reply(&content, Some("savings")) else {
+            panic!("{content}")
+        };
+        assert_eq!(steps[0].request["intent"], "config", "{content}");
+        assert_eq!(steps[1].request["payees"], json!(["rahul"]), "{content}");
+        assert_eq!(steps[1].request["amounts"], json!(["2"]), "{content}");
+    }
+
+    #[test]
+    fn several_actions_become_a_sequence() {
+        let Reply::Sequence(steps) = reply(
+            r#"{"action":"steps","steps":[
+                {"action":"config","changes":[{"change":"payee_add","name":"rahul","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","tx_cap":"5","weekly_cap":null}]},
+                {"action":"pay","payer":null,"payees":["rahul"],"amounts":["2"]}]}"#,
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(steps.len(), 2);
+        for s in &steps {
+            policy_engine::input::parse(&s.request.to_string()).unwrap();
+        }
+        assert!(matches!(
+            reply(r#"{"action":"steps","steps":[{"action":"caps"}]}"#, None),
+            Reply::Chat(_)
+        ));
     }
 
     #[test]
