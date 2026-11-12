@@ -29,6 +29,9 @@ pub enum ToEngine {
         /// exist yet is shown on the card and created only if the card is approved.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
+        /// Files stored with a `pay`'s history rows once the card is approved (D79).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     /// Several pipeline outputs from one prompt (add a payee, then pay them), run in order
     /// under one lock. Each step asks the user exactly as its own `submit` would; the first
@@ -61,6 +64,34 @@ pub struct Step {
     pub request: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file the user attached. The engine takes the type from the name's extension.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    pub filename: String,
+    /// The bytes, base64 on the wire.
+    #[serde(with = "b64")]
+    pub content: Vec<u8>,
+}
+
+mod b64 {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD
+            .decode(String::deserialize(d)?)
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -201,6 +232,8 @@ pub struct Card {
     /// Tags the payments get; `new_tags` are created if the card is approved.
     pub tags: Vec<String>,
     pub new_tags: Vec<String>,
+    /// Attached files: `name, size, sha256 prefix`, stored if the card is approved.
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -271,6 +304,10 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(s, ToEngine::Submit { ref tags, .. } if tags == &["rent"]));
+        let a: Attachment =
+            serde_json::from_value(json!({"filename": "a.txt", "content": "aGk="})).unwrap();
+        assert_eq!(a.content, b"hi");
+        assert_eq!(serde_json::to_value(&a).unwrap()["content"], "aGk=");
         let l: Query = serde_json::from_value(json!({"what": "log", "since": "7d"})).unwrap();
         assert!(matches!(
             l,

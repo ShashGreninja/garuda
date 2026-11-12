@@ -510,3 +510,11 @@ The pipeline writes either a name or an address into `payee`:
 - **No shortcut through the steps:** each step is checked against the store as it is when that step starts, so the pay sees the payee the config step just saved, and still meets its caps and its card. The pipeline output format (PIPELINE-OUTPUT.md) doesn't change: a step's `request` is one output.
 - **Wallet:** the model answers `{"action":"steps","steps":[...]}` (pay and config actions only); the mock splits a line on `;` or ` then `. Mixing in queries or admin commands is refused.
 - **Bound:** 8 steps, so one prompt can't queue unbounded work.
+
+### D79. Attachments travel on the socket and are stored by content after approval (2026-11-12)
+- **Choice:** `submit` and each `sequence` step carry `attachments[]` (`filename` and base64 `content`) for a `pay`. The engine checks them (at most 8, a plain name of 1-64 characters, not empty; the type is the extension, not something the client says), lists them on the card as `files` (name, size and the first 12 hex of the SHA-256), and only after approval writes each to `attachments/<sha256>` next to the history database (0600, temp file then rename, stored once per content). Every history row of the payment gets an `attachments` row pointing at it.
+- **Why the bytes travel on the socket:** the daemon runs as another user with `ProtectHome=yes`, so it can't read a path in the user's home, and a path would let a client name any file the engine can read.
+- **Why on the card:** the user approves what is stored with the payment. The name is limited to plain characters because the card shows it.
+- **Size:** everything has to fit the 1 MiB line; the wallet refuses more than 512 KiB in all. A chunked upload would lift that if bigger files are ever needed.
+- **The model:** the wallet sends the text of attached `.txt`, `.csv`, `.md` and `.json` files (UTF-8, up to 64 KiB each) to the model with the request, so "pay this invoice" works; other files are named with their size only. This is the D75 test build: with Groq the file text leaves the machine. The engine never shows a path over the socket (`tx` gives name, type, digest and size).
+- **Closes** INADEQUACIES #35.

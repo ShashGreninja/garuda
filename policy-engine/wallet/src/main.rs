@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use engine_proto::{Admin, Answer, Card, FromEngine, Prompt, Query, ToEngine};
+use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, ToEngine};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -85,6 +85,8 @@ fn main() -> Result<()> {
         schema: Value::Null,
         tags: Value::Null,
         thinking: false,
+        files: Vec::new(),
+        files_sent: false,
     };
     app.hello();
     let mut terminal = ratatui::init();
@@ -167,6 +169,10 @@ struct App {
     schema: Value,
     tags: Value,
     thinking: bool,
+    /// Attached files: shown to the model (text ones) and sent with the next payment.
+    files: Vec<Attachment>,
+    /// The files went out with a request; cleared when it succeeds, kept if it doesn't.
+    files_sent: bool,
 }
 
 /// Turns of history kept for the model.
@@ -255,6 +261,24 @@ impl App {
                     self.say(Who::Note, "Still waiting for the model…");
                 } else if !text.is_empty() {
                     self.say(Who::You, text);
+                    if let Some(path) = text.strip_prefix("attach ") {
+                        match read_attachment(path) {
+                            Ok(a) if total(&self.files) + a.content.len() > MAX_ATTACH => {
+                                self.say(Who::Error, too_big())
+                            }
+                            Ok(a) => {
+                                self.say(Who::Note, format!("attached {}", file_label(&a)));
+                                self.files.push(a);
+                            }
+                            Err(e) => self.say(Who::Error, format!("{e:#}")),
+                        }
+                        return Ok(true);
+                    }
+                    if text == "detach" {
+                        self.files.clear();
+                        self.say(Who::Note, "no files attached");
+                        return Ok(true);
+                    }
                     match &self.groq {
                         Some(_) if !pipeline::is_command(text) => self.ask_model(text),
                         _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
@@ -276,7 +300,18 @@ impl App {
             "content": llm::system(&self.directory, &self.schema, &self.tags, self.payer.as_deref()),
         })];
         messages.extend(self.history.iter().cloned());
-        messages.push(json!({"role": "user", "content": text}));
+        let mut content = text.to_string();
+        for f in &self.files {
+            content += &match readable(f) {
+                Some(body) => format!("\n\nAttached file {}:\n{body}", f.filename),
+                None => format!(
+                    "\n\nAttached file {} ({} bytes, not shown)",
+                    f.filename,
+                    f.content.len()
+                ),
+            };
+        }
+        messages.push(json!({"role": "user", "content": content}));
         self.thinking = true;
         let (tx, text) = (self.tx.clone(), text.to_string());
         std::thread::spawn(move || {
@@ -304,15 +339,24 @@ impl App {
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
             Reply::Submit(request, tags) => {
+                let attachments = self.files_for(&request);
                 let shown = if tags.is_empty() {
                     String::new()
                 } else {
                     format!("  tags {}", tags.join(", "))
                 };
                 self.say(Who::Note, format!("pipeline output: {request}{shown}"));
-                self.send(Kind::Submit, |id| ToEngine::Submit { id, request, tags });
+                self.send(Kind::Submit, |id| ToEngine::Submit {
+                    id,
+                    request,
+                    tags,
+                    attachments,
+                });
             }
-            Reply::Sequence(steps) => {
+            Reply::Sequence(mut steps) => {
+                for s in &mut steps {
+                    s.attachments = self.files_for(&s.request);
+                }
                 for (i, s) in steps.iter().enumerate() {
                     self.say(
                         Who::Note,
@@ -351,6 +395,15 @@ impl App {
                 Err(e) => self.say(Who::Error, format!("{e:#}")),
             },
         }
+    }
+
+    /// The attached files, for a `pay`; nothing for anything else.
+    fn files_for(&mut self, request: &Value) -> Vec<Attachment> {
+        if request["intent"] != "pay" || self.files.is_empty() {
+            return vec![];
+        }
+        self.files_sent = true;
+        self.files.clone()
     }
 
     fn engine(&mut self, m: FromEngine) {
@@ -454,6 +507,8 @@ impl App {
                     if data.get("steps").is_some() {
                         self.say(Who::Wallet, show_steps(&data["steps"]));
                     }
+                    // Kept attached for a retry.
+                    self.files_sent = false;
                     if matches!(kind, Some(Kind::Submit)) {
                         self.hello();
                     }
@@ -467,6 +522,10 @@ impl App {
                         let answer = groq.chat(&messages, false).map_err(|e| format!("{e:#}"));
                         let _ = tx.send(Ev::Answer(answer));
                     });
+                }
+                if matches!(kind, Some(Kind::Submit)) && std::mem::take(&mut self.files_sent) {
+                    self.files.clear();
+                    self.say(Who::Note, "the attached files were stored with the payment");
                 }
                 let text = match kind {
                     Some(Kind::Sql(_)) => show_rows(&data),
@@ -603,7 +662,12 @@ impl App {
             Paragraph::new(format!("> {}", self.input)).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(" Ask (Esc quits) "),
+                    .title(if self.files.is_empty() {
+                        " Ask (Esc quits) ".to_string()
+                    } else {
+                        let names: Vec<String> = self.files.iter().map(file_label).collect();
+                        format!(" Ask (Esc quits) · 📎 {} ", names.join(", "))
+                    }),
             ),
             input,
         );
@@ -754,6 +818,9 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
         })
         .collect();
     l.push(row("Tags", tags.join(", ")));
+    for f in &c.files {
+        l.push(row("File", f.clone()));
+    }
     l.push(row(
         "Total",
         format!("{} ETH + gas up to {} ETH", c.total_eth, c.max_fee_eth),
@@ -781,13 +848,62 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-fn read_keystore(path: &str) -> Result<Value> {
-    let path = match path.strip_prefix("~/") {
+/// Everything attached at once: under the socket's 1 MiB line once base64-encoded.
+// ponytail: one-line transfer; a chunked upload if bigger files are ever needed.
+const MAX_ATTACH: usize = 512 * 1024;
+/// Text files up to this size go to the model with the request.
+const MAX_MODEL_TEXT: usize = 64 * 1024;
+
+fn total(files: &[Attachment]) -> usize {
+    files.iter().map(|f| f.content.len()).sum()
+}
+
+fn too_big() -> String {
+    format!("attachments are limited to {} KB in all", MAX_ATTACH / 1024)
+}
+
+fn file_label(a: &Attachment) -> String {
+    format!("{} {} KB", a.filename, a.content.len().div_ceil(1024))
+}
+
+/// The text the model may read: .txt, .csv, .md and .json files that are UTF-8 and small.
+fn readable(a: &Attachment) -> Option<&str> {
+    let ext = a.filename.rsplit_once('.')?.1.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "txt" | "csv" | "md" | "json") || a.content.len() > MAX_MODEL_TEXT {
+        return None;
+    }
+    std::str::from_utf8(&a.content).ok()
+}
+
+/// `attach <path>`: a typed, pasted or dragged path (quotes and `~/` are fine).
+fn read_attachment(path: &str) -> Result<Attachment> {
+    let path = expand(path.trim().trim_matches(|c| c == '\'' || c == '"'))?;
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("not a file name")?
+        .to_string();
+    let len = std::fs::metadata(&path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .len();
+    if len as usize > MAX_ATTACH {
+        bail!("{} is {} KB; {}", filename, len / 1024, too_big());
+    }
+    let content = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(Attachment { filename, content })
+}
+
+fn expand(path: &str) -> Result<PathBuf> {
+    Ok(match path.strip_prefix("~/") {
         Some(rest) => {
             PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(rest)
         }
         None => PathBuf::from(path),
-    };
+    })
+}
+
+fn read_keystore(path: &str) -> Result<Value> {
+    let path = expand(path)?;
     let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_slice(&bytes)
         .with_context(|| format!("{} is not a keystore file", path.display()))
@@ -1033,6 +1149,32 @@ fn show_txs(txs: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn attachments_are_read_and_bounded() {
+        let dir = std::env::temp_dir().join(format!("wallet-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("invoice.csv");
+        std::fs::write(&small, "payee,amount\nrahul,2\n").unwrap();
+        let a = read_attachment(&format!("'{}'", small.display())).unwrap();
+        assert_eq!(a.filename, "invoice.csv");
+        assert_eq!(readable(&a), Some("payee,amount\nrahul,2\n"));
+        let big = dir.join("big.bin");
+        std::fs::write(&big, vec![0u8; MAX_ATTACH + 1]).unwrap();
+        assert!(read_attachment(big.to_str().unwrap()).is_err());
+        assert_eq!(
+            readable(
+                &read_attachment(small.to_str().unwrap())
+                    .map(|mut a| {
+                        a.filename = "x.pdf".into();
+                        a
+                    })
+                    .unwrap()
+            ),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn gwei_is_shown_exactly_in_eth() {

@@ -33,6 +33,7 @@ pub const HELP: &str = "Try:
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
   pending   clear pending
+  attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
   set password   allow reads   deny reads   quit";
@@ -70,7 +71,11 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     let mut steps = Vec::new();
     for p in parts {
         match one(p, default_payer) {
-            Reply::Submit(request, tags) => steps.push(Step { request, tags }),
+            Reply::Submit(request, tags) => steps.push(Step {
+                request,
+                tags,
+                attachments: vec![],
+            }),
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
             _ => {
                 return Reply::Chat(format!(

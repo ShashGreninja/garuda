@@ -15,7 +15,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Admin, Answer, FromEngine, Prompt, Query, Step, ToEngine};
+use engine_proto::{Admin, Answer, Attachment, FromEngine, Prompt, Query, Step, ToEngine};
 use policy_engine::daemon;
 use policy_engine::types::Network;
 use serde_json::{Value, json};
@@ -130,9 +130,23 @@ impl Client {
     }
 
     fn submit_tagged(&mut self, request: Value, tags: &[&str]) -> FromEngine {
+        self.submit_with(request, tags, vec![])
+    }
+
+    fn submit_with(
+        &mut self,
+        request: Value,
+        tags: &[&str],
+        attachments: Vec<Attachment>,
+    ) -> FromEngine {
         let id = self.id();
         let tags = tags.iter().map(|t| t.to_string()).collect();
-        self.send(&ToEngine::Submit { id, request, tags });
+        self.send(&ToEngine::Submit {
+            id,
+            request,
+            tags,
+            attachments,
+        });
         self.recv()
     }
 
@@ -407,7 +421,15 @@ fn daemon_end_to_end() {
     // A payment: the card, a wrong keystore password, then the right one. `new1` is new: it
     // is on the card and created only on approval.
     let before = balance(&url, VINAY);
-    let p = c.submit_tagged(pay("0.01"), &["Rent", "new1", "rent"]);
+    let invoice = Attachment {
+        filename: "invoice.csv".into(),
+        content: b"payee,amount\nvinay,0.01\n".to_vec(),
+    };
+    let p = c.submit_with(
+        pay("0.01"),
+        &["Rent", "new1", "rent"],
+        vec![invoice.clone()],
+    );
     let Prompt::Approve {
         card,
         wrong_tries: 0,
@@ -428,6 +450,9 @@ fn daemon_end_to_end() {
     );
     // Asked on a second connection: this one is at the card.
     assert!(!tag_names(&mut Client::connect(&socket)).contains(&"new1".to_string()));
+    assert!(card.files[0].starts_with("invoice.csv, 24 bytes, sha256 "));
+    // Nothing is stored before approval.
+    assert!(!home.0.join("state/attachments").exists());
 
     // A second client is answered while the first waits at the card.
     let mut other = Client::connect(&socket);
@@ -441,7 +466,32 @@ fn daemon_end_to_end() {
     let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
     assert_eq!(tx["transaction"]["tags"], json!(["new1", "rent"]));
-    assert_eq!(tx["attachments"], json!([]));
+    // Stored once by content, readable only by the engine; the socket never gives the path.
+    let sha = tx["attachments"][0]["sha256"].as_str().unwrap();
+    assert_eq!(
+        tx["attachments"],
+        json!([{"filename": "invoice.csv", "filetype": "csv", "sha256": sha, "size": 24}])
+    );
+    let stored = home.0.join("state/attachments").join(sha);
+    assert_eq!(std::fs::read(&stored).unwrap(), invoice.content);
+    assert_eq!(
+        std::fs::metadata(&stored).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Attachments go with a payment only; a bad name is refused before anything is asked.
+    let bad = |filename: &str| Attachment {
+        filename: filename.into(),
+        content: b"x".to_vec(),
+    };
+    let tag_add = json!({"intent": "config", "changes": [{"change": "tag_add", "name": "x"}]});
+    assert_eq!(
+        done(c.submit_with(tag_add, &[], vec![bad("a.txt")])).1,
+        "bad_request"
+    );
+    assert_eq!(
+        done(c.submit_with(pay("0.01"), &[], vec![bad("../etc/passwd")])).1,
+        "bad_request"
+    );
     assert!(tag_names(&mut c).contains(&"new1".to_string()));
     assert_eq!(
         balance(&url, VINAY) - before,
@@ -560,10 +610,12 @@ fn daemon_end_to_end() {
                 {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
             ]}),
             tags: vec![],
+            attachments: vec![],
         },
         Step {
             request: json!({"intent": "pay", "payer": "savings", "payees": ["rahul"], "amounts": ["0.02"]}),
             tags: vec!["rent".into()],
+            attachments: vec![],
         },
     ];
     let p = c.sequence(steps.clone());

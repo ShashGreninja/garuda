@@ -135,6 +135,7 @@ Rules:
 - "Show / list my payments" is "log"; "what tags do I have" is "tags". Totals and counts stay "sql".
 - Tags: put a pay's category in "tags" when the user gives one (rent, food, ...), else []. Reuse an existing tag's exact name when one fits; a new tag is created only if the user approves the payment.
 - One message that asks for several payments or changes (e.g. "add rahul 0x... with a 5 ETH cap and send him 2 ETH") is one "steps" action, in the order they must run: the config that adds a payee before the pay to them. Only pay and config actions go in steps.
+- The user may attach files (an invoice, a bill); their text follows the message after "Attached file". Take the payee and amount from them when the user asks to pay "this". The files are stored with the payment by the wallet; never put them in your answer.
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads and adding wallets are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`).
 
 Default wallet: {}
@@ -162,7 +163,11 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
         let mut steps = Vec::new();
         for s in v["steps"].as_array().context("\"steps\" is not a list")? {
             match action(s, payer)? {
-                Reply::Submit(request, tags) => steps.push(Step { request, tags }),
+                Reply::Submit(request, tags) => steps.push(Step {
+                    request,
+                    tags,
+                    attachments: vec![],
+                }),
                 _ => bail!("only pay and config actions can be steps"),
             }
         }
@@ -332,6 +337,18 @@ mod tests {
         assert_eq!(steps[0].request["intent"], "config", "{content}");
         assert_eq!(steps[1].request["payees"], json!(["rahul"]), "{content}");
         assert_eq!(steps[1].request["amounts"], json!(["2"]), "{content}");
+
+        // What the wallet sends with an attached text file.
+        let messages = vec![
+            messages[0].clone(),
+            json!({"role": "user", "content": "pay this invoice\n\nAttached file invoice.csv:\npayee,amount_eth\nvinay,0.03\n"}),
+        ];
+        let content = g.chat(&messages, true).unwrap();
+        let Reply::Submit(v, _) = reply(&content, Some("savings")) else {
+            panic!("{content}")
+        };
+        assert_eq!(v["payees"], json!(["vinay"]), "{content}");
+        assert_eq!(v["amounts"], json!(["0.03"]), "{content}");
     }
 
     #[test]

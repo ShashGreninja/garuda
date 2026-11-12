@@ -4,12 +4,15 @@
 //! approval card (the keystore password approves and signs) → write-ahead → `cast publish`
 //! → receipts. Adapted from WinSol's `review` flow, which signed in the extension.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 use alloy_primitives::U256;
 use anyhow::anyhow;
-use engine_proto::{Answer, Card, CardPayment, Prompt};
+use engine_proto::{Answer, Attachment, Card, CardPayment, Prompt};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
@@ -32,6 +35,7 @@ pub fn run(
     req: PayRequest,
     sha256: String,
     tags: &[String],
+    attachments: &[Attachment],
 ) -> Outcome {
     // Holds the store's lock for this request only; queries read without it.
     let mut store = Store::open(&ctx.store_path)?;
@@ -54,11 +58,22 @@ pub fn run(
         .collect::<Result<_, _>>()?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let (tags, new_tags) = sort_tags(&history, tags)?;
+    let files = check_files(attachments)?;
     let unsigned = build_unsigned(&txs, &pres, &ctx.net, &payer)?;
-    let card = card(&ctx.net, &payer, &txs, &pres, &tags, &new_tags);
+    let mut card = card(&ctx.net, &payer, &txs, &pres, &tags, &new_tags);
+    card.files = files.iter().map(File::line).collect();
     let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
     for t in &new_tags {
         history.add_tag(t)?;
+    }
+    // Stored before anything is written or sent, so a failure here sends nothing.
+    let dir = ctx
+        .db_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("attachments");
+    for f in &files {
+        f.store(&dir)?;
     }
     publish(
         c,
@@ -70,7 +85,98 @@ pub fn run(
         &pres,
         &signed,
         &tags,
+        (&files, &dir),
     )
+}
+
+/// Most files one payment can carry. Their total size is bounded by the socket's line.
+const MAX_FILES: usize = 8;
+
+/// An attachment the engine accepted: a plain display name and a type from its extension.
+struct File<'a> {
+    name: String,
+    filetype: String,
+    sha256: String,
+    bytes: &'a [u8],
+}
+
+impl File<'_> {
+    fn line(&self) -> String {
+        format!(
+            "{}, {} bytes, sha256 {}",
+            self.name,
+            self.bytes.len(),
+            &self.sha256[..12]
+        )
+    }
+
+    /// Writes `dir/<sha256>` (0600) once: the same content is stored once however often it
+    /// is attached. Written under a temporary name first, so a crash leaves no partial file.
+    fn store(&self, dir: &Path) -> anyhow::Result<()> {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let path = dir.join(&self.sha256);
+        if path.exists() {
+            return Ok(());
+        }
+        let tmp = dir.join(format!("{}.tmp", self.sha256));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(self.bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+}
+
+/// The name is shown on the card, so only plain characters; the type comes from the
+/// extension, not from the client.
+fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
+    if attachments.len() > MAX_FILES {
+        return Err(stop(
+            "bad_request",
+            format!("at most {MAX_FILES} files per payment"),
+        ));
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ');
+    attachments
+        .iter()
+        .map(|a| {
+            let name = a.filename.trim();
+            if name.is_empty()
+                || name.len() > 64
+                || name.starts_with('.')
+                || !name.chars().all(plain)
+            {
+                return Err(stop(
+                    "bad_request",
+                    format!(
+                        "file name {:?}: use 1-64 of a-z, 0-9, space, . _ -",
+                        a.filename
+                    ),
+                ));
+            }
+            if a.content.is_empty() {
+                return Err(stop("bad_request", format!("{name} is empty")));
+            }
+            let filetype = match name.rsplit_once('.') {
+                Some((_, ext)) if !ext.is_empty() => ext.to_ascii_lowercase(),
+                _ => "bin".into(),
+            };
+            Ok(File {
+                name: name.to_string(),
+                filetype,
+                sha256: alloy_primitives::hex::encode(Sha256::digest(&a.content)),
+                bytes: &a.content,
+            })
+        })
+        .collect()
 }
 
 /// The request's tags, normalised and deduplicated (none: `uncategorized`), and which of
@@ -255,6 +361,7 @@ fn card(
         })),
         tags: tags.to_vec(),
         new_tags: new_tags.to_vec(),
+        files: Vec::new(),
     }
 }
 
@@ -323,6 +430,7 @@ fn publish(
     pres: &[Preflight],
     raws: &[String],
     tags: &[String],
+    (files, dir): (&[File<'_>], &Path),
 ) -> Outcome {
     let net = &ctx.net;
     history.import_legacy(&store.data.ledger)?;
@@ -359,6 +467,18 @@ fn publish(
             approver: c.peer.as_deref(),
             tags,
         })?);
+    }
+    for row in &rows {
+        for f in files {
+            history.add_attachment(
+                row,
+                &f.name,
+                &f.filetype,
+                &dir.join(&f.sha256),
+                &f.sha256,
+                f.bytes.len(),
+            )?;
+        }
     }
     let mut entries = Vec::with_capacity(txs.len());
     for (tx, row) in txs.iter().zip(&rows) {

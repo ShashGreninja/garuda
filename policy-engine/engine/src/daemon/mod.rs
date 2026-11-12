@@ -160,9 +160,19 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 .map_err(|e| stop("refused", format!("{e:#}")));
             c.done(&id, r);
         }
-        ToEngine::Submit { id, request, tags } => {
+        ToEngine::Submit {
+            id,
+            request,
+            tags,
+            attachments,
+        } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-            let r = submit(c, ctx, &id, &request, &tags);
+            let step = Step {
+                request,
+                tags,
+                attachments,
+            };
+            let r = submit(c, ctx, &id, &step);
             c.done(&id, r);
         }
         ToEngine::Sequence { id, steps } => {
@@ -182,11 +192,14 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     }
 }
 
-fn submit(c: &mut Conn, ctx: &Ctx, re: &str, request: &Value, tags: &[String]) -> Outcome {
-    let text = request.to_string();
+fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
+    let text = step.request.to_string();
     let sha256 = alloy_primitives::hex::encode(Sha256::digest(text.as_bytes()));
     match input::parse(&text).map_err(|e| stop("bad_request", format!("{e:#}")))? {
-        Request::Pay(r) => pay::run(c, ctx, re, r, sha256, tags),
+        Request::Pay(r) => pay::run(c, ctx, re, r, sha256, &step.tags, &step.attachments),
+        _ if !step.attachments.is_empty() => {
+            Err(stop("bad_request", "attachments go with a payment"))
+        }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(_) => Err(stop(
             "unsupported",
@@ -208,7 +221,7 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
     }
     let mut done = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
-        match submit(c, ctx, re, &step.request, &step.tags) {
+        match submit(c, ctx, re, step) {
             Ok((message, data)) => {
                 done.push(json!({"ok": true, "code": "ok", "message": message, "data": data}))
             }

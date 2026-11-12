@@ -65,6 +65,8 @@ To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. A t
 
 One line can hold several requests. With Groq, "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" becomes two steps; with the mock, separate them with `;` or `then`. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
 
+To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
+
 ## Create a keystore account
 
 Keys stay in Foundry keystores. The daemon decrypts one in memory only while signing a payment you approved, with the password you typed on the card (D74). The command-line path below passes the keystore name to `cast --account` instead, and `cast` decrypts and signs.

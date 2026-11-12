@@ -654,6 +654,32 @@ impl Writer {
 
     /// Puts the hash on a pending row whose send failed after broadcast, so `reconcile` can
     /// check it later. Never touches a settled row or overwrites a hash (D67).
+    /// Records a file stored with a payment (the daemon keeps the bytes at `path`).
+    pub fn add_attachment(
+        &mut self,
+        tx_id: &str,
+        filename: &str,
+        filetype: &str,
+        path: &Path,
+        sha256: &str,
+        size: usize,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO attachments (attachment_id, tx_id, filename, filetype, path, sha256, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                next_id("att"),
+                tx_id,
+                filename,
+                filetype,
+                path.to_string_lossy(),
+                sha256,
+                size as i64
+            ],
+        )?;
+        lock_down(&self.path)
+    }
+
     pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
         let changed = self.conn.execute(
             "UPDATE transactions SET tx_hash = ?2
