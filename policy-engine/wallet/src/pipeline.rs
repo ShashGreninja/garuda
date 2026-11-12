@@ -32,6 +32,20 @@ pub const HELP: &str = "Try:
   add wallet savings ~/.foundry/keystores/savings
   set password   allow reads   deny reads   quit";
 
+/// Commands handled here even when a model is set, so no model output can turn on reads,
+/// set a password or add a wallet: the user types these themselves.
+pub fn is_command(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    let w: Vec<&str> = lower.split_whitespace().collect();
+    matches!(
+        w.as_slice(),
+        ["help" | "?"]
+            | ["set", "password"]
+            | ["allow" | "deny", "reads"]
+            | ["add", "wallet", _, _]
+    )
+}
+
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     let lower = text.trim().to_lowercase();
     let w: Vec<&str> = lower.split_whitespace().collect();
@@ -221,6 +235,12 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
+        for cmd in ["allow reads", "Set Password", "add wallet s /k", "help"] {
+            assert!(is_command(cmd), "{cmd}");
+        }
+        for text in ["please allow reads for me", "pay vinay 0.01"] {
+            assert!(!is_command(text), "{text}");
+        }
         assert!(matches!(
             interpret("what's the weather", None),
             Reply::Chat(_)

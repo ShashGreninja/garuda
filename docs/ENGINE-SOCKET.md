@@ -75,3 +75,4 @@ Three wrong passwords end the request (`wrong_password`). A prompt waits at most
 - Read passwords without echo, send them once, wipe the buffer. Never log them or put them in a model's context.
 - Show query rows and the SQL to the user; never send rows back to the model.
 - Warn the user before sending a prompt to a non-local model (I36).
+- Exception: the test wallet with a Groq key (D75) sends rows to the model and does not warn, for dummy data only.

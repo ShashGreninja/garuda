@@ -36,6 +36,7 @@ A CLI-based, AI-assisted wallet: the user types a request, and the next thing th
 | `wallet` TUI and mock pipeline | Done |
 | `setup-engine-user.sh` + `policy-engine.service`, `demo.sh` | Done (the setup script is not run in CI: it needs root) |
 | `tests/daemon.rs` on anvil | Done |
+| Groq as the wallet's model for testing (sees everything, dummy data) | Done (D75) |
 | Move recurring, multi-payee, tags, reconcile onto the daemon | Open, I38 |
 | RPM / .deb | Open, I39 |
 | Real pipeline in place of the mock | Open, I36, I40 |

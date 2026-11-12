@@ -1,0 +1,276 @@
+//! Groq as the pipeline's model, for testing (D75). It turns what the user typed into one
+//! JSON action, which `reply` maps onto the same `Reply` the mock produces; the engine still
+//! checks everything. The model never produces admin requests: those are fixed commands
+//! (`pipeline::is_command`) that never reach it. It never sees a password.
+//!
+//! Test build: it sees the directory, the history schema and query rows (D75). The real
+//! pipeline (I36) replaces this.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, anyhow, bail};
+use engine_proto::Query;
+use serde_json::{Value, json};
+
+use crate::pipeline::Reply;
+
+const URL: &str = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
+
+#[derive(Clone)]
+pub struct Groq {
+    key: String,
+    pub model: String,
+}
+
+impl Groq {
+    /// `GROQ_API_KEY`, else `~/.config/wallet/groq.key`. None: the wallet uses the mock.
+    pub fn from_env() -> Option<Groq> {
+        let key = std::env::var("GROQ_API_KEY").ok().or_else(|| {
+            let home = std::env::var_os("HOME")?;
+            std::fs::read_to_string(PathBuf::from(home).join(".config/wallet/groq.key")).ok()
+        })?;
+        let key = key.trim().to_string();
+        // It goes into a curl config line, so nothing that could end the quoted value.
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return None;
+        }
+        let model = std::env::var("GROQ_MODEL")
+            .ok()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_MODEL.into());
+        Some(Groq { key, model })
+    }
+
+    /// One chat completion. `json`: the reply must be a JSON object.
+    /// Runs `curl` with the key in a config block on stdin, so it never shows in `ps`.
+    pub fn chat(&self, messages: &[Value], json: bool) -> Result<String> {
+        let mut body = json!({"model": self.model, "temperature": 0, "messages": messages});
+        if json {
+            body["response_format"] = json!({"type": "json_object"});
+        }
+        // Inside a quoted curl config value only `\` and `"` need escaping.
+        let body = body.to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let config = format!(
+            "url = \"{URL}\"\nheader = \"Authorization: Bearer {}\"\n\
+             header = \"Content-Type: application/json\"\ndata-binary = \"{body}\"\n",
+            self.key
+        );
+        let mut child = Command::new("curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "60",
+                "--fail-with-body",
+                "--config",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("running curl (is it installed?)")?;
+        child
+            .stdin
+            .take()
+            .context("curl stdin")?
+            .write_all(config.as_bytes())?;
+        let out = child.wait_with_output()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() {
+            let detail: String = text.chars().take(300).collect();
+            bail!(
+                "Groq call failed: {} {detail}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let v: Value = serde_json::from_str(&text).context("Groq's reply is not JSON")?;
+        v["choices"][0]["message"]["content"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("Groq's reply has no message: {}", v["error"]))
+    }
+}
+
+/// The instructions for turning a request into one action. `directory` and `schema` are the
+/// engine's answers to those queries, or null while pipeline reads are off.
+pub fn system(directory: &Value, schema: &Value, payer: Option<&str>) -> String {
+    let known = |v: &Value| {
+        if v.is_null() {
+            "(not available: pipeline reads are off; the user can type `allow reads`)".to_string()
+        } else {
+            v.to_string()
+        }
+    };
+    format!(
+        r#"You are the request interpreter of a crypto wallet on an Ethereum testnet. Read the user's message and answer with exactly one JSON object, one of:
+
+{{"action":"chat","text":"<a short answer or a question back to the user>"}}
+{{"action":"pay","payer":"<wallet name or null for the default>","payees":["<saved payee name or 0x address>"],"amounts":["<ETH as a decimal string>"]}}
+{{"action":"config","changes":[<change>, ...]}}
+{{"action":"sql","sql":"<one SQLite SELECT over the history tables>"}}
+{{"action":"caps"}}
+{{"action":"directory"}}
+
+A <change> is one of:
+{{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}
+{{"change":"payee_set_cap","name":"<name>","tx_cap":"<ETH or none>","weekly_cap":"<ETH or none>"}}  (leave out a cap that doesn't change)
+{{"change":"payee_remove","name":"<name>"}}
+{{"change":"tag_add","name":"<name>"}}
+
+Rules:
+- payees and amounts have the same length; amounts are ETH, never wei. Only one payee per pay for now.
+- Use a payee's saved name when the user names one. Never invent an address; use one only if the user typed it.
+- "How much / when / how many" questions about past payments are "sql". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
+- "What are my caps / limits" is "caps"; "who can I pay / my wallets / my payees" is "directory".
+- If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads and adding wallets are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`).
+
+Default wallet: {}
+Saved wallets and payees: {}
+History schema: {}"#,
+        payer.unwrap_or("(none yet)"),
+        known(directory),
+        known(schema),
+    )
+}
+
+/// Maps the model's JSON onto a `Reply`. Anything malformed becomes a chat line saying so.
+pub fn reply(content: &str, payer: Option<&str>) -> Reply {
+    match parse(content, payer) {
+        Ok(r) => r,
+        Err(e) => Reply::Chat(format!("The model's answer couldn't be used: {e:#}")),
+    }
+}
+
+fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
+    let v: Value = serde_json::from_str(content.trim()).context("not JSON")?;
+    let field = |k: &str| v.get(k).filter(|x| !x.is_null());
+    let text_list = |k: &str| -> Result<Vec<String>> {
+        field(k)
+            .and_then(Value::as_array)
+            .with_context(|| format!("\"{k}\" is not a list"))?
+            .iter()
+            .map(|x| match x {
+                Value::String(s) => Ok(s.clone()),
+                Value::Number(n) => Ok(n.to_string()),
+                other => bail!("\"{k}\" holds {other}"),
+            })
+            .collect()
+    };
+    Ok(match field("action").and_then(Value::as_str) {
+        Some("chat") => Reply::Chat(
+            field("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        Some("pay") => {
+            let payer = field("payer")
+                .and_then(Value::as_str)
+                .or(payer)
+                .context("no wallet to pay from; add one: add wallet <name> <keystore file>")?;
+            let (payees, amounts) = (text_list("payees")?, text_list("amounts")?);
+            if payees.is_empty() || payees.len() != amounts.len() {
+                bail!("payees and amounts don't line up");
+            }
+            Reply::Submit(json!({
+                "intent": "pay", "payer": payer, "payees": payees, "amounts": amounts,
+            }))
+        }
+        Some("config") => {
+            let changes = field("changes")
+                .filter(|c| c.as_array().is_some_and(|a| !a.is_empty()))
+                .context("no changes")?;
+            Reply::Submit(json!({"intent": "config", "changes": changes}))
+        }
+        Some("sql") => Reply::Query(Query::Sql {
+            sql: field("sql")
+                .and_then(Value::as_str)
+                .context("no sql")?
+                .to_string(),
+        }),
+        Some("caps") => Reply::Query(Query::Caps),
+        Some("directory") => Reply::Query(Query::Directory),
+        other => bail!("unknown action {other:?}"),
+    })
+}
+
+/// Messages asking for a short answer to `question` from a query's result.
+pub fn answer_messages(question: &str, sql: &str, data: &Value) -> Vec<Value> {
+    vec![
+        json!({"role": "system", "content": "You answer a wallet user's question from the result of a query over their payment history. Reply in one or two plain sentences. Columns ending in _gwei are gwei: divide by 1e9 and say ETH. If the result doesn't answer the question, say so."}),
+        json!({"role": "user", "content": json!({"question": question, "sql": sql, "result": data}).to_string()}),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_json_becomes_a_reply_the_engine_accepts() {
+        let r = reply(
+            r#"{"action":"pay","payer":null,"payees":["vinay"],"amounts":[0.01]}"#,
+            Some("savings"),
+        );
+        let Reply::Submit(v) = r else { panic!("{r:?}") };
+        assert_eq!(
+            v,
+            json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]})
+        );
+        policy_engine::input::parse(&v.to_string()).unwrap();
+
+        let Reply::Submit(v) = reply(
+            r#"{"action":"config","changes":[{"change":"tag_add","name":"rent"}]}"#,
+            None,
+        ) else {
+            panic!()
+        };
+        policy_engine::input::parse(&v.to_string()).unwrap();
+
+        assert_eq!(
+            reply(r#"{"action":"sql","sql":"SELECT 1"}"#, None),
+            Reply::Query(Query::Sql {
+                sql: "SELECT 1".into()
+            })
+        );
+    }
+
+    /// Calls Groq for real: `cargo test -p wallet -- --ignored` with a key set.
+    #[test]
+    #[ignore]
+    fn live_groq_turns_a_sentence_into_a_payment() {
+        let g = Groq::from_env().expect("no Groq key");
+        let dir = json!({"payers": [{"name": "savings", "address": "0x0000000000000000000000000000000000000001"}],
+                         "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}]});
+        let messages = vec![
+            json!({"role": "system", "content": system(&dir, &Value::Null, Some("savings"))}),
+            json!({"role": "user", "content": "send vinay a hundredth of an eth"}),
+        ];
+        let content = g.chat(&messages, true).unwrap();
+        let Reply::Submit(v) = reply(&content, Some("savings")) else {
+            panic!("{content}")
+        };
+        assert_eq!(v["payees"], json!(["vinay"]), "{content}");
+        assert_eq!(v["amounts"], json!(["0.01"]), "{content}");
+    }
+
+    #[test]
+    fn malformed_answers_become_chat() {
+        for bad in [
+            "not json",
+            r#"{"action":"admin","op":"pipeline_allow"}"#,
+            r#"{"action":"pay","payees":["vinay"],"amounts":[]}"#,
+            r#"{"action":"pay","payees":["vinay"],"amounts":["1"]}"#, // no payer at all
+            r#"{"action":"sql"}"#,
+        ] {
+            assert!(matches!(reply(bad, None), Reply::Chat(_)), "{bad}");
+        }
+    }
+}

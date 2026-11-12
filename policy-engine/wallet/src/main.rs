@@ -3,6 +3,7 @@
 //! it and asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+mod llm;
 mod pipeline;
 
 use std::collections::HashMap;
@@ -20,7 +21,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
-use serde_json::Value;
+use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
 use pipeline::Reply;
@@ -51,15 +52,17 @@ fn main() -> Result<()> {
     })?;
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
+    let engine_tx = tx.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
             if let Ok(m) = serde_json::from_str::<FromEngine>(&line) {
-                let _ = tx.send(Some(m));
+                let _ = engine_tx.send(Ev::Engine(m));
             }
         }
-        let _ = tx.send(None);
+        let _ = engine_tx.send(Ev::Closed);
     });
+    let groq = llm::Groq::from_env();
     let mut app = App {
         w: stream,
         n: 0,
@@ -75,6 +78,12 @@ fn main() -> Result<()> {
         pending: HashMap::new(),
         payer,
         ready: None,
+        tx,
+        groq,
+        history: Vec::new(),
+        directory: Value::Null,
+        schema: Value::Null,
+        thinking: false,
     };
     app.hello();
     let mut terminal = ratatui::init();
@@ -94,11 +103,29 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
-    Sql,
+    /// The question and SQL when the model wrote it: its rows go back for a short answer.
+    Sql(Option<(String, String)>),
     Caps,
     Directory,
     Submit,
     Admin,
+    /// Fetched quietly for the model's context.
+    Context(Ctx),
+}
+
+enum Ctx {
+    Directory,
+    Schema,
+}
+
+/// What reaches the event loop: engine messages and the model's answers.
+enum Ev {
+    Engine(FromEngine),
+    Closed,
+    /// The user's text and the model's raw answer to it.
+    Model(String, Result<String, String>),
+    /// A short answer from query rows.
+    Answer(Result<String, String>),
 }
 
 struct Modal {
@@ -125,13 +152,24 @@ struct App {
     pending: HashMap<String, Kind>,
     payer: Option<String>,
     ready: Option<Ready>,
+    tx: mpsc::Sender<Ev>,
+    /// None: the rule-based mock interprets instead.
+    groq: Option<llm::Groq>,
+    /// Recent turns sent to the model with each request.
+    history: Vec<Value>,
+    directory: Value,
+    schema: Value,
+    thinking: bool,
 }
+
+/// Turns of history kept for the model.
+const HISTORY: usize = 12;
 
 impl App {
     fn run(
         &mut self,
         terminal: &mut ratatui::DefaultTerminal,
-        rx: &mpsc::Receiver<Option<FromEngine>>,
+        rx: &mpsc::Receiver<Ev>,
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
@@ -142,12 +180,20 @@ impl App {
             {
                 return Ok(());
             }
-            while let Ok(m) = rx.try_recv() {
-                match m {
-                    Some(m) => self.engine(m),
-                    None => {
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    Ev::Engine(m) => self.engine(m),
+                    Ev::Closed => {
                         self.say(Who::Error, "The engine closed the connection.");
                         self.modal = None;
+                    }
+                    Ev::Model(text, answer) => self.model_answer(text, answer),
+                    Ev::Answer(answer) => {
+                        self.thinking = false;
+                        match answer {
+                            Ok(a) => self.say(Who::Wallet, a),
+                            Err(e) => self.say(Who::Error, e),
+                        }
                     }
                 }
             }
@@ -196,9 +242,16 @@ impl App {
                 if matches!(text.trim(), "quit" | "exit") {
                     return Ok(false);
                 }
-                if !text.trim().is_empty() {
-                    self.say(Who::You, text.trim());
-                    self.act(pipeline::interpret(&text, self.payer.as_deref()));
+                let text = text.trim();
+                if self.thinking {
+                    self.input = text.to_string();
+                    self.say(Who::Note, "Still waiting for the model…");
+                } else if !text.is_empty() {
+                    self.say(Who::You, text);
+                    match &self.groq {
+                        Some(_) if !pipeline::is_command(text) => self.ask_model(text),
+                        _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
+                    }
                 }
             }
             _ => {}
@@ -206,7 +259,41 @@ impl App {
         Ok(true)
     }
 
-    fn act(&mut self, reply: Reply) {
+    /// Sends `text` to the model on a worker thread; the answer arrives as `Ev::Model`.
+    fn ask_model(&mut self, text: &str) {
+        let Some(groq) = self.groq.clone() else {
+            return;
+        };
+        let mut messages = vec![json!({
+            "role": "system",
+            "content": llm::system(&self.directory, &self.schema, self.payer.as_deref()),
+        })];
+        messages.extend(self.history.iter().cloned());
+        messages.push(json!({"role": "user", "content": text}));
+        self.thinking = true;
+        let (tx, text) = (self.tx.clone(), text.to_string());
+        std::thread::spawn(move || {
+            let answer = groq.chat(&messages, true).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Ev::Model(text, answer));
+        });
+    }
+
+    fn model_answer(&mut self, text: String, answer: Result<String, String>) {
+        self.thinking = false;
+        let content = match answer {
+            Ok(c) => c,
+            Err(e) => return self.say(Who::Error, e),
+        };
+        self.history.push(json!({"role": "user", "content": text}));
+        self.history
+            .push(json!({"role": "assistant", "content": content}));
+        let excess = self.history.len().saturating_sub(HISTORY);
+        self.history.drain(..excess);
+        self.act(llm::reply(&content, self.payer.as_deref()), Some(text));
+    }
+
+    /// `question`: the user's words when the model produced `reply`.
+    fn act(&mut self, reply: Reply, question: Option<String>) {
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
             Reply::Submit(request) => {
@@ -217,11 +304,11 @@ impl App {
                 let kind = match &query {
                     Query::Sql { sql } => {
                         self.say(Who::Note, format!("SQL: {sql}"));
-                        Kind::Sql
+                        Kind::Sql(question.map(|q| (q, sql.clone())))
                     }
                     Query::Caps => Kind::Caps,
                     Query::Directory => Kind::Directory,
-                    Query::Schema => Kind::Sql,
+                    Query::Schema => Kind::Sql(None),
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -273,6 +360,20 @@ impl App {
                     chain_id,
                     pipeline_reads,
                 });
+                // The model's context: refreshed on every `ready` (after each change).
+                if self.groq.is_some() && pipeline_reads {
+                    self.send(Kind::Context(Ctx::Directory), |id| ToEngine::Query {
+                        id,
+                        query: Query::Directory,
+                    });
+                    self.send(Kind::Context(Ctx::Schema), |id| ToEngine::Query {
+                        id,
+                        query: Query::Schema,
+                    });
+                } else {
+                    self.directory = Value::Null;
+                    self.schema = Value::Null;
+                }
             }
             FromEngine::Prompt { id, prompt, .. } => {
                 let note = match &prompt {
@@ -300,8 +401,16 @@ impl App {
                 message,
                 data,
             } => {
-                self.modal = None;
                 let kind = self.pending.remove(&re);
+                if let Some(Kind::Context(which)) = kind {
+                    let data = if ok { data } else { Value::Null };
+                    match which {
+                        Ctx::Directory => self.directory = data,
+                        Ctx::Schema => self.schema = data,
+                    }
+                    return;
+                }
+                self.modal = None;
                 if !ok {
                     let text = if message.is_empty() {
                         code
@@ -314,8 +423,17 @@ impl App {
                     }
                     return;
                 }
+                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.groq) {
+                    let messages = llm::answer_messages(question, sql, &data);
+                    let (groq, tx) = (groq.clone(), self.tx.clone());
+                    self.thinking = true;
+                    std::thread::spawn(move || {
+                        let answer = groq.chat(&messages, false).map_err(|e| format!("{e:#}"));
+                        let _ = tx.send(Ev::Answer(answer));
+                    });
+                }
                 let text = match kind {
-                    Some(Kind::Sql) => show_rows(&data),
+                    Some(Kind::Sql(_)) => show_rows(&data),
                     Some(Kind::Caps) => show_caps(&data),
                     Some(Kind::Directory) => show_directory(&data),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
@@ -396,11 +514,15 @@ impl App {
         .areas(f.area());
         let status = match &self.ready {
             Some(r) => format!(
-                " wallet · {} ({}) · paying from {} · pipeline reads {}",
+                " wallet · {} ({}) · paying from {} · pipeline reads {} · {}{}",
                 r.network,
                 r.chain_id,
                 self.payer.as_deref().unwrap_or("(no wallet)"),
-                if r.pipeline_reads { "on" } else { "off" }
+                if r.pipeline_reads { "on" } else { "off" },
+                self.groq
+                    .as_ref()
+                    .map_or("mock pipeline".into(), |g| format!("groq {}", g.model)),
+                if self.thinking { " · thinking…" } else { "" }
             ),
             None => " wallet · connecting…".into(),
         };

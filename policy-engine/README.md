@@ -57,7 +57,9 @@ allow reads
 how much did I spend this week
 ```
 
-`set password` chooses the policy password, which you need to add a payee, go over a cap or loosen policy. `add wallet` asks for the keystore password to check which address the file holds, then hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer, and the rows never go back to the pipeline. Type `help` for everything else.
+`set password` chooses the policy password, which you need to add a payee, go over a cap or loosen policy. `add wallet` asks for the keystore password to check which address the file holds, then hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+
+To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`) before you start the wallet. The wallet then sends what you type to Groq, turns its answer into the same requests the mock makes, and answers history questions in a sentence under the table. `GROQ_MODEL` picks another model. Use it only with dummy data: the model sees your payees' addresses, the history schema and the rows a question returns (D75). You type `set password`, `allow reads`, `deny reads` and `add wallet` yourself, and they never go to the model.
 
 ## Create a keystore account
 
