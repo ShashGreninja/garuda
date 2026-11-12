@@ -27,6 +27,7 @@ class Candidate:
     source: str                    # e.g. "invoice.txt chunk 0"
     tainted: bool = False
     notes: tuple[str, ...] = ()
+    taint_reasons: tuple[str, ...] = ()   # fixed wording only, never document text
 
 
 class Reader(Protocol):

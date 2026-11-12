@@ -24,6 +24,7 @@ in memory are masked; anything with real values is only shown (state["reply"]).
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, trim_messages
@@ -52,11 +53,17 @@ UNCLEAR_REPLY = (
 class State(TypedDict, total=False):
     messages: Annotated[list[BaseMessage], add_messages]
     anchor: int              # index in messages where the current task's user texts start
-    consumed: list[str]      # ids of user messages used up as a pick number (not task text)
+    consumed: list[str]      # ids of user messages that are not task text: a pick number, or a chat
+                             # message sent while a task was pending (pasted text, BUG-029)
+    context_only: list[str]  # ids of user messages refused as unsupported: they still ground the
+                             # payee, but not amounts, units or the backstops (BUG-037)
     task: dict | None        # {"items": [{"utility", "call", "flags"}], "rounds", "awaiting"}
     route: dict | None
     reply: str               # shown to the user (may hold real values; never fed to a model)
     outcome: str             # chat | asked | done | stopped | error | cancelled
+
+
+PICK_ANSWER = re.compile(r"\d{1,3}")   # \d is Unicode Nd only: int() parses it; "²" and "①" are not Nd (BUG-020)
 
 
 def _norm(text: str) -> str:
@@ -84,8 +91,13 @@ def build(session: Session, checkpointer=None):
     def set_task_texts(state: State) -> None:
         msgs = state.get("messages", [])
         skip = set(state.get("consumed", []))
-        session.task_texts = [m.content for m in msgs[state.get("anchor", 0):]
-                              if isinstance(m, HumanMessage) and m.id not in skip]
+        context = set(state.get("context_only", []))
+        mine = [m for m in msgs[state.get("anchor", 0):] if isinstance(m, HumanMessage) and m.id not in skip]
+        session.task_texts = [m.content for m in mine]
+        session.unsupported_free_texts = [m.content for m in mine if m.id not in context]
+
+    def last_human_id(state: State) -> str | None:
+        return next((m.id for m in reversed(state.get("messages", [])) if isinstance(m, HumanMessage)), None)
 
     def masker() -> CloudMasker:
         d = session.directory
@@ -109,13 +121,14 @@ def build(session: Session, checkpointer=None):
         return "\n".join(lines)
 
     def finish(state: State, reply: str, outcome: str, task: dict | None, *, memory: str | None = None,
-               new_anchor: bool = False) -> Command:
+               new_anchor: bool = False, extra: dict | None = None) -> Command:
         n = len(state.get("messages", []))
         update: dict[str, Any] = {
             "messages": [AIMessage(memory if memory is not None else reply)],
             "reply": reply,
             "outcome": outcome,
             "task": task,
+            **(extra or {}),
         }
         if new_anchor:
             update["anchor"] = n + 1
@@ -126,8 +139,16 @@ def build(session: Session, checkpointer=None):
     def fail(state: State, err: PipelineError) -> Command:
         if err.code == "E_MODEL_UNAVAILABLE":     # transient: keep the task so the user can retry
             return finish(state, err.message, "error", state.get("task"), memory=err.memory)
-        keep_anchor = err.code == "E_UNSUPPORTED"  # the next message often answers "which one first?"
-        return finish(state, err.message, "error", None, new_anchor=not keep_anchor, memory=err.memory)
+        if err.code != "E_UNSUPPORTED":
+            return finish(state, err.message, "error", None, new_anchor=True, memory=err.memory)
+        # Keep the anchor: the next message often answers the reply ("which one first?",
+        # "How much ETH should I send?"). Except for "several payments", the refused message
+        # keeps grounding the payee only, so its "$5" or "usdc" can't refuse the answer too (BUG-037).
+        extra = None
+        last_id = last_human_id(state)
+        if err.params.get("reason") != "multiple_payments" and last_id is not None:
+            extra = {"context_only": [*state.get("context_only", []), last_id]}
+        return finish(state, err.message, "error", None, memory=err.memory, extra=extra)
 
     def cancelled(state: State) -> Command:
         return finish(state, PipelineError("E_CANCELLED").message, "cancelled", None, new_anchor=True)
@@ -164,12 +185,11 @@ def build(session: Session, checkpointer=None):
                 return Command(goto="route")
             return Command(goto="check", update={"task": {**task, "items": items, "awaiting": None}})
         if awaiting["kind"] == "pick":
-            if answer.isdigit() and 1 <= int(answer) <= awaiting["n"]:
+            if PICK_ANSWER.fullmatch(answer) and 1 <= int(answer) <= awaiting["n"]:
                 session.picks[awaiting["handle"]] = int(answer) - 1
-                last_id = next(m.id for m in reversed(state["messages"]) if isinstance(m, HumanMessage))
                 return Command(goto="check", update={
                     "task": {**task, "awaiting": None},
-                    "consumed": [*state.get("consumed", []), last_id],
+                    "consumed": [*state.get("consumed", []), last_human_id(state)],
                 })
             return Command(goto="route")
         if awaiting["kind"] == "batch":
@@ -197,19 +217,22 @@ def build(session: Session, checkpointer=None):
         mode = data["mode"]
         utilities = list(dict.fromkeys(u for u in data.get("utilities", []) if u in session.registry.utilities))
         pending_q = ((task or {}).get("awaiting") or {}).get("question")
+        # A chat or unclear message sent while a task is pending (often pasted text) is not
+        # part of the task: it must not ground the payee or the amount (BUG-029).
+        not_task = {"consumed": [*state.get("consumed", []), last_human_id(state)]} if task else None
         if mode == "chat":
             reply = (data.get("reply") or "").strip()[:1200] or "Okay."
             if pending_q:
                 reply += f"\n\n(Still waiting on your earlier request: {pending_q})"
-            return finish(state, reply, "chat", task, new_anchor=task is None)
+            return finish(state, reply, "chat", task, new_anchor=task is None, extra=not_task)
         if mode == "cancel":
             if task:
                 return cancelled(state)
-            return finish(state, "Okay, there's nothing in progress.", "chat", None)
+            return finish(state, "Okay, there's nothing in progress.", "chat", None, new_anchor=True)
         if mode == "unclear" or (not utilities and not task):
             if pending_q:
-                return finish(state, pending_q, "asked", task)
-            return finish(state, UNCLEAR_REPLY, "chat", task, new_anchor=task is None)
+                return finish(state, pending_q, "asked", task, extra=not_task)
+            return finish(state, UNCLEAR_REPLY, "chat", task, new_anchor=task is None, extra=not_task)
         if not utilities:
             utilities = [it["utility"] for it in task["items"]]
         note = None

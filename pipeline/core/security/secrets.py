@@ -19,12 +19,15 @@ can pass.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 
 _HEX64 = re.compile(r"(?<![0-9A-Za-z])(?:0[xX])?[0-9a-fA-F]{64}(?![0-9A-Za-z])")
+# Hex groups of 4+ separated only by whitespace (space, newline, NBSP): a key split up (BUG-021).
+_HEX_GROUPS = re.compile(r"(?<![0-9A-Za-z])(?:0[xX])?[0-9a-fA-F]{4,}(?:\s+[0-9a-fA-F]{4,})+(?![0-9A-Za-z])")
 _XPRV = re.compile(r"\b[xtyzuv]prv[1-9A-HJ-NP-Za-km-z]{100,112}\b")
-_PEM = re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----")
+_PEM = re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----", re.IGNORECASE)
 _KEYSTORE = re.compile(r'"ciphertext"\s*:', re.IGNORECASE)
 _EXTRA_TOKENS = re.compile(
     r"(?<![A-Za-z0-9])(?:"
@@ -36,11 +39,20 @@ _EXTRA_TOKENS = re.compile(
     r")"
 )
 _PASSWORD_PHRASE = re.compile(
-    r"\b(?:password|passphrase|passwd|keystore password)\s*(?:is|=|:)\s*\S+", re.IGNORECASE
+    r"\b(?:password|passphrase|passwd|pwd|pw)\s*(?:is\b|=|:)\s*\S+"
+    r"|\bpass\s*[=:]\s*\S+"
+    # "password hunter22!": no separator, so the next word must look like one (a digit in it, 6+ chars)
+    r"|\b(?:password|passphrase|passwd|pwd|pw)\s+(?=\S*\d)\S{6,}",
+    re.IGNORECASE,
 )
 
 SEED_WINDOW = 12
 SEED_MIN_WORDS = 11  # of 12 consecutive tokens; tolerates one typo
+SEED_WIDE_WINDOW = 16
+SEED_WIDE_MIN = 12   # all 12 words with up to 4 other words between them
+# Wallets show "1. word", "1) word", "1.word", table cells, commas, hyphens: split on all of them
+# and drop the numbering before counting words (BUG-021).
+_SEED_SPLIT = re.compile(r"[\s,;|/\\.()\[\]:!?\"'<>{}*#=+_-]+")
 
 
 @dataclass(frozen=True)
@@ -67,18 +79,46 @@ def _detect_secrets_plugins() -> list[dict]:
     ]
 
 
-def _seed_phrase(text: str) -> bool:
-    words = _bip39_words()
-    tokens = [t.strip(".,;:!?\"'()[]").lower() for t in text.split()]
-    hits = [1 if (t.isalpha() and t in words) else 0 for t in tokens]
-    if len(hits) < SEED_WINDOW:
+def _window_hit(hits: list[int], window: int, need: int) -> bool:
+    if len(hits) < need:
         return False
-    run = sum(hits[:SEED_WINDOW])
-    if run >= SEED_MIN_WORDS:
+    run = sum(hits[:window])
+    if run >= need:
         return True
-    for i in range(SEED_WINDOW, len(hits)):
-        run += hits[i] - hits[i - SEED_WINDOW]
-        if run >= SEED_MIN_WORDS:
+    for i in range(window, len(hits)):
+        run += hits[i] - hits[i - window]
+        if run >= need:
+            return True
+    return False
+
+
+@lru_cache(maxsize=1)
+def _bip39_prefixes() -> frozenset[str]:
+    # Every BIP-39 English word is unique in its first 4 letters, and wallets accept the prefix.
+    return frozenset(w[:4] for w in _bip39_words())
+
+
+def _seed_phrase(text: str) -> bool:
+    words, prefixes = _bip39_words(), _bip39_prefixes()
+    tokens = [t.lower() for t in _SEED_SPLIT.split(text) if t and not t.isdigit()]
+    hits = [1 if (t.isalpha() and t in words) else 0 for t in tokens]
+    if _window_hit(hits, SEED_WINDOW, SEED_MIN_WORDS) or _window_hit(hits, SEED_WIDE_WINDOW, SEED_WIDE_MIN):
+        return True
+    # Up to two typos: 12 tokens in a row that are all BIP-39 words or share a word's 4-letter prefix,
+    # with at least 10 exact (BUG-021).
+    near = [1 if (t.isalpha() and len(t) >= 3 and (t in words or t[:4] in prefixes)) else 0 for t in tokens]
+    for i in range(0, max(0, len(tokens) - SEED_WINDOW) + 1):
+        if sum(near[i:i + SEED_WINDOW]) == SEED_WINDOW and sum(hits[i:i + SEED_WINDOW]) >= SEED_WINDOW - 2:
+            return True
+    return False
+
+
+def _split_hex_key(text: str) -> bool:
+    for m in _HEX_GROUPS.finditer(text):
+        hexes = re.sub(r"\s+", "", m.group(0))
+        if hexes[:2] in ("0x", "0X"):
+            hexes = hexes[2:]
+        if len(hexes) == 64:
             return True
     return False
 
@@ -100,7 +140,11 @@ def scan(text: str) -> Finding | None:
     """Return the first kind of secret found, or None. Never returns the secret."""
     if not text:
         return None
-    if _HEX64.search(text) or _XPRV.search(text) or _PEM.search(text) or _KEYSTORE.search(text):
+    text = unicodedata.normalize("NFKC", text)   # fullwidth or math-styled keys and words fold to ASCII
+    if _HEX64.search(text):
+        # Fail closed: a transaction hash has the same shape. Say so, so the user knows why (BUG-040).
+        return Finding("a private key (64 hex characters; if it is a transaction hash, leave it out)")
+    if _split_hex_key(text) or _XPRV.search(text) or _PEM.search(text) or _KEYSTORE.search(text):
         return Finding("a private key")
     if _seed_phrase(text):
         return Finding("a recovery (seed) phrase")

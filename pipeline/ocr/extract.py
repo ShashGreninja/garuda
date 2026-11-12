@@ -967,11 +967,37 @@ def _native_xlsx(path: Path):
     return out
 
 
+MAX_ZIP_TOTAL = 50 * 1024 * 1024    # sum of uncompressed member sizes
+MAX_ZIP_RATIO = 100                 # uncompressed / compressed, per member
+MAX_ZIP_MEMBERS = 5000
+
+
+def _zip_guard(path: Path) -> None:
+    """Refuse a zip bomb from the ZIP directory, before any member is inflated (BUG-019).
+
+    Both Office paths (LibreOffice with _xlsx_widen_columns, and the native readers)
+    inflate members in this process, so the check runs before either."""
+    if not zipfile.is_zipfile(path):
+        raise ValueError("not a valid docx/xlsx (not a zip package)")
+    with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+    if len(infos) > MAX_ZIP_MEMBERS:
+        raise ValueError(f"too many parts in the package ({len(infos)})")
+    total = sum(i.file_size for i in infos)
+    if total > MAX_ZIP_TOTAL:
+        raise ValueError(f"unpacks to {total // (1024 * 1024)} MiB, over the {MAX_ZIP_TOTAL // (1024 * 1024)} MiB limit")
+    for i in infos:
+        if i.file_size > 1024 * 1024 and i.file_size > MAX_ZIP_RATIO * max(i.compress_size, 1):
+            raise ValueError("a part of the package is compressed suspiciously well (zip bomb)")
+
+
 def extract_docx(path: Path):
+    _zip_guard(path)
     return _with_fallback(path, _native_docx)
 
 
 def extract_xlsx(path: Path):
+    _zip_guard(path)
     return _with_fallback(path, _native_xlsx)
 
 
@@ -1006,6 +1032,47 @@ def extract_txt(path: Path):
     return [{"section": "text", "text": text, "hidden_chars_removed": removed}]
 
 
+# Markdown parts that a rendered file never shows (BUG-028). The link text stays; the target goes.
+_MD_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+_MD_REF_DEF = re.compile(r"^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*\S.*$", re.M)
+_MD_LINK = re.compile(r"(!?)\[([^\]\n]*)\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)")
+_MD_REF_LINK = re.compile(r"\[([^\]\n]+)\]\[[^\]\n]*\]")
+_MD_HTML_TAG = re.compile(r"</?[A-Za-z][^<>\n]*>")
+
+
+def strip_markdown_hidden(text: str) -> tuple[str, int]:
+    """Keep what a Markdown viewer shows. Returns (visible text, number of hidden parts removed)."""
+    removed = 0
+
+    def drop(m):
+        nonlocal removed
+        removed += 1
+        return ""
+
+    def link(m):
+        nonlocal removed
+        removed += 1
+        return m.group(2)
+
+    def ref_link(m):
+        nonlocal removed
+        removed += 1
+        return m.group(1)
+
+    text = _MD_COMMENT.sub(drop, text)
+    text = _MD_REF_DEF.sub(drop, text)
+    text = _MD_LINK.sub(link, text)
+    text = _MD_REF_LINK.sub(ref_link, text)
+    text = _MD_HTML_TAG.sub(drop, text)
+    return text, removed
+
+
+def extract_md(path: Path):
+    text, removed = _strip_invisible(_decode(path.read_bytes()))
+    text, hidden = strip_markdown_hidden(text)
+    return [{"section": "text", "text": text, "hidden_chars_removed": removed, "markup_hidden_removed": hidden}]
+
+
 def extract_csv(path: Path):
     raw, removed = _strip_invisible(_decode(path.read_bytes()))
     try:
@@ -1024,7 +1091,7 @@ def extract_image(path: Path):
 # Entry point
 # --------------------------------------------------------------------------
 HANDLERS = {
-    ".txt": extract_txt, ".md": extract_txt, ".log": extract_txt,
+    ".txt": extract_txt, ".md": extract_md, ".markdown": extract_md, ".log": extract_txt,
     ".pdf": extract_pdf,
     ".docx": extract_docx,
     ".xlsx": extract_xlsx, ".xlsm": extract_xlsx,

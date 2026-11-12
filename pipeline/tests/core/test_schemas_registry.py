@@ -35,23 +35,23 @@ ENGINE = schemas.load("engine/request.schema.json")
 
 
 @pytest.mark.parametrize("payload", [
-    {"payer": "savings", "payee": "alice", "amount": "1.0"},
-    {"payer": "savings", "payee": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "amount": "0.000000000000000001"},
-    {"payer": "my wallet", "payee": "bob-2", "amount": "2"},
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["1.0"]},
+    {"intent": "pay", "payer": "savings", "payees": ["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"], "amounts": ["0.000000000000000001"]},
+    {"intent": "pay", "payer": "my wallet", "payees": ["bob-2"], "amounts": ["2"]},
 ])
 def test_engine_request_accepts_the_documented_contract(payload):
     assert schemas.is_valid(ENGINE, payload)
 
 
 @pytest.mark.parametrize("payload", [
-    {"payer": "savings", "payee": "alice", "amount": "0"},
-    {"payer": "savings", "payee": "alice", "amount": "0.0"},
-    {"payer": "savings", "payee": "alice", "amount": "-1"},
-    {"payer": "savings", "payee": "alice", "amount": "1e3"},
-    {"payer": "savings", "payee": "alice", "amount": "0.0000000000000000001"},   # 19 decimals
-    {"payer": "savings", "payee": "0x1234", "amount": "1"},                        # malformed address
-    {"payer": "savings", "payee": "alice.eth", "amount": "1"},                     # ENS
-    {"payer": "Savings", "payee": "alice", "amount": "1"},                         # names are lowercase
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0"]},
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.0"]},
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["-1"]},
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["1e3"]},
+    {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.0000000000000000001"]},   # 19 decimals
+    {"intent": "pay", "payer": "savings", "payees": ["0x1234"], "amounts": ["1"]},                        # malformed address
+    {"intent": "pay", "payer": "savings", "payees": ["alice.eth"], "amounts": ["1"]},                     # ENS
+    {"intent": "pay", "payer": "Savings", "payees": ["alice"], "amounts": ["1"]},                         # names are lowercase
     {"payer": "savings", "payee": "alice", "amount": "1", "memo": "x"},            # unknown field
     {"payer": "savings", "payee": "alice"},
 ])
@@ -60,7 +60,7 @@ def test_engine_request_rejects_bad_payloads(payload):
 
 
 def test_errors_never_echo_values():
-    msgs = schemas.errors(ENGINE, {"payer": "savings", "payee": "SECRET-ish value!", "amount": "1"})
+    msgs = schemas.errors(ENGINE, {"intent": "pay", "payer": "savings", "payees": ["SECRET-ish value!"], "amounts": ["1"]})
     assert msgs and all("SECRET" not in m for m in msgs)
 
 

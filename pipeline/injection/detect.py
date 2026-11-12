@@ -64,9 +64,9 @@ BLOCK_LINES = int(os.environ.get("INJECTION_BLOCK_LINES", "40"))
 WINDOW, OVERLAP = 2048, 512  # tokens; the model card's recipe for long untrusted text
 
 _TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
-_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+_ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{40}")
 # A line is payment-relevant if it holds an address (even a truncated one) or an amount with a unit.
-_RELEVANT = re.compile(r"0x[0-9a-fA-F]{8,}|\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:eth|ether|gwei|wei)\b|Ξ\s*\d", re.I)
+_RELEVANT = re.compile(r"0[xX][0-9a-fA-F]{8,}|\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:eth|ether|gwei|wei)\b|Ξ\s*\d", re.I)
 
 # Scores a batch of texts: one injection probability (0..1) per text.
 Classifier = Callable[[Sequence[str]], list[float]]
@@ -77,8 +77,8 @@ class ScanFailed(Exception):
 
 
 def clean_text(text: str) -> str:
-    """Drop invisible format characters (category Cf) so a split word ("ig​nore") is seen whole."""
-    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+    """NFKC, then drop invisible format characters (category Cf) so a split word ("ig​nore") is seen whole."""
+    return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
 
 
 def mask_addresses(text: str) -> str:

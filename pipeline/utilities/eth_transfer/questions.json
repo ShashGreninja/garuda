@@ -14,7 +14,8 @@
   "confirm_new_payee": "I don't have '{payee}' saved. Continue anyway? The policy engine will ask you for its address and offer to save it. (yes / no)",
   "confirm_own_wallet": "{payee_text} is your own wallet '{wallet}'. Send {amount} {unit} from '{payer}' to it? (yes / no)",
   "confirm_doc_amount": "You said {user_amount} {user_unit}, but the document says {doc_amount} {doc_unit}. Use the document's amount? (yes / no)",
-  "confirm_unit_mismatch": "Just to check the unit: send {amount} {unit} (not a different unit mentioned near that number)? (yes / no)",
+  "confirm_unit_mismatch": "Just to check the unit: send {amount} {unit} (your message also names a different unit)? (yes / no)",
+  "confirm_quoted": "Part of your message reads like someone else's text (quoted, forwarded or to summarise). Do you yourself want to send {amount_text} to {payee_text} from '{payer}'? (yes / no)",
   "unsupported": {
     "multiple_payments": "I can do one payment at a time for now. Which one should I do first?",
     "token": "I can only send ETH for now, not other tokens.",

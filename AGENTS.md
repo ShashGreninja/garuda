@@ -36,7 +36,7 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 ## Build and test (pipeline)
 
 ```sh
-uv sync
+uv sync --locked                                                 # uv.lock is committed (BUG-012)
 uv run pytest                                                   # offline: fake models, fake engine
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # OpenRouter, key in pipeline/.env
 uv run python -m pipeline                                       # chat

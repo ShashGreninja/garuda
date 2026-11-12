@@ -6,6 +6,7 @@ only masked text and small task records.
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -17,8 +18,14 @@ from ..core.registry import Registry
 from ..core.security import secrets
 from ..core.security.vault import Vault
 from ..readers.base import Candidate, Document
+from ..readers.document.sanitize import clean_file_name
 from ..sinks.policy_engine import Directory
 from ..utilities.base import PreparedAction
+
+
+def strip_controls(text: str) -> str:
+    """For text shown in the terminal: drop C0/C1 controls and format characters, keep newlines and tabs (BUG-032)."""
+    return "".join(c for c in text if c in "\n\t" or not unicodedata.category(c).startswith("C"))
 
 
 @dataclass
@@ -34,9 +41,16 @@ class Session:
     picks: dict[str, int] = field(default_factory=dict)
     prepared: list[PreparedAction] = field(default_factory=list)
     task_texts: list[str] = field(default_factory=list)   # masked user texts of the current task
+    # task_texts minus messages refused as unsupported (BUG-037); None means "same as task_texts"
+    unsupported_free_texts: list[str] | None = None
     emit: Callable[[str], None] = print                    # shows text to the user immediately
     injection_classifier: Callable | None = None           # tests only; None = the local model
     payee_lookups: dict[str, bool | None] = field(default_factory=dict)  # engine answers, current task only
+
+    @property
+    def amount_texts(self) -> list[str]:
+        """The texts amounts, units and the backstops are read from."""
+        return self.task_texts if self.unsupported_free_texts is None else self.unsupported_free_texts
 
     # ---- engine lookups (code only; never put into a prompt) ------------------------
     def payee_saved(self, name: str) -> bool | None:
@@ -87,7 +101,7 @@ class Session:
             raise PipelineError("E_SENSITIVE_INPUT", kind=finding.kind)
         reader = self.registry.readers["document"].handler
         handle = f"$doc{len(self.documents) + 1}"
-        self.documents[handle] = reader.load_text(handle, name, text, origin)
+        self.documents[handle] = reader.load_text(handle, clean_file_name(name), text, origin)
         return handle
 
     def add_document_file(self, path: str | Path) -> str:
@@ -103,4 +117,4 @@ class Session:
         return handle
 
     def display(self, text: str) -> str:
-        return self.vault.unmask(text)
+        return self.vault.unmask(strip_controls(text))

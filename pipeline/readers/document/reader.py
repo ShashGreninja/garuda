@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 from eth_utils import is_checksum_address, to_checksum_address
 from langchain_core.messages import HumanMessage
@@ -24,11 +24,9 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from ...core import schemas
 from ...core.errors import PipelineError
 from ...core.security.vault import ADDRESS, CloudMasker, has_checksum_casing
-
-# Matches every mask-token shape the vault/cloud masker can produce (<ADDR_1>,
-# <WALLET_2>, <PAYEE_3>, <PII_4>, <CADDR_5>, ...). Document text is untrusted and
-# must never be allowed to pose as a token that later gets unmasked to a real value.
-_MASK_TOKEN = re.compile(r"<(?:ADDR|WALLET|PAYEE|PII|CADDR)_[0-9]{1,3}>")
+# Every mask-token shape the vault/cloud masker can produce (<ADDR_1>, <WALLET_2>, ...).
+# Document text is untrusted and must never pose as a token that later gets unmasked.
+from ...core.security.vault import MASK_TOKEN as _MASK_TOKEN
 from ..base import Candidate, Document
 
 MAX_CHARS = 200_000
@@ -97,6 +95,7 @@ class DocumentReader:
             for j, item in enumerate(result.data.get("payments", [])):
                 try:
                     cand = self._validate(item, chunk, f"{doc.name} chunk {i}", doc.tainted)
+                    cand.taint_reasons = self._taint_reasons(doc)
                 except ValueError as exc:
                     diagnostics.append(f"chunk {i} item {j}: {exc}")
                     continue
@@ -112,6 +111,17 @@ class DocumentReader:
             detail = "; ".join(diagnostics[:6]) or "no payment stated"
             raise PipelineError("E_DOCUMENT", name=doc.name, detail=detail)
         return list(found.values())
+
+    @staticmethod
+    def _taint_reasons(doc: Document) -> tuple[str, ...]:
+        """Why the document is tainted, in fixed wording (BUG-035: the flag used to claim
+        hidden characters were removed from every plain-text file)."""
+        reasons = list(doc.taint_reasons)
+        if doc.removed_invisible and not any("characters were removed" in r for r in reasons):
+            reasons.append(f"{doc.removed_invisible} hidden characters were removed")
+        if doc.origin == "native-fallback":
+            reasons.append("read without a visual check")
+        return tuple(reasons)
 
     @staticmethod
     def _validate(item: dict, chunk: str, source: str, tainted: bool) -> Candidate:
@@ -130,10 +140,12 @@ class DocumentReader:
         if unit not in UNIT_WEI:
             raise ValueError("no ETH/gwei/wei unit")
         try:
-            value = Decimal(amount)
+            with localcontext() as ctx:
+                ctx.prec = 100           # exact: the default 28 digits rounds large amounts (BUG-038)
+                value = +Decimal(amount)
+                wei = value * UNIT_WEI[unit]
         except InvalidOperation as exc:  # pragma: no cover - regex guards it
             raise ValueError("amount doesn't parse") from exc
-        wei = value * UNIT_WEI[unit]
         if value <= 0 or wei != wei.to_integral_value():
             raise ValueError("amount isn't a positive whole number of wei")
         # Grounding: the model may only copy. The address must appear as a whole
@@ -163,7 +175,9 @@ class DocumentReader:
     @staticmethod
     def describe(c: Candidate) -> str:
         name = f' "{c.fields["name"]}"' if c.fields.get("name") else ""
-        flag = " [hidden characters or unverified lines were removed from this document]" if c.tainted else ""
+        flag = ""
+        if c.tainted:
+            flag = " [check this document: " + ("; ".join(c.taint_reasons) or "it could not be fully verified") + "]"
         return f'{c.fields["address"]}  {c.fields["amount"]} {c.fields["unit"]}{name}  (from {c.source}){flag}'
 
 

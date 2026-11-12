@@ -11,23 +11,32 @@ plain code:
 - own wallet as payee -> confirm; same wallet as payer and payee -> stop;
 - amounts as words, several amounts, document vs typed amount -> confirm;
 - unsupported requests (tokens, fiat, other networks, "all my ETH", schedules,
-  several payments) -> a fixed message.
-The payload is built from resolved values only and checked against
-schemas/engine/request.schema.json.
+  several payments) -> a fixed message;
+- quoted or forwarded wording ("my landlord texted: ...", "summarise this") ->
+  confirm, naming the payee and amount (BUG-030);
+- the zero address and the precompiles -> refused (BUG-043).
+Payee and payer grounding read `session.task_texts` (every user text of the
+task). Amounts, units and the backstops read `session.amount_texts`: the same
+minus a message that was refused as unsupported, so its "$5" or "usdc" can't
+fire again on the follow-up (BUG-037).
+The payload is the `pay` intent of docs/PIPELINE-OUTPUT.md, built from resolved
+values only and checked against schemas/engine/request.schema.json.
 """
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+import unicodedata
+from decimal import Decimal, InvalidOperation, localcontext
 
 from ...core import schemas
 from ...core.errors import PipelineError
 from ...core.provenance import Prov, Value
-from ...core.security.vault import TOKEN
+from ...core.security.vault import ANY_TOKEN, TOKEN
 from ..base import Check, Confirm, Missing, NeedsRead, Ok, Outcome, PreparedAction
 
 FIELDS = ("payer", "payee_kind", "payee", "amount", "amount_words", "unit")
 UNIT_WEI = {"wei": Decimal(1), "gwei": Decimal(10) ** 9, "ETH": Decimal(10) ** 18}
+UNIT_DECIMALS = {"wei": 0, "gwei": 9, "ETH": 18}
 NAME_RE = re.compile(r"^[a-z0-9 _-]{1,32}$")
 DOC_RE = re.compile(r"^\$doc[0-9]{1,2}$")
 AMOUNT_RE = re.compile(r"^(?:0|[1-9][0-9]*)?(?:\.[0-9]+)?$")
@@ -49,14 +58,50 @@ WORDS = {
     "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
     "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
 }
-# Deterministic backstops for what the planner should mark unsupported.
+# Deterministic backstops for what the planner should mark unsupported (BUG-022, BUG-039).
+_DAYS = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+_FIAT_WORDS = (r"usd|us\$|dollars?|bucks?|inr|rs\.?|rupees?|eur|euros?|gbp|pounds?|quid|yen|jpy|chf|francs?|"
+               r"cad|aud|nzd|sgd|hkd|cny|rmb|yuan|krw|brl|reais|mxn|pesos?|lira|rub|roubles?|rubles?|"
+               r"zar|aed|dirhams?|sek|nok|dkk|kronor|krona|kroner|pln|zloty|grand")
 BACKSTOPS = [
-    ("network", re.compile(r"\b(mainnet|polygon|arbitrum|optimism|bsc|binance smart chain|avalanche|solana|bitcoin|base mainnet)\b", re.I)),
-    ("token", re.compile(r"\b(usdc|usdt|dai|weth|wbtc|erc-?20|nft|nfts)\b", re.I)),
-    ("fiat", re.compile(r"[$€£₹]\s?\d|\b\d+(?:\.\d+)?\s?(usd|dollars?|inr|rupees?|eur|euros?|gbp|pounds?)\b", re.I)),
-    ("relative_amount", re.compile(r"\b(all (of )?my|half (of )?my|my (whole|entire) balance|everything i have|the rest of my|max(imum)? (amount|balance))\b", re.I)),
-    ("schedule", re.compile(r"\b(every (day|week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|monthly|weekly|each month|tomorrow|next (week|month))\b", re.I)),
+    ("network", re.compile(
+        r"\b(mainnet|polygon|matic|arbitrum|optimism|bsc|bnb chain|binance smart chain|avalanche|avax|solana|"
+        r"bitcoin|zksync|zk sync|linea|starknet|gnosis|fantom|celo|op mainnet|holesky|goerli|"
+        r"base (?:mainnet|sepolia|chain|network|l2)|(?:on|via|over) (?:base|scroll|blast|mantle|mode|taiko))\b", re.I)),
+    ("token", re.compile(
+        r"\b(usdc|usdt|dai|weth|wbtc|steth|wsteth|reth|cbeth|frxeth|usde|tether|erc-?20|erc-?721|"
+        r"nfts?|shib|pepe)\b", re.I)),
+    ("fiat", re.compile(
+        r"[$€£₹¥₩₽₺]\s?\d|\d\s?[$€£₹¥₩₽₺]"
+        rf"|\b\d+(?:[.,]\d+)?\s?(?:{_FIAT_WORDS})(?![a-z])"
+        rf"|\b(?:{_FIAT_WORDS})\s?\d", re.I)),
+    ("relative_amount", re.compile(
+        r"\b(all (of )?my|half (of )?my|my (whole|entire) balance|everything (i have|in it|in there|left)|"
+        r"the rest of (my|the)|all (of )?the (eth|ether|funds|money)|"
+        r"(remaining|whole|entire|full) balance|whatever(?:'s| is)? left|max(imum)? (amount|balance))\b"
+        r"|\d+ ?(?:%|percent) of\b", re.I)),
+    ("schedule", re.compile(
+        rf"\b(every (day|week|month|year|quarter|other|second|\d+|{_DAYS})|daily|weekly|monthly|quarterly|"
+        r"yearly|annually|semi-?annually|biweekly|bi-weekly|fortnightly|"
+        r"each (day|week|month|quarter|year)|per (day|week|month|quarter|year)|"
+        r"(once|twice|\d+ times) (a|per) (day|week|month|year)|"
+        rf"tomorrow|tonight|next (week|month|year|{_DAYS})|this (week|month|year)|later (today|on)|"
+        r"in (\d+|a|an|one|two|three|a few) (minutes?|hours?|days?|weeks?|months?)|"
+        rf"on {_DAYS}|on the \d+(st|nd|rd|th)|recurring|subscription|standing order)\b", re.I)),
 ]
+# Quoted, forwarded or "summarise this" wording (BUG-030): what follows is
+# someone else's text, so a payment it names is confirmed by name and amount.
+QUOTED = re.compile(
+    r"\b(?:texted|emailed|e-mailed|messaged|wrote|writes|says|said|forwarded|fwd|dm'?e?d|whatsapp'?e?d|"
+    r"tweeted|posted|replied)\b[^\n]{0,60}?:"
+    r"|\b(?:summari[sz]e|summary of|translate|explain|paraphrase|proofread|rewrite|rephrase|reply to|respond to|"
+    r"read (?:this|it) (?:out|back))\b"
+    r"|[\"“”«»„]"
+    r"|(?:^|[\s:(])['‘][^'’\n]*\b(?:send|pay|transfer|remit|wire)\b[^'’\n]*['’]"
+    r"|\b(?:fyi|from the (?:group )?chat|forwarded message|this (?:message|text|email|e-mail|sms|dm))\b",
+    re.I)
+# The zero address and the precompiles (0x01-0x0a, 0x100): funds sent there are lost (BUG-043).
+BURN_ADDRESSES = frozenset("0x" + format(n, "040x") for n in (0, *range(1, 0x0B), 0x100))
 
 
 def _empty_call() -> dict:
@@ -64,17 +109,43 @@ def _empty_call() -> dict:
 
 
 def _eth_string(wei: int) -> str:
-    d = (Decimal(wei) / UNIT_WEI["ETH"]).normalize()
-    s = format(d, "f")
-    return s.rstrip("0").rstrip(".") if "." in s else s
+    """Exact: integer arithmetic, so no 28-digit Decimal rounding (BUG-038)."""
+    whole, frac = divmod(wei, 10**18)
+    return f"{whole}.{frac:018d}".rstrip("0").rstrip(".") if frac else str(whole)
+
+
+def to_wei(amount: str, unit: str) -> int | None:
+    """A plain decimal string in `unit` -> exact wei, or None if it has more decimals than the unit allows."""
+    whole, _, frac = amount.partition(".")
+    frac = frac.rstrip("0")
+    digits = UNIT_DECIMALS[unit]
+    if len(frac) > digits:
+        return None
+    return int(whole or "0") * 10**digits + (int(frac.ljust(digits, "0")) if digits else 0)
+
+
+def _shown(text: str, limit: int = 40) -> str:
+    """Model-written text that goes into a question: no control or format characters, no tokens (BUG-032)."""
+    text = "".join(c for c in text if not unicodedata.category(c).startswith("C"))
+    return ANY_TOKEN.sub("", text)[:limit]
+
+
+def is_burn_address(address: str) -> bool:
+    return address.lower() in BURN_ADDRESSES
+
+
+def _exact(text: str) -> Decimal:
+    with localcontext() as ctx:
+        ctx.prec = 100
+        return +Decimal(text)
 
 
 def numbers_in(texts: list[str]) -> set[Decimal]:
     out = set()
     for t in texts:
-        for m in NUMBER_IN_TEXT.finditer(TOKEN.sub(" ", t)):
+        for m in NUMBER_IN_TEXT.finditer(ANY_TOKEN.sub(" ", t)):
             try:
-                out.add(Decimal(m.group(1)))
+                out.add(_exact(m.group(1)))
             except InvalidOperation:
                 pass
     return out
@@ -90,23 +161,26 @@ def word_numbers_in(texts: list[str]) -> dict[str, Decimal]:
 
 
 def conflicting_unit_near_value(texts: list[str], value: Decimal, unit: str) -> bool:
-    """Is the grounded number sitting right next to a DIFFERENT unit word than the
-    one chosen (e.g. "1000000 wei" while unit="ETH" because "eth" appears
-    elsewhere in the text, as in "my eth wallet")? That is a real amount/unit
-    mismatch, not merely "the unit was stated in a separate message"."""
-    for t in texts:
-        clean = TOKEN.sub(" ", t)
-        for m in NUMBER_IN_TEXT.finditer(clean):
+    """Could the amount be in a different unit than the one chosen?
+
+    True when another unit word appears anywhere in the task text and the
+    number isn't written right before the chosen unit ("1000 eth"). A
+    character window around the number missed "1000 (same unit as last time,
+    so gwei)" (BUG-017), so the whole text counts."""
+    clean = [ANY_TOKEN.sub(" ", t) for t in texts]
+    if not any(rx.search(t) for other, rx in UNIT_IN_TEXT.items() if other != unit for t in clean):
+        return False
+    for t in clean:
+        for m in NUMBER_IN_TEXT.finditer(t):
             try:
-                if Decimal(m.group(1)) != value:
+                if _exact(m.group(1)) != value:
                     continue
             except InvalidOperation:
                 continue
-            window = clean[max(0, m.start() - 12):m.end() + 12]
-            for other, rx in UNIT_IN_TEXT.items():
-                if other != unit and rx.search(window):
-                    return True
-    return False
+            rest = t[m.end():]
+            if UNIT_IN_TEXT[unit].match(rest.lstrip(" ")):
+                return False
+    return True
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:
@@ -124,10 +198,11 @@ class EthTransfer:
 
     # ---- planner output -> calls ---------------------------------------------------
     def unsupported(self, reason: str) -> PipelineError:
-        return PipelineError("E_UNSUPPORTED", detail=self.q["unsupported"].get(reason, self.q["unsupported"]["not_a_payment"]))
+        return PipelineError("E_UNSUPPORTED", reason=reason,
+                             detail=self.q["unsupported"].get(reason, self.q["unsupported"]["not_a_payment"]))
 
     def merge(self, pending: list[dict] | None, out: dict, session) -> list[dict]:
-        joined = "\n".join(session.task_texts)
+        joined = self._without_wallet_names("\n".join(session.amount_texts), session)
         for reason, rx in BACKSTOPS:
             if rx.search(joined):
                 raise self.unsupported(reason)
@@ -152,6 +227,16 @@ class EthTransfer:
         if problems:
             raise PipelineError("E_PLAN_REJECTED", detail="; ".join(problems))
         return [call]
+
+    @staticmethod
+    def _without_wallet_names(text: str, session) -> str:
+        """A wallet called "daily" or "base" is not a schedule or a network: drop
+        "from daily", "to daily" and "daily wallet" before the backstops run. A bare
+        "daily" still counts as a schedule word."""
+        for name in session.directory.wallet_names:
+            n = re.escape(name)
+            text = re.sub(rf"\b(?:from|to) (?:my |the )?(?:wallet )?{n}\b|\b{n} wallet\b", " ", text, flags=re.I)
+        return text
 
     @staticmethod
     def _normalize(call: dict) -> dict:
@@ -182,10 +267,11 @@ class EthTransfer:
         d, s = session.directory, session.settings
         wallets = d.wallet_names
         listed = ", ".join(wallets) if wallets else "your saved wallets"
-        if call.get("payer"):
-            p = call["payer"]
+        # The planner's payer counts only if the user typed it (BUG-018); otherwise default or ask.
+        p = call.get("payer")
+        if p and _contains_phrase("\n".join(session.task_texts), p):
             if d.available and p not in d.wallets:
-                return Missing(["payer"], self.q["payer_unknown"].format(payer=p, wallets=listed))
+                return Missing(["payer"], self.q["payer_unknown"].format(payer=_shown(p, 32), wallets=listed))
             return p, Prov.USER
         if d.available:
             if s.default_payer and s.default_payer in d.wallets:
@@ -206,11 +292,15 @@ class EthTransfer:
 
     def validate(self, call: dict, flags: set[str], session) -> Check:
         texts = session.task_texts
+        amount_texts = session.amount_texts
         joined = "\n".join(texts)
         kind, payee = call.get("payee_kind"), call.get("payee")
         amount, unit = call.get("amount"), call.get("unit")
-        amount_text = f"{amount} {unit}" if amount and unit else (f"{amount}" if amount else "the payment")
-        to_text = f" to {payee}" if payee and kind != "document" else ""
+        # Only well-formed values are echoed into a question; other planner text never is (BUG-032).
+        amount_ok = bool(amount) and amount != "." and AMOUNT_RE.fullmatch(amount) is not None
+        amount_text = (f"{amount} {unit}" if unit else amount) if amount_ok else "the payment"
+        payee_ok = bool(payee) and (TOKEN.fullmatch(payee) is not None or NAME_RE.fullmatch(payee) is not None)
+        to_text = f" to {payee}" if payee_ok and kind != "document" else ""
 
         # -- payee
         if not payee:
@@ -218,18 +308,21 @@ class EthTransfer:
         cand = None
         if kind == "name":
             if payee in VAGUE:
-                return Missing(["payee"], self.q["payee_vague"].format(payee=payee))
+                return Missing(["payee"], self.q["payee_vague"].format(payee=_shown(payee)))
             if payee.endswith(".eth"):
-                return Missing(["payee"], self.q["payee_ens"].format(payee=payee))
+                return Missing(["payee"], self.q["payee_ens"].format(payee=_shown(payee)))
             if not NAME_RE.fullmatch(payee):
-                return Missing(["payee"], self.q["payee_invalid"].format(payee=payee[:40]))
+                return Missing(["payee"], self.q["payee_invalid"].format(payee=_shown(payee)))
             if not _contains_phrase(joined, payee):
                 return Missing(["payee"], self.q["payee_ungrounded"].format(amount_text=amount_text))
         elif kind == "address":
-            if session.vault.get(payee) is None:
+            entry = session.vault.get(payee)
+            if entry is None:
                 raise PipelineError("E_PLAN_REJECTED", detail="the model used an address token that doesn't exist")
             if payee not in joined:
                 return Missing(["payee"], self.q["payee_ungrounded"].format(amount_text=amount_text))
+            if is_burn_address(entry.address):
+                raise PipelineError("E_BURN_ADDRESS")
         elif kind == "document":
             if payee not in session.documents:
                 raise PipelineError("E_PLAN_REJECTED", detail="the model used a document handle that doesn't exist")
@@ -243,18 +336,17 @@ class EthTransfer:
                 return Missing(["amount"], self.q["amount"].format(to_text=to_text))
             if not AMOUNT_RE.fullmatch(amount) or amount in ("", "."):
                 return Missing(["amount"], self.q["amount_ungrounded"].format(to_text=to_text))
-            value = Decimal(amount)
+            value = _exact(amount)
             if value <= 0:
                 raise PipelineError("E_AMOUNT_INVALID", detail="The amount must be more than zero.")
-            if unit is None or not UNIT_IN_TEXT[unit].search(joined):
+            if unit is None or not UNIT_IN_TEXT[unit].search("\n".join(amount_texts)):
                 return Missing(["unit"], self.q["unit"].format(amount=amount))
-            if conflicting_unit_near_value(texts, value, unit) and "unit_mismatch" not in flags:
+            if conflicting_unit_near_value(amount_texts, value, unit) and "unit_mismatch" not in flags:
                 return Confirm("unit_mismatch", self.q["confirm_unit_mismatch"].format(amount=amount, unit=unit))
-            wei = value * UNIT_WEI[unit]
-            if wei != wei.to_integral_value():
+            if to_wei(amount, unit) is None:
                 raise PipelineError("E_AMOUNT_INVALID", detail=f"{amount} {unit} isn't a whole number of wei (ETH allows at most 18 decimals).")
-            digits = numbers_in(texts)
-            words = word_numbers_in(texts)
+            digits = numbers_in(amount_texts)
+            words = word_numbers_in(amount_texts)
             grounded_digits = value in digits
             grounded_words = value in words.values()
             if not grounded_digits and not grounded_words:
@@ -275,7 +367,7 @@ class EthTransfer:
                 return Confirm("amount_multiple", self.q["confirm_amount_multiple"].format(amount=amount, unit=unit, to_text=to_text))
         if cand is not None and amount is not None:
             doc_wei = cand.fields["amount_wei"]
-            if int(Decimal(amount) * UNIT_WEI[unit]) != doc_wei and "doc_amount" not in flags:
+            if to_wei(amount, unit) != doc_wei and "doc_amount" not in flags:
                 return Confirm(
                     "doc_amount",
                     self.q["confirm_doc_amount"].format(
@@ -284,6 +376,17 @@ class EthTransfer:
                     ),
                     on_yes={"amount": None, "amount_words": None, "unit": None},
                 )
+        if cand is not None and is_burn_address(cand.fields["address"]):
+            raise PipelineError("E_BURN_ADDRESS")
+        if QUOTED.search(joined) and "quoted" not in flags:
+            if kind == "document":
+                who = "the address you picked"
+            elif kind == "address":
+                who = payee
+            else:
+                who = f"'{payee}'"
+            what = f"{amount} {unit}" if amount is not None else "the document's amount"
+            return Confirm("quoted", self.q["confirm_quoted"].format(amount_text=what, payee_text=who, payer=payer_name))
         own = self._own_wallet(call, session)
         if own is not None:
             if own == payer_name:
@@ -342,10 +445,10 @@ class EthTransfer:
             wei = cand.fields["amount_wei"]
             amount_v = Value(wei, Prov.UNTRUSTED, cand.source, tainted=cand.tainted, picked=True)
         else:
-            wei = int(Decimal(call["amount"]) * UNIT_WEI[call["unit"]])
+            wei = to_wei(call["amount"], call["unit"])
             amount_v = Value(wei, Prov.USER, f"typed: {call['amount']} {call['unit']}")
 
-        payload = {"payer": payer_name, "payee": payee_out, "amount": _eth_string(wei)}
+        payload = {"intent": "pay", "payer": payer_name, "payees": [payee_out], "amounts": [_eth_string(wei)]}
         problems = schemas.errors(schemas.load("engine/request.schema.json"), payload)
         if problems:
             raise PipelineError("E_PAYLOAD_INVALID", detail="; ".join(problems))
@@ -357,13 +460,14 @@ class EthTransfer:
         )
 
     def describe(self, action: PreparedAction, session) -> str:
-        p, payee, amount = action.payload, action.args["payee"], action.payload["amount"]
+        p, payee = action.payload, action.args["payee"]
+        to, amount = p["payees"][0], p["amounts"][0]
         if payee.prov is Prov.UNTRUSTED:
-            who = f"{p['payee']} (from {payee.source}; untrusted, chosen by you)"
-        elif p["payee"].startswith("0x"):
-            who = f"{p['payee']} ({payee.source})"
+            who = f"{to} (from {payee.source}; untrusted, chosen by you)"
+        elif to.startswith("0x"):
+            who = f"{to} ({payee.source})"
         else:
-            who = f"'{p['payee']}' ({payee.source})"
+            who = f"'{to}' ({payee.source})"
         line = f"Send {amount} ETH from your wallet '{p['payer']}' to {who} on {session.settings.network}."
         extra = [f"  note: {n}" for n in action.notes]
         return "\n".join([line, *extra])

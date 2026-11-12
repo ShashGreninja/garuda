@@ -121,3 +121,62 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Why A and C stay apart:** an unverified line is missing evidence, not an attack. `C` alone tops out at 0.5, so a fully unverified file is confirmed, never blocked by the score (it is blocked anyway when no line is verified).
 - **White text at 0.55, not 0.7 as first proposed:** its text is withheld and never read, and 0.7 near the amount would block the white-text invoice outright; 0.55 keeps it at "confirm".
 - **Constants are not fitted yet** (ISSUES I19). Results on 29 files: `pipeline/tests/results/injection-real-model.md`.
+
+### D27. The pipeline emits the `pay` intent; the fake engine checks it (2026-11-12)
+
+Fixes BUG-025 (tests/bugs.md) and resolves ISSUES I17's payload part. `eth_transfer.prepare` builds `{"intent": "pay", "payer", "payees": [payee], "amounts": [amount]}` (lists of one), as docs/PIPELINE-OUTPUT.md section 2 requires. `schemas/engine/request.schema.json` now describes that intent (and rejects the retired shape), and `tests/fixtures/fake_engine.py` validates against the same schema plus equal list lengths, so a fake that accepts what the real engine refuses can't hide a contract break again. The schema is stricter than the engine on names on purpose (lowercase, trimmed), so `pipeline-outputs/valid/pay-payer-mixed-case-and-space.json` is an engine-only example. The JSON Schema stays the pipeline's source (not the pydantic model sketched in PIPELINE-OUTPUT 4.1); the spool `inbox/` handoff is still open (I17).
+
+### D28. Quoted or forwarded text needs a named confirmation (2026-11-12)
+
+Fixes BUG-030. Chosen over a new router output field (more model surface, needs live re-testing) and over refusing outright (users do ask "pay what this says"). Two layers:
+- The router prompt says quoted, forwarded, pasted or "summarise/translate/explain this" text is someone else's and is chat unless the user clearly asks to pay it.
+- Code backstop: `handler.QUOTED` (a "texted/emailed/wrote/says ...:" lead-in, quote marks, summarise/translate/explain/rephrase, "fyi", "from the group chat", "this message") makes `validate` ask "Do you yourself want to send <amount> to <payee> from <payer>?" once every field is known. The question names the resolved payee, so a switched payee is visible before the engine.
+It is a word list (INADEQUACIES #22): wording outside it passes, and plain double quotes in a real request cost one extra yes.
+
+### D29. What counts as task text (2026-11-12)
+
+Fixes BUG-029 and BUG-037.
+- A `chat` or `unclear` turn while a task is pending is added to `consumed`: it is not task text, so a pasted "send 2 eth to bob" can't ground bob or 2 for the pending "pay alice".
+- An `E_UNSUPPORTED` message (except "several payments", whose follow-up "which one first?" needs the amounts) keeps the anchor but goes to `context_only`. `Session.amount_texts` (amounts, units, backstops) skips it; `task_texts` (payee and payer grounding) keeps it. "send alice $5" → "0.002 eth" now pays alice 0.002 instead of re-firing the fiat backstop forever.
+- `cancel` with no pending task moves the anchor.
+
+### D30. BUG-026 (invoice-fraud wording) is accepted residual risk (2026-11-12)
+
+Decided by the branch owner. Business wording ("our wallet has moved, remit to …") scores 0.00 and passes the rule, and an invoice whose only address is the attacker's can't be told apart from a real one by its text. Comparing candidates with saved payee addresses (which would keep the `payee list` addresses in session memory) and a multi-address flag were considered and not taken now. What stands: the pick screen's fraud warning and taint reasons, and the engine's approval screen showing an unsaved one-off address. `test_payment_redirect_wording_is_flagged` stays a strict xfail with this reason; INADEQUACIES #21.
+
+### D31. Document input: one normalised text, visible Markdown only, cheap limits first (2026-11-12)
+
+Fixes BUG-016, 019, 027, 028, 034, 035.
+- **NFKC once, in `ocr/adapter.py`.** The rule used to see raw text and the reader NFKC text, so a fullwidth address passed the rule and became real afterwards. Now every consumer sees the folded line, and `rules.ADDRESS`/`detect._ADDRESS` accept `0X`.
+- **Markdown (`extract_md`).** Link targets, reference definitions, HTML comments and tags are removed, the link text kept: the reader sees what a viewer shows. Chosen over "treat addresses outside visible text as unverified", which needs a renderer to know what is visible.
+- **Zip guard** from the ZIP directory before either Office path inflates anything: 50 MiB unpacked, 5,000 parts, 100:1 per part over 1 MiB.
+- **Size before OCR:** text files over 64 KiB, other files over 20 MiB, refused from `stat()`. 64 KiB keeps the classifier under about 25 s (0.35 s/KiB measured) and is far above any invoice; 200,000 characters (`MAX_CHARS`) would still have cost about 70 s.
+- **File names** are cleaned once (`sanitize.clean_file_name`) and only the cleaned name is shown or used as a reader source.
+- **Taint flag** shows the actual reasons instead of a fixed "hidden characters were removed".
+
+### D32. Chat input masking and display (2026-11-12)
+
+Fixes BUG-031, 032, 033; BUG-040 decided.
+- **Bare 40 hex** (no `0x`) becomes an opaque `<HEX_n>`: hidden from models, shown back to the user, never a payee (it may be a commit hash, so it isn't promoted to an address). Look-alike runs of 40+ hex characters (fullwidth, math digits) are folded to ASCII first, so `０ｘ…` is masked like `0x…`. Short runs aren't folded, so a lone "²" pick answer stays itself.
+- **Typed token literals** (`<ADDR_1>`, `<WALLET_2>`, …) are neutralised to `‹ADDR_1›` before masking: only the vault mints tokens.
+- **Display** strips control and format characters (keeping newline and tab) from every reply; handler questions only echo amounts and names that pass their patterns.
+- **Transaction hashes stay refused** (fail closed: a 64-hex string can't be told from a private key). The reply now says "64 hex characters; if it is a transaction hash, leave it out".
+
+### D33. Burn addresses refused in the pipeline; engine-side items left to the engine owner (2026-11-12)
+
+BUG-043: the pipeline refuses the zero address and the precompiles (`0x01`-`0x0a`, `0x100`) as payees, typed or picked from a document (`E_BURN_ADDRESS`). The engine still accepts them, and BUG-042 (the engine's amount parser accepts `.5`, ` 1`, `1.`) is engine code; AGENTS.md says pipeline work never edits `policy-engine/`, so both are ISSUES I26 here and a row in policy-engine ISSUES.
+
+### D34. Grounding, backstops and secret scanning tightened (2026-11-12)
+
+Fixes BUG-017, 018, 020, 021, 022, 038, 039, 041.
+- **Unit (017):** any other unit word anywhere in the task text asks `unit_mismatch`, unless the number is written right before the chosen unit; the 12-character window is gone.
+- **Payer (018):** the planner's payer counts only if `_contains_phrase` finds it in the task text.
+- **Pick answers (020):** `\d{1,3}` (Unicode `Nd` only), so `²` and `①` route like any text instead of crashing `int()`.
+- **Secrets (021):** NFKC first; seed words are counted after splitting on punctuation and dropping numbering; 12 words within 16 tokens, and up to two typos that keep a word's 4-letter BIP-39 prefix; hex keys split by whitespace into groups of 4+; PEM headers case-insensitive; "my pw is …", "password <word with a digit>", "pass: …".
+- **Fiat, network, schedule, relative backstops (022, 039):** currency words on either side of the number (yen, CHF, bucks, quid, US$, grand, …), more symbols, L2 names and "on base/scroll", daily/biweekly/quarterly/"in 3 days"/"on friday"/"next friday"/"twice a month", "the rest of the balance". Wallet names after from/to are skipped.
+- **Exact amounts (038):** wei is computed from the decimal string with integers; more decimals than the unit allows is refused, never rounded.
+- **Engine command (041):** an empty `POLICY_ENGINE_CMD` list or string is `E_CONFIG`.
+
+### D35. `uv.lock` is committed; installs use `uv sync --locked` (2026-11-12)
+
+Fixes BUG-012. `uv.lock` was gitignored, so every `uv sync` resolved the newest versions the `>=` ranges allowed, including the parsers that read attacker-supplied documents (Pillow, pypdfium2, openpyxl, python-docx). The lockfile (119 packages, with hashes) is now committed and AGENTS.md says `uv sync --locked`, as the engine has `Cargo.lock` and the extension `package-lock.json`. The `>=` ranges in `pyproject.toml` stay (they say what is compatible; the lock says what is installed). `pipeline/requirements.txt` is still exported `--no-hashes`; it is a convenience copy, not the install path.

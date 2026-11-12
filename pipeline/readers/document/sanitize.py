@@ -9,6 +9,22 @@ from __future__ import annotations
 
 import unicodedata
 
+from ...core.security.vault import MASK_TOKEN
+
+FILE_NAME_MAX = 64
+
+
+def clean_file_name(raw: str) -> str:
+    """An attachment's file name is attacker-chosen (BUG-016): no control, format or bidi
+    characters, nothing shaped like a mask token, bounded length."""
+    text = unicodedata.normalize("NFKC", raw or "")
+    text = "".join(c for c in text if not unicodedata.category(c).startswith("C"))
+    text = MASK_TOKEN.sub("", text)
+    text = " ".join(text.split())
+    if len(text) > FILE_NAME_MAX:
+        text = text[:FILE_NAME_MAX - 1] + "…"
+    return text or "document"
+
 
 def sanitize(text: str) -> tuple[str, int]:
     text = unicodedata.normalize("NFKC", text)

@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
             p = Path(path)
             handle = session.add_document_file(p)
             doc = session.documents[handle]
-            print(f"Attached {p.name} as {handle}.")
+            print(f"Attached {doc.name} as {handle}.")   # cleaned name: the raw one is attacker-chosen (BUG-016)
             for reason in doc.taint_reasons:
                 print(f"  note: {reason}")
     except (PipelineError, OSError) as exc:

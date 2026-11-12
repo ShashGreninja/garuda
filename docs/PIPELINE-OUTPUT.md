@@ -139,7 +139,7 @@ Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start
 
 ## 4. Implementation
 
-The engine side (4.2) is implemented as described. The pipeline side (4.1) is not yet (I1).
+The engine side (4.2) is implemented as described. The pipeline (branch `Pentest_fixes`, pipeline D27) emits the `pay` intent with lists of one, checked against `schemas/engine/request.schema.json` rather than the pydantic model below; `recurring` is not emitted.
 
 ### 4.1 Python (pipeline)
 

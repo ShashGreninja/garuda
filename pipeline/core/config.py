@@ -75,10 +75,14 @@ def parse_cmd(raw: str | None) -> list[str]:
     raw = raw.strip()
     if raw.startswith("["):
         value = json.loads(raw)
-        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
-            raise PipelineError("E_CONFIG", detail="POLICY_ENGINE_CMD must be a JSON array of strings")
+        # `all([])` is True, so an empty list used to pass and crash `run` later (BUG-041).
+        if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
+            raise PipelineError("E_CONFIG", detail="POLICY_ENGINE_CMD must be a non-empty JSON array of strings")
         return value
-    return shlex.split(raw, posix=platform.system() != "Windows")
+    parts = shlex.split(raw, posix=platform.system() != "Windows")
+    if not parts:
+        raise PipelineError("E_CONFIG", detail="POLICY_ENGINE_CMD is empty")
+    return parts
 
 
 @dataclass(frozen=True)

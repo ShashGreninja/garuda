@@ -26,6 +26,7 @@ so the caller can taint the document without widening the message.
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,13 +44,16 @@ class OcrResult:
     pages: int
     visually_checked: bool        # False if any page had no render/OCR cross-check (txt, csv, images)
     hidden_chars_removed: int     # invisible characters extract.py dropped from txt/csv input
+    markup_hidden_removed: int = 0  # Markdown parts a reader never sees: link targets, comments, HTML (BUG-028)
 
 
 _UNCHECKED_STATUSES = {"text"}
 
 
 def _entry(status: str, text: str, line: int) -> OcrLine | None:
-    text = text if isinstance(text, str) else ""
+    # NFKC here, once, so the injection rule, the classifier and the reader all see the same
+    # text: a fullwidth address used to pass the rule and only became real later (BUG-027).
+    text = unicodedata.normalize("NFKC", text) if isinstance(text, str) else ""
     if status in ("verified", "text"):
         if not text.strip():
             return None
@@ -104,6 +108,7 @@ def ocr_file(path: str | Path) -> OcrResult:
         pages=len(sections),
         visually_checked=checked and not images_only,
         hidden_chars_removed=sum(int(sec.get("hidden_chars_removed") or 0) for sec in sections),
+        markup_hidden_removed=sum(int(sec.get("markup_hidden_removed") or 0) for sec in sections),
     )
 
 

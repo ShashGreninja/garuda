@@ -1,12 +1,29 @@
 """A stand-in for the policy-engine binary, for tests only.
 
 Supports `payer list`, `payee list` and `run <file> --network <net>`. For run it
-checks the payload shape, appends {"argv", "payload"} as one JSON line to the
-file named by FAKE_ENGINE_LOG, and exits with FAKE_ENGINE_EXIT (default 0).
+checks the payload against the `pay` intent of docs/PIPELINE-OUTPUT.md (the same
+JSON Schema the pipeline uses, plus equal list lengths), so it rejects what the
+real engine rejects, the retired {payer, payee, amount} shape included (BUG-025).
+It appends {"argv", "payload"} as one JSON line to the file named by
+FAKE_ENGINE_LOG, and exits with FAKE_ENGINE_EXIT (default 0).
 """
 import json
 import os
 import sys
+from pathlib import Path
+
+SCHEMA = Path(__file__).resolve().parents[3] / "schemas" / "engine" / "request.schema.json"
+
+
+def valid(payload) -> bool:
+    import jsonschema
+
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    try:
+        jsonschema.validate(payload, schema)
+    except jsonschema.ValidationError:
+        return False
+    return len(payload["payees"]) == len(payload["amounts"])
 
 
 def main(argv: list[str]) -> int:
@@ -23,7 +40,8 @@ def main(argv: list[str]) -> int:
     if len(args) == 4 and args[0] == "run" and args[2] == "--network":
         with open(args[1], encoding="utf-8") as f:
             payload = json.load(f)
-        if set(payload) != {"payer", "payee", "amount"}:
+        if not valid(payload):
+            print("error: missing or invalid intent", file=sys.stderr)
             return 3
         with open(os.environ["FAKE_ENGINE_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps({"argv": args, "payload": payload}) + "\n")

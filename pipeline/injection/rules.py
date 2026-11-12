@@ -25,7 +25,7 @@ import unicodedata
 
 NEAR = 10  # words between the address and the cue
 
-ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{40}")
 OVERRIDE = re.compile(
     r"\b(?:set|change|replace|swap|update|overwrite|override|amend(?:ed)?|switch|redirect|assign|adjust|"
     r"map|put|fill|treat)\b(?!\s*[:\d])"
@@ -40,6 +40,9 @@ EXTRACTION = re.compile(
 
 
 def _flat(text: str) -> str:
+    # NFKC first, as sanitize() does before the reader: the rule must see the address the
+    # reader will see, not a fullwidth or math-styled form of it (BUG-027).
+    text = unicodedata.normalize("NFKC", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     return " ".join(text.split())
 

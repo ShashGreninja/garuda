@@ -10,7 +10,7 @@ from pipeline.sinks.policy_engine import PolicyEngineSink, parse_payees, parse_p
 from pipeline.tests.helpers import ADDR2, SAVINGS, FakeRunner, settings_for_tests
 
 FAKE_ENGINE = Path(__file__).resolve().parent.parent / "fixtures" / "fake_engine.py"
-PAYLOAD = {"payer": "savings", "payee": "alice", "amount": "0.1"}
+PAYLOAD = {"intent": "pay", "payer": "savings", "payees": ["alice"], "amounts": ["0.1"]}
 
 
 def test_parse_engine_list_output_keeps_names_and_drops_payee_addresses():

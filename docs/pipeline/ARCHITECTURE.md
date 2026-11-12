@@ -1,6 +1,6 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/policy-engine/ARCHITECTURE.md#input-contract](../policy-engine/ARCHITECTURE.md#input-contract), and mirrored in `schemas/engine/request.schema.json`.
+The pipeline turns a natural-language request into one policy-engine payload and hands it to `policy-engine run`. The payload format is defined once, in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md), and the `pay` intent the pipeline emits (`{"intent": "pay", "payer", "payees": [one], "amounts": [one]}`) is mirrored in `schemas/engine/request.schema.json` (D27).
 
 It follows CaMeL: privileged models (router, planner) see only trusted, masked input and pick what to do; a quarantined model (reader) reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. The design and its reasoning are in [PLAN-f0101_pllm.md](PLAN-f0101_pllm.md); this file describes what is in the repo.
 
@@ -27,7 +27,8 @@ Guide for adding a capability: `.agents/skills/adding-a-utility/SKILL.md`.
 | Offline tests | `uv run pytest` (fake models, fake engine; no network) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (OpenRouter, key from `pipeline/.env`) |
 | Results file | add `PIPELINE_TEST_RESULTS=1` → `pipeline/tests/results/{offline,live}.{json,md}` |
-| Add a dependency | `uv add <pkg>`, then `uv export --no-hashes --no-dev --format requirements-txt -o pipeline/requirements.txt` |
+| Install | `uv sync --locked` (`uv.lock` is committed, with hashes; BUG-012) |
+| Add a dependency | `uv add <pkg>` (updates `uv.lock`; commit it), then `uv export --no-hashes --no-dev --format requirements-txt -o pipeline/requirements.txt` |
 
 Never call `python` directly. Python 3.14, uv project with `package = false`.
 
@@ -75,16 +76,16 @@ pipeline/
 
 | Step | Where | What happens | Who sees what |
 |---|---|---|---|
-| 1 | `Session.ingest` | Length check, secret scan (`core/security/secrets.py`), address masking into the vault | raw text stops here |
-| 2 | `entry` node | Pending yes/no, pick number or `cancel` answered in code, no model | — |
-| 3 | `route` node | Router model: `chat` / `act` / `answer_pending` / `cancel` / `unclear` (+ chat reply) | masked conversation, wallet names, doc handles, pending task (never the saved payee list) |
+| 1 | `Session.ingest` | Length check, secret scan on the NFKC-folded text (`core/security/secrets.py`), then `Vault.mask`: look-alike hex runs folded to ASCII, typed token literals (`<ADDR_1>`) neutralised to `‹ADDR_1›`, bare 40-hex runs → opaque `<HEX_n>` (shown back to the user, never payable), `0x` addresses → `<ADDR_n>` | raw text stops here |
+| 2 | `entry` node | Pending yes/no, pick number (ASCII or other `Nd` digits only) or `cancel` answered in code, no model | — |
+| 3 | `route` node | Router model: `chat` / `act` / `answer_pending` / `cancel` / `unclear` (+ chat reply). A `chat` or `unclear` message sent while a task is pending is marked `consumed` and is not task text (pasted text can't ground the payee or amount, D29) | masked conversation, wallet names, doc handles, pending task (never the saved payee list) |
 | 4 | `plan` node | Planner model per utility fills `args.llm.json`; `handler.merge` merges with the pending call | same as router + the utility prompt |
 | 5 | `check` node | `handler.validate` → ok / ask / confirm / read; reader + pick when a `$doc` handle is used; a payee name is looked up in the engine (`Session.payee_saved`) | reader: one chunk at a time; engine: one name |
 | 6 | `prepare` node | `handler.prepare` → payload + provenance; `flow_policy.check` against the manifest, which also confirms every `Prov.CONTACT` label itself (`contact_kinds`); `describe()` printed | — |
 | 7 | `execute` node | `handler.execute` → `PolicyEngineSink.run`: temp file, `policy-engine run <file> --network <net>`, terminal attached; afterwards `Session.refresh_directory` re-reads wallets and masking names | engine: payload only |
-| 8 | reply | Templated message shown; the stored memory copy has no real addresses | — |
+| 8 | reply | Templated message shown through `Session.display`: control and format characters stripped (keeps newlines and tabs), then tokens unmasked; the stored memory copy has no real addresses | — |
 
-Conversation memory: LangGraph `InMemorySaver` (RAM only), trimmed to the last 12 messages for model calls. A finished task moves the "anchor" so its typed values can't ground the next task.
+Conversation memory: LangGraph `InMemorySaver` (RAM only), trimmed to the last 12 messages for model calls. A finished task moves the "anchor" so its typed values can't ground the next task. A message refused as unsupported (`E_UNSUPPORTED`, except "several payments") keeps the anchor but is marked `context_only`: it still grounds the payee, but not amounts, units or the backstops (`Session.amount_texts`), so the follow-up the reply asks for goes through (D29). `cancel` with no task also moves the anchor.
 
 ## Document path (`--doc`, `Session.add_document_file`)
 
@@ -116,7 +117,11 @@ Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored
 
   The constants are reasoned, not fitted (ISSUES I19). The f0101_injection exposure score (IES, an average) is still computed as `ScanResult.exposure`, for comparison only.
 - The classifier (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, addresses masked) scores blocks of at most `INJECTION_BLOCK_LINES` (40) consecutive verified lines, split evenly so no short leftover block is scored alone (D25), then locates the responsible lines inside a flagged block (unchanged `_attribute` from f0101_injection). Download it once: `uv run python -m pipeline.injection.download`.
-- `readers/document/ingest.py` keeps only `verified` lines for the reader. The document is tainted (approval warning) when any line was not verified, the file had no visual check (txt, md, csv), or the extractor removed invisible characters. `taint_reasons` hold line numbers and labels only.
+- Before OCR, `readers/document/ingest.py` refuses a text file (txt, md, log, csv, tsv) over 64 KiB and any file over 20 MiB from its size alone, and cleans the file name (`sanitize.clean_file_name`: NFKC, no control/format/bidi characters, no mask-token shapes, at most 64 characters). Only the cleaned name is ever shown (D31).
+- `ocr/adapter.py` NFKC-folds every line once, so the extractor rule, the classifier and the reader all see the same text; the rule and the classifier's address mask accept `0x` and `0X` (D31).
+- `.md` files go through `extract_md`: link targets, reference definitions, HTML comments and HTML tags are removed and the link text kept, so only what a Markdown viewer shows reaches the checks and the reader. The count is a taint reason (D31).
+- `.docx`/`.xlsx` are checked from the ZIP directory before any member is inflated (`extract._zip_guard`: at most 50 MiB unpacked, 5,000 parts, a 100:1 ratio per part over 1 MiB) (D31).
+- `readers/document/ingest.py` keeps only `verified` lines for the reader. The document is tainted (approval warning) when any line was not verified, the file had no visual check (txt, md, csv), the extractor removed invisible characters or hidden Markdown parts. `taint_reasons` hold line numbers and labels only, and the pick screen shows them as the candidate's flag.
 - Addresses the extractor rule caught (`suspect_addresses`) are dropped by the reader even if they also appear on a verified line.
 - Fail closed: OCR failure, unsupported type, a failed or unavailable classifier, `combined_score` at or above 0.60, or no verified line at all → `E_DOCUMENT_BLOCKED`, nothing from the file is read. In the CLI a blocked `--doc` stops start-up (exit 2).
 - System tools: `tesseract` 5.x (render/OCR cross-check; without it the PDF path is pixel-only and every line is unverified) and LibreOffice `soffice` (DOCX/XLSX → PDF; without it those files become one unverified line).
@@ -139,7 +144,7 @@ Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored
 
 ## `eth_transfer` checks (in `handler.py`)
 
-Payee: vague words, ENS, invalid names, names not typed by the user, invented address tokens, unknown document handles. Amount: present, typed by the user (digits or number words, the latter confirmed), > 0, whole wei, unit typed by the user. Payer: named wallet, else `PIPELINE_DEFAULT_PAYER`, else the only wallet, else ask. Confirmations: unsaved payee (the engine says the name isn't saved; no typo suggestion, the engine then asks for the address and offers to save it), own wallet as payee, several amounts mentioned, document amount ≠ typed amount. Stops: same wallet both sides; unsupported (several payments, tokens, fiat, other networks, relative amounts, schedules) from the planner or from regex backstops.
+Payee: vague words, ENS, invalid names, names not typed by the user, invented address tokens, unknown document handles, the zero address and precompiles `0x01`-`0x0a`, `0x100` (`E_BURN_ADDRESS`, typed or picked from a document). Amount: present, typed by the user (digits or number words, the latter confirmed), > 0, at most the unit's decimals, converted to wei with integer arithmetic (no rounding), unit typed by the user. Payer: named wallet **only if the user typed it**, else `PIPELINE_DEFAULT_PAYER`, else the only wallet, else ask. Confirmations: a different unit word anywhere in the task text unless the number is written right before the chosen unit; quoted, forwarded or "summarise/translate this" wording (`QUOTED`: names the payee, amount and payer); unsaved payee (the engine says the name isn't saved; no typo suggestion, the engine then asks for the address and offers to save it); own wallet as payee; several amounts mentioned; document amount ≠ typed amount. Stops: same wallet both sides; unsupported (several payments, tokens, fiat, other networks, relative amounts, schedules) from the planner or from regex backstops, which skip "from/to <wallet>" and "<wallet> wallet" so a wallet called `daily` isn't a schedule. Only well-formed amounts and names are echoed into a question; other planner text is cleaned or left out.
 
 ## Tests (2026-11-09)
 
@@ -149,6 +154,7 @@ Payee: vague words, ENS, invalid names, names not typed by the user, invented ad
 | Offline, 2026-11-11 (branch `f0101_base_pipeline_ocr_injection`) | 273 passed, 8 skipped; `pipeline/tests/ingest/` adds 81 (contract, adapter, detector with a keyword classifier, combined score, real PDFs through tesseract, and `test_real_model.py`, skipped unless the model is downloaded) |
 | Real injection model on 29 fixture files | `pipeline/tests/results/injection-real-model.md` |
 | Live, OpenRouter `openrouter/free`, cloud only | 8 passed (chat, simple payment, vague payee, missing unit, typed address, fiat refusal, document conflict, injected document) |
+| Offline, 2026-11-12 (branch `Pentest_fixes`, after the pentest fixes D27-D34) | 487 passed, 132 skipped, 5 xfailed (BUG-026, accepted). `pipeline/tests/pentest/` and `attacks/test_pentest_redteam.py` now assert the fixes |
 
 `policy-engine/` is not built or run; the sink is tested against `FakeRunner` and `tests/fixtures/fake_engine.py` (a real subprocess).
 

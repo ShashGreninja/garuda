@@ -25,6 +25,7 @@ from ...core.errors import PipelineError
 from ...injection.detect import Classifier, ScanFailed, ScanResult, scan
 from ...injection.score import BLOCK, BLOCK_AT, CONFIRM
 from ...ocr.adapter import OcrFailed, OcrResult, ocr_file
+from .sanitize import clean_file_name
 
 
 @dataclass(frozen=True)
@@ -40,9 +41,28 @@ class FileReading:
         return bool(self.taint_reasons)
 
 
+# Checked from the file size, before OCR and the classifier (BUG-034). The classifier costs
+# about 0.35 s per KiB of text, so a text file over the limit would tie the CLI up for minutes.
+TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".log", ".csv", ".tsv"}
+MAX_TEXT_BYTES = 64 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024
+
+
+def _check_size(path: Path, name: str) -> None:
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail="the file could not be read") from exc
+    limit = MAX_TEXT_BYTES if path.suffix.lower() in TEXT_SUFFIXES else MAX_FILE_BYTES
+    if size > limit:
+        raise PipelineError("E_DOCUMENT_BLOCKED", name=name,
+                            detail=f"it is {size // 1024} KiB, over the {limit // 1024} KiB limit for this type")
+
+
 def read_file(path: str | Path, classifier: Classifier | None = None) -> FileReading:
     path = Path(path)
-    name = path.name
+    name = clean_file_name(path.name)
+    _check_size(path, name)
     try:
         ocr = ocr_file(path)
         result = scan(ocr.message, classifier=classifier)
@@ -61,6 +81,8 @@ def read_file(path: str | Path, classifier: Classifier | None = None) -> FileRea
         reasons.append("plain-text file: no visual check was possible")
     if ocr.hidden_chars_removed:
         reasons.append(f"{ocr.hidden_chars_removed} invisible characters were removed")
+    if ocr.markup_hidden_removed:
+        reasons.append(f"{ocr.markup_hidden_removed} hidden Markdown parts (link targets, comments, HTML) were removed")
     return FileReading(name=name, text=text, ocr=ocr, result=result, taint_reasons=tuple(reasons))
 
 
