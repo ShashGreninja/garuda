@@ -816,7 +816,12 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
         }
     }
     l.push(Line::raw(""));
-    l.push(row("Tags", c.tags.join(", ")));
+    for n in &c.notes {
+        l.push(row("How", n.clone()));
+    }
+    if !c.payments.is_empty() {
+        l.push(row("Tags", c.tags.join(", ")));
+    }
     for f in &c.files {
         l.push(row("File", f.clone()));
     }

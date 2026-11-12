@@ -533,13 +533,17 @@ fn daemon_end_to_end() {
     let (_, _, pending) = done(c.query(Query::Pending));
     assert_eq!(pending[0]["txHash"], json!(late));
     assert_eq!(ledger(&home.0).last().unwrap()["txHash"], json!(late));
-    // Not mined yet: clear pending asks; `No` leaves it.
-    let p = c.admin(Admin::ClearPending);
-    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains(&late)));
-    let (_, _, d) = done(c.answer(&p, Answer::No));
+    // Not mined yet and its nonce not used: it can still be mined, so clear pending doesn't
+    // offer "not paid" for it.
+    let (ok, _, d) = done(c.admin(Admin::ClearPending));
+    assert!(ok);
     assert_eq!(
-        (d["settled"].clone(), d["left"].clone()),
-        (json!(0), json!(1))
+        (
+            d["settled"].clone(),
+            d["left"].clone(),
+            d["waiting"].clone()
+        ),
+        (json!(0), json!(1), json!(1))
     );
     cast(&["rpc", "evm_mine", "--rpc-url", &url]);
     cast(&["rpc", "evm_setAutomine", "true", "--rpc-url", &url]);
@@ -633,6 +637,72 @@ fn daemon_end_to_end() {
         U256::from(20_000_000_000_000_000u64)
     );
 
+    // Several payees in the saved mode (B by default, D81): the first batch deploys the
+    // wallet's BatchPayer on its own card, then both payments go in one transaction.
+    let two = json!({"intent": "pay", "payer": "savings", "payees": ["vinay", "rahul"],
+        "amounts": ["0.001", "0.002"]});
+    let (v0, r0) = (balance(&url, VINAY), balance(&url, rahul));
+    let p = c.submit(two.clone());
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(card.payments.is_empty() && card.notes[0].contains("BatchPayer"));
+    let p = c.answer(&p, secret(KEYSTORE_PASSWORD));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(card.notes[0].starts_with("Mode B:"), "{:?}", card.notes);
+    assert!(
+        card.notes
+            .contains(&"One transaction: vinay, rahul".to_string())
+    );
+    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    assert!(ok, "{code} {data}");
+    let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(data["txs"][1]["tx_hash"], json!(hash));
+    assert_eq!(
+        balance(&url, VINAY) - v0,
+        U256::from(1_000_000_000_000_000u64)
+    );
+    assert_eq!(
+        balance(&url, rahul) - r0,
+        U256::from(2_000_000_000_000_000u64)
+    );
+    let (_, _, tx) = done(c.query(Query::Tx { hash }));
+    assert_eq!(tx["transaction"]["status"], "sent");
+    assert_eq!(tx["same_transaction"][0]["status"], "sent");
+    // Deployed once: the next batch goes straight to the payments' card.
+    let p = c.submit(two.clone());
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(card.payments.len(), 2);
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // The mode is the user's: changing it needs the policy password. In A each payment is
+    // its own transaction.
+    assert_eq!(
+        done(c.admin(Admin::BatchMode { mode: "C".into() })).1,
+        "bad_request"
+    );
+    let p = c.admin(Admin::BatchMode { mode: "a".into() });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }));
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    let p = c.submit(two);
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(
+        card.notes
+            .iter()
+            .filter(|n| n.starts_with("Separate:"))
+            .count(),
+        2
+    );
+    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    assert!(ok, "{code} {data}");
+    assert_ne!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
+
     // What the daemon doesn't do (yet), and names it doesn't know.
     let recurring = json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
         "amounts": ["0.01"], "starts": ["2030-01-01"], "every": ["month"], "counts": [2], "caps": ["0.01"]});
@@ -641,4 +711,143 @@ fn daemon_end_to_end() {
         json!({"intent": "pay", "payer": "savings", "payees": ["nobody"], "amounts": ["0.01"]}),
     ));
     assert_eq!(code, "unknown_payee");
+
+    batching_edges(&mut c, &url, payer);
+}
+
+/// Sets the saved batching mode (the policy password is asked).
+fn set_mode(c: &mut Client, mode: &str) {
+    let p = c.admin(Admin::BatchMode { mode: mode.into() });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+}
+
+/// Approves a card with the keystore password and returns the result.
+fn approve(c: &mut Client, p: &FromEngine) -> (bool, String, Value) {
+    assert!(matches!(prompt(p), Prompt::Approve { .. }), "{p:?}");
+    done(c.answer(p, secret(KEYSTORE_PASSWORD)))
+}
+
+fn card_notes(p: &FromEngine) -> Vec<String> {
+    match prompt(p) {
+        Prompt::Approve { card, .. } => card.notes.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// D81 and D82 past the happy path: a payee with code in a batch, B.2, the balance check
+/// over all payments, a refused transaction stopping the ones after it, and a batch mined
+/// late and settled by reconcile from its logs.
+fn batching_edges(c: &mut Client, url: &str, payer: Address) {
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let rpc = |args: &[&str]| {
+        let mut a = vec!["rpc"];
+        a.extend_from_slice(args);
+        a.extend(["--rpc-url", url]);
+        cast(&a);
+    };
+    let pay_to = |payees: &[&str], amounts: &[&str]| json!({"intent": "pay", "payer": "savings", "payees": payees, "amounts": amounts});
+
+    // Mode B with a payee that has code: the EOAs share the batch, the contract goes alone.
+    let code = "0x00000000000000000000000000000000000c0de0";
+    rpc(&["anvil_setCode", code, "0x00"]);
+    set_mode(c, "B");
+    let p = c.submit(pay_to(
+        &["vinay", "rahul", code],
+        &["0.001", "0.001", "0.001"],
+    ));
+    let notes = card_notes(&p);
+    assert!(
+        notes.contains(&"One transaction: vinay, rahul".to_string()),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("Separate:") && n.contains("payee has code")),
+        "{notes:?}"
+    );
+    let before = balance(url, code);
+    let (ok, why, data) = approve(c, &p);
+    assert!(ok, "{why} {data}");
+    let h = |i: usize| data["txs"][i]["tx_hash"].clone();
+    assert!(h(0) == h(1) && h(1) != h(2), "{data}");
+    assert_eq!(
+        balance(url, code) - before,
+        U256::from(1_000_000_000_000_000u64)
+    );
+
+    // B.2: batched, each payment on its own (the non-atomic payChunk with gas headroom).
+    set_mode(c, "b.2");
+    let p = c.submit(pay_to(&["vinay", "rahul"], &["0.001", "0.001"]));
+    assert!(
+        card_notes(&p)[1].contains("refunded"),
+        "{:?}",
+        card_notes(&p)
+    );
+    let (ok, why, data) = approve(c, &p);
+    assert!(ok, "{why} {data}");
+    assert_eq!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
+
+    // Mode A. Each payment fits the balance, both together don't: refused before the card.
+    set_mode(c, "A");
+    let much = policy_engine::input::fmt_eth(
+        balance(url, &payer.to_string()) * U256::from(6) / U256::from(10),
+    );
+    let (ok, code_, msg) = done(c.submit(pay_to(&[carol, dave], &[&much, &much])));
+    assert!(!ok && code_ == "preflight_failed", "{code_} {msg}");
+
+    // The node refuses the first transaction (the wallet was emptied while the card was
+    // open): it is not paid, and the second, whose nonce would sit behind the gap, is not
+    // sent. Both stop counting, and the nonce is reused by the next payment.
+    let funds = balance(url, &payer.to_string());
+    let p = c.submit(pay_to(&[carol, dave], &["0.001", "0.001"]));
+    rpc(&["anvil_setBalance", &payer.to_string(), "0x1"]);
+    let (ok, code_, data) = approve(c, &p);
+    assert!(!ok && code_ == "not_sent", "{code_} {data}");
+    assert_eq!(data["txs"][0]["status"], "failed");
+    assert_eq!(data["txs"][1]["status"], "not_sent");
+    rpc(&[
+        "anvil_setBalance",
+        &payer.to_string(),
+        &format!("0x{funds:x}"),
+    ]);
+    let mut abandoned = log(None);
+    if let Query::Log { status, payee, .. } = &mut abandoned {
+        *status = Some("abandoned".into());
+        *payee = Some(dave.into());
+    }
+    assert_eq!(done(c.query(abandoned)).2.as_array().unwrap().len(), 1);
+    let p = c.submit(pay_to(&[carol], &["0.001"]));
+    let (ok, why, data) = approve(c, &p);
+    assert!(ok, "{why} {data}");
+
+    // A batch mined late: unknown at first, both payments share the hash; clear pending
+    // won't mark them not paid while the nonce is free; once mined, reconcile reads the
+    // batch's logs and settles both.
+    set_mode(c, "B");
+    rpc(&["evm_setAutomine", "false"]);
+    let p = c.submit(pay_to(&["vinay", "rahul"], &["0.001", "0.001"]));
+    let (ok, code_, data) = approve(c, &p);
+    assert!(!ok && code_ == "unknown_outcome", "{code_} {data}");
+    let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(data["txs"][1]["tx_hash"], json!(late));
+    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    assert_eq!(
+        (d["waiting"].clone(), d["left"].clone()),
+        (json!(2), json!(2)),
+        "{d}"
+    );
+    rpc(&["evm_mine"]);
+    rpc(&["evm_setAutomine", "true"]);
+    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    assert_eq!(
+        (d["settled"].clone(), d["left"].clone()),
+        (json!(1), json!(0)),
+        "{d}"
+    );
+    let (_, _, tx) = done(c.query(Query::Tx { hash: late }));
+    assert_eq!(tx["transaction"]["status"], "sent");
+    assert_eq!(tx["same_transaction"][0]["status"], "sent");
 }

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use alloy_primitives::U256;
 use anyhow::anyhow;
 use engine_proto::{Answer, Attachment, Card, CardPayment, Prompt};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -21,12 +21,12 @@ use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, input, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, policy_password, sign};
+use super::{Ctx, batch, policy_password, sign};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
 /// Receipt polls: 120 × 250 ms (30 s) after publishing, which covers two Sepolia blocks.
-const RECEIPT_TRIES: u32 = 120;
+pub const RECEIPT_TRIES: u32 = 120;
 
 pub fn run(
     c: &mut Conn,
@@ -61,9 +61,55 @@ pub fn run(
             cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
-    let unsigned = build_unsigned(&txs, &pres, &ctx.net, &payer)?;
+    // Several payees go in the saved batching mode (D81); a first batch deploys the
+    // payer's BatchPayer on its own card before the payments' card.
+    let run = storage::run_id();
+    let mut plan = None;
+    if txs.len() > 1 {
+        let mut p = batch::plan(ctx, &payer, &txs)?;
+        if !p.chunk.is_empty() && p.target.is_none() {
+            p.target = Some(batch::deploy(c, ctx, re, &payer)?);
+        }
+        plan = Some(p);
+    }
+    let outs = match &plan {
+        Some(p) => batch::outs(ctx, p, &run, &payer, &txs, &pres)?,
+        None => (0..txs.len())
+            .map(|i| batch::Out {
+                items: vec![i],
+                to: txs[i].payee_address,
+                data: Vec::new(),
+                value: txs[i].amount_wei,
+                gas: pres[i].gas_units,
+            })
+            .collect(),
+    };
+    let fee = pres[0].gas_price_wei;
+    let max_fee = outs.iter().fold(U256::ZERO, |a, o| {
+        a.saturating_add(U256::from(o.gas).saturating_mul(fee))
+    });
+    let total = txs
+        .iter()
+        .fold(U256::ZERO, |a, t| a.saturating_add(t.amount_wei));
+    let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
+    if balance < total.saturating_add(max_fee) {
+        return Err(stop(
+            "preflight_failed",
+            format!(
+                "\"{}\" has {} ETH; these payments and their gas can need {} ETH",
+                payer.name,
+                fmt_eth(balance),
+                fmt_eth(total.saturating_add(max_fee))
+            ),
+        ));
+    }
+    let (unsigned, nonces) = build_unsigned(&outs, fee, &ctx.net, &payer)?;
     let mut card = card(&ctx.net, &payer, &txs, &pres, &tags);
+    card.max_fee_eth = fmt_eth(max_fee);
     card.files = files.iter().map(File::line).collect();
+    if let Some(p) = &plan {
+        card.notes = batch::notes(p, &txs);
+    }
     let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
     // Stored before anything is written or sent, so a failure here sends nothing.
     let dir = ctx
@@ -77,12 +123,10 @@ pub fn run(
     publish(
         c,
         ctx,
-        &mut store,
-        &mut history,
-        &payer,
+        (&mut store, &mut history),
+        (&payer, &run),
         &txs,
-        &pres,
-        &signed,
+        (&outs, &nonces, &signed, fee),
         &tags,
         (&files, &dir),
     )
@@ -302,25 +346,35 @@ fn override_caps(
     Ok(())
 }
 
-/// One plain transfer per payment, with consecutive nonces.
+/// One unsigned transaction per `Out`, with consecutive nonces (returned beside them).
 fn build_unsigned(
-    txs: &[ResolvedTx],
-    pres: &[Preflight],
+    outs: &[batch::Out],
+    fee: U256,
     net: &Network,
     payer: &Payer,
-) -> Result<Vec<String>, Stop> {
+) -> Result<(Vec<String>, Vec<u64>), Stop> {
     let first = cast::nonce(net, payer.address)?;
-    let tip = cast::priority_fee(net, pres[0].gas_price_wei)?;
-    txs.iter()
-        .zip(pres)
-        .enumerate()
-        .map(|(i, (tx, pre))| {
-            let nonce = first
-                .checked_add(i as u64)
-                .ok_or_else(|| anyhow!("nonce overflow"))?;
-            Ok(cast::mktx_unsigned(net, tx, pre, nonce, tip)?)
-        })
-        .collect()
+    let tip = cast::priority_fee(net, fee)?;
+    let mut raws = Vec::with_capacity(outs.len());
+    let mut nonces = Vec::with_capacity(outs.len());
+    for (i, o) in outs.iter().enumerate() {
+        let nonce = first
+            .checked_add(i as u64)
+            .ok_or_else(|| anyhow!("nonce overflow"))?;
+        raws.push(cast::mktx_call(
+            net,
+            payer.address,
+            Some(o.to),
+            &o.data,
+            o.value,
+            o.gas,
+            fee,
+            tip,
+            nonce,
+        )?);
+        nonces.push(nonce);
+    }
+    Ok((raws, nonces))
 }
 
 /// The approval card, from resolved data only.
@@ -359,12 +413,13 @@ fn card(
         })),
         tags: tags.to_vec(),
         files: Vec::new(),
+        notes: Vec::new(),
     }
 }
 
 /// Shows the card until the right keystore password signs every transaction, or the user
 /// declines. The key exists only inside this function.
-fn approve_and_sign(
+pub fn approve_and_sign(
     c: &mut Conn,
     re: &str,
     payer: &Payer,
@@ -414,24 +469,23 @@ pub fn keystore_dir() -> anyhow::Result<PathBuf> {
     )
 }
 
-/// Records every payment pending before anything is broadcast, publishes each signed
-/// transaction, records its hash in both ledgers, waits for its receipt and settles both.
+/// Records every payment pending (with its nonce) before anything is broadcast, then
+/// publishes each transaction in nonce order, records its hash in both ledgers, waits for
+/// its receipt and settles its payments. The first transaction that fails to publish stops
+/// the rest: their nonces would sit behind a gap that never fills, so they are not sent.
 #[allow(clippy::too_many_arguments)]
 fn publish(
     c: &mut Conn,
     ctx: &Ctx,
-    store: &mut Store,
-    history: &mut storage::Writer,
-    payer: &Payer,
+    (store, history): (&mut Store, &mut storage::Writer),
+    (payer, run): (&Payer, &str),
     txs: &[ResolvedTx],
-    pres: &[Preflight],
-    raws: &[String],
+    (outs, nonces, raws, fee): (&[batch::Out], &[u64], &[String], U256),
     tags: &[String],
     (files, dir): (&[File<'_>], &Path),
 ) -> Outcome {
     let net = &ctx.net;
     history.import_legacy(&store.data.ledger)?;
-    let run = storage::run_id();
     let mut rows = Vec::with_capacity(txs.len());
     for tx in txs {
         let source = match (&tx.payee_name, tx.payee_known) {
@@ -440,7 +494,7 @@ fn publish(
             (None, _) => None,
         };
         rows.push(history.reserve(&storage::NewTx {
-            run_id: &run,
+            run_id: run,
             input_filename: None,
             input_filetype: Some("json"),
             chain_id: net.chain_id,
@@ -483,73 +537,95 @@ fn publish(
         store.link(entry, row)?;
         entries.push(entry);
     }
+    for (o, nonce) in outs.iter().zip(nonces) {
+        for &i in &o.items {
+            history.record_nonce(&rows[i], *nonce)?;
+        }
+    }
 
-    let mut results = Vec::with_capacity(txs.len());
-    let (mut sent, mut unknown) = (0, false);
-    for (i, raw) in raws.iter().enumerate() {
-        let to = txs[i].payee_address.to_string();
-        let hash = match cast::publish(net, raw) {
-            Ok(h) => {
-                record_hash(history, store, &rows[i], entries[i], &h);
-                h
+    let mut status = vec![("not_sent", None::<String>); txs.len()];
+    let mut stopped = false;
+    for (o, raw) in outs.iter().zip(raws) {
+        let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
+            for &i in &o.items {
+                history.abandon(&rows[i])?;
+                store.settle_not_paid(entries[i])?;
             }
+            Ok(())
+        };
+        if stopped {
+            not_paid(history, store)?;
+            continue;
+        }
+        let hash = match cast::publish(net, raw) {
+            Ok(h) => h,
             Err(e) => {
+                stopped = true;
                 // `cast publish` can fail before or after the node took the transaction.
                 // If the node can't say, the outcome is unknown, which never frees the cap.
                 match cast::raw_tx_hash(raw).and_then(|h| cast::knows_tx(net, &h).map(|k| (h, k))) {
                     Ok((_, false)) => {
-                        history.abandon(&rows[i])?;
-                        store.settle_not_paid(entries[i])?;
-                        eprintln!("payment to {to} refused by the node ({e:#}); not paid");
-                        results.push(json!({"payee_address": to, "status": "failed"}));
+                        eprintln!("refused by the node ({e:#}); this and later payments not sent");
+                        not_paid(history, store)?;
+                        for &i in &o.items {
+                            status[i] = ("failed", None);
+                        }
                     }
                     found => {
-                        unknown = true;
-                        let hash = found.ok().map(|(h, _)| h);
-                        if let Some(h) = &hash {
-                            record_hash(history, store, &rows[i], entries[i], h);
+                        let h = found.ok().map(|(h, _)| h);
+                        for &i in &o.items {
+                            if let Some(h) = &h {
+                                record_hash(history, store, &rows[i], entries[i], h);
+                            }
+                            status[i] = ("unknown", h.clone());
                         }
-                        results.push(
-                            json!({"payee_address": to, "status": "unknown", "tx_hash": hash}),
-                        );
                     }
                 }
                 continue;
             }
         };
-        match cast::wait_receipt(net, &hash, RECEIPT_TRIES) {
-            Ok(receipt) => {
-                if let Err(e) = history.settle(
-                    &rows[i],
-                    &receipt,
-                    Some(pres[i].gas_units),
-                    Some(pres[i].gas_price_wei),
-                ) {
-                    eprintln!(
-                        "sent {}, but its history row failed: {e:#}",
-                        receipt.tx_hash
-                    );
-                }
-                store.settle(entries[i], &receipt)?;
-                let status = if receipt.success { "sent" } else { "reverted" };
-                if receipt.success {
-                    sent += 1;
-                }
-                results.push(json!({
-                    "payee_address": to, "status": status,
-                    "tx_hash": receipt.tx_hash, "block": receipt.block,
-                }));
-            }
+        for &i in &o.items {
+            record_hash(history, store, &rows[i], entries[i], &hash);
+            status[i] = ("unknown", Some(hash.clone()));
+        }
+        let receipt = match cast::wait_receipt(net, &hash, RECEIPT_TRIES) {
+            Ok(r) => r,
+            // Left pending on purpose: an unknown outcome must never under-count.
             Err(e) => {
-                // Left pending on purpose: an unknown outcome must never under-count.
-                unknown = true;
                 eprintln!("{hash}: outcome unknown: {e:#}");
-                results.push(json!({"payee_address": to, "status": "unknown", "tx_hash": hash}));
+                continue;
             }
+        };
+        let payees: Vec<_> = o.items.iter().map(|&i| txs[i].payee_address).collect();
+        let paid = batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees);
+        for (&i, p) in o.items.iter().zip(paid) {
+            let Some(p) = p else { continue };
+            batch::settle(
+                history,
+                store,
+                (&rows[i], Some(entries[i])),
+                &receipt,
+                (p, o.items.len() as u64),
+                Some((o.gas, fee)),
+            )?;
+            status[i] = (
+                match (p, receipt.success) {
+                    (true, _) => "sent",
+                    (false, true) => "failed",
+                    (false, false) => "reverted",
+                },
+                Some(hash.clone()),
+            );
         }
     }
+    let results: Vec<Value> = txs
+        .iter()
+        .zip(&status)
+        .map(|(t, (s, h))| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h}))
+        .collect();
+    let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
-    if unknown {
+    if status.iter().any(|(s, _)| *s == "unknown") {
         return Err(Stop {
             code: "unknown_outcome",
             message: "a payment may have gone out; it stays pending until reconciled".into(),

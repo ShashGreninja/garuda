@@ -31,7 +31,8 @@ use crate::input::fmt_units;
 use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
-pub const SCHEMA_VERSION: i64 = 1;
+/// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
+pub const SCHEMA_VERSION: i64 = 2;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -56,7 +57,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 
   chain_id              INTEGER NOT NULL,
   network_name          TEXT NOT NULL,
-  tx_hash               TEXT UNIQUE,
+  tx_hash               TEXT,
   block_number          INTEGER,
   block_hash            TEXT,
   confirmations         INTEGER NOT NULL DEFAULT 0,
@@ -139,6 +140,7 @@ CREATE INDEX IF NOT EXISTS ix_tx_time    ON transactions (occurred_at, status);
 CREATE INDEX IF NOT EXISTS ix_tx_payee   ON transactions (payee_name, occurred_at);
 CREATE INDEX IF NOT EXISTS ix_tx_pending ON transactions (created_at) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS ix_tag_lookup ON transaction_tags (tag_id, tx_id);
+CREATE INDEX IF NOT EXISTS ix_tx_hash    ON transactions (tx_hash);
 "#;
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -225,6 +227,9 @@ pub struct TagRow {
 pub struct PendingTx {
     pub tx_id: String,
     pub tx_hash: String,
+    pub run_id: String,
+    pub payer_address: String,
+    pub payee_address: String,
 }
 
 /// Filters for `log`. `limit` of 0 means 20.
@@ -326,6 +331,35 @@ fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// v1 → v2: drops `UNIQUE` from `tx_hash` by rebuilding the table (SQLite can't drop a
+/// constraint), keeping every row. Foreign keys are off for the swap, as SQLite documents.
+fn migrate_v2(conn: &Connection) -> Result<()> {
+    let start = SCHEMA
+        .find("CREATE TABLE IF NOT EXISTS transactions (")
+        .ok_or_else(|| anyhow!("no transactions table in the schema"))?;
+    let end = start + SCHEMA[start..].find(") STRICT;").unwrap_or(0) + ") STRICT;".len();
+    let table = SCHEMA[start..end].replace(
+        "CREATE TABLE IF NOT EXISTS transactions (",
+        "CREATE TABLE transactions_v2 (",
+    );
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let done = conn.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         {table}
+         INSERT INTO transactions_v2 SELECT * FROM transactions;
+         DROP TABLE transactions;
+         ALTER TABLE transactions_v2 RENAME TO transactions;
+         {SCHEMA}
+         PRAGMA user_version = 2;
+         COMMIT;"
+    ));
+    if done.is_err() {
+        let _ = conn.execute_batch("ROLLBACK;");
+    }
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    done.context("migrating the history to schema v2")
+}
+
 impl Writer {
     /// Creates the directory and the database on first use, then runs the schema migration.
     pub fn open(path: &Path) -> Result<Writer> {
@@ -352,6 +386,7 @@ impl Writer {
         )?;
         match schema_version(&conn)? {
             0 => migrate(&conn)?,
+            1 => migrate_v2(&conn)?,
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -535,7 +570,7 @@ impl Writer {
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT tx_id, tx_hash FROM transactions
+            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address FROM transactions
              WHERE status = 'pending' AND tx_hash IS NOT NULL
                AND chain_id = ?1 AND created_at < ?2
              ORDER BY created_at",
@@ -544,6 +579,9 @@ impl Writer {
             Ok(PendingTx {
                 tx_id: r.get(0)?,
                 tx_hash: r.get(1)?,
+                run_id: r.get(2)?,
+                payer_address: r.get(3)?,
+                payee_address: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -678,6 +716,28 @@ impl Writer {
             ],
         )?;
         lock_down(&self.path)
+    }
+
+    /// The nonce a payment's transaction was signed with, so `clear pending` can tell a
+    /// payment that can still be mined from one whose nonce went to another transaction.
+    pub fn record_nonce(&mut self, tx_id: &str, nonce: u64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE transactions SET nonce = ?2 WHERE tx_id = ?1",
+            params![tx_id, nonce as i64],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// The payer and nonce recorded for a row, if any.
+    pub fn nonce_of(&self, tx_id: &str) -> Result<Option<(String, u64)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT payer_address, nonce FROM transactions WHERE tx_id = ?1 AND nonce IS NOT NULL",
+                params![tx_id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)),
+            )
+            .optional()?)
     }
 
     pub fn record_hash(&mut self, tx_id: &str, tx_hash: &str) -> Result<()> {
@@ -969,6 +1029,60 @@ mod tests {
             approver: Some("tester"),
             tags,
         }
+    }
+
+    #[test]
+    fn a_v1_history_migrates_and_a_batch_shares_one_hash() {
+        let path = temp_path("v1");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&SCHEMA.replace(
+                "  tx_hash               TEXT,",
+                "  tx_hash               TEXT UNIQUE,",
+            ))
+            .unwrap();
+            conn.execute(
+                "INSERT INTO transactions (tx_id, run_id, chain_id, network_name, status,
+                   payer_wallet_name, payer_address, payee_address, asset_type, amount_atomic,
+                   occurred_at, created_at, tx_hash)
+                 VALUES ('old', 'r', 1, 'anvil', 'sent', 'savings', '0x1', '0x2', 'native', '5',
+                   1, 1, '0xold')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let mut w = Writer::open(&path).unwrap();
+        w.add_tag("food").unwrap();
+        let tags = vec!["food".to_string()];
+        let a = w.reserve(&tx(&tags, U256::from(1u64))).unwrap();
+        let b = w.reserve(&tx(&tags, U256::from(2u64))).unwrap();
+        w.record_hash(&a, "0xab").unwrap();
+        w.record_hash(&b, "0xab").unwrap();
+        w.record_nonce(&b, 7).unwrap();
+        assert_eq!(
+            w.nonce_of(&b).unwrap(),
+            Some((Address::repeat_byte(1).to_string(), 7))
+        );
+        assert_eq!(w.nonce_of(&a).unwrap(), None);
+        let r = Reader::open(&path).unwrap();
+        let both = r
+            .query(&Filter {
+                tx_hash: Some("0xab".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].tags, vec!["food"]);
+        // The row from v1 is still there.
+        let old = r
+            .query(&Filter {
+                tx_hash: Some("0xold".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(old[0].tx_id, "old");
     }
 
     #[test]

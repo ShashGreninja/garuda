@@ -7,6 +7,7 @@
 //! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
 //! signing key exists only while the approval card's keystore password is being used.
 
+pub mod batch;
 pub mod conn;
 pub mod pay;
 pub mod sign;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use alloy_primitives::Address;
 use anyhow::{Context, Result};
 use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, Step, ToEngine, VERSION};
 use serde_json::{Value, json};
@@ -25,6 +27,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
+use crate::multi::settings::{self, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
 use crate::types::{ConfigRequest, Network, Request};
 use crate::{cast, config, input, password, query, storage};
@@ -79,7 +82,7 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
                 if let Ok(_busy) = ctx.busy.try_lock()
                     && let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
                         let mut history = storage::Writer::open(&ctx.db_path)?;
-                        reconcile(&ctx.net, &mut store, &mut history)
+                        reconcile(&ctx.net, &ctx.store_path, &mut store, &mut history)
                     })
                 {
                     eprintln!("reconcile: {e:#}");
@@ -374,6 +377,27 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             return Ok((format!("tag \"{tag}\" removed"), Value::Null));
         }
         Admin::ClearPending => return clear_pending(c, ctx, re, &mut store),
+        Admin::BatchMode { mode } => {
+            let m = Mode::ALL
+                .into_iter()
+                .find(|m| m.code().eq_ignore_ascii_case(mode.trim()))
+                .ok_or_else(|| stop("bad_request", "the modes are A, B, B.1 and B.2"))?;
+            // What fails together is the user's choice: never changed without the password.
+            policy_password(
+                c,
+                re,
+                &mut store,
+                "change the batching mode",
+                vec![m.label().into(), m.example().into()],
+                true,
+            )?;
+            let path = settings::path_for(&ctx.store_path);
+            let mut s = Settings::load(&path)?;
+            s.mode = Some(m);
+            s.save(&path)?;
+            store.save()?;
+            return Ok((format!("batching mode is {}", m.label()), Value::Null));
+        }
         Admin::PayerAdd { name, keystore } => {
             let payer = add_payer(c, re, &mut store, &name, &keystore)?;
             store.save()?;
@@ -388,9 +412,15 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
 }
 
 /// Settles every pending payment on this chain that has a receipt, in both ledgers, by its
-/// hash. A reverted receipt is applied too: the chain says no value moved (D77). Returns how
+/// hash. A reverted receipt is applied too: the chain says no value moved (D77). The
+/// payments of one batch share a hash and are settled from its logs (D81). Returns how
 /// many transactions were settled. The caller holds `Ctx::busy`, so nothing is in flight.
-pub fn reconcile(net: &Network, store: &mut Store, history: &mut storage::Writer) -> Result<usize> {
+pub fn reconcile(
+    net: &Network,
+    store_path: &Path,
+    store: &mut Store,
+    history: &mut storage::Writer,
+) -> Result<usize> {
     let rows = history.pending(net.chain_id, 0)?;
     let mut hashes: BTreeSet<String> = rows.iter().map(|p| p.tx_hash.clone()).collect();
     hashes.extend(
@@ -407,14 +437,44 @@ pub fn reconcile(net: &Network, store: &mut Store, history: &mut storage::Writer
         let Ok(receipt) = cast::wait_receipt(net, &hash, 1) else {
             continue;
         };
-        for p in rows.iter().filter(|p| p.tx_hash == hash) {
-            history.settle(&p.tx_id, &receipt, None, None)?;
+        let mine: Vec<_> = rows.iter().filter(|p| p.tx_hash == hash).collect();
+        let payees: Vec<Address> = mine
+            .iter()
+            .filter_map(|p| p.payee_address.parse().ok())
+            .collect();
+        let paid = match mine.first() {
+            Some(p) if payees.len() == mine.len() => batch::outcomes(
+                net,
+                store_path,
+                &receipt,
+                p.payer_address.parse().unwrap_or_default(),
+                &p.run_id,
+                &payees,
+            ),
+            _ => vec![Some(receipt.success); mine.len()],
+        };
+        let n = mine.len().max(1) as u64;
+        for (p, paid) in mine.iter().zip(&paid) {
+            let Some(paid) = *paid else { continue };
+            let entry = store
+                .data
+                .ledger
+                .iter()
+                .find(|e| e.status == Status::Pending && e.history_id.as_deref() == Some(&p.tx_id))
+                .map(|e| e.id);
+            batch::settle(history, store, (&p.tx_id, entry), &receipt, (paid, n), None)?;
         }
+        // Ledger entries with no history row: single payments from before D77.
         let ids: Vec<u64> = store
             .data
             .ledger
             .iter()
             .filter(|e| e.status == Status::Pending && e.tx_hash.as_deref() == Some(&hash))
+            .filter(|e| {
+                !mine
+                    .iter()
+                    .any(|p| e.history_id.as_deref() == Some(&p.tx_id))
+            })
             .map(|e| e.id)
             .collect();
         for id in ids {
@@ -429,7 +489,7 @@ pub fn reconcile(net: &Network, store: &mut Store, history: &mut storage::Writer
 /// cap allowance, so it needs the policy password (chosen here if none is set), asked once.
 fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcome {
     let mut history = storage::Writer::open(&ctx.db_path)?;
-    let settled = reconcile(&ctx.net, store, &mut history)?;
+    let settled = reconcile(&ctx.net, &ctx.store_path, store, &mut history)?;
     let stuck: Vec<store::LedgerEntry> = store
         .data
         .ledger
@@ -437,8 +497,17 @@ fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcom
         .filter(|e| e.status == Status::Pending && e.chain_id == ctx.net.chain_id)
         .cloned()
         .collect();
-    let (mut cleared, mut unlocked) = (0, false);
+    let (mut cleared, mut waiting, mut unlocked) = (0, 0, false);
     for e in &stuck {
+        // Not paid is certain only once the payment's nonce went to another transaction:
+        // until then it can still be mined (or re-broadcast) and move the money.
+        if let Some(row) = &e.history_id
+            && let Some((from, nonce)) = history.nonce_of(row)?
+            && cast::mined_nonce(&ctx.net, from.parse().unwrap_or_default())? <= nonce
+        {
+            waiting += 1;
+            continue;
+        }
         let who = match store.data.payee_by_address(e.payee) {
             Some(p) => format!("{} {}", p.name, e.payee),
             None => e.payee.to_string(),
@@ -478,10 +547,10 @@ fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcom
     }
     Ok((
         format!(
-            "{settled} settled from the chain, {cleared} marked not paid, {} left pending",
+            "{settled} settled from the chain, {cleared} marked not paid, {} left pending ({waiting} can still be mined: their nonce is not used yet)",
             stuck.len() - cleared
         ),
-        json!({"settled": settled, "cleared": cleared, "left": stuck.len() - cleared}),
+        json!({"settled": settled, "cleared": cleared, "left": stuck.len() - cleared, "waiting": waiting}),
     ))
 }
 

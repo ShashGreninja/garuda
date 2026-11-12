@@ -31,7 +31,7 @@ Every client message has an `id` (any string, unique per connection). Every engi
 | `submit` | `request`: a pipeline output; `tags[]` and `attachments[]` (optional, `pay` only; an attachment is `{filename, content}` with the bytes base64) | `pay` and `config` run; `recurring` → `unsupported`. No tags: `uncategorized`. A tag that doesn't exist is refused with `unknown_tag` before anything is asked; tags are created only by a `config` `tag_add` (D80) |
 | `sequence` | `steps[]`: 1 to 8 of `{request, tags[], attachments[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
 | `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
-| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending` | `clear_pending`: below |
+| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81) | `clear_pending`: below |
 | `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel` | The only way past a prompt |
 
 History queries (`policy-engine log`'s filters, D76):
@@ -39,11 +39,11 @@ History queries (`policy-engine log`'s filters, D76):
 | `what` | Fields (all optional except `hash`) | `data` |
 |---|---|---|
 | `log` | `since` (`7d`, `24h`, `2026-06-01`, `2026-06`), `until` (a date), `month` (`2026-06`), `tags[]` (all of them), `payee` (name or address), `status`, `limit` (0 = 20) | History rows, newest first (camelCase: `occurredUtc`, `status`, `payeeName`, `payeeAddress`, `amountDisplay`, `tags`, `txHash`, ...) |
-| `tx` | `hash` | `{"transaction": <row>, "attachments": [{filename, filetype, sha256, size}]}`. Never the engine's file path |
+| `tx` | `hash` | `{"transaction": <row>, "attachments": [{filename, filetype, sha256, size}], "same_transaction": [<row>...]}`: the other payments of a batch share the hash (D81). Never the engine's file path |
 | `tags` | | `[{tagId, displayName, isActive, txCount}]` |
 | `pending` | | Rows still `pending` (outcome unknown) |
 
-`clear_pending` (D77) first settles every pending payment whose transaction has a receipt, then sends one `confirm` per payment still pending on this chain: `yes` marks it not paid (the policy password is asked once, or chosen if none is set), `no` leaves it, `cancel` stops. `data`: `{settled, cleared, left}`.
+`clear_pending` (D77) first settles every pending payment whose transaction has a receipt, then sends one `confirm` per payment still pending on this chain whose nonce another transaction has already used: `yes` marks it not paid (the policy password is asked once, or chosen if none is set), `no` leaves it, `cancel` stops. A payment whose nonce is not used yet can still be mined, so it isn't offered (D82). `data`: `{settled, cleared, left, waiting}`, `waiting` being those.
 
 The daemon also runs that settling pass by itself at start and every 5 minutes, skipped while a request is open.
 
@@ -67,7 +67,9 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 
 Three wrong passwords end the request (`wrong_password`). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
 
-**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`, `tags[]` (all existing), `files[]` (`name, size bytes, sha256 <12 hex>` per attachment, stored if approved).
+**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`, `tags[]` (all existing), `notes[]` (engine-written lines on how it is sent: the batching mode and its example, which payments share a transaction, a one-time BatchPayer deploy; D81), `files[]` (`name, size bytes, sha256 <12 hex>` per attachment, stored if approved).
+
+**Several payees (D81):** a `pay` with more than one payee runs in the saved batching mode. In B, B.1 and B.2 the payments to accounts without code go in one `payChunk` call to the payer's BatchPayer; the rest are plain transfers. The first batch from a wallet sends an `approve` card with no payments and a deploy note first; approving it deploys the BatchPayer, then the payments' card follows. `data.txs[]` per payment: `status` `sent`, `failed` (skipped in B.2, or refused by the node), `reverted`, `not_sent` (after a transaction that failed to publish, D82) or `unknown`, with `tx_hash`.
 
 **Attachments (D79):** at most 8 per payment, all of them inside the 1 MiB line. A name is 1-64 of `a-z A-Z 0-9 space . _ -` and can't start with `.`; the type is the extension. An attachment on a `config` request, a bad name or an empty file is `bad_request`. Approved files are stored once by content and linked to every history row of the payment; `tx` lists them without the path. A client must draw it from these fields and nothing the model wrote.
 
@@ -75,7 +77,7 @@ Three wrong passwords end the request (`wrong_password`). A prompt waits at most
 
 | Code | Meaning |
 |---|---|
-| `ok` | Done; `data` holds the answer (`query`), `{"txs": [...]}` (`pay`), the new wallet (`payer_add`) or `{settled, cleared, left}` (`clear_pending`) |
+| `ok` | Done; `data` holds the answer (`query`), `{"txs": [...]}` (`pay`), the new wallet (`payer_add`) or `{settled, cleared, left, waiting}` (`clear_pending`) |
 | `declined` | The user said no or cancelled |
 | `wrong_password`, `weak_password`, `no_password` | Password problems; nothing changed or was sent |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |

@@ -440,7 +440,7 @@ pub fn outcomes(ts: &[Tracked], n: usize) -> Vec<Outcome> {
                     }
                     (Kind::Chunk { emitter, chunk_id }, true) => {
                         match chunk_outcome(logs, *emitter, *chunk_id) {
-                            Some(ChunkOutcome { paid, failed })
+                            Some(ChunkOutcome { paid, failed, .. })
                                 if paid + failed.len() as u64 == items.len() as u64 =>
                             {
                                 for (k, &i) in items.iter().enumerate() {

@@ -27,12 +27,13 @@ pub enum Reply {
 
 pub const HELP: &str = "Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
+  pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
   add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
-  pending   clear pending
+  pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
@@ -52,6 +53,7 @@ pub fn is_command(text: &str) -> bool {
             | ["allow" | "deny", "reads"]
             | ["add", "wallet", _, _]
             | ["clear", "pending"]
+            | ["batch", "mode", _]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -123,6 +125,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["tags"] => Reply::Query(Query::Tags),
         ["pending"] => Reply::Query(Query::Pending),
         ["clear", "pending"] => Reply::Admin(Admin::ClearPending),
+        ["batch", "mode", m] => Reply::Admin(Admin::BatchMode {
+            mode: m.to_uppercase(),
+        }),
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),
@@ -189,6 +194,25 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
     };
     let payer = after(w, &["from"]).or(default_payer);
+    // Several payees: "pay vinay 0.01 and rahul 0.02", name then amount each time.
+    let body: Vec<&str> = w
+        .iter()
+        .take_while(|t| !matches!(**t, "from" | "tag"))
+        .map(|t| t.trim_end_matches(','))
+        .filter(|t| !matches!(*t, "and" | "eth" | "to" | ""))
+        .collect();
+    if let Some(payer) = payer
+        && body.len() >= 4
+        && body.len().is_multiple_of(2)
+        && body.chunks(2).all(|p| !is_amount(p[0]) && is_amount(p[1]))
+    {
+        let payees: Vec<&str> = body.iter().step_by(2).copied().collect();
+        let amounts: Vec<&str> = body.iter().skip(1).step_by(2).copied().collect();
+        return Reply::Submit(
+            json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
+            tags(w),
+        );
+    }
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
             .take_while(|t| **t != "from")
@@ -344,6 +368,22 @@ mod tests {
             Reply::Admin(Admin::ClearPending)
         );
         assert!(is_command("clear pending") && is_command("remove tag rent"));
+        assert_eq!(
+            interpret(
+                "pay vinay 0.01, rahul 0.02 and 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC 1",
+                Some("savings")
+            ),
+            Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["vinay","rahul","0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"],"amounts":["0.01","0.02","1"]}),
+                vec![]
+            )
+        );
+        // The mode decides who is paid when one payment fails: never the model's call.
+        assert!(is_command("batch mode b.2"));
+        assert_eq!(
+            interpret("batch mode b.2", None),
+            Reply::Admin(Admin::BatchMode { mode: "B.2".into() })
+        );
     }
 
     #[test]

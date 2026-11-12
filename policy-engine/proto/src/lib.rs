@@ -151,6 +151,11 @@ pub enum Admin {
     /// Settles what the chain can answer, then asks about each payment still pending:
     /// `Yes` marks it not paid (the policy password), `No` leaves it.
     ClearPending,
+    /// Sets the saved batching mode for multi-payee payments: `A`, `B`, `B.1` or `B.2`.
+    /// Needs the policy password (D47).
+    BatchMode {
+        mode: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -233,6 +238,10 @@ pub struct Card {
     pub tags: Vec<String>,
     /// Attached files: `name, size, sha256 prefix`, stored if the card is approved.
     pub files: Vec<String>,
+    /// Lines the engine writes about how this is sent: the batching mode with its example,
+    /// which payments share a transaction, a one-time setup. Never from the pipeline.
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

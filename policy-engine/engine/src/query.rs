@@ -115,16 +115,23 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
         }
         Query::Tx { hash } => {
             let reader = storage::Reader::open(db_path)?;
-            let Some(row) = reader.by_hash(hash)? else {
+            // A batch is one transaction carrying several payments: all of them share it.
+            let mut rows = reader.query(&storage::Filter {
+                tx_hash: Some(hash.clone()),
+                limit: crate::input::MAX_PAYEES as u32,
+                ..Default::default()
+            })?;
+            if rows.is_empty() {
                 bail!("no payment with hash {hash}");
-            };
+            }
+            let row = rows.remove(0);
             // Names and digests only: the engine's file paths stay in the engine.
             let files: Vec<Value> = reader
                 .attachments(&row.tx_id)?
                 .into_iter()
                 .map(|a| json!({"filename": a.filename, "filetype": a.filetype, "sha256": a.sha256, "size": a.size}))
                 .collect();
-            json!({"transaction": row, "attachments": files})
+            json!({"transaction": row, "attachments": files, "same_transaction": rows})
         }
         Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
         Query::Pending => {

@@ -136,6 +136,8 @@ pub struct ChunkOutcome {
     pub paid: u64,
     /// Indices into the chunk's list.
     pub failed: Vec<u64>,
+    /// The same payments' payees, from the same logs.
+    pub failed_payees: Vec<Address>,
 }
 
 pub fn chunk_outcome(
@@ -150,6 +152,7 @@ pub fn chunk_outcome(
     };
     let mut summary = None;
     let mut failed = Vec::new();
+    let mut failed_payees = Vec::new();
     for l in logs {
         if l.address != emitter || l.topics.get(1) != Some(&chunk) {
             continue;
@@ -160,11 +163,16 @@ pub fn chunk_outcome(
             summary = Some((u64::try_from(paid).ok()?, u64::try_from(nfail).ok()?));
         } else if l.topics.first() == Some(&failed_topic) {
             failed.push(u64::try_from(word(&l.data, 0)?).ok()?);
+            failed_payees.push(Address::from_word(word(&l.data, 1)?.into()));
         }
     }
     let (paid, nfail) = summary?;
     // The summary and the individual failure logs must agree, or the receipt is not trusted.
-    (nfail == failed.len() as u64).then_some(ChunkOutcome { paid, failed })
+    (nfail == failed.len() as u64).then_some(ChunkOutcome {
+        paid,
+        failed,
+        failed_payees,
+    })
 }
 
 #[cfg(test)]
@@ -248,7 +256,8 @@ mod tests {
             chunk_outcome(&logs, me, chunk),
             Some(ChunkOutcome {
                 paid: 2,
-                failed: vec![1]
+                failed: vec![1],
+                failed_payees: vec![Address::with_last_byte(9)],
             })
         );
         // No summary, or a summary that disagrees with the failure logs: not trusted.
