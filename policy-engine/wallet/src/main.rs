@@ -360,7 +360,17 @@ impl App {
                 for (i, s) in steps.iter().enumerate() {
                     self.say(
                         Who::Note,
-                        format!("pipeline output {}/{}: {}", i + 1, steps.len(), s.request),
+                        format!(
+                            "pipeline output {}/{}: {}{}",
+                            i + 1,
+                            steps.len(),
+                            s.request,
+                            if s.tags.is_empty() {
+                                String::new()
+                            } else {
+                                format!("  tags {}", s.tags.join(", "))
+                            }
+                        ),
                     );
                 }
                 self.send(Kind::Submit, |id| ToEngine::Sequence { id, steps });
@@ -515,7 +525,7 @@ impl App {
                     return;
                 }
                 if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.groq) {
-                    let messages = llm::answer_messages(question, sql, &data);
+                    let messages = llm::answer_messages(question, sql, &in_eth(&data));
                     let (groq, tx) = (groq.clone(), self.tx.clone());
                     self.thinking = true;
                     std::thread::spawn(move || {
@@ -934,6 +944,33 @@ fn cell(v: &Value, gwei: bool) -> String {
     }
 }
 
+/// The rows with every `*_gwei` column turned into exact ETH strings (`*_eth`), the way the
+/// table shows them, so the model never does the division itself (it got 2 ETH as 0.002).
+fn in_eth(data: &Value) -> Value {
+    let mut out = data.clone();
+    let gwei: Vec<bool> = data["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| c.as_str().is_some_and(|c| c.ends_with("_gwei")))
+        .collect();
+    if let Some(cols) = out["columns"].as_array_mut() {
+        for c in cols.iter_mut() {
+            if let Some(base) = c.as_str().and_then(|s| s.strip_suffix("_gwei")) {
+                *c = json!(format!("{base}_eth"));
+            }
+        }
+    }
+    for row in out["rows"].as_array_mut().into_iter().flatten() {
+        for (i, v) in row.as_array_mut().into_iter().flatten().enumerate() {
+            if gwei.get(i) == Some(&true) {
+                *v = json!(cell(v, true));
+            }
+        }
+    }
+    out
+}
+
 /// Query rows as a table. `*_gwei` columns are shown in ETH.
 fn show_rows(data: &Value) -> String {
     let cols: Vec<&str> = data["columns"]
@@ -1185,5 +1222,9 @@ mod tests {
             &json!({"columns": ["total_gwei", "n"], "rows": [[10_000_000, 1]], "truncated": false}),
         );
         assert!(t.starts_with("total_eth") && t.contains("0.01"), "{t}");
+        assert_eq!(
+            in_eth(&json!({"columns": ["rent_gwei", "n"], "rows": [[2_000_000_000i64, 1]]})),
+            json!({"columns": ["rent_eth", "n"], "rows": [["2", 1]]})
+        );
     }
 }

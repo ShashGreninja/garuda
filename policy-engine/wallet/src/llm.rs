@@ -256,7 +256,7 @@ fn action(v: &Value, payer: Option<&str>) -> Result<Reply> {
 /// Messages asking for a short answer to `question` from a query's result.
 pub fn answer_messages(question: &str, sql: &str, data: &Value) -> Vec<Value> {
     vec![
-        json!({"role": "system", "content": "You answer a wallet user's question from the result of a query over their payment history. Reply in one or two plain sentences. Columns ending in _gwei are gwei: divide by 1e9 and say ETH. If the result doesn't answer the question, say so."}),
+        json!({"role": "system", "content": "You answer a wallet user's question from the result of a query over their payment history. Reply in one or two plain sentences. Amounts are already converted: columns ending in _eth hold ETH as exact decimal strings; repeat them as given and never convert them. If the result doesn't answer the question, say so."}),
         json!({"role": "user", "content": json!({"question": question, "sql": sql, "result": data}).to_string()}),
     ]
 }
@@ -349,6 +349,20 @@ mod tests {
         };
         assert_eq!(v["payees"], json!(["vinay"]), "{content}");
         assert_eq!(v["amounts"], json!(["0.03"]), "{content}");
+
+        // The one-line answer repeats the amount the wallet already converted.
+        let data = json!({"columns": ["rent_eth"], "rows": [["2"]], "truncated": false});
+        let said = g
+            .chat(
+                &answer_messages(
+                    "how much did I spend on rent this week?",
+                    "SELECT ...",
+                    &data,
+                ),
+                false,
+            )
+            .unwrap();
+        assert!(said.contains('2') && !said.contains("0.002"), "{said}");
     }
 
     #[test]
