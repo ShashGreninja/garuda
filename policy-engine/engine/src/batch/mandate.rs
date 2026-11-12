@@ -313,4 +313,24 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
     }
+
+    /// The numbers `contracts/test/Mandate.t.sol` asserts for `MandateExecutor.dueDay`.
+    #[test]
+    fn due_days_match_the_contract() {
+        let m = |start, every, cycles| Mandate {
+            id: "m".into(),
+            payee: PayeeRef::Name("a".into()),
+            amount_wei: U256::from(1u64),
+            start,
+            every,
+            cycles,
+            cap_wei: None,
+        };
+        let monthly = m(20_849, Every::Monthly, 14);
+        assert_eq!(
+            [1, 2, 3, 13].map(|n| monthly.due(n)),
+            [20_877, 20_908, 20_938, 21_243]
+        );
+        assert_eq!(m(20_788, Every::Days(7), 6).due(5), 20_823);
+    }
 }

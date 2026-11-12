@@ -7,9 +7,11 @@
 //! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
 //! signing key exists only while the approval card's keystore password is being used.
 
+pub mod autopay;
 pub mod batch;
 pub mod conn;
 pub mod pay;
+pub mod recurring;
 pub mod sign;
 pub mod watch;
 
@@ -158,6 +160,17 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             };
             let _ = c.send(&msg);
         }
+        ToEngine::Query {
+            id,
+            query: engine_proto::Query::Mandates,
+        } => {
+            // Reads the chain too, so it is answered here rather than in `query`.
+            let r = query::reads_allowed(&ctx.store_path)
+                .and_then(|_| recurring::list(ctx))
+                .map(|data| (String::new(), data))
+                .map_err(|e| stop("refused", format!("{e:#}")));
+            c.done(&id, r);
+        }
         ToEngine::Query { id, query } => {
             let r = query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
                 .map(|data| (String::new(), data))
@@ -205,10 +218,7 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
             Err(stop("bad_request", "attachments go with a payment"))
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
-        Request::Recurring(_) => Err(stop(
-            "unsupported",
-            "recurring payments don't run through the daemon yet",
-        )),
+        Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
     }
 }
 
@@ -411,6 +421,73 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             store.save()?;
             return Ok((format!("batching mode is {}", m.label()), Value::Null));
         }
+        Admin::MandatePause { payer, id } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Pause(id));
+        }
+        Admin::MandateResume {
+            payer,
+            id,
+            pay_missed,
+        } => {
+            return recurring::change(
+                c,
+                ctx,
+                re,
+                &mut store,
+                &payer,
+                recurring::Op::Resume(id, pay_missed),
+            );
+        }
+        Admin::MandateCancel { payer, id } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Cancel(id));
+        }
+        Admin::MandateRevoke { payer } => {
+            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Revoke);
+        }
+        Admin::RecurringFund {
+            payer,
+            deposit,
+            gas,
+        } => {
+            let eth = |s: &str, what: &str| -> Result<alloy_primitives::U256, Stop> {
+                if s.trim().is_empty() {
+                    return Ok(alloy_primitives::U256::ZERO);
+                }
+                crate::input::eth(s).map_err(|e| stop("bad_request", format!("{what}: {e:#}")))
+            };
+            let op = autopay::Op::Fund {
+                deposit: eth(&deposit, "deposit")?,
+                gas: eth(&gas, "gas")?,
+            };
+            return autopay::manage(c, ctx, re, &mut store, &payer, op);
+        }
+        Admin::RecurringWithdraw {
+            payer,
+            amount,
+            sweep_gas,
+        } => {
+            let amount = amount
+                .map(|a| crate::input::eth(&a))
+                .transpose()
+                .map_err(|e| stop("bad_request", format!("amount: {e:#}")))?;
+            let op = autopay::Op::Withdraw { amount, sweep_gas };
+            return autopay::manage(c, ctx, re, &mut store, &payer, op);
+        }
+        Admin::RecurringRotate { payer } => {
+            return autopay::manage(c, ctx, re, &mut store, &payer, autopay::Op::Rotate);
+        }
+        Admin::Calibrate => {
+            let path = crate::batch::state::path_for(&ctx.store_path);
+            let mut st = crate::batch::state::State::load(&path)?;
+            let p = crate::batch::calibrate::calibrate(&ctx.net)?;
+            let block = p.block_gas_limit;
+            st.set_profile(p);
+            st.save(&path)?;
+            return Ok((
+                format!("gas measured and saved (block gas limit {block})"),
+                Value::Null,
+            ));
+        }
         Admin::PayerAdd { name, keystore } => {
             let payer = add_payer(c, re, &mut store, &name, &keystore)?;
             store.save()?;
@@ -519,6 +596,15 @@ pub fn reconcile(
             store.settle(id, &receipt)?;
         }
         settled += 1;
+    }
+    // Due cycles of deposit-paid mandates, run by the executor key (D87, D88), then the
+    // cycles paid or collected since the last look (D85). A failure here never blocks
+    // settling payments; the next round tries again.
+    if let Err(e) = autopay::tick(net, store_path, history) {
+        eprintln!("recurring runs: {e:#}");
+    }
+    if let Err(e) = recurring::scan(net, store, history) {
+        eprintln!("recurring scan: {e:#}");
     }
     Ok(settled)
 }

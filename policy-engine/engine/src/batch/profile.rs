@@ -129,75 +129,89 @@ pub fn fit_linear(points: &[(u64, u64)]) -> Option<(u64, u64)> {
     Some((fixed, per))
 }
 
+/// The profiles measured when the engine was built, used until `calibrate` saves a fresher
+/// one for the chain (daemon-recurring commit 2: the executor's run limits).
+pub fn bundled(chain_id: u64) -> GasProfile {
+    if chain_id == 11_155_111 {
+        sepolia()
+    } else {
+        GasProfile {
+            chain_id,
+            ..osaka()
+        }
+    }
+}
+
+/// Receipts measured on anvil 1.9.0 with `--hardfork osaka` (mainnet rules since Fusaka),
+/// 2026-11-08. Kept here so planner tests run without a chain.
+pub fn osaka() -> GasProfile {
+    GasProfile {
+        chain_id: 31_337,
+        measured_at: 0,
+        fork_block: 0,
+        block_gas_limit: 60_000_000,
+        state_gas_metered: false,
+        plain_existing: 21_000,
+        plain_new: 21_000,
+        recurring: RecurringCosts {
+            deploy: 359_766,
+            first_pay: 53_244,
+            next_pay: 36_144,
+        },
+        batch_payer: BatchCosts {
+            setup: 287_757,
+            shared_deploy: 0,
+            fixed: 22_369,
+            per_existing: 10_150,
+            per_new: 35_150,
+        },
+        executor: BatchCosts {
+            setup: 36_844,
+            shared_deploy: 256_288,
+            fixed: 22_362,
+            per_existing: 10_150,
+            per_new: 35_150,
+        },
+    }
+}
+
+/// The same measurements on an anvil fork of Sepolia (Glamsterdam, EIP-8037), 2026-11-08.
+/// Identical to `--hardfork amsterdam`.
+pub fn sepolia() -> GasProfile {
+    GasProfile {
+        chain_id: 11_155_111,
+        measured_at: 0,
+        fork_block: 0,
+        block_gas_limit: 199_804_689,
+        state_gas_metered: true,
+        plain_existing: 21_000,
+        plain_new: 204_600,
+        recurring: RecurringCosts {
+            deploy: 2_399_246,
+            first_pay: 143_964,
+            next_pay: 46_044,
+        },
+        batch_payer: BatchCosts {
+            setup: 1_898_917,
+            shared_deploy: 0,
+            fixed: 22_369,
+            per_existing: 12_850,
+            per_new: 196_450,
+        },
+        executor: BatchCosts {
+            setup: 58_061,
+            shared_deploy: 1_671_908,
+            fixed: 16_362,
+            per_existing: 12_850,
+            per_new: 196_450,
+        },
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
-
-    /// Receipts measured on anvil 1.9.0 with `--hardfork osaka` (mainnet rules since Fusaka),
-    /// 2026-11-08. Kept here so planner tests run without a chain.
-    pub fn osaka() -> GasProfile {
-        GasProfile {
-            chain_id: 31_337,
-            measured_at: 0,
-            fork_block: 0,
-            block_gas_limit: 60_000_000,
-            state_gas_metered: false,
-            plain_existing: 21_000,
-            plain_new: 21_000,
-            recurring: RecurringCosts {
-                deploy: 359_766,
-                first_pay: 53_244,
-                next_pay: 36_144,
-            },
-            batch_payer: BatchCosts {
-                setup: 287_757,
-                shared_deploy: 0,
-                fixed: 22_369,
-                per_existing: 10_150,
-                per_new: 35_150,
-            },
-            executor: BatchCosts {
-                setup: 36_844,
-                shared_deploy: 256_288,
-                fixed: 22_362,
-                per_existing: 10_150,
-                per_new: 35_150,
-            },
-        }
-    }
-
-    /// The same measurements on an anvil fork of Sepolia (Glamsterdam, EIP-8037), 2026-11-08.
-    /// Identical to `--hardfork amsterdam`.
-    pub fn sepolia() -> GasProfile {
-        GasProfile {
-            chain_id: 11_155_111,
-            measured_at: 0,
-            fork_block: 0,
-            block_gas_limit: 199_804_689,
-            state_gas_metered: true,
-            plain_existing: 21_000,
-            plain_new: 204_600,
-            recurring: RecurringCosts {
-                deploy: 2_399_246,
-                first_pay: 143_964,
-                next_pay: 46_044,
-            },
-            batch_payer: BatchCosts {
-                setup: 1_898_917,
-                shared_deploy: 0,
-                fixed: 22_369,
-                per_existing: 12_850,
-                per_new: 196_450,
-            },
-            executor: BatchCosts {
-                setup: 58_061,
-                shared_deploy: 1_671_908,
-                fixed: 16_362,
-                per_existing: 12_850,
-                per_new: 196_450,
-            },
-        }
-    }
+    pub use super::{osaka, sepolia};
 
     #[test]
     fn linear_fit_matches_measurements_and_rejects_curves() {

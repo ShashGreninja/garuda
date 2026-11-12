@@ -84,6 +84,54 @@ pub fn unlock(keystore: &[u8], password: &str) -> Result<Option<SigningKey>> {
     ))
 }
 
+/// Bytes from the kernel's CSPRNG.
+pub fn random(n: usize) -> Result<Zeroizing<Vec<u8>>> {
+    use std::io::Read;
+    let mut b = Zeroizing::new(vec![0u8; n]);
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .context("reading /dev/urandom")?;
+    Ok(b)
+}
+
+/// A new random key, encrypted with `password` as a Foundry keystore (scrypt n = 2^13,
+/// r = 8, p = 1, Foundry's defaults), and its address. The executor key (D88) is the only
+/// key the engine creates; the plain key is wiped when this returns.
+pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
+    let key = loop {
+        if let Ok(k) = SigningKey::from_slice(&random(32)?) {
+            break k;
+        }
+    };
+    let (salt, iv) = (random(32)?, random(16)?);
+    let params = scrypt::Params::new(13, 8, 1).map_err(|e| anyhow!("scrypt parameters: {e}"))?;
+    let mut dk = Zeroizing::new([0u8; 32]);
+    scrypt::scrypt(password.as_bytes(), &salt, &params, dk.as_mut())
+        .map_err(|e| anyhow!("scrypt: {e}"))?;
+    let mut ciphertext = key.to_bytes().to_vec();
+    ctr::Ctr128BE::<aes::Aes128>::new_from_slices(&dk[..16], &iv)
+        .map_err(|_| anyhow!("iv is not 16 bytes"))?
+        .apply_keystream(&mut ciphertext);
+    let mut mac_input = dk[16..32].to_vec();
+    mac_input.extend_from_slice(&ciphertext);
+    let address = address_of(&key);
+    let h = |b: &[u8]| alloy_primitives::hex::encode(b);
+    let json = serde_json::json!({
+        "address": h(address.as_slice()),
+        "crypto": {
+            "cipher": "aes-128-ctr",
+            "cipherparams": { "iv": h(&iv) },
+            "ciphertext": h(&ciphertext),
+            "kdf": "scrypt",
+            "kdfparams": { "dklen": 32, "n": 8192, "p": 1, "r": 8, "salt": h(&salt) },
+            "mac": h(keccak256(&mac_input).as_slice()),
+        },
+        "id": h(&random(16)?),
+        "version": 3,
+    });
+    Ok((serde_json::to_vec(&json)?, address))
+}
+
 /// `unlock` from a file.
 pub fn unlock_file(path: &Path, password: &str) -> Result<Option<SigningKey>> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -95,8 +143,8 @@ pub fn address_of(key: &SigningKey) -> Address {
     Address::from_slice(&keccak256(&point.as_bytes()[1..])[12..])
 }
 
-/// Signs an unsigned type 2 transaction (`cast mktx --raw-unsigned` output) and checks the
-/// result with `check` before returning it.
+/// Signs an unsigned type 2 transaction (`cast mktx --raw-unsigned` output) or type 4 one
+/// (`unsigned_7702`) and checks the result with `check` before returning it.
 pub fn sign(key: &SigningKey, unsigned: &str) -> Result<String> {
     let parsed = parse(&decode_hex(unsigned)?)?;
     if parsed.signature.is_some() {
@@ -105,16 +153,17 @@ pub fn sign(key: &SigningKey, unsigned: &str) -> Result<String> {
     let (sig, id) = key
         .sign_prehash_recoverable(keccak256(&parsed.unsigned).as_slice())
         .context("signing")?;
+    let fields = unsigned_fields(parsed.kind);
     let rlp = rlp::Rlp::new(&parsed.unsigned[1..]);
-    let mut stream = RlpStream::new_list(SIGNED_FIELDS);
-    for i in 0..UNSIGNED_FIELDS {
+    let mut stream = RlpStream::new_list(fields + 3);
+    for i in 0..fields {
         stream.append_raw(rlp.at(i)?.as_raw(), 1);
     }
     stream.append(&u64::from(id.to_byte()));
     // r and s are integers: RLP wants them without leading zero bytes.
     stream.append(&trim(&sig.r().to_bytes()));
     stream.append(&trim(&sig.s().to_bytes()));
-    let mut out = vec![TYPE_2];
+    let mut out = vec![parsed.kind];
     out.extend_from_slice(&stream.out());
     let raw = format!("0x{}", alloy_primitives::hex::encode(&out));
     check(unsigned, &raw, address_of(key))?;
@@ -129,7 +178,8 @@ pub struct Priced {
     pub max_fee: alloy_primitives::U256,
 }
 
-/// Reads a signed type 2 transaction's nonce, gas and fees.
+/// Reads a signed transaction's nonce, gas and fees (type 2 and type 4 keep them at the
+/// same places).
 pub fn priced(signed: &str) -> Result<Priced> {
     let raw = decode_hex(signed)?;
     let p = parse(&raw)?;
@@ -157,15 +207,18 @@ pub fn repriced(
 ) -> Result<String> {
     let p = parse(&decode_hex(signed)?)?;
     let rlp = rlp::Rlp::new(&p.unsigned[1..]);
-    let mut s = RlpStream::new_list(UNSIGNED_FIELDS);
-    for i in 0..UNSIGNED_FIELDS {
+    let fields = unsigned_fields(p.kind);
+    let mut s = RlpStream::new_list(fields);
+    for i in 0..fields {
         match i {
             2 => s.append(&trim(&tip.to_be_bytes::<32>())),
             3 => s.append(&trim(&max_fee.to_be_bytes::<32>())),
+            // A type 4 keeps its authorization: it is signed for the account's next nonce
+            // after this transaction's, which a speed-up doesn't change.
             _ => s.append_raw(rlp.at(i)?.as_raw(), 1),
         };
     }
-    let mut out = vec![TYPE_2];
+    let mut out = vec![p.kind];
     out.extend_from_slice(&s.out());
     Ok(format!("0x{}", alloy_primitives::hex::encode(&out)))
 }
@@ -181,13 +234,26 @@ fn hex(s: &str, what: &str) -> Result<Vec<u8>> {
 
 /// EIP-1559 transaction type byte.
 const TYPE_2: u8 = 0x02;
+/// EIP-7702 (set code) transaction type byte.
+const TYPE_4: u8 = 0x04;
 /// chain id, nonce, tip, max fee, gas, to, value, data, access list.
 const UNSIGNED_FIELDS: usize = 9;
-/// … plus y parity, r and s.
-const SIGNED_FIELDS: usize = 12;
+/// EIP-7702 authorization signatures sign `MAGIC || rlp([chain_id, address, nonce])`.
+const AUTH_MAGIC: u8 = 0x05;
+
+/// Unsigned fields of a type: type 4 adds the authorization list after the access list.
+/// A signed transaction has three more (y parity, r and s).
+fn unsigned_fields(kind: u8) -> usize {
+    if kind == TYPE_4 {
+        UNSIGNED_FIELDS + 1
+    } else {
+        UNSIGNED_FIELDS
+    }
+}
 
 struct Parsed {
-    /// `0x02` followed by the RLP list of the nine unsigned fields, exactly as approved.
+    kind: u8,
+    /// The type byte followed by the RLP list of the unsigned fields, exactly as approved.
     unsigned: Vec<u8>,
     signature: Option<(u8, [u8; 32], [u8; 32])>,
 }
@@ -205,46 +271,174 @@ fn decode_hex(raw: &str) -> Result<Vec<u8>> {
 }
 
 fn parse(raw: &[u8]) -> Result<Parsed> {
-    if raw.first() != Some(&TYPE_2) {
-        bail!("only EIP-1559 (type 2) transactions are accepted");
-    }
+    let kind = match raw.first() {
+        Some(&TYPE_2) => TYPE_2,
+        Some(&TYPE_4) => TYPE_4,
+        _ => bail!("only EIP-1559 (type 2) and EIP-7702 (type 4) transactions are accepted"),
+    };
+    let fields = unsigned_fields(kind);
     let rlp = rlp::Rlp::new(&raw[1..]);
     let count = rlp.item_count().context("reading the transaction fields")?;
-    if count != UNSIGNED_FIELDS && count != SIGNED_FIELDS {
-        bail!("a type 2 transaction has 9 or 12 fields, not {count}");
+    if count != fields && count != fields + 3 {
+        bail!(
+            "a type {kind} transaction has {fields} or {} fields, not {count}",
+            fields + 3
+        );
     }
-    let mut items = Vec::with_capacity(UNSIGNED_FIELDS);
-    for i in 0..UNSIGNED_FIELDS {
+    let mut items = Vec::with_capacity(fields);
+    for i in 0..fields {
         let item = rlp.at(i).with_context(|| format!("field {i}"))?;
         items.push(item.as_raw().to_vec());
     }
-    let mut stream = RlpStream::new_list(UNSIGNED_FIELDS);
+    let mut stream = RlpStream::new_list(fields);
     for item in &items {
         stream.append_raw(item, 1);
     }
     let body = stream.out();
     let mut unsigned = Vec::with_capacity(body.len() + 1);
-    unsigned.push(TYPE_2);
+    unsigned.push(kind);
     unsigned.extend_from_slice(&body);
 
-    let signature = if count == SIGNED_FIELDS {
-        let parity = rlp.at(9)?.data()?.to_vec();
-        let y = match parity.as_slice() {
-            // RLP writes zero as the empty byte string.
-            [] | [0] => 0u8,
-            [1] => 1u8,
-            other => bail!("y parity is {other:?}, not 0 or 1"),
-        };
-        let r = rlp.at(10)?.data()?.to_vec();
-        let s = rlp.at(11)?.data()?.to_vec();
+    let signature = if count == fields + 3 {
+        let y = parity(rlp.at(fields)?.data()?)?;
+        let r = rlp.at(fields + 1)?.data()?.to_vec();
+        let s = rlp.at(fields + 2)?.data()?.to_vec();
         Some((y, word(&r, "r")?, word(&s, "s")?))
     } else {
         None
     };
     Ok(Parsed {
+        kind,
         unsigned,
         signature,
     })
+}
+
+fn parity(b: &[u8]) -> Result<u8> {
+    match b {
+        // RLP writes zero as the empty byte string.
+        [] | [0] => Ok(0),
+        [1] => Ok(1),
+        other => bail!("y parity is {other:?}, not 0 or 1"),
+    }
+}
+
+/// An EIP-7702 authorization, signed: the account that signs it runs `address`'s code from
+/// the transaction that carries it until another authorization replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Authorization {
+    pub chain_id: u64,
+    pub address: Address,
+    pub nonce: u64,
+    pub y: u8,
+    pub r: [u8; 32],
+    pub s: [u8; 32],
+}
+
+fn auth_hash(chain_id: u64, address: Address, nonce: u64) -> B256 {
+    let mut s = RlpStream::new_list(3);
+    s.append(&chain_id)
+        .append(&address.as_slice())
+        .append(&nonce);
+    let mut msg = vec![AUTH_MAGIC];
+    msg.extend_from_slice(&s.out());
+    keccak256(&msg)
+}
+
+/// Signs an authorization to run `address`'s code (`Address::ZERO` clears a delegation) for
+/// this chain only. `nonce` is the account's nonce when the authorization is applied: the
+/// carrying transaction's nonce plus one when the account sends it itself.
+pub fn authorize(
+    key: &SigningKey,
+    chain_id: u64,
+    address: Address,
+    nonce: u64,
+) -> Result<Authorization> {
+    let (sig, id) = key
+        .sign_prehash_recoverable(auth_hash(chain_id, address, nonce).as_slice())
+        .context("signing the authorization")?;
+    let a = Authorization {
+        chain_id,
+        address,
+        nonce,
+        y: id.to_byte(),
+        r: word(&sig.r().to_bytes(), "r")?,
+        s: word(&sig.s().to_bytes(), "s")?,
+    };
+    if authority(&a)? != address_of(key) {
+        bail!("the authorization does not recover the signing account");
+    }
+    Ok(a)
+}
+
+/// The account an authorization was signed by.
+pub fn authority(a: &Authorization) -> Result<Address> {
+    signer(auth_hash(a.chain_id, a.address, a.nonce), a.y, a.r, a.s)
+}
+
+/// The fields of an unsigned type 4 transaction.
+pub struct SetCode<'a> {
+    pub chain_id: u64,
+    pub nonce: u64,
+    pub tip: alloy_primitives::U256,
+    pub max_fee: alloy_primitives::U256,
+    pub gas: u64,
+    pub to: Address,
+    pub data: &'a [u8],
+    pub auth: &'a Authorization,
+}
+
+/// An unsigned EIP-7702 transaction carrying one authorization, as `0x04 || rlp([...])`.
+pub fn unsigned_7702(t: &SetCode<'_>) -> String {
+    let int = |v: alloy_primitives::U256| trim(&v.to_be_bytes::<32>());
+    let mut s = RlpStream::new_list(UNSIGNED_FIELDS + 1);
+    s.append(&t.chain_id)
+        .append(&t.nonce)
+        .append(&int(t.tip))
+        .append(&int(t.max_fee))
+        .append(&t.gas)
+        .append(&t.to.as_slice())
+        .append(&Vec::<u8>::new()) // value: always 0
+        .append(&t.data.to_vec());
+    s.begin_list(0); // access list
+    s.begin_list(1);
+    let a = t.auth;
+    s.begin_list(6)
+        .append(&a.chain_id)
+        .append(&a.address.as_slice())
+        .append(&a.nonce)
+        .append(&a.y)
+        .append(&trim(&a.r))
+        .append(&trim(&a.s));
+    let mut raw = vec![TYPE_4];
+    raw.extend_from_slice(&s.out());
+    format!("0x{}", alloy_primitives::hex::encode(raw))
+}
+
+/// The authorizations a type 4 transaction carries (none for type 2): `(chain id, address,
+/// nonce, authority)`. Used to check that a signed delegation is the approved one.
+pub fn authorizations(raw: &str) -> Result<Vec<(u64, Address, u64, Address)>> {
+    let p = parse(&decode_hex(raw)?)?;
+    if p.kind != TYPE_4 {
+        return Ok(Vec::new());
+    }
+    let rlp = rlp::Rlp::new(&p.unsigned[1..]);
+    let list = rlp.at(UNSIGNED_FIELDS)?;
+    let mut out = Vec::new();
+    for i in 0..list.item_count()? {
+        let item = list.at(i)?;
+        let u = |j: usize| -> Result<u64> { Ok(item.at(j)?.as_val::<u64>()?) };
+        let a = Authorization {
+            chain_id: u(0)?,
+            address: Address::from_slice(&word(item.at(1)?.data()?, "address")?[12..]),
+            nonce: u(2)?,
+            y: parity(item.at(3)?.data()?)?,
+            r: word(item.at(4)?.data()?, "r")?,
+            s: word(item.at(5)?.data()?, "s")?,
+        };
+        out.push((a.chain_id, a.address, a.nonce, authority(&a)?));
+    }
+    Ok(out)
 }
 
 /// A signature value as 32 big-endian bytes: RLP drops leading zeros.
@@ -291,6 +485,16 @@ pub fn check(unsigned: &str, signed: &str, payer: Address) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_keystore_unlocks_with_its_password_only() {
+        let (json, address) = new_keystore("pw").unwrap();
+        let key = unlock(&json, "pw").unwrap().unwrap();
+        assert_eq!(address_of(&key), address);
+        assert!(unlock(&json, "other").unwrap().is_none());
+        assert_ne!(new_keystore("pw").unwrap().1, address);
+    }
+
     use super::*;
 
     /// An unsigned EIP-1559 transfer built the way `cast mktx --raw-unsigned` builds it.
@@ -399,5 +603,64 @@ mod tests {
         let signed = sign(&key(7), &u).unwrap();
         assert_eq!(priced(&signed).unwrap().max_fee, gwei(2));
         assert_eq!(repriced(&signed, gwei(1), gwei(2)).unwrap(), u);
+    }
+
+    #[test]
+    fn a_set_code_transaction_signs_checks_and_reprices() {
+        use alloy_primitives::U256;
+        let k = key(7);
+        let me = address_of(&k);
+        let target = Address::repeat_byte(0xbb);
+        let auth = authorize(&k, 31337, target, 6).unwrap();
+        assert_eq!(authority(&auth).unwrap(), me);
+        // Another chain, address or nonce recovers someone else.
+        for other in [
+            Authorization {
+                chain_id: 1,
+                ..auth.clone()
+            },
+            Authorization {
+                nonce: 7,
+                ..auth.clone()
+            },
+            Authorization {
+                address: Address::ZERO,
+                ..auth.clone()
+            },
+        ] {
+            assert_ne!(authority(&other).ok(), Some(me));
+        }
+        let gwei = |n: u64| U256::from(n * 1_000_000_000);
+        let u = unsigned_7702(&SetCode {
+            chain_id: 31337,
+            nonce: 5,
+            tip: gwei(1),
+            max_fee: gwei(2),
+            gas: 200_000,
+            to: me,
+            data: &[1, 2, 3],
+            auth: &auth,
+        });
+        assert!(u.starts_with("0x04"));
+        let signed = sign(&k, &u).unwrap();
+        check(&u, &signed, me).unwrap();
+        assert!(check(&u, &signed, address_of(&key(9))).is_err());
+        assert_eq!(
+            authorizations(&signed).unwrap(),
+            vec![(31337, target, 6, me)]
+        );
+        assert!(
+            authorizations(&sign(&k, &unsigned(1, 1)).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        let p = priced(&signed).unwrap();
+        assert_eq!((p.nonce, p.gas, p.max_fee), (5, 200_000, gwei(2)));
+        // A speed-up keeps the authorization and the call.
+        let r = repriced(&signed, gwei(3), gwei(4)).unwrap();
+        assert!(r.starts_with("0x04"));
+        assert_eq!(priced(&r).unwrap().tip, gwei(3));
+        assert_eq!(repriced(&r, gwei(1), gwei(2)).unwrap(), u);
+        check(&r, &sign(&k, &r).unwrap(), me).unwrap();
     }
 }

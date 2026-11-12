@@ -129,6 +129,9 @@ pub enum Query {
     Tags,
     /// Payments whose outcome isn't known yet.
     Pending,
+    /// Recurring payments (mandates) on this chain, with their state on chain: cycles paid,
+    /// collectable now, and the next due date.
+    Mandates,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,6 +172,54 @@ pub enum Admin {
     Watchdog {
         on: bool,
     },
+    /// Stops a payee collecting mandate `id` of wallet `payer` until it is resumed (a card,
+    /// the keystore password).
+    MandatePause {
+        payer: String,
+        id: u64,
+    },
+    /// Lets the payee collect again. Cycles that fell due while paused are skipped unless
+    /// `pay_missed`.
+    MandateResume {
+        payer: String,
+        id: u64,
+        #[serde(default)]
+        pay_missed: bool,
+    },
+    /// Ends mandate `id` for good.
+    MandateCancel {
+        payer: String,
+        id: u64,
+    },
+    /// Cancels every mandate of `payer` and removes the wallet's EIP-7702 delegation.
+    MandateRevoke {
+        payer: String,
+    },
+    /// Adds ETH (decimal strings, empty for none) to `payer`'s RecurringPayer deposit and/or
+    /// its executor's gas money (a card, the keystore password).
+    RecurringFund {
+        payer: String,
+        #[serde(default)]
+        deposit: String,
+        #[serde(default)]
+        gas: String,
+    },
+    /// Takes `amount` ETH of the deposit back (all of it when absent); with `sweep_gas` the
+    /// executor also returns its gas money.
+    RecurringWithdraw {
+        payer: String,
+        #[serde(default)]
+        amount: Option<String>,
+        #[serde(default)]
+        sweep_gas: bool,
+    },
+    /// Replaces `payer`'s executor key with a new one.
+    RecurringRotate {
+        payer: String,
+    },
+    /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
+    /// run limits. Takes minutes.
+    Calibrate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -306,6 +306,44 @@ impl Store {
         self.save()
     }
 
+    /// Adds a collected recurring cycle, already settled and dated at its due time so a late
+    /// collect counts in the week it was due. Does nothing (returns false) when an entry for
+    /// `history_id` exists, so reading the same log again is harmless. The caller saves.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_cycle(
+        &mut self,
+        chain_id: u64,
+        payee: Address,
+        wei: U256,
+        due_at: u64,
+        tx_hash: &str,
+        (overridden, request): (bool, Option<String>),
+        history_id: &str,
+    ) -> bool {
+        if self
+            .data
+            .ledger
+            .iter()
+            .any(|e| e.history_id.as_deref() == Some(history_id))
+        {
+            return false;
+        }
+        let id = self.data.ledger.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        self.data.ledger.push(LedgerEntry {
+            id,
+            chain_id,
+            payee,
+            wei,
+            timestamp: due_at,
+            status: Status::Sent,
+            tx_hash: Some(tx_hash.into()),
+            overridden,
+            request,
+            history_id: Some(history_id.into()),
+        });
+        true
+    }
+
     /// Settles a reserved entry the node refused, so it stops counting toward the cap. Only
     /// for a transaction the node is known not to hold; an unknown outcome stays pending.
     pub fn settle_not_paid(&mut self, entry: u64) -> Result<()> {
@@ -463,5 +501,44 @@ pub(crate) mod tests {
         assert_eq!(s.data.ledger[0].status, Status::Reverted);
         assert_eq!(s.data.week_total(tx.payee_address, 1, now()), U256::ZERO);
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_late_collect_counts_in_its_due_week() {
+        let path = temp_store_path("late-cycle");
+        let mut store = Store::open(&path).unwrap();
+        let alice = Address::repeat_byte(0xa);
+        let day = 86_400;
+        let now = 100 * day;
+        // Three weekly cycles collected together today: only the one due inside the last
+        // seven days counts this week.
+        for (n, due) in [(0u64, 79 * day), (1, 86 * day), (2, 93 * day + 1)] {
+            let id = format!("cycle-{n}");
+            assert!(store.add_cycle(
+                31337,
+                alice,
+                U256::from(5u64),
+                due,
+                "0xc",
+                (false, None),
+                &id
+            ));
+            assert!(!store.add_cycle(
+                31337,
+                alice,
+                U256::from(5u64),
+                due,
+                "0xc",
+                (false, None),
+                &id
+            ));
+        }
+        assert_eq!(store.data.ledger.len(), 3);
+        assert_eq!(store.data.week_total(alice, 31337, now), U256::from(5u64));
+        // A day later all three are out of the window, though they were collected today.
+        assert_eq!(store.data.week_total(alice, 31337, 101 * day), U256::ZERO);
+        store.save().unwrap();
+        drop(store);
+        assert_eq!(Store::open(&path).unwrap().data.ledger.len(), 3);
     }
 }

@@ -22,7 +22,13 @@ use crate::store::{self, Data};
 use engine_proto::Query;
 
 /// Tables a query may read. `attachments` (file paths) and `meta` are left out.
-const TABLES: &[&str] = &["transactions", "tags", "transaction_tags"];
+const TABLES: &[&str] = &[
+    "transactions",
+    "tags",
+    "transaction_tags",
+    "mandates",
+    "mandate_events",
+];
 
 /// Scalar and aggregate functions a query may call. No `load_extension`, no table-valued
 /// functions, nothing that reads files.
@@ -71,14 +77,28 @@ and 'dropped' moved nothing.
 Times: occurred_at and created_at are Unix seconds, UTC. Use datetime(occurred_at, 'unixepoch') \
 or occurred_at >= unixepoch('2026-11-01').
 Names: payee_name is NULL for a payee that isn't saved; payee_address is always set. Tags join \
-through transaction_tags.tag_id = tags.tag_id.";
+through transaction_tags.tag_id = tags.tag_id.
+Recurring payments: each collected cycle is a transactions row with schedule_id (the mandate's id), \
+cycle (0-based) and due_at (Unix seconds); approval_decision is 'auto' and gas is NULL (the payee or \
+the engine's executor paid it). mandates holds each schedule (every_days 0 = monthly, start_day in \
+days since 1970-01-01, status active/paused/cancelled/revoked; contract_address is set when it is paid \
+from a deposit by the executor, NULL when the payee collects); join on chain_id, payer_address and \
+mandates.mandate_id = transactions.schedule_id. mandate_events logs created/paused/resumed/\
+cancelled/revoked, and for deposit-paid mandates run (executor gas in gas_cost_wei), unpaid, \
+deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
-pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Result<Value> {
+/// Fails unless the user allowed pipeline reads.
+pub fn reads_allowed(store_path: &Path) -> Result<Data> {
     let data = store::load(store_path)?;
     if !data.pipeline_reads {
         bail!("pipeline reads are off; the user can allow them");
     }
+    Ok(data)
+}
+
+pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Result<Value> {
+    let data = reads_allowed(store_path)?;
     Ok(match q {
         Query::Sql { sql } => {
             let mut conn = storage::Reader::open(db_path)?.into_connection();
@@ -86,7 +106,17 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             select(&conn, sql)?
         }
         Query::Schema => schema(&storage::Reader::open(db_path)?.into_connection())?,
-        Query::Caps => caps(&data, chain_id, store::now()),
+        Query::Caps => {
+            let r = storage::Reader::open(db_path).ok();
+            let now = store::now();
+            caps(&data, chain_id, now, &|a| {
+                r.as_ref()
+                    .and_then(|r| r.reserved(chain_id, a, now).ok())
+                    .unwrap_or_default()
+            })
+        }
+        // Answered by the daemon, which can read the chain.
+        Query::Mandates => bail!("mandates are listed by the daemon"),
         Query::Directory => store::names(&data),
         Query::Log {
             since,
@@ -207,14 +237,25 @@ fn select(conn: &Connection, sql: &str) -> Result<Value> {
     Ok(json!({ "columns": columns, "rows": out, "truncated": truncated }))
 }
 
-fn caps(data: &Data, chain_id: u64, now: u64) -> Value {
+/// `reserved`: what a payee's live mandates can still collect this week (D85), counted
+/// like money already sent.
+fn caps(
+    data: &Data,
+    chain_id: u64,
+    now: u64,
+    reserved: &dyn Fn(alloy_primitives::Address) -> U256,
+) -> Value {
     let eth = |w: Option<U256>| w.map(fmt_eth);
     let payees: Vec<Value> = data
         .payees
         .iter()
         .map(|p| {
-            let spent = data.week_total(p.address, chain_id, now);
+            let held = reserved(p.address);
+            let spent = data
+                .week_total(p.address, chain_id, now)
+                .saturating_add(held);
             json!({
+                "recurring_reserved_eth": fmt_eth(held),
                 "name": p.name,
                 "address": p.address,
                 "tx_cap_eth": eth(p.tx_cap_wei),
@@ -341,7 +382,7 @@ mod tests {
             request: None,
             history_id: None,
         });
-        let v = caps(&d, 1, 200);
+        let v = caps(&d, 1, 200, &|_| U256::ZERO);
         let p = &v["payees"][0];
         assert_eq!(p["weekly_cap_eth"], json!("0.1"));
         assert_eq!(p["week_total_eth"], json!("0.04"));

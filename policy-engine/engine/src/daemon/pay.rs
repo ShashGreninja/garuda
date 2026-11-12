@@ -53,6 +53,11 @@ pub fn run(
     let files = check_files(attachments)?;
 
     let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
+    // What live mandates can still collect counts toward the week like a payment (D85).
+    for tx in &mut txs {
+        let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
+        tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
+    }
     override_caps(c, re, &mut store, &mut txs)?;
 
     let pres: Vec<Preflight> = txs
@@ -249,7 +254,7 @@ fn check_tags(history: &storage::Writer, asked: &[String]) -> Result<Vec<String>
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
 /// password, through a `config` request); a bare address is a one-off payee with no cap.
-fn resolve_all(
+pub(super) fn resolve_all(
     req: &PayRequest,
     payer: &Payer,
     store: &Store,
@@ -287,7 +292,7 @@ fn resolve_all(
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
-fn override_caps(
+pub(super) fn override_caps(
     c: &mut Conn,
     re: &str,
     store: &mut Store,
@@ -426,6 +431,23 @@ pub fn approve_and_sign(
     card: Card,
     unsigned: &[String],
 ) -> Result<Vec<String>, Stop> {
+    approve_with_key(c, re, payer, card, |key| {
+        unsigned
+            .iter()
+            .map(|u| sign::sign(key, u).map_err(|e| stop("signing_failed", format!("{e:#}"))))
+            .collect()
+    })
+}
+
+/// `approve_and_sign` for transactions that need the key to be built (an EIP-7702
+/// authorization): `then` runs once, with the payer's key, after the card is approved.
+pub fn approve_with_key<T>(
+    c: &mut Conn,
+    re: &str,
+    payer: &Payer,
+    card: Card,
+    then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
+) -> Result<T, Stop> {
     let path = keystore_dir()?.join(&payer.account);
     for wrong_tries in 0..KEYSTORE_TRIES {
         let prompt = Prompt::Approve {
@@ -449,10 +471,7 @@ pub fn approve_and_sign(
                 ),
             ));
         }
-        return unsigned
-            .iter()
-            .map(|u| sign::sign(&key, u).map_err(|e| stop("signing_failed", format!("{e:#}"))))
-            .collect();
+        return then(&key);
     }
     Err(stop(
         "wrong_password",

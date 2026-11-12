@@ -710,10 +710,10 @@ fn daemon_end_to_end() {
     assert!(ok, "{code} {data}");
     assert_ne!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
 
-    // What the daemon doesn't do (yet), and names it doesn't know.
-    let recurring = json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
-        "amounts": ["0.01"], "starts": ["2030-01-01"], "every": ["month"], "counts": [2], "caps": ["0.01"]});
-    assert_eq!(done(c.submit(recurring)).1, "unsupported");
+    // A schedule can't start in the past (D43), and names it doesn't know are refused.
+    let past = json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["0.01"], "starts": ["2020-01-01"], "every": ["month"], "counts": [2], "caps": ["0.01"]});
+    assert_eq!(done(c.submit(past)).1, "bad_request");
     let (_, code, _) = done(c.submit(
         json!({"intent": "pay", "payer": "savings", "payees": ["nobody"], "amounts": ["0.01"]}),
     ));
@@ -721,6 +721,8 @@ fn daemon_end_to_end() {
 
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
+    recurring(&mut c, &url, &home.0, payer);
+    autopay(&mut c, &url, &home.0, payer);
 }
 
 /// Sets the saved batching mode (the policy password is asked).
@@ -1129,5 +1131,598 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert_eq!(
         done(c.admin(Admin::SpeedUp { hash: first })).1,
         "not_pending"
+    );
+}
+
+/// `ClearPending` runs reconcile, and so the mandate scan. Payments left from earlier
+/// scenarios are left alone.
+fn reconcile(c: &mut Client) {
+    let mut m = c.admin(Admin::ClearPending);
+    while let FromEngine::Prompt { .. } = m {
+        m = c.answer(&m, Answer::No);
+    }
+    assert!(done(m).0);
+}
+
+fn history_db(home: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(
+        home.join("state/history.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap()
+}
+
+fn count(home: &Path, sql: &str) -> i64 {
+    history_db(home).query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// A collected cycle's row: `(tx_id, status, tx_hash, cycle, due_at, approval_decision,
+/// gas_cost_wei, nonce, amount)`.
+type CycleRow = (
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    String,
+    Option<String>,
+    Option<i64>,
+    String,
+);
+
+fn cycles(home: &Path, mandate: u64) -> Vec<CycleRow> {
+    let db = history_db(home);
+    let mut q = db
+        .prepare(
+            "SELECT tx_id, status, tx_hash, cycle, due_at, approval_decision, gas_cost_wei, nonce,
+                    amount_atomic
+             FROM transactions WHERE schedule_id = ?1 ORDER BY cycle",
+        )
+        .unwrap();
+    q.query_map([mandate as i64], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get(5)?,
+            r.get(6)?,
+            r.get(7)?,
+            r.get(8)?,
+        ))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+fn mandate_status(home: &Path, id: u64) -> String {
+    history_db(home)
+        .query_row(
+            "SELECT status FROM mandates WHERE mandate_id = ?1",
+            [id as i64],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// D85: recurring payments signed once and collected by the payees, from creation to
+/// revocation, and how every collected cycle is logged.
+fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    use policy_engine::batch::{abi, mandate};
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let payer_s = payer.to_string();
+    let rpc = |args: &[&str]| {
+        let mut a = vec!["rpc"];
+        a.extend_from_slice(args);
+        a.extend(["--rpc-url", url]);
+        cast(&a)
+    };
+    let days = |n: u64| {
+        rpc(&["evm_increaseTime", &(n * 86_400).to_string()]);
+        rpc(&["evm_mine"]);
+    };
+    // A payee collecting from its own (anvil-unlocked) account: no key of the payer's.
+    let collect = |from: &str, sig: &str, arg: &str| -> Result<String, String> {
+        let out = Command::new("cast")
+            .args([
+                "send",
+                "--unlocked",
+                "--from",
+                from,
+                &payer_s,
+                sig,
+                arg,
+                "--json",
+                "--rpc-url",
+                url,
+            ])
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        }
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["status"], "0x1", "{v}");
+        Ok(v["transactionHash"].as_str().unwrap().to_string())
+    };
+    let today = mandate::today();
+    let start = mandate::fmt_day(today);
+    let exec = abi::mandate_executor_address();
+    let rows_logged = || {
+        count(
+            home,
+            "SELECT COUNT(*) FROM transactions WHERE schedule_id IS NOT NULL",
+        )
+    };
+
+    // 1. Create: two payees, one card, one keystore password. The first time on a chain the
+    // shared MandateExecutor is deployed in the same approval.
+    let req = json!({"intent": "recurring", "payer": "savings", "payees": [carol, dave],
+        "amounts": ["0.001", "0.002"], "starts": [start, start], "every": ["week", "day"],
+        "counts": [4, 3], "caps": ["0.001", "0.002"]});
+    let p = c.submit(req);
+    let notes = card_notes(&p);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("deploys the shared MandateExecutor")),
+        "{notes:?}"
+    );
+    assert!(notes.iter().any(|n| n.contains("EIP-7702")), "{notes:?}");
+    assert!(
+        notes.iter().any(|n| n.contains("weekly, 4 time(s)")),
+        "{notes:?}"
+    );
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    let setup = data["tx_hash"].as_str().unwrap().to_string();
+    let ids: Vec<u64> = data["mandates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["mandateId"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![1, 2]);
+    assert_eq!(
+        cast(&["code", &payer_s, "--rpc-url", url]),
+        format!("0xef0100{}", alloy_primitives::hex::encode(exec))
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandates WHERE status = 'active' AND request_sha256 IS NOT NULL"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind = 'created'"
+        ),
+        2
+    );
+    assert_eq!(broadcasts(home, &setup), vec!["original"]);
+    // Nothing is paid yet, so nothing is logged as paid.
+    assert_eq!(rows_logged(), 0);
+    let (_, _, list) = done(c.query(Query::Mandates));
+    let list = list["mandates"].as_array().unwrap().clone();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["paid"], 0);
+    // Cycle 0 is due today.
+    assert_eq!(list[0]["collectable_now"], 1);
+    assert_eq!(list[0]["next_due"], json!(start));
+
+    // Only a mandate's payee can collect it.
+    assert!(collect(dave, "collect(uint256)", "1").is_err());
+
+    // 2. The first collect: one history row and one ledger entry, linked.
+    let hash = collect(carol, "collect(uint256)", "1").unwrap();
+    reconcile(c);
+    let rows = cycles(home, 1);
+    assert_eq!(rows.len(), 1);
+    let (tx_id, status, h, cycle, due, decision, gas, nonce, amount) = rows[0].clone();
+    assert_eq!(
+        (
+            status.as_str(),
+            h.as_str(),
+            cycle,
+            due,
+            decision.as_str(),
+            gas,
+            nonce,
+            amount.as_str()
+        ),
+        (
+            "sent",
+            hash.as_str(),
+            0,
+            today * 86_400,
+            "auto",
+            None,
+            None,
+            "1000000000000000"
+        )
+    );
+    let entry = ledger(home)
+        .into_iter()
+        .find(|e| e["historyId"] == json!(tx_id))
+        .expect("a ledger entry for the cycle");
+    assert_eq!(entry["txHash"], json!(hash));
+    assert_eq!(entry["status"], "sent");
+    assert_eq!(entry["timestamp"], json!(today * 86_400));
+    let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
+    assert_eq!(tx["transaction"]["cycle"], "1/4");
+    assert!(
+        tx["transaction"]["mandate"]
+            .as_str()
+            .unwrap()
+            .ends_with(" #1")
+    );
+    let (_, _, logged) = done(c.query(log(None)));
+    assert!(
+        logged
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["cycle"] == "1/4")
+    );
+
+    // 3. Reading the same logs again, from before the setup, logs nothing twice.
+    let entries = ledger(home).len();
+    {
+        let db = rusqlite::Connection::open(home.join("state/history.db")).unwrap();
+        db.execute(
+            "UPDATE meta SET value = '0' WHERE key LIKE 'mandate_scan:%'",
+            [],
+        )
+        .unwrap();
+    }
+    reconcile(c);
+    assert_eq!(rows_logged(), 1);
+    assert_eq!(ledger(home).len(), entries);
+    assert_eq!(count(home, "SELECT COUNT(*) FROM mandate_events"), 2);
+
+    // 4. Catch-up: two weeks later carol takes two cycles in one call, dave his three days.
+    days(14);
+    let both = collect(carol, "collectMany(uint256[])", "[1]").unwrap();
+    collect(dave, "collect(uint256)", "2").unwrap();
+    reconcile(c);
+    let rows = cycles(home, 1);
+    assert_eq!(rows.iter().map(|r| r.3).collect::<Vec<_>>(), vec![0, 1, 2]);
+    assert_eq!(
+        (rows[1].2.as_str(), rows[2].2.as_str()),
+        (both.as_str(), both.as_str())
+    );
+    let (_, _, tx) = done(c.query(Query::Tx { hash: both.clone() }));
+    assert_eq!(tx["same_transaction"].as_array().unwrap().len(), 1);
+    // Each cycle is in the ledger at its own due date, not at the day it was collected.
+    let dated: Vec<Value> = cycles(home, 2)
+        .iter()
+        .map(|r| {
+            ledger(home)
+                .into_iter()
+                .find(|e| e["historyId"] == json!(r.0))
+                .unwrap()["timestamp"]
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        dated,
+        (0..3)
+            .map(|d| json!((today + d) * 86_400))
+            .collect::<Vec<_>>()
+    );
+
+    // 5. Headroom: a mandate's uncollected cycles count toward its payee's weekly cap, so a
+    // payment that fits alone is over the cap next to them. This one goes in as a plain
+    // self-call: the wallet already runs the MandateExecutor.
+    let left = |c: &mut Client| {
+        let (_, _, caps) = done(c.query(Query::Caps));
+        let v = caps["payees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "vinay")
+            .unwrap()
+            .clone();
+        policy_engine::input::eth(v["weekly_left_eth"].as_str().unwrap()).unwrap()
+    };
+    let before = left(c);
+    let part = before / U256::from(4u64);
+    let part_eth = policy_engine::input::fmt_eth(part);
+    let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
+        "amounts": [part_eth], "starts": [start], "every": ["week"], "counts": [2], "caps": [part_eth]}));
+    let notes = card_notes(&p);
+    assert!(!notes.iter().any(|n| n.contains("EIP-7702")), "{notes:?}");
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    // Both cycles fall within a week of now (the chain is two weeks ahead of the clock).
+    let after = left(c);
+    assert_eq!(after, before - part * U256::from(2u64));
+    let fits_alone = policy_engine::input::fmt_eth(before - part);
+    let p = c.submit(pay(&fits_alone));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // 6. Lifecycle, each on a card: pause, a paused mandate pays nothing, resume skips what
+    // fell due meanwhile, cancel, then revoke everything.
+    let pause = c.admin(Admin::MandatePause {
+        payer: "savings".into(),
+        id: 1,
+    });
+    let (ok, code, data) = approve(c, &pause);
+    assert!(ok, "{code} {data}");
+    let paused = data["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(broadcasts(home, &paused), vec!["original"]);
+    assert_eq!(mandate_status(home, 1), "paused");
+    // Cycle 3 falls due a week later; a day after that it is in the past, so resume skips it.
+    days(8);
+    assert!(collect(carol, "collect(uint256)", "1").is_err());
+    let p = c.admin(Admin::MandateResume {
+        payer: "savings".into(),
+        id: 1,
+        pay_missed: false,
+    });
+    assert!(approve(c, &p).0);
+    assert_eq!(mandate_status(home, 1), "active");
+    assert!(collect(carol, "collect(uint256)", "1").is_err());
+    reconcile(c);
+    assert_eq!(cycles(home, 1).len(), 3);
+    assert_eq!(
+        done(c.admin(Admin::MandatePause {
+            payer: "savings".into(),
+            id: 9
+        }))
+        .1,
+        "not_found"
+    );
+    let p = c.admin(Admin::MandateCancel {
+        payer: "savings".into(),
+        id: 2,
+    });
+    assert!(approve(c, &p).0);
+    assert_eq!(mandate_status(home, 2), "cancelled");
+    let p = c.admin(Admin::MandateRevoke {
+        payer: "savings".into(),
+    });
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(cast(&["code", &payer_s, "--rpc-url", url]), "0x");
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandates WHERE status != 'revoked'"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind IN ('paused','resumed')"
+        ),
+        2
+    );
+    // A plain account again: a call to it runs no code and moves nothing.
+    let held = balance(url, &payer_s);
+    let _ = collect(carol, "collect(uint256)", "1");
+    assert_eq!(balance(url, &payer_s), held);
+
+    // 7. Collected cycles are never pending: the payer signed nothing for them.
+    let (_, _, pending) = done(c.query(Query::Pending));
+    assert!(
+        pending
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r.get("mandate").is_none())
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM transactions WHERE schedule_id IS NOT NULL AND status != 'sent'"
+        ),
+        0
+    );
+
+    // 8. A wallet delegated to someone else's code is refused, not taken over.
+    rpc(&[
+        "anvil_setCode",
+        &payer_s,
+        "0xef01001234567890123456789012345678901234567890",
+    ]);
+    let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": [carol],
+        "amounts": ["0.001"], "starts": [start], "every": ["week"], "counts": [1], "caps": ["0.001"]}));
+    assert_eq!(done(p).1, "unsupported");
+    rpc(&["anvil_setCode", &payer_s, "0x"]);
+}
+
+/// D87 and D88: recurring payments paid from a deposit by the engine's executor key, on the
+/// same wallet as the 7702 ones (their ids can't clash). Nobody approves a cycle; each is
+/// logged once; a short deposit is reported, not skipped; the executor can be replaced.
+fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    use policy_engine::batch::mandate;
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let (a, b) = (1_000_001u64, 1_000_002u64);
+    let rpc = |args: &[&str]| {
+        let mut v = vec!["rpc"];
+        v.extend_from_slice(args);
+        v.extend(["--rpc-url", url]);
+        cast(&v)
+    };
+    let days = |n: u64| {
+        rpc(&["evm_increaseTime", &(n * 86_400).to_string()]);
+        rpc(&["evm_mine"]);
+    };
+    // The chain runs ahead of the clock after the 7702 scenario: start on its day.
+    let chain_day = cast(&["block", "latest", "--field", "timestamp", "--rpc-url", url])
+        .trim()
+        .parse::<i64>()
+        .unwrap()
+        / 86_400;
+    let start = mandate::fmt_day(chain_day);
+    let runs = || {
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind = 'run'",
+        )
+    };
+
+    // 1. One card: deploy the RecurringPayer with both mandates and a deposit for two cycles
+    // each, and fund the executor's gas. A payee with code is refused first.
+    let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": [carol, dave],
+        "amounts": ["0.001", "0.002"], "starts": [start, start], "every": ["day", "week"],
+        "counts": [3, 3], "caps": ["0.001", "0.002"], "method": "batch_payer", "deposit_cycles": 2}));
+    let notes = card_notes(&p);
+    for want in [
+        "executor key",
+        "Deposit: 0.006 ETH now, 4 of the 6",
+        "deploys your RecurringPayer",
+    ] {
+        assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
+    }
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    let contract = data["contract"].as_str().unwrap().to_string();
+    let exec = data["executor"].as_str().unwrap().to_string();
+    let ids: Vec<u64> = data["mandates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["mandateId"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![a, b]);
+    let owner = cast(&["call", &contract, "owner()(address)", "--rpc-url", url]);
+    assert_eq!(owner.trim().parse::<Address>().unwrap(), payer);
+    assert_eq!(
+        balance(url, &contract),
+        U256::from(6_000_000_000_000_000u64)
+    );
+    assert!(balance(url, &exec) > U256::ZERO);
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandates WHERE contract_address IS NOT NULL"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind = 'deposit'"
+        ),
+        1
+    );
+
+    // 2. The first reconcile runs both first cycles with the executor key: no prompt.
+    reconcile(c);
+    assert_eq!((cycles(home, a).len(), cycles(home, b).len()), (1, 1));
+    let row = &cycles(home, a)[0];
+    assert_eq!(
+        (row.5.as_str(), row.6.as_deref(), row.7),
+        ("auto", None, None)
+    );
+    let from = cast(&["tx", &row.2, "from", "--rpc-url", url]);
+    assert_eq!(from.trim().to_lowercase(), exec.to_lowercase());
+    assert_eq!(runs(), 1);
+    // Nothing more is due: no run, no row.
+    reconcile(c);
+    assert_eq!((cycles(home, a).len(), runs()), (1, 1));
+
+    // 3. Daily cycles keep coming; the deposit is one pool, so carol's third is paid too.
+    days(1);
+    reconcile(c);
+    days(1);
+    reconcile(c);
+    assert_eq!(cycles(home, a).len(), 3);
+    assert_eq!(runs(), 3);
+
+    // 4. A week on dave's 0.002 finds 0.001 left: reported unpaid once, not every tick.
+    days(5);
+    reconcile(c);
+    reconcile(c);
+    assert_eq!(cycles(home, b).len(), 1);
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind = 'unpaid'"
+        ),
+        1
+    );
+    assert_eq!(runs(), 4);
+    let (_, _, list) = done(c.query(Query::Mandates));
+    let warnings = list["deposits"][0]["warnings"].to_string();
+    assert!(warnings.contains("the deposit holds"), "{list}");
+
+    // 5. A top-up on a card, and the next run pays it.
+    let p = c.admin(Admin::RecurringFund {
+        payer: "savings".into(),
+        deposit: "0.01".into(),
+        gas: String::new(),
+    });
+    assert!(approve(c, &p).0);
+    reconcile(c);
+    assert_eq!(cycles(home, b).len(), 2);
+
+    // 6. Pause goes to the contract; a paused mandate isn't run.
+    let p = c.admin(Admin::MandatePause {
+        payer: "savings".into(),
+        id: b,
+    });
+    assert!(approve(c, &p).0);
+    assert_eq!(mandate_status(home, b), "paused");
+    days(7);
+    reconcile(c);
+    assert_eq!(cycles(home, b).len(), 2);
+
+    // 7. A new executor key: the old one can't run any more, its gas moves over, and the
+    // new one pays the cycle missed while paused once it resumes.
+    let p = c.admin(Admin::RecurringRotate {
+        payer: "savings".into(),
+    });
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    let new_exec = data["executor"].as_str().unwrap().to_string();
+    assert_ne!(new_exec.to_lowercase(), exec.to_lowercase());
+    assert!(balance(url, &exec) < U256::from(100_000_000_000_000u64));
+    let p = c.admin(Admin::MandateResume {
+        payer: "savings".into(),
+        id: b,
+        pay_missed: true,
+    });
+    assert!(approve(c, &p).0);
+    reconcile(c);
+    let rows = cycles(home, b);
+    assert_eq!(rows.len(), 3);
+    let from = cast(&["tx", &rows[2].2, "from", "--rpc-url", url]);
+    assert_eq!(from.trim().to_lowercase(), new_exec.to_lowercase());
+
+    // 8. Everything back: the deposit and the executor's gas money.
+    let p = c.admin(Admin::RecurringWithdraw {
+        payer: "savings".into(),
+        amount: None,
+        sweep_gas: true,
+    });
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(balance(url, &contract), U256::ZERO);
+    assert!(balance(url, &new_exec) < U256::from(100_000_000_000_000u64));
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM mandate_events WHERE kind = 'withdraw'"
+        ),
+        1
+    );
+    // Payer-signed or not, no deposit-paid cycle is ever pending.
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM transactions WHERE schedule_id IS NOT NULL AND status != 'sent'"
+        ),
+        0
     );
 }
