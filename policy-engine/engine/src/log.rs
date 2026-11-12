@@ -82,19 +82,33 @@ pub fn run(args: LogArgs, db: &Path) -> Result<()> {
         return Ok(());
     }
 
+    let rows = reader.query(&filter(&args, &reader, now)?)?;
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else if args.csv {
+        print_csv(&rows);
+    } else {
+        print_table(&rows);
+    }
+    Ok(())
+}
+
+/// `args`' time, status, tag and payee filters as a [`Filter`]; also the daemon's `log` query.
+pub fn filter(args: &LogArgs, reader: &Reader, now: i64) -> Result<Filter> {
     let mut since = args
         .since
         .as_deref()
-        .map(|s| parse_when(&reader, s, false, now))
+        .map(|s| parse_when(reader, s, false, now))
         .transpose()?;
     let mut until = args
         .until
         .as_deref()
-        .map(|s| parse_when(&reader, s, true, now))
+        .map(|s| parse_when(reader, s, true, now))
         .transpose()?;
 
     if let Some(month) = &args.month {
-        let (from, to) = month_bounds(&reader, month)?;
+        let (from, to) = month_bounds(reader, month)?;
         since = Some(from);
         until = Some(to);
     }
@@ -131,7 +145,7 @@ pub fn run(args: LogArgs, db: &Path) -> Result<()> {
         tags.push(crate::input::name(tag).with_context(|| format!("tag {tag:?}"))?);
     }
 
-    let rows = reader.query(&Filter {
+    Ok(Filter {
         since,
         until,
         status,
@@ -139,16 +153,7 @@ pub fn run(args: LogArgs, db: &Path) -> Result<()> {
         tags,
         tx_hash: None,
         limit: args.limit,
-    })?;
-
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-    } else if args.csv {
-        print_csv(&rows);
-    } else {
-        print_table(&rows);
-    }
-    Ok(())
+    })
 }
 
 /// Resolves `pending` rows against the chain. Only rows that already have a hash can be

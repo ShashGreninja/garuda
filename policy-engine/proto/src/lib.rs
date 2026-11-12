@@ -25,6 +25,10 @@ pub enum ToEngine {
     Submit {
         id: String,
         request: Value,
+        /// Tags for a `pay`'s history rows; none means `uncategorized`. A tag that doesn't
+        /// exist yet is shown on the card and created only if the card is approved.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     /// Read-only; answered only while the user has allowed pipeline reads.
     Query {
@@ -54,6 +58,30 @@ pub enum Query {
     Caps,
     /// Wallet and payee names with their addresses.
     Directory,
+    /// History rows matching every filter given, newest first (`policy-engine log`'s filters:
+    /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
+    Log {
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        until: Option<String>,
+        #[serde(default)]
+        month: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        payee: Option<String>,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        limit: u32,
+    },
+    /// One payment by transaction hash, with its attachments' names (never their paths).
+    Tx { hash: String },
+    /// Every tag, with how many payments carry it.
+    Tags,
+    /// Payments whose outcome isn't known yet.
+    Pending,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +97,13 @@ pub enum Admin {
     /// Lets `Query` answer. Needs the policy password.
     PipelineAllow,
     PipelineDeny,
+    /// Hides a tag from new payments; past payments keep it.
+    TagRemove {
+        name: String,
+    },
+    /// Settles what the chain can answer, then asks about each payment still pending:
+    /// `Yes` marks it not paid (the policy password), `No` leaves it.
+    ClearPending,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,7 +164,8 @@ pub enum Prompt {
     KeystorePassword { wallet: String, wrong_tries: u32 },
     /// No policy password is set yet: choose one (`Secret`, at least 8 characters).
     NewPassword,
-    /// A proposed config change: `Yes` applies it, `No` drops it.
+    /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
+    /// `No` drops it.
     Confirm { lines: Vec<ConfigLine> },
 }
 
@@ -146,6 +182,9 @@ pub struct Card {
     pub total_eth: String,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
+    /// Tags the payments get; `new_tags` are created if the card is approved.
+    pub tags: Vec<String>,
+    pub new_tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +247,20 @@ mod tests {
             q,
             ToEngine::Query {
                 query: Query::Sql { .. },
+                ..
+            }
+        ));
+        let s: ToEngine = serde_json::from_value(json!({
+            "type": "submit", "id": "c4", "request": {}, "tags": ["rent"]
+        }))
+        .unwrap();
+        assert!(matches!(s, ToEngine::Submit { ref tags, .. } if tags == &["rent"]));
+        let l: Query = serde_json::from_value(json!({"what": "log", "since": "7d"})).unwrap();
+        assert!(matches!(
+            l,
+            Query::Log {
+                since: Some(_),
+                limit: 0,
                 ..
             }
         ));

@@ -1,6 +1,7 @@
 //! f03_engine_refactor. The daemon end to end on `anvil`, driven over its socket the way the
 //! wallet drives it: set the policy password, add a wallet from a keystore, allow reads,
-//! propose a payee, pay (the keystore password approves), go over a cap, decline.
+//! propose a payee, pay (the keystore password approves), go over a cap, decline; tags, log
+//! and tx queries; a payment whose receipt came late settled by reconcile; clear pending.
 //!
 //! One test runs the scenarios in order: they share a chain, a store and `HOME`, which cargo
 //! keeps to this process (each integration test file is its own binary).
@@ -125,8 +126,13 @@ impl Client {
     }
 
     fn submit(&mut self, request: Value) -> FromEngine {
+        self.submit_tagged(request, &[])
+    }
+
+    fn submit_tagged(&mut self, request: Value, tags: &[&str]) -> FromEngine {
         let id = self.id();
-        self.send(&ToEngine::Submit { id, request });
+        let tags = tags.iter().map(|t| t.to_string()).collect();
+        self.send(&ToEngine::Submit { id, request, tags });
         self.recv()
     }
 
@@ -174,6 +180,87 @@ fn done(m: FromEngine) -> (bool, String, Value) {
         FromEngine::Done { ok, code, data, .. } => (ok, code, data),
         other => panic!("expected done, got {other:?}"),
     }
+}
+
+fn log(month: Option<&str>) -> Query {
+    Query::Log {
+        since: None,
+        until: None,
+        month: month.map(str::to_string),
+        tags: vec![],
+        payee: None,
+        status: None,
+        limit: 0,
+    }
+}
+
+/// Active tag names.
+fn tag_names(c: &mut Client) -> Vec<String> {
+    done(c.query(Query::Tags))
+        .2
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["isActive"] == true)
+        .map(|t| t["tagId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn ledger(home: &Path) -> Vec<Value> {
+    let store: Value =
+        serde_json::from_slice(&std::fs::read(home.join("state/store.json")).unwrap()).unwrap();
+    store["ledger"].as_array().unwrap().clone()
+}
+
+/// A reserved payment in both ledgers with no hash, as a run that died before broadcast
+/// leaves it. Written while the daemon is idle, through the engine's own API.
+fn stuck_payment(home: &Path) {
+    use policy_engine::{storage, store};
+    let mut history = storage::Writer::open(&home.join("state/history.db")).unwrap();
+    let vinay = Address::from_str(VINAY).unwrap();
+    let wei = U256::from(1_000_000_000_000_000u64);
+    let row = history
+        .reserve(&storage::NewTx {
+            run_id: "stuck",
+            input_filename: None,
+            input_filetype: None,
+            chain_id: 31337,
+            network_name: "anvil",
+            payer_wallet_name: "savings",
+            payer_address: Address::ZERO,
+            payee_address: vinay,
+            payee_name: Some("vinay"),
+            payee_name_source: None,
+            counterparty_type: None,
+            memo: None,
+            amount_wei: wei,
+            amount_gwei: Some(1_000_000),
+            occurred_at: store::now(),
+            overridden: false,
+            breaches: &[],
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            week_total_before_wei: U256::ZERO,
+            policy_version: storage::POLICY_VERSION,
+            approver: None,
+            tags: &[storage::DEFAULT_TAG.to_string()],
+        })
+        .unwrap();
+    let mut s = store::Store::open(&home.join("state/store.json")).unwrap();
+    let id = s.data.ledger.iter().map(|e| e.id).max().unwrap() + 1;
+    s.data.ledger.push(store::LedgerEntry {
+        id,
+        chain_id: 31337,
+        payee: vinay,
+        wei,
+        timestamp: store::now(),
+        status: store::Status::Pending,
+        tx_hash: None,
+        overridden: false,
+        request: None,
+        history_id: Some(row),
+    });
+    s.save().unwrap();
 }
 
 fn pay(amount: &str) -> Value {
@@ -277,7 +364,17 @@ fn daemon_end_to_end() {
     assert!(home.0.join(".foundry/keystores/savings").exists());
 
     // Reads are refused until allowed, and allowing needs the policy password.
-    assert_eq!(done(c.query(Query::Caps)).1, "refused");
+    for q in [
+        Query::Caps,
+        Query::Tags,
+        Query::Pending,
+        Query::Tx {
+            hash: "0x00".into(),
+        },
+        log(None),
+    ] {
+        assert_eq!(done(c.query(q)).1, "refused");
+    }
     let p = c.admin(Admin::PipelineAllow);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let (_, _, dir) = done(c.query(Query::Directory));
@@ -285,7 +382,8 @@ fn daemon_end_to_end() {
 
     // A payee proposal changes nothing until approved, then needs the policy password.
     let add = json!({"intent": "config", "changes": [
-        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"}
+        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"},
+        {"change": "tag_add", "name": "rent"}
     ]});
     let p = c.submit(add.clone());
     assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password));
@@ -300,9 +398,10 @@ fn daemon_end_to_end() {
     let p = c.answer(&p, Answer::Yes);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
 
-    // A payment: the card, a wrong keystore password, then the right one.
+    // A payment: the card, a wrong keystore password, then the right one. `new1` is new: it
+    // is on the card and created only on approval.
     let before = balance(&url, VINAY);
-    let p = c.submit(pay("0.01"));
+    let p = c.submit_tagged(pay("0.01"), &["Rent", "new1", "rent"]);
     let Prompt::Approve {
         card,
         wrong_tries: 0,
@@ -314,6 +413,15 @@ fn daemon_end_to_end() {
     assert!(card.payments[0].saved && !card.payments[0].over_cap);
     assert_eq!(card.payments[0].amount_eth, "0.01");
     assert_eq!(card.payer_address, payer.to_string());
+    assert_eq!(
+        (&card.tags[..], &card.new_tags[..]),
+        (
+            &["rent".to_string(), "new1".into()][..],
+            &["new1".to_string()][..]
+        )
+    );
+    // Asked on a second connection: this one is at the card.
+    assert!(!tag_names(&mut Client::connect(&socket)).contains(&"new1".to_string()));
 
     // A second client is answered while the first waits at the card.
     let mut other = Client::connect(&socket);
@@ -324,6 +432,11 @@ fn daemon_end_to_end() {
     let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
     assert!(ok, "{code} {data}");
     assert_eq!(data["txs"][0]["status"], "sent");
+    let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
+    assert_eq!(tx["transaction"]["tags"], json!(["new1", "rent"]));
+    assert_eq!(tx["attachments"], json!([]));
+    assert!(tag_names(&mut c).contains(&"new1".to_string()));
     assert_eq!(
         balance(&url, VINAY) - before,
         U256::from(10_000_000_000_000_000u64)
@@ -336,9 +449,10 @@ fn daemon_end_to_end() {
     );
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
-    // Declining the card sends nothing.
-    let p = c.submit(pay("0.01"));
+    // Declining the card sends nothing and creates no tag.
+    let p = c.submit_tagged(pay("0.01"), &["nope"]);
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    assert!(!tag_names(&mut c).contains(&"nope".to_string()));
     assert_eq!(
         balance(&url, VINAY) - before,
         U256::from(10_000_000_000_000_000u64)
@@ -352,6 +466,84 @@ fn daemon_end_to_end() {
     assert_eq!(rows["rows"][0][0], json!(10_000_000));
     let (_, _, caps) = done(c.query(Query::Caps));
     assert_eq!(caps["payees"][0]["weekly_left_eth"], "0.09");
+    let mut by_tag = log(None);
+    if let Query::Log { tags, .. } = &mut by_tag {
+        *tags = vec!["new1".into()];
+    }
+    assert_eq!(done(c.query(by_tag)).2.as_array().unwrap().len(), 1);
+    assert_eq!(done(c.query(log(Some("2026-13")))).1, "refused");
+
+    // No block within the receipt wait: the outcome is unknown, but the hash is recorded, so
+    // reconcile settles both ledgers once it is mined.
+    cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
+    let p = c.submit(pay("0.01"));
+    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    assert_eq!((ok, code.as_str()), (false, "unknown_outcome"));
+    let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
+    let (_, _, pending) = done(c.query(Query::Pending));
+    assert_eq!(pending[0]["txHash"], json!(late));
+    assert_eq!(ledger(&home.0).last().unwrap()["txHash"], json!(late));
+    // Not mined yet: clear pending asks; `No` leaves it.
+    let p = c.admin(Admin::ClearPending);
+    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains(&late)));
+    let (_, _, d) = done(c.answer(&p, Answer::No));
+    assert_eq!(
+        (d["settled"].clone(), d["left"].clone()),
+        (json!(0), json!(1))
+    );
+    cast(&["rpc", "evm_mine", "--rpc-url", &url]);
+    cast(&["rpc", "evm_setAutomine", "true", "--rpc-url", &url]);
+    let (ok, _, d) = done(c.admin(Admin::ClearPending));
+    assert!(ok);
+    assert_eq!(
+        (d["settled"].clone(), d["left"].clone()),
+        (json!(1), json!(0))
+    );
+    assert_eq!(
+        done(c.query(Query::Tx { hash: late.clone() })).2["transaction"]["status"],
+        "sent"
+    );
+    assert_eq!(ledger(&home.0).last().unwrap()["status"], "sent");
+
+    // A payment that never reached the chain (as if the engine died before broadcast):
+    // "not paid" needs the policy password and settles both ledgers.
+    stuck_payment(&home.0);
+    let p = c.admin(Admin::ClearPending);
+    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains("not known")));
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }));
+    let (ok, _, d) = done(c.answer(&p, secret(POLICY_PASSWORD)));
+    assert!(ok && d["cleared"] == json!(1));
+    assert!(
+        done(c.query(Query::Pending))
+            .2
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let mut abandoned = log(None);
+    if let Query::Log { status, .. } = &mut abandoned {
+        *status = Some("abandoned".into());
+    }
+    assert_eq!(done(c.query(abandoned)).2.as_array().unwrap().len(), 1);
+
+    // Removing a tag hides it from new payments; past ones keep it.
+    assert!(
+        done(c.admin(Admin::TagRemove {
+            name: "new1".into()
+        }))
+        .0
+    );
+    assert_eq!(
+        done(c.query(Query::Tags))
+            .2
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["tagId"] == "new1")
+            .unwrap()["isActive"],
+        false
+    );
 
     // What the daemon doesn't do (yet), and names it doesn't know.
     let recurring = json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],

@@ -201,6 +201,7 @@ mod tests {
             tx_hash: None,
             overridden: false,
             request: None,
+            history_id: None,
         });
         let payer = Payer {
             name: "savings".into(),

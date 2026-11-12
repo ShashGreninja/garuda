@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 pub enum Reply {
     /// Something to tell the user.
     Chat(String),
-    /// A pipeline output for the engine (`pay` or `config`).
-    Submit(Value),
+    /// A pipeline output for the engine (`pay` or `config`), with tags for a `pay`.
+    Submit(Value, Vec<String>),
     Query(Query),
     Admin(Admin),
     /// Add a wallet from a Foundry keystore file (the wallet reads the file).
@@ -24,25 +24,33 @@ pub enum Reply {
 }
 
 pub const HELP: &str = "Try:
-  pay vinay 0.01            pay 0.01 eth to vinay from savings
+  pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
   set vinay weekly cap 0.5  set vinay tx cap none
-  remove payee vinay        add tag rent
-  caps   payees   history   how much did I spend this week [to vinay] [on rent]
+  remove payee vinay        add tag rent    remove tag rent    tags
+  caps   payees   how much did I spend this week [to vinay] [on rent]
+  history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
+  pending   clear pending
   add wallet savings ~/.foundry/keystores/savings
   set password   allow reads   deny reads   quit";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
-/// set a password or add a wallet: the user types these themselves.
+/// set a password, add a wallet or clear pending payments: the user types these themselves.
+/// The plain reads (`history`, `tx`, `tags`, `pending`) are here too, so they answer the same
+/// way every time.
 pub fn is_command(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     let w: Vec<&str> = lower.split_whitespace().collect();
     matches!(
         w.as_slice(),
-        ["help" | "?"]
+        ["help" | "?" | "tags" | "pending"]
             | ["set", "password"]
             | ["allow" | "deny", "reads"]
             | ["add", "wallet", _, _]
+            | ["clear", "pending"]
+            | ["remove", "tag", _]
+            | ["tx", _]
+            | ["history", ..]
     )
 }
 
@@ -76,18 +84,22 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["remove", "payee", name] => config(json!({"change": "payee_remove", "name": name})),
         ["add", "tag", name] => config(json!({"change": "tag_add", "name": name})),
+        ["remove", "tag", name] => Reply::Admin(Admin::TagRemove {
+            name: name.to_string(),
+        }),
+        ["tags"] => Reply::Query(Query::Tags),
+        ["pending"] => Reply::Query(Query::Pending),
+        ["clear", "pending"] => Reply::Admin(Admin::ClearPending),
+        ["tx", _] => Reply::Query(Query::Tx {
+            hash: orig[1].to_string(),
+        }),
+        ["history", rest @ ..] => history(rest),
         ["add", "wallet", name, _path] => Reply::AddWallet {
             name: name.to_string(),
             path: orig[3].to_string(),
         },
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
-        ["history"] => Reply::Query(Query::Sql {
-            sql: "SELECT datetime(occurred_at, 'unixepoch') AS time, \
-                  coalesce(payee_name, payee_address) AS payee, amount_gwei, status \
-                  FROM transactions ORDER BY occurred_at DESC LIMIT 10"
-                .into(),
-        }),
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
@@ -97,7 +109,32 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
 }
 
 fn config(change: Value) -> Reply {
-    Reply::Submit(json!({"intent": "config", "changes": [change]}))
+    Reply::Submit(json!({"intent": "config", "changes": [change]}), vec![])
+}
+
+/// Every word after each `tag`.
+fn tags(w: &[&str]) -> Vec<String> {
+    w.windows(2)
+        .filter(|p| p[0] == "tag")
+        .map(|p| p[1].to_string())
+        .collect()
+}
+
+/// `history [7d|2026-06|2026-06-01] [tag rent] [to vinay]`.
+fn history(w: &[&str]) -> Reply {
+    let when = w
+        .first()
+        .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()));
+    let month = when.filter(|t| t.len() == 7 && t.as_bytes()[4] == b'-');
+    Reply::Query(Query::Log {
+        since: when.filter(|_| month.is_none()).map(|t| t.to_string()),
+        until: None,
+        month: month.map(|t| t.to_string()),
+        tags: tags(w),
+        payee: after(w, &["to"]).map(str::to_string),
+        status: None,
+        limit: 0,
+    })
 }
 
 /// The word after the sequence `seq`, if any.
@@ -122,7 +159,7 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
             .take_while(|t| **t != "from")
-            .find(|t| !is_amount(t) && !matches!(**t, "eth" | "to"))
+            .find(|t| !is_amount(t) && !matches!(**t, "eth" | "to" | "tag"))
             .copied()
     });
     match (payee, payer) {
@@ -130,9 +167,10 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         (_, None) => Reply::Chat(
             "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
         ),
-        (Some(payee), Some(payer)) => Reply::Submit(json!({
-            "intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount],
-        })),
+        (Some(payee), Some(payer)) => Reply::Submit(
+            json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
+            tags(w),
+        ),
     }
 }
 
@@ -173,7 +211,7 @@ mod tests {
 
     fn submitted(text: &str) -> Value {
         match interpret(text, Some("savings")) {
-            Reply::Submit(v) => v,
+            Reply::Submit(v, _) => v,
             other => panic!("{text}: {other:?}"),
         }
     }
@@ -213,6 +251,45 @@ mod tests {
             policy_engine::input::parse(&got.to_string())
                 .unwrap_or_else(|e| panic!("{text}: {e:#}"));
         }
+    }
+
+    #[test]
+    fn tags_history_and_pending() {
+        assert_eq!(
+            interpret("pay vinay 0.01 tag rent tag Home", Some("savings")),
+            Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]}),
+                vec!["rent".into(), "home".into()]
+            )
+        );
+        let Reply::Query(Query::Log {
+            month,
+            since,
+            tags,
+            payee,
+            ..
+        }) = interpret("history 2026-06 tag rent to vinay", None)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            (month.as_deref(), since, tags, payee.as_deref()),
+            (
+                Some("2026-06"),
+                None,
+                vec!["rent".to_string()],
+                Some("vinay")
+            )
+        );
+        assert!(matches!(
+            interpret("history 7d", None),
+            Reply::Query(Query::Log { since: Some(s), month: None, .. }) if s == "7d"
+        ));
+        assert_eq!(
+            interpret("clear pending", None),
+            Reply::Admin(Admin::ClearPending)
+        );
+        assert!(is_command("clear pending") && is_command("remove tag rent"));
     }
 
     #[test]

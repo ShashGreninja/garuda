@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Store};
 use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
-use crate::{caps, cast, policy, resolve, storage};
+use crate::{caps, cast, input, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
 use super::{Ctx, policy_password, sign};
@@ -25,7 +25,14 @@ const KEYSTORE_TRIES: u32 = 3;
 /// Receipt polls: 120 × 250 ms (30 s) after publishing, which covers two Sepolia blocks.
 const RECEIPT_TRIES: u32 = 120;
 
-pub fn run(c: &mut Conn, ctx: &Ctx, re: &str, req: PayRequest, sha256: String) -> Outcome {
+pub fn run(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    req: PayRequest,
+    sha256: String,
+    tags: &[String],
+) -> Outcome {
     // Holds the store's lock for this request only; queries read without it.
     let mut store = Store::open(&ctx.store_path)?;
     store.request = Some(sha256);
@@ -45,10 +52,50 @@ pub fn run(c: &mut Conn, ctx: &Ctx, re: &str, req: PayRequest, sha256: String) -
             cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    let (tags, new_tags) = sort_tags(&history, tags)?;
     let unsigned = build_unsigned(&txs, &pres, &ctx.net, &payer)?;
-    let card = card(&ctx.net, &payer, &txs, &pres);
+    let card = card(&ctx.net, &payer, &txs, &pres, &tags, &new_tags);
     let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
-    publish(c, ctx, &mut store, &payer, &txs, &pres, &signed)
+    for t in &new_tags {
+        history.add_tag(t)?;
+    }
+    publish(
+        c,
+        ctx,
+        &mut store,
+        &mut history,
+        &payer,
+        &txs,
+        &pres,
+        &signed,
+        &tags,
+    )
+}
+
+/// The request's tags, normalised and deduplicated (none: `uncategorized`), and which of
+/// them don't exist yet. Those go on the card and are created only if it is approved.
+fn sort_tags(
+    history: &storage::Writer,
+    asked: &[String],
+) -> Result<(Vec<String>, Vec<String>), Stop> {
+    let mut tags = Vec::new();
+    for t in asked {
+        let t = input::name(t).map_err(|e| stop("bad_request", format!("tag {t:?}: {e:#}")))?;
+        if !tags.contains(&t) {
+            tags.push(t);
+        }
+    }
+    if tags.is_empty() {
+        tags.push(storage::DEFAULT_TAG.to_string());
+    }
+    let mut new = Vec::new();
+    for t in &tags {
+        if !history.tag_exists(t)? {
+            new.push(t.clone());
+        }
+    }
+    Ok((tags, new))
 }
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
@@ -172,7 +219,14 @@ fn build_unsigned(
 }
 
 /// The approval card, from resolved data only.
-fn card(net: &Network, payer: &Payer, txs: &[ResolvedTx], pres: &[Preflight]) -> Card {
+fn card(
+    net: &Network,
+    payer: &Payer,
+    txs: &[ResolvedTx],
+    pres: &[Preflight],
+    tags: &[String],
+    new_tags: &[String],
+) -> Card {
     let eth = |w: Option<U256>| w.map(fmt_eth);
     let sum =
         |f: &dyn Fn(usize) -> U256| (0..txs.len()).fold(U256::ZERO, |a, i| a.saturating_add(f(i)));
@@ -199,6 +253,8 @@ fn card(net: &Network, payer: &Payer, txs: &[ResolvedTx], pres: &[Preflight]) ->
         max_fee_eth: fmt_eth(sum(&|i| {
             U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
         })),
+        tags: tags.to_vec(),
+        new_tags: new_tags.to_vec(),
     }
 }
 
@@ -255,21 +311,22 @@ pub fn keystore_dir() -> anyhow::Result<PathBuf> {
 }
 
 /// Records every payment pending before anything is broadcast, publishes each signed
-/// transaction, waits for its receipt and settles both ledgers.
+/// transaction, records its hash in both ledgers, waits for its receipt and settles both.
+#[allow(clippy::too_many_arguments)]
 fn publish(
     c: &mut Conn,
     ctx: &Ctx,
     store: &mut Store,
+    history: &mut storage::Writer,
     payer: &Payer,
     txs: &[ResolvedTx],
     pres: &[Preflight],
     raws: &[String],
+    tags: &[String],
 ) -> Outcome {
     let net = &ctx.net;
-    let mut history = storage::Writer::open(&ctx.db_path)?;
     history.import_legacy(&store.data.ledger)?;
     let run = storage::run_id();
-    let tags = vec![storage::DEFAULT_TAG.to_string()];
     let mut rows = Vec::with_capacity(txs.len());
     for tx in txs {
         let source = match (&tx.payee_name, tx.payee_known) {
@@ -300,12 +357,14 @@ fn publish(
             week_total_before_wei: tx.week_total_wei.saturating_sub(tx.amount_wei),
             policy_version: storage::POLICY_VERSION,
             approver: c.peer.as_deref(),
-            tags: &tags,
+            tags,
         })?);
     }
     let mut entries = Vec::with_capacity(txs.len());
-    for tx in txs {
-        entries.push(store.reserve(tx, net.chain_id)?);
+    for (tx, row) in txs.iter().zip(&rows) {
+        let entry = store.reserve(tx, net.chain_id)?;
+        store.link(entry, row)?;
+        entries.push(entry);
     }
 
     let mut results = Vec::with_capacity(txs.len());
@@ -313,7 +372,10 @@ fn publish(
     for (i, raw) in raws.iter().enumerate() {
         let to = txs[i].payee_address.to_string();
         let hash = match cast::publish(net, raw) {
-            Ok(h) => h,
+            Ok(h) => {
+                record_hash(history, store, &rows[i], entries[i], &h);
+                h
+            }
             Err(e) => {
                 // `cast publish` can fail before or after the node took the transaction.
                 // If the node can't say, the outcome is unknown, which never frees the cap.
@@ -327,6 +389,9 @@ fn publish(
                     found => {
                         unknown = true;
                         let hash = found.ok().map(|(h, _)| h);
+                        if let Some(h) = &hash {
+                            record_hash(history, store, &rows[i], entries[i], h);
+                        }
                         results.push(
                             json!({"payee_address": to, "status": "unknown", "tx_hash": hash}),
                         );
@@ -384,6 +449,23 @@ fn publish(
     Ok((format!("sent {sent} payment(s)"), data))
 }
 
+/// Saved before waiting, so a receipt that comes late is settled by reconcile. A failure
+/// is logged: the payment is out, and both entries stay pending (counted) either way.
+fn record_hash(
+    history: &mut storage::Writer,
+    store: &mut Store,
+    row: &str,
+    entry: u64,
+    hash: &str,
+) {
+    if let Err(e) = history
+        .record_hash(row, hash)
+        .and_then(|_| store.record_hash(entry, hash))
+    {
+        eprintln!("{hash}: recording the hash failed: {e:#}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,7 +487,7 @@ mod tests {
             account: "savings".into(),
         };
         let net = cast::network("anvil").unwrap();
-        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre]);
+        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre], &[], &[]);
         assert_eq!(card.total_eth, fmt_eth(U256::from(3_000_000_000u64)));
         assert_eq!(card.max_fee_eth, "0.000042");
         assert_eq!(card.payments.len(), 2);

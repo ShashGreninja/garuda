@@ -98,9 +98,9 @@ impl Groq {
     }
 }
 
-/// The instructions for turning a request into one action. `directory` and `schema` are the
-/// engine's answers to those queries, or null while pipeline reads are off.
-pub fn system(directory: &Value, schema: &Value, payer: Option<&str>) -> String {
+/// The instructions for turning a request into one action. `directory`, `schema` and `tags`
+/// are the engine's answers to those queries, or null while pipeline reads are off.
+pub fn system(directory: &Value, schema: &Value, tags: &Value, payer: Option<&str>) -> String {
     let known = |v: &Value| {
         if v.is_null() {
             "(not available: pipeline reads are off; the user can type `allow reads`)".to_string()
@@ -112,11 +112,13 @@ pub fn system(directory: &Value, schema: &Value, payer: Option<&str>) -> String 
         r#"You are the request interpreter of a crypto wallet on an Ethereum testnet. Read the user's message and answer with exactly one JSON object, one of:
 
 {{"action":"chat","text":"<a short answer or a question back to the user>"}}
-{{"action":"pay","payer":"<wallet name or null for the default>","payees":["<saved payee name or 0x address>"],"amounts":["<ETH as a decimal string>"]}}
+{{"action":"pay","payer":"<wallet name or null for the default>","payees":["<saved payee name or 0x address>"],"amounts":["<ETH as a decimal string>"],"tags":["<tag>", ...]}}
 {{"action":"config","changes":[<change>, ...]}}
 {{"action":"sql","sql":"<one SQLite SELECT over the history tables>"}}
 {{"action":"caps"}}
 {{"action":"directory"}}
+{{"action":"log","since":"<7d, 24h, 2026-06-01>"|null,"month":"<2026-06>"|null,"tags":["<tag>", ...],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
+{{"action":"tags"}}
 
 A <change> is one of:
 {{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}
@@ -129,13 +131,17 @@ Rules:
 - Use a payee's saved name when the user names one. Never invent an address; use one only if the user typed it.
 - "How much / when / how many" questions about past payments are "sql". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
 - "What are my caps / limits" is "caps"; "who can I pay / my wallets / my payees" is "directory".
+- "Show / list my payments" is "log"; "what tags do I have" is "tags". Totals and counts stay "sql".
+- Tags: put a pay's category in "tags" when the user gives one (rent, food, ...), else []. Reuse an existing tag's exact name when one fits; a new tag is created only if the user approves the payment.
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads and adding wallets are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`).
 
 Default wallet: {}
 Saved wallets and payees: {}
+Existing tags: {}
 History schema: {}"#,
         payer.unwrap_or("(none yet)"),
         known(directory),
+        known(tags),
         known(schema),
     )
 }
@@ -163,6 +169,10 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
             })
             .collect()
     };
+    let opt_list = |k: &str| match field(k) {
+        None => Ok(vec![]),
+        Some(_) => text_list(k),
+    };
     Ok(match field("action").and_then(Value::as_str) {
         Some("chat") => Reply::Chat(
             field("text")
@@ -179,15 +189,16 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
             if payees.is_empty() || payees.len() != amounts.len() {
                 bail!("payees and amounts don't line up");
             }
-            Reply::Submit(json!({
-                "intent": "pay", "payer": payer, "payees": payees, "amounts": amounts,
-            }))
+            Reply::Submit(
+                json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
+                opt_list("tags")?,
+            )
         }
         Some("config") => {
             let changes = field("changes")
                 .filter(|c| c.as_array().is_some_and(|a| !a.is_empty()))
                 .context("no changes")?;
-            Reply::Submit(json!({"intent": "config", "changes": changes}))
+            Reply::Submit(json!({"intent": "config", "changes": changes}), vec![])
         }
         Some("sql") => Reply::Query(Query::Sql {
             sql: field("sql")
@@ -195,6 +206,19 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
                 .context("no sql")?
                 .to_string(),
         }),
+        Some("log") => {
+            let text = |k: &str| field(k).and_then(Value::as_str).map(str::to_string);
+            Reply::Query(Query::Log {
+                since: text("since"),
+                until: None,
+                month: text("month"),
+                tags: opt_list("tags")?,
+                payee: text("payee"),
+                status: text("status"),
+                limit: 0,
+            })
+        }
+        Some("tags") => Reply::Query(Query::Tags),
         Some("caps") => Reply::Query(Query::Caps),
         Some("directory") => Reply::Query(Query::Directory),
         other => bail!("unknown action {other:?}"),
@@ -219,14 +243,17 @@ mod tests {
             r#"{"action":"pay","payer":null,"payees":["vinay"],"amounts":[0.01]}"#,
             Some("savings"),
         );
-        let Reply::Submit(v) = r else { panic!("{r:?}") };
+        let Reply::Submit(v, tags) = r else {
+            panic!("{r:?}")
+        };
+        assert!(tags.is_empty());
         assert_eq!(
             v,
             json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]})
         );
         policy_engine::input::parse(&v.to_string()).unwrap();
 
-        let Reply::Submit(v) = reply(
+        let Reply::Submit(v, _) = reply(
             r#"{"action":"config","changes":[{"change":"tag_add","name":"rent"}]}"#,
             None,
         ) else {
@@ -234,6 +261,17 @@ mod tests {
         };
         policy_engine::input::parse(&v.to_string()).unwrap();
 
+        let Reply::Submit(_, tags) = reply(
+            r#"{"action":"pay","payees":["vinay"],"amounts":["1"],"tags":["rent"]}"#,
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(tags, ["rent"]);
+        assert!(matches!(
+            reply(r#"{"action":"log","since":"7d","month":null,"tags":["rent"]}"#, None),
+            Reply::Query(Query::Log { since: Some(_), month: None, ref tags, .. }) if tags == &["rent"]
+        ));
         assert_eq!(
             reply(r#"{"action":"sql","sql":"SELECT 1"}"#, None),
             Reply::Query(Query::Sql {
@@ -250,11 +288,11 @@ mod tests {
         let dir = json!({"payers": [{"name": "savings", "address": "0x0000000000000000000000000000000000000001"}],
                          "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}]});
         let messages = vec![
-            json!({"role": "system", "content": system(&dir, &Value::Null, Some("savings"))}),
+            json!({"role": "system", "content": system(&dir, &Value::Null, &Value::Null, Some("savings"))}),
             json!({"role": "user", "content": "send vinay a hundredth of an eth"}),
         ];
         let content = g.chat(&messages, true).unwrap();
-        let Reply::Submit(v) = reply(&content, Some("savings")) else {
+        let Reply::Submit(v, _) = reply(&content, Some("savings")) else {
             panic!("{content}")
         };
         assert_eq!(v["payees"], json!(["vinay"]), "{content}");

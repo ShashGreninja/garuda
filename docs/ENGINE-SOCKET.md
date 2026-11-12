@@ -18,7 +18,7 @@ Every client message has an `id` (any string, unique per connection). Every engi
 
 ```json
 {"type":"hello","id":"c1","version":1}
-{"type":"submit","id":"c2","request":{"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]}}
+{"type":"submit","id":"c2","request":{"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]},"tags":["rent"]}
 {"type":"query","id":"c3","query":{"what":"sql","sql":"SELECT ..."}}
 {"type":"admin","id":"c4","op":{"op":"pipeline_allow"}}
 {"type":"answer","id":"c5","re":"p1","answer":{"kind":"secret","secret":"..."}}
@@ -27,10 +27,23 @@ Every client message has an `id` (any string, unique per connection). Every engi
 | `type` | Fields | Notes |
 |---|---|---|
 | `hello` | `version` | Answered with `ready`, not `done` |
-| `submit` | `request`: a pipeline output | `pay` and `config` run; `recurring` → `unsupported` |
-| `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory` | PIPELINE-OUTPUT section 8. Refused (`refused`) while pipeline reads are off |
-| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted) | |
+| `submit` | `request`: a pipeline output; `tags[]` (optional, `pay` only) | `pay` and `config` run; `recurring` → `unsupported`. No tags: `uncategorized`. A tag that doesn't exist is listed in the card's `new_tags` and created only if the card is approved (D76) |
+| `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
+| `admin` | `op.op`: `password_set`, `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted), `tag_remove` (+ `name`), `clear_pending` | `clear_pending`: below |
 | `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel` | The only way past a prompt |
+
+History queries (`policy-engine log`'s filters, D76):
+
+| `what` | Fields (all optional except `hash`) | `data` |
+|---|---|---|
+| `log` | `since` (`7d`, `24h`, `2026-06-01`, `2026-06`), `until` (a date), `month` (`2026-06`), `tags[]` (all of them), `payee` (name or address), `status`, `limit` (0 = 20) | History rows, newest first (camelCase: `occurredUtc`, `status`, `payeeName`, `payeeAddress`, `amountDisplay`, `tags`, `txHash`, ...) |
+| `tx` | `hash` | `{"transaction": <row>, "attachments": [{filename, filetype, sha256, size}]}`. Never the engine's file path |
+| `tags` | | `[{tagId, displayName, isActive, txCount}]` |
+| `pending` | | Rows still `pending` (outcome unknown) |
+
+`clear_pending` (D77) first settles every pending payment whose transaction has a receipt, then sends one `confirm` per payment still pending on this chain: `yes` marks it not paid (the policy password is asked once, or chosen if none is set), `no` leaves it, `cancel` stops. `data`: `{settled, cleared, left}`.
+
+The daemon also runs that settling pass by itself at start and every 5 minutes, skipped while a request is open.
 
 ## 3. Engine → client
 
@@ -48,24 +61,24 @@ Every client message has an `id` (any string, unique per connection). Every engi
 | `password` | `reason`, `details[]`, `wrong_tries` | `secret` = the **policy password**; `cancel` | Over a cap; a config change that loosens policy; `pipeline_allow`; changing the password |
 | `new_password` | | `secret` (8+ characters) | No policy password yet and one is needed |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add`: proves which address the keystore holds |
-| `confirm` | `lines[]` (`text`, `needs_password`) | `yes` / `no` | A `config` request |
+| `confirm` | `lines[]` (`text`, `needs_password`) | `yes` / `no` (`cancel` stops a `clear_pending`) | A `config` request; each stuck payment in `clear_pending` |
 
 Three wrong passwords end the request (`wrong_password`). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
 
-**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`. A client must draw it from these fields and nothing the model wrote.
+**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`, `tags[]`, `new_tags[]` (created if approved). A client must draw it from these fields and nothing the model wrote.
 
 ### `done` codes
 
 | Code | Meaning |
 |---|---|
-| `ok` | Done; `data` holds the answer (`query`), `{"txs": [...]}` (`pay`) or the new wallet (`payer_add`) |
+| `ok` | Done; `data` holds the answer (`query`), `{"txs": [...]}` (`pay`), the new wallet (`payer_add`) or `{settled, cleared, left}` (`clear_pending`) |
 | `declined` | The user said no or cancelled |
 | `wrong_password`, `weak_password`, `no_password` | Password problems; nothing changed or was sent |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |
 | `unknown_payer`, `unknown_payee`, `duplicate_payee`, `exists` | Name problems. A payee name must be saved first (a `config` request) |
 | `policy_denied` | Cedar said no, even with the password |
 | `preflight_failed`, `keystore_mismatch`, `signing_failed` | Stopped before anything was sent |
-| `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which. Unknown ones stay pending |
+| `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which. Unknown ones stay pending, with their hash recorded, until reconciled |
 | `refused` | A `query` the engine won't answer (reads off, or the SQL sandbox refused it) |
 | `busy`, `no_prompt`, `disconnected`, `expired`, `unsupported`, `engine_error` | As named |
 

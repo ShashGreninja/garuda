@@ -11,10 +11,12 @@ pub mod conn;
 pub mod pay;
 pub mod sign;
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, ToEngine, VERSION};
@@ -22,14 +24,17 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::store::{self, Payer, Store};
+use crate::input::fmt_eth;
+use crate::store::{self, Payer, Status, Store};
 use crate::types::{ConfigRequest, Network, Request};
-use crate::{config, input, password, query, storage};
+use crate::{cast, config, input, password, query, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
 const PASSWORD_TRIES: u32 = 3;
 const MIN_PASSWORD: usize = 8;
+/// How often pending payments are looked up on chain (and once at start).
+const RECONCILE_EVERY: Duration = Duration::from_secs(300);
 
 /// What every connection shares.
 pub struct Ctx {
@@ -64,6 +69,24 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
         ctx.store_path.display()
     );
     let ctx = Arc::new(ctx);
+    {
+        let ctx = Arc::clone(&ctx);
+        // ponytail: fixed 5-minute poll; subscribe to new blocks if receipts must land sooner.
+        std::thread::spawn(move || {
+            loop {
+                // Skipped while a request is open: nothing is settled under a payment in flight.
+                if let Ok(_busy) = ctx.busy.try_lock()
+                    && let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
+                        let mut history = storage::Writer::open(&ctx.db_path)?;
+                        reconcile(&ctx.net, &mut store, &mut history)
+                    })
+                {
+                    eprintln!("reconcile: {e:#}");
+                }
+                std::thread::sleep(RECONCILE_EVERY);
+            }
+        });
+    }
     for stream in listener.incoming() {
         match stream {
             Ok(s) => {
@@ -136,9 +159,9 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 .map_err(|e| stop("refused", format!("{e:#}")));
             c.done(&id, r);
         }
-        ToEngine::Submit { id, request } => {
+        ToEngine::Submit { id, request, tags } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-            let r = submit(c, ctx, &id, &request);
+            let r = submit(c, ctx, &id, &request, &tags);
             c.done(&id, r);
         }
         ToEngine::Admin { id, op } => {
@@ -153,11 +176,11 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     }
 }
 
-fn submit(c: &mut Conn, ctx: &Ctx, re: &str, request: &Value) -> Outcome {
+fn submit(c: &mut Conn, ctx: &Ctx, re: &str, request: &Value, tags: &[String]) -> Outcome {
     let text = request.to_string();
     let sha256 = alloy_primitives::hex::encode(Sha256::digest(text.as_bytes()));
     match input::parse(&text).map_err(|e| stop("bad_request", format!("{e:#}")))? {
-        Request::Pay(r) => pay::run(c, ctx, re, r, sha256),
+        Request::Pay(r) => pay::run(c, ctx, re, r, sha256, tags),
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(_) => Err(stop(
             "unsupported",
@@ -285,6 +308,13 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             store.data.pipeline_reads = false;
             "pipeline reads are off"
         }
+        Admin::TagRemove { name } => {
+            let tag = storage::Writer::open(&ctx.db_path)?
+                .set_tag_active(&name, false)
+                .map_err(|e| stop("bad_request", format!("{e:#}")))?;
+            return Ok((format!("tag \"{tag}\" removed"), Value::Null));
+        }
+        Admin::ClearPending => return clear_pending(c, ctx, re, &mut store),
         Admin::PayerAdd { name, keystore } => {
             let payer = add_payer(c, re, &mut store, &name, &keystore)?;
             store.save()?;
@@ -296,6 +326,104 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
     };
     store.save()?;
     Ok((message.into(), Value::Null))
+}
+
+/// Settles every pending payment on this chain that has a receipt, in both ledgers, by its
+/// hash. A reverted receipt is applied too: the chain says no value moved (D77). Returns how
+/// many transactions were settled. The caller holds `Ctx::busy`, so nothing is in flight.
+pub fn reconcile(net: &Network, store: &mut Store, history: &mut storage::Writer) -> Result<usize> {
+    let rows = history.pending(net.chain_id, 0)?;
+    let mut hashes: BTreeSet<String> = rows.iter().map(|p| p.tx_hash.clone()).collect();
+    hashes.extend(
+        store
+            .data
+            .ledger
+            .iter()
+            .filter(|e| e.status == Status::Pending && e.chain_id == net.chain_id)
+            .filter_map(|e| e.tx_hash.clone()),
+    );
+    let mut settled = 0;
+    for hash in hashes {
+        // One look, no waiting: no receipt yet means next round.
+        let Ok(receipt) = cast::wait_receipt(net, &hash, 1) else {
+            continue;
+        };
+        for p in rows.iter().filter(|p| p.tx_hash == hash) {
+            history.settle(&p.tx_id, &receipt, None, None)?;
+        }
+        let ids: Vec<u64> = store
+            .data
+            .ledger
+            .iter()
+            .filter(|e| e.status == Status::Pending && e.tx_hash.as_deref() == Some(&hash))
+            .map(|e| e.id)
+            .collect();
+        for id in ids {
+            store.settle(id, &receipt)?;
+        }
+        settled += 1;
+    }
+    Ok(settled)
+}
+
+/// Reconciles, then asks about each payment still pending on this chain. "Not paid" frees
+/// cap allowance, so it needs the policy password (chosen here if none is set), asked once.
+fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcome {
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    let settled = reconcile(&ctx.net, store, &mut history)?;
+    let stuck: Vec<store::LedgerEntry> = store
+        .data
+        .ledger
+        .iter()
+        .filter(|e| e.status == Status::Pending && e.chain_id == ctx.net.chain_id)
+        .cloned()
+        .collect();
+    let (mut cleared, mut unlocked) = (0, false);
+    for e in &stuck {
+        let who = match store.data.payee_by_address(e.payee) {
+            Some(p) => format!("{} {}", p.name, e.payee),
+            None => e.payee.to_string(),
+        };
+        let lines = vec![
+            ConfigLine {
+                text: format!(
+                    "{} ETH to {who}, {} min ago, tx {}",
+                    fmt_eth(e.wei),
+                    store::now().saturating_sub(e.timestamp) / 60,
+                    e.tx_hash.as_deref().unwrap_or("not known")
+                ),
+                needs_password: false,
+            },
+            ConfigLine {
+                text: "No receipt. Mark it not paid? It stops counting toward the weekly cap."
+                    .into(),
+                needs_password: true,
+            },
+        ];
+        match c.ask(re, Prompt::Confirm { lines })? {
+            Answer::Yes => {}
+            Answer::No => continue,
+            _ => break,
+        }
+        if !unlocked {
+            policy_password(c, re, store, "mark a payment not paid", vec![], true)?;
+            unlocked = true;
+        }
+        store.settle_not_paid(e.id)?;
+        if let Some(row) = &e.history_id
+            && let Err(err) = history.abandon(row)
+        {
+            eprintln!("ledger entry {}: {err:#}", e.id);
+        }
+        cleared += 1;
+    }
+    Ok((
+        format!(
+            "{settled} settled from the chain, {cleared} marked not paid, {} left pending",
+            stuck.len() - cleared
+        ),
+        json!({"settled": settled, "cleared": cleared, "left": stuck.len() - cleared}),
+    ))
 }
 
 /// Copies a keystore (still encrypted) into the engine's keystore folder after its password

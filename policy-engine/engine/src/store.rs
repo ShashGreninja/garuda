@@ -79,6 +79,10 @@ pub struct LedgerEntry {
     /// SHA-256 of the request this payment came from (the daemon's `submit`), for audit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The history row written for the same payment (the daemon's pay flow), so settling
+    /// one settles the other even before a hash exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -260,19 +264,36 @@ impl Store {
             tx_hash: None,
             overridden: !tx.cap_breaches.is_empty(),
             request: self.request.clone(),
+            history_id: None,
         });
         self.save()?;
         Ok(id)
     }
 
-    /// Marks a reserved entry sent or reverted.
-    pub fn settle(&mut self, entry: u64, receipt: &Receipt) -> Result<()> {
-        let e = self
-            .data
+    fn entry_mut(&mut self, entry: u64) -> Result<&mut LedgerEntry> {
+        self.data
             .ledger
             .iter_mut()
             .find(|e| e.id == entry)
-            .ok_or_else(|| anyhow!("ledger entry {entry} not found"))?;
+            .ok_or_else(|| anyhow!("ledger entry {entry} not found"))
+    }
+
+    /// Ties a reserved entry to its history row.
+    pub fn link(&mut self, entry: u64, history_id: &str) -> Result<()> {
+        self.entry_mut(entry)?.history_id = Some(history_id.into());
+        self.save()
+    }
+
+    /// The hash of a broadcast payment, saved before waiting for its receipt so a reconcile
+    /// can settle it later.
+    pub fn record_hash(&mut self, entry: u64, hash: &str) -> Result<()> {
+        self.entry_mut(entry)?.tx_hash = Some(hash.into());
+        self.save()
+    }
+
+    /// Marks a reserved entry sent or reverted.
+    pub fn settle(&mut self, entry: u64, receipt: &Receipt) -> Result<()> {
+        let e = self.entry_mut(entry)?;
         e.status = if receipt.success {
             Status::Sent
         } else {
@@ -319,6 +340,7 @@ pub(crate) mod tests {
             tx_hash: None,
             overridden: false,
             request: None,
+            history_id: None,
         }
     }
 

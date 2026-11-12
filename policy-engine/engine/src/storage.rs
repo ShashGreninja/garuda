@@ -1145,6 +1145,7 @@ mod tests {
             tx_hash: Some("0xdead".into()),
             overridden: true,
             request: None,
+            history_id: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -1232,6 +1233,7 @@ mod tests {
             tx_hash: Some("\u{1b}[31mred".into()),
             overridden: false,
             request: None,
+            history_id: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();

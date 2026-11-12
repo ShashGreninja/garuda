@@ -143,7 +143,9 @@ wallet (TUI) ── mock pipeline (pipeline.rs; the real pipeline later, same re
 - **Signing (D74):** the approval card's answer is the payer's keystore password. `daemon::sign::unlock_file` decrypts the Foundry keystore (scrypt, AES-128-CTR, keccak MAC; RustCrypto `scrypt`, `aes`, `ctr`) into a `k256` `SigningKey` that lives only inside `pay::approve_and_sign` and is zeroized on drop. Each unsigned transaction (`cast mktx --raw-unsigned`) is signed in-process (`r` and `s` without leading zeros, so the RLP is canonical), then `check`ed against the approved bytes and the payer's address, then sent with `cast publish`. The key never leaves the process: no argv, env, pipe, file or socket. A wrong password re-shows the card (3 tries); the decrypted key's address must equal the payer's.
 - **Process hardening:** `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0` at start; the socket is bound under `umask 0117`, so it is 0660 from the first moment; each read line is zeroized after parsing (it may hold a password). The systemd unit adds `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `MemoryDenyWriteExecute`, an empty capability set and `LimitCORE=0` (`policy-engine/scripts/policy-engine.service`).
 - **Approver:** the history row's `approver` is the client's login name from `SO_PEERCRED`.
-- **Not on the daemon yet:** `recurring` (`unsupported`), the multi-payee modes and batching (several payments in one `pay` are sent as plain transfers with consecutive nonces), tags on a payment, `reconcile`, `clear-pending`. Those stay on the legacy CLI.
+- **Tags (D76):** `submit.tags` are checked in `pay::sort_tags`; unknown ones go on the card as `new_tags` and `Writer::add_tag` runs after approval.
+- **Settling (D77):** `pay::publish` writes the history row and the ledger entry pending, links them (`LedgerEntry.history_id`), and records the hash in both right after `cast publish`. `daemon::reconcile` settles every pending hash on the chain from one receipt lookup, in both ledgers; a thread runs it at start and every 5 minutes under `try_lock` of the busy lock. `clear_pending` reconciles, then asks per stuck entry; "not paid" (policy password) calls `settle_not_paid` and `Writer::abandon` on the linked row.
+- **Not on the daemon yet:** `recurring` (`unsupported`) and the multi-payee modes and batching (several payments in one `pay` are sent as plain transfers with consecutive nonces). Those stay on the legacy CLI.
 
 ### Pipeline queries
 
@@ -245,7 +247,7 @@ Both are never committed.
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?, historyId?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. `historyId` is the daemon's history row for the same payment (D77). Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
 - **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
 
 ### `policy-engine.db` (history)

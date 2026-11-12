@@ -57,7 +57,7 @@ fn main() -> Result<()> {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
             if let Ok(m) = serde_json::from_str::<FromEngine>(&line) {
-                let _ = engine_tx.send(Ev::Engine(m));
+                let _ = engine_tx.send(Ev::Engine(Box::new(m)));
             }
         }
         let _ = engine_tx.send(Ev::Closed);
@@ -83,6 +83,7 @@ fn main() -> Result<()> {
         history: Vec::new(),
         directory: Value::Null,
         schema: Value::Null,
+        tags: Value::Null,
         thinking: false,
     };
     app.hello();
@@ -107,6 +108,10 @@ enum Kind {
     Sql(Option<(String, String)>),
     Caps,
     Directory,
+    /// History rows (`log`, `pending`).
+    Log,
+    Tx,
+    Tags,
     Submit,
     Admin,
     /// Fetched quietly for the model's context.
@@ -116,11 +121,12 @@ enum Kind {
 enum Ctx {
     Directory,
     Schema,
+    Tags,
 }
 
 /// What reaches the event loop: engine messages and the model's answers.
 enum Ev {
-    Engine(FromEngine),
+    Engine(Box<FromEngine>),
     Closed,
     /// The user's text and the model's raw answer to it.
     Model(String, Result<String, String>),
@@ -159,6 +165,7 @@ struct App {
     history: Vec<Value>,
     directory: Value,
     schema: Value,
+    tags: Value,
     thinking: bool,
 }
 
@@ -182,7 +189,7 @@ impl App {
             }
             while let Ok(ev) = rx.try_recv() {
                 match ev {
-                    Ev::Engine(m) => self.engine(m),
+                    Ev::Engine(m) => self.engine(*m),
                     Ev::Closed => {
                         self.say(Who::Error, "The engine closed the connection.");
                         self.modal = None;
@@ -266,7 +273,7 @@ impl App {
         };
         let mut messages = vec![json!({
             "role": "system",
-            "content": llm::system(&self.directory, &self.schema, self.payer.as_deref()),
+            "content": llm::system(&self.directory, &self.schema, &self.tags, self.payer.as_deref()),
         })];
         messages.extend(self.history.iter().cloned());
         messages.push(json!({"role": "user", "content": text}));
@@ -296,9 +303,14 @@ impl App {
     fn act(&mut self, reply: Reply, question: Option<String>) {
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
-            Reply::Submit(request) => {
-                self.say(Who::Note, format!("pipeline output: {request}"));
-                self.send(Kind::Submit, |id| ToEngine::Submit { id, request });
+            Reply::Submit(request, tags) => {
+                let shown = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!("  tags {}", tags.join(", "))
+                };
+                self.say(Who::Note, format!("pipeline output: {request}{shown}"));
+                self.send(Kind::Submit, |id| ToEngine::Submit { id, request, tags });
             }
             Reply::Query(query) => {
                 let kind = match &query {
@@ -309,6 +321,9 @@ impl App {
                     Query::Caps => Kind::Caps,
                     Query::Directory => Kind::Directory,
                     Query::Schema => Kind::Sql(None),
+                    Query::Log { .. } | Query::Pending => Kind::Log,
+                    Query::Tx { .. } => Kind::Tx,
+                    Query::Tags => Kind::Tags,
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -370,9 +385,14 @@ impl App {
                         id,
                         query: Query::Schema,
                     });
+                    self.send(Kind::Context(Ctx::Tags), |id| ToEngine::Query {
+                        id,
+                        query: Query::Tags,
+                    });
                 } else {
                     self.directory = Value::Null;
                     self.schema = Value::Null;
+                    self.tags = Value::Null;
                 }
             }
             FromEngine::Prompt { id, prompt, .. } => {
@@ -407,6 +427,7 @@ impl App {
                     match which {
                         Ctx::Directory => self.directory = data,
                         Ctx::Schema => self.schema = data,
+                        Ctx::Tags => self.tags = data,
                     }
                     return;
                 }
@@ -436,6 +457,9 @@ impl App {
                     Some(Kind::Sql(_)) => show_rows(&data),
                     Some(Kind::Caps) => show_caps(&data),
                     Some(Kind::Directory) => show_directory(&data),
+                    Some(Kind::Log) => show_log(&data),
+                    Some(Kind::Tx) => show_tx(&data),
+                    Some(Kind::Tags) => show_tags(&data),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
                     _ => message,
                 };
@@ -451,7 +475,7 @@ impl App {
         let Some(m) = self.modal.as_mut() else { return };
         let answer = match (&m.prompt, k.code) {
             (Prompt::Confirm { .. }, KeyCode::Char('y' | 'Y')) => Some(Answer::Yes),
-            (Prompt::Confirm { .. }, KeyCode::Char('n' | 'N') | KeyCode::Esc) => Some(Answer::No),
+            (Prompt::Confirm { .. }, KeyCode::Char('n' | 'N')) => Some(Answer::No),
             (Prompt::Confirm { .. }, _) => None,
             (_, KeyCode::Esc) => Some(Answer::Cancel),
             (_, KeyCode::Backspace) => {
@@ -620,7 +644,7 @@ impl App {
                 "Enter next · Esc cancel",
             ),
             Prompt::Confirm { lines } => (
-                " Proposed change ",
+                " Confirm ",
                 lines
                     .iter()
                     .map(|l| {
@@ -633,7 +657,7 @@ impl App {
                     })
                     .collect(),
                 String::new(),
-                "y apply · n cancel",
+                "y yes · n no · Esc stop",
             ),
         };
         lines.push(Line::raw(""));
@@ -702,6 +726,18 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
         }
     }
     l.push(Line::raw(""));
+    let tags: Vec<String> = c
+        .tags
+        .iter()
+        .map(|t| {
+            if c.new_tags.contains(t) {
+                format!("{t} (new)")
+            } else {
+                t.clone()
+            }
+        })
+        .collect();
+    l.push(row("Tags", tags.join(", ")));
     l.push(row(
         "Total",
         format!("{} ETH + gas up to {} ETH", c.total_eth, c.max_fee_eth),
@@ -864,6 +900,76 @@ fn show_directory(data: &Value) -> String {
     out.push("Payees:".into());
     out.extend(list("payees"));
     out.join("\n")
+}
+
+/// History rows from `log` / `pending`, newest first.
+fn show_log(rows: &Value) -> String {
+    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("-").to_string();
+    let lines: Vec<String> = rows
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let tags: Vec<&str> = r["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            format!(
+                "{}  {:<9} {} -> {}  {}  [{}]  tx {}",
+                s(r, "occurredUtc"),
+                s(r, "status"),
+                s(r, "payerWalletName"),
+                r["payeeName"]
+                    .as_str()
+                    .map_or(s(r, "payeeAddress"), str::to_string),
+                s(r, "amountDisplay"),
+                tags.join(", "),
+                s(r, "txHash"),
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        "No payments match.".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
+/// One payment and its attachments' names.
+fn show_tx(data: &Value) -> String {
+    let mut out = show_log(&json!([data["transaction"]]));
+    for a in data["attachments"].as_array().into_iter().flatten() {
+        out += &format!(
+            "\n  file {} ({}, {} bytes)",
+            a["filename"].as_str().unwrap_or("?"),
+            a["filetype"].as_str().unwrap_or("?"),
+            a["size"]
+        );
+    }
+    out
+}
+
+fn show_tags(data: &Value) -> String {
+    let lines: Vec<String> = data
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            format!(
+                "{} ({} payments){}",
+                t["tagId"].as_str().unwrap_or("?"),
+                t["txCount"],
+                if t["isActive"] == Value::Bool(false) {
+                    ", removed"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    lines.join("\n")
 }
 
 fn show_txs(txs: &Value) -> String {

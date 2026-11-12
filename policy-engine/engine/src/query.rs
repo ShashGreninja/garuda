@@ -88,6 +88,52 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
         Query::Schema => schema(&storage::Reader::open(db_path)?.into_connection())?,
         Query::Caps => caps(&data, chain_id, store::now()),
         Query::Directory => store::names(&data),
+        Query::Log {
+            since,
+            until,
+            month,
+            tags,
+            payee,
+            status,
+            limit,
+        } => {
+            let reader = storage::Reader::open(db_path)?;
+            let args = crate::log::LogArgs {
+                since: since.clone(),
+                until: until.clone(),
+                month: month.clone(),
+                tags: tags.clone(),
+                payee: payee.clone(),
+                status: status.clone(),
+                tx: None,
+                limit: *limit,
+                json: true,
+                csv: false,
+            };
+            let f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            serde_json::to_value(reader.query(&f)?)?
+        }
+        Query::Tx { hash } => {
+            let reader = storage::Reader::open(db_path)?;
+            let Some(row) = reader.by_hash(hash)? else {
+                bail!("no payment with hash {hash}");
+            };
+            // Names and digests only: the engine's file paths stay in the engine.
+            let files: Vec<Value> = reader
+                .attachments(&row.tx_id)?
+                .into_iter()
+                .map(|a| json!({"filename": a.filename, "filetype": a.filetype, "sha256": a.sha256, "size": a.size}))
+                .collect();
+            json!({"transaction": row, "attachments": files})
+        }
+        Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
+        Query::Pending => {
+            serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
+                status: Some("pending".into()),
+                limit: MAX_ROWS as u32,
+                ..Default::default()
+            })?)?
+        }
     })
 }
 
@@ -286,6 +332,7 @@ mod tests {
             tx_hash: None,
             overridden: false,
             request: None,
+            history_id: None,
         });
         let v = caps(&d, 1, 200);
         let p = &v["payees"][0];
