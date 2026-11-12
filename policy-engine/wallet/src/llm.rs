@@ -133,7 +133,7 @@ Rules:
 - "How much / when / how many" questions about past payments are "sql". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
 - "What are my caps / limits" is "caps"; "who can I pay / my wallets / my payees" is "directory".
 - "Show / list my payments" is "log"; "what tags do I have" is "tags". Totals and counts stay "sql".
-- Tags: put a pay's category in "tags" when the user gives one (rent, food, ...), else []. Reuse an existing tag's exact name when one fits; a new tag is created only if the user approves the payment.
+- Tags: a pay's "tags" may only hold names from "Existing tags". When the user says what a payment is for (rent, the tools he bought, groceries) and an existing tag fits, use it. When none fits, don't pay yet and don't invent one: answer "chat" suggesting a short new tag name and asking whether to create it. If the user agrees, answer "steps": a config with {{"change":"tag_add","name":"<tag>"}} first, then the pay with that tag. With no purpose given, use [] (the engine files it as uncategorized).
 - One message that asks for several payments or changes (e.g. "add rahul 0x... with a 5 ETH cap and send him 2 ETH") is one "steps" action, in the order they must run: the config that adds a payee before the pay to them. Only pay and config actions go in steps.
 - The user may attach files (an invoice, a bill); their text follows the message after "Attached file". Take the payee and amount from them when the user asks to pay "this". The files are stored with the payment by the wallet; never put them in your answer.
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads and adding wallets are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`).
@@ -349,6 +349,31 @@ mod tests {
         };
         assert_eq!(v["payees"], json!(["vinay"]), "{content}");
         assert_eq!(v["amounts"], json!(["0.03"]), "{content}");
+
+        // No fitting tag: the model suggests one and waits; on "yes" it adds it, then pays.
+        let tags = json!([{"tagId": "rent", "isActive": true}, {"tagId": "uncategorized", "isActive": true}]);
+        let sys = json!({"role": "system", "content": system(&dir, &Value::Null, &tags, Some("savings"))});
+        let ask = json!({"role": "user", "content": "pay vinay 0.3 eth for the tools he bought"});
+        let content = g.chat(&[sys.clone(), ask.clone()], true).unwrap();
+        let Reply::Chat(suggestion) = reply(&content, Some("savings")) else {
+            panic!("{content}")
+        };
+        let messages = vec![
+            sys,
+            ask,
+            json!({"role": "assistant", "content": content}),
+            json!({"role": "user", "content": "yes"}),
+        ];
+        let content = g.chat(&messages, true).unwrap();
+        let Reply::Sequence(steps) = reply(&content, Some("savings")) else {
+            panic!("{suggestion} / {content}")
+        };
+        let new = steps[0].request["changes"][0]["name"].clone();
+        assert_eq!(
+            steps[0].request["changes"][0]["change"], "tag_add",
+            "{content}"
+        );
+        assert_eq!(json!(steps[1].tags), json!([new]), "{content}");
 
         // The one-line answer repeats the amount the wallet already converted.
         let data = json!({"columns": ["rent_eth"], "rows": [["2"]], "truncated": false});

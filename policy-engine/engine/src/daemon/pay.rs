@@ -47,6 +47,11 @@ pub fn run(
         )
     })?;
 
+    // Checked before any prompt: a tag that doesn't exist is refused, never created here.
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    let tags = check_tags(&history, tags)?;
+    let files = check_files(attachments)?;
+
     let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
     override_caps(c, re, &mut store, &mut txs)?;
 
@@ -56,16 +61,10 @@ pub fn run(
             cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
-    let mut history = storage::Writer::open(&ctx.db_path)?;
-    let (tags, new_tags) = sort_tags(&history, tags)?;
-    let files = check_files(attachments)?;
     let unsigned = build_unsigned(&txs, &pres, &ctx.net, &payer)?;
-    let mut card = card(&ctx.net, &payer, &txs, &pres, &tags, &new_tags);
+    let mut card = card(&ctx.net, &payer, &txs, &pres, &tags);
     card.files = files.iter().map(File::line).collect();
     let signed = approve_and_sign(c, re, &payer, card, &unsigned)?;
-    for t in &new_tags {
-        history.add_tag(t)?;
-    }
     // Stored before anything is written or sent, so a failure here sends nothing.
     let dir = ctx
         .db_path
@@ -179,12 +178,10 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
         .collect()
 }
 
-/// The request's tags, normalised and deduplicated (none: `uncategorized`), and which of
-/// them don't exist yet. Those go on the card and are created only if it is approved.
-fn sort_tags(
-    history: &storage::Writer,
-    asked: &[String],
-) -> Result<(Vec<String>, Vec<String>), Stop> {
+/// The request's tags, normalised and deduplicated (none: `uncategorized`). Every one must
+/// exist already: a new tag is made only by a `tag_add` the user confirms (D80), so the
+/// model can suggest one but never create it by naming it.
+fn check_tags(history: &storage::Writer, asked: &[String]) -> Result<Vec<String>, Stop> {
     let mut tags = Vec::new();
     for t in asked {
         let t = input::name(t).map_err(|e| stop("bad_request", format!("tag {t:?}: {e:#}")))?;
@@ -195,13 +192,15 @@ fn sort_tags(
     if tags.is_empty() {
         tags.push(storage::DEFAULT_TAG.to_string());
     }
-    let mut new = Vec::new();
     for t in &tags {
         if !history.tag_exists(t)? {
-            new.push(t.clone());
+            return Err(stop(
+                "unknown_tag",
+                format!("there is no tag \"{t}\"; add it first (add tag {t})"),
+            ));
         }
     }
-    Ok((tags, new))
+    Ok(tags)
 }
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
@@ -331,7 +330,6 @@ fn card(
     txs: &[ResolvedTx],
     pres: &[Preflight],
     tags: &[String],
-    new_tags: &[String],
 ) -> Card {
     let eth = |w: Option<U256>| w.map(fmt_eth);
     let sum =
@@ -360,7 +358,6 @@ fn card(
             U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
         })),
         tags: tags.to_vec(),
-        new_tags: new_tags.to_vec(),
         files: Vec::new(),
     }
 }
@@ -607,7 +604,7 @@ mod tests {
             account: "savings".into(),
         };
         let net = cast::network("anvil").unwrap();
-        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre], &[], &[]);
+        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre], &[]);
         assert_eq!(card.total_eth, fmt_eth(U256::from(3_000_000_000u64)));
         assert_eq!(card.max_fee_eth, "0.000042");
         assert_eq!(card.payments.len(), 2);

@@ -816,18 +816,7 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
         }
     }
     l.push(Line::raw(""));
-    let tags: Vec<String> = c
-        .tags
-        .iter()
-        .map(|t| {
-            if c.new_tags.contains(t) {
-                format!("{t} (new)")
-            } else {
-                t.clone()
-            }
-        })
-        .collect();
-    l.push(row("Tags", tags.join(", ")));
+    l.push(row("Tags", c.tags.join(", ")));
     for f in &c.files {
         l.push(row("File", f.clone()));
     }

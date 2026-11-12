@@ -25,8 +25,8 @@ pub enum ToEngine {
     Submit {
         id: String,
         request: Value,
-        /// Tags for a `pay`'s history rows; none means `uncategorized`. A tag that doesn't
-        /// exist yet is shown on the card and created only if the card is approved.
+        /// Tags for a `pay`'s history rows; none means `uncategorized`. Each must exist:
+        /// an unknown one is refused (`unknown_tag`), never created (D80).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
         /// Files stored with a `pay`'s history rows once the card is approved (D79).
@@ -229,9 +229,8 @@ pub struct Card {
     pub total_eth: String,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
-    /// Tags the payments get; `new_tags` are created if the card is approved.
+    /// Tags the payments get; all of them exist already.
     pub tags: Vec<String>,
-    pub new_tags: Vec<String>,
     /// Attached files: `name, size, sha256 prefix`, stored if the card is approved.
     pub files: Vec<String>,
 }

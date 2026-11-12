@@ -518,3 +518,9 @@ The pipeline writes either a name or an address into `payee`:
 - **Size:** everything has to fit the 1 MiB line; the wallet refuses more than 512 KiB in all. A chunked upload would lift that if bigger files are ever needed.
 - **The model:** the wallet sends the text of attached `.txt`, `.csv`, `.md` and `.json` files (UTF-8, up to 64 KiB each) to the model with the request, so "pay this invoice" works; other files are named with their size only. This is the D75 test build: with Groq the file text leaves the machine. The engine never shows a path over the socket (`tx` gives name, type, digest and size).
 - **Closes** INADEQUACIES #35.
+
+### D80. A payment never creates a tag; the model suggests one and asks (2026-11-12)
+- **Choice:** `submit.tags` may only name tags that exist. An unknown one is refused with `unknown_tag` before any prompt. A tag is created only by a `config` `tag_add`, which the user approves like any other config change.
+- **The model:** it gets the existing tags. When the user says what a payment is for and a tag fits, it uses it. When none fits, it answers in chat with a suggested name and waits; if the user agrees, it sends a `sequence` (D78): the `tag_add`, then the pay. With no purpose given it sends no tags and the engine files the payment as `uncategorized`.
+- **Why:** the model picked or invented tags on its own (it filed rent under a new tag without asking). Creating a tag is the user's choice, so it gets its own approval rather than riding on the payment card.
+- **Supersedes** D76's `new_tags` on the card (unknown tags created on approval). The card's `new_tags` field is removed.

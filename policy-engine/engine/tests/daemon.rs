@@ -403,7 +403,8 @@ fn daemon_end_to_end() {
     // A payee proposal changes nothing until approved, then needs the policy password.
     let add = json!({"intent": "config", "changes": [
         {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"},
-        {"change": "tag_add", "name": "rent"}
+        {"change": "tag_add", "name": "rent"},
+        {"change": "tag_add", "name": "new1"}
     ]});
     let p = c.submit(add.clone());
     assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password));
@@ -418,8 +419,7 @@ fn daemon_end_to_end() {
     let p = c.answer(&p, Answer::Yes);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
 
-    // A payment: the card, a wrong keystore password, then the right one. `new1` is new: it
-    // is on the card and created only on approval.
+    // A payment: the card, a wrong keystore password, then the right one.
     let before = balance(&url, VINAY);
     let invoice = Attachment {
         filename: "invoice.csv".into(),
@@ -441,15 +441,7 @@ fn daemon_end_to_end() {
     assert!(card.payments[0].saved && !card.payments[0].over_cap);
     assert_eq!(card.payments[0].amount_eth, "0.01");
     assert_eq!(card.payer_address, payer.to_string());
-    assert_eq!(
-        (&card.tags[..], &card.new_tags[..]),
-        (
-            &["rent".to_string(), "new1".into()][..],
-            &["new1".to_string()][..]
-        )
-    );
-    // Asked on a second connection: this one is at the card.
-    assert!(!tag_names(&mut Client::connect(&socket)).contains(&"new1".to_string()));
+    assert_eq!(card.tags, ["rent", "new1"]);
     assert!(card.files[0].starts_with("invoice.csv, 24 bytes, sha256 "));
     // Nothing is stored before approval.
     assert!(!home.0.join("state/attachments").exists());
@@ -505,9 +497,11 @@ fn daemon_end_to_end() {
     );
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
-    // Declining the card sends nothing and creates no tag.
-    let p = c.submit_tagged(pay("0.01"), &["nope"]);
-    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // A tag that doesn't exist is refused before anything is asked, and never created.
+    assert_eq!(
+        done(c.submit_tagged(pay("0.01"), &["nope"])).1,
+        "unknown_tag"
+    );
     assert!(!tag_names(&mut c).contains(&"nope".to_string()));
     assert_eq!(
         balance(&url, VINAY) - before,
