@@ -28,6 +28,7 @@ from . import schemas
 from .config import OPENROUTER_BASE_URL, Settings
 from .errors import PipelineError
 from .jsonparse import extract_object
+from .progress import ROLE_PHASE, PhaseEmitter
 from .security.vault import CloudMasker
 
 log = logging.getLogger("pipeline.models")
@@ -81,7 +82,7 @@ def default_factory(settings: Settings) -> ChatFactory:
     return make
 
 
-class ModelGateway:
+class ModelGateway(PhaseEmitter):
     def __init__(self, settings: Settings, factory: ChatFactory | None = None):
         self.settings = settings
         self.factory = factory or default_factory(settings)
@@ -104,6 +105,18 @@ class ModelGateway:
         schema: dict,
         masker: CloudMasker | None = None,
         cloud_allowed: bool = True,
+    ) -> ModelResult:
+        with self.phase(ROLE_PHASE.get(role)):
+            return self._invoke_json(role, system, messages, schema, masker, cloud_allowed)
+
+    def _invoke_json(
+        self,
+        role: str,
+        system: str,
+        messages: Sequence[BaseMessage],
+        schema: dict,
+        masker: CloudMasker | None,
+        cloud_allowed: bool,
     ) -> ModelResult:
         order = self.backends_for(role, cloud_allowed)
         if not order:

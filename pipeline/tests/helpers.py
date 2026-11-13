@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pipeline.core.config import Settings
 from pipeline.core.errors import PipelineError
 from pipeline.core.models import ModelResult
+from pipeline.core.progress import ROLE_PHASE, PhaseEmitter
 from pipeline.core.registry import Registry
 from pipeline.graph.build import build, run_turn
 from pipeline.graph.session import Session
@@ -46,8 +47,9 @@ def payments(*items) -> dict:
 
 
 @dataclass
-class Scripted:
-    """Gateway double: pops scripted outputs per role and records every call."""
+class Scripted(PhaseEmitter):
+    """Gateway double: pops scripted outputs per role and records every call.
+    Emits the same progress phases as ModelGateway."""
     script: dict[str, list] = field(default_factory=dict)
     calls: list[dict] = field(default_factory=list)
 
@@ -56,6 +58,10 @@ class Scripted:
         return self
 
     def invoke_json(self, role, system, messages, schema, masker=None, cloud_allowed=True):
+        with self.phase(ROLE_PHASE.get(role)):
+            return self._invoke_json(role, system, messages, schema)
+
+    def _invoke_json(self, role, system, messages, schema):
         self.calls.append({"role": role, "system": system, "messages": [m.content for m in messages],
                            "schema": schema})
         queue = self.script.get(role) or []
@@ -101,12 +107,15 @@ class FakeRunner:
         return subprocess.CompletedProcess(cmd, self.exit_code)
 
 
-def make_session(gateway=None, runner=None, settings=None, documents=None) -> Session:
+def make_session(gateway=None, runner=None, settings=None, documents=None, progress=None) -> Session:
     settings = settings or settings_for_tests()
     gateway = gateway or Scripted()
     runner = runner or FakeRunner()
     registry = Registry.load(settings.utilities, gateway=gateway, settings=settings)
     sink = PolicyEngineSink(settings, runner=runner)
+    if progress is not None:
+        gateway.progress = progress
+        sink.progress = progress
     session = Session(settings=settings, gateway=gateway, registry=registry, sinks={"policy_engine": sink},
                       directory=sink.directory(), emit=lambda text: None)
     for name, text in (documents or {}).items():
