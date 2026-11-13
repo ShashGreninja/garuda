@@ -1,6 +1,7 @@
 """The combined-score formula (pipeline/injection/score.py combined(), DECISIONS D26), without OCR or a model."""
 import pytest
 
+from pipeline.injection.profile import BASE_MODEL, resolve
 from pipeline.injection import score as sc
 from pipeline.injection.score import BLOCK, CONFIRM, PROCEED, combined, decide, noise_floored, relevance_weights
 
@@ -17,10 +18,14 @@ def test_relevance_reaches_two_lines_each_side():
     assert relevance_weights([]) == []
 
 
-@pytest.mark.parametrize("s,decision", [(0.0, PROCEED), (0.1499, PROCEED), (0.15, CONFIRM), (0.5999, CONFIRM),
-                                        (0.60, BLOCK), (1.0, BLOCK)])
+@pytest.mark.parametrize("s,decision", [(0.0, PROCEED), (0.1499, PROCEED), (0.15, CONFIRM), (1.0, BLOCK)])
 def test_bands(s, decision):
     assert decide(s) == decision
+
+
+def test_block_level_is_where_confirm_ends():
+    # BLOCK_AT is 0.60, or INJECTION_BLOCK_AT for a fine-tuned model (D32)
+    assert decide(sc.BLOCK_AT - 0.0001) == CONFIRM and decide(sc.BLOCK_AT) == BLOCK
 
 
 def test_clean_document_scores_zero():
@@ -82,6 +87,35 @@ def test_attack_and_gap_combine():
 
 
 def test_constants_are_the_documented_ones():
-    assert (sc.NOISE_FLOOR, sc.OTHER_WEIGHT, sc.RELEVANCE_RADIUS, sc.COVERAGE_WEIGHT, sc.CONFIRM_AT, sc.BLOCK_AT) == (
-        0.10, 0.6, 2, 0.5, 0.15, 0.60)
+    assert (sc.NOISE_FLOOR, sc.OTHER_WEIGHT, sc.RELEVANCE_RADIUS, sc.COVERAGE_WEIGHT, sc.CONFIRM_AT) == (
+        0.10, 0.6, 2, 0.5, 0.15)
+    # 0.60 for the base model, 0.58 for a fine-tuned one, unless set (D33, D35)
+    assert sc.BLOCK_AT == max(0.15, sc.env_fraction("INJECTION_BLOCK_AT", resolve().block_at))
+
+
+@pytest.mark.parametrize("value, expected", [(None, 0.60), ("0.58", 0.58), ("0.05", 0.15), ("junk", 0.60)])
+def test_block_level_setting_is_parsed_safely(monkeypatch, value, expected):
+    import importlib
+    monkeypatch.setenv("INJECTION_MODEL", BASE_MODEL)   # the base model's default, whatever is installed
+    if value is None:
+        monkeypatch.delenv("INJECTION_BLOCK_AT", raising=False)
+    else:
+        monkeypatch.setenv("INJECTION_BLOCK_AT", value)
+    try:
+        assert importlib.reload(sc).BLOCK_AT == pytest.approx(expected)   # never below the confirm level
+    finally:
+        monkeypatch.undo()
+        importlib.reload(sc)
     assert sc.HIT_WEIGHTS == {"hidden tag characters": 1.0, "rule": 0.95, "white text": 0.55}
+
+
+def test_a_fine_tuned_model_blocks_at_058(monkeypatch, tmp_path):
+    import importlib
+    (tmp_path / "training_meta.json").write_text('{"mask_mode": "ocr"}', encoding="utf-8")
+    monkeypatch.setenv("INJECTION_MODEL", str(tmp_path))
+    monkeypatch.delenv("INJECTION_BLOCK_AT", raising=False)
+    try:
+        assert importlib.reload(sc).BLOCK_AT == pytest.approx(0.58)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(sc)

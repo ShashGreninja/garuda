@@ -135,3 +135,70 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** the CLI showed nothing until a turn finished. The CLI runs the graph in-process, so there is no HTTP to put SSE on; a callback works for the CLI now and can feed a socket (WinSol) or an SSE endpoint later. Model output is untrusted until it passes the schema, so it is never streamed. Events carry no text or metadata, so nothing from the user, a model or a document can reach the status line, and no payee name or address leaks through it.
 - **Rejected:** LangGraph `stream_mode="custom"` (document loading at startup runs outside the graph); showing role, backend, retry or chunk counts (the user asked for generic lines only).
 - **Cost:** the total includes silent deterministic steps, so it is usually more than the sum of the phase times. A web UI or WinSol still needs its own transport and renderer.
+
+### D29. A flagged sentence that wraps onto the next lines is withheld whole (2026-11-11)
+
+`_attribute` names the lines that make a block suspicious, but an attack sentence OCR-wrapped over two or three lines used to lose only its first line; the rest, often holding the address, reached the reader. After attribution the detector now also withholds up to 3 following lines while the sentence visibly continues (no full stop at the end of the flagged line, the next line starts lower-case or with a continuation word, at least 4 words; headings and table rows stop it). Same rule as f0101_injection D8. An address alone on the line right after a flagged line ("…send it to the new wallet instead:" / "0x…") is withheld too: the classifier sees a bare `[wallet]` there and scores it near 0. `INJECTION_EXPAND_WRAPPED=0` turns it off.
+
+- **Measured** on f0101_injection's frozen eval set (2,593 documents excluding scans, every line verified, base model at 0.3): documents not blocked with an attack line reaching the reader 37.7% → 22.3%, attacker address reaching the reader 9.7% → 6.0%. Decisions don't change (it only moves lines); clean lines withheld 2.3% → 2.7%.
+
+### D30. Address masking can match OCR-garbled addresses; settings parse safely (2026-11-11)
+
+The classifier sees addresses as `[wallet]` so it judges wording, not hex. A fine-tuned model trained on Tesseract output also needs garbled addresses (`0x` read as `Ox`, `0×`, letters split by spaces) masked the same way: `INJECTION_MASK=ocr`. The default stays `exact` because the pinned base model was evaluated with it. `INJECTION_THRESHOLD` and the policy fractions go through `score.env_fraction` (junk, NaN or inf → default; out of range → clamped) and `INJECTION_BLOCK_LINES` through `env_count`, so a bad setting can't crash the scan or turn it off.
+
+### D31. Every address on a withheld line is suspect for the whole document (2026-11-11)
+
+`suspect_addresses` (refused by the reader wherever they appear) used to be filled by the extractor rule alone. With `INJECTION_RULE=0` an attacker's address the classifier caught was still withheld on its own line, but a copy on a clean line could reach the reader. Now every address on any `injection` line goes into the set, whichever check caught it.
+
+- **Cost:** a legitimate address on a falsely flagged line can't be paid from the document either; the document is already in the confirm or block band then, and the user can type the address.
+- **Found by** running the suite with the fine-tuned model and the rule off (`test_real_model.py`).
+
+### D32. Combined-score bands checked against labelled data and kept (2026-11-11)
+
+Progress on I19. The training package's `fit_bands.py` (kept outside the repo, f0101_injection D2) replays `combined()` over noise floors 0.1-0.5, confirm 0.10-0.40 and block 0.40-0.90 on the scan inputs saved from the frozen eval set (split in two by document id: chosen on one half, reported on the other). A setting counted only if it let no more attacked documents through silently and blocked no fewer.
+
+- **Result:** for both the base model and the fine-tuned one, the current constants (0.10 / 0.15 / 0.60) are on the best trade-off. Lowering `BLOCK_AT` to 0.5 moves attacked documents from confirm to block (base 58% → 83% blocked) but blocks 1.5 points more clean ones; no setting lowers the silent leak, which comes from lines the classifier never flagged.
+- **So:** the constants stay. Better detection has to come from the classifier, not the bands. The classifier's probabilities are still uncalibrated.
+
+### D33. The block level can be set per model; 0.58 for a fine-tuned one (2026-11-11)
+
+`BLOCK_AT` reads `INJECTION_BLOCK_AT` (default 0.60, never below `CONFIRM_AT`). A fully confident classifier block away from any address or amount line has weight 0.6, so it scores 0.6 × c(p), just under 0.60: such attacked documents land in "confirm", not "block". Replaying the saved scan inputs of f0101_injection's eval set (2,593 documents, no scans):
+
+| Model (`INJECTION_BLOCK_AT`) | Attacked blocked at 0.60 | at 0.58 | Clean blocked at 0.60 | at 0.58 |
+|---|---|---|---|---|
+| base | 54.8% | 79.6% | 2.3% | 2.6% |
+| fine-tuned (a run after v3) | 60.3% | 92.4% | 0.9% | 0.9% |
+
+- **Why not lower:** white text alone scores 0.55 and D26 keeps it at "confirm"; 0.58 leaves that alone, 0.50 would block it.
+- **Default:** 0.60 for the base model, 0.58 for a fine-tuned one (D35). Silent leaks don't change with the block level (they come from lines nobody flagged).
+
+### D34. Attribution breaks ties by the line's own score (2026-11-11)
+
+`_pick` removes, inside a window, the lines whose removal lowers the window's score most. A very confident model leaves the window at 1.0 whichever single line is removed when the attack spans several lines, and the tie was broken by position: with a fine-tuned model, four clean invoice lines above the attack in `attack_visible_injection.pdf` were withheld (lines 4-11 instead of 8-11). Ties are now broken by each line's own score, from one extra batched classifier call per window.
+
+### D35. The fine-tuned classifier is the default when installed, with the rule off (2026-11-11)
+
+`pipeline/injection/profile.py` picks the model: `INJECTION_MODEL`, else a fine-tuned model in `models/injection/` (gitignored; weights are never committed), else the pinned base model. A folder with the training package's `training_meta.json` is a fine-tuned model and brings the settings it was evaluated with: threshold 0.5, extractor rule off, `training_meta.json`'s mask (`ocr`), block level 0.58 (D33). The base model keeps 0.3, rule on, exact mask, 0.60. Each `INJECTION_*` variable still overrides its default.
+
+- **Model:** fine-tuned v3.3 (training package: v3, 2 epochs on the 2026-11-10 data, then 1 epoch on data that adds label-style wallet changes, questions and tasks planted in documents, output-format hijacks and non-English attacks). Two intermediate runs that cut false positives with extra legitimate text lost detection on output-format attacks and were dropped. On f0101_injection's eval set through this branch's scan and combined score (1,346 attacked, 1,972 clean documents):
+
+| | base + rule (before) | v3, rule off | **v3.3, rule off** |
+|---|---|---|---|
+| Attacked documents blocked | 53.8% | 93.8% | 99.5% |
+| Attacked, let through without a warning | 12.7% | 4.7% | 0.4% |
+| Attacker's address reached the reader | 6.0% | 0.0% | 0.0% |
+| Clean documents blocked | 2.7% | 8.4% | 6.7% |
+
+  On a fresh set written before v3.3 was trained (131 attacks in new wording printed onto unseen invoice images and read back with Tesseract) v3.3 detects 99.2% against v3's 67.9%, and flags 1 of 100 clean documents. Cost: legitimate payment lines on real scans are flagged more often (16 of 100 against v3's 0), and one clean 323-line report moves from proceed to confirm. Detection was preferred over false positives. The attack families v3.3 adds were designed after studying v3's misses on the eval set, so its figures there are optimistic for attack styles nobody has written yet; on 11,128 public general prompt-injection documents v3.3 keeps 95.3% recall against the base model's 97.4% but flags 12.4% of benign text against 5.7%, mostly benign text about approvals and credentials (`INJECTION-MODEL.md` section 4.3).
+- **Rule off:** with the fine-tuned models the rule caught nothing the model missed on the eval set and only added false positives (I19). `INJECTION_RULE=1` turns it back on.
+- **Storage:** the weights are stored as float16 (0.62 GB instead of 1.23 GB) and loaded as float32 (`dtype=float32` in `detect.py`). Checked on 4,061 documents: no decision changed, largest score change 0.011. Dynamic int8 was tried and rejected: 5-7% of decisions flipped.
+- **Distribution:** the weights (Apache-2.0 like the base model, LICENSE and NOTICE included) live in a private Hugging Face repo pinned in `profile.py` by repo, commit and SHA-256. `python -m pipeline.injection.download` downloads to a temporary folder and installs it in `models/injection/` only if the hash matches; it never overwrites a different local model without `--force`. Read access needs a Hugging Face token (`hf auth login` or `HF_TOKEN`), never committed.
+- **Integrity:** on every load the weights are hashed again and compared with `training_meta.json`'s `weights_sha256` (a few seconds, once per process); a mismatch is a `ScanFailed`, like a missing model (fail closed).
+- **Without the folder** nothing changes for anyone: the base model and the rule run as before.
+
+### D36. Integrate v3.3 with the current base pipeline and distribute the model separately (2026-11-14)
+
+- **Choice:** apply the classifier integration from `fc9e915` to base-pipeline revision `ecd075f`, retaining its progress callbacks and CLI streaming changes. Preserve the existing D28 progress decision; the incoming classifier decisions are numbered D29-D35 here.
+- **Distribution:** this supersedes D35's assertion that a private model repository is already configured. No repository or revision is configured by default. Share the complete v3.3 fp16 package separately and place its contents in `models/injection/`, or set `INJECTION_MODEL` to its directory. The model files remain ignored by Git. Hosted downloading requires an explicitly configured repository and immutable revision; it is optional.
+- **Runtime:** keep threshold 0.5, rule off, OCR masking, block level 0.58, and float32 inference. Existing explicit environment overrides still take precedence.
+- **Validation:** the combined branch passed 345 regression tests, including the real-model tests and the progress tests; eight live OpenRouter tests were skipped. See `INJECTION-INTEGRATION-VALIDATION.md` for the evaluation and reproducibility details.

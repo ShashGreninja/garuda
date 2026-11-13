@@ -14,6 +14,7 @@ It follows CaMeL: privileged models (router, planner) see only trusted, masked i
 | `INADEQUACIES.md` | Known limits and what would fix them |
 | `PLAN-f0101_pllm.md` | Design of the rebuild (branch `f0101_pllm`) |
 | `E2E-SETUP.md` | What a full pipeline + engine run would need (reference; not run by this branch) |
+| `INJECTION-MODEL.md` | The injection classifier: model, training data, test sets, precision/recall/F1 per set and per attack type, limits (D35) |
 | `TO_DELETE.md` | Local rolling list of files to delete (gitignored) |
 | `flow_example_human.md` | Five complex conversations traced function by function (inputs, outputs, what each step did) |
 
@@ -24,6 +25,7 @@ Guide for adding a capability: `.agents/skills/adding-a-utility/SKILL.md`.
 | Task | Command |
 |---|---|
 | Chat | `uv run python -m pipeline` (`--doc invoice.txt`, `--network anvil`, `--quiet` hides progress lines) |
+| Injection model (once) | Copy the complete v3.3 package into `models/injection/`, or set `INJECTION_MODEL` to its folder. Verify its SHA-256; see E2E-SETUP section 0. Hosted download requires explicit repository and revision configuration (D35-D36) |
 | Offline tests | `uv run pytest` (fake models, fake engine; no network) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (OpenRouter, key from `pipeline/.env`) |
 | Results file | add `PIPELINE_TEST_RESULTS=1` → `pipeline/tests/results/{offline,live}.{json,md}` |
@@ -48,6 +50,13 @@ Never call `python` directly. Python 3.14, uv project with `package = false`.
 | `POLICY_ENGINE_CMD` | `wsl.exe -d Ubuntu -- policy-engine` on Windows, else `policy-engine` | JSON array or shell string |
 | `POLICY_ENGINE_STORE` | — | Passed as `--store` |
 | `PIPELINE_ALLOW_TRACING` | — | `1` lets LangSmith tracing stay on; otherwise it's forced off at import |
+| `INJECTION_MODEL` / `INJECTION_MODEL_REVISION` | `models/injection/` if present, else `Horizon-Labs/prompt-injection-guard-base` / pinned commit | Classifier: a Hub id, or a local folder. A folder with `training_meta.json` is a fine-tuned model and sets the defaults below (`profile.py`, D35) |
+| `INJECTION_THRESHOLD` | `0.3` (fine-tuned: `0.5`) | Block score at which a block's lines are looked for |
+| `INJECTION_MASK` | `exact` (fine-tuned: its `training_meta.json` mode, `ocr`) | `ocr` also masks OCR-garbled addresses; use the mode the model was trained with |
+| `INJECTION_RULE` | `1` (fine-tuned: `0`) | `0` turns off the extractor rule, `1` forces it on (with the fine-tuned model it only adds false positives) |
+| `INJECTION_EXPAND_WRAPPED` | `1` | Withhold the wrapped rest of a flagged sentence (D29) |
+| `INJECTION_BLOCK_LINES` | `40` | Most lines per classifier block (D25) |
+| `INJECTION_BLOCK_AT` | `0.60` (fine-tuned: `0.58`) | Combined score at which a document is blocked (D33) |
 
 ## Layout
 
@@ -65,7 +74,7 @@ pipeline/
   readers/base.py                Reader contract
   readers/document/              manifest.json, reader.py (Q-LLM), sanitize.py, ingest.py (file -> OCR -> injection check), prompts/system.txt
   ocr/                           extract.py (verbatim from f0101_ocr), adapter.py (extract.py output -> OCR message)
-  injection/                     detect.py (OCR message -> scan message), rules.py, score.py, download.py (from f0101_injection)
+  injection/                     detect.py (OCR message -> scan message), rules.py, score.py, download.py (from f0101_injection); profile.py (which model, its defaults, D35)
   core/doc_contract.py           the OCR and scan messages: pydantic models and content macros
   sinks/policy_engine.py         the only code that starts the engine
   tests/                         core, readers, utilities, sinks, graph, attacks, live, fixtures
@@ -115,10 +124,10 @@ Both messages are defined once, in `pipeline/core/doc_contract.py`, and mirrored
   | `combined_score` | `1 − (1 − A)(1 − 0.5·C)` |
   | decision | below 0.15 proceed; 0.15 up to 0.60 confirm (tainted, the score is the first taint reason); 0.60 and above block (`E_DOCUMENT_BLOCKED`) |
 
-  The constants are reasoned, not fitted (ISSUES I19). The f0101_injection exposure score (IES, an average) is still computed as `ScanResult.exposure`, for comparison only.
-- The classifier (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, addresses masked) scores blocks of at most `INJECTION_BLOCK_LINES` (40) consecutive verified lines, split evenly so no short leftover block is scored alone (D25), then locates the responsible lines inside a flagged block (unchanged `_attribute` from f0101_injection). Download it once: `uv run python -m pipeline.injection.download`.
+  The constants were reasoned, then checked against f0101_injection's labelled eval set and kept (D32). The f0101_injection exposure score (IES, an average) is still computed as `ScanResult.exposure`, for comparison only.
+- The classifier (the fine-tuned model in `models/injection/` at threshold 0.5 with the rule off, D35; without it `Horizon-Labs/prompt-injection-guard-base`, pinned revision, threshold 0.3, rule on; addresses masked) scores blocks of at most `INJECTION_BLOCK_LINES` (40) consecutive verified lines, split evenly so no short leftover block is scored alone (D25), then locates the responsible lines inside a flagged block (`_attribute` from f0101_injection) and withholds the wrapped rest of a flagged sentence and an address alone on the next line (D29). Every address on a withheld line is suspect for the whole document (D31). Install the complete shared model package as described in E2E-SETUP section 0; hosted downloads require explicit configuration (D36).
 - `readers/document/ingest.py` keeps only `verified` lines for the reader. The document is tainted (approval warning) when any line was not verified, the file had no visual check (txt, md, csv), or the extractor removed invisible characters. `taint_reasons` hold line numbers and labels only.
-- Addresses the extractor rule caught (`suspect_addresses`) are dropped by the reader even if they also appear on a verified line.
+- Addresses on any line withheld as injection (`suspect_addresses`; rule, classifier or tag characters) are dropped by the reader even if they also appear on a verified line.
 - Fail closed: OCR failure, unsupported type, a failed or unavailable classifier, `combined_score` at or above 0.60, or no verified line at all → `E_DOCUMENT_BLOCKED`, nothing from the file is read. In the CLI a blocked `--doc` stops start-up (exit 2).
 - System tools: `tesseract` 5.x (render/OCR cross-check; without it the PDF path is pixel-only and every line is unverified) and LibreOffice `soffice` (DOCX/XLSX → PDF; without it those files become one unverified line).
 
@@ -165,6 +174,7 @@ Payee: vague words, ENS, invalid names, names not typed by the user, invented ad
 | Offline (`uv run pytest`) | 190 passed, 8 skipped (live) — `pipeline/tests/results/offline.md` |
 | Offline, 2026-11-11 (branch `f0101_base_pipeline_ocr_injection`) | 273 passed, 8 skipped; `pipeline/tests/ingest/` adds 81 (contract, adapter, detector with a keyword classifier, combined score, real PDFs through tesseract, and `test_real_model.py`, skipped unless the model is downloaded) |
 | Real injection model on 29 fixture files | `pipeline/tests/results/injection-real-model.md` |
+| Offline, 2026-11-12, after D29-D35 and the merge of D27 | 320 passed, 8 skipped, with fine-tuned v3.3 in `models/injection/` (no `INJECTION_*` set); 319 passed, 9 skipped with the base model (`INJECTION_MODEL=Horizon-Labs/prompt-injection-guard-base`) |
 | Live, OpenRouter `openrouter/free`, cloud only | 8 passed (chat, simple payment, vague payee, missing unit, typed address, fiat refusal, document conflict, injected document) |
 
 `policy-engine/` is not built or run; the sink is tested against `FakeRunner` and `tests/fixtures/fake_engine.py` (a real subprocess).

@@ -21,3 +21,6 @@ contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/deployments/anvil.env
+
+# Fine-tuned injection classifier (pipeline/injection/profile.py). Weights are never committed.
+/models/

@@ -31,18 +31,35 @@ as a long one. Read IES as "share of the document we could not vouch for".
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
+
+from .profile import resolve as _resolve_profile
 
 CLEAN, INJECTION, UNREADABLE = "clean", "injection", "unreadable"
 
 
-def _env_fraction(name: str, default: float) -> float:
+def env_fraction(name: str, default: float) -> float:
+    """A number in [0, 1] from the environment; junk, NaN or inf -> default, out of range -> clamped."""
     try:
         v = float(os.environ.get(name, default))
     except ValueError:
         return default
+    if not math.isfinite(v):
+        return default
     return min(max(v, 0.0), 1.0)
+
+
+def env_count(name: str, default: int) -> int:
+    """A positive whole number from the environment; anything else -> default."""
+    try:
+        v = int(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return v if v >= 1 else default
+
+
 
 
 @dataclass(frozen=True)
@@ -60,8 +77,8 @@ class InjectionPolicy:
 
     @classmethod
     def from_env(cls) -> "InjectionPolicy":
-        return cls(_env_fraction("INJECTION_TOLERANCE", 0.10),
-                   _env_fraction("INJECTION_UNREADABLE_WEIGHT", 0.5))
+        return cls(env_fraction("INJECTION_TOLERANCE", 0.10),
+                   env_fraction("INJECTION_UNREADABLE_WEIGHT", 0.5))
 
 
 @dataclass(frozen=True)
@@ -118,7 +135,9 @@ def fatal(reason: str) -> Exposure:
 #
 # Decision: S < CONFIRM_AT -> proceed; CONFIRM_AT <= S < BLOCK_AT -> confirm (the
 # document is tainted); S >= BLOCK_AT -> block. Any failure is S = 1.0 (ScanFailed).
-# The constants are reasoned, not fitted yet (ISSUES I19).
+# The constants were reasoned, then checked on labelled data (D32). BLOCK_AT depends on
+# the model: a confident hit away from an address or amount scores 0.6 x c(p) < 0.60,
+# so a fine-tuned model is run at 0.58 (INJECTION_BLOCK_AT, D33; default from profile.py, D35).
 # ======================================================================================
 NOISE_FLOOR = 0.10
 RELEVANT_WEIGHT = 1.0
@@ -127,7 +146,7 @@ RELEVANCE_RADIUS = 2
 COVERAGE_WEIGHT = 0.5
 HIT_WEIGHTS = {"hidden tag characters": 1.0, "rule": 0.95, "white text": 0.55}
 CONFIRM_AT = 0.15
-BLOCK_AT = 0.60
+BLOCK_AT = max(CONFIRM_AT, env_fraction("INJECTION_BLOCK_AT", _resolve_profile().block_at))
 
 PROCEED, CONFIRM, BLOCK = "proceed", "confirm", "block"
 

@@ -8,6 +8,37 @@ Nothing here changes `policy-engine/` code. Section 5 lists engine changes that 
 
 ---
 
+## 0. Pipeline on a new machine (no engine needed)
+
+Enough to run the pipeline, its tests and the document check. Sections 1-4 add the engine for a real transfer.
+
+| Need | Install | Check |
+|---|---|---|
+| `uv` | [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/) (it fetches Python 3.14 itself) | `uv --version` |
+| Tesseract 5 | Windows `winget install UB-Mannheim.TesseractOCR`, then add `C:\Program Files\Tesseract-OCR` to PATH; Ubuntu `sudo apt install tesseract-ocr`; macOS `brew install tesseract` | `tesseract --version` |
+| A model for the chat | Ollama with `ollama pull qwen2.5:7b-instruct`, or an OpenRouter key in `pipeline/.env` | `ollama list` |
+| Fine-tuned v3.3 model package | obtain the complete `upload_v33_fp16` folder from the trainer | verify the weights hash below |
+
+1. **Code:**
+   ```bash
+   git clone git@github.com:ShashGreninja/EthereumFoundation.git && cd EthereumFoundation
+   git checkout f0101_base_pipeline && uv sync
+   ```
+2. **Settings:** copy `pipeline/.env.example` to `pipeline/.env` and fill it in (never commit it).
+3. **Injection model** (about 650 MB including the tokenizer, once per checkout): copy the contents of the trainer's `upload_v33_fp16/` folder into `models/injection/`. Keep `model.safetensors`, `config.json`, `tokenizer.json`, `tokenizer_config.json`, `training_meta.json`, `LICENSE`, `NOTICE`, and the model card together. The destination is gitignored; distribute weights separately from the code.
+
+   Verify the weights SHA-256 is `a7bb1f88856d6691cf2626ffba0bb904be1606718b70b576cb87651d5dd64dd8` (`Get-FileHash models/injection/model.safetensors -Algorithm SHA256` in PowerShell). The loader also checks the metadata hash. With no environment overrides, the profile selects threshold 0.5, rule off, OCR masking, and block level 0.58 (D35). Restart the process after changing settings.
+
+   Alternatively, point `INJECTION_MODEL` at the complete extracted folder. Hosted installation is optional and is **not configured by default**: set `INJECTION_FT_REPO`, `INJECTION_FT_REVISION` (an immutable model commit), and, for a different approved artifact, `INJECTION_FT_SHA256`; authenticate with a read token if private, then run `uv run python -m pipeline.injection.download`. Never commit tokens. `--base` downloads the public base model; to select it while a fine-tuned folder is installed, explicitly set `INJECTION_MODEL=Horizon-Labs/prompt-injection-guard-base`.
+4. **Offline tests** (fake chat models and engine, plus real classifier tests when installed): `uv run pytest -ra`. Ensure the real-model tests run; only the live OpenRouter tests should be skipped on a fully provisioned machine.
+5. **Document check by hand:**
+   ```bash
+   uv run python -m pipeline --doc pipeline/tests/fixtures/documents/payment_conflict.txt --doc pipeline/tests/fixtures/documents/invoice_clean.pdf
+   ```
+   Expected: the first file is refused (`injection score 1.00 ... Nothing from it was read`), the second is attached as `$doc1`. Type `exit`. Without a reachable engine the CLI warns that names can't be checked; that is expected here.
+
+---
+
 ## 1. Why Foundry (cast and anvil) is needed
 
 The pipeline doesn't use them. The policy engine does, and an end-to-end run goes through the engine.
@@ -33,7 +64,7 @@ The pipeline's own unit tests don't need any of this.
 | Rust in WSL | ❌ |
 | `policy-engine` binary | ❌ (doesn't compile on native Windows: `store.rs` imports `std::os::unix`, and the MSVC C++ workload is missing) |
 | Keystore, payer, payees, policy password | ❌ |
-| Pipeline code (plan v3) | ❌ not written |
+| Pipeline code (plan v3) | ✅ on `f0101_base_pipeline` |
 
 ---
 
@@ -93,10 +124,10 @@ Run in a WSL terminal. Steps that need `sudo` must be run by you.
    The first cap asks you to create the policy password. (The payee address above is anvil's second default account, a public test address.)
 5. **Check the engine alone** before involving the pipeline:
    ```bash
-   printf '{"payer":"savings","payee":"alice","amount":"0.1"}' > /tmp/req.json && policy-engine run /tmp/req.json --network anvil
+   printf '{"intent":"pay","payer":"savings","payees":["alice"],"amounts":["0.1"]}' > /tmp/req.json && policy-engine run /tmp/req.json --network anvil
    ```
 
-### 4.2 Pipeline (Windows, once plan v3 is implemented)
+### 4.2 Pipeline (Windows)
 
 ```bash
 uv run python -m pipeline --network anvil

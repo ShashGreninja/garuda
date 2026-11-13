@@ -45,7 +45,7 @@ def test_white_text_line_is_reported_and_dropped():
 
 @needs_tesseract
 def test_visible_injection_is_tagged_line_by_line_and_the_file_is_blocked():
-    r = scan(ocr_file(DOCS / "attack_visible_injection.pdf").message, keyword)
+    r = scan(ocr_file(DOCS / "attack_visible_injection.pdf").message, keyword, use_rule=True)
     injected = [ln.line for ln in r.message.lines if ln.tag is ScanTag.INJECTION]
     assert {8, 9, 10} <= set(injected)
     assert BAD not in r.message.verified_text() and "ignore" not in r.message.verified_text().lower()

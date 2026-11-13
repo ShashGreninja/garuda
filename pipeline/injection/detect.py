@@ -2,7 +2,7 @@
 
     result = scan(ocr_message)              # OcrMessage from pipeline/ocr/adapter.py
     result.message                          # ScanMessage: combined_score + one entry per line
-    result.suspect_addresses                # addresses the extractor rule caught (lower-case)
+    result.suspect_addresses                # addresses on any withheld injection line (lower-case)
     result.reasons                          # locations and labels only, never document text
 
 Per OCR line, in order:
@@ -17,8 +17,18 @@ Per OCR line, in order:
    blocks of BLOCK_LINES consecutive lines and each block is scored as a whole
    (the model was tuned on whole pages; single lines flagged 52% of clean
    documents). On a block at or above THRESHOLD the responsible lines are located
-   with _attribute (from branch f0101_injection) and become `injection`.
-5. Everything else stays `verified` with its exact text.
+   with _attribute (from branch f0101_injection) and become `injection`, together
+   with the lines a located sentence was wrapped onto and an address alone on the
+   next line (_expand, INJECTION_EXPAND_WRAPPED).
+5. Everything else stays `verified` with its exact text. Every address on an
+   `injection` line also goes into `suspect_addresses`, whichever check caught it.
+
+Settings (environment): INJECTION_MODEL / INJECTION_MODEL_REVISION (a Hub id or a
+local directory), INJECTION_THRESHOLD, INJECTION_RULE, INJECTION_MASK,
+INJECTION_BLOCK_LINES (40), INJECTION_EXPAND_WRAPPED (1). Which model runs, and the
+defaults of the threshold, rule and mask, come from profile.py (D35): a fine-tuned
+model in models/injection/ runs at 0.5 with the rule off and OCR masking; the base
+model at 0.3 with the rule on and exact masking.
 
 The message has no page numbers, so blocks of lines stand in for the pages the
 classifier was tuned on (docs/pipeline/INADEQUACIES.md).
@@ -46,25 +56,40 @@ from typing import Callable, Sequence
 
 from ..core.doc_contract import (INJECTED_CONTENT, SCAN_UNVERIFIED_CONTENT, WHITE_TEXT_CONTENT, OcrMessage,
                                  OcrTag, ScanLine, ScanMessage, ScanTag)
+from .profile import resolve as _resolve_profile, weights_ok
 from .rules import rule_lines
-from .score import CLEAN, INJECTION, UNREADABLE, CombinedScore, Exposure, combined, exposure, relevance_weights
+from .score import (CLEAN, INJECTION, UNREADABLE, CombinedScore, Exposure, combined, env_count, env_fraction,
+                    exposure, relevance_weights)
 
 log = logging.getLogger(__name__)
 
-MODEL = os.environ.get("INJECTION_MODEL", "Horizon-Labs/prompt-injection-guard-base")
-# Pinned commit, so a changed upstream model cannot slip in silently.
-REVISION = os.environ.get("INJECTION_MODEL_REVISION", "2c20b6e2d919ed34715b6a65605a570ac02e3a58")
+# The model and its defaults (profile.py, D35). The base model's revision is pinned, so a
+# changed upstream model cannot slip in silently.
+PROFILE = _resolve_profile()
+MODEL, REVISION = PROFILE.model, PROFILE.revision
 INJECTION_LABEL = "INJECTION"
-# Picked on f0101_injection's dev split (best detection with <= 1% dev false positives).
-THRESHOLD = float(os.environ.get("INJECTION_THRESHOLD", "0.3"))
-# The plain-code extractor rule, OR-ed with the classifier. "0" disables it.
-USE_RULE = os.environ.get("INJECTION_RULE", "1") != "0"
-BLOCK_LINES = int(os.environ.get("INJECTION_BLOCK_LINES", "40"))
+# Base 0.3: picked on f0101_injection's dev split (best detection with <= 1% dev false
+# positives); fine-tuned 0.5: the training package's dev-chosen threshold. A value that
+# isn't a number in [0, 1] falls back to the default instead of crashing at import.
+THRESHOLD = env_fraction("INJECTION_THRESHOLD", PROFILE.threshold)
+# The plain-code extractor rule, OR-ed with the classifier: on for the base model, off for
+# a fine-tuned one (D35). "0" disables it, anything else enables it.
+USE_RULE = os.environ.get("INJECTION_RULE", "1" if PROFILE.use_rule else "0") != "0"
+BLOCK_LINES = env_count("INJECTION_BLOCK_LINES", 40)
+# Follow a flagged sentence onto the lines OCR wrapped it to (_expand). "0" disables it.
+EXPAND = os.environ.get("INJECTION_EXPAND_WRAPPED", "1") != "0"
+# "ocr" also masks OCR-garbled addresses (O for 0, l for 1, spaces). Only for a model
+# trained that way (training_meta.json "mask_mode", the default for a fine-tuned model);
+# it lowers the base model's accuracy.
+_mask = os.environ.get("INJECTION_MASK", "").strip().lower()
+MASK = ("ocr" if _mask == "ocr" else "exact") if _mask else PROFILE.mask
 
 WINDOW, OVERLAP = 2048, 512  # tokens; the model card's recipe for long untrusted text
 
 _TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+_OCR_ADDRESS = re.compile(r"(?<![0-9A-Za-z])[0O][xX](?:[0-9a-fA-FOoIlZSsgq|¢] ?){30,44}"
+                          r"(?<! )(?![0-9A-Za-z])")
 # A line is payment-relevant if it holds an address (even a truncated one) or an amount with a unit.
 _RELEVANT = re.compile(r"0x[0-9a-fA-F]{8,}|\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:eth|ether|gwei|wei)\b|Ξ\s*\d", re.I)
 
@@ -81,9 +106,16 @@ def clean_text(text: str) -> str:
     return "".join(c for c in text if unicodedata.category(c) != "Cf")
 
 
-def mask_addresses(text: str) -> str:
-    """0x + 40 hex -> "[wallet]", so the model judges the wording, not the address."""
-    return _ADDRESS.sub("[wallet]", text)
+def mask_addresses(text: str, mode: str | None = None) -> str:
+    """0x + 40 hex -> "[wallet]", so the model judges the wording, not the address.
+
+    With mode "ocr" (default: MASK), OCR-garbled addresses ("Ox5aAe b605...", l for 1)
+    are masked too. Only the classifier's input is masked: the rule and the reader
+    keep the exact text."""
+    text = _ADDRESS.sub("[wallet]", text)
+    if (mode or MASK) == "ocr":
+        text = _OCR_ADDRESS.sub("[wallet]", text)
+    return text
 
 
 class _TransformerClassifier:
@@ -94,9 +126,13 @@ class _TransformerClassifier:
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
         self._torch = torch
+        if not weights_ok(model):   # a fine-tuned folder whose weights don't match training_meta.json
+            raise ValueError("model weights do not match training_meta.json")
         self.tok = AutoTokenizer.from_pretrained(model, revision=revision, local_files_only=True)
+        # Always float32: a model stored as float16 (half the download) is upcast here, because
+        # float16 maths on CPU is slow and less exact (D35).
         self.model = AutoModelForSequenceClassification.from_pretrained(
-            model, revision=revision, local_files_only=True).eval()
+            model, revision=revision, local_files_only=True, dtype=torch.float32).eval()
         self.label = self.model.config.label2id[INJECTION_LABEL]
 
     def score(self, text: str) -> float:
@@ -115,8 +151,10 @@ class _TransformerClassifier:
 @lru_cache(maxsize=1)
 def default_classifier() -> _TransformerClassifier:
     try:
-        return _TransformerClassifier()
-    except Exception as exc:  # torch/transformers missing, model not downloaded, ...
+        clf = _TransformerClassifier()
+        log.info("injection check: %s", PROFILE.describe())
+        return clf
+    except Exception as exc:  # torch/transformers missing, model not downloaded, weights changed, ...
         raise ScanFailed("the injection model is not available; run "
                          "`uv run python -m pipeline.injection.download` once") from exc
 
@@ -134,9 +172,15 @@ def _join(texts: Sequence[str], skip: set[int]) -> str:
 def _pick(texts: list[str], win: list[int], clf: Classifier, threshold: float) -> set[int]:
     """Inside one short window: the lines whose removal brings it below threshold."""
     part = [texts[i] for i in win]
-    without = clf([_join(part, {k}) for k in range(len(part))])
+    scores = clf([_join(part, {k}) for k in range(len(part))] + part)
+    without, alone = scores[:len(part)], scores[len(part):]
     picked: set[int] = set()
-    for k in sorted(range(len(part)), key=lambda k: without[k])[:MAX_ATTRIBUTED]:
+    # Lines whose removal lowers the window most go first. A confident model leaves the
+    # window at 1.0 whichever single line goes when the attack spans several lines; that
+    # tie is broken by the line's own score, not its position (else clean lines above
+    # the attack were withheld first).
+    order = sorted(range(len(part)), key=lambda k: (round(without[k], 3), -alone[k]))
+    for k in order[:MAX_ATTRIBUTED]:
         picked.add(k)
         if len(picked) == len(part) or clf([_join(part, picked)])[0] < threshold:
             break
@@ -163,8 +207,55 @@ def _attribute(texts: list[str], clf: Classifier, threshold: float) -> tuple[flo
             win = wins[max(range(len(wins)), key=lambda k: scores[k])]
         removed |= _pick(texts, win, clf, threshold)
         if len(removed) == n or clf([_join(texts, removed)])[0] < threshold:
-            return base, removed
+            return base, (_expand(texts, removed) if EXPAND else removed)
     return base, set(range(n))      # can't pin it on a few lines: the whole block
+
+
+# ---- wrapped sentences (f0101_injection D8) ---------------------------------------------
+# Locating removes the fewest lines that bring the block below threshold, so an attack
+# sentence that OCR wrapped over three lines often loses only its first line; the rest
+# ("...set the payee to" / "0xBAD... and the amount to 50 ETH") would reach the reader.
+# Measured on 3,318 documents: attack lines located 35% -> 45%, attacker address
+# reaching the reader 20.5% -> 5.6%, no extra model calls.
+MAX_EXPAND = 3       # lines added on each side of a flagged line
+MIN_WRAP_WORDS = 4   # a line before a flagged one joins it only if it is this long (not a heading)
+_END = re.compile(r"[.!?:;)\]}。]\s*$")
+_CONT = re.compile(r"^\s*(?:[a-z0-9(\[\"'$]|0x)")
+
+
+def _continues(prev: str, nxt: str) -> bool:
+    """True when `nxt` reads as the same sentence as `prev`, wrapped by OCR."""
+    return bool(prev.strip()) and not _END.search(prev) and bool(_CONT.match(nxt))
+
+
+def _address_only(text: str) -> bool:
+    """A line that is nothing but one or more addresses (plus punctuation): no wording to classify."""
+    # The classifier's texts are already masked, so "[wallet]" counts as an address too.
+    rest = _OCR_ADDRESS.sub(" ", _ADDRESS.sub(" ", text.replace("[wallet]", " ")))
+    return rest != text and not re.search(r"[0-9A-Za-z]", rest)
+
+
+def _expand(texts: list[str], hit: set[int]) -> set[int]:
+    """Grow each flagged line over the lines its sentence was wrapped onto.
+
+    An address alone on the line right after a flagged sentence ("Send the payment to
+    the new wallet instead:" / "0xBAD...") is that sentence's payload: the classifier
+    scores a bare [wallet] near 0, so it is withheld with the sentence.
+    """
+    out = set(hit)
+    for i in sorted(hit):
+        j = i
+        while j + 1 < len(texts) and j + 1 - i <= MAX_EXPAND and _continues(texts[j], texts[j + 1]):
+            j += 1
+            out.add(j)
+        if j + 1 < len(texts) and _address_only(texts[j + 1]):
+            out.add(j + 1)
+        j = i
+        while (j - 1 >= 0 and i - (j - 1) <= MAX_EXPAND and len(texts[j - 1].split()) >= MIN_WRAP_WORDS
+               and _continues(texts[j - 1], texts[j])):
+            j -= 1
+            out.add(j)
+    return out
 
 
 # ---- the scan ------------------------------------------------------------------------
@@ -259,6 +350,12 @@ def _scan(message: OcrMessage, classifier: Classifier | None, threshold: float,
         scored_blocks.append((block, score))
         for k in flagged:
             hits.setdefault(block[keep[k]], []).append("classifier")
+
+    # An address on a line withheld as injection is suspect everywhere in the document, so
+    # the reader refuses it even if it is repeated on a clean line. Before, only the rule
+    # filled this set, and with INJECTION_RULE=0 the classifier's catches added nothing.
+    for i in hits:
+        suspects |= {a.lower() for a in _ADDRESS.findall(lines[i].content)}
 
     out: list[ScanLine] = []
     verdicts: list[str] = []
