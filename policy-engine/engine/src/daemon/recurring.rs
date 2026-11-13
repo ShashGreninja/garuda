@@ -560,7 +560,9 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     let mut card = card(net, &payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(lifetime);
     card.payments = payments;
-    let raws = pay::approve_with_key(c, re, &payer, card, |key| plan.sign_all(key, net.chain_id))?;
+    let raws = pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |key| {
+        plan.sign_all(key, net.chain_id)
+    })?;
 
     // From here the scan can find the mandates even if this request never sees a receipt.
     let key = scan_key(net.chain_id, payer.address);
@@ -775,7 +777,9 @@ pub fn change(
     let max_cost = U256::from(gas_total).saturating_mul(fee);
     let balance = ch.balance(payer.address)?;
     let card = card(net, &payer, balance, max_cost, notes);
-    let raws = pay::approve_with_key(c, re, &payer, card, |key| plan.sign_all(key, net.chain_id))?;
+    let raws = pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |key| {
+        plan.sign_all(key, net.chain_id)
+    })?;
     let record = json!({ "approver": c.peer });
     let receipts = send_all(
         c,

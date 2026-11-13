@@ -13,12 +13,14 @@ pub mod conn;
 pub mod pay;
 pub mod recurring;
 pub mod sign;
+pub mod tries;
 pub mod watch;
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +42,12 @@ use conn::{Conn, Outcome, Read, Stop, stop};
 const PASSWORD_TRIES: u32 = 3;
 const MIN_PASSWORD: usize = 8;
 const MAX_STEPS: usize = 8;
+/// Open connections at once; more are closed at accept. Each is a thread (BUG-03).
+const MAX_CONNECTIONS: usize = 32;
+/// The wallets the engine keeps, and the largest keystore it copies in (BUG-09). Foundry's
+/// keystores are about 500 bytes.
+const MAX_PAYERS: usize = 32;
+const MAX_KEYSTORE: usize = 8 * 1024;
 /// How often pending payments are looked up on chain (and once at start).
 const RECONCILE_EVERY: Duration = Duration::from_secs(300);
 
@@ -94,13 +102,35 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
             }
         });
     }
+    let open = Arc::new(AtomicUsize::new(0));
+    let mut backoff = Duration::ZERO;
     for stream in listener.incoming() {
-        match stream {
-            Ok(s) => {
-                let ctx = Arc::clone(&ctx);
-                std::thread::spawn(move || serve(s, &ctx));
+        let s = match stream {
+            Ok(s) => s,
+            // Out of descriptors, say: wait instead of spinning and flooding the log (BUG-05).
+            Err(e) => {
+                if backoff.is_zero() {
+                    eprintln!("accept: {e}; backing off");
+                }
+                backoff = (backoff * 2).clamp(Duration::from_millis(100), Duration::from_secs(1));
+                std::thread::sleep(backoff);
+                continue;
             }
-            Err(e) => eprintln!("accept: {e}"),
+        };
+        backoff = Duration::ZERO;
+        // Dropping `s` closes it: the client sees the connection end.
+        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            open.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let (ctx, n) = (Arc::clone(&ctx), Arc::clone(&open));
+        let spawned = std::thread::Builder::new().spawn(move || {
+            serve(s, &ctx);
+            n.fetch_sub(1, Ordering::SeqCst);
+        });
+        if let Err(e) = spawned {
+            open.fetch_sub(1, Ordering::SeqCst);
+            eprintln!("connection: {e}");
         }
     }
     Ok(())
@@ -155,6 +185,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                     payers: d.payers.iter().map(|p| p.name.clone()).collect(),
                     password_set: d.password_hash.is_some(),
                     pipeline_reads: d.pipeline_reads,
+                    watchdog: !d.watchdog_off,
                 },
                 Err(e) => return c.done(&id, Err(e.into())),
             };
@@ -280,7 +311,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
         return Err(stop("declined", "the user declined the change"));
     }
     if needs_password {
-        policy_password(c, re, &mut store, "a change loosens policy", vec![], true)?;
+        policy_password(c, re, &mut store, "a change loosens policy", vec![])?;
         new.password_hash = store.data.password_hash.clone();
     }
     store.data = new;
@@ -297,22 +328,26 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
     ))
 }
 
-/// Asks for the policy password, up to three tries. With `create` and no password set yet,
-/// asks the user to choose one instead (the caller saves the store).
+/// The first policy password is set outside the socket. Any `pe-clients` process can reach
+/// the socket and the daemon can't tell the wallet from the pipeline, so whoever asked first
+/// would own it (BUG-12).
+const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wallet: \
+    `sudo -u policy-engine policy-engine password set` (scripts/demo.sh sets it for you)";
+
+/// Asks for the policy password, up to three tries, and fewer once wrong guesses have
+/// piled up (`tries`).
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
     store: &mut Store,
     reason: &str,
     details: Vec<String>,
-    create: bool,
 ) -> Result<(), Stop> {
     let Some(phc) = store.data.password_hash.clone() else {
-        if !create {
-            return Err(stop("no_password", "no policy password is set"));
-        }
-        return new_password(c, re, store);
+        return Err(stop("no_password", SET_IT_FIRST));
     };
+    let path = store.path().to_path_buf();
+    tries::check(&path, "policy")?;
     for wrong_tries in 0..PASSWORD_TRIES {
         let prompt = Prompt::Password {
             reason: reason.into(),
@@ -322,8 +357,9 @@ pub fn policy_password(
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
                 if password::verify(&phc, &Zeroizing::new(secret)) {
-                    return Ok(());
+                    return tries::right(&path, "policy");
                 }
+                tries::wrong(&path, "policy")?;
             }
             _ => return Err(stop("declined", "the user cancelled")),
         }
@@ -352,16 +388,7 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let message = match op {
         Admin::PasswordSet => {
-            if store.data.password_hash.is_some() {
-                policy_password(
-                    c,
-                    re,
-                    &mut store,
-                    "change the policy password",
-                    vec![],
-                    false,
-                )?;
-            }
+            policy_password(c, re, &mut store, "change the policy password", vec![])?;
             new_password(c, re, &mut store)?;
             "policy password set"
         }
@@ -372,7 +399,6 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
                 &mut store,
                 "let the pipeline read history and caps",
                 vec![],
-                true,
             )?;
             store.data.pipeline_reads = true;
             "pipeline reads are on"
@@ -391,8 +417,23 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
         // Same payments, higher fees, signed on a card: no policy password (D83).
         Admin::SpeedUp { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), false),
         Admin::Cancel { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), true),
-        // Only changes whether the daemon asks about stuck payments: no password.
+        // Turning it off hides stuck payments from the user, so it takes the password;
+        // turning it on doesn't (BUG-10).
         Admin::Watchdog { on } => {
+            if !on {
+                policy_password(
+                    c,
+                    re,
+                    &mut store,
+                    "stop asking about stuck payments",
+                    vec![],
+                )?;
+            }
+            eprintln!(
+                "request {re}: watchdog {} by {}",
+                if on { "on" } else { "off" },
+                c.peer.as_deref().unwrap_or("?")
+            );
             store.data.watchdog_off = !on;
             store.save()?;
             return Ok((
@@ -412,7 +453,6 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
                 &mut store,
                 "change the batching mode",
                 vec![m.label().into(), m.example().into()],
-                true,
             )?;
             let path = settings::path_for(&ctx.store_path);
             let mut s = Settings::load(&path)?;
@@ -488,7 +528,9 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
                 Value::Null,
             ));
         }
+        // Writes to the engine's disk and store: the password, and bounded (BUG-09).
         Admin::PayerAdd { name, keystore } => {
+            policy_password(c, re, &mut store, "add a wallet", vec![name.clone()])?;
             let payer = add_payer(c, re, &mut store, &name, &keystore)?;
             store.save()?;
             return Ok((
@@ -658,7 +700,7 @@ fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcom
             _ => break,
         }
         if !unlocked {
-            policy_password(c, re, store, "mark a payment not paid", vec![], true)?;
+            policy_password(c, re, store, "mark a payment not paid", vec![])?;
             unlocked = true;
         }
         store.settle_not_paid(e.id)?;
@@ -693,7 +735,19 @@ fn add_payer(
     if store.data.payer(&name).is_some() {
         return Err(stop("exists", format!("a wallet called \"{name}\" exists")));
     }
+    if store.data.payers.len() >= MAX_PAYERS {
+        return Err(stop(
+            "bad_request",
+            format!("the engine keeps at most {MAX_PAYERS} wallets"),
+        ));
+    }
     let bytes = serde_json::to_vec(keystore).map_err(anyhow::Error::from)?;
+    if bytes.len() > MAX_KEYSTORE {
+        return Err(stop(
+            "bad_request",
+            format!("a keystore is at most {MAX_KEYSTORE} bytes"),
+        ));
+    }
     let mut address = None;
     for wrong_tries in 0..PASSWORD_TRIES {
         let prompt = Prompt::KeystorePassword {

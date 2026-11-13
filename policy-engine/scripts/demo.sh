@@ -33,6 +33,10 @@ KEYSTORE=$(ls "$DEMO/mine"/*)
 ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
 cast rpc anvil_setBalance "$ADDRESS" 0x8ac7230489e80000 --rpc-url http://127.0.0.1:8545 >/dev/null
 
+echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
+# Set here, not over the socket, where any client could choose it first (BUG-12).
+HOME="$DEMO/engine" "$BIN/policy-engine" --store "$DEMO/engine/store.json" password set
+
 # The daemon as you, with its own HOME, so it reads only the demo store and keystores.
 HOME="$DEMO/engine" "$BIN/policy-engine" \
     --store "$DEMO/engine/store.json" --db "$DEMO/engine/history.db" \
@@ -43,7 +47,6 @@ for _ in $(seq 50); do [ -S "$DEMO/engine.sock" ] && break; sleep 0.1; done
 cat <<EOF
 
 Demo wallet $ADDRESS has 10 test ETH. In the wallet, try:
-  set password
   add wallet savings $KEYSTORE
   add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
   pay vinay 0.01

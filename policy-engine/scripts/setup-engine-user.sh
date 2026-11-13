@@ -44,6 +44,14 @@ install -d -o root -g root -m 0755 /etc/policy-engine
 # 4. What the sudo-and-spool setup (D59, D69) left behind. The old store and keystores stay.
 rm -f /etc/sudoers.d/policy-engine /usr/local/bin/pe
 
+# 5. The policy password, typed here: the daemon never creates one over its socket, where
+#    the pipeline could choose it first (BUG-12). Changing it later works in the wallet.
+STORE=$HOME_DIR/.config/policy-engine/store.json
+if ! grep -q '"passwordHash"' "$STORE" 2>/dev/null; then
+  echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
+  sudo -u "$E" env HOME="$HOME_DIR" /usr/local/bin/policy-engine password set
+fi
+
 systemctl daemon-reload
 systemctl enable --now policy-engine.service
 
@@ -54,9 +62,8 @@ Done. The engine runs as $ENGINE_USER; its socket is /run/policy-engine/engine.s
        POLICY_NETWORK=sepolia
        POLICY_RPC_URL=https://...
      then: sudo systemctl restart policy-engine
-  3. Open the wallet and set it up from there:
+  3. Open the wallet and add a wallet (it asks for the policy password set above):
        wallet
-       > set password
        > add wallet savings ~/.foundry/keystores/<account>
      The keystore is copied to the engine still encrypted; you can delete your copy after.
   An existing store moves in with:

@@ -240,7 +240,7 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
             "Only this wallet can call it. No payment is sent with this card; the payments' card comes next.".into(),
         ],
     };
-    let signed = approve_and_sign(c, re, payer, card, &[unsigned])?;
+    let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let hash = cast::publish(net, &signed[0])?;
     let receipt = cast::wait_receipt(net, &hash, RECEIPT_TRIES).map_err(|e| {
         stop(

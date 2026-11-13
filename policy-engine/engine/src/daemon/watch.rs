@@ -313,7 +313,7 @@ fn replace(
         files: Vec::new(),
         notes,
     };
-    let signed = approve_and_sign(c, re, payer, card, &[unsigned])?;
+    let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let signed = &signed[0];
     // Saved before the broadcast, like the original (write-ahead), so reconcile can find
     // it whatever `cast publish` says; forgotten only if the node says it doesn't hold it.

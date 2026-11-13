@@ -7,12 +7,14 @@
 //! never back to the model (that rule is the pipeline's to keep).
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use serde_json::{Value, json};
 
@@ -67,6 +69,14 @@ const FUNCTIONS: &[&str] = &[
 
 pub const MAX_ROWS: usize = 1000;
 const TIME_LIMIT: Duration = Duration::from_secs(2);
+/// The longest string or blob a query may build. SQLite's own limit is 1 GB, and `printf`
+/// or a recursive `||` gets there inside the time limit (BUG-02).
+const MAX_VALUE: i32 = 16 * 1024;
+/// The most the rows of one answer may hold; the client's line limit is 1 MiB.
+const MAX_ANSWER: usize = 256 * 1024;
+/// One `query sql` at a time: queries don't take `Ctx::busy`, and each may use up to the
+/// bounds above.
+static SQL: Mutex<()> = Mutex::new(());
 
 const NOTES: &str = "Write exactly one SELECT. Only the tables above can be read.
 Amounts: amount_atomic and the *_wei columns are exact wei stored as TEXT; never SUM or compare them. \
@@ -101,6 +111,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
     let data = reads_allowed(store_path)?;
     Ok(match q {
         Query::Sql { sql } => {
+            let _one = SQL.lock().unwrap_or_else(|p| p.into_inner());
             let mut conn = storage::Reader::open(db_path)?.into_connection();
             sandbox(&mut conn)?;
             select(&conn, sql)?
@@ -189,8 +200,10 @@ fn schema(conn: &Connection) -> Result<Value> {
 fn sandbox(conn: &mut Connection) -> Result<()> {
     conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
         AuthAction::Select | AuthAction::Recursive => Authorization::Allow,
+        // A read that names no column (`count(*)`) comes with no database name (BUG-07).
+        // ATTACH is denied, so a table here is always main's.
         AuthAction::Read { table_name, .. }
-            if ctx.database_name == Some("main") && TABLES.contains(&table_name) =>
+            if matches!(ctx.database_name, None | Some("main")) && TABLES.contains(&table_name) =>
         {
             Authorization::Allow
         }
@@ -201,6 +214,7 @@ fn sandbox(conn: &mut Connection) -> Result<()> {
         }
         _ => Authorization::Deny,
     }))?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE)?;
     let start = Instant::now();
     conn.progress_handler(1000, Some(move || start.elapsed() > TIME_LIMIT))?;
     Ok(())
@@ -216,8 +230,9 @@ fn select(conn: &Connection, sql: &str) -> Result<Value> {
     let mut rows = stmt.query([]).context("query refused")?;
     let mut out = Vec::new();
     let mut truncated = false;
+    let mut size = 0;
     while let Some(row) = rows.next().context("query stopped")? {
-        if out.len() == MAX_ROWS {
+        if out.len() == MAX_ROWS || size > MAX_ANSWER {
             truncated = true;
             break;
         }
@@ -231,7 +246,8 @@ fn select(conn: &Connection, sql: &str) -> Result<Value> {
                     ValueRef::Blob(b) => json!(alloy_primitives::hex::encode(b)),
                 })
             })
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<rusqlite::Result<Vec<Value>>>()?;
+        size += cells.iter().map(|c| c.to_string().len()).sum::<usize>();
         out.push(cells);
     }
     Ok(json!({ "columns": columns, "rows": out, "truncated": truncated }))
@@ -349,6 +365,48 @@ mod tests {
         .unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), MAX_ROWS);
         assert_eq!(v["truncated"], json!(true));
+    }
+
+    /// BUG-07: a read that names no column is a read of the table.
+    #[test]
+    fn count_star_reads_only_the_allowed_tables() {
+        let c = conn("star");
+        for sql in [
+            "SELECT count(*) FROM transactions",
+            "SELECT count(*) FROM tags",
+            "SELECT 1 FROM transaction_tags",
+            "SELECT EXISTS (SELECT 1 FROM tags)",
+        ] {
+            select(&c, sql).unwrap_or_else(|e| panic!("{sql}: {e:#}"));
+        }
+        for sql in [
+            "SELECT count(*) FROM attachments",
+            "SELECT count(*) FROM meta",
+        ] {
+            assert!(select(&c, sql).is_err(), "{sql}");
+        }
+    }
+
+    /// BUG-02: no value or answer grows past its bound, however it is built.
+    #[test]
+    fn big_values_and_answers_are_bounded() {
+        let c = conn("big");
+        for sql in [
+            "SELECT length(printf('%.*d', 300000000, 1))",
+            "WITH RECURSIVE d(s) AS (SELECT 'x' UNION ALL SELECT s || s FROM d) \
+             SELECT length(s) FROM d",
+        ] {
+            let e = select(&c, sql).unwrap_err();
+            assert!(format!("{e:#}").contains("too big"), "{sql}: {e:#}");
+        }
+        let v = select(
+            &c,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 500) \
+             SELECT printf('%.*d', 16000, i) FROM n",
+        )
+        .unwrap();
+        assert_eq!(v["truncated"], json!(true));
+        assert!(v.to_string().len() < MAX_ANSWER + 2 * MAX_VALUE as usize);
     }
 
     #[test]

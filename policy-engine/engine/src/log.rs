@@ -385,7 +385,8 @@ fn parse_when(reader: &Reader, raw: &str, upper: bool, now: i64) -> Result<i64> 
 }
 
 fn relative_secs(s: &str) -> Option<u64> {
-    let (num, unit) = s.split_at(s.len().checked_sub(1)?);
+    // The unit is one ASCII letter; slicing a multi-byte last char would panic (BUG-11).
+    let (num, unit) = s.split_at_checked(s.len().checked_sub(1)?)?;
     let n: u64 = num.trim().parse().ok()?;
     let mult = match unit {
         "s" => 1,
@@ -515,6 +516,14 @@ mod tests {
             sorted_tags(&["b".into(), "a".into(), "b".into()]),
             vec!["a".to_string(), "b".to_string()]
         );
+    }
+
+    #[test]
+    fn a_non_ascii_date_is_refused_not_a_panic() {
+        for s in ["é", "7é", "abcé", "🙂", ""] {
+            assert_eq!(relative_secs(s), None, "{s}");
+        }
+        assert_eq!(relative_secs("7d"), Some(7 * 24 * 60 * 60));
     }
 
     #[test]

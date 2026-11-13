@@ -419,7 +419,9 @@ pub fn create(
     let mut card = card(net, payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(out);
     card.payments = s.payments;
-    let raws = pay::approve_with_key(c, re, payer, card, |key| plan.sign_all(key, net.chain_id))?;
+    let raws = pay::approve_with_key(c, (re, &ctx.store_path), payer, card, |key| {
+        plan.sign_all(key, net.chain_id)
+    })?;
 
     // Recorded before anything is sent, so the scan finds the mandates whatever happens next.
     history.set_meta(
@@ -851,9 +853,11 @@ pub fn manage(
         txs,
     };
     let raws = if plan.txs.is_empty() {
-        pay::approve_with_key(c, re, &payer, card, |_| Ok(Vec::new()))?
+        pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |_| Ok(Vec::new()))?
     } else {
-        pay::approve_with_key(c, re, &payer, card, |key| plan.sign_all(key, net.chain_id))?
+        pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |key| {
+            plan.sign_all(key, net.chain_id)
+        })?
     };
     let record = json!({ "approver": c.peer });
     let receipts = send_all(
