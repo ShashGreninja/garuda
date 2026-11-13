@@ -7,7 +7,8 @@ The pipeline (and the `wallet` TUI that hosts it) reaches the policy engine only
 | | |
 |---|---|
 | Path | `/run/policy-engine/engine.sock` (`policy-engine daemon --socket` to change it) |
-| Who may connect | Members of the `pe-clients` group (socket mode 0660). The engine records the peer's login name (`SO_PEERCRED`) as the approver; it can't tell which program connected (INADEQUACIES #41) |
+| Who may connect | Processes with the `pe-clients` group (socket mode 0660), and root. Which ones depends on the access mode below. The engine records the peer's login name (`SO_PEERCRED`, the effective uid at `connect`) as the approver; it can't tell which program connected (INADEQUACIES #41) |
+| Access modes (D93) | `store.json` `accessMode`, set only by `policy-engine access-mode` as the engine user (`setup-engine-user.sh --mode`), never over the socket. **`dev`** (default): the login is in `pe-clients`, so any program the user runs may connect; `query` is `refused` until `admin pipeline_allow`. **`setgid`**: the login is not in the group; only `/usr/local/bin/wallet` (setgid `pe-clients`, runnable by that user alone) connects, then drops the group. `query` answers without `pipeline_allow`; the approver is still the user, since setgid changes the gid only. `ready.pipeline_reads` reports the stored flag in both modes (policy-engine I42) |
 | Framing | One JSON object per line, UTF-8, `\n`-terminated, at most 1 MiB. A line that is too long or not a known message gets `done` with code `bad_message` and `re: ""`; the connection stays open |
 | Unknown fields | Refused, in every message |
 | Version | `hello.version` must be `1` |

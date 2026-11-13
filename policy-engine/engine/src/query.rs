@@ -98,10 +98,10 @@ cancelled/revoked, and for deposit-paid mandates run (executor gas in gas_cost_w
 deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
-/// Fails unless the user allowed pipeline reads.
+/// Fails unless the user allowed pipeline reads, or only the setgid wallet can connect (D93).
 pub fn reads_allowed(store_path: &Path) -> Result<Data> {
     let data = store::load(store_path)?;
-    if !data.pipeline_reads {
+    if !data.pipeline_reads && data.access_mode != store::AccessMode::Setgid {
         bail!("pipeline reads are off; the user can allow them");
     }
     Ok(data)
