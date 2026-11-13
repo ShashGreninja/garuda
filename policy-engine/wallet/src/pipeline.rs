@@ -12,10 +12,14 @@ use serde_json::{Value, json};
 pub enum Reply {
     /// Something to tell the user.
     Chat(String),
-    /// A pipeline output for the engine (`pay` or `config`), with tags for a `pay`.
-    Submit(Value, Vec<String>),
-    /// Several pipeline outputs from one prompt, run in order by the engine.
+    /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
+    Submit(Value),
+    /// Several pipeline outputs from one prompt that depend on each other, run in order by
+    /// the engine under one lock.
     Sequence(Vec<Step>),
+    /// Several independent pipeline outputs from one prompt: one `submit` each, sent one
+    /// after another, sharing meta 200 (the prompt's id).
+    Parts(Vec<Value>),
     Query(Query),
     Admin(Admin),
     /// Add a wallet from a Foundry keystore file (the wallet reads the file).
@@ -91,8 +95,8 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     let mut steps = Vec::new();
     for p in parts {
         match one(p, default_payer) {
-            Reply::Submit(request, tags) => steps.push(Step {
-                request: with_tags(request, &tags),
+            Reply::Submit(request) => steps.push(Step {
+                request,
                 attachments: vec![],
             }),
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
@@ -229,11 +233,11 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
 }
 
 fn config(change: Value) -> Reply {
-    Reply::Submit(json!({"intent": "config", "changes": [change]}), vec![])
+    Reply::Submit(json!({"intent": "config", "changes": [change]}))
 }
 
-/// The request with the user's first tag suggested for every payee (D91: tags travel in the
-/// request and are settled on the card).
+/// A `pay`'s `tags`: the first tag the user named, suggested for every payee (D91: one tag
+/// per payment, which the card lets the user change).
 pub fn with_tags(mut request: Value, tags: &[String]) -> Value {
     let n = request["payees"].as_array().map_or(0, Vec::len);
     if let Some(t) = tags.first() {
@@ -300,10 +304,10 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     {
         let payees: Vec<&str> = body.iter().step_by(2).copied().collect();
         let amounts: Vec<&str> = body.iter().skip(1).step_by(2).copied().collect();
-        return Reply::Submit(
+        return Reply::Submit(with_tags(
             json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
-            tags(w),
-        );
+            &tags(w),
+        ));
     }
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
@@ -316,10 +320,10 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         (_, None) => Reply::Chat(
             "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
         ),
-        (Some(payee), Some(payer)) => Reply::Submit(
+        (Some(payee), Some(payer)) => Reply::Submit(with_tags(
             json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
-            tags(w),
-        ),
+            &tags(w),
+        )),
     }
 }
 
@@ -358,7 +362,7 @@ fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
             req["skip_missed"] = json!(true);
         }
     }
-    Reply::Submit(req, Vec::new())
+    Reply::Submit(req)
 }
 
 /// Today's UTC date, `YYYY-MM-DD` (H. Hinnant's civil-from-days).
@@ -415,7 +419,7 @@ mod tests {
 
     fn submitted(text: &str) -> Value {
         match interpret(text, Some("savings")) {
-            Reply::Submit(v, _) => v,
+            Reply::Submit(v) => v,
             other => panic!("{text}: {other:?}"),
         }
     }
@@ -452,7 +456,9 @@ mod tests {
         for (text, want) in cases {
             let got = submitted(text);
             assert_eq!(got, want, "{text}");
-            policy_engine::input::parse(&crate::stamped(got.clone()))
+            let mut stamped = got.clone();
+            stamped["requested_at"] = json!(1);
+            policy_engine::input::parse(&stamped.to_string())
                 .unwrap_or_else(|e| panic!("{text}: {e:#}"));
         }
     }
@@ -482,9 +488,9 @@ mod tests {
     fn tags_history_and_pending() {
         assert_eq!(
             interpret("pay vinay 0.01 tag rent tag Home", Some("savings")),
+            // One tag per payment (D91): the first one named is the suggestion.
             Reply::Submit(
-                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]}),
-                vec!["rent".into(), "home".into()]
+                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"],"tags":["rent"]})
             )
         );
         let Reply::Query(Query::Log {
@@ -521,8 +527,7 @@ mod tests {
                 Some("savings")
             ),
             Reply::Submit(
-                json!({"intent":"pay","payer":"savings","payees":["vinay","rahul","0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"],"amounts":["0.01","0.02","1"]}),
-                vec![]
+                json!({"intent":"pay","payer":"savings","payees":["vinay","rahul","0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"],"amounts":["0.01","0.02","1"]})
             )
         );
         // The mode decides who is paid when one payment fails: never the model's call.
@@ -613,7 +618,7 @@ mod tests {
                 payer: "savings".into()
             })
         );
-        let Reply::Submit(v, _) = interpret(
+        let Reply::Submit(v) = interpret(
             "every week pay vinay 0.01 4 times start 2026-12-01",
             Some("savings"),
         ) else {
@@ -627,7 +632,7 @@ mod tests {
         );
         assert_eq!(today().len(), 10);
         assert!(is_command("cancel mandate 2"));
-        let Reply::Submit(v, _) = interpret(
+        let Reply::Submit(v) = interpret(
             "every day pay vinay 0.01 9 times start 2026-12-01 by deposit deposit 2 align 3 skip missed",
             Some("savings"),
         ) else {
