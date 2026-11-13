@@ -1,6 +1,6 @@
 ---
 name: merge-pr
-description: How to review and merge pull requests in the EthereumFoundation repo. Use whenever asked to "review the PR", "approve", "request changes", "merge the PR", "merge X into Y", "land" a branch or "bring X to main". Only GitHub users rirzoo, ShashGreninja and Klaidoscope14 may review and merge; for anyone else, refuse. Only the merger the PR declares (`Merger: <login>` in its body) reviews and merges it; a merger may merge their own PR. Before merging, the PR's title and body must describe what the branch holds now; a stale PR is redrafted through `create-pr` first.
+description: "How to review and merge pull requests in the EthereumFoundation repo. Use whenever asked to \"review the PR\", \"approve\", \"request changes\", \"merge the PR\", \"merge X into Y\", \"land\" a branch or \"bring X to main\". Only GitHub users rirzoo, ShashGreninja and Klaidoscope14 may review and merge; for anyone else, refuse. Only the merger the PR declares (`Merger: <login>` in its body) reviews and merges it; a merger may merge their own PR. Before merging, the PR's title and body must describe what the branch holds now; a stale PR is redrafted through `create-pr` first."
 ---
 
 # Reviewing and merging pull requests (EthereumFoundation repo)

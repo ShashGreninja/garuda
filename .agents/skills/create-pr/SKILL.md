@@ -1,6 +1,6 @@
 ---
 name: create-pr
-description: How to open pull requests in the EthereumFoundation repo. Use whenever creating, opening, drafting or redrafting a PR, or asked to "open a PR", "raise a PR" or "request a merge" in this repo. A PR is a merge request: open one only when the branch is ready to merge and a merge is being requested now. The person opening it (the assignee) must declare exactly one merger (rirzoo, ShashGreninja or Klaidoscope14) as the PR's reviewer; a merger may declare themselves. No declared merger, no PR. Reviewing and merging are the `merge-pr` skill. Every PR title and body MUST be run through the `humanizer:humanizer` skill first. Commits inside the PR follow the `commit-and-push` skill.
+description: "How to open pull requests in the EthereumFoundation repo. Use whenever creating, opening, drafting or redrafting a PR, or asked to \"open a PR\", \"raise a PR\" or \"request a merge\" in this repo. A PR is a merge request: open one only when the branch is ready to merge and a merge is being requested now. The person opening it (the assignee) must declare exactly one merger (rirzoo, ShashGreninja or Klaidoscope14) as the PR's reviewer; a merger may declare themselves. No declared merger, no PR. Reviewing and merging are the `merge-pr` skill. Every PR title and body MUST be run through the `humanizer:humanizer` skill first. Commits inside the PR follow the `commit-and-push` skill."
 ---
 
 # Opening pull requests (EthereumFoundation repo)
