@@ -250,6 +250,9 @@ pub enum FromEngine {
         payers: Vec<String>,
         password_set: bool,
         pipeline_reads: bool,
+        /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
+        #[serde(default = "on")]
+        watchdog: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -346,6 +349,10 @@ pub fn line<T: Serialize>(msg: &T) -> Vec<u8> {
     let mut v = serde_json::to_vec(msg).expect("protocol messages always serialise");
     v.push(b'\n');
     v
+}
+
+fn on() -> bool {
+    true
 }
 
 #[cfg(test)]
