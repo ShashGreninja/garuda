@@ -1,0 +1,26 @@
+{
+  "intent": "config",
+  "requested_at": 1794571200,
+  "changes": [
+    {
+      "change": "payee_rename",
+      "name": "vinay",
+      "new_name": "vinay k"
+    },
+    {
+      "change": "tag_rename",
+      "name": "loan",
+      "new_name": "loans"
+    },
+    {
+      "change": "tag_remove",
+      "name": "misc"
+    },
+    {
+      "change": "wallet_set_cap",
+      "name": "savings",
+      "tx_cap": "0.5",
+      "weekly_cap": "none"
+    }
+  ]
+}

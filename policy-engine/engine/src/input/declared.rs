@@ -1,7 +1,7 @@
-//! Intents whose shape is fixed but which the engine doesn't run yet (PIPELINE-OUTPUT
-//! section 3, status Parsed): `swap`, `mandate`, `deposit`, `tx_control`, `network`. Each is
-//! validated as strictly as a live intent, so the pipeline can emit it today and only the
-//! engine changes when it goes live.
+//! The intents parsed here (PIPELINE-OUTPUT section 3): `swap`, `mandate`, `deposit`,
+//! `tx_control`, `network`. They were Parsed-only (D91); the daemon now runs `mandate`,
+//! `deposit` and `tx_control` on the handlers of their typed commands (D97), and answers the
+//! rest `unsupported` until they are built. Each is validated as strictly as a live intent.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;

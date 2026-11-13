@@ -38,6 +38,8 @@ pub const HELP: &str = "Try:
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
   pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
+  batch method savings contract|7702   eip7702 on|off savings   (EIP-7702: warned twice, password)
+  token add 0x…   (an ERC-20 on this network, password)   slippage 50   (basis points, for swaps)
   speed up 0x…   cancel 0x…   watchdog on|off   (for a payment stuck unmined)
   every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]  (payees collect)
     ... by deposit [deposit 2] [align 3] [skip missed]  (the engine pays from a deposit)
@@ -69,6 +71,10 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["eip7702", "on" | "off", _]
+            | ["token", "add", _]
+            | ["slippage", _]
+            | ["batch", "method", _, _]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -214,6 +220,21 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
         },
         ["watchdog", on @ ("on" | "off")] => Reply::Admin(Admin::Watchdog { on: *on == "on" }),
+        ["token", "add", _] => Reply::Admin(Admin::TokenAdd {
+            address: orig[2].to_string(),
+        }),
+        ["slippage", bps] => match bps.trim_end_matches("bps").parse::<u32>() {
+            Ok(bps) => Reply::Admin(Admin::Slippage { bps }),
+            Err(_) => Reply::Chat("In basis points: slippage 50 is 0.5%.".into()),
+        },
+        ["eip7702", on @ ("on" | "off"), payer] => Reply::Admin(Admin::Eip7702 {
+            payer: payer.to_string(),
+            on: *on == "on",
+        }),
+        ["batch", "method", payer, m @ ("contract" | "7702")] => Reply::Admin(Admin::BatchMethod {
+            payer: payer.to_string(),
+            method: m.to_string(),
+        }),
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),

@@ -114,7 +114,7 @@ Full examples are in [`pipeline-outputs/valid/`](../pipeline-outputs/valid/), an
 
 ## 3. Intent registry
 
-One registry for everything the pipeline can ask: actions (a card or a confirm) and reads (no card). Every intent is sent as `submit`. A row is added when the intent's shape is agreed, before code depends on it. **Parsed** rows are validated in full and answered `unsupported` (D91); `mandate`, `deposit` and `tx_control` already have engine handlers (`admin` ops) and are the first to flip to Live.
+One registry for everything the pipeline can ask: actions (a card or a confirm) and reads (no card). Every intent is sent as `submit`. A row is added when the intent's shape is agreed, before code depends on it. **Parsed** rows are validated in full and answered `unsupported` (D91). `mandate`, `deposit` and `tx_control` went Live in D97.
 
 Every row also takes the envelope: `requested_at` (required) and `meta` (optional), rules 9 and 10.
 
@@ -122,13 +122,13 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
-| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3) | `input/pay.rs` | `send` (once per payee) | f01_pay |
-| `recurring` | Live (daemon, D85; `batch_payer` D87) | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`; optional `method`, `deposit_cycles`, `align_days`, `skip_missed`; optional `tags[]` and `assets[]` (Parsed when any tag is set or any asset isn't ETH) | `input/recurring.rs` | `send` per mandate: the amount against the tx cap, the worst week against the weekly cap | f02_recurring |
-| `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
-| `swap` | Parsed | `payer`, `sell`, `buy` (asset symbols, different), `exact` (`"sell"`: `amount` is what is sold; `"buy"`: what is bought), `amount` | `input/declared.rs` | `send` (planned) | policy-engine-daemon-intents |
-| `mandate` | Parsed | `payer`, `action` (`pause`, `resume`, `cancel`, `revoke`), `mandates[]` (a payee name or address, or `"#<id>"`; required for all but `revoke`, refused with `revoke`, which ends every mandate of the wallet), optional `pay_missed` (`resume` only, default false) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
-| `deposit` | Parsed | `payer`, `action` (`fund`, `withdraw`); `fund`: `deposit` and/or `gas` (amounts); `withdraw`: `amount` (an amount or `"all"`), optional `sweep_gas` | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
-| `tx_control` | Parsed | `action` (`speed_up`, `cancel`), `target` (`"stuck"`: the pending payments on the active network, listed for the user to pick; or a `0x` hash of 64 hex the user typed) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
+| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3; tokens D101) | `input/pay.rs` | `send` (once per payee) | f01_pay |
+| `recurring` | Live (daemon, D85; `batch_payer` D87; tags D99) | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`; optional `method`, `deposit_cycles`, `align_days`, `skip_missed`; optional `tags[]` (decided on the card, D99) and `assets[]` (Parsed when any asset isn't ETH, INADEQUACIES #57) | `input/recurring.rs` | `send` per mandate: the amount against the tx cap, the worst week against the weekly cap | f02_recurring |
+| `config` | Live (engine; every change since D98) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
+| `swap` | Live (D101; Sepolia only) | `payer`, `sell`, `buy` (asset symbols, different; `ETH` or a token in the engine's table), `exact` (`"sell"`: `amount` is what is sold; `"buy"`: what is bought), `amount` | `input/declared.rs`, `daemon/swap.rs` | `send`: what is sold, at its ETH value, against the wallet caps (the router is the payee) | policy-engine-daemon-intents |
+| `mandate` | Live (D97) | `payer`, `action` (`pause`, `resume`, `cancel`, `revoke`), `mandates[]` (a payee name or address, or `"#<id>"`; required for all but `revoke`, refused with `revoke`, which ends every mandate of the wallet), optional `pay_missed` (`resume` only, default false) | `input/declared.rs` | None: one `approve` card for every mandate named; a payee with several mandates lists each for the user to tick | policy-engine-daemon-intents |
+| `deposit` | Live (D97) | `payer`, `action` (`fund`, `withdraw`); `fund`: `deposit` and/or `gas` (amounts); `withdraw`: `amount` (an amount or `"all"`), optional `sweep_gas` | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
+| `tx_control` | Live (D97) | `action` (`speed_up`, `cancel`), `target` (`"stuck"`: the pending payments on the active network, walked in nonce order on the watchdog's `stuck` prompt; or a `0x` hash of 64 hex the user typed) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
 | `network` | Parsed (Live with policy-engine D92) | `action` (`use`, `add_rpc`, `remove_rpc`), `network` (a pinned testnet name), optional `rpc` (a provider name; required for `add_rpc` and `remove_rpc`), `url` (`add_rpc` only, `http(s)://`; the policy password) | `input/declared.rs` | None: a confirm | policy-engine-daemon-networks |
 
 **Reads** (no card, no lock; answered by `done.data`; refused while pipeline reads are off, D70):
@@ -138,7 +138,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | `status` | Live | `sections[]` (`wallets`, `caps`, `mandates`, `deposits`, `pending`, `settings`, `tags`, `payees`; absent = all), `payees[]` (names or addresses: narrows the per-payee sections to them) | An object keyed by section (3.5) |
 | `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`: the `query log` filters (ENGINE-SOCKET) | History rows, as `query log` |
 | `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
-| `rate` | Parsed | `base`, `quote` (required, asset symbols), `amount` (absent = 1) | Planned: `{base, quote, amount_in, amount_out, rate, source, chain_id, fetched_at}` from Uniswap v3 on Sepolia (QuoterV2 via `cast call`); other networks `unsupported` |
+| `rate` | Live (D101; Sepolia only) | `base`, `quote` (required, asset symbols; `ETH` means WETH), `amount` (absent = 1) | `{base, quote, amount_in, amount_out, rate, source, fee_tier, chain_id, fetched_at}` from Uniswap v3 QuoterV2 on Sepolia; other networks `unsupported` |
 
 **Never intents.** Commands that change the controls themselves are typed by the user and never come from the model: `set password`, `allow`/`deny reads`, `add wallet`, `batch mode`, `watchdog`, `clear pending`, `rotate executor`, `calibrate`, slippage, and the typed `rpc`/`network` commands.
 
@@ -176,7 +176,7 @@ Answers for `recurring` (I10, resolved): days are UTC; `"month"` keeps the start
 
 ### 3.2 Field rules for `config`
 
-A `config` request proposes changes to saved payees and tags. The engine applies none of them until the user approves the whole list (the daemon's `prompt.confirm`, D71, D72). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
+A `config` request proposes changes to saved payees, tags and wallet caps. The engine applies none of them until the user approves the whole list (the daemon's `prompt.confirm`, D71, D72). `changes` holds 1 to 20 objects. Each object's `change` field picks its kind, and unknown fields are refused.
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
@@ -186,16 +186,19 @@ A `config` request proposes changes to saved payees and tags. The engine applies
 | `tag_add` | `name` | Never |
 | `tag_link` | `payee` (name or address), `tag` (existing, or added earlier in the same request) | Never. The payee's payments default to that tag on the card (3.3) |
 | `tag_unlink` | `payee` | Never |
-| `payee_rename`, `tag_remove`, `tag_rename`, `wallet_set_cap` | Parsed: validated, then the whole request is answered `unsupported` | `payee_rename` always; `wallet_set_cap` when loosening |
+| `payee_rename` | `name`, `new_name` | Always (D98) |
+| `tag_rename` | `name`, `new_name`: past payments, payee links and recurring payments follow. `uncategorized` can't be renamed; a used name is refused | Never |
+| `tag_remove` | `name`: hidden from new payments, past payments keep it | Never |
+| `wallet_set_cap` | `name` (a wallet), then `tx_cap` and/or `weekly_cap` as `payee_set_cap`. The wallet's caps cover every payee together, per chain (D98) | When either cap goes up or is removed |
 
-Names follow section 1's name rules, addresses section 1's address rules, and caps section 1's `amount` rules. If any change can't apply (an unknown payee, a duplicate name or address), the whole file is rejected before anything is shown. No change can touch payers, the policy password, keystores, batching settings or pipeline access: those are admin commands the user runs.
+Names follow section 1's name rules, addresses section 1's address rules, and caps section 1's `amount` rules. If any change can't apply (an unknown payee, a duplicate name or address), the whole file is rejected before anything is shown. No change can add or remove payers or touch the policy password, keystores, batching settings or pipeline access: those are admin commands the user runs.
 
 ### 3.3 Tags and assets on `pay` and `recurring`
 
 | Field | Element type | Rules |
 |---|---|---|
 | `tags` | string or null | Optional parallel list (2.4): the pipeline's suggested category per payment, a name under section 1's name rules, or `null` for none. Absent = no suggestions. |
-| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. Any asset other than ETH is answered `unsupported` until tokens land. |
+| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. A token must be in the engine's table (pinned per network, or added with `token add`); its amount may have at most the token's decimals. On `pay` a token is paid at its own amount and counted against the caps at its Uniswap ETH value, and is refused where it can't be priced (D101). On `recurring` any asset but ETH is answered `unsupported` (INADEQUACIES #57). |
 
 **The card decides the tag, not the payload (D91).** Each payment's default is: the tag the payee is linked to (`tag_link`), else the suggestion, marked **new** if no such tag exists, else `uncategorized`. When the suggestion differs from the default, the card shows `suggested: <name>`, labelled as a suggestion. The user can switch any payment's tag on the card (an existing tag or a new name) and tick **link this payee**. New tags and links are written only when the card is approved; a decline writes nothing. `done.data.txs[]` reports each payment's `tag` and `tag_source` (`linked`, `suggested`, `created`, `chosen`, `none`). `unknown_tag` remains only for `history` filters.
 
@@ -358,10 +361,10 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 | `query.what` | Returns |
 |---|---|
 | `directory` | `{"payers": [{name, address}], "payees": [{name, address}]}` |
-| `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
+| `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}], "wallets": [the same fields per payer wallet, every payee together (D98)]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
 | `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, mandates: [label], pending}` |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
-| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` and `payee_tags` (D86, D91) |
+| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta`, `payee_tags` and `mandate_tags` (D86, D91, D99) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |
 
 **Analytics flow (the pipeline's side):**

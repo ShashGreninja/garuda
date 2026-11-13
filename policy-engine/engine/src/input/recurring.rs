@@ -101,12 +101,11 @@ pub fn parse(json: &str) -> Result<Request> {
     if let Some(asset) = super::non_eth(&assets)? {
         return Ok(Request::Declared(Declared::Asset { asset }));
     }
-    if super::tags(&tags)?.iter().any(Option::is_some) {
-        return Ok(Request::Declared(Declared::RecurringTags));
-    }
+    let tags = super::tags(&tags)?;
     Ok(Request::Recurring(RecurringRequest {
         payer,
         payments,
+        tags,
         method,
         deposit_cycles: raw.deposit_cycles,
         align_days,

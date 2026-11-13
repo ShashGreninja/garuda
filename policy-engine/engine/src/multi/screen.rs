@@ -354,7 +354,11 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             week_total_wei: U256::ZERO,
+            token: None,
             cap_breaches: vec![],
+            wallet_tx_cap_wei: None,
+            wallet_weekly_cap_wei: None,
+            wallet_week_total_wei: U256::ZERO,
         }
     }
 
@@ -369,6 +373,8 @@ mod tests {
             name: "savings".into(),
             address: Address::with_last_byte(0xee),
             account: "savings".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
         };
         let pays = vec![tx("alice", 1, 1), tx("bob", 2, 2), tx("carol", 3, 3)];
         let ids: Vec<String> = ["R-1-C1-P1", "R-1-C1-P2", "R-1-S1-P3"]

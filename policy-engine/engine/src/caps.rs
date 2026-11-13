@@ -27,7 +27,32 @@ pub fn breaches(tx: &ResolvedTx) -> Vec<CapBreach> {
             attempted_wei: tx.week_total_wei,
         });
     }
+    if let Some(cap) = tx.wallet_tx_cap_wei.filter(|cap| tx.amount_wei > *cap) {
+        out.push(CapBreach {
+            kind: CapKind::WalletPerTx,
+            cap_wei: cap,
+            attempted_wei: tx.amount_wei,
+        });
+    }
+    if let Some(cap) = (tx.wallet_weekly_cap_wei).filter(|cap| tx.wallet_week_total_wei > *cap) {
+        out.push(CapBreach {
+            kind: CapKind::WalletWeekly,
+            cap_wei: cap,
+            attempted_wei: tx.wallet_week_total_wei,
+        });
+    }
     out
+}
+
+/// Adds every other payment of one request to each one's wallet total, so the wallet's
+/// weekly cap is checked against the whole request, whichever payment comes first (D98).
+pub fn add_request_to_wallet_totals(txs: &mut [ResolvedTx]) {
+    let all = (txs.iter()).fold(U256::ZERO, |s, t| s.saturating_add(t.amount_wei));
+    for t in txs.iter_mut() {
+        t.wallet_week_total_wei = t
+            .wallet_week_total_wei
+            .saturating_add(all.saturating_sub(t.amount_wei));
+    }
 }
 
 /// Amount side: ceil(wei / 1 gwei). Too big for i64 is an error (the run stops).

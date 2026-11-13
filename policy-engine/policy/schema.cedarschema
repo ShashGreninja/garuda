@@ -1,6 +1,10 @@
 // Wallet = a payer wallet, Payee = the recipient (saved or one-off), keyed by address.
 // Amounts are gwei: Cedar's Long is i64 and can't hold wei (see DECISIONS.md D2).
-entity Wallet;
+// A wallet's caps cover every payee together (D98).
+entity Wallet = {
+  txCapGwei?: Long,
+  weeklyCapGwei?: Long,
+};
 entity Payee = {
   txCapGwei?: Long,
   weeklyCapGwei?: Long,
@@ -11,7 +15,8 @@ action "send" appliesTo {
   resource: Payee,
   context: {
     amountGwei: Long,
-    weekTotalGwei: Long,      // rolling 7 days to this payee, including this transaction
-    passwordVerified: Bool,   // set only after the user typed the policy password
+    weekTotalGwei: Long,        // rolling 7 days to this payee, including this transaction
+    walletWeekTotalGwei: Long,  // rolling 7 days from this wallet, every payee, this request included
+    passwordVerified: Bool,     // set only after the user typed the policy password
   },
 };

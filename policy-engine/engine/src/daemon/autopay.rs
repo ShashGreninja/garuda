@@ -212,6 +212,8 @@ pub struct Setup<'a> {
     pub record: Value,
     pub deposit_cycles: Option<u32>,
     pub terms: (u8, bool),
+    /// Each mandate's tag, decided on the card (D99).
+    pub tagging: super::recurring::Tagging<'a>,
 }
 
 /// A `recurring` request with `method: "batch_payer"`: one card, one signature.
@@ -419,7 +421,8 @@ pub fn create(
     let mut card = card(net, payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(out);
     card.payments = s.payments;
-    let raws = pay::approve_with_key(c, (re, &ctx.store_path), payer, card, |key| {
+    card.tags = s.tagging.existing.clone();
+    let (raws, edits) = pay::approve_tagged(c, (re, &ctx.store_path), payer, card, |key| {
         plan.sign_all(key, net.chain_id)
     })?;
 
@@ -460,6 +463,7 @@ pub fn create(
             ),
         ));
     }
+    let tagged = super::recurring::finish_tags(history, net, payer, s.tagging, &edits, &rows)?;
     let ids: Vec<String> = rows.iter().map(|m| m.mandate_id.to_string()).collect();
     Ok((
         format!(
@@ -467,7 +471,7 @@ pub fn create(
             ids.len(),
             ids.join(", ")
         ),
-        json!({ "tx_hash": setup, "contract": contract, "executor": exec, "mandates": rows }),
+        json!({ "tx_hash": setup, "contract": contract, "executor": exec, "mandates": rows, "tags": tagged }),
     ))
 }
 

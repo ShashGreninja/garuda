@@ -33,6 +33,7 @@ const TABLES: &[&str] = &[
     "requests",
     "request_meta",
     "payee_tags",
+    "mandate_tags",
 ];
 
 /// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
@@ -93,7 +94,9 @@ static SQL: Mutex<()> = Mutex::new(());
 const NOTES: &str = "Write exactly one SELECT. Only the tables above can be read.
 Amounts: amount_atomic and the *_wei columns are exact wei stored as TEXT; never SUM or compare them. \
 Use amount_gwei (INTEGER, rounded up; 1 ETH = 1000000000 gwei) for sums and comparisons, and name \
-such result columns *_gwei.
+such result columns *_gwei. Token payments (asset_type 'erc20') keep the token's own units in \
+amount_atomic (token_symbol, token_decimals) and their ETH value at the Uniswap price in amount_gwei, \
+which is what the caps counted; a swap is a row to the router with memo 'swap A -> B'.
 Money that moved: status IN ('sent','confirmed'). 'pending' is unsettled; 'reverted', 'abandoned' \
 and 'dropped' moved nothing.
 Times: occurred_at and created_at are Unix seconds, UTC. Use datetime(occurred_at, 'unixepoch') \
@@ -114,7 +117,8 @@ requests: requested_at (the user's prompt), received_at, decided_at (the user's 
 how it ended ('ok', 'declined', 'unsupported', ...). Payments join requests on run_id. request_meta \
 holds each request's metadata (meta_id, value as text; ids in PIPELINE-OUTPUT section 9, e.g. 105 is \
 the prompt text, 200 groups the parts of one prompt). payee_tags holds the tag each payee_address's \
-payments default to.";
+payments default to; mandate_tags the tag each recurring payment's cycles get (join on chain_id, \
+payer_address, mandate_id = transactions.schedule_id).";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads.
@@ -139,9 +143,12 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
         Query::Caps => {
             let r = storage::Reader::open(db_path).ok();
             let now = store::now();
-            caps(&data, chain_id, now, &|a| {
+            caps(&data, chain_id, now, &|a, wallet| {
                 r.as_ref()
-                    .and_then(|r| r.reserved(chain_id, a, now).ok())
+                    .and_then(|r| match wallet {
+                        true => r.reserved_wallet(chain_id, a, now).ok(),
+                        false => r.reserved(chain_id, a, now).ok(),
+                    })
                     .unwrap_or_default()
             })
         }
@@ -485,20 +492,20 @@ fn select(conn: &Connection, sql: &str) -> Result<Value> {
     Ok(json!({ "columns": columns, "rows": out, "truncated": truncated }))
 }
 
-/// `reserved`: what a payee's live mandates can still collect this week (D85), counted
-/// like money already sent.
+/// `reserved(address, is_wallet)`: what a payee's, or a wallet's, live mandates can still
+/// collect this week (D85), counted like money already sent. Wallet caps are D98.
 fn caps(
     data: &Data,
     chain_id: u64,
     now: u64,
-    reserved: &dyn Fn(alloy_primitives::Address) -> U256,
+    reserved: &dyn Fn(alloy_primitives::Address, bool) -> U256,
 ) -> Value {
     let eth = |w: Option<U256>| w.map(fmt_eth);
     let payees: Vec<Value> = data
         .payees
         .iter()
         .map(|p| {
-            let held = reserved(p.address);
+            let held = reserved(p.address, false);
             let spent = data
                 .week_total(p.address, chain_id, now)
                 .saturating_add(held);
@@ -513,7 +520,26 @@ fn caps(
             })
         })
         .collect();
-    json!({ "chain_id": chain_id, "payees": payees })
+    let wallets: Vec<Value> = data
+        .payers
+        .iter()
+        .map(|p| {
+            let held = reserved(p.address, true);
+            let spent = data
+                .wallet_week_total(p.address, chain_id, now)
+                .saturating_add(held);
+            json!({
+                "recurring_reserved_eth": fmt_eth(held),
+                "name": p.name,
+                "address": p.address,
+                "tx_cap_eth": eth(p.tx_cap_wei),
+                "weekly_cap_eth": eth(p.weekly_cap_wei),
+                "week_total_eth": fmt_eth(spent),
+                "weekly_left_eth": eth(p.weekly_cap_wei.map(|c| c.saturating_sub(spent))),
+            })
+        })
+        .collect();
+    json!({ "chain_id": chain_id, "payees": payees, "wallets": wallets })
 }
 
 #[cfg(test)]
@@ -671,8 +697,9 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            payer: None,
         });
-        let v = caps(&d, 1, 200, &|_| U256::ZERO);
+        let v = caps(&d, 1, 200, &|_, _| U256::ZERO);
         let p = &v["payees"][0];
         assert_eq!(p["weekly_cap_eth"], json!("0.1"));
         assert_eq!(p["week_total_eth"], json!("0.04"));

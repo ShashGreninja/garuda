@@ -136,6 +136,10 @@ struct Modal {
     edits: Vec<TagEdit>,
     sel: usize,
     tag_input: Option<String>,
+    /// `Approve`: which of the card's `items` are ticked (starts as the engine ticked them),
+    /// and whether the user switched to one transaction per payment (D96).
+    ticked: Vec<bool>,
+    separate: bool,
 }
 
 struct Ready {
@@ -637,8 +641,14 @@ impl App {
                     }
                     _ => None,
                 };
+                let ticked = match &prompt {
+                    Prompt::Approve { card, .. } => card.items.iter().map(|i| i.ticked).collect(),
+                    _ => Vec::new(),
+                };
                 self.modal = Some(Modal {
                     id,
+                    ticked,
+                    separate: false,
                     prompt,
                     input: Zeroizing::new(String::new()),
                     first: None,
@@ -736,6 +746,31 @@ impl App {
 
     fn modal_key(&mut self, k: KeyEvent) {
         let Some(m) = self.modal.as_mut() else { return };
+        // F6 ticks or unticks the selected item; F7 switches to one transaction per payment.
+        if let Prompt::Approve { card, .. } = &m.prompt
+            && m.tag_input.is_none()
+        {
+            match k.code {
+                KeyCode::F(6) if !m.ticked.is_empty() => {
+                    if let Some(t) = m.ticked.get_mut(m.sel) {
+                        *t = !*t;
+                    }
+                    return;
+                }
+                KeyCode::F(7) if card.separate_note.is_some() => {
+                    m.separate = !m.separate;
+                    return;
+                }
+                KeyCode::Up | KeyCode::Down if card.payments.is_empty() && !m.ticked.is_empty() => {
+                    m.sel = match k.code {
+                        KeyCode::Up => m.sel.saturating_sub(1),
+                        _ => (m.sel + 1).min(m.ticked.len() - 1),
+                    };
+                    return;
+                }
+                _ => {}
+            }
+        }
         if let Prompt::Approve { card, .. } = &m.prompt
             && tag_key(m.sel, &mut m.tag_input, &mut m.edits, card, k.code)
         {
@@ -797,10 +832,25 @@ impl App {
                     None
                 }
             },
-            (Prompt::Approve { .. }, KeyCode::Enter) if !m.edits.is_empty() => {
+            (Prompt::Approve { card, .. }, KeyCode::Enter)
+                if !m.edits.is_empty()
+                    || m.separate
+                    || card
+                        .items
+                        .iter()
+                        .zip(&m.ticked)
+                        .any(|(i, t)| i.ticked != *t) =>
+            {
                 Some(Answer::Approve {
                     secret: m.input.to_string(),
                     tags: m.edits.clone(),
+                    ticked: (!m.ticked.is_empty()).then(|| {
+                        (m.ticked.iter().enumerate())
+                            .filter(|(_, t)| **t)
+                            .map(|(i, _)| i)
+                            .collect()
+                    }),
+                    separate: m.separate,
                 })
             }
             (_, KeyCode::Enter) => Some(Answer::Secret {
@@ -925,7 +975,7 @@ impl App {
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
         let (title, mut lines, ask, keys) = match &m.prompt {
             Prompt::Approve { card, .. } => {
-                let mut l = card_lines(card, &m.edits, Some(m.sel));
+                let mut l = card_lines(card, &m.edits, Some(m.sel), Some(&m.ticked), m.separate);
                 if let Some(t) = &m.tag_input {
                     l.push(Line::from(vec![
                         Span::styled(
@@ -941,8 +991,12 @@ impl App {
                     format!("Keystore password for {}: ", card.payer_name),
                     if m.tag_input.is_some() {
                         "Enter keep this tag · Esc leave it as it was"
+                    } else if !card.items.is_empty() {
+                        "Enter approve and sign · Esc decline · ↑/↓ item · F6 tick or untick"
                     } else if card.payments.is_empty() {
                         "Enter approve and sign · Esc decline"
+                    } else if card.separate_note.is_some() {
+                        "Enter approve and sign · Esc decline · ↑/↓ payment · F4 change tag · F5 link payee · F7 one transaction each"
                     } else {
                         "Enter approve and sign · Esc decline · ↑/↓ payment · F4 change tag · F5 link payee to its tag"
                     },
@@ -1104,7 +1158,13 @@ fn tag_key(
 
 /// The approval card. Every value comes from the engine's resolved data, except the tag
 /// changes the user is making (`edits`); `sel` marks the payment those keys act on.
-fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'static>> {
+fn card_lines(
+    c: &Card,
+    edits: &[TagEdit],
+    sel: Option<usize>,
+    ticked: Option<&[bool]>,
+    separate: bool,
+) -> Vec<Line<'static>> {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let row =
         |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:<9}"), bold), Span::raw(v)]);
@@ -1122,7 +1182,16 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         l.push(Line::raw(""));
         l.push(row("To", who));
         l.push(row("", p.payee_address.clone()));
-        l.push(row("Amount", format!("{} ETH", p.amount_eth)));
+        l.push(row(
+            "Amount",
+            match &p.token_amount {
+                Some(t) => format!(
+                    "{t} (worth about {} ETH, counted against your caps)",
+                    p.amount_eth
+                ),
+                None => format!("{} ETH", p.amount_eth),
+            },
+        ));
         let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} ETH"));
         l.push(row(
             "Caps",
@@ -1165,12 +1234,34 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         };
         l.push(row(mark, tag));
     }
+    for (i, it) in c.items.iter().enumerate() {
+        let on = ticked.and_then(|t| t.get(i).copied()).unwrap_or(it.ticked);
+        let mark = if sel == Some(i) && c.payments.is_empty() {
+            "▸"
+        } else {
+            " "
+        };
+        l.push(row(
+            if i == 0 { "Change" } else { "" },
+            format!("{mark}[{}] {}", if on { "x" } else { " " }, it.text),
+        ));
+    }
     l.push(Line::raw(""));
     for n in &c.notes {
         l.push(row("How", n.clone()));
     }
     if !c.payments.is_empty() && sel.is_some() {
         l.push(row("Tags", c.tags.join(", ")));
+    }
+    if let Some(note) = &c.separate_note {
+        l.push(row(
+            "Send",
+            if separate {
+                format!("one transaction per payment (your choice) · {note}")
+            } else {
+                format!("as above · F7 for one transaction per payment: {note}")
+            },
+        ));
     }
     for f in &c.files {
         l.push(row("File", f.clone()));
@@ -1712,6 +1803,8 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
+            items: Vec::new(),
+            separate_note: None,
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {

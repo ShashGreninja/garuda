@@ -1,10 +1,11 @@
 //! `intent: "pay"`: one payer, parallel `payees` / `amounts` lists, and optional parallel
-//! `tags` (a suggestion per payment, or null) and `assets` (absent = all ETH).
+//! `tags` (a suggestion per payment, or null) and `assets` (absent = all ETH; a token is
+//! resolved by symbol in the engine's table, D101).
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::types::{Declared, PayRequest, Request};
+use crate::types::{PayRequest, Request};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,12 +30,18 @@ pub fn parse(json: &str) -> Result<Request> {
     let payments = super::payments(&raw.payees, &raw.amounts, &lens)?;
     let payer = super::name(&raw.payer).context("payer")?;
     let tags = super::tags(&tags)?;
-    if let Some(asset) = super::non_eth(&assets)? {
-        return Ok(Request::Declared(Declared::Asset { asset }));
-    }
+    let assets = (assets.iter().enumerate())
+        .map(|(i, a)| super::asset(a).with_context(|| format!("assets[{i}]")))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Request::Pay(PayRequest {
         payer,
         payments,
         tags,
+        // All ETH is the plain form, so ETH-only requests stay exactly as before.
+        assets: if assets.iter().all(|a| a == "ETH") {
+            Vec::new()
+        } else {
+            assets
+        },
     }))
 }

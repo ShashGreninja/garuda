@@ -301,6 +301,7 @@ fn pay(
         policy_version: storage::POLICY_VERSION,
         approver: approver.as_deref(),
         tags: &tags,
+        token: None,
     })?;
 
     // The config ledger still holds the cap. On Err both entries stay pending and keep counting.

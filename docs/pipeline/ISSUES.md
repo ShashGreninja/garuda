@@ -9,3 +9,4 @@
 | I5 | Emit the D5 contract: every intent in PIPELINE-OUTPUT section 3 with its pydantic model (4.1), `requested_at`, meta 100-106, 200-202, 300-303 and 700-701 where known, `tags[]` suggestions, and `query context` given to the planner before it writes a request. Pass `derived` meta (4xx-6xx) through but never back into the model. | f01_pipeline | Open |
 | I6 | Pentest the pipeline for prompt injection that reaches the host (files, processes, network), not only the payload. Run it unprivileged with no write access to its own code (root-owned install, policy-engine phase C) and consider landlock or seccomp. | f01_pipeline | Open |
 
+| I7 | The planner should know which token symbols the engine accepts on the user's network (pinned plus `token add`) and their decimals, so it doesn't emit a symbol or an amount precision the engine refuses. `query context` could list them; today it doesn't. | f01_pipeline | Open |

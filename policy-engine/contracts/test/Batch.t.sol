@@ -54,6 +54,57 @@ contract Rejects {
     }
 }
 
+/// An ERC-20 for the token tests: returns a bool, refuses `blocked` as a recipient (like a
+/// blocklisted USDC holder), and, with `quiet`, returns nothing at all (like USDT).
+contract TestToken {
+    string public constant symbol = "TST";
+    uint8 public constant decimals = 6;
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+    address public blocked;
+    bool public quiet;
+
+    constructor(bool quiet_) {
+        quiet = quiet_;
+    }
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function block_(address who) external {
+        blocked = who;
+    }
+
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transfer(address to, uint256 amount) external {
+        _move(msg.sender, to, amount);
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external {
+        require(allowance[from][msg.sender] >= amount, "allowance");
+        allowance[from][msg.sender] -= amount;
+        _move(from, to, amount);
+    }
+
+    function _move(address from, address to, uint256 amount) private {
+        require(to != blocked, "blocked");
+        require(balanceOf[from] >= amount, "balance");
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        if (!quiet) {
+            assembly {
+                mstore(0, 1)
+                return(0, 32)
+            }
+        }
+    }
+}
+
 contract BatchTest {
     Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -401,6 +452,80 @@ contract BatchTest {
         for (uint256 i; i < n; ++i) {
             if (to[i] != address(r)) eq(to[i].balance, amt[i]);
         }
+    }
+
+
+    // --- ERC-20 chunks (D96) ---
+
+    function test_token_chunk_pulls_exactly_and_leaves_no_allowance() public {
+        for (uint256 q; q < 2; ++q) {
+            TestToken t = new TestToken(q == 1);
+            BatchPayer p = new BatchPayer();
+            (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+            t.mint(address(this), 10);
+            t.approve(address(p), 6);
+            p.payTokenChunk(CHUNK, address(t), to, amt, true);
+            eq(t.balanceOf(A), 1);
+            eq(t.balanceOf(B), 2);
+            eq(t.balanceOf(address(0xC0C0)), 3);
+            eq(t.balanceOf(address(this)), 4);
+            eq(t.balanceOf(address(p)), 0);
+            eq(t.allowance(address(this), address(p)), 0);
+        }
+    }
+
+    function test_token_chunk_atomic_reverts_and_per_payment_refunds() public {
+        TestToken t = new TestToken(false);
+        BatchPayer p = new BatchPayer();
+        t.block_(B);
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        t.mint(address(this), 6);
+        t.approve(address(p), 6);
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.TransferFailed.selector, 1, B));
+        p.payTokenChunk(CHUNK, address(t), to, amt, true);
+        eq(t.balanceOf(address(this)), 6); // the pull was rolled back too
+        p.payTokenChunk(CHUNK, address(t), to, amt, false);
+        eq(t.balanceOf(A), 1);
+        eq(t.balanceOf(B), 0);
+        eq(t.balanceOf(address(0xC0C0)), 3);
+        eq(t.balanceOf(address(this)), 2); // B's 2 came back
+        eq(t.balanceOf(address(p)), 0);
+    }
+
+    function test_token_chunk_refuses_strangers_short_allowance_and_non_tokens() public {
+        TestToken t = new TestToken(false);
+        BatchPayer p = new BatchPayer();
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        t.mint(address(this), 6);
+        t.approve(address(p), 5);
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.PullFailed.selector, address(t), 6));
+        p.payTokenChunk(CHUNK, address(t), to, amt, false);
+        vm.expectRevert(abi.encodeWithSelector(BatchPayer.PullFailed.selector, address(0xDEAD), 6));
+        p.payTokenChunk(CHUNK, address(0xDEAD), to, amt, false); // no code: never "paid"
+        vm.prank(address(0xBAD));
+        vm.expectRevert(BatchPayer.NotOwner.selector);
+        p.payTokenChunk(CHUNK, address(t), to, amt, false);
+    }
+
+    function test_executor_token_chunk_pays_from_the_account_only() public {
+        BatchExecutor impl = new BatchExecutor();
+        uint256 key = 0xA11CE5EC;
+        address eoa = vm.addr(key);
+        vm.signAndAttachDelegation(address(impl), key);
+        TestToken t = new TestToken(true);
+        t.block_(B);
+        t.mint(eoa, 10);
+        (address[] memory to, uint256[] memory amt) = three(A, B, address(0xC0C0));
+        vm.prank(eoa);
+        vm.expectRevert(abi.encodeWithSelector(BatchExecutor.TransferFailed.selector, 1, B));
+        BatchExecutor(payable(eoa)).payTokenChunk(CHUNK, address(t), to, amt, true);
+        vm.prank(eoa);
+        BatchExecutor(payable(eoa)).payTokenChunk(CHUNK, address(t), to, amt, false);
+        eq(t.balanceOf(A), 1);
+        eq(t.balanceOf(address(0xC0C0)), 3);
+        eq(t.balanceOf(eoa), 6); // B's 2 never left
+        vm.expectRevert(BatchExecutor.NotSelf.selector);
+        BatchExecutor(payable(eoa)).payTokenChunk(CHUNK, address(t), to, amt, false);
     }
 
     // --- RecurringPayment (baseline) ---

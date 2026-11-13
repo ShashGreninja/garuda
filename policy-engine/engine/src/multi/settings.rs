@@ -110,7 +110,24 @@ pub struct Settings {
     pub mode: Option<Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<PayerMethod>,
+    /// Per wallet, whether the user allowed EIP-7702 on it (D95): absent until first asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eip7702: Vec<PayerOptIn>,
+    /// The most a swap may lose to price movement, in basis points (D101). None: 50.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slippage_bps: Option<u32>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PayerOptIn {
+    pub payer: String,
+    pub on: bool,
+}
+
+/// D101: a swap's default slippage (0.5%), and the most it can ever be set to (10%).
+pub const DEFAULT_SLIPPAGE_BPS: u32 = 50;
+pub const MAX_SLIPPAGE_BPS: u32 = 1_000;
 
 pub fn path_for(store_path: &Path) -> PathBuf {
     store_path.with_file_name("settings.json")
@@ -147,6 +164,10 @@ impl Settings {
         self.mode.unwrap_or_default()
     }
 
+    pub fn slippage_bps(&self) -> u32 {
+        self.slippage_bps.unwrap_or(DEFAULT_SLIPPAGE_BPS)
+    }
+
     pub fn method(&self, payer: &str) -> Option<Method> {
         self.methods
             .iter()
@@ -159,6 +180,19 @@ impl Settings {
         self.methods.push(PayerMethod {
             payer: payer.to_string(),
             method,
+        });
+    }
+
+    /// `None`: never asked. `Some(false)`: the user said no (D95).
+    pub fn eip7702(&self, payer: &str) -> Option<bool> {
+        self.eip7702.iter().find(|o| o.payer == payer).map(|o| o.on)
+    }
+
+    pub fn set_eip7702(&mut self, payer: &str, on: bool) {
+        self.eip7702.retain(|o| o.payer != payer);
+        self.eip7702.push(PayerOptIn {
+            payer: payer.to_string(),
+            on,
         });
     }
 }
@@ -194,6 +228,8 @@ mod tests {
         let s = Settings {
             mode: Some(Mode::Separate),
             methods: vec![],
+            eip7702: vec![],
+            slippage_bps: None,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);

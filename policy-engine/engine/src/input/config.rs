@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::admin::cap_change;
-use crate::types::{ConfigChange, ConfigRequest, Declared, Request};
+use crate::types::{ConfigChange, ConfigRequest, Request};
 
 /// Most changes one file may propose.
 pub const MAX_CHANGES: usize = 20;
@@ -46,7 +46,7 @@ enum RawChange {
     TagUnlink {
         payee: String,
     },
-    // Declared (PIPELINE-OUTPUT 3.2, Parsed): validated, then answered `unsupported`.
+    // D98: rename a payee or a tag, hide a tag, the wallet-wide caps.
     PayeeRename {
         name: String,
         new_name: String,
@@ -74,13 +74,12 @@ pub fn parse(json: &str) -> Result<Request> {
         bail!("at most {MAX_CHANGES} changes are allowed");
     }
     let eth = |s: Option<String>| s.map(|s| super::eth(&s)).transpose();
-    let mut declared = None;
     let changes = raw
         .changes
         .into_iter()
         .enumerate()
         .map(|(i, c)| {
-            Ok::<_, anyhow::Error>(Some(match c {
+            Ok::<_, anyhow::Error>(match c {
                 RawChange::PayeeAdd {
                     name,
                     address,
@@ -119,47 +118,36 @@ pub fn parse(json: &str) -> Result<Request> {
                 RawChange::TagUnlink { payee } => ConfigChange::TagUnlink {
                     payee: super::payee(&payee).context("payee")?,
                 },
-                RawChange::PayeeRename { name, new_name } => {
-                    super::name(&name)?;
-                    super::name(&new_name).context("new_name")?;
-                    declared.get_or_insert("payee_rename");
-                    return Ok(None);
-                }
-                RawChange::TagRename { name, new_name } => {
-                    super::name(&name)?;
-                    super::name(&new_name).context("new_name")?;
-                    declared.get_or_insert("tag_rename");
-                    return Ok(None);
-                }
-                RawChange::TagRemove { name } => {
-                    super::name(&name)?;
-                    declared.get_or_insert("tag_remove");
-                    return Ok(None);
-                }
+                RawChange::PayeeRename { name, new_name } => ConfigChange::PayeeRename {
+                    name: super::name(&name)?,
+                    new_name: super::name(&new_name).context("new_name")?,
+                },
+                RawChange::TagRename { name, new_name } => ConfigChange::TagRename {
+                    name: super::name(&name)?,
+                    new_name: super::name(&new_name).context("new_name")?,
+                },
+                RawChange::TagRemove { name } => ConfigChange::TagRemove {
+                    name: super::name(&name)?,
+                },
                 RawChange::WalletSetCap {
                     name,
                     tx_cap,
                     weekly_cap,
                 } => {
-                    super::name(&name)?;
                     if tx_cap.is_none() && weekly_cap.is_none() {
                         bail!("wallet_set_cap changes neither cap");
                     }
-                    cap_change(tx_cap).context("tx_cap")?;
-                    cap_change(weekly_cap).context("weekly_cap")?;
-                    declared.get_or_insert("wallet_set_cap");
-                    return Ok(None);
+                    ConfigChange::WalletSetCap {
+                        name: super::name(&name)?,
+                        tx_cap_wei: cap_change(tx_cap).context("tx_cap")?,
+                        weekly_cap_wei: cap_change(weekly_cap).context("weekly_cap")?,
+                    }
                 }
-            }))
+            })
             .with_context(|| format!("changes[{i}]"))
         })
         .collect::<Result<Vec<_>>>()?;
-    if let Some(change) = declared {
-        return Ok(Request::Declared(Declared::ConfigChange { change }));
-    }
-    Ok(Request::Config(ConfigRequest {
-        changes: changes.into_iter().flatten().collect(),
-    }))
+    Ok(Request::Config(ConfigRequest { changes }))
 }
 
 #[cfg(test)]

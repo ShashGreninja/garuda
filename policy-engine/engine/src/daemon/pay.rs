@@ -17,11 +17,12 @@ use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Store};
-use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
-use crate::{caps, cast, policy, resolve, storage};
+use crate::types::{Network, PayRequest, Preflight, ResolvedTx};
+use crate::{caps, cast, policy, resolve, storage, tokens};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password, sign, tags, tries, watch};
+use super::{Ctx, batch, eip7702, policy_password, sign, tags, tries, watch};
+use crate::multi::settings::Method;
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -52,9 +53,11 @@ pub fn run(
 
     let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
     // What live mandates can still collect counts toward the week like a payment (D85).
+    let wallet_reserved = history.reserved_wallet(ctx.net.chain_id, payer.address, store::now())?;
     for tx in &mut txs {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
+        tx.wallet_week_total_wei = tx.wallet_week_total_wei.saturating_add(wallet_reserved);
     }
     override_caps(c, re, &mut store, &mut txs)?;
     let mut picks = tags::defaults(&history, &txs, &req.tags)?;
@@ -62,7 +65,11 @@ pub fn run(
     let pres: Vec<Preflight> = txs
         .iter()
         .map(|t| {
-            cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
+            match &t.token {
+                None => cast::preflight(t, &ctx.net),
+                Some(tok) => token_preflight(t, tok, &ctx.net),
+            }
+            .map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
     // Several payees go in the saved batching mode (D81); a first batch deploys the
@@ -70,31 +77,45 @@ pub fn run(
     let mut plan = None;
     if txs.len() > 1 {
         let mut p = batch::plan(ctx, &payer, &txs)?;
-        if !p.chunk.is_empty() && p.target.is_none() {
-            p.target = Some(batch::deploy(c, ctx, re, &payer)?);
+        let mut separate = false;
+        if !p.chunk.is_empty() {
+            if p.method == Method::Delegated {
+                // D95 and D94: the wallet's opt-in, and no 7702 mandates to orphan.
+                eip7702::ensure(c, re, &store, &payer.name, "batching payments")?;
+                eip7702::batching_allowed(ctx, &payer)?;
+            }
+            if p.target.is_none() {
+                // The one-time setup card; it can switch to separate payments (D96).
+                let target = match p.method {
+                    Method::Delegated => eip7702::delegate(c, ctx, re, &store, &payer)?,
+                    Method::Contract => batch::deploy(c, ctx, re, &payer)?,
+                };
+                separate = target.is_none();
+                p.target = target;
+            }
         }
-        plan = Some(p);
+        if !separate {
+            plan = Some(p);
+        }
     }
-    let outs = match &plan {
-        Some(p) => batch::outs(ctx, p, run, &payer, &txs, &pres)?,
-        None => (0..txs.len())
-            .map(|i| batch::Out {
-                items: vec![i],
-                to: txs[i].payee_address,
-                data: Vec::new(),
-                value: txs[i].amount_wei,
-                gas: pres[i].gas_units,
-            })
-            .collect(),
+    let one_each: Vec<batch::Out> = (0..txs.len())
+        .map(|i| single_out(i, &txs[i], &pres[i]))
+        .collect();
+    let batched = match &plan {
+        Some(p) if !p.chunk.is_empty() => Some(batch::outs(ctx, p, run, &payer, &txs, &pres)?),
+        _ => None,
     };
     let fee = pres[0].gas_price_wei;
-    let max_fee = outs.iter().fold(U256::ZERO, |a, o| {
-        a.saturating_add(U256::from(o.gas).saturating_mul(fee))
-    });
-    let total = txs
-        .iter()
+    let gas_of = |outs: &[batch::Out]| {
+        outs.iter().fold(U256::ZERO, |a, o| {
+            a.saturating_add(U256::from(o.gas).saturating_mul(fee))
+        })
+    };
+    // The ETH that leaves the wallet: a token payment's `amount_wei` is only its value.
+    let total = (txs.iter().filter(|t| t.token.is_none()))
         .fold(U256::ZERO, |a, t| a.saturating_add(t.amount_wei));
     let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
+    let max_fee = gas_of(batched.as_deref().unwrap_or(&one_each));
     if balance < total.saturating_add(max_fee) {
         return Err(stop(
             "preflight_failed",
@@ -106,7 +127,20 @@ pub fn run(
             ),
         ));
     }
-    let (unsigned, nonces) = build_unsigned(&outs, fee, &ctx.net, &payer)?;
+    let main = build_unsigned(
+        batched.as_deref().unwrap_or(&one_each),
+        fee,
+        &ctx.net,
+        &payer,
+    )?;
+    // D96: a batched card offers one transaction per payment instead, when it is affordable.
+    let alt_fee = gas_of(&one_each);
+    let alt = match &batched {
+        Some(_) if balance >= total.saturating_add(alt_fee) => {
+            Some(build_unsigned(&one_each, fee, &ctx.net, &payer)?)
+        }
+        _ => None,
+    };
     let mut card = card(&ctx.net, &payer, &txs, &pres, &picks);
     card.tags = tags::existing(&ctx.db_path)?;
     card.max_fee_eth = fmt_eth(max_fee);
@@ -114,9 +148,27 @@ pub fn run(
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
-    let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
-        sign_all(key, &unsigned)
-    })?;
+    card.notes.extend(wallet_note(&txs));
+    if alt.is_some() {
+        card.separate_note = Some(format!(
+            "{} transactions, gas up to {} ETH instead of {} ETH; each payment succeeds or fails on its own",
+            one_each.len(),
+            fmt_eth(alt_fee),
+            fmt_eth(max_fee)
+        ));
+    }
+    let ((signed, separate), answer) =
+        approve_full(c, (re, &ctx.store_path), &payer, card, |key, ans| {
+            match (&alt, ans.separate) {
+                (Some((u, _)), true) => sign_all(key, u).map(|s| (s, true)),
+                _ => sign_all(key, &main.0).map(|s| (s, false)),
+            }
+        })?;
+    let edits = answer.tags;
+    let (outs, nonces) = match (separate, alt) {
+        (true, Some((_, n))) => (one_each, n),
+        _ => (batched.unwrap_or(one_each), main.1),
+    };
     tags::edit(&mut picks, &edits, &history)?;
     tags::commit(&mut history, &picks, &txs)?;
     // Stored before anything is written or sent, so a failure here sends nothing.
@@ -239,7 +291,16 @@ pub(super) fn resolve_all(
     net: &Network,
 ) -> Result<Vec<ResolvedTx>, Stop> {
     let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
-    for p in &req.payments {
+    for (i, p) in req.payments.iter().enumerate() {
+        // A token payment counts against the caps at its ETH value (D101).
+        let token = match req.assets.get(i).map(String::as_str) {
+            None | Some("ETH") => None,
+            Some(symbol) => Some(token_pay(net, store, symbol, p.amount_wei)?),
+        };
+        let amount_wei = match &token {
+            Some((_, value)) => *value,
+            None => p.amount_wei,
+        };
         let (address, saved) = match resolve::lookup(&p.payee, &store.data) {
             resolve::Lookup::Saved(p) => (p.address, Some(p)),
             resolve::Lookup::UnknownName(name) => {
@@ -256,17 +317,114 @@ pub(super) fn resolve_all(
                 format!("{address} appears twice in this request"),
             ));
         }
-        txs.push(resolve::build(
+        let mut tx = resolve::build(
             payer,
             address,
             saved.as_ref(),
-            p.amount_wei,
+            amount_wei,
             &store.data,
             net.chain_id,
             store::now(),
-        ));
+        );
+        tx.token = token.map(|(t, _)| t);
+        txs.push(tx);
     }
+    caps::add_request_to_wallet_totals(&mut txs);
     Ok(txs)
+}
+
+/// A token payment from the engine's table (D101): the amount in the token's own units and
+/// its ETH value at the Uniswap price. An amount the token can't hold exactly, an unknown
+/// symbol, or no price refuses the request before anything is shown.
+fn token_pay(
+    net: &Network,
+    store: &Store,
+    symbol: &str,
+    amount_18: U256,
+) -> Result<(crate::types::TokenPay, U256), Stop> {
+    let t = tokens::find(net.chain_id, &store.data, symbol)
+        .map_err(|e| stop("unknown_token", format!("{e:#}")))?;
+    let ten = |n: u8| U256::from(10u64).pow(U256::from(n));
+    let units = if t.decimals <= 18 {
+        let scale = ten(18 - t.decimals);
+        if !(amount_18 % scale).is_zero() {
+            return Err(stop(
+                "bad_request",
+                format!("{symbol} has {} decimals; the amount has more", t.decimals),
+            ));
+        }
+        amount_18 / scale
+    } else {
+        amount_18.saturating_mul(ten(t.decimals - 18))
+    };
+    let value = tokens::eth_value(net, &t, units).map_err(|e| {
+        stop(
+            "unsupported",
+            format!("{e:#}; a token payment is refused when it can't be counted against the caps"),
+        )
+    })?;
+    Ok((
+        crate::types::TokenPay {
+            symbol: t.symbol,
+            address: t.address,
+            decimals: t.decimals,
+            units,
+        },
+        value,
+    ))
+}
+
+/// Preflight for a token payment: its token balance, ETH for gas, and the `transfer`'s gas.
+fn token_preflight(
+    tx: &ResolvedTx,
+    t: &crate::types::TokenPay,
+    net: &Network,
+) -> anyhow::Result<Preflight> {
+    let held = tokens::balance(net, t.address, tx.payer_address)?;
+    if held < t.units {
+        anyhow::bail!(
+            "\"{}\" holds {} {}; this payment needs {}",
+            tx.payer_name,
+            tokens::fmt(held, t.decimals),
+            t.symbol,
+            tokens::fmt(t.units, t.decimals)
+        );
+    }
+    let ch = crate::batch::chain::Chain {
+        net,
+        keys: crate::batch::chain::Keys::User,
+    };
+    let data =
+        crate::batch::abi::erc20_call(crate::batch::abi::TRANSFER_SIG, tx.payee_address, t.units);
+    Ok(Preflight {
+        balance_wei: ch.balance(tx.payer_address)?,
+        gas_units: ch.estimate(t.address, &data, U256::ZERO, tx.payer_address)?,
+        gas_price_wei: crate::batch::run::max_fee(&ch)?,
+    })
+}
+
+/// One payment as its own transaction: a plain ETH transfer, or the token's `transfer`.
+pub(super) fn single_out(i: usize, tx: &ResolvedTx, pre: &Preflight) -> batch::Out {
+    match &tx.token {
+        None => batch::Out {
+            items: vec![i],
+            to: tx.payee_address,
+            data: Vec::new(),
+            value: tx.amount_wei,
+            gas: pre.gas_units,
+        },
+        Some(t) => batch::Out {
+            items: vec![i],
+            to: t.address,
+            data: crate::batch::abi::erc20_call(
+                crate::batch::abi::TRANSFER_SIG,
+                tx.payee_address,
+                t.units,
+            ),
+            value: U256::ZERO,
+            gas: pre.gas_units,
+        },
+    }
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
@@ -301,10 +459,7 @@ pub(super) fn override_caps(
                 .clone()
                 .unwrap_or_else(|| tx.payee_address.to_string());
             caps::breaches(tx).into_iter().map(move |b| {
-                let cap = match b.kind {
-                    CapKind::PerTx => "per-payment",
-                    CapKind::Weekly => "weekly",
-                };
+                let cap = b.kind.label();
                 format!(
                     "{who}: {} ETH against a {cap} cap of {} ETH",
                     fmt_eth(b.attempted_wei),
@@ -360,6 +515,35 @@ fn build_unsigned(
     Ok((raws, nonces))
 }
 
+/// The wallet's own caps on the card (D98), when it has any: what they are and the 7-day
+/// total from the wallet with this request.
+pub(super) fn wallet_note(txs: &[ResolvedTx]) -> Option<String> {
+    let t = txs.first()?;
+    if t.wallet_tx_cap_wei.is_none() && t.wallet_weekly_cap_wei.is_none() {
+        return None;
+    }
+    let cap = |c: Option<U256>| c.map_or("none".into(), |c| format!("{} ETH", fmt_eth(c)));
+    let over = txs.iter().any(|t| {
+        t.cap_breaches.iter().any(|b| {
+            matches!(
+                b.kind,
+                crate::types::CapKind::WalletPerTx | crate::types::CapKind::WalletWeekly
+            )
+        })
+    });
+    Some(format!(
+        "Wallet caps, every payee together: per payment {} · weekly {} · this week with this request {} ETH{}",
+        cap(t.wallet_tx_cap_wei),
+        cap(t.wallet_weekly_cap_wei),
+        fmt_eth(t.wallet_week_total_wei),
+        if over {
+            " · OVER: allowed with the policy password"
+        } else {
+            ""
+        }
+    ))
+}
+
 /// The approval card, from resolved data only.
 fn card(
     net: &Network,
@@ -393,15 +577,25 @@ fn card(
                 tag_source: p.source.into(),
                 suggested_tag: p.suggested.clone(),
                 tag_is_new: p.is_new,
+                token_amount: t
+                    .token
+                    .as_ref()
+                    .map(|k| format!("{} {}", tokens::fmt(k.units, k.decimals), k.symbol)),
             })
             .collect(),
-        total_eth: fmt_eth(sum(&|i| txs[i].amount_wei)),
+        // ETH that leaves the wallet; token payments show their own amounts (D101).
+        total_eth: fmt_eth(sum(&|i| match txs[i].token {
+            None => txs[i].amount_wei,
+            Some(_) => U256::ZERO,
+        })),
         max_fee_eth: fmt_eth(sum(&|i| {
             U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
         })),
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        items: Vec::new(),
+        separate_note: None,
     }
 }
 
@@ -440,11 +634,39 @@ pub fn approve_with_key<T>(
 /// `approve_with_key`, also returning the tag changes the user made on the card (D91).
 pub fn approve_tagged<T>(
     c: &mut Conn,
-    (re, store): (&str, &Path),
+    at: (&str, &Path),
     payer: &Payer,
     card: Card,
     then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
 ) -> Result<(T, Vec<TagEdit>), Stop> {
+    approve_full(c, at, payer, card, |key, _| then(key)).map(|(t, a)| (t, a.tags))
+}
+
+/// What the user changed on an approved card.
+#[derive(Debug, Clone, Default)]
+pub struct CardAnswer {
+    pub tags: Vec<TagEdit>,
+    /// Indexes of `card.items` still ticked.
+    pub ticked: Vec<usize>,
+    /// One transaction per payment (D96); only when the card offered it.
+    pub separate: bool,
+}
+
+/// `approve_with_key` for a card whose answer shapes what is signed: `then` gets the key
+/// and the user's ticks and toggle. A tick outside `card.items`, or `separate` on a card
+/// that didn't offer it, is refused; a card with items and none ticked is a decline.
+pub fn approve_full<T>(
+    c: &mut Conn,
+    (re, store): (&str, &Path),
+    payer: &Payer,
+    card: Card,
+    then: impl FnOnce(&k256::ecdsa::SigningKey, &CardAnswer) -> Result<T, Stop>,
+) -> Result<(T, CardAnswer), Stop> {
+    let defaults: Vec<usize> = (card.items.iter().enumerate())
+        .filter(|(_, i)| i.ticked)
+        .map(|(n, _)| n)
+        .collect();
+    let (n_items, offers_separate) = (card.items.len(), card.separate_note.is_some());
     let path = keystore_dir()?.join(&payer.account);
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
@@ -452,11 +674,46 @@ pub fn approve_tagged<T>(
             card: card.clone(),
             wrong_tries,
         };
-        let (password, edits) = match c.ask(re, prompt)? {
-            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new()),
-            Answer::Approve { secret, tags } => (Zeroizing::new(secret), tags),
+        let (password, answer) = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => (
+                Zeroizing::new(secret),
+                CardAnswer {
+                    ticked: defaults.clone(),
+                    ..CardAnswer::default()
+                },
+            ),
+            Answer::Approve {
+                secret,
+                tags,
+                ticked,
+                separate,
+            } => {
+                let mut ticked = ticked.unwrap_or_else(|| defaults.clone());
+                ticked.sort_unstable();
+                ticked.dedup();
+                if ticked.iter().any(|&i| i >= n_items) {
+                    return Err(stop("bad_answer", "a ticked item that isn't on the card"));
+                }
+                if separate && !offers_separate {
+                    return Err(stop(
+                        "bad_answer",
+                        "this card has no one-per-payment switch",
+                    ));
+                }
+                (
+                    Zeroizing::new(secret),
+                    CardAnswer {
+                        tags,
+                        ticked,
+                        separate,
+                    },
+                )
+            }
             _ => return Err(stop("declined", "the user declined the payment")),
         };
+        if n_items > 0 && answer.ticked.is_empty() {
+            return Err(stop("declined", "nothing on the card was left ticked"));
+        }
         let Some(key) = sign::unlock_file(&path, &password)? else {
             eprintln!("request {re}: wrong keystore password");
             tries::wrong(store, "keystore")?;
@@ -472,7 +729,7 @@ pub fn approve_tagged<T>(
                 ),
             ));
         }
-        return then(&key).map(|t| (t, edits));
+        return then(&key, &answer).map(|t| (t, answer));
     }
     Err(stop(
         "wrong_password",
@@ -537,6 +794,7 @@ fn publish(
             policy_version: storage::POLICY_VERSION,
             approver: c.peer.as_deref(),
             tags: std::slice::from_ref(&pick.tag),
+            token: tx.token.as_ref(),
         })?);
     }
     for row in &rows {
@@ -629,7 +887,11 @@ fn publish(
                     .payee_name
                     .clone()
                     .unwrap_or_else(|| t.payee_address.to_string());
-                format!("Paying {who} {} ETH ({hash})", fmt_eth(t.amount_wei))
+                let amount = match &t.token {
+                    Some(k) => format!("{} {}", tokens::fmt(k.units, k.decimals), k.symbol),
+                    None => format!("{} ETH", fmt_eth(t.amount_wei)),
+                };
+                format!("Paying {who} {amount} ({hash})")
             })
             .collect();
         let behind = outs.len() - n - 1;
@@ -701,7 +963,13 @@ fn publish(
         .iter()
         .zip(&status)
         .zip(picks)
-        .map(|((t, (s, h)), p)| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source}))
+        .map(|((t, (s, h)), p)| {
+            let (asset, amount) = match &t.token {
+                Some(k) => (k.symbol.clone(), tokens::fmt(k.units, k.decimals)),
+                None => ("ETH".to_string(), fmt_eth(t.amount_wei)),
+            };
+            json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "asset": asset, "amount": amount})
+        })
         .collect();
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
@@ -726,7 +994,7 @@ fn publish(
 
 /// Saved before waiting, so a receipt that comes late is settled by reconcile. A failure
 /// is logged: the payment is out, and both entries stay pending (counted) either way.
-fn record_hash(
+pub(super) fn record_hash(
     history: &mut storage::Writer,
     store: &mut Store,
     row: &str,
@@ -760,6 +1028,8 @@ mod tests {
             name: "savings".into(),
             address: alloy_primitives::Address::repeat_byte(1),
             account: "savings".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
         };
         let net = cast::network("anvil").unwrap();
         let pick = tags::Pick {

@@ -10,9 +10,11 @@
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod eip7702;
 pub mod pay;
 pub mod recurring;
 pub mod sign;
+pub mod swap;
 pub mod tags;
 pub mod tries;
 pub mod watch;
@@ -33,10 +35,10 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
-use crate::multi::settings::{self, Mode, Settings};
+use crate::multi::settings::{self, Method, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
-use crate::types::{ConfigRequest, Network, ReadRequest, Request};
-use crate::{cast, config, input, password, query, storage};
+use crate::types::{ConfigRequest, Network, PayeeRef, ReadRequest, Request};
+use crate::{cast, config, input, password, query, storage, tokens};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
@@ -326,27 +328,209 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
-        Request::Declared(d) => Err(Stop {
-            code: "unsupported",
-            message: d.message(),
-            data: json!({ "intent": d.intent() }),
-        }),
+        Request::Declared(crate::types::Declared::Swap {
+            payer,
+            sell,
+            buy,
+            exact_sell,
+            amount,
+        }) => swap::run(
+            c,
+            ctx,
+            re,
+            swap::Request {
+                payer,
+                sell,
+                buy,
+                exact_sell,
+                amount,
+            },
+            sha256,
+            run,
+        ),
+        Request::Declared(d) => declared(c, ctx, re, d),
         Request::Read(r) => read(ctx, r),
     }
+}
+
+/// The intents that were Parsed-only (D91) and now run on the handlers of their typed
+/// commands (D97). What is still not built answers `unsupported`.
+fn declared(c: &mut Conn, ctx: &Ctx, re: &str, d: crate::types::Declared) -> Outcome {
+    use crate::types::Declared;
+    let bad = |what: &str, e: anyhow::Error| stop("bad_request", format!("{what}: {e:#}"));
+    match d {
+        Declared::Mandate {
+            payer,
+            action,
+            mandates,
+            pay_missed,
+        } => {
+            let mut store = Store::open(&ctx.store_path)?;
+            let action = match action.as_str() {
+                "revoke" => {
+                    return recurring::change(
+                        c,
+                        ctx,
+                        re,
+                        &mut store,
+                        &payer,
+                        recurring::Op::Revoke,
+                    );
+                }
+                "pause" => recurring::Action::Pause,
+                "resume" => recurring::Action::Resume(pay_missed),
+                _ => recurring::Action::Cancel,
+            };
+            let refs: Vec<recurring::MandateRef> = mandates
+                .iter()
+                .map(|m| {
+                    let m = m.trim();
+                    if let Some(id) = m.strip_prefix('#') {
+                        return id.parse().map(recurring::MandateRef::Id).map_err(|_| {
+                            stop("bad_request", format!("{m:?} is not a mandate id"))
+                        });
+                    }
+                    Ok(
+                        match crate::input::payee(m).map_err(|e| bad("mandates", e))? {
+                            PayeeRef::Address(a) => recurring::MandateRef::Payee {
+                                label: format!("{a:#x}"),
+                                address: Some(a),
+                            },
+                            PayeeRef::Name(n) => recurring::MandateRef::Payee {
+                                address: store.data.payee_by_name(&n).map(|p| p.address),
+                                label: n,
+                            },
+                        },
+                    )
+                })
+                .collect::<Result<_, Stop>>()?;
+            recurring::change_many(c, ctx, re, &mut store, &payer, action, &refs)
+        }
+        Declared::Deposit {
+            payer,
+            action,
+            deposit,
+            gas,
+            amount,
+            sweep_gas,
+        } => {
+            let mut store = Store::open(&ctx.store_path)?;
+            let eth = |s: Option<&str>, what: &str| -> Result<alloy_primitives::U256, Stop> {
+                s.map(crate::input::eth)
+                    .transpose()
+                    .map(Option::unwrap_or_default)
+                    .map_err(|e| bad(what, e))
+            };
+            let op = if action == "fund" {
+                autopay::Op::Fund {
+                    deposit: eth(deposit.as_deref(), "deposit")?,
+                    gas: eth(gas.as_deref(), "gas")?,
+                }
+            } else {
+                autopay::Op::Withdraw {
+                    amount: match amount.as_deref() {
+                        Some("all") | None => None,
+                        Some(a) => Some(eth(Some(a), "amount")?),
+                    },
+                    sweep_gas,
+                }
+            };
+            autopay::manage(c, ctx, re, &mut store, &payer, op)
+        }
+        Declared::TxControl { action, target } => {
+            let store = Store::open(&ctx.store_path)?;
+            if target == "stuck" {
+                watch::walk_stuck(c, ctx, re, &store, &action)
+            } else {
+                watch::by_hash(c, ctx, re, &store, &target, action == "cancel")
+            }
+        }
+        other => Err(Stop {
+            code: "unsupported",
+            message: other.message(),
+            data: json!({ "intent": other.intent() }),
+        }),
+    }
+}
+
+/// A symbol as the engine prices it: `ETH` stands for WETH, anything else must be known.
+pub(super) fn token_or_eth(
+    ctx: &Ctx,
+    data: &store::Data,
+    symbol: &str,
+) -> Result<tokens::Token, Stop> {
+    let id = ctx.net.chain_id;
+    if symbol == "ETH" {
+        let address = tokens::weth(id).ok_or_else(|| {
+            stop(
+                "unsupported",
+                format!("{} has no Uniswap to price ETH on", ctx.net.name),
+            )
+        })?;
+        return Ok(tokens::Token {
+            symbol: "ETH".into(),
+            address,
+            decimals: 18,
+            pinned: true,
+        });
+    }
+    tokens::find(id, data, symbol).map_err(|e| stop("unknown_token", format!("{e:#}")))
+}
+
+/// `rate` (D101): Uniswap v3's QuoterV2 on Sepolia, best of the fee tiers. Other networks
+/// answer `unsupported`.
+fn rate(ctx: &Ctx, data: &store::Data, base: &str, quote: &str, amount: Option<&str>) -> Outcome {
+    let unsupported = |e: anyhow::Error| Stop {
+        code: "unsupported",
+        message: format!("{e:#}"),
+        data: json!({ "intent": "rate" }),
+    };
+    if ctx.net.chain_id != tokens::SEPOLIA {
+        return Err(unsupported(anyhow::anyhow!(
+            "rates come from Uniswap v3 on Sepolia; {} has none",
+            ctx.net.name
+        )));
+    }
+    let (b, q) = (
+        token_or_eth(ctx, data, base)?,
+        token_or_eth(ctx, data, quote)?,
+    );
+    if b.address == q.address {
+        return Err(stop("bad_request", "base and quote are the same token"));
+    }
+    let amount = amount.unwrap_or("1");
+    let amount_in = tokens::units(amount, b.decimals)
+        .map_err(|e| stop("bad_request", format!("amount: {e:#}")))?;
+    let got = tokens::quote_in(&ctx.net, b.address, q.address, amount_in).map_err(unsupported)?;
+    // The price of one `base`, from this quote.
+    let one = alloy_primitives::U256::from(10u64).pow(alloy_primitives::U256::from(b.decimals));
+    let per_one = got.amount.saturating_mul(one) / amount_in;
+    Ok((
+        String::new(),
+        json!({
+            "base": b.symbol, "quote": q.symbol,
+            "amount_in": tokens::fmt(amount_in, b.decimals),
+            "amount_out": tokens::fmt(got.amount, q.decimals),
+            "rate": tokens::fmt(per_one, q.decimals),
+            "source": format!("Uniswap v3 QuoterV2, fee tier {}%", f64::from(got.fee) / 10_000.0),
+            "fee_tier": got.fee,
+            "chain_id": ctx.net.chain_id,
+            "fetched_at": store::now(),
+        }),
+    ))
 }
 
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
     let data = match r {
-        ReadRequest::Rate { base, quote, .. } => {
-            return Err(Stop {
-                code: "unsupported",
-                message: format!(
-                    "rates ({base}/{quote}) are not supported yet; they will come from Uniswap on Sepolia"
-                ),
-                data: json!({ "intent": "rate" }),
-            });
+        ReadRequest::Rate {
+            base,
+            quote,
+            amount,
+        } => {
+            let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            return rate(ctx, &data, &base, &quote, amount.as_deref());
         }
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
@@ -410,8 +594,14 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
-    let (mut new, lines, tags, links) =
-        config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    let config::Preview {
+        data: mut new,
+        lines,
+        tags,
+        links,
+        renames,
+        hides,
+    } = config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     // A link needs its tag to exist, or to be added by this same request.
     let mut history = storage::Writer::open(&ctx.db_path)?;
     for (_, tag) in &links {
@@ -422,6 +612,31 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
             return Err(stop(
                 "unknown_tag",
                 format!("there is no tag \"{t}\"; add it in the same request (tag_add)"),
+            ));
+        }
+    }
+    // Renames and hides act on tags that exist before this request, so a whole request is
+    // refused before anything is shown if one can't apply (D98).
+    let default = storage::DEFAULT_TAG;
+    for (old, new_name) in &renames {
+        if old == default || !history.tag_known(old)? {
+            return Err(stop(
+                "unknown_tag",
+                format!("there is no tag \"{old}\" to rename"),
+            ));
+        }
+        if history.tag_known(new_name)? || tags.contains(new_name) {
+            return Err(stop(
+                "bad_request",
+                format!("there is already a tag called \"{new_name}\""),
+            ));
+        }
+    }
+    for t in &hides {
+        if t == default || !history.tag_exists(t)? {
+            return Err(stop(
+                "unknown_tag",
+                format!("there is no tag \"{t}\" to hide"),
             ));
         }
     }
@@ -447,6 +662,12 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
     }
     for (payee, tag) in &links {
         history.link_tag(*payee, tag.as_deref())?;
+    }
+    for (old, new_name) in &renames {
+        history.rename_tag(old, new_name)?;
+    }
+    for t in &hides {
+        history.set_tag_active(t, false)?;
     }
     Ok((
         format!("applied {} change(s)", req.changes.len()),
@@ -638,6 +859,134 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
                 .map_err(|e| stop("bad_request", format!("amount: {e:#}")))?;
             let op = autopay::Op::Withdraw { amount, sweep_gas };
             return autopay::manage(c, ctx, re, &mut store, &payer, op);
+        }
+        Admin::TokenAdd { address } => {
+            let a = input::address(&address).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+            let id = ctx.net.chain_id;
+            let known = tokens::list(id, &store.data);
+            if let Some(t) = known.iter().find(|t| t.address == a) {
+                return Err(stop(
+                    "bad_request",
+                    format!("{a} is already the token {}", t.symbol),
+                ));
+            }
+            let (symbol, decimals) =
+                tokens::describe(&ctx.net, a).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+            // A symbol may name one token only, and never ETH (D101).
+            if symbol == "ETH" || known.iter().any(|t| t.symbol == symbol) {
+                return Err(stop(
+                    "bad_request",
+                    format!("{a} calls itself {symbol}, which already names another asset"),
+                ));
+            }
+            let line = |text: String| ConfigLine {
+                text,
+                needs_password: true,
+            };
+            let lines = vec![
+                line(format!("Add the token {symbol} at {a} on {}", ctx.net.name)),
+                line(format!(
+                    "{decimals} decimals, as the token contract itself reports them"
+                )),
+                line("Payments in it count against your ETH caps at its Uniswap price; with no price they are refused.".into()),
+            ];
+            if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
+                return Err(stop("declined", "the token was not added"));
+            }
+            policy_password(
+                c,
+                re,
+                &mut store,
+                "add a token",
+                vec![format!("{symbol} {a}")],
+            )?;
+            store.data.tokens.push(tokens::AddedToken {
+                chain_id: id,
+                symbol: symbol.clone(),
+                address: a,
+                decimals,
+            });
+            store.save()?;
+            return Ok((
+                format!("token {symbol} added"),
+                json!({"symbol": symbol, "address": a, "decimals": decimals}),
+            ));
+        }
+        Admin::Slippage { bps } => {
+            if bps == 0 || bps > settings::MAX_SLIPPAGE_BPS {
+                return Err(stop(
+                    "bad_request",
+                    format!(
+                        "slippage is 1 to {} basis points",
+                        settings::MAX_SLIPPAGE_BPS
+                    ),
+                ));
+            }
+            let path = settings::path_for(&ctx.store_path);
+            let mut s = Settings::load(&path)?;
+            // Allowing more loss loosens policy (D101).
+            if bps > s.slippage_bps() {
+                policy_password(
+                    c,
+                    re,
+                    &mut store,
+                    "allow swaps to lose more to price movement",
+                    vec![format!("{} -> {bps} basis points", s.slippage_bps())],
+                )?;
+            }
+            s.slippage_bps = Some(bps);
+            s.save(&path)?;
+            store.save()?;
+            return Ok((
+                format!(
+                    "swaps may lose at most {}% to slippage",
+                    f64::from(bps) / 100.0
+                ),
+                Value::Null,
+            ));
+        }
+        Admin::Eip7702 { payer, on } => {
+            let message = eip7702::set(c, re, &mut store, &payer, on)?;
+            return Ok((message, Value::Null));
+        }
+        Admin::BatchMethod { payer, method } => {
+            let p =
+                store.data.payer(&payer).cloned().ok_or_else(|| {
+                    stop("unknown_payer", format!("no wallet called \"{payer}\""))
+                })?;
+            let m = match method.trim() {
+                "contract" | "batch_payer" => Method::Contract,
+                "7702" | "eip7702" => Method::Delegated,
+                other => {
+                    return Err(stop(
+                        "bad_request",
+                        format!("method {other:?}: \"contract\" or \"7702\""),
+                    ));
+                }
+            };
+            if m == Method::Delegated {
+                eip7702::ensure(c, re, &store, &p.name, "batching payments")?;
+                eip7702::batching_allowed(ctx, &p)?;
+            }
+            let path = settings::path_for(&ctx.store_path);
+            let mut s = Settings::load(&path)?;
+            // A first choice is free; changing a saved one is the password (D46).
+            if s.method(&p.name).is_some_and(|old| old != m) {
+                policy_password(
+                    c,
+                    re,
+                    &mut store,
+                    "change how this wallet batches",
+                    vec![m.label().into()],
+                )?;
+            }
+            s.set_method(&p.name, m);
+            s.save(&path)?;
+            store.save()?;
+            return Ok((
+                format!("\"{}\" batches with the {}", p.name, m.label()),
+                Value::Null,
+            ));
         }
         Admin::RecurringRotate { payer } => {
             return autopay::manage(c, ctx, re, &mut store, &payer, autopay::Op::Rotate);
@@ -918,6 +1267,8 @@ fn add_payer(
         name: name.clone(),
         address,
         account: name,
+        tx_cap_wei: None,
+        weekly_cap_wei: None,
     };
     store.data.payers.push(payer.clone());
     store.data.validate()?;

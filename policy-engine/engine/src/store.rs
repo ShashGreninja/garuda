@@ -41,6 +41,12 @@ pub struct Payer {
     pub address: Address,
     /// Foundry keystore account name.
     pub account: String,
+    /// Wallet-wide caps (D98): the most one payment from this wallet may be, and the most
+    /// it may pay in 7 days on one chain, every payee together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_cap_wei: Option<U256>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_cap_wei: Option<U256>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +89,10 @@ pub struct LedgerEntry {
     /// one settles the other even before a hash exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
+    /// The wallet that paid it (D98). Entries from before D98 have none and count toward
+    /// every wallet's weekly total, which can only deny more, never less.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<Address>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +115,9 @@ pub struct Data {
     /// `watchdog off`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
+    /// Tokens the user added (`token add`, D101), beside the compiled-in table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<crate::tokens::AddedToken>,
 }
 
 impl Data {
@@ -129,6 +142,17 @@ impl Data {
         self.ledger
             .iter()
             .filter(|e| e.payee == payee && e.chain_id == chain_id)
+            .filter(|e| e.status != Status::Reverted)
+            .filter(|e| e.timestamp + WEEK_SECS > now)
+            .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
+    }
+
+    /// Sent + pending wei from wallet `payer` on `chain_id` in the 7 days before `now`, every
+    /// payee together (D98). Entries with no payer (from before D98) count too.
+    pub fn wallet_week_total(&self, payer: Address, chain_id: u64, now: u64) -> U256 {
+        self.ledger
+            .iter()
+            .filter(|e| e.chain_id == chain_id && e.payer.is_none_or(|p| p == payer))
             .filter(|e| e.status != Status::Reverted)
             .filter(|e| e.timestamp + WEEK_SECS > now)
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
@@ -272,6 +296,7 @@ impl Store {
             overridden: !tx.cap_breaches.is_empty(),
             request: self.request.clone(),
             history_id: None,
+            payer: Some(tx.payer_address),
         });
         self.save()?;
         Ok(id)
@@ -316,7 +341,7 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn add_cycle(
         &mut self,
-        chain_id: u64,
+        (chain_id, payer): (u64, Address),
         payee: Address,
         wei: U256,
         due_at: u64,
@@ -344,6 +369,7 @@ impl Store {
             overridden,
             request,
             history_id: Some(history_id.into()),
+            payer: Some(payer),
         });
         true
     }
@@ -386,6 +412,7 @@ pub(crate) mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            payer: None,
         }
     }
 
@@ -519,7 +546,7 @@ pub(crate) mod tests {
         for (n, due) in [(0u64, 79 * day), (1, 86 * day), (2, 93 * day + 1)] {
             let id = format!("cycle-{n}");
             assert!(store.add_cycle(
-                31337,
+                (31337, Address::repeat_byte(1)),
                 alice,
                 U256::from(5u64),
                 due,
@@ -528,7 +555,7 @@ pub(crate) mod tests {
                 &id
             ));
             assert!(!store.add_cycle(
-                31337,
+                (31337, Address::repeat_byte(1)),
                 alice,
                 U256::from(5u64),
                 due,

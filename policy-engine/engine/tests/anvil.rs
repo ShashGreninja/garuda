@@ -199,7 +199,11 @@ fn anvil_execution_scenarios() {
         tx_cap_wei: Some(eth("0.5").unwrap()),
         weekly_cap_wei: Some(eth("1").unwrap()),
         week_total_wei: eth("0.9").unwrap(),
+        token: None,
         cap_breaches: Vec::new(),
+        wallet_tx_cap_wei: None,
+        wallet_weekly_cap_wei: None,
+        wallet_week_total_wei: U256::ZERO,
     };
 
     // 1. A successful transfer, with the balance change read back from the chain.

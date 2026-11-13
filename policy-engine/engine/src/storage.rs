@@ -33,14 +33,15 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 6;
-/// The version `SCHEMA` itself creates; `V4`, `V5` then `V6` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 7;
+/// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
+const V6_VERSION: i64 = 6;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-pub const POLICY_VERSION: &str = "cedar-1";
+pub const POLICY_VERSION: &str = "cedar-2";
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -266,6 +267,17 @@ CREATE TABLE IF NOT EXISTS payee_tags (
 ) STRICT;
 "#;
 
+/// v7 (D98, D99): the tag each recurring payment's cycles get, chosen on its card.
+const V7: &str = r#"
+CREATE TABLE IF NOT EXISTS mandate_tags (
+  chain_id      INTEGER NOT NULL,
+  payer_address TEXT NOT NULL,
+  mandate_id    INTEGER NOT NULL,
+  tag_id        TEXT NOT NULL REFERENCES tags(tag_id),
+  PRIMARY KEY (chain_id, payer_address, mandate_id)
+) STRICT;
+"#;
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -363,6 +375,9 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
+    /// A token payment (D101): stored as `erc20` with the token's own units in
+    /// `amount_atomic`; `amount_wei` (and so `amount_gwei`) is its ETH value for the caps.
+    pub token: Option<&'a crate::types::TokenPay>,
 }
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
@@ -598,7 +613,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -621,11 +636,17 @@ impl Writer {
             ))
             .context("migrating the history to schema v5")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V6_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {V6_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v6")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v7")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -712,6 +733,20 @@ impl Writer {
                 tx.approver,
             ],
         )?;
+        if let Some(t) = tx.token {
+            dbtx.execute(
+                "UPDATE transactions SET asset_type = 'erc20', token_address = ?2,
+                   token_symbol = ?3, token_decimals = ?4, amount_atomic = ?5
+                 WHERE tx_id = ?1",
+                params![
+                    id,
+                    format!("{:#x}", t.address),
+                    t.symbol,
+                    t.decimals as i64,
+                    t.units.to_string()
+                ],
+            )?;
+        }
 
         for (i, tag) in tx.tags.iter().enumerate() {
             dbtx.execute(
@@ -910,6 +945,127 @@ impl Writer {
         }
         lock_down(&self.path)?;
         Ok(tag)
+    }
+
+    /// Whether a tag exists, hidden or not (a rename must not take a hidden tag's name).
+    pub fn tag_known(&self, tag: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM tags WHERE tag_id = ?1", params![tag], |_| {
+                Ok(())
+            })
+            .optional()?
+            .is_some())
+    }
+
+    /// Renames a tag everywhere it is used: past payments, payee links and recurring
+    /// payments keep it under its new name (D98). One transaction; the old id is gone after.
+    pub fn rename_tag(&mut self, old: &str, new: &str) -> Result<(String, String)> {
+        let old = crate::input::name(old).with_context(|| format!("tag {old:?}"))?;
+        let new_id = crate::input::name(new).with_context(|| format!("tag {new:?}"))?;
+        if old == DEFAULT_TAG {
+            bail!(
+                "`{DEFAULT_TAG}` cannot be renamed: it is the default for payments without a tag"
+            );
+        }
+        if old == new_id {
+            bail!("the tag is already called {old:?}");
+        }
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (active, created): (i64, i64) = dbtx
+            .query_row(
+                "SELECT is_active, created_at FROM tags WHERE tag_id = ?1",
+                params![old],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("no tag called {old:?}"))?;
+        let taken = dbtx
+            .query_row(
+                "SELECT 1 FROM tags WHERE tag_id = ?1",
+                params![new_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if taken {
+            bail!("there is already a tag called {new_id:?}");
+        }
+        dbtx.execute(
+            "INSERT INTO tags (tag_id, display_name, is_active, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![new_id, new.trim(), active, created],
+        )?;
+        for table in ["transaction_tags", "payee_tags", "mandate_tags"] {
+            dbtx.execute(
+                &format!("UPDATE {table} SET tag_id = ?2 WHERE tag_id = ?1"),
+                params![old, new_id],
+            )?;
+        }
+        dbtx.execute("DELETE FROM tags WHERE tag_id = ?1", params![old])?;
+        dbtx.commit()?;
+        lock_down(&self.path)?;
+        Ok((old, new_id))
+    }
+
+    /// The tag recurring payment `mandate_id` of `payer` gives its cycles (D99).
+    pub fn set_mandate_tag(
+        &mut self,
+        chain_id: u64,
+        payer: Address,
+        mandate_id: u64,
+        tag: &str,
+    ) -> Result<()> {
+        let payer = format!("{payer:#x}");
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        dbtx.execute(
+            "INSERT INTO mandate_tags (chain_id, payer_address, mandate_id, tag_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(chain_id, payer_address, mandate_id) DO UPDATE SET tag_id = ?4",
+            params![chain_id as i64, payer, mandate_id as i64, tag],
+        )?;
+        // Cycles already logged (collected before this ran) get it too, if untagged.
+        dbtx.execute(
+            "INSERT OR IGNORE INTO transaction_tags (tx_id, tag_id, is_primary)
+             SELECT t.tx_id, ?4, 1 FROM transactions t
+             WHERE t.chain_id = ?1 AND t.payer_address = ?2 AND t.schedule_id = ?3
+               AND NOT EXISTS (SELECT 1 FROM transaction_tags x WHERE x.tx_id = t.tx_id)",
+            params![chain_id as i64, payer, mandate_id as i64, tag],
+        )?;
+        dbtx.commit()?;
+        lock_down(&self.path)
+    }
+
+    pub fn mandate_tag(
+        &self,
+        chain_id: u64,
+        payer_address: &str,
+        mandate_id: u64,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT tag_id FROM mandate_tags
+                 WHERE chain_id = ?1 AND payer_address = ?2 AND mandate_id = ?3",
+                params![
+                    chain_id as i64,
+                    payer_address.to_ascii_lowercase(),
+                    mandate_id as i64
+                ],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// What `payer`'s live mandates can still collect this week, all payees together: the
+    /// wallet-wide weekly cap counts it as `reserved` does per payee (D85, D98).
+    pub fn reserved_wallet(&self, chain_id: u64, payer: Address, now: u64) -> Result<U256> {
+        reserved_where(&self.conn, chain_id, now, |m| {
+            m.payer_address.eq_ignore_ascii_case(&format!("{payer:#x}"))
+        })
     }
 
     /// The time of block `block` on `chain_id`, for every row it settled.
@@ -1318,6 +1474,13 @@ impl Writer {
                 c.due_day * 86_400,
             ],
         )?;
+        // The tag chosen on the mandate's card (D99), if any.
+        self.conn.execute(
+            "INSERT OR IGNORE INTO transaction_tags (tx_id, tag_id, is_primary)
+             SELECT ?1, tag_id, 1 FROM mandate_tags
+             WHERE chain_id = ?2 AND payer_address = ?3 AND mandate_id = ?4",
+            params![id, m.chain_id as i64, m.payer_address, m.mandate_id as i64],
+        )?;
         lock_down(&self.path)?;
         Ok(id)
     }
@@ -1543,6 +1706,12 @@ impl Reader {
         reserved(&self.conn, chain_id, payee, now)
     }
 
+    pub fn reserved_wallet(&self, chain_id: u64, payer: Address, now: u64) -> Result<U256> {
+        reserved_where(&self.conn, chain_id, now, |m| {
+            m.payer_address.eq_ignore_ascii_case(&format!("{payer:#x}"))
+        })
+    }
+
     pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
         Ok(self
             .query(&Filter {
@@ -1659,13 +1828,23 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
 /// skipped on resume until it is a week old; both only err toward refusing.
 fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
     let payee = format!("{payee:#x}");
+    reserved_where(conn, chain_id, now, |m| m.payee_address == payee)
+}
+
+/// What the live mandates `pick` selects can still collect in the week around `now`.
+fn reserved_where(
+    conn: &Connection,
+    chain_id: u64,
+    now: u64,
+    pick: impl Fn(&MandateRow) -> bool,
+) -> Result<U256> {
     let week = crate::store::WEEK_SECS as i64;
     let now = now as i64;
     let mut collected =
         conn.prepare("SELECT cycle FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 AND schedule_id = ?3")?;
     let mut total = U256::ZERO;
     for m in mandates(conn, chain_id, None)? {
-        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+        if !pick(&m) || !matches!(m.status.as_str(), "active" | "paused") {
             continue;
         }
         let paid: HashSet<u32> = collected
@@ -1749,6 +1928,7 @@ mod tests {
             policy_version: POLICY_VERSION,
             approver: Some("tester"),
             tags,
+            token: None,
         }
     }
 
@@ -2007,6 +2187,7 @@ mod tests {
             overridden: true,
             request: None,
             history_id: None,
+            payer: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -2095,6 +2276,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            payer: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();

@@ -23,13 +23,27 @@ type Lines = Vec<(String, bool)>;
 /// A payee address and the tag its payments default to (`None`: unlink).
 pub type Link = (Address, Option<String>);
 
-/// The store after every change, its screen lines, the tags to add to the history and the
-/// payee-tag links to set (both in the history database).
-pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<String>, Vec<Link>)> {
+/// What a `config` request would do: the store after every change, one screen line per
+/// change, and what it does to the history database (tags added, payee links, tag renames
+/// and hidden tags), applied only after the user approves.
+#[derive(Debug)]
+pub struct Preview {
+    pub data: Data,
+    pub lines: Lines,
+    pub tags: Vec<String>,
+    pub links: Vec<Link>,
+    /// `(old, new)`, in request order.
+    pub renames: Vec<(String, String)>,
+    pub hides: Vec<String>,
+}
+
+pub fn preview(data: &Data, req: &ConfigRequest) -> Result<Preview> {
     let mut new = data.clone();
     let mut lines = Vec::new();
     let mut tags = Vec::new();
     let mut links = Vec::new();
+    let mut renames = Vec::new();
+    let mut hides = Vec::new();
     // A name must be saved (after the earlier changes in this request); an address is taken
     // as typed. The line shows both, so the user sees which account the link is for.
     let resolve = |d: &Data, p: &PayeeRef| -> Result<(Address, String)> {
@@ -114,10 +128,68 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                     false,
                 )
             }
+            // A saved name looks trusted on the card, so naming one always takes the
+            // password, as adding a payee does (D69).
+            ConfigChange::PayeeRename { name, new_name } => {
+                let p = (new.payees.iter_mut())
+                    .find(|p| &p.name == name)
+                    .ok_or_else(|| anyhow!("no payee called \"{name}\""))?;
+                p.name = new_name.clone();
+                let address = p.address;
+                (
+                    format!("Rename payee \"{name}\" ({address}) to \"{new_name}\""),
+                    true,
+                )
+            }
+            ConfigChange::TagRename { name, new_name } => {
+                renames.push((name.clone(), new_name.clone()));
+                (
+                    format!(
+                        "Rename tag \"{name}\" to \"{new_name}\": past payments, payee links and recurring payments follow"
+                    ),
+                    false,
+                )
+            }
+            ConfigChange::TagRemove { name } => {
+                hides.push(name.clone());
+                (
+                    format!("Hide tag \"{name}\" from new payments (past payments keep it)"),
+                    false,
+                )
+            }
+            ConfigChange::WalletSetCap {
+                name,
+                tx_cap_wei,
+                weekly_cap_wei,
+            } => {
+                let p = (new.payers.iter_mut())
+                    .find(|p| &p.name == name)
+                    .ok_or_else(|| anyhow!("no wallet called \"{name}\""))?;
+                let (old_tx, old_weekly) = (p.tx_cap_wei, p.weekly_cap_wei);
+                p.tx_cap_wei = tx_cap_wei.unwrap_or(old_tx);
+                p.weekly_cap_wei = weekly_cap_wei.unwrap_or(old_weekly);
+                (
+                    format!(
+                        "Wallet \"{name}\", every payee together: per-payment cap {} -> {}, weekly cap {} -> {}",
+                        cap(old_tx),
+                        cap(p.tx_cap_wei),
+                        cap(old_weekly),
+                        cap(p.weekly_cap_wei)
+                    ),
+                    loosens(old_tx, p.tx_cap_wei) || loosens(old_weekly, p.weekly_cap_wei),
+                )
+            }
         });
     }
     new.validate()?;
-    Ok((new, lines, tags, links))
+    Ok(Preview {
+        data: new,
+        lines,
+        tags,
+        links,
+        renames,
+        hides,
+    })
 }
 
 #[cfg(test)]
@@ -134,6 +206,13 @@ mod tests {
             weekly_cap_wei: None,
         })
         .unwrap();
+        d.payers.push(crate::store::Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(1),
+            account: "savings".into(),
+            tx_cap_wei: Some(U256::from(10u64)),
+            weekly_cap_wei: None,
+        });
         d
     }
 
@@ -148,6 +227,11 @@ mod tests {
             name: "bob".into(),
             tx_cap_wei: Some(tx),
             weekly_cap_wei: None,
+        };
+        let wallet = |tx_cap_wei, weekly_cap_wei| ConfigChange::WalletSetCap {
+            name: "savings".into(),
+            tx_cap_wei,
+            weekly_cap_wei,
         };
         let cases = [
             (
@@ -169,9 +253,33 @@ mod tests {
                 },
                 false,
             ),
+            (
+                ConfigChange::PayeeRename {
+                    name: "bob".into(),
+                    new_name: "robert".into(),
+                },
+                true,
+            ),
+            (
+                ConfigChange::TagRename {
+                    name: "rent".into(),
+                    new_name: "housing".into(),
+                },
+                false,
+            ),
+            (
+                ConfigChange::TagRemove {
+                    name: "rent".into(),
+                },
+                false,
+            ),
+            (wallet(Some(Some(U256::from(20u64))), None), true), // raise
+            (wallet(Some(None), None), true),                    // remove
+            (wallet(Some(Some(U256::from(5u64))), None), false), // lower
+            (wallet(None, Some(Some(U256::from(5u64)))), false), // a first weekly cap
         ];
         for (c, pw) in cases {
-            let (_, lines, _, _) = preview(&d, &req(vec![c.clone()])).unwrap();
+            let lines = preview(&d, &req(vec![c.clone()])).unwrap().lines;
             assert_eq!(lines[0].1, pw, "{c:?}");
         }
     }
@@ -179,7 +287,9 @@ mod tests {
     #[test]
     fn preview_changes_a_copy_and_refuses_what_cannot_apply() {
         let d = data();
-        let (new, _, tags, _) = preview(
+        let Preview {
+            data: new, tags, ..
+        } = preview(
             &d,
             &req(vec![
                 ConfigChange::PayeeRemove { name: "bob".into() },
@@ -203,8 +313,17 @@ mod tests {
                 tx_cap_wei: None,
                 weekly_cap_wei: None,
             },
+            ConfigChange::PayeeRename {
+                name: "nobody".into(),
+                new_name: "x".into(),
+            },
+            ConfigChange::WalletSetCap {
+                name: "nobody".into(),
+                tx_cap_wei: Some(None),
+                weekly_cap_wei: None,
+            },
         ] {
-            assert!(preview(&d, &req(vec![c])).is_err());
+            assert!(preview(&d, &req(vec![c.clone()])).is_err(), "{c:?}");
         }
     }
 }

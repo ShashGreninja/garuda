@@ -70,12 +70,8 @@ pub enum Declared {
         rpc: Option<String>,
         url: Option<String>,
     },
-    /// A `config` request holding a change kind that is declared but not live.
-    ConfigChange { change: &'static str },
-    /// A payment in an asset other than ETH.
+    /// A recurring payment in an asset other than ETH (INADEQUACIES #57).
     Asset { asset: String },
-    /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
-    RecurringTags,
 }
 
 impl Declared {
@@ -87,23 +83,17 @@ impl Declared {
             Declared::Deposit { .. } => "deposit",
             Declared::TxControl { .. } => "tx_control",
             Declared::Network { .. } => "network",
-            Declared::ConfigChange { .. } => "config",
-            Declared::Asset { .. } => "pay",
-            Declared::RecurringTags => "recurring",
+            Declared::Asset { .. } => "recurring",
         }
     }
 
     /// What isn't supported yet, written by the engine from validated fields.
     pub fn message(&self) -> String {
         match self {
-            Declared::ConfigChange { change } => {
-                format!("the config change \"{change}\" is not supported yet")
-            }
             Declared::Asset { asset } => {
-                format!("paying in {asset} is not supported yet; only ETH")
-            }
-            Declared::RecurringTags => {
-                "tags on recurring payments are not supported yet; send null tags".into()
+                format!(
+                    "recurring payments in {asset} are not supported yet; only ETH (one-off payments can use it)"
+                )
             }
             other => format!("\"{}\" requests are not supported yet", other.intent()),
         }
@@ -165,6 +155,26 @@ pub enum ConfigChange {
     TagUnlink {
         payee: PayeeRef,
     },
+    /// Renames a saved payee; its caps, links and history stay with its address (D98).
+    PayeeRename {
+        name: String,
+        new_name: String,
+    },
+    /// Renames a tag everywhere it is used (D98).
+    TagRename {
+        name: String,
+        new_name: String,
+    },
+    /// Hides a tag from new payments; past payments keep it.
+    TagRemove {
+        name: String,
+    },
+    /// The wallet-wide caps of payer `name` (D98), as `PayeeSetCap`.
+    WalletSetCap {
+        name: String,
+        tx_cap_wei: Option<Option<U256>>,
+        weekly_cap_wei: Option<Option<U256>>,
+    },
 }
 
 /// `intent: "pay"`: one payer, one or more one-off payments (distinct payees).
@@ -176,6 +186,10 @@ pub struct PayRequest {
     /// The pipeline's suggested tag per payment (`tags[i]`), `None` for no suggestion. The
     /// card shows the default (a linked tag wins) and the user can change it.
     pub tags: Vec<Option<String>>,
+    /// The asset per payment (`assets[i]`, uppercased; D101). Empty: every payment is ETH.
+    /// A token payment's `amount_wei` is its amount written with 18 decimals; the engine
+    /// rescales it to the token's own decimals.
+    pub assets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +212,8 @@ pub struct RecurringRequest {
     pub align_days: u8,
     /// `batch_payer` only: of the cycles overdue at a run, pay only the latest.
     pub skip_missed: bool,
+    /// The pipeline's suggested tag per mandate (`tags[i]`); the card decides (D91, D99).
+    pub tags: Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,8 +270,26 @@ pub struct ResolvedTx {
     pub weekly_cap_wei: Option<U256>,
     /// Rolling 7-day total to this payee on this chain, including this transaction.
     pub week_total_wei: U256,
+    /// A token payment (D101). Then `amount_wei` is its ETH value at the Uniswap price,
+    /// which is what the caps and the ledger count; `token.units` is what is sent.
+    pub token: Option<TokenPay>,
     /// Non-empty only when the user overrode a cap with the policy password.
     pub cap_breaches: Vec<CapBreach>,
+    /// The paying wallet's own caps (D98), over every payee together.
+    pub wallet_tx_cap_wei: Option<U256>,
+    pub wallet_weekly_cap_wei: Option<U256>,
+    /// Rolling 7-day total from the wallet on this chain: what it paid, what its live
+    /// mandates can still collect, and every payment of this request.
+    pub wallet_week_total_wei: U256,
+}
+
+/// What a token payment sends, from the engine's token table (D101).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenPay {
+    pub symbol: String,
+    pub address: Address,
+    pub decimals: u8,
+    pub units: U256,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -263,6 +297,22 @@ pub struct ResolvedTx {
 pub enum CapKind {
     PerTx,
     Weekly,
+    /// The wallet's per-payment cap (D98).
+    WalletPerTx,
+    /// The wallet's weekly cap, every payee together (D98).
+    WalletWeekly,
+}
+
+impl CapKind {
+    /// How the user is told which cap it is.
+    pub fn label(self) -> &'static str {
+        match self {
+            CapKind::PerTx => "per-payment",
+            CapKind::Weekly => "weekly",
+            CapKind::WalletPerTx => "wallet per-payment",
+            CapKind::WalletWeekly => "wallet weekly",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

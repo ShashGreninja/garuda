@@ -226,6 +226,29 @@ pub enum Admin {
     /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
     /// run limits. Takes minutes.
     Calibrate,
+    /// Allows or stops EIP-7702 on wallet `payer` (D95). On shows the risks and asks twice;
+    /// both need the policy password.
+    Eip7702 {
+        payer: String,
+        on: bool,
+    },
+    /// How wallet `payer` batches: `contract` (its BatchPayer) or `7702` (the wallet runs the
+    /// BatchExecutor; needs the 7702 opt-in, D94, D95). The first choice needs no password;
+    /// changing it does (D46).
+    BatchMethod {
+        payer: String,
+        method: String,
+    },
+    /// Adds the ERC-20 at `address` on this network (D101): the engine reads its symbol and
+    /// decimals from the chain, shows them on a `Confirm`, then asks the policy password.
+    TokenAdd {
+        address: String,
+    },
+    /// The most a swap may lose to price movement, in basis points (D101; default 50).
+    /// Raising it needs the policy password; lowering it doesn't.
+    Slippage {
+        bps: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -237,11 +260,17 @@ pub enum Answer {
     Secret {
         secret: String,
     },
-    /// Approves a card with the keystore password and the user's tag changes, if any.
+    /// Approves a card with the keystore password and the user's changes, if any: tags,
+    /// the card's `items` left ticked (by index; absent = as the card ticked them), and
+    /// `separate` (one transaction per payment, when the card offers it, D96).
     Approve {
         secret: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<TagEdit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticked: Option<Vec<usize>>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        separate: bool,
     },
     Cancel,
     /// One of a `Stuck` prompt's `choices`.
@@ -264,6 +293,7 @@ pub struct TagEdit {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(clippy::large_enum_variant)]
 pub enum FromEngine {
     Ready {
         re: String,
@@ -296,6 +326,8 @@ pub enum FromEngine {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+// One message per line on the wire: the size of the card variant doesn't matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Prompt {
     /// The approval card. `Secret` (or `Approve`, with tag changes) with the payer's keystore
     /// password approves and signs; `Cancel` declines. `wrong_tries` counts wrong keystore
@@ -344,6 +376,22 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Engine-written lines the user can untick (a mandate matched by a name that matches
+    /// several). Approving acts on the ticked ones only (`Answer::Approve.ticked`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<CardItem>,
+    /// The card offers to send each payment as its own transaction instead of the saved
+    /// batching (D96). `separate_note` says what that costs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separate_note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardItem {
+    pub text: String,
+    /// Ticked unless the user unticks it.
+    pub ticked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -373,6 +421,10 @@ pub struct CardPayment {
     /// `tag` doesn't exist yet: approving creates it.
     #[serde(default)]
     pub tag_is_new: bool,
+    /// A token payment (D101): what is sent, e.g. `12.5 USDC`. `amount_eth` is then its
+    /// value at the Uniswap price, which the caps count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_amount: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,6 +443,10 @@ pub fn line<T: Serialize>(msg: &T) -> Vec<u8> {
 
 fn on() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[cfg(test)]

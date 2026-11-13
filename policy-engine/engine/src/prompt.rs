@@ -121,6 +121,12 @@ pub fn over_cap_warning(tx: &ResolvedTx, breaches: &[CapBreach]) {
                 fmt_eth(b.cap_wei),
                 fmt_eth(b.attempted_wei)
             ),
+            kind => eprintln!(
+                "   {} cap {} ETH, this wallet's total with this payment {} ETH ({over} ETH over)",
+                kind.label(),
+                fmt_eth(b.cap_wei),
+                fmt_eth(b.attempted_wei)
+            ),
         }
     }
     eprintln!("   If you didn't ask for this amount, cancel.\n");

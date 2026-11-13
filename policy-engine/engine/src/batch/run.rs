@@ -1471,7 +1471,11 @@ mod tests {
             tx_cap_wei: cap.map(U256::from),
             weekly_cap_wei: None,
             week_total_wei: U256::from(amount),
+            token: None,
             cap_breaches: vec![],
+            wallet_tx_cap_wei: None,
+            wallet_weekly_cap_wei: None,
+            wallet_week_total_wei: U256::ZERO,
         }
     }
 
@@ -1486,6 +1490,8 @@ mod tests {
             name: "savings".into(),
             address: Address::with_last_byte(0xaa),
             account: "savings".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
         };
         let eth = 1_000_000_000_000_000_000u64;
         let items = vec![

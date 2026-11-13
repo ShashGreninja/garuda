@@ -138,7 +138,7 @@ fn checks(tx: &ResolvedTx) -> Vec<String> {
         for b in &tx.cap_breaches {
             let label = match b.kind {
                 CapKind::PerTx => "per-transaction",
-                CapKind::Weekly => "weekly",
+                kind => kind.label(),
             };
             lines.push(format!(
                 "      {label} cap {} ETH, attempted {} ETH",

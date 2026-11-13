@@ -236,6 +236,10 @@ fn is_runtime_owned_by(code: &[u8], runtime_hex: &str, owner: Address) -> bool {
 pub const PAY_CHUNK_SIG: &str = "payChunk(bytes32,address[],uint256[],bool)";
 pub const CHUNK_PAID_SIG: &str = "ChunkPaid(bytes32,uint256,uint256,uint256)";
 pub const PAYMENT_FAILED_SIG: &str = "PaymentFailed(bytes32,uint256,address,uint256)";
+/// D96. `payTokenChunk(bytes32,address,address[],uint256[],bool)`, on both contracts.
+pub const PAY_TOKEN_CHUNK_SIG: &str = "payTokenChunk(bytes32,address,address[],uint256[],bool)";
+pub const TOKEN_CHUNK_PAID_SIG: &str = "TokenChunkPaid(bytes32,address,uint256,uint256,uint256)";
+pub const TOKEN_PAYMENT_FAILED_SIG: &str = "TokenPaymentFailed(bytes32,uint256,address,uint256)";
 
 pub fn selector(sig: &str) -> [u8; 4] {
     let h = keccak256(sig.as_bytes());
@@ -264,6 +268,48 @@ pub fn pay_chunk_calldata(chunk: B256, payments: &[(Address, U256)], atomic: boo
     out
 }
 
+/// ABI encoding of `payTokenChunk(chunk, token, to, amounts, atomic)` (D96).
+pub fn pay_token_chunk_calldata(
+    chunk: B256,
+    token: Address,
+    payments: &[(Address, U256)],
+    atomic: bool,
+) -> Vec<u8> {
+    let n = payments.len() as u64;
+    let word = |v: U256| v.to_be_bytes::<32>();
+    let mut out = Vec::with_capacity(pay_chunk_calldata_len(payments.len()) as usize + 32);
+    out.extend_from_slice(&selector(PAY_TOKEN_CHUNK_SIG));
+    out.extend_from_slice(chunk.as_slice());
+    out.extend_from_slice(B256::left_padding_from(token.as_slice()).as_slice());
+    // Head: chunk, token, offset of `to`, offset of `amounts`, atomic (5 words = 160 bytes).
+    out.extend_from_slice(&word(U256::from(160u64)));
+    out.extend_from_slice(&word(U256::from(160 + 32 + 32 * n)));
+    out.extend_from_slice(&word(U256::from(atomic as u64)));
+    out.extend_from_slice(&word(U256::from(n)));
+    for (to, _) in payments {
+        out.extend_from_slice(B256::left_padding_from(to.as_slice()).as_slice());
+    }
+    out.extend_from_slice(&word(U256::from(n)));
+    for (_, amount) in payments {
+        out.extend_from_slice(&word(*amount));
+    }
+    out
+}
+
+/// ERC-20 `transfer(to, amount)` and `approve(spender, amount)` calldata.
+pub fn erc20_call(sig: &str, who: Address, amount: U256) -> Vec<u8> {
+    let mut out = selector(sig).to_vec();
+    out.extend_from_slice(B256::left_padding_from(who.as_slice()).as_slice());
+    out.extend_from_slice(&amount.to_be_bytes::<32>());
+    out
+}
+
+pub const TRANSFER_SIG: &str = "transfer(address,uint256)";
+pub const APPROVE_SIG: &str = "approve(address,uint256)";
+/// An `approve` estimated while the allowance is 0 can run when it isn't, which costs more:
+/// never give one less than this.
+pub const APPROVE_GAS_FLOOR: u64 = 60_000;
+
 /// Selector, 4 head words, two lengths, 64 bytes a payee.
 pub fn pay_chunk_calldata_len(k: usize) -> u64 {
     4 + 6 * 32 + 64 * k as u64
@@ -285,8 +331,10 @@ pub fn chunk_outcome(
     emitter: Address,
     chunk: B256,
 ) -> Option<ChunkOutcome> {
-    let paid_topic = keccak256(CHUNK_PAID_SIG.as_bytes());
-    let failed_topic = keccak256(PAYMENT_FAILED_SIG.as_bytes());
+    // ETH and token chunks (D96) log the same words under their own events.
+    let paid_topics = [CHUNK_PAID_SIG, TOKEN_CHUNK_PAID_SIG].map(|s| keccak256(s.as_bytes()));
+    let failed_topics =
+        [PAYMENT_FAILED_SIG, TOKEN_PAYMENT_FAILED_SIG].map(|s| keccak256(s.as_bytes()));
     let word = |d: &[u8], i: usize| -> Option<U256> {
         d.get(i * 32..(i + 1) * 32).map(U256::from_be_slice)
     };
@@ -297,11 +345,12 @@ pub fn chunk_outcome(
         if l.address != emitter || l.topics.get(1) != Some(&chunk) {
             continue;
         }
-        if l.topics.first() == Some(&paid_topic) {
+        let topic = l.topics.first();
+        if topic.is_some_and(|t| paid_topics.contains(t)) {
             let paid = word(&l.data, 0)?;
             let nfail = word(&l.data, 1)?;
             summary = Some((u64::try_from(paid).ok()?, u64::try_from(nfail).ok()?));
-        } else if l.topics.first() == Some(&failed_topic) {
+        } else if topic.is_some_and(|t| failed_topics.contains(t)) {
             failed.push(u64::try_from(word(&l.data, 0)?).ok()?);
             failed_payees.push(Address::from_word(word(&l.data, 1)?.into()));
         }
@@ -322,11 +371,11 @@ mod tests {
     #[test]
     fn executor_address_is_the_documented_one() {
         // ARCHITECTURE.md and ISSUES.md I13 name this address; it moves with the bytecode
-        // (D49 added `payChunk`). `cast create2 --deployer <CREATE2_DEPLOYER> --salt 0x00..00
+        // (D49 added `payChunk`, D96 `payTokenChunk`). `cast create2 --deployer <CREATE2_DEPLOYER> --salt 0x00..00
         // --init-code <BatchExecutor.hex>` gives the same.
         assert_eq!(
             executor_address(),
-            address!("B26016289b4E1bbD38e252D2459f69cb3Ff3cc8A")
+            address!("5deE2a7E82Ae82593E1C5AF670647EBedE88883d")
         );
     }
 
@@ -357,6 +406,29 @@ mod tests {
         assert_eq!(
             pay_chunk_calldata(B256::ZERO, &[(a, U256::from(1u64)); 10], true).len() as u64,
             pay_chunk_calldata_len(10)
+        );
+    }
+
+    #[test]
+    fn token_calldata_matches_cast_abi_encoding() {
+        // `cast calldata "payTokenChunk(bytes32,address,address[],uint256[],bool)" 0x..07 0x..09
+        //   "[0x..01,0x..02]" "[5,7]" true` and `cast calldata "transfer(address,uint256)" 0x..01 5`
+        let a = Address::with_last_byte(1);
+        let b = Address::with_last_byte(2);
+        let got = hex::encode(pay_token_chunk_calldata(
+            B256::with_last_byte(7),
+            Address::with_last_byte(9),
+            &[(a, U256::from(5u64)), (b, U256::from(7u64))],
+            true,
+        ));
+        let w = |v: &str| format!("{v:0>64}");
+        let want = ["7", "9", "a0", "100", "1", "2", "1", "2", "2", "5", "7"]
+            .map(w)
+            .concat();
+        assert_eq!(got, format!("82a1e2f8{want}"));
+        assert_eq!(
+            hex::encode(erc20_call(TRANSFER_SIG, a, U256::from(5u64))),
+            format!("a9059cbb{}{}", w("1"), w("5"))
         );
     }
 

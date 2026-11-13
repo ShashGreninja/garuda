@@ -128,6 +128,8 @@ pub fn payer(cmd: PayerCmd, path: &Path) -> Result<()> {
                 name: name.clone(),
                 address,
                 account,
+                tx_cap_wei: None,
+                weekly_cap_wei: None,
             });
             store.save()?;
             println!("Saved wallet \"{name}\" = {address}");

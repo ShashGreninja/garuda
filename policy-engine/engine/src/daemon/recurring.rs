@@ -27,7 +27,7 @@ use crate::types::{Network, PayRequest, Payment, Receipt, RecurringMethod, Recur
 use crate::{cast, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, autopay, pay, sign, watch};
+use super::{Ctx, autopay, eip7702, pay, sign, tags, watch};
 
 /// Gas an EIP-7702 authorization costs on top of the call (PER_EMPTY_ACCOUNT_COST).
 const AUTH_GAS: u64 = 25_000;
@@ -322,7 +322,43 @@ pub(super) fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        items: Vec::new(),
+        separate_note: None,
     }
+}
+
+/// The tags a `recurring` card shows, one per new mandate (D99).
+pub struct Tagging<'a> {
+    pub picks: Vec<tags::Pick>,
+    pub txs: &'a [crate::types::ResolvedTx],
+    /// Every active tag, for the card's picker.
+    pub existing: Vec<String>,
+}
+
+/// After the mandates are logged: applies the user's tag changes, creates new tags and
+/// links, and saves each mandate's tag, which every cycle it pays then carries (D99).
+pub(super) fn finish_tags(
+    history: &mut storage::Writer,
+    net: &Network,
+    payer: &Payer,
+    mut t: Tagging,
+    edits: &[engine_proto::TagEdit],
+    rows: &[storage::MandateRow],
+) -> Result<Value, Stop> {
+    tags::edit(&mut t.picks, edits, history)?;
+    tags::commit(history, &t.picks, t.txs)?;
+    let mut out = Vec::new();
+    for (p, tx) in t.picks.iter().zip(t.txs) {
+        let addr = format!("{:#x}", tx.payee_address);
+        if let Some(m) = rows
+            .iter()
+            .find(|m| m.payee_address.eq_ignore_ascii_case(&addr))
+        {
+            history.set_mandate_tag(net.chain_id, payer.address, m.mandate_id, &p.tag)?;
+            out.push(json!({ "mandate_id": m.mandate_id, "tag": p.tag, "tag_source": p.source }));
+        }
+    }
+    Ok(Value::Array(out))
 }
 
 /// A `recurring` request: Cedar per mandate on its worst week, one card, one signature.
@@ -360,10 +396,24 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             })
             .collect(),
         tags: Vec::new(),
+        assets: Vec::new(),
     };
     let mut txs = pay::resolve_all(&as_pay, &payer, &store, net)?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
+    // The wallet's week: what it paid, what its live mandates can still collect, and the
+    // worst week of every new mandate together (D98).
+    let wallet_worst = (txs.iter().zip(&file.mandates)).fold(U256::ZERO, |s, (tx, m)| {
+        let worst = U256::from(worst_week(m.every, m.cycles));
+        s.saturating_add(tx.amount_wei.saturating_mul(worst - U256::from(1)))
+    });
+    let wallet_reserved = history.reserved_wallet(net.chain_id, payer.address, now)?;
+    for tx in txs.iter_mut() {
+        tx.wallet_week_total_wei = tx
+            .wallet_week_total_wei
+            .saturating_add(wallet_reserved)
+            .saturating_add(wallet_worst);
+    }
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {
         // The week counted: what was paid, what live mandates can still collect, and the
         // most this one can take in a week.
@@ -407,9 +457,12 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             fmt_eth(all)
         ));
     }
+    // Each mandate's tag is decided on the card as a payment's is (D91, D99).
+    let picks = tags::defaults(&history, &txs, &req.tags)?;
     let payments: Vec<CardPayment> = txs
         .iter()
-        .map(|t| CardPayment {
+        .zip(&picks)
+        .map(|(t, p)| CardPayment {
             payee_name: t.payee_name.clone(),
             payee_address: t.payee_address.to_string(),
             saved: t.payee_known,
@@ -418,13 +471,18 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             weekly_cap_eth: t.weekly_cap_wei.map(fmt_eth),
             week_total_eth: fmt_eth(t.week_total_wei),
             over_cap: !t.cap_breaches.is_empty(),
-            // Recurring cycles aren't tagged yet (D91): the request's tags must be null.
-            tag: String::new(),
-            tag_source: "none".into(),
-            suggested_tag: None,
-            tag_is_new: false,
+            tag: p.tag.clone(),
+            tag_source: p.source.into(),
+            suggested_tag: p.suggested.clone(),
+            tag_is_new: p.is_new,
+            token_amount: None,
         })
         .collect();
+    let tagging = Tagging {
+        picks,
+        txs: &txs,
+        existing: tags::existing(&ctx.db_path)?,
+    };
     let record = json!({
         "approver": c.peer,
         "request": sha256,
@@ -445,11 +503,22 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
                 record,
                 deposit_cycles: req.deposit_cycles,
                 terms: (req.align_days, req.skip_missed),
+                tagging,
             },
             (&mut store, &mut history),
         );
     }
 
+    // D95 and D94: payee-collected mandates need the wallet's 7702 opt-in, and a wallet
+    // that batches with 7702 can't take a second delegate.
+    eip7702::ensure(
+        c,
+        re,
+        &store,
+        &payer.name,
+        "recurring payments your payees collect",
+    )?;
+    eip7702::mandates_allowed(&store, &payer)?;
     let ch = chain(net);
     let exec = abi::mandate_executor_address();
     let exec_code = ch.code(exec)?;
@@ -566,7 +635,8 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     let mut card = card(net, &payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(lifetime);
     card.payments = payments;
-    let raws = pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |key| {
+    card.tags = tagging.existing.clone();
+    let (raws, edits) = pay::approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         plan.sign_all(key, net.chain_id)
     })?;
 
@@ -606,6 +676,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             ),
         ));
     }
+    let tagged = finish_tags(&mut history, net, &payer, tagging, &edits, &rows)?;
     let ids: Vec<u64> = rows.iter().map(|m| m.mandate_id).collect();
     Ok((
         format!(
@@ -616,7 +687,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        json!({ "tx_hash": setup, "mandates": rows }),
+        json!({ "tx_hash": setup, "mandates": rows, "tags": tagged }),
     ))
 }
 
@@ -628,7 +699,68 @@ pub enum Op {
     Revoke,
 }
 
-/// Pause, resume, cancel one mandate, or cancel all and remove the delegation, on a card.
+/// A change to some mandates of one wallet (the `mandate` intent, or one typed command).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    Pause,
+    /// `true`: cycles that fell due while paused can be collected too.
+    Resume(bool),
+    Cancel,
+}
+
+impl Action {
+    /// The states a mandate must be in for this change.
+    fn from(self) -> &'static [&'static str] {
+        match self {
+            Action::Pause => &["active"],
+            Action::Resume(_) => &["paused"],
+            Action::Cancel => &["active", "paused"],
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            Action::Pause => "Pause",
+            Action::Resume(_) => "Resume",
+            Action::Cancel => "Cancel",
+        }
+    }
+
+    fn call(self, id: u64) -> Vec<u8> {
+        match self {
+            Action::Pause => abi::mandate_call(PAUSE_SIG, id, None),
+            Action::Resume(missed) => abi::mandate_call(RESUME_SIG, id, Some(missed)),
+            Action::Cancel => abi::mandate_call(CANCEL_SIG, id, None),
+        }
+    }
+
+    fn note(self) -> &'static str {
+        match self {
+            Action::Pause => "The payee can't collect a paused mandate until you resume it.",
+            Action::Resume(true) => {
+                "Payments that fell due while it was paused can be collected too."
+            }
+            Action::Resume(false) => {
+                "Payments that fell due while it was paused are skipped for good."
+            }
+            Action::Cancel => "Cancelling is for good. Payments already collected stay paid.",
+        }
+    }
+}
+
+/// How a request names a mandate: its id, or its payee (an address from the saved payee
+/// list or the request, and the name as said, matched against the mandate's payee name).
+#[derive(Debug, Clone, PartialEq)]
+pub enum MandateRef {
+    Id(u64),
+    Payee {
+        label: String,
+        address: Option<Address>,
+    },
+}
+
+/// Pause, resume, cancel one mandate (a typed command), or cancel all and remove the
+/// delegation, on a card.
 pub fn change(
     c: &mut Conn,
     ctx: &Ctx,
@@ -636,6 +768,38 @@ pub fn change(
     store: &mut Store,
     payer_name: &str,
     op: Op,
+) -> Outcome {
+    let (action, id) = match op {
+        Op::Pause(id) => (Action::Pause, id),
+        Op::Resume(id, missed) => (Action::Resume(missed), id),
+        Op::Cancel(id) => (Action::Cancel, id),
+        Op::Revoke => return revoke(c, ctx, re, store, payer_name),
+    };
+    change_many(c, ctx, re, store, payer_name, action, &[MandateRef::Id(id)])
+}
+
+fn mandate_label(m: &storage::MandateRow) -> String {
+    format!(
+        "{} ({}) {} ETH {}",
+        m.payee_name.as_deref().unwrap_or("payee"),
+        m.payee_address,
+        fmt_eth(U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default()),
+        describe_every(m.every_days)
+    )
+}
+
+/// Applies `action` to every mandate `refs` names, on one card and one keystore password
+/// (D97). A ref matching one mandate is ticked on the card; a payee with several mandates
+/// lists each unticked, for the user to tick. Each mandate is one transaction: a self-call
+/// for a 7702 mandate, a call to the RecurringPayer for a deposit one (D87).
+pub fn change_many(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    store: &mut Store,
+    payer_name: &str,
+    action: Action,
+    refs: &[MandateRef],
 ) -> Outcome {
     let net = &ctx.net;
     let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {
@@ -648,139 +812,246 @@ pub fn change(
     // Logged changes first, so the refusals below see the chain's latest.
     scan(net, store, &mut history)?;
     let mine = history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?;
+    let ok = action.from();
+    // (mandate, ticked by default)
+    let mut picked: Vec<(storage::MandateRow, bool)> = Vec::new();
+    for r in refs {
+        let found: Vec<&storage::MandateRow> = match r {
+            MandateRef::Id(id) => {
+                let m = mine.iter().find(|m| m.mandate_id == *id).ok_or_else(|| {
+                    stop(
+                        "not_found",
+                        format!("\"{}\" has no mandate {id}", payer.name),
+                    )
+                })?;
+                if !ok.contains(&m.status.as_str()) {
+                    return Err(stop("bad_request", format!("mandate {id} is {}", m.status)));
+                }
+                vec![m]
+            }
+            MandateRef::Payee { label, address } => {
+                let hit: Vec<_> = mine
+                    .iter()
+                    .filter(|m| ok.contains(&m.status.as_str()))
+                    .filter(|m| {
+                        address.is_some_and(|a| {
+                            m.payee_address.eq_ignore_ascii_case(&format!("{a:#x}"))
+                        }) || m
+                            .payee_name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(label))
+                    })
+                    .collect();
+                if hit.is_empty() {
+                    return Err(stop(
+                        "not_found",
+                        format!(
+                            "\"{}\" has no {} mandate for {label}",
+                            payer.name,
+                            ok.join(" or ")
+                        ),
+                    ));
+                }
+                hit
+            }
+        };
+        let alone = found.len() == 1;
+        for m in found {
+            match picked
+                .iter_mut()
+                .find(|(p, _)| p.mandate_id == m.mandate_id)
+            {
+                // Named twice: ticked if either names it alone.
+                Some((_, t)) => *t |= alone,
+                None => picked.push((m.clone(), alone)),
+            }
+        }
+    }
     let ch = chain(net);
-    // A RecurringPayer mandate is changed by a call to its contract (D87); the rest, and a
-    // revoke, by a self-call to the delegated wallet.
-    let id = match op {
-        Op::Pause(id) | Op::Resume(id, _) | Op::Cancel(id) => Some(id),
-        Op::Revoke => None,
-    };
-    let held_by = id
-        .and_then(|id| mine.iter().find(|m| m.mandate_id == id))
-        .and_then(|m| m.contract_address.clone());
-    let target: Address = match &held_by {
-        Some(a) => a.parse().map_err(|_| {
-            stop(
-                "bad_request",
-                format!("mandate contract {a} is not an address"),
-            )
-        })?,
-        None => payer.address,
-    };
-    let mine: Vec<storage::MandateRow> = match held_by {
-        Some(_) => mine,
-        None => mine
-            .into_iter()
-            .filter(|m| m.contract_address.is_none())
-            .collect(),
-    };
-    if target == payer.address && !matches!(payer_code(&ch, &payer)?, Code::Ours) {
+    let mut targets = Vec::with_capacity(picked.len());
+    for (m, _) in &picked {
+        targets.push(match &m.contract_address {
+            Some(a) => a.parse::<Address>().map_err(|_| {
+                stop(
+                    "bad_request",
+                    format!("mandate contract {a} is not an address"),
+                )
+            })?,
+            None => payer.address,
+        });
+    }
+    if targets.contains(&payer.address) && !matches!(payer_code(&ch, &payer)?, Code::Ours) {
         return Err(stop(
             "not_found",
             format!("\"{}\" has no recurring payments set up", payer.name),
         ));
     }
-    let find = |id: u64, ok: &[&str]| -> Result<storage::MandateRow, Stop> {
-        let m = mine.iter().find(|m| m.mandate_id == id).ok_or_else(|| {
-            stop(
-                "not_found",
-                format!("\"{}\" has no mandate {id}", payer.name),
-            )
-        })?;
-        if !ok.contains(&m.status.as_str()) {
-            return Err(stop("bad_request", format!("mandate {id} is {}", m.status)));
-        }
-        Ok(m.clone())
-    };
-    let label = |m: &storage::MandateRow| {
+    let mut gases = Vec::with_capacity(picked.len());
+    for ((m, _), to) in picked.iter().zip(&targets) {
+        let data = action.call(m.mandate_id);
+        gases.push(with_margin(ch.estimate(
+            *to,
+            &data,
+            U256::ZERO,
+            payer.address,
+        )?));
+    }
+    let fee = max_fee(&ch)?;
+    let tip = cast::priority_fee(net, fee)?;
+    let gas_total: u64 = gases.iter().sum();
+    let balance = ch.balance(payer.address)?;
+    let mut notes = vec![
         format!(
-            "{} ({}) {} ETH {}",
-            m.payee_name.as_deref().unwrap_or("payee"),
-            m.payee_address,
-            fmt_eth(U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default()),
-            describe_every(m.every_days)
-        )
-    };
-    let (data, what, mut notes) = match op {
-        Op::Pause(id) => {
-            let m = find(id, &["active"])?;
-            (
-                abi::mandate_call(PAUSE_SIG, id, None),
-                format!("Pausing mandate {id}"),
-                vec![format!("Pause mandate {id}: {}", label(&m)), "The payee can't collect until you resume it.".into()],
-            )
-        }
-        Op::Resume(id, missed) => {
-            let m = find(id, &["paused"])?;
-            (
-                abi::mandate_call(RESUME_SIG, id, Some(missed)),
-                format!("Resuming mandate {id}"),
-                vec![
-                    format!("Resume mandate {id}: {}", label(&m)),
-                    if missed {
-                        "Payments that fell due while it was paused can be collected too.".into()
-                    } else {
-                        "Payments that fell due while it was paused are skipped for good.".into()
-                    },
-                ],
-            )
-        }
-        Op::Cancel(id) => {
-            let m = find(id, &["active", "paused"])?;
-            (
-                abi::mandate_call(CANCEL_SIG, id, None),
-                format!("Cancelling mandate {id}"),
-                vec![format!("Cancel mandate {id} for good: {}", label(&m)), "Payments already collected stay paid.".into()],
-            )
-        }
-        Op::Revoke => (
-            abi::selector(CANCEL_ALL_SIG).to_vec(),
-            "Cancelling every mandate".to_string(),
-            vec![
-                "Cancel every recurring payment of this wallet, then remove its EIP-7702 delegation (two transactions).".into(),
-            ],
+            "{} {} recurring payment(s), one transaction each.",
+            action.verb(),
+            picked.len()
         ),
-    };
+        action.note().into(),
+    ];
+    if picked.iter().any(|(_, t)| !t) {
+        notes.push(
+            "A payee named in the request has several mandates: tick the ones to change.".into(),
+        );
+    }
+    let mut card = card(
+        net,
+        &payer,
+        balance,
+        U256::from(gas_total).saturating_mul(fee),
+        notes,
+    );
+    card.items = picked
+        .iter()
+        .map(|(m, t)| engine_proto::CardItem {
+            text: format!(
+                "{} mandate {}: {}",
+                action.verb(),
+                m.mandate_id,
+                mandate_label(m)
+            ),
+            ticked: *t,
+        })
+        .collect();
+    let (mut whats, mut changed) = (Vec::new(), Vec::new());
+    let (raws, _) = pay::approve_full(c, (re, &ctx.store_path), &payer, card, |key, ans| {
+        let nonce = cast::nonce(net, payer.address)?;
+        let mut raws = Vec::with_capacity(ans.ticked.len());
+        for (n, &i) in ans.ticked.iter().enumerate() {
+            let id = picked[i].0.mandate_id;
+            let u = cast::mktx_call(
+                net,
+                payer.address,
+                Some(targets[i]),
+                &action.call(id),
+                U256::ZERO,
+                gases[i],
+                fee,
+                tip,
+                nonce + n as u64,
+            )?;
+            raws.push(sign::sign(key, &u).map_err(|e| stop("signing_failed", format!("{e:#}")))?);
+            whats.push(format!("{} mandate {id}", action.verb()));
+            changed.push(id);
+        }
+        Ok(raws)
+    })?;
+    let record = json!({ "approver": c.peer });
+    let receipts = send_all(
+        c,
+        ctx,
+        re,
+        (&mut history, store),
+        &payer,
+        &raws,
+        &whats,
+        &record,
+    )?;
+    scan(net, store, &mut history)?;
+    let hashes: Vec<&str> = receipts.iter().map(|r| r.tx_hash.as_str()).collect();
+    Ok((
+        format!(
+            "{} mandate(s) changed ({})",
+            changed.len(),
+            hashes.join(", ")
+        ),
+        json!({
+            "tx_hash": hashes.last().copied().unwrap_or_default(),
+            "tx_hashes": hashes,
+            "changed": changed,
+            "mandates": history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?,
+        }),
+    ))
+}
+
+/// Cancels every mandate of the wallet, then removes its EIP-7702 delegation: two
+/// transactions on one card.
+fn revoke(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store, payer_name: &str) -> Outcome {
+    let net = &ctx.net;
+    let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {
+        stop(
+            "unknown_payer",
+            format!("no wallet called \"{payer_name}\""),
+        )
+    })?;
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    scan(net, store, &mut history)?;
+    // Deposit mandates live in the RecurringPayer, which a revoke doesn't touch.
+    let mine: Vec<storage::MandateRow> = history
+        .mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?
+        .into_iter()
+        .filter(|m| m.contract_address.is_none())
+        .collect();
+    let ch = chain(net);
+    if !matches!(payer_code(&ch, &payer)?, Code::Ours) {
+        return Err(stop(
+            "not_found",
+            format!("\"{}\" has no recurring payments set up", payer.name),
+        ));
+    }
+    let data = abi::selector(CANCEL_ALL_SIG).to_vec();
+    let mut notes = vec![
+        "Cancel every recurring payment of this wallet, then remove its EIP-7702 delegation (two transactions).".to_string(),
+    ];
+    for m in mine
+        .iter()
+        .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
+    {
+        notes.push(format!("Mandate {}: {}", m.mandate_id, mandate_label(m)));
+    }
     let fee = max_fee(&ch)?;
     let tip = cast::priority_fee(net, fee)?;
     let nonce = cast::nonce(net, payer.address)?;
-    let gas = with_margin(ch.estimate(target, &data, U256::ZERO, payer.address)?);
-    let mut plan = Plan {
+    let gas = with_margin(ch.estimate(payer.address, &data, U256::ZERO, payer.address)?);
+    let plan = Plan {
         payer: &payer,
         nonce,
         fee,
         tip,
-        txs: vec![Unsigned::Ready(cast::mktx_call(
-            net,
-            payer.address,
-            Some(target),
-            &data,
-            U256::ZERO,
-            gas,
-            fee,
-            tip,
-            nonce,
-        )?)],
+        txs: vec![
+            Unsigned::Ready(cast::mktx_call(
+                net,
+                payer.address,
+                Some(payer.address),
+                &data,
+                U256::ZERO,
+                gas,
+                fee,
+                tip,
+                nonce,
+            )?),
+            Unsigned::SetCode {
+                to: payer.address,
+                data: Vec::new(),
+                gas: REVOKE_GAS,
+                delegate_to: Address::ZERO,
+            },
+        ],
     };
-    let mut whats = vec![what];
-    let mut gas_total = gas;
-    if matches!(op, Op::Revoke) {
-        plan.txs.push(Unsigned::SetCode {
-            to: payer.address,
-            data: Vec::new(),
-            gas: REVOKE_GAS,
-            delegate_to: Address::ZERO,
-        });
-        gas_total += REVOKE_GAS;
-        whats.push("Removing the EIP-7702 delegation".into());
-        for m in mine
-            .iter()
-            .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
-        {
-            notes.push(format!("Mandate {}: {}", m.mandate_id, label(m)));
-        }
-    }
-    let max_cost = U256::from(gas_total).saturating_mul(fee);
+    let whats = [
+        "Cancelling every mandate".to_string(),
+        "Removing the EIP-7702 delegation".to_string(),
+    ];
+    let max_cost = U256::from(gas + REVOKE_GAS).saturating_mul(fee);
     let balance = ch.balance(payer.address)?;
     let card = card(net, &payer, balance, max_cost, notes);
     let raws = pay::approve_with_key(c, (re, &ctx.store_path), &payer, card, |key| {
@@ -802,40 +1073,33 @@ pub fn change(
         .last()
         .map(|r| r.tx_hash.clone())
         .unwrap_or_default();
-    if matches!(op, Op::Revoke) {
-        let at = store::now();
-        let cost = receipts.last().map(gas_cost);
-        for m in &mine {
-            history.mandate_event(
-                (net.chain_id, &m.payer_address),
-                m.mandate_id,
-                "revoked",
-                &hash,
-                cost,
-                c.peer.as_deref(),
-                at,
-            )?;
-        }
-        if !ch.code(payer.address)?.is_empty() {
-            return Err(stop(
-                "unknown_outcome",
-                format!("{hash} was mined but the wallet still has code"),
-            ));
-        }
-        return Ok((
-            format!(
-                "every mandate of \"{}\" cancelled and the delegation removed",
-                payer.name
-            ),
-            json!({ "tx_hash": hash }),
+    let at = store::now();
+    let cost = receipts.last().map(gas_cost);
+    for m in &mine {
+        history.mandate_event(
+            (net.chain_id, &m.payer_address),
+            m.mandate_id,
+            "revoked",
+            &hash,
+            cost,
+            c.peer.as_deref(),
+            at,
+        )?;
+    }
+    if !ch.code(payer.address)?.is_empty() {
+        return Err(stop(
+            "unknown_outcome",
+            format!("{hash} was mined but the wallet still has code"),
         ));
     }
     Ok((
-        format!("done ({hash})"),
-        json!({ "tx_hash": hash, "mandates": history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))? }),
+        format!(
+            "every mandate of \"{}\" cancelled and the delegation removed",
+            payer.name
+        ),
+        json!({ "tx_hash": hash }),
     ))
 }
-
 pub(super) fn gas_cost(r: &Receipt) -> U256 {
     U256::from(r.gas_used).saturating_mul(r.gas_price_wei.unwrap_or_default())
 }
@@ -1118,8 +1382,9 @@ fn apply(
             block_time: time,
         })?;
         let payee: Address = m.payee_address.parse()?;
+        let payer: Address = m.payer_address.parse()?;
         let added = store.add_cycle(
-            net.chain_id,
+            (net.chain_id, payer),
             payee,
             amount,
             due_day as u64 * SECS_PER_DAY,

@@ -182,6 +182,117 @@ pub fn by_hash(
     ))
 }
 
+/// `tx_control` with target `"stuck"`: every payment the daemon sent that is still pending on
+/// this network, walked in nonce order (lowest first, per wallet, since an account's nonces
+/// are mined in order), each on the watchdog's own `Stuck` prompt (D83, D97). `wait` leaves
+/// it and goes on; `stop` ends the walk. `asked` is what the request asked for, said on
+/// each prompt; the user still picks.
+pub fn walk_stuck(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    store: &Store,
+    asked: &str,
+) -> super::conn::Outcome {
+    let net = &ctx.net;
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    let rows = history.pending(net.chain_id, 0)?;
+    // One entry per transaction: (payer, nonce, first hash, its payments).
+    let mut txs: Vec<(String, u64, String, Vec<storage::PendingTx>)> = Vec::new();
+    for r in rows {
+        if let Some(t) = txs.iter_mut().find(|t| t.2 == r.tx_hash) {
+            t.3.push(r);
+            continue;
+        }
+        let Some((_, sent)) = history.broadcasts(&r.tx_hash)? else {
+            continue;
+        };
+        let Some(fees) = sent.last().and_then(|(_, _, raw)| sign::priced(raw).ok()) else {
+            continue;
+        };
+        txs.push((
+            r.payer_address.to_ascii_lowercase(),
+            fees.nonce,
+            r.tx_hash.clone(),
+            vec![r],
+        ));
+    }
+    if txs.is_empty() {
+        return Err(stop(
+            "not_pending",
+            format!("no payment the daemon sent is pending on {}", net.name),
+        ));
+    }
+    txs.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    let n = txs.len();
+    let mut done = Vec::new();
+    let mut failed = Vec::new();
+    for (k, (payer_addr, nonce, first, payments)) in txs.iter().enumerate() {
+        let Some(payer) = store
+            .data
+            .payers
+            .iter()
+            .find(|p| p.address.to_string().eq_ignore_ascii_case(payer_addr))
+            .cloned()
+        else {
+            continue;
+        };
+        // Settled since the list was read (an earlier replacement mined it).
+        if pending_rows(&history, ctx, first)?.is_empty() {
+            continue;
+        }
+        let mut lines = vec![format!(
+            "Pending payment {} of {n}, from \"{}\" (nonce {nonce})",
+            k + 1,
+            payer.name
+        )];
+        for p in payments {
+            lines.push(format!(
+                "{} ETH to {}",
+                fmt_eth(U256::from_str_radix(&p.amount_wei, 10).unwrap_or_default()),
+                p.payee_name.as_deref().unwrap_or(&p.payee_address)
+            ));
+        }
+        lines.push(format!("First sent as {first}"));
+        if let Ok(m) = cast::mined_nonce(net, payer.address)
+            && m < *nonce
+        {
+            lines.push(format!(
+                "It waits for nonce {m}, an earlier transaction of this wallet"
+            ));
+        }
+        lines.push(format!(
+            "You asked to {} stuck payments",
+            asked.replace('_', " ")
+        ));
+        let choices = ["wait", "speed_up", "cancel", "stop"]
+            .map(String::from)
+            .to_vec();
+        match c.ask(re, Prompt::Stuck { lines, choices })? {
+            Answer::Choice { choice } if choice == "speed_up" || choice == "cancel" => {
+                match replace(c, ctx, re, &mut history, &payer, first, choice == "cancel") {
+                    Ok(new) => done.push(serde_json::json!({
+                        "first_hash": first, "tx_hash": new, "action": choice, "nonce": nonce,
+                    })),
+                    Err(e) => failed.push(serde_json::json!({
+                        "first_hash": first, "action": choice, "error": e.message,
+                    })),
+                }
+            }
+            Answer::Choice { choice } if choice == "wait" => {}
+            _ => break,
+        }
+    }
+    Ok((
+        format!(
+            "{} replacement(s) sent, {} failed; reconcile settles each payment by whichever transaction is mined",
+            done.len(),
+            failed.len()
+        ),
+        serde_json::json!({ "replaced": done, "failed": failed }),
+    ))
+}
+
 fn pending_rows(
     history: &storage::Writer,
     ctx: &Ctx,
@@ -312,6 +423,8 @@ fn replace(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        items: Vec::new(),
+        separate_note: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let signed = &signed[0];

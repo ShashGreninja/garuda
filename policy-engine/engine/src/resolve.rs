@@ -50,7 +50,13 @@ pub fn build(
         week_total_wei: data
             .week_total(payee_address, chain_id, now)
             .saturating_add(amount_wei),
+        token: None,
         cap_breaches: vec![],
+        wallet_tx_cap_wei: payer.tx_cap_wei,
+        wallet_weekly_cap_wei: payer.weekly_cap_wei,
+        wallet_week_total_wei: data
+            .wallet_week_total(payer.address, chain_id, now)
+            .saturating_add(amount_wei),
     }
 }
 
@@ -85,6 +91,7 @@ pub fn resolve(req: &PayRequest, store: &mut Store, chain_id: u64) -> Result<Vec
             store::now(),
         ));
     }
+    crate::caps::add_request_to_wallet_totals(&mut txs);
     Ok(txs)
 }
 
@@ -202,11 +209,14 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            payer: None,
         });
         let payer = Payer {
             name: "savings".into(),
             address: Address::repeat_byte(1),
             account: "savings-ks".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
         };
         let saved = d.payees[0].clone();
         let tx = build(&payer, a, Some(&saved), U256::from(2u64), &d, 7, 200);
@@ -238,6 +248,8 @@ mod tests {
             name: "savings".into(),
             address: Address::repeat_byte(1),
             account: "savings".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
         });
         let pay = |payees: Vec<PayeeRef>| PayRequest {
             payer: "savings".into(),
@@ -249,6 +261,7 @@ mod tests {
                 })
                 .collect(),
             tags: Vec::new(),
+            assets: Vec::new(),
         };
         let alice = PayeeRef::Name("alice".into());
         let alice_addr = PayeeRef::Address(Address::repeat_byte(0xa));

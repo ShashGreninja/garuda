@@ -288,6 +288,7 @@ fn stuck_payment(home: &Path) {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: &[storage::DEFAULT_TAG.to_string()],
+            token: None,
         })
         .unwrap();
     let mut s = store::Store::open(&home.join("state/store.json")).unwrap();
@@ -303,6 +304,7 @@ fn stuck_payment(home: &Path) {
         overridden: false,
         request: None,
         history_id: Some(row),
+        payer: None,
     });
     s.save().unwrap();
 }
@@ -522,6 +524,8 @@ fn daemon_end_to_end() {
             tag: "new1".into(),
             link: true,
         }],
+        ticked: None,
+        separate: false,
     };
     let (ok, code, data) = done(c.answer(&p, edit));
     assert!(ok, "{code} {data}");
@@ -579,6 +583,7 @@ fn daemon_end_to_end() {
         matches!(prompt(&p), Prompt::Password { details, .. } if details[0].contains("weekly"))
     );
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    config_d98(&mut c);
 
     // A linked payee keeps its tag by default and the suggestion is shown beside it; a declined
     // card creates no tag.
@@ -870,9 +875,271 @@ fn daemon_end_to_end() {
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+    batching_7702(&mut c, &url, &home.0, payer);
+    tokens_on_anvil(&mut c, &url);
 }
 
 /// Sets the saved batching mode (the policy password is asked).
+/// D98: the config changes that were Parsed-only. A wallet's own caps cover every payee
+/// together; tags and payees can be renamed; a tag can be hidden from a prompt.
+fn config_d98(c: &mut Client) {
+    let config = |changes: Value| json!({"intent": "config", "changes": changes});
+    let yes_with_password = |c: &mut Client, p: &FromEngine| {
+        assert!(
+            matches!(prompt(p), Prompt::Confirm { lines } if lines[0].needs_password),
+            "{p:?}"
+        );
+        let p = c.answer(p, Answer::Yes);
+        done(c.answer(&p, secret(POLICY_PASSWORD)))
+    };
+    // A first cap tightens policy: no password.
+    let p = c.submit(config(json!([
+        {"change": "wallet_set_cap", "name": "savings", "tx_cap": "0.005"}
+    ])));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let (_, _, caps) = done(c.query(Query::Caps));
+    assert_eq!(caps["wallets"][0]["tx_cap_eth"], "0.005", "{caps}");
+    // A payment under the payee's caps but over the wallet's asks for the password.
+    let p = c.submit(pay("0.01"));
+    assert!(
+        matches!(prompt(&p), Prompt::Password { details, .. }
+            if details.len() == 1 && details[0].contains("wallet per-payment")),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // Removing it loosens policy: the password.
+    let p = c.submit(config(json!([
+        {"change": "wallet_set_cap", "name": "savings", "tx_cap": "none"}
+    ])));
+    let (ok, code, _) = yes_with_password(c, &p);
+    assert!(ok, "{code}");
+    let (_, _, caps) = done(c.query(Query::Caps));
+    assert!(caps["wallets"][0]["tx_cap_eth"].is_null(), "{caps}");
+
+    // A tag renamed, then hidden; `uncategorized` can't be either.
+    let p = c.submit(config(json!([
+        {"change": "tag_add", "name": "old"},
+        {"change": "tag_add", "name": "spare"}
+    ])));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let p = c.submit(config(json!([
+        {"change": "tag_rename", "name": "old", "new_name": "fresh"},
+        {"change": "tag_remove", "name": "spare"}
+    ])));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let names = tag_names(c);
+    assert!(names.contains(&"fresh".to_string()), "{names:?}");
+    assert!(!names.contains(&"old".to_string()), "{names:?}");
+    let (_, _, tags) = done(c.query(Query::Tags));
+    assert!(
+        tags.to_string().contains("\"spare\""),
+        "a hidden tag is still listed: {tags}"
+    );
+    for bad in [
+        json!([{"change": "tag_rename", "name": "uncategorized", "new_name": "misc"}]),
+        json!([{"change": "tag_rename", "name": "fresh", "new_name": "rent"}]),
+        json!([{"change": "tag_remove", "name": "nothing"}]),
+    ] {
+        let (ok, code, _) = done(c.submit(config(bad.clone())));
+        assert!(!ok && code != "declined", "{bad} {code}");
+    }
+
+    // A payee renamed and back: each time the password, as a new name looks trusted.
+    for (from, to) in [("vinay", "vin"), ("vin", "vinay")] {
+        let p = c.submit(config(json!([
+            {"change": "payee_rename", "name": from, "new_name": to}
+        ])));
+        let (ok, code, _) = yes_with_password(c, &p);
+        assert!(ok, "{code}");
+    }
+    let (_, _, dir) = done(c.query(Query::Directory));
+    assert_eq!(dir["payees"][0]["name"], "vinay", "{dir}");
+}
+
+/// D94-D96: one-off batches through the wallet itself under EIP-7702 (opted in by
+/// `recurring`), the one-transaction-per-payment switch on the card, and the one-delegate
+/// rule. Runs after `recurring` revoked its 7702 mandates.
+fn batching_7702(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    use policy_engine::batch::abi;
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let pay_to = |amounts: &[&str]| json!({"intent": "pay", "payer": "savings", "payees": [carol, dave], "amounts": amounts});
+    let wallet = payer.to_string();
+    set_mode(c, "B");
+    let p = c.admin(Admin::BatchMethod {
+        payer: "savings".into(),
+        method: "7702".into(),
+    });
+    // A first choice of method needs no password.
+    let (ok, code, _) = done(p);
+    assert!(ok, "{code}");
+
+    // The one-time setup card: deploy the shared BatchExecutor, delegate the wallet.
+    let p = c.submit(pay_to(&["0.001", "0.002"]));
+    let notes = card_notes(&p);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("deploys the shared BatchExecutor")),
+        "{notes:?}"
+    );
+    let p = c.answer(&p, secret(KEYSTORE_PASSWORD));
+    assert_eq!(
+        cast(&["code", &wallet, "--rpc-url", url]),
+        format!(
+            "0xef0100{}",
+            alloy_primitives::hex::encode(abi::executor_address())
+        )
+    );
+    // The payments' card: one self-call pays both; the card offers one each instead.
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(card.separate_note.is_some(), "{card:?}");
+    let before = (balance(url, carol), balance(url, dave));
+    let (ok, why, data) = approve(c, &p);
+    assert!(ok, "{why} {data}");
+    assert_eq!(
+        data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"],
+        "{data}"
+    );
+    assert_eq!(
+        (
+            balance(url, carol) - before.0,
+            balance(url, dave) - before.1
+        ),
+        (
+            U256::from(1_000_000_000_000_000u64),
+            U256::from(2_000_000_000_000_000u64)
+        )
+    );
+    let hash = data["txs"][0]["tx_hash"].as_str().unwrap();
+    let (_, _, tx) = done(c.query(Query::Tx { hash: hash.into() }));
+    assert_eq!(tx["transaction"]["status"], "sent", "{tx}");
+
+    // The same request, switched on the card to one transaction per payment.
+    let p = c.submit(pay_to(&["0.001", "0.001"]));
+    let one_each = Answer::Approve {
+        secret: KEYSTORE_PASSWORD.into(),
+        tags: vec![],
+        ticked: None,
+        separate: true,
+    };
+    let (ok, why, data) = done(c.answer(&p, one_each));
+    assert!(ok, "{why} {data}");
+    assert_ne!(
+        data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"],
+        "{data}"
+    );
+
+    // One delegate per wallet: payee-collected mandates are refused while it batches with
+    // 7702 (D94); the deposit method is still open.
+    let start = policy_engine::batch::mandate::fmt_day(policy_engine::batch::mandate::today());
+    let rec = json!({"intent": "recurring", "payer": "savings", "payees": [carol],
+        "amounts": ["0.001"], "starts": [start], "every": ["week"], "counts": [1], "caps": ["0.001"]});
+    assert_eq!(done(c.submit(rec)).1, "refused");
+    // Back to the BatchPayer: changing a saved method takes the password.
+    let p = c.admin(Admin::BatchMethod {
+        payer: "savings".into(),
+        method: "contract".into(),
+    });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    let _ = home;
+}
+
+/// D101 on a plain anvil: a token is added from the chain's own answers (a confirm, then the
+/// policy password); with no Uniswap here nothing can be priced, so a token payment, a rate
+/// and a swap are refused, never let through uncapped. The slippage setting is checked too.
+/// Priced paths run in `tests/sepolia_fork.rs`.
+fn tokens_on_anvil(c: &mut Client, url: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts");
+    let out = Command::new("forge")
+        .args(["inspect", "TestToken", "bytecode"])
+        .current_dir(&dir)
+        .output()
+        .expect("running forge");
+    assert!(out.status.success(), "forge inspect TestToken");
+    // constructor(bool quiet = false)
+    let init = format!("{}{:064x}", String::from_utf8_lossy(&out.stdout).trim(), 0);
+    let deployer = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+    let receipt: Value = serde_json::from_str(&cast(&[
+        "send",
+        "--unlocked",
+        "--from",
+        deployer,
+        "--json",
+        "--rpc-url",
+        url,
+        "--create",
+        &init,
+    ]))
+    .unwrap();
+    let token = receipt["contractAddress"].as_str().unwrap().to_string();
+
+    let p = c.admin(Admin::TokenAdd {
+        address: token.clone(),
+    });
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(lines[0].text.contains("TST"), "{lines:?}");
+    assert!(lines[1].text.starts_with("6 decimals"), "{lines:?}");
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    let (ok, code, data) = done(c.answer(&p, secret(POLICY_PASSWORD)));
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["symbol"], "TST");
+    // The same token, or a contract without code, is refused before any prompt.
+    assert_eq!(
+        done(c.admin(Admin::TokenAdd { address: token })).1,
+        "bad_request"
+    );
+    assert_eq!(
+        done(c.admin(Admin::TokenAdd {
+            address: "0x000000000000000000000000000000000000dEaD".into()
+        }))
+        .1,
+        "bad_request"
+    );
+
+    // Nothing to price TST with on anvil: refused, not paid uncapped.
+    let pay = json!({"intent": "pay", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["1.5"], "assets": ["TST"]});
+    assert_eq!(done(c.submit(pay)).1, "unsupported");
+    let more_decimals = json!({"intent": "pay", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["1.0000001"], "assets": ["TST"]});
+    assert_eq!(done(c.submit(more_decimals)).1, "bad_request");
+    let unknown = json!({"intent": "pay", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["1"], "assets": ["NOPE"]});
+    assert_eq!(done(c.submit(unknown)).1, "unknown_token");
+    let rate = json!({"intent": "rate", "base": "ETH", "quote": "TST"});
+    assert_eq!(done(c.submit(rate)).1, "unsupported");
+    let swap = json!({"intent": "swap", "payer": "savings", "sell": "ETH", "buy": "TST",
+        "exact": "sell", "amount": "0.01"});
+    assert_eq!(done(c.submit(swap)).1, "unsupported");
+    // Recurring payments stay ETH only (INADEQUACIES #57).
+    let start = policy_engine::batch::mandate::fmt_day(policy_engine::batch::mandate::today());
+    let rec = json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["1"], "starts": [start], "every": ["week"], "counts": [1], "caps": ["1"],
+        "assets": ["TST"]});
+    assert_eq!(done(c.submit(rec)).1, "unsupported");
+
+    // Slippage: raising it loosens policy (the password); lowering it doesn't.
+    let p = c.admin(Admin::Slippage { bps: 100 });
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    assert!(done(c.admin(Admin::Slippage { bps: 30 })).0);
+    assert_eq!(
+        done(c.admin(Admin::Slippage { bps: 5000 })).1,
+        "bad_request"
+    );
+}
+
 fn set_mode(c: &mut Client, mode: &str) {
     let p = c.admin(Admin::BatchMode { mode: mode.into() });
     assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
@@ -1253,13 +1520,22 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let (ok, code, _) = done(choose(c, &p, "stop"));
     assert!(!ok && code == "unknown_outcome");
     pending_under(&first);
-    let card = c.admin(Admin::SpeedUp {
-        hash: first.clone(),
-    });
+    // From a prompt (D97): `tx_control` "stuck" walks the pending payments in nonce order
+    // on the watchdog's prompt; earlier scenarios' leftovers are waited past.
+    let mut p = c.submit(json!({"intent": "tx_control", "action": "speed_up", "target": "stuck"}));
+    let card = loop {
+        let Prompt::Stuck { lines, .. } = prompt(&p) else {
+            panic!("{p:?}")
+        };
+        if lines.iter().any(|l| l.contains(&first)) {
+            break choose(c, &p, "speed_up");
+        }
+        p = choose(c, &p, "wait");
+    };
     assert_eq!(broadcasts(home, &first), ["original"]);
     let (ok, code, data) = approve(c, &card);
     assert!(ok, "{code} {data}");
-    let fast = data["tx_hash"].as_str().unwrap().to_string();
+    let fast = data["replaced"][0]["tx_hash"].as_str().unwrap().to_string();
     assert_eq!(broadcasts(home, &first), ["original", "speed_up"]);
     pending_under(&first);
     rpc(&["evm_mine"]);
@@ -1276,9 +1552,14 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert_eq!(ledger_last(), ("sent".into(), Some(fast)));
     // Nothing left to speed up.
     assert_eq!(
-        done(c.admin(Admin::SpeedUp { hash: first })).1,
+        done(c.admin(Admin::SpeedUp {
+            hash: first.clone()
+        }))
+        .1,
         "not_pending"
     );
+    let by_hash = json!({"intent": "tx_control", "action": "cancel", "target": first});
+    assert_eq!(done(c.submit(by_hash)).1, "not_pending");
 }
 
 /// `ClearPending` runs reconcile, and so the mandate scan. Payments left from earlier
@@ -1407,10 +1688,48 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
 
     // 1. Create: two payees, one card, one keystore password. The first time on a chain the
     // shared MandateExecutor is deployed in the same approval.
+    // A suggested tag on the first, none on the second (D99).
     let req = json!({"intent": "recurring", "payer": "savings", "payees": [carol, dave],
         "amounts": ["0.001", "0.002"], "starts": [start, start], "every": ["week", "day"],
-        "counts": [4, 3], "caps": ["0.001", "0.002"]});
+        "counts": [4, 3], "caps": ["0.001", "0.002"], "tags": ["bills", null]});
+    // 0. EIP-7702 is a per-wallet opt-in (D95): the first need asks, with the risks, twice.
+    // A "no" is saved; then only `eip7702 on`, with the policy password, allows it.
+    let p = c.submit(req.clone());
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(
+        lines.iter().any(|l| l.text.contains("can move everything")),
+        "{lines:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    assert_eq!(done(c.submit(req.clone())).1, "refused");
+    let p = c.admin(Admin::Eip7702 {
+        payer: "savings".into(),
+        on: true,
+    });
+    let p = c.answer(&p, Answer::Yes);
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.starts_with("Are you sure")),
+        "{p:?}"
+    );
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let p = c.submit(req);
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    let shown: Vec<_> = (card.payments.iter())
+        .map(|p| (p.tag.as_str(), p.tag_source.as_str(), p.tag_is_new))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("bills", "suggested", true),
+            ("uncategorized", "none", false)
+        ]
+    );
     let notes = card_notes(&p);
     assert!(
         notes
@@ -1426,6 +1745,8 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let (ok, code, data) = approve(c, &p);
     assert!(ok, "{code} {data}");
     let setup = data["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(data["tags"][0]["tag"], "bills", "{data}");
+    assert_eq!(data["tags"][0]["tag_source"], "created", "{data}");
     let ids: Vec<u64> = data["mandates"]
         .as_array()
         .unwrap()
@@ -1470,6 +1791,15 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     reconcile(c);
     let rows = cycles(home, 1);
     assert_eq!(rows.len(), 1);
+    // The cycle carries the tag chosen on the card (D99).
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM transaction_tags tt JOIN transactions t USING (tx_id)
+             WHERE t.schedule_id = 1 AND tt.tag_id = 'bills'"
+        ),
+        1
+    );
     let (tx_id, status, h, cycle, due, decision, gas, nonce, amount) = rows[0].clone();
     assert_eq!(
         (
@@ -1618,6 +1948,54 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert!(collect(carol, "collect(uint256)", "1").is_err());
     reconcile(c);
     assert_eq!(cycles(home, 1).len(), 3);
+    // The same from a prompt (D97): one card for every mandate named, by payee or id.
+    let p = c.submit(
+        json!({"intent": "mandate", "payer": "savings", "action": "pause",
+        "mandates": [carol, "#3"]}),
+    );
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(card.items.len(), 2, "{card:?}");
+    assert!(card.items.iter().all(|i| i.ticked), "{card:?}");
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["changed"], json!([1, 3]));
+    assert_eq!(
+        (mandate_status(home, 1), mandate_status(home, 3)),
+        ("paused".into(), "paused".into())
+    );
+    // An item the user unticks is left as it was.
+    let tick = |ticked: Vec<usize>| Answer::Approve {
+        secret: KEYSTORE_PASSWORD.into(),
+        tags: vec![],
+        ticked: Some(ticked),
+        separate: false,
+    };
+    let p = c.submit(
+        json!({"intent": "mandate", "payer": "savings", "action": "resume",
+        "mandates": ["#1", "vinay"]}),
+    );
+    let (ok, code, data) = done(c.answer(&p, tick(vec![1])));
+    assert!(ok, "{code} {data}");
+    assert_eq!(
+        (mandate_status(home, 1), mandate_status(home, 3)),
+        ("paused".into(), "active".into())
+    );
+    // Nothing left ticked is a decline; then resume it for the steps below.
+    let resume1 = json!({"intent": "mandate", "payer": "savings", "action": "resume",
+        "mandates": ["#1"]});
+    let p = c.submit(resume1.clone());
+    assert_eq!(done(c.answer(&p, tick(vec![]))).1, "declined");
+    let p = c.submit(resume1);
+    assert!(approve(c, &p).0);
+    assert_eq!(mandate_status(home, 1), "active");
+    // A payee with no mandate in that state is refused before any card.
+    let p = c.submit(
+        json!({"intent": "mandate", "payer": "savings", "action": "resume",
+        "mandates": [dave]}),
+    );
+    assert_eq!(done(p).1, "not_found");
     assert_eq!(
         done(c.admin(Admin::MandatePause {
             payer: "savings".into(),
@@ -1650,7 +2028,7 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
             home,
             "SELECT COUNT(*) FROM mandate_events WHERE kind IN ('paused','resumed')"
         ),
-        2
+        6
     );
     // A plain account again: a call to it runs no code and moves nothing.
     let held = balance(url, &payer_s);
@@ -1804,12 +2182,11 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let warnings = list["deposits"][0]["warnings"].to_string();
     assert!(warnings.contains("the deposit holds"), "{list}");
 
-    // 5. A top-up on a card, and the next run pays it.
-    let p = c.admin(Admin::RecurringFund {
-        payer: "savings".into(),
-        deposit: "0.01".into(),
-        gas: String::new(),
-    });
+    // 5. A top-up on a card, asked from a prompt (the `deposit` intent, D97), and the next
+    // run pays it.
+    let p = c.submit(
+        json!({"intent": "deposit", "payer": "savings", "action": "fund", "deposit": "0.01"}),
+    );
     assert!(approve(c, &p).0);
     reconcile(c);
     assert_eq!(cycles(home, b).len(), 2);

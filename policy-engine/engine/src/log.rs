@@ -450,6 +450,7 @@ mod tests {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: std::slice::from_ref(&tags[0]),
+            token: None,
         };
         w.reserve(&new(U256::from(1u64), 100)).unwrap();
         w.reserve(&new(U256::from(2u64), 200)).unwrap();
@@ -528,6 +529,6 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 6);
+        assert_eq!(SCHEMA_VERSION, 7);
     }
 }

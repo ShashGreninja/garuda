@@ -332,6 +332,7 @@ mod tests {
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
+            "config-wallet-cap-neither.json" => "changes neither cap",
             _ => "",
         };
         for (path, json) in examples("invalid") {

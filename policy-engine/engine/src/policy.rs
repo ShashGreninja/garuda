@@ -30,6 +30,13 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
 
     let wallet = format!("{:#x}", tx.payer_address);
     let payee = format!("{:#x}", tx.payee_address);
+    let mut wallet_attrs = serde_json::Map::new();
+    if let Some(cap) = tx.wallet_tx_cap_wei {
+        wallet_attrs.insert("txCapGwei".into(), json!(cap_gwei(cap)));
+    }
+    if let Some(cap) = tx.wallet_weekly_cap_wei {
+        wallet_attrs.insert("weeklyCapGwei".into(), json!(cap_gwei(cap)));
+    }
     let mut attrs = serde_json::Map::new();
     if let Some(cap) = tx.tx_cap_wei {
         attrs.insert("txCapGwei".into(), json!(cap_gwei(cap)));
@@ -39,7 +46,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
     }
     let entities = Entities::from_json_value(
         json!([
-            {"uid": {"type": "Wallet", "id": wallet}, "attrs": {}, "parents": []},
+            {"uid": {"type": "Wallet", "id": wallet}, "attrs": wallet_attrs, "parents": []},
             {"uid": {"type": "Payee", "id": payee}, "attrs": attrs, "parents": []},
         ]),
         Some(&schema),
@@ -50,6 +57,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
         json!({
             "amountGwei": amount_gwei(tx.amount_wei)?,
             "weekTotalGwei": amount_gwei(tx.week_total_wei)?,
+            "walletWeekTotalGwei": amount_gwei(tx.wallet_week_total_wei)?,
             "passwordVerified": password_verified,
         }),
         Some((&schema, &action)),
@@ -87,7 +95,11 @@ pub(crate) mod tests {
             tx_cap_wei: tx_cap.map(gwei),
             weekly_cap_wei: weekly_cap.map(gwei),
             week_total_wei: gwei(week),
+            token: None,
             cap_breaches: vec![],
+            wallet_tx_cap_wei: None,
+            wallet_weekly_cap_wei: None,
+            wallet_week_total_wei: U256::ZERO,
         }
     }
 
@@ -110,6 +122,39 @@ pub(crate) mod tests {
             allows(&tx(6, 10, Some(5), Some(9)), true).unwrap(),
             "password override"
         );
+    }
+
+    #[test]
+    fn wallet_caps() {
+        let gwei = |g: u64| U256::from(g) * U256::from(1_000_000_000u64);
+        let with = |amount, wallet_week, tx_cap: Option<u64>, weekly: Option<u64>| {
+            let mut t = tx(amount, amount, None, None);
+            t.wallet_tx_cap_wei = tx_cap.map(gwei);
+            t.wallet_weekly_cap_wei = weekly.map(gwei);
+            t.wallet_week_total_wei = gwei(wallet_week);
+            t
+        };
+        assert!(
+            allows(&with(5, 9, Some(5), Some(9)), false).unwrap(),
+            "at both"
+        );
+        assert!(
+            !allows(&with(6, 6, Some(5), None), false).unwrap(),
+            "over per-payment"
+        );
+        assert!(
+            !allows(&with(1, 10, None, Some(9)), false).unwrap(),
+            "over weekly"
+        );
+        assert!(
+            allows(&with(6, 10, Some(5), Some(9)), true).unwrap(),
+            "password"
+        );
+        // A payee cap that holds doesn't hide a wallet cap that doesn't.
+        let mut t = with(6, 6, Some(5), None);
+        t.tx_cap_wei = Some(gwei(100));
+        assert!(!allows(&t, false).unwrap());
+        assert_eq!(crate::caps::breaches(&t).len(), 1);
     }
 
     #[test]

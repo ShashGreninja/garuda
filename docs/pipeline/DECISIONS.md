@@ -24,3 +24,7 @@
 - **Choice:** the pipeline emits every request, reads included, as an intent from `docs/PIPELINE-OUTPUT.md` section 3, each with `requested_at` (unix seconds of the prompt, the same for every part of one prompt) and optional `meta` keyed by the IDs in section 9. Intents the engine doesn't run yet are emitted anyway and come back `unsupported`. Independent parts of a prompt are separate submits sharing meta 200; dependent parts are a `sequence`. Tags are suggestions in `tags[]`; the card decides. See the policy engine's D91.
 - **Reason:** features land in the engine without another pipeline change, and the engine records what was asked and when.
 
+
+### D6. The Parsed intents the engine now runs (2026-11-14)
+- **Choice:** the pipeline keeps emitting the registry unchanged. The engine (policy-engine D97-D101) now runs `mandate`, `deposit`, `tx_control`, the four `config` changes, `recurring.tags[]`, `pay.assets[]` (tokens in the engine's table), `rate` and `swap`, which used to answer `unsupported`. No field changed. A token amount may have at most that token's decimals (USDC 6), or the engine answers `bad_request`. `rate`, `swap` and token payments work on Sepolia only. `network` and `recurring` in tokens still answer `unsupported`.
+- **Reason:** the registry was frozen in D5 so this could land in the engine alone.
