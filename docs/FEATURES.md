@@ -1,0 +1,100 @@
+# Features
+
+What the wallet does today, what is a stand-in, and what is only declared. One table per area. Update a row in the same commit as the change (updating-docs skill).
+
+| Status | Meaning |
+|---|---|
+| **Live** | Built and enforced by the policy engine daemon |
+| **Stub** | Works, but stands in for the real component |
+| **Declared** | The intent or field is in the contract ([PIPELINE-OUTPUT.md](PIPELINE-OUTPUT.md)); the engine validates it and answers `unsupported` (D91). Building it touches only the engine |
+| **Branch** | Built on a branch, not merged yet |
+| **Planned** | Agreed, not built |
+
+## Payments
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
+| Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81) |
+| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID |
+| Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
+| Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
+| Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
+| Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
+| Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
+
+## Recurring payments
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| One or several recurring payments, collected by payees (EIP-7702) | Live | `recurring` intent; `daemon/recurring.rs` | D85 |
+| One or several recurring payments, paid from a deposit | Live | `recurring` with `method: "batch_payer"`; `daemon/autopay.rs` | Executor key, D87, D88 |
+| Pause, resume, cancel, revoke | Live (typed) / Declared (prompt) | `admin mandate_*` / `mandate` intent | |
+| Fund or withdraw the deposit | Live (typed) / Declared (prompt) | `admin recurring_fund`, `recurring_withdraw` / `deposit` intent | |
+| Tags on recurring payments | Declared | `recurring.tags[]` | INADEQUACIES #55 |
+
+## Payees, allow-list and caps
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
+| Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |
+| Rename a payee | Declared | `config` `payee_rename` | |
+| Wallet-wide caps | Declared | `config` `wallet_set_cap` | |
+
+## Tags
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Tag suggested per payment, decided on the card | Live | `pay.tags[]`; `daemon/tags.rs` | Linked tag, else suggestion, else `uncategorized`; editable on the card (D91) |
+| Link a payee to a tag | Live | On the card, or `config` `tag_link` / `tag_unlink` | |
+| Add a tag | Live | `config` `tag_add`, or a new name on the card | |
+| Hide a tag | Live (typed) / Declared (prompt) | `admin tag_remove` / `config` `tag_remove` | |
+| Rename a tag | Declared | `config` `tag_rename` | |
+
+## Reads and insights
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees) | Live | `status` intent; `query::status` | Sections selectable |
+| Payment history with filters | Live | `history` intent, `query log` | |
+| Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
+| Grounding for the model | Live | `query context` | Names only |
+| Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
+| Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
+| Request log with metadata IDs | Live | `requests`, `request_meta` tables | PIPELINE-OUTPUT section 9 |
+
+## Rates and swaps
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Exchange rate | Declared | `rate` intent | Planned: Uniswap v3 QuoterV2 on Sepolia through `cast call` |
+| Exchange rate (pipeline side) | Branch | f04 `offchain/rates.py` | Uniswap Trading API; pipeline-only, may travel as meta 5xx |
+| Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
+
+## Networks and RPC
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Sepolia and anvil | Live | `cast.rs` | Pinned |
+| Ephemery and Hoodi, user-chosen RPC providers, switching | Branch | `policy-engine-daemon-networks` (D92) | Chain ID checked against the pin |
+| Switching network from a prompt | Declared | `network` intent | Live once D92 merges |
+
+## Access and safety
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
+| Setgid wallet, root-owned pipeline install, dev mode | Branch | `policy-engine-daemon-access` (D93) | |
+| Pipeline-reads gate | Live | `admin pipeline_allow` | Dropped in setgid mode (D93) |
+| Daemon pentest fixes | Live | D90 | |
+
+## Natural language (the pipeline)
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
+| Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
+| Several requests from one prompt | Live (stub side) | `Reply::Parts`, `Reply::Sequence` | Parts share meta 200 |
+| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Planned | `f01_pipeline` | Not merged (I1, I40; pipeline I5, I6) |

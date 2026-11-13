@@ -18,3 +18,9 @@
 
 - **Choice:** the `recurring` intent gains optional fields: `method` (`"7702"`, the default, or `"batch_payer"`), and for `"batch_payer"` only `deposit_cycles`, `align_days` (0 to 31) and `skip_missed`. The engine refuses the three with `"7702"`. See `docs/PIPELINE-OUTPUT.md` and the policy engine's D87.
 - **Reason:** the policy engine can now pay a schedule from a deposit with its own executor key, besides letting each payee collect. The user picks per request; a pipeline that never sets `method` keeps today's behaviour.
+
+### D5. One intent registry with metadata IDs and `requested_at` (2026-11-13)
+
+- **Choice:** the pipeline emits every request, reads included, as an intent from `docs/PIPELINE-OUTPUT.md` section 3, each with `requested_at` (unix seconds of the prompt, the same for every part of one prompt) and optional `meta` keyed by the IDs in section 9. Intents the engine doesn't run yet are emitted anyway and come back `unsupported`. Independent parts of a prompt are separate submits sharing meta 200; dependent parts are a `sequence`. Tags are suggestions in `tags[]`; the card decides. See the policy engine's D91.
+- **Reason:** features land in the engine without another pipeline change, and the engine records what was asked and when.
+
