@@ -326,7 +326,7 @@ mod tests {
     fn mandate(start: &str) -> Mandate {
         parse(&format!(
             // The payee is named "rent", so the derived mandate id is "rent".
-            r#"{{"intent":"recurring","payer":"savings","payees":["rent"],"amounts":["0.1"],"starts":["{start}"],"every":["month"],"counts":[3],"caps":["0.1"]}}"#
+            r#"{{"intent":"recurring","requested_at":1,"payer":"savings","payees":["rent"],"amounts":["0.1"],"starts":["{start}"],"every":["month"],"counts":[3],"caps":["0.1"]}}"#
         ))
         .unwrap()
         .mandates

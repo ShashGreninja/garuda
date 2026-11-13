@@ -433,31 +433,22 @@ impl App {
                     format!("  tags {}", tags.join(", "))
                 };
                 self.say(Who::Note, format!("pipeline output: {request}{shown}"));
+                let request = stamp(pipeline::with_tags(request, &tags));
                 self.send(Kind::Submit, |id| ToEngine::Submit {
                     id,
                     request,
-                    tags,
                     attachments,
                 });
             }
             Reply::Sequence(mut steps) => {
                 for s in &mut steps {
                     s.attachments = self.files_for(&s.request);
+                    s.request = stamp(s.request.take());
                 }
                 for (i, s) in steps.iter().enumerate() {
                     self.say(
                         Who::Note,
-                        format!(
-                            "pipeline output {}/{}: {}{}",
-                            i + 1,
-                            steps.len(),
-                            s.request,
-                            if s.tags.is_empty() {
-                                String::new()
-                            } else {
-                                format!("  tags {}", s.tags.join(", "))
-                            }
-                        ),
+                        format!("pipeline output {}/{}: {}", i + 1, steps.len(), s.request,),
                     );
                 }
                 self.send(Kind::Submit, |id| ToEngine::Sequence { id, steps });
@@ -475,6 +466,7 @@ impl App {
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
                     Query::Mandates => Kind::Mandates,
+                    Query::Context | Query::Recent { .. } => Kind::Sql(None),
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -1388,6 +1380,23 @@ fn show_txs(txs: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Sets `requested_at` (D91): when the user sent the prompt, in unix seconds.
+fn stamp(mut request: serde_json::Value) -> serde_json::Value {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Some(o) = request.as_object_mut() {
+        o.entry("requested_at").or_insert(serde_json::json!(now));
+    }
+    request
+}
+
+#[cfg(test)]
+fn stamped(mut v: serde_json::Value) -> String {
+    v["requested_at"] = serde_json::json!(1);
+    v.to_string()
 }
 
 #[cfg(test)]

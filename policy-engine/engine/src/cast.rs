@@ -563,6 +563,22 @@ fn parse_hash(s: &str) -> Result<String> {
     Ok(format!("0x{}", hex.to_ascii_lowercase()))
 }
 
+/// A wallet's balance in wei (`cast balance`), for `status`.
+pub fn balance(net: &Network, who: Address) -> Result<U256> {
+    let out = cast(net, &["balance", &who.to_string()])?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    U256::from_str_radix(text.trim(), 10).with_context(|| format!("cast balance returned {text:?}"))
+}
+
+/// The unix time of block `n` (`cast block <n> timestamp`), recorded as a payment's
+/// `block_time` (D91).
+pub fn block_time(net: &Network, n: u64) -> Result<u64> {
+    u64_out(
+        &cast(net, &["block", &n.to_string(), "--field", "timestamp"])?,
+        "block timestamp",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -164,8 +164,7 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
         for s in v["steps"].as_array().context("\"steps\" is not a list")? {
             match action(s, payer)? {
                 Reply::Submit(request, tags) => steps.push(Step {
-                    request,
-                    tags,
+                    request: crate::pipeline::with_tags(request, &tags),
                     attachments: vec![],
                 }),
                 _ => bail!("only pay and config actions can be steps"),
@@ -175,7 +174,7 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
             0 => bail!("no steps"),
             1 => {
                 let s = steps.remove(0);
-                Reply::Submit(s.request, s.tags)
+                Reply::Submit(s.request, vec![])
             }
             _ => Reply::Sequence(steps),
         });
@@ -279,7 +278,7 @@ mod tests {
             v,
             json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]})
         );
-        policy_engine::input::parse(&v.to_string()).unwrap();
+        policy_engine::input::parse(&crate::stamped(v.clone())).unwrap();
 
         let Reply::Submit(v, _) = reply(
             r#"{"action":"config","changes":[{"change":"tag_add","name":"rent"}]}"#,
@@ -287,7 +286,7 @@ mod tests {
         ) else {
             panic!()
         };
-        policy_engine::input::parse(&v.to_string()).unwrap();
+        policy_engine::input::parse(&crate::stamped(v.clone())).unwrap();
 
         let Reply::Submit(_, tags) = reply(
             r#"{"action":"pay","payees":["vinay"],"amounts":["1"],"tags":["rent"]}"#,
@@ -385,7 +384,7 @@ mod tests {
             steps[0].request["changes"][0]["change"], "tag_add",
             "{content}"
         );
-        assert_eq!(json!(steps[1].tags), json!([new]), "{content}");
+        assert_eq!(steps[1].request["tags"][0], new, "{content}");
 
         // The one-line answer repeats the amount the wallet already converted.
         let data = json!({"columns": ["rent_eth"], "rows": [["2"]], "truncated": false});
@@ -414,7 +413,7 @@ mod tests {
         };
         assert_eq!(steps.len(), 2);
         for s in &steps {
-            policy_engine::input::parse(&s.request.to_string()).unwrap();
+            policy_engine::input::parse(&crate::stamped(s.request.clone())).unwrap();
         }
         assert!(matches!(
             reply(r#"{"action":"steps","steps":[{"action":"caps"}]}"#, None),

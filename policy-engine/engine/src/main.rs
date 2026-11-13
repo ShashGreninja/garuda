@@ -176,6 +176,9 @@ fn run(
         Request::Config(_) => {
             bail!("config requests are approved through the daemon (`wallet`); nothing changed")
         }
+        Request::Declared(_) | Request::Read(_) => {
+            bail!("only `pay` runs here; send other intents to the daemon (`wallet`)")
+        }
     };
     // Holds an exclusive lock until dropped, so two runs can't share a weekly allowance.
     let mut store = store::Store::open(store_path)?;

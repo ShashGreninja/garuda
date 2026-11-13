@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use alloy_primitives::U256;
 use anyhow::anyhow;
-use engine_proto::{Answer, Attachment, Card, CardPayment, Prompt};
+use engine_proto::{Answer, Attachment, Card, CardPayment, Prompt, TagEdit};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -18,10 +18,10 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Store};
 use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
-use crate::{caps, cast, input, policy, resolve, storage};
+use crate::{caps, cast, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password, sign, tries, watch};
+use super::{Ctx, batch, policy_password, sign, tags, tries, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -34,7 +34,7 @@ pub fn run(
     re: &str,
     req: PayRequest,
     sha256: String,
-    tags: &[String],
+    run: &str,
     attachments: &[Attachment],
 ) -> Outcome {
     // Holds the store's lock for this request only; queries read without it.
@@ -47,9 +47,7 @@ pub fn run(
         )
     })?;
 
-    // Checked before any prompt: a tag that doesn't exist is refused, never created here.
     let mut history = storage::Writer::open(&ctx.db_path)?;
-    let tags = check_tags(&history, tags)?;
     let files = check_files(attachments)?;
 
     let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
@@ -59,6 +57,7 @@ pub fn run(
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
     }
     override_caps(c, re, &mut store, &mut txs)?;
+    let mut picks = tags::defaults(&history, &txs, &req.tags)?;
 
     let pres: Vec<Preflight> = txs
         .iter()
@@ -68,7 +67,6 @@ pub fn run(
         .collect::<Result<_, _>>()?;
     // Several payees go in the saved batching mode (D81); a first batch deploys the
     // payer's BatchPayer on its own card before the payments' card.
-    let run = storage::run_id();
     let mut plan = None;
     if txs.len() > 1 {
         let mut p = batch::plan(ctx, &payer, &txs)?;
@@ -78,7 +76,7 @@ pub fn run(
         plan = Some(p);
     }
     let outs = match &plan {
-        Some(p) => batch::outs(ctx, p, &run, &payer, &txs, &pres)?,
+        Some(p) => batch::outs(ctx, p, run, &payer, &txs, &pres)?,
         None => (0..txs.len())
             .map(|i| batch::Out {
                 items: vec![i],
@@ -109,13 +107,18 @@ pub fn run(
         ));
     }
     let (unsigned, nonces) = build_unsigned(&outs, fee, &ctx.net, &payer)?;
-    let mut card = card(&ctx.net, &payer, &txs, &pres, &tags);
+    let mut card = card(&ctx.net, &payer, &txs, &pres, &picks);
+    card.tags = tags::existing(&ctx.db_path)?;
     card.max_fee_eth = fmt_eth(max_fee);
     card.files = files.iter().map(File::line).collect();
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
-    let signed = approve_and_sign(c, (re, &ctx.store_path), &payer, card, &unsigned)?;
+    let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
+        sign_all(key, &unsigned)
+    })?;
+    tags::edit(&mut picks, &edits, &history)?;
+    tags::commit(&mut history, &picks, &txs)?;
     // Stored before anything is written or sent, so a failure here sends nothing.
     let dir = ctx
         .db_path
@@ -129,10 +132,10 @@ pub fn run(
         (c, re),
         ctx,
         (&mut store, &mut history),
-        (&payer, &run),
+        (&payer, run),
         &txs,
         (&outs, &nonces, &signed, fee),
-        &tags,
+        &picks,
         (&files, &dir),
     )
 }
@@ -225,31 +228,6 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
             })
         })
         .collect()
-}
-
-/// The request's tags, normalised and deduplicated (none: `uncategorized`). Every one must
-/// exist already: a new tag is made only by a `tag_add` the user confirms (D80), so the
-/// model can suggest one but never create it by naming it.
-fn check_tags(history: &storage::Writer, asked: &[String]) -> Result<Vec<String>, Stop> {
-    let mut tags = Vec::new();
-    for t in asked {
-        let t = input::name(t).map_err(|e| stop("bad_request", format!("tag {t:?}: {e:#}")))?;
-        if !tags.contains(&t) {
-            tags.push(t);
-        }
-    }
-    if tags.is_empty() {
-        tags.push(storage::DEFAULT_TAG.to_string());
-    }
-    for t in &tags {
-        if !history.tag_exists(t)? {
-            return Err(stop(
-                "unknown_tag",
-                format!("there is no tag \"{t}\"; add it first (add tag {t})"),
-            ));
-        }
-    }
-    Ok(tags)
 }
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
@@ -388,7 +366,7 @@ fn card(
     payer: &Payer,
     txs: &[ResolvedTx],
     pres: &[Preflight],
-    tags: &[String],
+    picks: &[tags::Pick],
 ) -> Card {
     let eth = |w: Option<U256>| w.map(fmt_eth);
     let sum =
@@ -401,7 +379,8 @@ fn card(
         balance_eth: fmt_eth(pres.iter().map(|p| p.balance_wei).min().unwrap_or_default()),
         payments: txs
             .iter()
-            .map(|t| CardPayment {
+            .zip(picks)
+            .map(|(t, p)| CardPayment {
                 payee_name: t.payee_name.clone(),
                 payee_address: t.payee_address.to_string(),
                 saved: t.payee_known,
@@ -410,13 +389,17 @@ fn card(
                 weekly_cap_eth: eth(t.weekly_cap_wei),
                 week_total_eth: fmt_eth(t.week_total_wei),
                 over_cap: !t.cap_breaches.is_empty(),
+                tag: p.tag.clone(),
+                tag_source: p.source.into(),
+                suggested_tag: p.suggested.clone(),
+                tag_is_new: p.is_new,
             })
             .collect(),
         total_eth: fmt_eth(sum(&|i| txs[i].amount_wei)),
         max_fee_eth: fmt_eth(sum(&|i| {
             U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
         })),
-        tags: tags.to_vec(),
+        tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
     }
@@ -432,12 +415,14 @@ pub fn approve_and_sign(
     card: Card,
     unsigned: &[String],
 ) -> Result<Vec<String>, Stop> {
-    approve_with_key(c, (re, store), payer, card, |key| {
-        unsigned
-            .iter()
-            .map(|u| sign::sign(key, u).map_err(|e| stop("signing_failed", format!("{e:#}"))))
-            .collect()
-    })
+    approve_with_key(c, (re, store), payer, card, |key| sign_all(key, unsigned))
+}
+
+fn sign_all(key: &k256::ecdsa::SigningKey, unsigned: &[String]) -> Result<Vec<String>, Stop> {
+    unsigned
+        .iter()
+        .map(|u| sign::sign(key, u).map_err(|e| stop("signing_failed", format!("{e:#}"))))
+        .collect()
 }
 
 /// `approve_and_sign` for transactions that need the key to be built (an EIP-7702
@@ -449,6 +434,17 @@ pub fn approve_with_key<T>(
     card: Card,
     then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
 ) -> Result<T, Stop> {
+    approve_tagged(c, (re, store), payer, card, then).map(|(t, _)| t)
+}
+
+/// `approve_with_key`, also returning the tag changes the user made on the card (D91).
+pub fn approve_tagged<T>(
+    c: &mut Conn,
+    (re, store): (&str, &Path),
+    payer: &Payer,
+    card: Card,
+    then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
+) -> Result<(T, Vec<TagEdit>), Stop> {
     let path = keystore_dir()?.join(&payer.account);
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
@@ -456,8 +452,9 @@ pub fn approve_with_key<T>(
             card: card.clone(),
             wrong_tries,
         };
-        let password = match c.ask(re, prompt)? {
-            Answer::Secret { secret } => Zeroizing::new(secret),
+        let (password, edits) = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new()),
+            Answer::Approve { secret, tags } => (Zeroizing::new(secret), tags),
             _ => return Err(stop("declined", "the user declined the payment")),
         };
         let Some(key) = sign::unlock_file(&path, &password)? else {
@@ -475,7 +472,7 @@ pub fn approve_with_key<T>(
                 ),
             ));
         }
-        return then(&key);
+        return then(&key).map(|t| (t, edits));
     }
     Err(stop(
         "wrong_password",
@@ -504,13 +501,13 @@ fn publish(
     (payer, run): (&Payer, &str),
     txs: &[ResolvedTx],
     (outs, nonces, raws, fee): (&[batch::Out], &[u64], &[String], U256),
-    tags: &[String],
+    picks: &[tags::Pick],
     (files, dir): (&[File<'_>], &Path),
 ) -> Outcome {
     let net = &ctx.net;
     history.import_legacy(&store.data.ledger)?;
     let mut rows = Vec::with_capacity(txs.len());
-    for tx in txs {
+    for (tx, pick) in txs.iter().zip(picks) {
         let source = match (&tx.payee_name, tx.payee_known) {
             (Some(_), true) => Some("saved_payee"),
             (Some(_), false) => Some("user_typed"),
@@ -539,7 +536,7 @@ fn publish(
             week_total_before_wei: tx.week_total_wei.saturating_sub(tx.amount_wei),
             policy_version: storage::POLICY_VERSION,
             approver: c.peer.as_deref(),
-            tags,
+            tags: std::slice::from_ref(&pick.tag),
         })?);
     }
     for row in &rows {
@@ -695,11 +692,16 @@ fn publish(
                 Some(hash.clone()),
             );
         }
+        // Best effort: a missing block time leaves the column empty, nothing else.
+        if let Ok(t) = cast::block_time(net, receipt.block) {
+            history.set_block_time(net.chain_id, receipt.block, t)?;
+        }
     }
     let results: Vec<Value> = txs
         .iter()
         .zip(&status)
-        .map(|(t, (s, h))| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h}))
+        .zip(picks)
+        .map(|((t, (s, h)), p)| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source}))
         .collect();
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
@@ -760,10 +762,24 @@ mod tests {
             account: "savings".into(),
         };
         let net = cast::network("anvil").unwrap();
-        let card = card(&net, &payer, &[a, b], &[pre.clone(), pre], &[]);
+        let pick = tags::Pick {
+            tag: "rent".into(),
+            source: "suggested",
+            suggested: None,
+            is_new: false,
+            link: false,
+        };
+        let card = card(
+            &net,
+            &payer,
+            &[a, b],
+            &[pre.clone(), pre],
+            &[pick.clone(), pick],
+        );
         assert_eq!(card.total_eth, fmt_eth(U256::from(3_000_000_000u64)));
         assert_eq!(card.max_fee_eth, "0.000042");
         assert_eq!(card.payments.len(), 2);
+        assert_eq!(card.payments[1].tag, "rent");
         assert_eq!(card.balance_eth, "1");
     }
 }

@@ -1,0 +1,12 @@
+{
+  "intent": "status",
+  "requested_at": 1794571200,
+  "sections": [
+    "wallets",
+    "caps",
+    "mandates"
+  ],
+  "meta": {
+    "700": "how much can I still spend this week?"
+  }
+}

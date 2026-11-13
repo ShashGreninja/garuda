@@ -1,0 +1,9 @@
+{
+  "intent": "swap",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "sell": "ETH",
+  "buy": "USDC",
+  "exact": "both",
+  "amount": "0.1"
+}

@@ -92,8 +92,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     for p in parts {
         match one(p, default_payer) {
             Reply::Submit(request, tags) => steps.push(Step {
-                request,
-                tags,
+                request: with_tags(request, &tags),
                 attachments: vec![],
             }),
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
@@ -231,6 +230,16 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
 
 fn config(change: Value) -> Reply {
     Reply::Submit(json!({"intent": "config", "changes": [change]}), vec![])
+}
+
+/// The request with the user's first tag suggested for every payee (D91: tags travel in the
+/// request and are settled on the card).
+pub fn with_tags(mut request: Value, tags: &[String]) -> Value {
+    let n = request["payees"].as_array().map_or(0, Vec::len);
+    if let Some(t) = tags.first() {
+        request["tags"] = json!(vec![t; n]);
+    }
+    request
 }
 
 /// Every word after each `tag`.
@@ -443,7 +452,7 @@ mod tests {
         for (text, want) in cases {
             let got = submitted(text);
             assert_eq!(got, want, "{text}");
-            policy_engine::input::parse(&got.to_string())
+            policy_engine::input::parse(&crate::stamped(got.clone()))
                 .unwrap_or_else(|e| panic!("{text}: {e:#}"));
         }
     }
