@@ -23,6 +23,8 @@ pub enum Reply {
         name: String,
         path: String,
     },
+    /// List the pinned networks and their RPC providers (from a fresh `ready`).
+    Networks,
 }
 
 pub const HELP: &str = "Try:
@@ -44,6 +46,8 @@ pub const HELP: &str = "Try:
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   add wallet savings ~/.foundry/keystores/savings
+  network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
+  rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
@@ -75,6 +79,10 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["network", _]
+            | ["rpcs" | "networks"]
+            // Anything about providers stays local: a URL may hold an API key.
+            | ["rpc", ..]
     )
 }
 
@@ -204,6 +212,33 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             })
         }
         ["calibrate"] => Reply::Admin(Admin::Calibrate),
+        ["network", n] => Reply::Admin(Admin::NetworkUse {
+            network: n.to_string(),
+        }),
+        ["rpcs" | "networks"] => Reply::Networks,
+        // The URL keeps its spelling (a key is case-sensitive); the name may have spaces.
+        ["rpc", "add", network, name @ .., _url] if !name.is_empty() => {
+            Reply::Admin(Admin::RpcAdd {
+                network: network.to_string(),
+                name: name.join(" "),
+                url: orig[orig.len() - 1].to_string(),
+            })
+        }
+        ["rpc", "add", ..] => Reply::Chat("Say: rpc add <network> <name> <url>".into()),
+        ["rpc", verb @ ("use" | "remove"), name @ ..] if !name.is_empty() => {
+            let name = name.join(" ");
+            Reply::Admin(match *verb {
+                "use" => Admin::RpcUse {
+                    network: None,
+                    name,
+                },
+                _ => Admin::RpcRemove {
+                    network: None,
+                    name,
+                },
+            })
+        }
+        ["rpc", ..] => Reply::Chat("Say: rpc use <name> (see rpcs)".into()),
         ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
             Some(p) => Reply::Admin(Admin::MandateRevoke {
                 payer: p.to_string(),
@@ -658,5 +693,50 @@ mod tests {
             })
         );
         assert!(is_command("rotate executor") && is_command("calibrate"));
+    }
+
+    #[test]
+    fn networks_and_rpcs() {
+        assert_eq!(
+            interpret("network Ephemery", None),
+            Reply::Admin(Admin::NetworkUse {
+                network: "ephemery".into()
+            })
+        );
+        assert_eq!(interpret("rpcs", None), Reply::Networks);
+        assert_eq!(
+            interpret("rpc add ephemery our node https://Node.example/KeY", None),
+            Reply::Admin(Admin::RpcAdd {
+                network: "ephemery".into(),
+                name: "our node".into(),
+                url: "https://Node.example/KeY".into(),
+            })
+        );
+        assert_eq!(
+            interpret("rpc use our node", None),
+            Reply::Admin(Admin::RpcUse {
+                network: None,
+                name: "our node".into()
+            })
+        );
+        assert_eq!(
+            interpret("rpc remove ours", None),
+            Reply::Admin(Admin::RpcRemove {
+                network: None,
+                name: "ours".into()
+            })
+        );
+        assert!(matches!(
+            interpret("rpc add sepolia https://x", None),
+            Reply::Chat(_)
+        ));
+        for cmd in [
+            "rpc add sepolia k https://x/KEY",
+            "rpc whatever https://x/KEY",
+            "rpcs",
+            "network hoodi",
+        ] {
+            assert!(is_command(cmd), "{cmd}");
+        }
     }
 }

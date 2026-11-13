@@ -220,6 +220,41 @@ pub enum Admin {
     /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
     /// run limits. Takes minutes.
     Calibrate,
+    /// Switches the daemon to the pinned network `network` (`sepolia`, `ephemery`, `hoodi`,
+    /// `anvil`), once its provider's chain ID checks out. No password (D92).
+    NetworkUse {
+        network: String,
+    },
+    /// Adds an RPC provider to `network`. `url` is http(s) and may hold an API key; the
+    /// engine never shows more than its scheme and host. Needs the policy password, and the
+    /// provider's chain ID must be the network's.
+    RpcAdd {
+        network: String,
+        name: String,
+        url: String,
+    },
+    /// Picks the provider `network` (absent: the active one) goes through, once its chain
+    /// ID checks out. No password.
+    RpcUse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        name: String,
+    },
+    /// Removes a provider the user added; the presets can't be removed.
+    RpcRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        name: String,
+    },
+}
+
+/// A pinned network in `ready`: the provider it goes through and all of its providers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkRpcs {
+    pub name: String,
+    pub rpc: String,
+    pub rpcs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -253,6 +288,12 @@ pub enum FromEngine {
         /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
         #[serde(default = "on")]
         watchdog: bool,
+        /// The provider the active network goes through (D92).
+        #[serde(default)]
+        rpc: String,
+        /// Every pinned network with its providers.
+        #[serde(default)]
+        networks: Vec<NetworkRpcs>,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {

@@ -144,7 +144,9 @@ pub fn signed_of(history: &storage::Writer, hash: &str) -> Option<(u64, U256)> {
     sign::priced(raw).ok().map(|p| (p.gas, p.max_fee))
 }
 
-/// `speed up` / `cancel` for a payment that was sent under `hash` (any of its hashes).
+/// `speed up` / `cancel` for a payment that was sent under `hash` (any of its hashes), on
+/// whichever network it is pending: `ctx` is the daemon's shared context (D92). Same
+/// payments, higher fees, signed on a card: no policy password (D83).
 pub fn by_hash(
     c: &mut Conn,
     ctx: &Ctx,
@@ -160,10 +162,17 @@ pub fn by_hash(
             format!("the daemon sent no transaction {hash}"),
         ));
     };
-    let rows = pending_rows(&history, ctx, &first)?;
-    let Some(row) = rows.first() else {
+    let found = super::net::served(&ctx.net, &store.data, &history)
+        .into_iter()
+        .map(|net| ctx.on(net))
+        .find_map(|ctx| {
+            let rows = pending_rows(&history, &ctx, &first).ok()?;
+            Some((ctx, rows.into_iter().next()?))
+        });
+    let Some((ctx, row)) = found else {
         return Err(stop("not_pending", "that payment is no longer pending"));
     };
+    let ctx = &ctx;
     let payer = store
         .data
         .payers

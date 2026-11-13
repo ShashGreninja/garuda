@@ -56,12 +56,12 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `password.rs` | f010201 | Argon2id policy password |
 | `policy.rs`, `policy-engine/policy/` | f010201 | Cedar schema, policy, fail-closed evaluation |
 | `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
-| `cast.rs` | f010202 | Network allowlist, preflight checks, `cast send`, receipt parsing |
+| `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, `cast send`, receipt parsing |
 | `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | `log` query and format paths, `reconcile` |
 | `query.rs`, `config.rs`, `input/config.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL) and the `config` intent's preview (proposed payee and tag changes), D70, D71 |
-| `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the socket server, prompts, the pay flow, `config` approval, admin over the socket, in-process signing from a keystore (`daemon/sign.rs`), several payees and batching (`daemon/batch.rs`), recurring mandates (`daemon/recurring.rs`), deposit-paid recurring and the executor key (`daemon/autopay.rs`), D72-D74, D81, D85, D87, D88 |
+| `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the socket server, prompts, the pay flow, `config` approval, admin over the socket, in-process signing from a keystore (`daemon/sign.rs`), several payees and batching (`daemon/batch.rs`), recurring mandates (`daemon/recurring.rs`), deposit-paid recurring and the executor key (`daemon/autopay.rs`), networks and RPC providers (`daemon/net.rs`, `tests/networks.rs`), D72-D74, D81, D85, D87, D88, D92 |
 | `policy-engine/proto/` (`engine-proto`) | f03_engine_refactor | The `engine.sock` message types, shared by the daemon and its clients ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)) |
 | `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI and the **mock** pipeline (`pipeline.rs`) the real pipeline replaces |
 | `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user) |
@@ -256,7 +256,8 @@ Both are never committed.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?}`.
 - **`neverAsk`:** a list of normalised names and addresses.
 - **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?, historyId?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. `historyId` is the daemon's history row for the same payment (D77). Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
-- **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53). A failure stops every command.
+- **RPC providers (D92):** `rpcs: [{network, name, url}]` and `active: {network, rpc: {<network>: <provider>}}` ("How RPC works" below). A `url` may hold an API key, so the file stays `0600` and is never committed.
+- **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53); providers on pinned networks only, with http(s) URLs and names that don't shadow a preset; `active` names pinned networks only. A failure stops every command.
 
 ### `policy-engine.db` (history)
 
@@ -313,13 +314,23 @@ settles it (D55, D66, D67).
 | Gas estimate | `cast estimate` | `eth_estimateGas` |
 | Send | `cast send` | `eth_getTransactionCount`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 
-| Network | Chain ID | RPC |
-|---|---|---|
-| `sepolia` (default) | 11155111 | `https://ethereum-sepolia-rpc.publicnode.com`, overridden by `POLICY_RPC_URL` |
-| `anvil` | 31337 | `http://127.0.0.1:8545` |
+**Networks are pinned in code; RPC providers are user data (D92).** `cast::PINS`:
 
-- `network()` accepts `sepolia` and `anvil`, case-insensitively. Any other name is an error, so mainnet can't be reached.
-- `POLICY_RPC_URL` overrides Sepolia only. It must start with `http://` or `https://`; an empty value counts as unset. Anvil stays on localhost.
+| Network | Chain ID check | Presets (first = default) |
+|---|---|---|
+| `sepolia` | 11155111 | `publicnode` `https://ethereum-sepolia-rpc.publicnode.com` |
+| `ephemery` | 39438165..=39438999 (39438000 + iteration; a new iteration at each ~28-day reset; the range starts at the iteration current when pinned) | `ephemery-dev` `https://rpc.ephemery.dev`, `bordel` `https://otter.bordel.wtf/erigon` (both community nodes; may be down) |
+| `hoodi` | 560048 | `publicnode` `https://ethereum-hoodi-rpc.publicnode.com` |
+| `anvil` | 31337 | `local` `http://127.0.0.1:8545` (development only) |
+
+- `cast::pin()` accepts those four names, case-insensitively. Any other name is an error, so mainnet can't be reached. `cast::network(name)` is a pin through its first preset (the CLI's `--network`).
+- **Chain ID checks.** A provider's `eth_chainId` must be in its pin's range when it is added (`rpc_add`), when it is switched to (`rpc_use`, `network_use`) and before every send (preflight, `batch::chain`). For Ephemery it is also read at the start of each request, since the ID changes at each reset (`cast::connect`); the other pins take theirs from the table.
+- **Providers of a network** (`daemon/net.rs`): `startup` (the URL the daemon started with, on its network, when it isn't a preset), the presets, then the user's (`store.json` `rpcs: [{network, name, url}]`, at most 32). Presets and `startup` are never saved and can't be removed. `active: {network, rpc: {<network>: <provider>}}` holds the active network and the provider picked for each; a network with no pick (or a pick since removed) uses its first provider.
+- **`--network` and `POLICY_RPC_URL`** pick the daemon's starting network and its URL (`POLICY_RPC_URL` applies to Sepolia only, must start with `http://` or `https://`, an empty value counts as unset). They are the active network and its default provider until the user picks one with `network_use`; from then on the store's `active` wins, across restarts. A sepolia pick other than `startup` also wins over `POLICY_RPC_URL`.
+- **Per request.** `Ctx::request()` resolves the active network once at the start of each request, under the `busy` lock for anything that changes state, and the request runs on that `Ctx`, so a switch never lands mid-request. The daemon's shared `Ctx.net` is only the starting network.
+- **Background passes.** The settling pass every 5 minutes (reconcile, deposit runs, the mandate scan) runs on `net::served()`: the active network plus every network with a pending ledger entry or a recurring contract or scan (`meta` `rp:` / `mandate_scan:` keys), each through its own provider. `speed_up` / `cancel` find the payment's network the same way. A chain ID from before an Ephemery reset is no longer served (INADEQUACIES #56).
+- **Ephemery resets.** BatchPayer and RecurringPayer setups are saved per chain ID (`batch.json` `setup(chain_id, payer)`, `meta` `rp:<chain>:`), a saved BatchPayer is used only if its code is on chain, and the MandateExecutor is found by its code at its CREATE2 address (the deployer `0x4e59…956C` is in Ephemery's and Hoodi's genesis, checked 2026-11-13), so after a reset the engine deploys afresh on the next request. Old mandates and history rows keep their old chain ID as history. Weekly caps count per chain ID, so a reset starts a new week (INADEQUACIES #56).
+- **Calibration** forks the network's first preset, never a user's provider (anvil's `--fork-url` is in argv).
 - The RPC URL is **always passed**, in the `ETH_RPC_URL` environment variable rather than `--rpc-url`, so a keyed URL stays out of `ps`. Without it, `cast` falls back to localhost. Errors show only `scheme://host[:port]`.
 - The chain ID is checked before every send and passed to `cast send` with `--chain`, so the signature is pinned to that chain.
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.

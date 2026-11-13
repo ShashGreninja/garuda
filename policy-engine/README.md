@@ -252,14 +252,20 @@ The first time a wallet sends a batch, the engine asks how it should batch: thro
 
 ## Networks and RPC
 
-| `--network` | Chain ID | Default RPC |
+The engine knows four networks, and no RPC provider can send it anywhere else.
+
+| Network | Chain ID | Built-in providers |
 |---|---|---|
-| `sepolia` | 11155111 | `https://ethereum-sepolia-rpc.publicnode.com` |
-| `anvil` | 31337 | `http://127.0.0.1:8545` |
+| `sepolia` | 11155111 | `publicnode` (`https://ethereum-sepolia-rpc.publicnode.com`) |
+| `ephemery` | 39438000 plus the iteration; it changes at each reset, about every 28 days | `ephemery-dev` (`https://rpc.ephemery.dev`), `bordel` (`https://otter.bordel.wtf/erigon`) |
+| `hoodi` | 560048 | `publicnode` (`https://ethereum-hoodi-rpc.publicnode.com`) |
+| `anvil` | 31337 | `local` (`http://127.0.0.1:8545`) |
 
-Set `POLICY_RPC_URL` to use another HTTP(S) Sepolia endpoint. The value must start with `http://` or `https://`. Do not commit a URL that contains an API key.
+In the wallet, `network ephemery` moves the daemon to Ephemery. `rpcs` lists every network with its providers and marks the ones in use. `rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `rpc use ours` routes the active network through it, and `rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
 
-Any other network name is rejected, so the engine cannot reach mainnet. Preflight checks the RPC's chain ID before anything is signed.
+The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. The CLI commands take `--network` with any of the four names and use the first built-in provider. Do not commit a URL that contains an API key.
+
+Any other network name is rejected, so the engine cannot reach mainnet.
 
 ## Get test ETH
 
