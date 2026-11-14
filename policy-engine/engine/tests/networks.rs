@@ -162,7 +162,7 @@ fn networks_and_providers() {
     let store_path = home.0.join("state/store.json");
     {
         let mut s = store::Store::open(&store_path).unwrap();
-        s.data.password_hash = Some(password::hash(POLICY_PASSWORD).unwrap());
+        s.data.password_hash = Some(password::hash(&store_path, POLICY_PASSWORD).unwrap());
         s.data.pipeline_reads = true;
         s.save().unwrap();
     }

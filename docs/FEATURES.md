@@ -16,7 +16,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
 | Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81) |
-| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID |
+| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D97) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |

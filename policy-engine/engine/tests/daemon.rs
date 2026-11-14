@@ -403,7 +403,14 @@ fn daemon_end_to_end() {
     {
         let mut store =
             policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
-        store.data.password_hash = Some(policy_engine::password::hash(POLICY_PASSWORD).unwrap());
+        // A hash from before the pepper (D97): it still works, and the daemon re-hashes it
+        // with the pepper the first time it is typed right.
+        use argon2::password_hash::PasswordHasher;
+        let legacy = argon2::Argon2::default()
+            .hash_password(POLICY_PASSWORD.as_bytes())
+            .unwrap()
+            .to_string();
+        store.data.password_hash = Some(legacy);
         store.save().unwrap();
     }
 
@@ -441,6 +448,12 @@ fn daemon_end_to_end() {
     assert!(ok);
     assert_eq!(data["address"], json!(payer));
     assert!(home.0.join(".foundry/keystores/savings").exists());
+    let saved = std::fs::read_to_string(home.0.join("state/store.json")).unwrap();
+    assert!(
+        saved.contains("pepper1:$argon2id$"),
+        "upgraded to a peppered hash"
+    );
+    assert!(home.0.join("state/pepper").exists());
 
     // Reads are refused until allowed, and allowing needs the policy password.
     for q in [

@@ -70,7 +70,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 |---|---|---|---|
 | `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs), or `approve` with the password and the user's tag changes; `cancel` declines | Every payment (D74) |
 | `password` | `reason`, `details[]`, `wrong_tries` | `secret` = the **policy password**; `cancel` | Over a cap; a config change that loosens policy; `pipeline_allow`; changing the password |
-| `new_password` | | `secret` (8+ characters) | `password_set`, after the old password |
+| `new_password` | | `secret` (4+ characters, D97) | `password_set`, after the old password |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add`: proves which address the keystore holds |
 | `confirm` | `lines[]` (`text`, `needs_password`) | `yes` / `no` (`cancel` stops a `clear_pending`) | A `config` request; each stuck payment in `clear_pending` |
 | `stuck` | `lines[]` (engine-written: the payments, why it is stuck, what waits behind it, a failed last try), `choices[]` | `choice` with `choice`: `wait`, `speed_up`, `cancel` or `stop`; anything else stops watching | A payment not mined after 3 blocks, under the base fee, or 60 s without a block, while the watchdog is on (D83). `speed_up` and `cancel` are followed by an `approve` card |

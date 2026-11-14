@@ -356,7 +356,7 @@ pub enum Prompt {
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },
-    /// No policy password is set yet: choose one (`Secret`, at least 8 characters).
+    /// No policy password is set yet: choose one (`Secret`, at least 4 characters).
     NewPassword,
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
     /// `No` drops it.

@@ -99,11 +99,11 @@ Each name maps to one address, and each address to one name.
 
 - **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment. It is counted from the config ledger in `store.json`, for single payments, multi-payee runs and batch runs alike (D66).
 - **Over a cap:** the engine shows a warning, then offers `[Enter policy password]` or `[Cancel]`. Three wrong tries cancel the transaction.
-- **Password storage and entry:** only an Argon2id PHC hash is stored. The legacy CLI reads it without echo from a terminal; the daemon gets it as the answer to `prompt.password` from its client (the wallet reads it without echo, D72). It is held in `Zeroizing<String>`. There is no flag, env var or file path.
+- **Password storage and entry:** only a peppered Argon2id hash is stored (D97): `pepper1:<PHC>` in `store.json`, with Argon2id's secret input being the 32 random bytes in `pepper` (0600, next to the store, made by the first `password::hash`). A bare PHC string is a hash from before D97; `password::verify` answers `Legacy` for it and the daemon's `policy_password` replaces it with a peppered hash in memory, saved with the request's next store save. The legacy CLI reads it without echo from a terminal; the daemon gets it as the answer to `prompt.password` from its client (the wallet reads it without echo, D72). It is held in `Zeroizing<String>`. There is no flag, env var or file path.
 - **What needs the password:** overriding a cap, adding a payee (D69), raising or removing a cap, removing a capped payee or changing its address, allowing pipeline reads, and changing the password.
 - **What doesn't:** adding a first cap, lowering a cap, adding a tag, adding a wallet (its keystore password is needed instead).
 - **Setup:** the first cap set triggers password creation. The override flow can never create a password.
-- **Rules:** at least 8 characters, typed twice when created.
+- **Rules:** at least 4 characters (`password::MIN_LEN`, D97), typed twice when created. Wrong guesses back off across requests (`daemon::tries`, D90).
 
 ## Admin
 

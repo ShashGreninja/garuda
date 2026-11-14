@@ -42,7 +42,6 @@ use crate::{cast, config, input, password, query, storage};
 use conn::{Conn, Outcome, Read, Stop, stop};
 
 const PASSWORD_TRIES: u32 = 3;
-const MIN_PASSWORD: usize = 8;
 const MAX_STEPS: usize = 8;
 /// A request whose `requested_at` is older than this is refused as `stale` (D91): a payload
 /// held in a queue or replayed can't run long after the user asked.
@@ -558,7 +557,8 @@ const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wal
     `sudo -u policy-engine policy-engine password set` (scripts/demo.sh sets it for you)";
 
 /// Asks for the policy password, up to three tries, and fewer once wrong guesses have
-/// piled up (`tries`).
+/// piled up (`tries`). A right password whose hash is from before the pepper gets a
+/// peppered hash in `store.data`, saved with the caller's next `store.save()` (D97).
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
@@ -579,8 +579,14 @@ pub fn policy_password(
         };
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
-                if password::verify(&phc, &Zeroizing::new(secret)) {
-                    return tries::right(&path, "policy");
+                let secret = Zeroizing::new(secret);
+                match password::verify(&path, &phc, &secret) {
+                    password::Verified::Right => return tries::right(&path, "policy"),
+                    password::Verified::Legacy => {
+                        store.data.password_hash = Some(password::hash(&path, &secret)?);
+                        return tries::right(&path, "policy");
+                    }
+                    password::Verified::Wrong => {}
                 }
                 tries::wrong(&path, "policy")?;
             }
@@ -594,13 +600,13 @@ fn new_password(c: &mut Conn, re: &str, store: &mut Store) -> Result<(), Stop> {
     match c.ask(re, Prompt::NewPassword)? {
         Answer::Secret { secret } => {
             let secret = Zeroizing::new(secret);
-            if secret.chars().count() < MIN_PASSWORD {
+            if secret.chars().count() < password::MIN_LEN {
                 return Err(stop(
                     "weak_password",
-                    format!("use at least {MIN_PASSWORD} characters"),
+                    format!("use at least {} characters", password::MIN_LEN),
                 ));
             }
-            store.data.password_hash = Some(password::hash(&secret)?);
+            store.data.password_hash = Some(password::hash(store.path(), &secret)?);
             Ok(())
         }
         _ => Err(stop("declined", "no password was chosen")),

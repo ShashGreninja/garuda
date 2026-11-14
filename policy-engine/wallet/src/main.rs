@@ -865,8 +865,8 @@ impl App {
                 None
             }
             (Prompt::NewPassword, KeyCode::Enter) => match m.first.take() {
-                None if m.input.chars().count() < 8 => {
-                    m.note = Some("Use at least 8 characters.".into());
+                None if m.input.chars().count() < 4 => {
+                    m.note = Some("Use at least 4 characters.".into());
                     m.input.zeroize();
                     None
                 }
@@ -1065,7 +1065,7 @@ impl App {
                 " Choose the policy password ",
                 vec![
                     Line::raw("It guards going over a cap and loosening policy."),
-                    Line::raw("At least 8 characters. Nobody can recover it for you."),
+                    Line::raw("At least 4 characters. Nobody can recover it for you."),
                 ],
                 if m.first.is_some() {
                     "Repeat it: "
