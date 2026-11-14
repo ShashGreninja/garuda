@@ -9,41 +9,136 @@ use serde_json::Value;
 use crate::input::fmt_eth;
 use crate::types::{Network, Preflight, Receipt, ResolvedTx};
 
+use std::ops::RangeInclusive;
+
 const SEPOLIA_CHAIN_ID: u64 = 11_155_111;
+const HOODI_CHAIN_ID: u64 = 560_048;
 const ANVIL_CHAIN_ID: u64 = 31_337;
+/// Ephemery's chain ID is this plus the iteration, new at each ~28-day reset: iteration 165
+/// was 39438165 (ephemery.dev `latestInfo.php`, 2026-11-13), 166 is 39438166
+/// (ephemery-testnet/ephemery-genesis `values.env`). D92.
+const EPHEMERY_BASE: u64 = 39_438_000;
 const SEPOLIA_RPC: &str = "https://ethereum-sepolia-rpc.publicnode.com";
 const ANVIL_RPC: &str = "http://127.0.0.1:8545";
+/// Longest provider URL accepted (`POLICY_RPC_URL`, `rpc_add`).
+const MAX_URL: usize = 512;
 
-/// `sepolia` (POLICY_RPC_URL overrides the RPC) or `anvil`. Anything else is an error.
-pub fn network(name: &str) -> Result<Network> {
+/// A pinned test network (D92): the chain IDs a provider may report for it, and its built-in
+/// providers. Nothing else is reachable, so no provider can move the wallet to mainnet.
+pub struct Pin {
+    pub name: &'static str,
+    /// One ID, or Ephemery's: from the iteration current when pinned to 999.
+    pub chain_ids: RangeInclusive<u64>,
+    /// `(name, url)`, the first being the default. They can't be removed.
+    pub presets: &'static [(&'static str, &'static str)],
+}
+
+pub static PINS: [Pin; 4] = [
+    Pin {
+        name: "sepolia",
+        chain_ids: SEPOLIA_CHAIN_ID..=SEPOLIA_CHAIN_ID,
+        presets: &[("publicnode", SEPOLIA_RPC)],
+    },
+    Pin {
+        name: "ephemery",
+        chain_ids: EPHEMERY_BASE + 165..=EPHEMERY_BASE + 999,
+        presets: &[
+            ("ephemery-dev", "https://rpc.ephemery.dev"),
+            ("bordel", "https://otter.bordel.wtf/erigon"),
+        ],
+    },
+    Pin {
+        name: "hoodi",
+        chain_ids: HOODI_CHAIN_ID..=HOODI_CHAIN_ID,
+        presets: &[("publicnode", "https://ethereum-hoodi-rpc.publicnode.com")],
+    },
+    Pin {
+        name: "anvil",
+        chain_ids: ANVIL_CHAIN_ID..=ANVIL_CHAIN_ID,
+        presets: &[("local", ANVIL_RPC)],
+    },
+];
+
+/// The pinned network called `name` (any case). Anything else is an error.
+pub fn pin(name: &str) -> Result<&'static Pin> {
     let name = name.trim().to_ascii_lowercase();
-    match name.as_str() {
-        "sepolia" => Ok(Network {
-            name: "sepolia",
-            chain_id: SEPOLIA_CHAIN_ID,
-            rpc_url: rpc_override()?.unwrap_or_else(|| SEPOLIA_RPC.to_string()),
-        }),
-        "anvil" => Ok(Network {
-            name: "anvil",
-            chain_id: ANVIL_CHAIN_ID,
-            rpc_url: ANVIL_RPC.to_string(),
-        }),
-        other => bail!(
-            "unknown network {other:?}: only `sepolia` and `anvil` are supported, so mainnet is never reachable"
-        ),
+    PINS.iter().find(|p| p.name == name).ok_or_else(|| {
+        anyhow!(
+            "unknown network {name:?}: only sepolia, ephemery, hoodi and anvil are pinned, so mainnet is never reachable"
+        )
+    })
+}
+
+/// The pinned network a chain ID belongs to.
+pub fn pin_of(chain_id: u64) -> Option<&'static Pin> {
+    PINS.iter().find(|p| p.chain_ids.contains(&chain_id))
+}
+
+/// A pinned network through its default provider (`sepolia`: POLICY_RPC_URL when set).
+pub fn network(name: &str) -> Result<Network> {
+    let pin = pin(name)?;
+    let url = match pin.name {
+        "sepolia" => rpc_override()?,
+        _ => None,
+    };
+    connect(pin, url.unwrap_or_else(|| pin.presets[0].1.to_string()))
+}
+
+/// `pin` through `url`. A fixed chain ID comes from the pin and is checked before every send;
+/// Ephemery's is read from the provider now and must be in the pinned range.
+pub fn connect(pin: &'static Pin, url: String) -> Result<Network> {
+    let chain_id = if pin.chain_ids.start() == pin.chain_ids.end() {
+        *pin.chain_ids.start()
+    } else {
+        check(pin, &url)?
+    };
+    Ok(Network {
+        name: pin.name,
+        chain_id,
+        rpc_url: url,
+    })
+}
+
+/// Asks `url` for its chain ID (`eth_chainId`) and refuses one that isn't `pin`'s.
+pub fn check(pin: &Pin, url: &str) -> Result<u64> {
+    let probe = Network {
+        name: pin.name,
+        chain_id: 0,
+        rpc_url: url.to_string(),
+    };
+    let id = u64_out(
+        &cast(&probe, &["chain-id"]).context("checking the RPC's chain id")?,
+        "chain-id",
+    )?;
+    if !pin.chain_ids.contains(&id) {
+        bail!(
+            "{} reports chain id {id}, which isn't {} ({}..={})",
+            redact(url),
+            pin.name,
+            pin.chain_ids.start(),
+            pin.chain_ids.end()
+        );
     }
+    Ok(id)
+}
+
+/// An RPC URL as given: http(s), at most 512 bytes, no spaces or control characters. The
+/// error never repeats the URL: it may hold an API key.
+pub fn rpc_url(raw: &str) -> Result<String> {
+    let url = raw.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        bail!("an RPC URL must start with http:// or https://");
+    }
+    if url.len() > MAX_URL || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("an RPC URL is at most {MAX_URL} bytes, with no spaces or control characters");
+    }
+    Ok(url.to_string())
 }
 
 /// A keyed provider is fine for a demo, but nothing else belongs in this variable.
 fn rpc_override() -> Result<Option<String>> {
     match std::env::var("POLICY_RPC_URL") {
-        Ok(raw) if !raw.trim().is_empty() => {
-            let url = raw.trim().to_string();
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                bail!("POLICY_RPC_URL must start with http:// or https://");
-            }
-            Ok(Some(url))
-        }
+        Ok(raw) if !raw.trim().is_empty() => rpc_url(&raw).map(Some).context("POLICY_RPC_URL"),
         Ok(_) => Ok(None),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(e) => Err(e).context("POLICY_RPC_URL"),
@@ -595,9 +690,34 @@ mod tests {
         );
         assert!(sepolia.rpc_url.starts_with("http"));
 
-        for bad in ["mainnet", "", "hoodi"] {
+        let hoodi = network("HOODI").unwrap();
+        assert_eq!((hoodi.name, hoodi.chain_id), ("hoodi", HOODI_CHAIN_ID));
+
+        for bad in ["mainnet", "", "holesky", "base"] {
             assert!(network(bad).is_err(), "{bad:?} must be refused");
         }
+        // Each pin's chain IDs are its own, and mainnet's (1) is none of them.
+        assert!(pin_of(1).is_none());
+        assert_eq!(pin_of(39_438_166).unwrap().name, "ephemery");
+        assert!(pin_of(39_438_000).is_none());
+        for p in &PINS {
+            assert!(
+                p.chain_ids
+                    .clone()
+                    .all(|id| pin_of(id).unwrap().name == p.name)
+            );
+            assert!(!p.presets.is_empty() && p.presets.iter().all(|(_, u)| rpc_url(u).is_ok()));
+        }
+    }
+
+    #[test]
+    fn rpc_urls_are_http_and_never_echoed() {
+        assert!(rpc_url(" https://x.example/v3/KEY ").is_ok());
+        for bad in ["ftp://x", "x.example", "https://a b", "https://a\u{1b}b"] {
+            let e = rpc_url(bad).unwrap_err().to_string();
+            assert!(!e.contains("x.example") && !e.contains("a b"), "{e}");
+        }
+        assert!(rpc_url(&format!("https://{}", "a".repeat(MAX_URL))).is_err());
     }
 
     #[test]

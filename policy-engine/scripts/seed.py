@@ -2,7 +2,7 @@
 """Seeds a demo engine through its socket: the wallet `savings`, three payees with caps, tags,
 links and (on anvil) a payment history. Used by demo.sh; stdlib only.
 
-    seed.py SOCKET KEYSTORE anvil|sepolia
+    seed.py SOCKET KEYSTORE anvil|sepolia|ephemery|hoodi
 
 Asks for the policy and keystore passwords once and answers the engine's prompts with them, as
 the wallet would. Nothing is logged or written; the passwords live only in this process.
@@ -105,9 +105,9 @@ def pay(prompt, payees, amounts, tags):
                            "amounts": amounts, "tags": tags})
 
 
-if NETWORK == "sepolia":
+if NETWORK != "anvil":
     d = pay("pay rahul 0.0001 for rent", ["rahul"], ["0.0001"], ["rent"])
-    print(f"  Sepolia transaction: {d['data']['txs'][0]['tx_hash']}")
+    print(f"  {NETWORK} transaction: {d['data']['txs'][0]['tx_hash']}")
 else:
     pay("pay rahul 0.4 for this month's rent", ["rahul"], ["0.4"], ["rent"])
     pay("split dinner with anshika, 0.05", ["anshika"], ["0.05"], ["food"])
