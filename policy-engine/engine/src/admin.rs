@@ -11,7 +11,7 @@ use clap::Subcommand;
 
 use crate::input::{self, fmt_eth};
 use crate::storage;
-use crate::store::{Payee, Payer, Store};
+use crate::store::{AccessMode, Payee, Payer, Store};
 use crate::{password, prompt};
 
 #[derive(Subcommand)]
@@ -248,6 +248,15 @@ pub fn password(cmd: PasswordCmd, path: &Path) -> Result<()> {
     password::create(&mut store)?;
     store.save()?;
     println!("Policy password saved.");
+    Ok(())
+}
+
+/// No policy password: only the engine user or root can run this against the engine's store.
+pub fn access_mode(mode: AccessMode, path: &Path) -> Result<()> {
+    let mut store = Store::open(path)?;
+    store.data.access_mode = mode;
+    store.save()?;
+    println!("Access mode: {}.", format!("{mode:?}").to_lowercase());
     Ok(())
 }
 

@@ -478,7 +478,7 @@ pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// `cast resolve-name`: the address an ENS name points to on this network's ENS (D99). The
+/// `cast resolve-name`: the address an ENS name points to on this network's ENS (D106). The
 /// name passed `ens::name`, so it is plain ASCII; it goes in argv like any other argument.
 pub fn resolve_name(net: &Network, name: &str) -> Result<Address> {
     let out = cast(net, &["resolve-name", name]).context("looking up the ENS name")?;

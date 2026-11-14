@@ -84,6 +84,9 @@ enum Cmd {
     },
     /// Batching mode for payments to several payees (A, B, B.1, B.2) and each wallet's method
     Settings,
+    /// Who can reach the socket (D93): `dev` (pe-clients members; reads need `allow reads`) or
+    /// `setgid` (only the setgid wallet; reads open). Set by setup-engine-user.sh
+    AccessMode { mode: store::AccessMode },
 }
 
 fn main() -> Result<ExitCode> {
@@ -124,6 +127,9 @@ fn main() -> Result<ExitCode> {
             admin::clear_pending(&network, &store_path).map(|_| ExitCode::SUCCESS)
         }
         Cmd::Settings => multi::settings_cmd(&store_path).map(|_| ExitCode::SUCCESS),
+        Cmd::AccessMode { mode } => {
+            admin::access_mode(mode, &store_path).map(|_| ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -176,7 +182,7 @@ fn run(
         Request::Config(_) => {
             bail!("config requests are approved through the daemon (`wallet`); nothing changed")
         }
-        Request::Declared(_) | Request::Read(_) => {
+        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
             bail!("only `pay` runs here; send other intents to the daemon (`wallet`)")
         }
     };

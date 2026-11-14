@@ -7,6 +7,7 @@ mod declared;
 mod pay;
 mod read;
 mod recurring;
+mod request;
 
 use std::path::Path;
 
@@ -66,6 +67,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
         "config" => config::parse(&rest)?,
+        "request" => request::parse(&rest)?,
         "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
             Request::Declared(declared::parse(&intent, &rest)?)
         }
@@ -193,7 +195,7 @@ pub fn payee(s: &str) -> Result<PayeeRef> {
     if s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")) {
         Ok(PayeeRef::Address(address(s)?))
     } else if s.contains('.') {
-        // A name can't hold a dot, so a dot means ENS (D99).
+        // A name can't hold a dot, so a dot means ENS (D106).
         Ok(PayeeRef::Ens(crate::ens::name(s)?))
     } else {
         Ok(PayeeRef::Name(name(s)?))
@@ -338,6 +340,9 @@ mod tests {
             "wallet-with-keystore-path.json" => "unknown field `keystore`",
             "pay-ens-not-eth.json" => "only .eth",
             "config-payee-address-and-ens.json" => "exactly one",
+            "request-bad-amount.json" => "18 decimals",
+            "request-unknown-field.json" => "unknown field",
+            "request-missing-wallet.json" => "missing field",
             _ => "",
         };
         for (path, json) in examples("invalid") {

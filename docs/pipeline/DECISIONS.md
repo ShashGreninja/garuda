@@ -24,22 +24,32 @@
 - **Choice:** the pipeline emits every request, reads included, as an intent from `docs/PIPELINE-OUTPUT.md` section 3, each with `requested_at` (unix seconds of the prompt, the same for every part of one prompt) and optional `meta` keyed by the IDs in section 9. Intents the engine doesn't run yet are emitted anyway and come back `unsupported`. Independent parts of a prompt are separate submits sharing meta 200; dependent parts are a `sequence`. Tags are suggestions in `tags[]`; the card decides. See the policy engine's D91.
 - **Reason:** features land in the engine without another pipeline change, and the engine records what was asked and when.
 
+### D6. The pipeline is a helper behind the front end (2026-11-13)
+
+- **Choice:** the pipeline never connects to `engine.sock`. The front end (the terminal `wallet`, later the extension bridge) starts it and talks JSON lines over stdin and stdout: the pipeline answers with requests, and sends a `query` line when it needs engine data mid-plan; the front end forwards it and returns the answer. See the policy engine's D94.
+- **Reason:** the approval card and the keystore password stay in the front end the user typed into, and the pipeline needs no socket access.
+
 ### D7. If/else folds into the plan; the model knows the date and how the engine works (2026-11-14)
 
 - **Choice:** a conditional prompt becomes one plan with `if` items (a read: a wallet's balance, a payee's weekly cap left, or the first cell of an insight query; a comparison; `then` and `else` items). The interpreter runs the read, compares exact decimals and sends only the chosen branch; the value is shown to the user and never returned to the model. The Groq stub (`wallet/src/llm.rs`) does this today as `{"plan": [...]}`, `parts` kept as an alias. The system prompt now states today's date, how to turn "until <date>" into `counts`, and what the engine does (caps, cards, passwords, reads, what answers `unsupported`).
-- **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today). D6 is on `policy-engine-daemon-access`.
+- **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today).
 
-### D8. The history schema lists three more tables (2026-11-15)
+### D8. Payment requests: create, mark paid, cancel, read (2026-11-14)
 
-- **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D96, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
+- **Choice:** "ask X to pay me", "request money from X", "invoice X" is `{"intent":"request","wallet":null,"counterparty":"<name or address>","amount":"<ETH>"}`, never `pay`; "X paid me" is `{"intent":"request","action":"mark_paid","id":<n>}` and "cancel my request to X" is `{"intent":"request","action":"cancel","id":<n>}`, with the number from `query context`'s `requests` labels; "has X paid me" and "my requests" are `status` with section `requests`. The Groq stub (`wallet/src/llm.rs`) and the mock (`request 0.5 eth from alice`, `ask alice for 0.5`, `requests`, `mark request 3 paid`, `cancel request 3`) do this today. See the policy engine's D102.
+- **Reason:** the engine resolves the names and shows the card, so the model only names who and how much, the same as for a payment. The engine doesn't check the chain, so "paid" comes from the user, and the card confirms it.
+
+### D9. The history schema lists three more tables (2026-11-15)
+
+- **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D103, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
 - **Reason:** the engine now keeps receipts, node errors and its own answers; the user asked for them to be logged and readable.
 
-### D9. A `wallet` intent for adding or creating a wallet (2026-11-15)
+### D10. A `wallet` intent for adding or creating a wallet (2026-11-15)
 
-- **Choice:** the pipeline may emit `{"intent":"wallet","action":"add"|"create","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D98) when the user asks to add or make a wallet. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
+- **Choice:** the pipeline may emit `{"intent":"wallet","action":"add"|"create","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D105) when the user asks to add or make a wallet. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
 - **Reason:** the user asked for wallets to be added from a prompt, without letting the model choose which file the engine reads.
 
-### D10. ENS names as payees (2026-11-15)
+### D11. ENS names as payees (2026-11-15)
 
-- **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D99). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
+- **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
 - **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.

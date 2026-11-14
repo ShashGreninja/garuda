@@ -33,5 +33,5 @@ pub mod config;
 pub mod daemon;
 pub mod query;
 
-// policy-engine-daemon-features (ENS names as payees, D99)
+// policy-engine-daemon-features (ENS names as payees, D106)
 pub mod ens;

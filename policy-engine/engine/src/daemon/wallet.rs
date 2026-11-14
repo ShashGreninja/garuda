@@ -1,4 +1,4 @@
-//! policy-engine-daemon-features. The `wallet` intent (D98): add a wallet from a Foundry
+//! policy-engine-daemon-features. The `wallet` intent (D105): add a wallet from a Foundry
 //! keystore the user picks in the client, or create a new one in the daemon.
 //!
 //! The request carries only the action and the name. The keystore file comes from the

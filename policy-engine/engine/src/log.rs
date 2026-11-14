@@ -456,7 +456,7 @@ pub fn summary(
     s + "."
 }
 
-/// A saved receipt in a few plain lines (D96), read from its JSON alone: the outcome, the
+/// A saved receipt in a few plain lines (D103), read from its JSON alone: the outcome, the
 /// block, what the gas cost, who sent it where, and what it created or logged. Fields the
 /// node left out are left out. Engine-written, so a client may show them as they are.
 pub fn receipt_lines(raw: &str) -> Vec<String> {
@@ -520,7 +520,7 @@ pub fn receipt_lines(raw: &str) -> Vec<String> {
     out
 }
 
-/// What the chain answered for `hash` (D96): its receipt as plain lines (empty when none was
+/// What the chain answered for `hash` (D103): its receipt as plain lines (empty when none was
 /// saved) and the node's errors for it and its speed-ups or cancels.
 pub fn outcome(reader: &Reader, hash: &str) -> Result<(Vec<String>, Vec<NodeError>)> {
     let receipt = reader
@@ -530,7 +530,7 @@ pub fn outcome(reader: &Reader, hash: &str) -> Result<(Vec<String>, Vec<NodeErro
     Ok((receipt, reader.node_errors(hash)?))
 }
 
-/// A node error in one line (D96).
+/// A node error in one line (D103).
 pub fn error_line(e: &NodeError) -> String {
     format!("{} UTC, {}: {}", e.at_utc, e.stage, e.message)
 }
@@ -724,7 +724,7 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
     }
 
     #[test]

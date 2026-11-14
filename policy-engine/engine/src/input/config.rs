@@ -21,7 +21,7 @@ struct Raw {
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 enum RawChange {
     /// `address` or `ens`, exactly one. With `ens`, `name` may be left out: it is then the
-    /// name's first label (D99).
+    /// name's first label (D106).
     PayeeAdd {
         name: Option<String>,
         address: Option<String>,

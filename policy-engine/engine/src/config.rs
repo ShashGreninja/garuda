@@ -39,7 +39,7 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                 .find(|q| &q.name == n)
                 .map(|q| (q.address, format!("\"{n}\" ({})", q.address)))
                 .ok_or_else(|| anyhow!("no payee called \"{n}\"")),
-            // Only a saved one: a link never looks a name up (D99).
+            // Only a saved one: a link never looks a name up (D106).
             PayeeRef::Ens(n) => d
                 .payee_by_ens(n)
                 .map(|q| (q.address, format!("\"{}\" ({n}, {})", q.name, q.address)))

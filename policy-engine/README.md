@@ -80,6 +80,8 @@ If you'd rather the engine paid than wait for the payee to collect, add `by depo
 
 To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
 
+To ask someone to pay you, type `request 0.5 eth from alice` (or `ask alice for 0.5`). To receive in another wallet, add `into savings`. You confirm a card, and the engine gives you an `ethereum:` link to send them. Nothing leaves your wallet. The engine doesn't watch the chain, so once alice has paid, type `mark request 3 paid`. To close a request that won't be paid, type `cancel request 3`. Both ask you to confirm. `requests` lists them all with their status.
+
 In a terminal at least 100 columns wide, a side panel sits next to the chat. It shows either the card (the one waiting for your approval, or the last one and how it ended) or your latest 20 payments, with pending ones in yellow and a batch's payments grouped under the first. F2 hides or shows it, F3 or Tab switches between card and history, and the arrow keys scroll the history; typing `panel on`, `panel off`, `panel card` or `panel history` does the same. The history needs pipeline reads on (`allow reads`). Cards and passwords still open in the popup, so the panel can't hide a card that's waiting for you.
 
 ## Create a keystore account
@@ -209,12 +211,22 @@ On Linux, the setup script installs the engine as a systemd service under its ow
 
 ```sh
 cd policy-engine && cargo build --release && cd ..
-sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh                # dev mode; pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh --mode setgid  # only the wallet can reach the engine
 ```
 
-The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
+The script creates the `policy-engine` user and the `pe-clients` group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely. Without `--mode` it keeps the mode you installed last.
 
-Log out and back in so the group applies, then open the wallet and set it up:
+The mode decides who can open the engine's socket:
+
+| Mode | Who can connect | Reads (history, caps, questions) |
+|---|---|---|
+| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `allow reads` |
+| `setgid` | Only `wallet`, installed setgid `pe-clients` and runnable by you alone; the script takes you out of the group | Open to the wallet |
+
+Use `dev` while you work on the code, since every `cargo build` makes a wallet without the setgid bit. `setgid` needs `setfacl` (the `acl` package). It also creates `/opt/ef-pipeline` for the pipeline, owned by root. The pipeline runs as you. Root owning its files keeps it, and anything else you run, from rewriting them. The pipeline isn't in this repo yet. When it is, install it into `/opt/ef-pipeline` as root and run the script again. Switch back with `--mode dev`.
+
+Log out and back in so the group change applies. In `setgid` mode, log out of every session, because older ones still hold the group. Then open the wallet and set it up:
 
 ```sh
 wallet
@@ -226,13 +238,22 @@ add wallet savings ~/.foundry/keystores/savings
 
 The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
 
-Anything you run as yourself can open the socket, the same way the wallet does. It still can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
+In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
 ```sh
 cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
 ls /var/lib/policy-engine/.foundry/keystores                 # Permission denied
+```
+
+In `setgid` mode, also check that only the wallet gets in:
+
+```sh
+ls -l /usr/local/bin/wallet            # -rwxr-s---+ root pe-clients
+id -nG                                 # no pe-clients
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/policy-engine/engine.sock")'   # PermissionError
+grep Gid /proc/$(pgrep -n wallet)/status   # with the wallet open: four times your own gid, not pe-clients
 ```
 
 ## Batching mode

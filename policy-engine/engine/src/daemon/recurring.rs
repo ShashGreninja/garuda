@@ -389,7 +389,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             count: m.cycles,
         })
         .collect();
-    // How each ENS name was resolved (D99) goes first on either method's card.
+    // How each ENS name was resolved (D106) goes first on either method's card.
     let mut schedule = ens_lines;
     let mut lifetime = U256::ZERO;
     for (m, t) in file.mandates.iter().zip(&txs) {

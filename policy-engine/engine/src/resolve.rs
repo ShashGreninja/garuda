@@ -13,7 +13,7 @@ pub enum Lookup {
     Saved(Payee),
     UnknownName(String),
     UnknownAddress(Address),
-    /// An ENS name no payee was saved from: the daemon looks it up (D99).
+    /// An ENS name no payee was saved from: the daemon looks it up (D106).
     UnknownEns(String),
 }
 

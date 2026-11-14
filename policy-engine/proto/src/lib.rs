@@ -139,7 +139,7 @@ pub enum Query {
         results: bool,
     },
     /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
-    /// first: who asked, the code and the message, not `data` (D96). `limit` 0 = 20, at most 200.
+    /// first: who asked, the code and the message, not `data` (D103). `limit` 0 = 20, at most 200.
     Responses {
         #[serde(default)]
         limit: u32,
@@ -360,10 +360,10 @@ pub enum Prompt {
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },
-    /// The `wallet` intent's `add` (D98): the user picks the Foundry keystore file for
+    /// The `wallet` intent's `add` (D105): the user picks the Foundry keystore file for
     /// `wallet` in the client. Answer `Keystore` with the file's JSON, still encrypted.
     KeystoreFile { wallet: String },
-    /// The `wallet` intent's `create` (D98): the user chooses the new wallet's keystore
+    /// The `wallet` intent's `create` (D105): the user chooses the new wallet's keystore
     /// password (`Secret`, at least 8 characters; the client asks twice).
     NewKeystorePassword { wallet: String },
     /// No policy password is set yet: choose one (`Secret`, at least 4 characters).

@@ -403,7 +403,7 @@ fn daemon_end_to_end() {
     {
         let mut store =
             policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
-        // A hash from before the pepper (D97): it still works, and the daemon re-hashes it
+        // A hash from before the pepper (D104): it still works, and the daemon re-hashes it
         // with the pepper the first time it is typed right.
         use argon2::password_hash::PasswordHasher;
         let legacy = argon2::Argon2::default()
@@ -455,7 +455,7 @@ fn daemon_end_to_end() {
     );
     assert!(home.0.join("state/pepper").exists());
 
-    // The `wallet` intent (D98). Create: a confirm, the policy password, then the new key's
+    // The `wallet` intent (D105). Create: a confirm, the policy password, then the new key's
     // password; the engine makes and encrypts the key itself.
     let p = c.submit(json!({"intent": "wallet", "action": "create", "name": "travel"}));
     assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password));
@@ -521,6 +521,57 @@ fn daemon_end_to_end() {
     ] {
         assert_eq!(done(c.query(q)).1, "refused");
     }
+
+    // The access mode (D93) has no op on the socket. Set as the engine user, `setgid` opens
+    // reads without `allow reads`; a request that saves the store keeps it; `dev` closes them.
+    c.w.write_all(
+        b"{\"type\":\"admin\",\"id\":\"am\",\"op\":{\"op\":\"access_mode\",\"mode\":\"setgid\"}}\n",
+    )
+    .unwrap();
+    assert_eq!(done(c.recv()).1, "bad_message");
+    assert_eq!(done(c.query(Query::Caps)).1, "refused");
+    let set_mode = |mode| {
+        let mut store =
+            policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
+        store.data.access_mode = mode;
+        store.save().unwrap();
+    };
+    set_mode(policy_engine::store::AccessMode::Setgid);
+    assert!(done(c.query(Query::Caps)).0);
+    assert!(done(c.admin(Admin::PipelineDeny)).0);
+    assert!(done(c.query(Query::Tags)).0);
+    // `ready` and `status` say reads answer in setgid mode, whatever the stored flag (I42).
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: true,
+            ..
+        }
+    ));
+    let (ok, _, status) = done(c.submit(json!({"intent": "status", "sections": ["settings"]})));
+    assert!(ok, "{status}");
+    assert_eq!(status["settings"]["pipeline_reads"], json!(true));
+    assert_eq!(status["settings"]["access_mode"], json!("setgid"));
+    set_mode(policy_engine::store::AccessMode::Dev);
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: false,
+            ..
+        }
+    ));
+    assert_eq!(done(c.query(Query::Caps)).1, "refused");
+
     let p = c.admin(Admin::PipelineAllow);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let (_, _, dir) = done(c.query(Query::Directory));
@@ -618,7 +669,7 @@ fn daemon_end_to_end() {
         }),
     );
     assert_eq!(t["rows"][0], json!(["pay", "ok", 1, 1, 1]), "{t}");
-    // What the chain and the engine answered is kept (D96): the receipt, readable on `tx`
+    // What the chain and the engine answered is kept (D103): the receipt, readable on `tx`
     // and raw in `receipts`, and the `done` with the request it ran.
     let lines = tx["receipt"].as_array().expect("receipt lines");
     assert!(
@@ -652,7 +703,7 @@ fn daemon_end_to_end() {
     );
     assert_eq!(t["rows"][0], json!([1]), "{t}");
 
-    // ENS (D99). Anvil has no ENS, and a name is only looked up on Sepolia: an unsaved one
+    // ENS (D106). Anvil has no ENS, and a name is only looked up on Sepolia: an unsaved one
     // is refused here, and so is saving one. A payee saved from a name pays from its kept
     // address on any network, and the card says so.
     let ens_pay = |who: &str| json!({"intent": "pay", "payer": "savings", "payees": [who], "amounts": ["0.001"]});
@@ -775,6 +826,7 @@ fn daemon_end_to_end() {
     assert!(ok, "{status}");
     for k in [
         "wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees",
+        "requests",
     ] {
         assert!(status.get(k).is_some(), "status lacks {k}: {status}");
     }
@@ -1012,10 +1064,110 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// The `request` intent: names it can't resolve and a request to the wallet itself are
+/// refused, a decline records nothing; then one request is marked paid and the other
+/// cancelled, each on a confirm, and neither can be closed twice.
+fn payment_requests(c: &mut Client, home: &Path, payer: Address) {
+    let ask = |wallet: &str, who: &str, amount: &str| json!({"intent": "request", "wallet": wallet, "counterparty": who, "amount": amount});
+    let close = |action: &str, id: &Value| json!({"intent": "request", "action": action, "id": id});
+    let status = |id: &Value| -> String {
+        history_db(home)
+            .query_row(
+                "SELECT status FROM payment_requests WHERE request_id = ?1",
+                [id.as_i64().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        done(c.submit(ask("nowallet", "vinay", "0.01"))).1,
+        "unknown_payer"
+    );
+    assert_eq!(
+        done(c.submit(ask("savings", "nobody", "0.01"))).1,
+        "unknown_payee"
+    );
+    let me = payer.to_string();
+    assert_eq!(done(c.submit(ask("savings", &me, "0.01"))).1, "bad_request");
+    let p = c.submit(ask("savings", "vinay", "0.01"));
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(lines[1].text.contains(VINAY), "{lines:?}");
+    assert!(lines[2].text.contains(&me), "{lines:?}");
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    assert_eq!(count(home, "SELECT count(*) FROM payment_requests"), 0);
+
+    let p = c.submit(ask("savings", "vinay", "0.01"));
+    let (ok, code, first) = done(c.answer(&p, Answer::Yes));
+    assert!(ok, "{code} {first}");
+    assert_eq!(
+        first["uri"],
+        format!("ethereum:{me}@31337?value=10000000000000000")
+    );
+    let p = c.submit(ask("savings", "vinay", "0.02"));
+    let (ok, _, second) = done(c.answer(&p, Answer::Yes));
+    assert!(ok, "{second}");
+
+    // The user says the first was paid: a confirm, then `paid`. Reconcile leaves both alone.
+    assert_eq!(
+        done(c.submit(close("mark_paid", &json!(999)))).1,
+        "not_found"
+    );
+    let p = c.submit(close("mark_paid", &first["id"]));
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(lines[0].text.starts_with("Mark as paid"), "{lines:?}");
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    assert_eq!(status(&first["id"]), "pending");
+    let p = c.submit(close("mark_paid", &first["id"]));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    reconcile(c);
+    assert_eq!(status(&first["id"]), "paid");
+    assert_eq!(status(&second["id"]), "pending");
+
+    let (ok, _, s) = done(c.submit(json!({"intent": "status", "sections": ["requests"]})));
+    assert!(ok, "{s}");
+    let list = s["requests"].as_array().unwrap();
+    let shown: Vec<(Value, &str)> = list
+        .iter()
+        .map(|r| (r["id"].clone(), r["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (second["id"].clone(), "pending"),
+            (first["id"].clone(), "paid")
+        ]
+    );
+    let (ok, _, rows) = done(c.submit(json!({"intent": "insight",
+        "sql": "SELECT sum(amount_gwei) AS asked_gwei FROM payment_requests"})));
+    assert!(ok, "{rows}");
+    assert_eq!(rows["rows"][0][0], 30_000_000);
+
+    let p = c.submit(close("cancel", &second["id"]));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    assert_eq!(status(&second["id"]), "cancelled");
+    for (action, id) in [
+        ("cancel", &second["id"]),
+        ("mark_paid", &second["id"]),
+        ("cancel", &first["id"]),
+        ("mark_paid", &first["id"]),
+    ] {
+        assert_eq!(
+            done(c.submit(close(action, id))).1,
+            "not_pending",
+            "{action} {id}"
+        );
+    }
 }
 
 /// Sets the saved batching mode (the policy password is asked).

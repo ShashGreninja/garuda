@@ -1,6 +1,6 @@
-//! policy-engine-daemon-features. ENS names as payees (D99).
+//! policy-engine-daemon-features. ENS names as payees (D106).
 //!
-//! Only ASCII `.eth` names are accepted (INADEQUACIES #60): lowercase `[a-z0-9-]` labels, so
+//! Only ASCII `.eth` names are accepted (INADEQUACIES #63): lowercase `[a-z0-9-]` labels, so
 //! no Unicode look-alike can reach the card and no ENSIP-15 normalisation is needed. A name
 //! is looked up only on Sepolia, the one pinned network with an ENS deployment; a name is
 //! never resolved on one chain to pay on another. A saved ENS payee keeps the address it was

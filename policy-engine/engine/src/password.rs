@@ -1,10 +1,10 @@
 //! f010201. Policy password: an Argon2id hash in the store, typed only at a terminal or on
 //! the daemon's prompt. No flag, env var or pipe path exists, so scripts can't supply it.
 //!
-//! The hash is peppered (D97): Argon2id's secret input is 32 random bytes in `pepper`, a
+//! The hash is peppered (D104): Argon2id's secret input is 32 random bytes in `pepper`, a
 //! 0600 file next to the store, so a copy of `store.json` alone can't be guessed against
 //! offline, even for a 4-character password. A peppered hash is stored as `pepper1:<PHC>`;
-//! a bare PHC string is a hash from before D97, still accepted and replaced with a
+//! a bare PHC string is a hash from before D104, still accepted and replaced with a
 //! peppered one the next time the daemon checks it ([`Verified::Legacy`]).
 
 use std::io::IsTerminal;
@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use crate::store::Store;
 
 const TRIES: u32 = 3;
-/// The shortest policy password (D97). Short on purpose: the backoff (`daemon::tries`) holds
+/// The shortest policy password (D104). Short on purpose: the backoff (`daemon::tries`) holds
 /// online guessing to about 100 a day, and the pepper stops offline guessing.
 pub const MIN_LEN: usize = 4;
 const PEPPERED: &str = "pepper1:";

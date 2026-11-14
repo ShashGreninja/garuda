@@ -33,13 +33,14 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 7;
-/// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 8;
+/// The version `SCHEMA` itself creates; `V4` to `V8` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
-/// Longest `responses.message` and `node_errors.message` kept, in bytes (D96).
+const V7_VERSION: i64 = 7;
+/// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
 pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 /// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
@@ -271,11 +272,34 @@ CREATE TABLE IF NOT EXISTS payee_tags (
 ) STRICT;
 "#;
 
-/// v7 (D96): what the chain and the engine answered. `receipts` keeps each receipt's JSON as
+/// v7: payment requests the user made (the `request` intent). Nothing here moves money.
+/// ETH only: a token request adds its own columns when tokens are paid. `status` changes
+/// only when the user marks it paid or cancels it; `settled_at` is when.
+const V7: &str = r#"
+CREATE TABLE IF NOT EXISTS payment_requests (
+  request_id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id               TEXT NOT NULL REFERENCES requests(run_id),
+  chain_id             INTEGER NOT NULL,
+  wallet_name          TEXT NOT NULL,
+  to_address           TEXT NOT NULL,
+  counterparty_name    TEXT,
+  counterparty_address TEXT NOT NULL,
+  amount_wei           TEXT NOT NULL,
+  amount_gwei          INTEGER NOT NULL,
+  uri                  TEXT NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'pending'
+                         CHECK (status IN ('pending','paid','cancelled')),
+  created_at           INTEGER NOT NULL,
+  settled_at           INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_payment_requests_open ON payment_requests (chain_id, status);
+"#;
+
+/// v8 (D103): what the chain and the engine answered. `receipts` keeps each receipt's JSON as
 /// the node or cast printed it, by hash; `node_errors` what the node said when it refused a
 /// broadcast (RPC URL scrubbed); `responses` every `done` the daemon sent for a `submit`,
 /// `sequence` or `admin` message (not the pipeline's `query` reads).
-const V7: &str = r#"
+const V8: &str = r#"
 CREATE TABLE IF NOT EXISTS receipts (
   tx_hash  TEXT PRIMARY KEY,
   chain_id INTEGER NOT NULL,
@@ -310,7 +334,7 @@ CREATE TABLE IF NOT EXISTS responses (
 CREATE INDEX IF NOT EXISTS ix_responses_time ON responses (at);
 "#;
 
-/// A broadcast the node refused, or a `cast publish` that failed (D96).
+/// A broadcast the node refused, or a `cast publish` that failed (D103).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NodeError {
     pub at: i64,
@@ -321,7 +345,7 @@ pub struct NodeError {
     pub message: String,
 }
 
-/// One `done` the daemon sent, as `query responses` lists it (D96).
+/// One `done` the daemon sent, as `query responses` lists it (D103).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResponseRow {
     pub at: i64,
@@ -430,6 +454,32 @@ pub struct NewRequest<'a> {
     pub sha256: &'a str,
     pub approver: Option<&'a str>,
     pub meta: &'a [(u16, String)],
+}
+
+pub struct NewPaymentRequest<'a> {
+    pub run_id: &'a str,
+    pub chain_id: u64,
+    pub wallet_name: &'a str,
+    pub to_address: Address,
+    pub counterparty_name: Option<&'a str>,
+    pub counterparty_address: Address,
+    pub amount_wei: U256,
+    pub uri: &'a str,
+}
+
+/// A payment request as the history keeps it. Addresses are lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentRequestRow {
+    pub id: i64,
+    pub wallet_name: String,
+    pub to_address: String,
+    pub counterparty_name: Option<String>,
+    pub counterparty_address: String,
+    pub amount_wei: String,
+    pub uri: String,
+    pub status: String,
+    pub created_at: i64,
+    pub settled_at: Option<i64>,
 }
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -696,7 +746,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -725,11 +775,17 @@ impl Writer {
             ))
             .context("migrating the history to schema v6")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V7_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {V7_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v7")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v8")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -923,7 +979,7 @@ impl Writer {
         Ok(())
     }
 
-    /// Keeps the receipt's JSON by hash, when it has one (D96). Saving it again (the
+    /// Keeps the receipt's JSON by hash, when it has one (D103). Saving it again (the
     /// payments of one batch share a receipt) replaces it with the same text.
     pub fn save_receipt(&mut self, chain_id: u64, receipt: &Receipt) -> Result<()> {
         let Some(raw) = &receipt.raw else {
@@ -942,7 +998,7 @@ impl Writer {
         lock_down(&self.path)
     }
 
-    /// Records what the node said when a broadcast failed (D96). `message` is already
+    /// Records what the node said when a broadcast failed (D103). `message` is already
     /// scrubbed of the RPC URL's secrets (`cast::scrub`).
     pub fn node_error(
         &mut self,
@@ -967,7 +1023,7 @@ impl Writer {
         lock_down(&self.path)
     }
 
-    /// Records one `done` the daemon sent (D96). `data` over [`MAX_LOGGED_DATA`] is left out
+    /// Records one `done` the daemon sent (D103). `data` over [`MAX_LOGGED_DATA`] is left out
     /// and marked `truncated`.
     pub fn add_response(&mut self, r: &NewResponse<'_>) -> Result<()> {
         let data = (!r.data.is_null()).then(|| r.data.to_string());
@@ -1174,6 +1230,52 @@ impl Writer {
             params![run_id, code, decided_at.map(|t| t as i64)],
         )?;
         lock_down(&self.path)
+    }
+
+    /// Records a payment request the user approved; returns its id.
+    pub fn add_payment_request(&mut self, r: &NewPaymentRequest<'_>) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO payment_requests
+               (run_id, chain_id, wallet_name, to_address, counterparty_name,
+                counterparty_address, amount_wei, amount_gwei, uri, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                r.run_id,
+                r.chain_id as i64,
+                r.wallet_name,
+                format!("{:#x}", r.to_address),
+                r.counterparty_name,
+                format!("{:#x}", r.counterparty_address),
+                r.amount_wei.to_string(),
+                crate::caps::amount_gwei(r.amount_wei)?,
+                r.uri,
+                crate::store::now() as i64
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        lock_down(&self.path)?;
+        Ok(id)
+    }
+
+    /// The payment requests on `chain_id`, newest first; only those in `status` when given.
+    pub fn payment_requests(
+        &self,
+        chain_id: u64,
+        status: Option<&str>,
+    ) -> Result<Vec<PaymentRequestRow>> {
+        payment_requests(&self.conn, chain_id, status)
+    }
+
+    /// Marks a pending request `paid` or `cancelled`. False when there is no such pending
+    /// request on `chain_id`.
+    pub fn settle_payment_request(&mut self, chain_id: u64, id: i64, status: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE payment_requests SET status = ?3, settled_at = ?4
+             WHERE chain_id = ?1 AND request_id = ?2 AND status = 'pending'",
+            params![chain_id as i64, id, status, crate::store::now() as i64],
+        )?;
+        lock_down(&self.path)?;
+        Ok(n == 1)
     }
 
     /// One-time import of `store.json`'s old write-ahead ledger, so the weekly cap survives
@@ -1724,6 +1826,14 @@ impl Reader {
         mandates(&self.conn, chain_id, payer)
     }
 
+    pub fn payment_requests(
+        &self,
+        chain_id: u64,
+        status: Option<&str>,
+    ) -> Result<Vec<PaymentRequestRow>> {
+        payment_requests(&self.conn, chain_id, status)
+    }
+
     pub fn meta_like(&self, prefix: &str) -> Result<Vec<(String, String)>> {
         meta_like(&self.conn, prefix)
     }
@@ -1761,7 +1871,7 @@ impl Reader {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The saved receipt JSON of `hash`, if any (D96).
+    /// The saved receipt JSON of `hash`, if any (D103).
     pub fn receipt_json(&self, hash: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1774,7 +1884,7 @@ impl Reader {
     }
 
     /// Node errors for `hash` and for every hash the same payment went out under (its
-    /// speed-ups and cancels), oldest first (D96).
+    /// speed-ups and cancels), oldest first (D103).
     pub fn node_errors(&self, hash: &str) -> Result<Vec<NodeError>> {
         let mut stmt = self.conn.prepare(
             "SELECT at, tx_hash, stage, message, datetime(at, 'unixepoch') FROM node_errors
@@ -1795,7 +1905,7 @@ impl Reader {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The latest responses, newest first (D96). `limit` 0 = 20, at most 200.
+    /// The latest responses, newest first (D103). `limit` 0 = 20, at most 200.
     pub fn responses(&self, limit: u32) -> Result<Vec<ResponseRow>> {
         let limit = if limit == 0 { 20 } else { limit.min(200) };
         let mut stmt = self.conn.prepare(
@@ -1862,6 +1972,36 @@ fn meta_like(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
     )?;
     let rows = stmt
         .query_map(params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+fn payment_requests(
+    conn: &Connection,
+    chain_id: u64,
+    status: Option<&str>,
+) -> Result<Vec<PaymentRequestRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT request_id, wallet_name, to_address, counterparty_name, counterparty_address,
+                amount_wei, uri, status, created_at, settled_at
+         FROM payment_requests WHERE chain_id = ?1 AND (?2 IS NULL OR status = ?2)
+         ORDER BY request_id DESC",
+    )?;
+    let rows = stmt
+        .query_map(params![chain_id as i64, status], |r| {
+            Ok(PaymentRequestRow {
+                id: r.get(0)?,
+                wallet_name: clean(r.get(1)?),
+                to_address: r.get(2)?,
+                counterparty_name: clean_opt(r.get(3)?),
+                counterparty_address: r.get(4)?,
+                amount_wei: r.get(5)?,
+                uri: r.get(6)?,
+                status: r.get(7)?,
+                created_at: r.get(8)?,
+                settled_at: r.get(9)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
@@ -2433,6 +2573,84 @@ mod tests {
         }
     }
 
+    /// A v6 history gains `payment_requests`; a request is listed, looked for, then settled
+    /// once.
+    #[test]
+    fn a_v6_history_migrates_to_v7_and_settles_a_request_once() {
+        let path = temp_path("v6");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            migrate(&conn).unwrap();
+            conn.execute_batch(&format!(
+                "{V4} {V5} {V6} PRAGMA user_version = {V6_VERSION};"
+            ))
+            .unwrap();
+        }
+        let mut w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
+        w.add_request(&NewRequest {
+            run_id: "r1",
+            requested_at: 1,
+            intent: "request",
+            sha256: "00",
+            approver: None,
+            meta: &[],
+        })
+        .unwrap();
+        let new = NewPaymentRequest {
+            run_id: "r1",
+            chain_id: 31337,
+            wallet_name: "savings",
+            to_address: Address::with_last_byte(1),
+            counterparty_name: Some("alice"),
+            counterparty_address: Address::with_last_byte(2),
+            amount_wei: U256::from(1_500_000_000u64),
+            uri: "ethereum:0x01@31337?value=1500000000",
+        };
+        let first = w.add_payment_request(&new).unwrap();
+        let second = w.add_payment_request(&new).unwrap();
+        let open = w.payment_requests(31337, Some("pending")).unwrap();
+        assert_eq!(
+            open.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [second, first]
+        );
+        assert_eq!(
+            open[1].counterparty_address,
+            format!("{:#x}", Address::with_last_byte(2))
+        );
+        let gwei: i64 = w
+            .conn
+            .query_row(
+                "SELECT amount_gwei FROM payment_requests WHERE request_id = ?1",
+                [first],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gwei, 2, "rounded up");
+
+        assert!(w.settle_payment_request(31337, first, "paid").unwrap());
+        assert!(!w.settle_payment_request(31337, first, "cancelled").unwrap());
+        assert!(
+            !w.settle_payment_request(1, second, "cancelled").unwrap(),
+            "other chain"
+        );
+        assert!(
+            w.settle_payment_request(31337, second, "cancelled")
+                .unwrap()
+        );
+        let rows = Reader::open(&path)
+            .unwrap()
+            .payment_requests(31337, None)
+            .unwrap();
+        let status: Vec<&str> = rows.iter().map(|r| r.status.as_str()).collect();
+        assert_eq!(status, ["cancelled", "paid"]);
+        assert!(rows.iter().all(|r| r.settled_at.is_some()));
+        // The schema refuses any other status.
+        let third = w.add_payment_request(&new).unwrap();
+        assert!(w.settle_payment_request(31337, third, "lost").is_err());
+    }
+
     #[test]
     fn a_v3_history_migrates_to_v4() {
         let path = temp_path("v3");
@@ -2729,14 +2947,14 @@ mod tests {
     }
 
     #[test]
-    fn a_v6_history_gains_the_v7_tables() {
-        let path = temp_path("v6-to-v7");
+    fn a_v7_history_gains_the_v8_tables() {
+        let path = temp_path("v7-to-v8");
         drop(Writer::open(&path).unwrap());
         {
             let c = Connection::open(&path).unwrap();
             c.execute_batch(
                 "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
-                 PRAGMA user_version = 6;",
+                 PRAGMA user_version = 7;",
             )
             .unwrap();
         }

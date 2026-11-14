@@ -51,6 +51,7 @@ fn main() -> Result<()> {
             socket.display()
         )
     })?;
+    drop_group()?;
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
@@ -79,6 +80,21 @@ fn main() -> Result<()> {
     result
 }
 
+/// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
+/// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
+/// read, and children (`curl`) run, with the user's own groups only. A no-op when not setgid.
+fn drop_group() -> Result<()> {
+    // SAFETY: plain syscalls on this process's credentials.
+    let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
+    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
+        bail!(
+            "could not drop the pe-clients group: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Who {
     You,
@@ -101,7 +117,7 @@ enum Kind {
     Tx,
     Tags,
     Mandates,
-    /// The engine's latest answers (`responses`, D96).
+    /// The engine's latest answers (`responses`, D103).
     Responses,
     /// A `status` read intent.
     Status,
@@ -1635,7 +1651,7 @@ fn show_log(rows: &Value) -> String {
 }
 
 /// One payment, its attachments' names, and what the chain answered: the receipt and any
-/// node errors, in the engine's own words (D96).
+/// node errors, in the engine's own words (D103).
 fn show_tx(data: &Value) -> String {
     let mut out = show_log(&json!([data["transaction"]]));
     for a in data["attachments"].as_array().into_iter().flatten() {
@@ -1796,6 +1812,7 @@ fn show_status(data: &Value) -> String {
                 "tags" => show_tags(v),
                 "pending" => show_log(v),
                 "mandates" => show_mandates(&json!({"mandates": v, "deposits": []})),
+                "requests" => show_requests(v),
                 "wallets" => (v.as_array().into_iter().flatten())
                     .map(|w| {
                         format!(
@@ -1813,6 +1830,33 @@ fn show_status(data: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// The `requests` section: one line per payment request, its link while it is open.
+fn show_requests(data: &Value) -> String {
+    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("?").to_string();
+    let lines: Vec<String> = (data.as_array().into_iter().flatten())
+        .map(|r| {
+            let who = r["counterparty_name"]
+                .as_str()
+                .map_or_else(|| s(r, "counterparty_address"), str::to_string);
+            let tail = match r["status"].as_str() {
+                Some("pending") => format!("waiting  {}", s(r, "uri")),
+                other => other.unwrap_or("?").to_string(),
+            };
+            format!(
+                "#{}  {who}  {} ETH into {}  {tail}",
+                r["id"],
+                s(r, "amount_eth"),
+                s(r, "wallet")
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        "No payment requests.".into()
+    } else {
+        lines.join("\n")
+    }
 }
 
 fn show_tags(data: &Value) -> String {

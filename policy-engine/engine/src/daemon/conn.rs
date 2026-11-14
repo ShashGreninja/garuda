@@ -56,7 +56,7 @@ pub struct Conn {
     pub peer: Option<String>,
     /// When the user last answered a prompt: the request's `decided_at` (D91).
     pub decided_at: Option<u64>,
-    /// The `requests.run_id`s the message being answered ran, for its `responses` row (D96).
+    /// The `requests.run_id`s the message being answered ran, for its `responses` row (D103).
     pub runs: Vec<String>,
 }
 

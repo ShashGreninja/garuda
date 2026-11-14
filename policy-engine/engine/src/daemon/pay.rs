@@ -114,7 +114,7 @@ pub fn run(
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
-    // How each ENS name was resolved, engine-written (D99), before the batching notes.
+    // How each ENS name was resolved, engine-written (D106), before the batching notes.
     card.notes.splice(0..0, ens_lines);
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         sign_all(key, &unsigned)
@@ -235,7 +235,7 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
 /// password, through a `config` request); a bare address is a one-off payee with no cap.
 /// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
-/// up now on Sepolia only (D99); a looked-up address that belongs to a saved payee pays that
+/// up now on Sepolia only (D106); a looked-up address that belongs to a saved payee pays that
 /// payee, caps included. The second list is the card's lines about the ENS names.
 pub(super) fn resolve_all(
     req: &PayRequest,

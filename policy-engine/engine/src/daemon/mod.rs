@@ -13,6 +13,7 @@ pub mod conn;
 pub mod net;
 pub mod pay;
 pub mod recurring;
+pub mod request;
 pub mod sign;
 pub mod tags;
 pub mod tries;
@@ -207,7 +208,8 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         networks,
                         payers: d.payers.iter().map(|p| p.name.clone()).collect(),
                         password_set: d.password_hash.is_some(),
-                        pipeline_reads: d.pipeline_reads,
+                        // Whether reads answer, so setgid mode reads as on (I42).
+                        pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
                     }
                 }
@@ -306,7 +308,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
 }
 
 /// Sends the `done` of a `submit`, `sequence` or `admin` message and records it in
-/// `responses` with the requests it ran (D96). A failed record is logged; it never changes
+/// `responses` with the requests it ran (D103). A failed record is logged; it never changes
 /// the answer.
 fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
     let runs = std::mem::take(&mut c.runs);
@@ -333,7 +335,7 @@ fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
 }
 
 /// `cast publish`, recording the node's error with the transaction's hash when it fails
-/// (D96). `stage` names what was being sent (`payment`, `speed_up`, ...).
+/// (D103). `stage` names what was being sent (`payment`, `speed_up`, ...).
 pub(crate) fn publish(
     net: &Network,
     history: &mut storage::Writer,
@@ -406,6 +408,7 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
+        Request::PaymentRequest(r) => request::run(c, ctx, re, r, run),
         Request::Declared(Declared::Network {
             action,
             network,
@@ -515,7 +518,7 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     // A payee saved from an ENS name is looked up now, on Sepolia only, and keeps that
-    // address (D99). The confirm says how it was resolved.
+    // address (D106). The confirm says how it was resolved.
     let mut ens_lines = Vec::new();
     let mut req = req.clone();
     for change in &mut req.changes {
@@ -598,7 +601,7 @@ const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wal
 
 /// Asks for the policy password, up to three tries, and fewer once wrong guesses have
 /// piled up (`tries`). A right password whose hash is from before the pepper gets a
-/// peppered hash in `store.data`, saved with the caller's next `store.save()` (D97).
+/// peppered hash in `store.data`, saved with the caller's next `store.save()` (D104).
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
