@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use engine_proto::Step;
 use serde_json::{Value, json};
 
-use crate::pipeline::Reply;
+use crate::pipeline::{Cond, Item, OPS, Read, Reply};
 
 const URL: &str = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
@@ -62,34 +62,42 @@ impl Groq {
              header = \"Content-Type: application/json\"\ndata-binary = \"{body}\"\n",
             self.key
         );
-        let mut child = Command::new("curl")
-            .args([
-                "-sS",
-                "--max-time",
-                "60",
-                "--fail-with-body",
-                "--config",
-                "-",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("running curl (is it installed?)")?;
-        child
-            .stdin
-            .take()
-            .context("curl stdin")?
-            .write_all(config.as_bytes())?;
-        let out = child.wait_with_output()?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        if !out.status.success() {
+        // A 429 is Groq's per-minute token limit: wait and try again, up to three times.
+        let mut tries = 0;
+        let text = loop {
+            let mut child = Command::new("curl")
+                .args([
+                    "-sS",
+                    "--max-time",
+                    "60",
+                    "--fail-with-body",
+                    "--config",
+                    "-",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("running curl (is it installed?)")?;
+            child
+                .stdin
+                .take()
+                .context("curl stdin")?
+                .write_all(config.as_bytes())?;
+            let out = child.wait_with_output()?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            if out.status.success() {
+                break text;
+            }
+            let err = String::from_utf8_lossy(&out.stderr);
+            tries += 1;
+            if err.contains("429") && tries < 4 {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                continue;
+            }
             let detail: String = text.chars().take(300).collect();
-            bail!(
-                "Groq call failed: {} {detail}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
+            bail!("Groq call failed: {} {detail}", err.trim());
+        };
         let v: Value = serde_json::from_str(&text).context("Groq's reply is not JSON")?;
         v["choices"][0]["message"]["content"]
             .as_str()
@@ -110,7 +118,17 @@ pub fn system(directory: &Value, schema: &Value, tags: &Value, payer: Option<&st
         }
     };
     format!(
-        r#"You are the request interpreter of a crypto wallet on an Ethereum testnet. Read the user's message and answer with exactly one JSON object: a request, {{"steps":[<request>, ...]}}, {{"parts":[<request>, ...]}}, or {{"chat":"<a short answer or a question back to the user>"}}.
+        r#"You are the request interpreter of a crypto wallet on an Ethereum testnet. Read the user's message and answer with exactly one JSON object: a request, {{"steps":[<request>, ...]}}, {{"plan":[<item>, ...]}}, or {{"chat":"<a short answer or a question back to the user>"}}.
+
+Today is {today} (UTC).
+
+How the wallet works. You write the whole answer once, from the message alone, and never see what happens next. The wallet hands each request to the policy engine, which:
+- resolves wallet and payee names from the saved lists below (an address the user typed may be paid once, after a warning);
+- checks each payee's per-payment and weekly caps; going over one needs the policy password, which the engine asks for itself;
+- shows the user an approval card for every payment and recurring schedule, built from its own data, and sends only after the user types the wallet's keystore password;
+- answers reads (status, history, insight) to the user directly; the rows never come back to you;
+- answers swap, rate, mandate, deposit, tx_control and network with "not supported yet" for now (still write them when asked), and pays in ETH only.
+So never refuse a payment yourself over caps or balance: write it, and the engine and the user decide. A request the engine refuses doesn't stop the rest of a plan.
 
 A request is one of these intents. Amounts are ETH as decimal strings, never wei. "payer" may be null for the default wallet.
 {{"intent":"pay","payer":null,"payees":["<saved payee name or 0x address>"],"amounts":["0.01"],"tags":["<suggested tag or null>"]}}
@@ -140,7 +158,11 @@ Rules:
 - Tags: tags[i] is your suggestion for what payment i is for, a short lowercase name. Prefer an existing tag; you may suggest a new one, and the user confirms or changes it on the approval card. Use null when nothing is said about the purpose. Recurring requests take no tags.
 - "How much / when / how many" questions are "insight". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
 - "Show / list my payments" is "history". Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.
-- One message that asks for several things that depend on each other (add a payee, then pay them; swap, then pay) is "steps", in the order they must run. Several independent things (pay vinay, and what's my balance) are "parts", one request each.
+- Recurring: starts[i] is today unless the user names a start date. "until <date>" or "for N months/weeks" sets counts[i]: the number of payments from the start through that date, counting the first. caps[i] is amounts[i] unless the user says otherwise.
+- One message that asks for several things that depend on each other (add a payee, then pay them; swap, then pay) is "steps", in the order they must run. Several independent things (pay vinay, and what's my balance) are a "plan", one item each, run in order.
+- If/else, "only if", "unless" and "otherwise" go in the plan as an "if" item, which can sit anywhere in it and nest:
+  {{"if":{{"read":"balance","wallet":null,"op":">","value":"1"}},"then":[<item>, ...],"else":[<item>, ...]}}
+  "read" is "balance" (a wallet's ETH balance; null wallet = the default), "weekly_left" with "payee" (ETH left of that payee's weekly cap), or "sql" with "sql" (the first cell of one SQLite SELECT over the history tables, e.g. what was spent on a tag this week; *_gwei cells are compared in ETH). "op" is >, >=, <, <=, == or !=; "value" is a decimal (ETH for balances, caps and *_gwei). The wallet reads the value from the engine and runs one branch; you never see the value. Leave out "else" when nothing happens otherwise. A condition you can't express with these reads goes back to the user as "chat".
 - The user may attach files (an invoice, a bill); their text follows the message after "Attached file". Take the payee and amount from them when the user asks to pay "this". Never put the files in your answer.
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads, adding wallets, the batching mode, the watchdog, clearing pending payments, rotating the executor and calibrating are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`, `batch mode A|B|B.1|B.2`, `watchdog on|off`, `clear pending`).
 
@@ -152,6 +174,7 @@ History schema: {}"#,
         known(directory),
         known(tags),
         known(schema),
+        today = crate::pipeline::today(),
     )
 }
 
@@ -168,18 +191,17 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
     if let Some(text) = v.get("chat") {
         return Ok(Reply::Chat(text.as_str().unwrap_or_default().to_string()));
     }
-    for key in ["steps", "parts"] {
-        let Some(list) = v.get(key) else { continue };
+    if let Some(list) = v.get("steps") {
         let mut reqs = list
             .as_array()
-            .with_context(|| format!("\"{key}\" is not a list"))?
+            .context("\"steps\" is not a list")?
             .iter()
             .map(|r| request(r, payer))
             .collect::<Result<Vec<_>>>()?;
-        return Ok(match (reqs.len(), key) {
-            (0, _) => bail!("no requests"),
-            (1, _) => Reply::Submit(reqs.remove(0)),
-            (_, "steps") => Reply::Sequence(
+        return Ok(match reqs.len() {
+            0 => bail!("no requests"),
+            1 => Reply::Submit(reqs.remove(0)),
+            _ => Reply::Sequence(
                 reqs.into_iter()
                     .map(|request| Step {
                         request,
@@ -187,10 +209,70 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
                     })
                     .collect(),
             ),
-            _ => Reply::Parts(reqs),
+        });
+    }
+    // "parts": what the plan was called before it could hold conditions.
+    if let Some(list) = v.get("plan").or(v.get("parts")) {
+        let mut items = plan(list, payer)?;
+        return Ok(match items.len() {
+            0 => bail!("an empty plan"),
+            1 if matches!(items[0], Item::Request(_)) => {
+                let Item::Request(r) = items.remove(0) else {
+                    unreachable!()
+                };
+                Reply::Submit(r)
+            }
+            _ => Reply::Plan(items),
         });
     }
     Ok(Reply::Submit(request(&v, payer)?))
+}
+
+/// A plan's items: requests, and `if` items with their branches.
+fn plan(list: &Value, payer: Option<&str>) -> Result<Vec<Item>> {
+    let list = list.as_array().context("a plan is a list")?;
+    list.iter()
+        .map(|v| {
+            let Some(c) = v.get("if") else {
+                return Ok(Item::Request(request(v, payer)?));
+            };
+            let field = |k: &str| {
+                c[k].as_str()
+                    .with_context(|| format!("\"if\" needs \"{k}\""))
+            };
+            let read = match field("read")? {
+                "balance" => Read::Balance(
+                    c["wallet"]
+                        .as_str()
+                        .or(payer)
+                        .context("whose balance?")?
+                        .into(),
+                ),
+                "weekly_left" => Read::WeeklyLeft(field("payee")?.into()),
+                "sql" => Read::Sql(field("sql")?.into()),
+                other => bail!("can't read {other:?} in a condition"),
+            };
+            let op = field("op")?;
+            if !OPS.contains(&op) {
+                bail!("unknown comparison {op:?}");
+            }
+            let value = match &c["value"] {
+                Value::Number(n) => n.to_string(),
+                other => other
+                    .as_str()
+                    .context("\"if\" needs a \"value\"")?
+                    .to_string(),
+            };
+            let branch = |k: &str| v.get(k).map_or(Ok(vec![]), |b| plan(b, payer));
+            Ok(Item::If(Box::new(Cond {
+                read,
+                op: op.into(),
+                value,
+                then: branch("then")?,
+                otherwise: branch("else")?,
+            })))
+        })
+        .collect()
 }
 
 /// Intents that name the paying wallet: the default one fills a null `payer`.
@@ -321,11 +403,36 @@ mod tests {
         assert_eq!(steps[1].request["amounts"], json!(["2"]), "{content}");
 
         let (r, content) = ask("pay vinay 0.01 for his loan installment, and what's my balance?");
-        let Reply::Parts(parts) = r else {
+        let Reply::Plan(parts) = r else {
             panic!("{content}")
         };
-        assert_eq!(parts[0]["intent"], "pay", "{content}");
-        assert_eq!(parts[1]["intent"], "status", "{content}");
+        let [Item::Request(a), Item::Request(b)] = parts.as_slice() else {
+            panic!("{content}")
+        };
+        assert_eq!(a["intent"], "pay", "{content}");
+        assert_eq!(b["intent"], "status", "{content}");
+
+        let (r, content) =
+            ask("if my balance is above 1 eth pay vinay 0.5, otherwise pay him 0.01");
+        let Reply::Plan(p) = r else {
+            panic!("{content}")
+        };
+        let [Item::If(c)] = p.as_slice() else {
+            panic!("{content}")
+        };
+        assert_eq!(c.read, Read::Balance("savings".into()), "{content}");
+        assert_eq!((c.op.as_str(), c.value.as_str()), (">", "1"), "{content}");
+        let [Item::Request(t)] = c.then.as_slice() else {
+            panic!("{content}")
+        };
+        assert_eq!(t["amounts"], json!(["0.5"]), "{content}");
+
+        // It knows today's date: a schedule "starting today" starts today.
+        let (r, content) = ask("every week pay vinay 0.01 until the end of next month");
+        let Reply::Submit(v) = r else {
+            panic!("{content}")
+        };
+        assert_eq!(v["starts"], json!([crate::pipeline::today()]), "{content}");
 
         // The one-line answer repeats the amount the wallet already converted.
         let data = json!({"columns": ["rent_eth"], "rows": [["2"]], "truncated": false});
@@ -356,13 +463,51 @@ mod tests {
         for s in &steps {
             engine_accepts(&s.request);
         }
-        let Reply::Parts(parts) = reply(
+        let Reply::Plan(parts) = reply(
             r#"{"parts":[{"intent":"pay","payees":["vinay"],"amounts":["1"]},{"intent":"status"}]}"#,
             Some("savings"),
         ) else {
             panic!()
         };
         assert_eq!(parts.len(), 2);
+    }
+
+    #[test]
+    fn a_plan_folds_in_if_else() {
+        let Reply::Plan(p) = reply(
+            r#"{"plan":[{"intent":"status","sections":["caps"]},
+                {"if":{"read":"weekly_left","payee":"rahul","op":">=","value":0.3},
+                 "then":[{"intent":"pay","payees":["rahul"],"amounts":["0.3"]}],
+                 "else":[{"if":{"read":"balance","wallet":null,"op":">","value":"1"},
+                          "then":[{"intent":"pay","payees":["parth"],"amounts":["0.01"]}]}]}]}"#,
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        let [Item::Request(_), Item::If(c)] = p.as_slice() else {
+            panic!("{p:?}")
+        };
+        assert_eq!(c.read, Read::WeeklyLeft("rahul".into()));
+        assert_eq!(c.value, "0.3");
+        let Item::Request(t) = &c.then[0] else {
+            panic!()
+        };
+        engine_accepts(t);
+        let Item::If(inner) = &c.otherwise[0] else {
+            panic!()
+        };
+        assert_eq!(inner.read, Read::Balance("savings".into()));
+        assert!(inner.otherwise.is_empty());
+        for bad in [
+            r#"{"plan":[{"if":{"read":"mood","op":">","value":"1"}}]}"#,
+            r#"{"plan":[{"if":{"read":"balance","op":"~","value":"1"}}]}"#,
+            r#"{"plan":[{"if":{"read":"sql","op":">","value":"1"}}]}"#,
+        ] {
+            assert!(
+                matches!(reply(bad, Some("savings")), Reply::Chat(_)),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

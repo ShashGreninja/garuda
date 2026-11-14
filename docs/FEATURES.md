@@ -22,6 +22,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
+| Payment summaries in a sentence | Live | `summary` on `txs[]` and history rows; `log::summary` | Fixed templates, no model (D95); with the weekly cap left after a payment |
 
 ## Recurring payments
 
@@ -96,5 +97,6 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
 | Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
-| Several requests from one prompt | Live (stub side) | `Reply::Parts`, `Reply::Sequence` | Parts share meta 200 |
+| Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
+| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Planned | `f01_pipeline` | Not merged (I1, I40; pipeline I5, I6) |

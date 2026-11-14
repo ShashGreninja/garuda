@@ -144,6 +144,8 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 
 **Several requests from one prompt.** Independent parts are one `submit` each, sharing meta 200 (prompt id) with 201 (part) and 202 (parts); each succeeds or fails on its own. Dependent parts (add a payee, then pay them) are one `sequence` (ENGINE-SOCKET).
 
+**Conditions are the plan's, not the engine's (pipeline D7).** "If my balance is above 1 ETH pay rahul 0.5, else pay parth 0.01" is folded into the plan the model writes once: the pipeline's interpreter sends a read (`status` or `insight`), compares the value itself and submits only the chosen branch's requests. The value never goes back to the model. The engine sees ordinary requests and checks each one as usual, so a condition can never loosen a cap. In a plan with conditions, 201/202 number every request written, in branches not taken too.
+
 **References by meaning.** The payload names things the way the user said them and the engine resolves them: a payee name stands for a mandate, `"stuck"` for a stuck payment, a provider name for an RPC. When a reference matches several things, the card lists them for the user. The model never needs IDs, hashes, URLs or balances; what it needs is in `query context`.
 
 `[]` marks a parallel list (2.4).

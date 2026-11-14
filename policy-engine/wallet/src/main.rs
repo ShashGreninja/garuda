@@ -25,7 +25,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-use pipeline::Reply;
+use pipeline::{Cond, Item, Reply};
 
 fn main() -> Result<()> {
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
@@ -101,10 +101,14 @@ enum Kind {
     Mandates,
     /// A `status` read intent.
     Status,
+    /// Shown as indented JSON (`context`, `recent`).
+    Json,
     Submit,
     Admin,
     /// Fetched quietly for the model's context.
     Context(Ctx),
+    /// The read behind a plan's `if`: its answer picks the branch.
+    Cond(Box<Cond>),
 }
 
 enum Ctx {
@@ -176,8 +180,8 @@ struct App {
     last_card: Option<(Card, Option<String>)>,
     /// When the user sent the current prompt, and its text: `requested_at` and meta 105.
     asked: Option<(u64, String)>,
-    /// The independent parts of a prompt still to send, one after another.
-    queue: VecDeque<Value>,
+    /// The rest of the prompt's plan, sent one item after another.
+    queue: VecDeque<Item>,
 }
 
 /// How often the panel's history is fetched again while idle.
@@ -454,14 +458,17 @@ impl App {
                 }
                 self.send(Kind::Submit, |id| ToEngine::Sequence { id, steps });
             }
-            Reply::Parts(parts) => {
-                let n = parts.len();
-                for (i, mut p) in parts.into_iter().enumerate() {
-                    self.stamp(&mut p, Some((i + 1, n)));
-                    self.queue.push_back(p);
-                }
-                if let Some(first) = self.queue.pop_front() {
+            Reply::Plan(mut items) => {
+                // Meta 201/202 number every request the plan holds, taken branches or not.
+                let n = count(&items);
+                let mut i = 0;
+                self.stamp_all(&mut items, &mut i, n);
+                self.queue.extend(items);
+                if let Some(Item::Request(first)) = self.queue.front().cloned() {
+                    self.queue.pop_front();
                     self.submit(first, question);
+                } else {
+                    self.next();
                 }
             }
             Reply::Query(query) => {
@@ -477,7 +484,7 @@ impl App {
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
                     Query::Mandates => Kind::Mandates,
-                    Query::Context | Query::Recent { .. } => Kind::Status,
+                    Query::Context | Query::Recent { .. } => Kind::Json,
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -545,6 +552,42 @@ impl App {
             m.insert("200".into(), json!(format!("{at}-{}", self.n)));
             m.insert("201".into(), json!(i));
             m.insert("202".into(), json!(n));
+        }
+    }
+
+    fn stamp_all(&self, items: &mut [Item], i: &mut usize, n: usize) {
+        for item in items {
+            match item {
+                Item::Request(r) => {
+                    *i += 1;
+                    self.stamp(r, Some((*i, n)));
+                }
+                Item::If(c) => {
+                    self.stamp_all(&mut c.then, i, n);
+                    self.stamp_all(&mut c.otherwise, i, n);
+                }
+            }
+        }
+    }
+
+    /// Sends the plan's next item: a request, or the read an `if` needs.
+    fn next(&mut self) {
+        match self.queue.pop_front() {
+            Some(Item::Request(r)) => self.submit(r, None),
+            Some(Item::If(c)) => {
+                let mut request = c.read.request();
+                self.stamp(&mut request, None);
+                self.say(
+                    Who::Note,
+                    format!("checking: is {} {} {}?", c.read.describe(), c.op, c.value),
+                );
+                self.send(Kind::Cond(c), |id| ToEngine::Submit {
+                    id,
+                    request,
+                    attachments: vec![],
+                });
+            }
+            None => {}
         }
     }
 
@@ -656,11 +699,40 @@ impl App {
                 data,
             } => {
                 let kind = self.pending.remove(&re);
-                // The next independent part goes out now the engine is free.
-                if !matches!(kind, Some(Kind::Context(_)) | None)
-                    && let Some(next) = self.queue.pop_front()
-                {
-                    self.submit(next, None);
+                if let Some(Kind::Cond(c)) = kind {
+                    // The value stays here: it picks the branch and is shown to the user only.
+                    let chosen = if ok {
+                        c.read.value(&data)
+                    } else {
+                        Err(message)
+                    }
+                    .and_then(|got| c.holds(&got).map(|yes| (got, yes)));
+                    match chosen {
+                        Ok((got, yes)) => {
+                            self.say(
+                                Who::Note,
+                                format!(
+                                    "{} is {got}: {}",
+                                    c.read.describe(),
+                                    if yes { "yes" } else { "no" }
+                                ),
+                            );
+                            let branch = if yes { c.then } else { c.otherwise };
+                            for item in branch.into_iter().rev() {
+                                self.queue.push_front(item);
+                            }
+                            self.next();
+                        }
+                        Err(why) => {
+                            self.queue.clear();
+                            self.say(Who::Error, format!("the plan stopped: {why}"));
+                        }
+                    }
+                    return;
+                }
+                // The plan's next item goes out now the engine is free.
+                if !matches!(kind, Some(Kind::Context(_)) | None) {
+                    self.next();
                 }
                 if let Some(Kind::Context(which)) = kind {
                     let data = if ok { data } else { Value::Null };
@@ -722,6 +794,7 @@ impl App {
                     Some(Kind::Tags) => show_tags(&data),
                     Some(Kind::Mandates) => show_mandates(&data),
                     Some(Kind::Status) => show_status(&data),
+                    Some(Kind::Json) => serde_json::to_string_pretty(&data).unwrap_or(message),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
                     Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
                     _ => message,
@@ -1036,6 +1109,17 @@ impl App {
 }
 
 /// Unix seconds now.
+/// The requests a plan holds, in every branch.
+fn count(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|i| match i {
+            Item::Request(_) => 1,
+            Item::If(c) => count(&c.then) + count(&c.otherwise),
+        })
+        .sum()
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1417,34 +1501,20 @@ fn show_directory(data: &Value) -> String {
 
 /// History rows from `log` / `pending`, newest first.
 fn show_log(rows: &Value) -> String {
-    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("-").to_string();
-    let lines: Vec<String> = rows
-        .as_array()
-        .into_iter()
-        .flatten()
+    let lines: Vec<String> = (rows.as_array().into_iter().flatten())
         .map(|r| {
-            let tags: Vec<&str> = r["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            // A collected recurring cycle: which mandate, and which payment of how many.
-            let recurring = match (r["mandate"].as_str(), r["cycle"].as_str()) {
-                (Some(m), Some(c)) => format!("  recurring: {m} {c}"),
-                _ => String::new(),
-            };
+            // Gas in ETH: wei / 1e9 is whole gwei, which reads exactly.
+            let gas = (r["gasCostWei"].as_str())
+                .and_then(|w| w.parse::<u128>().ok())
+                .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
+                .map_or(String::new(), |g| format!("  gas {} ETH", gwei_to_eth(g)));
             format!(
-                "{}  {:<9} {} -> {}  {}  [{}]  tx {}{recurring}",
-                s(r, "occurredUtc"),
-                s(r, "status"),
-                s(r, "payerWalletName"),
-                r["payeeName"]
+                "{}  {}{gas}{}",
+                r["occurredUtc"].as_str().unwrap_or("-"),
+                r["summary"].as_str().unwrap_or("-"),
+                r["txHash"]
                     .as_str()
-                    .map_or(s(r, "payeeAddress"), str::to_string),
-                s(r, "amountDisplay"),
-                tags.join(", "),
-                s(r, "txHash"),
+                    .map_or(String::new(), |h| format!("  tx {h}"))
             )
         })
         .collect();
@@ -1603,9 +1673,15 @@ fn show_txs(txs: &Value) -> String {
         .flatten()
         .map(|t| {
             format!(
-                "{} to {}{}",
-                t["status"].as_str().unwrap_or("?"),
-                t["payee_address"].as_str().unwrap_or("?"),
+                "{}{}",
+                t["summary"].as_str().map_or_else(
+                    || format!(
+                        "{} to {}",
+                        t["status"].as_str().unwrap_or("?"),
+                        t["payee_address"].as_str().unwrap_or("?")
+                    ),
+                    str::to_string
+                ),
                 t["tx_hash"]
                     .as_str()
                     .map_or(String::new(), |h| format!("  tx {h}"))
