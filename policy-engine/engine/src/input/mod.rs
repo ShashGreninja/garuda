@@ -7,6 +7,7 @@ mod declared;
 mod pay;
 mod read;
 mod recurring;
+mod request;
 
 use std::path::Path;
 
@@ -66,6 +67,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
         "config" => config::parse(&rest)?,
+        "request" => request::parse(&rest)?,
         "swap" | "mandate" | "deposit" | "tx_control" | "network" => {
             Request::Declared(declared::parse(&intent, &rest)?)
         }
@@ -332,6 +334,9 @@ mod tests {
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
+            "request-bad-amount.json" => "18 decimals",
+            "request-unknown-field.json" => "unknown field",
+            "request-missing-wallet.json" => "missing field",
             _ => "",
         };
         for (path, json) in examples("invalid") {

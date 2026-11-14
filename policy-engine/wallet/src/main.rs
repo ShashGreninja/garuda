@@ -1670,6 +1670,7 @@ fn show_status(data: &Value) -> String {
                 "tags" => show_tags(v),
                 "pending" => show_log(v),
                 "mandates" => show_mandates(&json!({"mandates": v, "deposits": []})),
+                "requests" => show_requests(v),
                 "wallets" => (v.as_array().into_iter().flatten())
                     .map(|w| {
                         format!(
@@ -1687,6 +1688,33 @@ fn show_status(data: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// The `requests` section: one line per payment request, its link while it is open.
+fn show_requests(data: &Value) -> String {
+    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("?").to_string();
+    let lines: Vec<String> = (data.as_array().into_iter().flatten())
+        .map(|r| {
+            let who = r["counterparty_name"]
+                .as_str()
+                .map_or_else(|| s(r, "counterparty_address"), str::to_string);
+            let tail = match r["status"].as_str() {
+                Some("pending") => format!("waiting  {}", s(r, "uri")),
+                other => other.unwrap_or("?").to_string(),
+            };
+            format!(
+                "#{}  {who}  {} ETH into {}  {tail}",
+                r["id"],
+                s(r, "amount_eth"),
+                s(r, "wallet")
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        "No payment requests.".into()
+    } else {
+        lines.join("\n")
+    }
 }
 
 fn show_tags(data: &Value) -> String {

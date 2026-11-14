@@ -690,6 +690,7 @@ fn daemon_end_to_end() {
     assert!(ok, "{status}");
     for k in [
         "wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees",
+        "requests",
     ] {
         assert!(status.get(k).is_some(), "status lacks {k}: {status}");
     }
@@ -927,10 +928,110 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// The `request` intent: names it can't resolve and a request to the wallet itself are
+/// refused, a decline records nothing; then one request is marked paid and the other
+/// cancelled, each on a confirm, and neither can be closed twice.
+fn payment_requests(c: &mut Client, home: &Path, payer: Address) {
+    let ask = |wallet: &str, who: &str, amount: &str| json!({"intent": "request", "wallet": wallet, "counterparty": who, "amount": amount});
+    let close = |action: &str, id: &Value| json!({"intent": "request", "action": action, "id": id});
+    let status = |id: &Value| -> String {
+        history_db(home)
+            .query_row(
+                "SELECT status FROM payment_requests WHERE request_id = ?1",
+                [id.as_i64().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        done(c.submit(ask("nowallet", "vinay", "0.01"))).1,
+        "unknown_payer"
+    );
+    assert_eq!(
+        done(c.submit(ask("savings", "nobody", "0.01"))).1,
+        "unknown_payee"
+    );
+    let me = payer.to_string();
+    assert_eq!(done(c.submit(ask("savings", &me, "0.01"))).1, "bad_request");
+    let p = c.submit(ask("savings", "vinay", "0.01"));
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(lines[1].text.contains(VINAY), "{lines:?}");
+    assert!(lines[2].text.contains(&me), "{lines:?}");
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    assert_eq!(count(home, "SELECT count(*) FROM payment_requests"), 0);
+
+    let p = c.submit(ask("savings", "vinay", "0.01"));
+    let (ok, code, first) = done(c.answer(&p, Answer::Yes));
+    assert!(ok, "{code} {first}");
+    assert_eq!(
+        first["uri"],
+        format!("ethereum:{me}@31337?value=10000000000000000")
+    );
+    let p = c.submit(ask("savings", "vinay", "0.02"));
+    let (ok, _, second) = done(c.answer(&p, Answer::Yes));
+    assert!(ok, "{second}");
+
+    // The user says the first was paid: a confirm, then `paid`. Reconcile leaves both alone.
+    assert_eq!(
+        done(c.submit(close("mark_paid", &json!(999)))).1,
+        "not_found"
+    );
+    let p = c.submit(close("mark_paid", &first["id"]));
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert!(lines[0].text.starts_with("Mark as paid"), "{lines:?}");
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    assert_eq!(status(&first["id"]), "pending");
+    let p = c.submit(close("mark_paid", &first["id"]));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    reconcile(c);
+    assert_eq!(status(&first["id"]), "paid");
+    assert_eq!(status(&second["id"]), "pending");
+
+    let (ok, _, s) = done(c.submit(json!({"intent": "status", "sections": ["requests"]})));
+    assert!(ok, "{s}");
+    let list = s["requests"].as_array().unwrap();
+    let shown: Vec<(Value, &str)> = list
+        .iter()
+        .map(|r| (r["id"].clone(), r["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (second["id"].clone(), "pending"),
+            (first["id"].clone(), "paid")
+        ]
+    );
+    let (ok, _, rows) = done(c.submit(json!({"intent": "insight",
+        "sql": "SELECT sum(amount_gwei) AS asked_gwei FROM payment_requests"})));
+    assert!(ok, "{rows}");
+    assert_eq!(rows["rows"][0][0], 30_000_000);
+
+    let p = c.submit(close("cancel", &second["id"]));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    assert_eq!(status(&second["id"]), "cancelled");
+    for (action, id) in [
+        ("cancel", &second["id"]),
+        ("mark_paid", &second["id"]),
+        ("cancel", &first["id"]),
+        ("mark_paid", &first["id"]),
+    ] {
+        assert_eq!(
+            done(c.submit(close(action, id))).1,
+            "not_pending",
+            "{action} {id}"
+        );
+    }
 }
 
 /// Sets the saved batching mode (the policy password is asked).

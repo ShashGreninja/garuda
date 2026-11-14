@@ -13,6 +13,7 @@ pub mod conn;
 pub mod net;
 pub mod pay;
 pub mod recurring;
+pub mod request;
 pub mod sign;
 pub mod tags;
 pub mod tries;
@@ -356,6 +357,7 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
+        Request::PaymentRequest(r) => request::run(c, ctx, re, r, run),
         Request::Declared(Declared::Network {
             action,
             network,
