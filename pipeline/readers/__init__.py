@@ -1,1 +1,1 @@
-"""Readers: quarantined extraction from untrusted content (the Q-LLM side)."""
+"""Readers turn untrusted input into verified lines: document (live), web (placeholder)."""

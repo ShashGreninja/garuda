@@ -382,7 +382,7 @@ pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The payer's next nonce, counting transactions still in the mempool (WinSol).
+/// The payer's next nonce, counting transactions still in the mempool (the daemon's pay flow).
 pub fn nonce(net: &Network, who: Address) -> Result<u64> {
     u64_out(
         &cast(net, &["nonce", &who.to_string(), "--block", "pending"])?,
@@ -390,7 +390,7 @@ pub fn nonce(net: &Network, who: Address) -> Result<u64> {
     )
 }
 
-/// The tip WinSol's transactions carry: the node's suggestion, never above the max fee.
+/// The tip the daemon's transactions carry: the node's suggestion, never above the max fee.
 pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
     let out = cast(net, &["rpc", "eth_maxPriorityFeePerGas"])?;
     let v: Value =
@@ -398,43 +398,84 @@ pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
     Ok(json_u256(&v)?.min(max_fee_wei))
 }
 
-/// An unsigned EIP-1559 transfer for WinSol's vault to sign (`cast mktx --raw-unsigned`),
-/// with preflight's gas limit and max fee. No key is involved; `--from` only fills the sender.
-pub fn mktx_unsigned(
+/// An unsigned EIP-1559 call with raw calldata, or a contract creation when `to` is `None`
+/// (`data` is then the init code): the daemon's batch and BatchPayer deploy transactions.
+#[allow(clippy::too_many_arguments)]
+pub fn mktx_call(
     net: &Network,
-    tx: &ResolvedTx,
-    pre: &Preflight,
-    nonce: u64,
+    from: Address,
+    to: Option<Address>,
+    data: &[u8],
+    value: U256,
+    gas: u64,
+    max_fee_wei: U256,
     tip_wei: U256,
+    nonce: u64,
 ) -> Result<String> {
-    let out = cast(
-        net,
-        &[
-            "mktx",
-            "--raw-unsigned",
-            &tx.payee_address.to_string(),
-            "--value",
-            &tx.amount_wei.to_string(),
-            "--from",
-            &tx.payer_address.to_string(),
-            "--nonce",
-            &nonce.to_string(),
-            "--chain",
-            &net.chain_id.to_string(),
-            "--gas-limit",
-            &pre.gas_units.to_string(),
-            "--gas-price",
-            &pre.gas_price_wei.to_string(),
-            "--priority-gas-price",
-            &tip_wei.to_string(),
-        ],
-    )?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let data = format!("0x{}", alloy_primitives::hex::encode(data));
+    let (from, value, nonce, chain, gas, fee, tip) = (
+        from.to_string(),
+        value.to_string(),
+        nonce.to_string(),
+        net.chain_id.to_string(),
+        gas.to_string(),
+        max_fee_wei.to_string(),
+        tip_wei.to_string(),
+    );
+    let mut args = vec!["mktx", "--raw-unsigned"];
+    let to_s = to.map(|a| a.to_string());
+    if let Some(t) = &to_s {
+        args.push(t);
+        // A plain transfer has no calldata; `cast` would read "0x" as a signature.
+        if data.len() > 2 {
+            args.push(&data);
+        }
+    }
+    args.extend([
+        "--from",
+        &from,
+        "--value",
+        &value,
+        "--nonce",
+        &nonce,
+        "--chain",
+        &chain,
+        "--gas-limit",
+        &gas,
+        "--gas-price",
+        &fee,
+        "--priority-gas-price",
+        &tip,
+    ]);
+    if to.is_none() {
+        args.extend(["--create", data.as_str()]);
+    }
+    let text = String::from_utf8_lossy(&cast(net, &args)?.stdout)
+        .trim()
+        .to_string();
     let hex = text.strip_prefix("0x02").unwrap_or("");
     if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("cast mktx returned {text:?}, not an unsigned type 2 transaction");
     }
     Ok(text)
+}
+
+/// How many of `who`'s transactions are mined: every nonce below it is used for good.
+pub fn mined_nonce(net: &Network, who: Address) -> Result<u64> {
+    u64_out(
+        &cast(net, &["nonce", &who.to_string(), "--block", "latest"])?,
+        "nonce",
+    )
+}
+
+/// The latest block's number and base fee: what decides whether a payment is stuck.
+pub fn head(net: &Network) -> Result<(u64, U256)> {
+    let block = u64_out(&cast(net, &["block-number"])?, "block number")?;
+    let out = cast(net, &["base-fee"])?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let fee = U256::from_str_radix(text.trim(), 10)
+        .with_context(|| format!("cast base-fee returned {text:?}"))?;
+    Ok((block, fee))
 }
 
 /// `cast publish --async`: broadcasts a signed transaction and returns its hash.
@@ -520,6 +561,22 @@ fn parse_hash(s: &str) -> Result<String> {
         bail!("{s:?} is not a 32-byte 0x transaction hash");
     }
     Ok(format!("0x{}", hex.to_ascii_lowercase()))
+}
+
+/// A wallet's balance in wei (`cast balance`), for `status`.
+pub fn balance(net: &Network, who: Address) -> Result<U256> {
+    let out = cast(net, &["balance", &who.to_string()])?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    U256::from_str_radix(text.trim(), 10).with_context(|| format!("cast balance returned {text:?}"))
+}
+
+/// The unix time of block `n` (`cast block <n> timestamp`), recorded as a payment's
+/// `block_time` (D91).
+pub fn block_time(net: &Network, n: u64) -> Result<u64> {
+    u64_out(
+        &cast(net, &["block", &n.to_string(), "--field", "timestamp"])?,
+        "block timestamp",
+    )
 }
 
 #[cfg(test)]

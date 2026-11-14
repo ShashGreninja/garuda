@@ -1,0 +1,691 @@
+//! f03_engine_refactor. `query`: read-only answers for the pipeline over the socket (D70).
+//!
+//! Answers only while pipeline reads are allowed. Nothing here writes: the store is read
+//! without its lock (`store::load`) and the history through `storage::Reader`'s read-only
+//! connection.
+//! The model writes the SQL for `query sql` from `query schema`; the rows go to the user,
+//! never back to the model (that rule is the pipeline's to keep).
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use alloy_primitives::U256;
+use anyhow::{Context, Result, bail};
+use rusqlite::Connection;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::limits::Limit;
+use rusqlite::types::ValueRef;
+use serde_json::{Value, json};
+
+use crate::input::fmt_eth;
+use crate::storage;
+use crate::store::{self, Data};
+use engine_proto::Query;
+
+/// Tables a query may read. `attachments` (file paths) and `meta` are left out.
+const TABLES: &[&str] = &[
+    "transactions",
+    "tags",
+    "transaction_tags",
+    "mandates",
+    "mandate_events",
+    "requests",
+    "request_meta",
+    "payee_tags",
+];
+
+/// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
+/// (PIPELINE-OUTPUT section 9, trust `user`): the only ones `recent` returns. Any other id,
+/// unknown ones included, counts as `derived`.
+pub const USER_META: &[u16] = &[
+    100, 101, 102, 104, 105, 106, 200, 201, 202, 300, 302, 303, 700, 701,
+];
+/// Most requests `recent` returns.
+const MAX_RECENT: u32 = 100;
+
+/// Scalar and aggregate functions a query may call. No `load_extension`, no table-valued
+/// functions, nothing that reads files.
+const FUNCTIONS: &[&str] = &[
+    "abs",
+    "avg",
+    "coalesce",
+    "count",
+    "date",
+    "datetime",
+    "glob",
+    "group_concat",
+    "ifnull",
+    "iif",
+    "instr",
+    "julianday",
+    "length",
+    "like",
+    "lower",
+    "max",
+    "min",
+    "nullif",
+    "printf",
+    "replace",
+    "round",
+    "strftime",
+    "substr",
+    "substring",
+    "sum",
+    "time",
+    "total",
+    "trim",
+    "unixepoch",
+    "upper",
+];
+
+pub const MAX_ROWS: usize = 1000;
+const TIME_LIMIT: Duration = Duration::from_secs(2);
+/// The longest string or blob a query may build. SQLite's own limit is 1 GB, and `printf`
+/// or a recursive `||` gets there inside the time limit (BUG-02).
+const MAX_VALUE: i32 = 16 * 1024;
+/// The most the rows of one answer may hold; the client's line limit is 1 MiB.
+const MAX_ANSWER: usize = 256 * 1024;
+/// One `query sql` at a time: queries don't take `Ctx::busy`, and each may use up to the
+/// bounds above.
+static SQL: Mutex<()> = Mutex::new(());
+
+const NOTES: &str = "Write exactly one SELECT. Only the tables above can be read.
+Amounts: amount_atomic and the *_wei columns are exact wei stored as TEXT; never SUM or compare them. \
+Use amount_gwei (INTEGER, rounded up; 1 ETH = 1000000000 gwei) for sums and comparisons, and name \
+such result columns *_gwei.
+Money that moved: status IN ('sent','confirmed'). 'pending' is unsettled; 'reverted', 'abandoned' \
+and 'dropped' moved nothing.
+Times: occurred_at and created_at are Unix seconds, UTC. Use datetime(occurred_at, 'unixepoch') \
+or occurred_at >= unixepoch('2026-11-01').
+Names: payee_name is NULL for a payee that isn't saved; payee_address is always set. Tags join \
+through transaction_tags.tag_id = tags.tag_id.
+Recurring payments: each collected cycle is a transactions row with schedule_id (the mandate's id), \
+cycle (0-based) and due_at (Unix seconds); approval_decision is 'auto' and gas is NULL (the payee or \
+the engine's executor paid it). mandates holds each schedule (every_days 0 = monthly, start_day in \
+days since 1970-01-01, status active/paused/cancelled/revoked; contract_address is set when it is paid \
+from a deposit by the executor, NULL when the payee collects); join on chain_id, payer_address and \
+mandates.mandate_id = transactions.schedule_id. mandate_events logs created/paused/resumed/\
+cancelled/revoked, and for deposit-paid mandates run (executor gas in gas_cost_wei), unpaid, \
+deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.
+Times of a payment: occurred_at (sent; for a collected cycle, its block), block_time (the block that \
+included it), settled_at (when the engine settled its final status). A request's own times are in \
+requests: requested_at (the user's prompt), received_at, decided_at (the user's last answer); code is \
+how it ended ('ok', 'declined', 'unsupported', ...). Payments join requests on run_id. request_meta \
+holds each request's metadata (meta_id, value as text; ids in PIPELINE-OUTPUT section 9, e.g. 105 is \
+the prompt text, 200 groups the parts of one prompt). payee_tags holds the tag each payee_address's \
+payments default to.";
+
+/// The answer to `q`, or an error when pipeline reads are off or the query is refused.
+/// Fails unless the user allowed pipeline reads.
+pub fn reads_allowed(store_path: &Path) -> Result<Data> {
+    let data = store::load(store_path)?;
+    if !data.pipeline_reads {
+        bail!("pipeline reads are off; the user can allow them");
+    }
+    Ok(data)
+}
+
+pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Result<Value> {
+    let data = reads_allowed(store_path)?;
+    Ok(match q {
+        Query::Sql { sql } => {
+            let _one = SQL.lock().unwrap_or_else(|p| p.into_inner());
+            let mut conn = storage::Reader::open(db_path)?.into_connection();
+            sandbox(&mut conn)?;
+            select(&conn, sql)?
+        }
+        Query::Schema => schema(&storage::Reader::open(db_path)?.into_connection())?,
+        Query::Caps => {
+            let r = storage::Reader::open(db_path).ok();
+            let now = store::now();
+            caps(&data, chain_id, now, &|a| {
+                r.as_ref()
+                    .and_then(|r| r.reserved(chain_id, a, now).ok())
+                    .unwrap_or_default()
+            })
+        }
+        // Answered by the daemon, which can read the chain.
+        Query::Mandates | Query::Context => bail!("answered by the daemon"),
+        Query::Recent { limit, results } => {
+            if *results {
+                bail!("request results are not returned yet");
+            }
+            recent(&storage::Reader::open(db_path)?.into_connection(), *limit)?
+        }
+        Query::Directory => store::names(&data),
+        Query::Log {
+            since,
+            until,
+            month,
+            tags,
+            payee,
+            status,
+            limit,
+        } => {
+            let reader = storage::Reader::open(db_path)?;
+            let args = crate::log::LogArgs {
+                since: since.clone(),
+                until: until.clone(),
+                month: month.clone(),
+                tags: tags.clone(),
+                payee: payee.clone(),
+                status: status.clone(),
+                tx: None,
+                limit: *limit,
+                json: true,
+                csv: false,
+            };
+            let f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            serde_json::to_value(reader.query(&f)?)?
+        }
+        Query::Tx { hash } => {
+            let reader = storage::Reader::open(db_path)?;
+            // A batch is one transaction carrying several payments: all of them share it.
+            let mut rows = reader.query(&storage::Filter {
+                tx_hash: Some(hash.clone()),
+                limit: crate::input::MAX_PAYEES as u32,
+                ..Default::default()
+            })?;
+            if rows.is_empty() {
+                bail!("no payment with hash {hash}");
+            }
+            let row = rows.remove(0);
+            // Names and digests only: the engine's file paths stay in the engine.
+            let files: Vec<Value> = reader
+                .attachments(&row.tx_id)?
+                .into_iter()
+                .map(|a| json!({"filename": a.filename, "filetype": a.filetype, "sha256": a.sha256, "size": a.size}))
+                .collect();
+            json!({"transaction": row, "attachments": files, "same_transaction": rows})
+        }
+        Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
+        Query::Pending => {
+            serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
+                status: Some("pending".into()),
+                limit: MAX_ROWS as u32,
+                ..Default::default()
+            })?)?
+        }
+    })
+}
+
+/// The latest requests, newest first, with their `user`-trust metadata only.
+fn recent(conn: &Connection, limit: u32) -> Result<Value> {
+    let limit = if limit == 0 {
+        20
+    } else {
+        limit.min(MAX_RECENT)
+    };
+    let mut reqs = conn.prepare(
+        "SELECT run_id, requested_at, received_at, intent FROM requests
+         ORDER BY received_at DESC, rowid DESC LIMIT ?1",
+    )?;
+    let mut meta = conn.prepare("SELECT meta_id, value FROM request_meta WHERE run_id = ?1")?;
+    let rows = reqs
+        .query_map([limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (run, requested_at, received_at, intent) in rows {
+        let mut m = serde_json::Map::new();
+        for kv in meta.query_map([&run], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (id, value) = kv?;
+            if USER_META.contains(&(id as u16)) {
+                m.insert(id.to_string(), Value::String(value));
+            }
+        }
+        out.push(json!({
+            "requested_at": requested_at,
+            "received_at": received_at,
+            "intent": intent,
+            "meta": m,
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+/// `status`: the wallet's state by section (all when `sections` is empty), narrowed to
+/// `payees` when given. Built from the other reads, plus balances from the chain.
+pub fn status(
+    ctx: &crate::daemon::Ctx,
+    data: &Data,
+    sections: &[String],
+    payees: &[crate::types::PayeeRef],
+) -> Result<Value> {
+    use crate::types::PayeeRef;
+    let want = |s: &str| sections.is_empty() || sections.iter().any(|x| x == s);
+    let chain_id = ctx.net.chain_id;
+    // The addresses to keep, when narrowed; a name must be saved.
+    let only: Option<Vec<alloy_primitives::Address>> = if payees.is_empty() {
+        None
+    } else {
+        Some(
+            payees
+                .iter()
+                .map(|p| match p {
+                    PayeeRef::Address(a) => Ok(*a),
+                    PayeeRef::Name(n) => (data.payees.iter())
+                        .find(|q| &q.name == n)
+                        .map(|q| q.address)
+                        .with_context(|| format!("no payee called \"{n}\"")),
+                })
+                .collect::<Result<_>>()?,
+        )
+    };
+    let keep = |addr: &Value| {
+        only.as_ref().is_none_or(|o| {
+            addr.as_str()
+                .and_then(|a| a.parse::<alloy_primitives::Address>().ok())
+                .is_some_and(|a| o.contains(&a))
+        })
+    };
+    let ask = |q: Query| answer(&q, &ctx.store_path, &ctx.db_path, chain_id);
+    let mut out = serde_json::Map::new();
+    if want("wallets") {
+        let wallets: Vec<Value> = (data.payers.iter())
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
+                })
+            })
+            .collect();
+        out.insert("wallets".into(), Value::Array(wallets));
+    }
+    if want("caps") {
+        let mut c = ask(Query::Caps)?;
+        if let Some(list) = c["payees"].as_array_mut() {
+            list.retain(|p| keep(&p["address"]));
+        }
+        out.insert("caps".into(), c);
+    }
+    if want("mandates") || want("deposits") {
+        let mut m = crate::daemon::recurring::list(ctx)?;
+        if want("mandates") {
+            let mut list = m["mandates"].take();
+            if let Some(l) = list.as_array_mut() {
+                l.retain(|x| keep(&x["payee_address"]));
+            }
+            out.insert("mandates".into(), list);
+        }
+        if want("deposits") {
+            out.insert("deposits".into(), m["deposits"].take());
+        }
+    }
+    if want("pending") {
+        let mut p = ask(Query::Pending)?;
+        if let Some(l) = p.as_array_mut() {
+            l.retain(|x| keep(&x["payeeAddress"]));
+        }
+        out.insert("pending".into(), p);
+    }
+    if want("settings") {
+        let s = crate::multi::settings::Settings::load(&crate::multi::settings::path_for(
+            &ctx.store_path,
+        ))?;
+        out.insert(
+            "settings".into(),
+            json!({
+                "network": ctx.net.name,
+                "chain_id": chain_id,
+                "batch_mode": s.mode().code(),
+                "watchdog": !data.watchdog_off,
+                "pipeline_reads": data.pipeline_reads,
+                "password_set": data.password_hash.is_some(),
+            }),
+        );
+    }
+    if want("tags") {
+        out.insert("tags".into(), ask(Query::Tags)?);
+    }
+    if want("payees") {
+        let r = storage::Writer::open(&ctx.db_path)?;
+        let list: Vec<Value> = (data.payees.iter())
+            .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
+            .map(|p| {
+                Ok(json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "tag": r.linked_tag(p.address)?,
+                }))
+            })
+            .collect::<Result<_>>()?;
+        out.insert("payees".into(), Value::Array(list));
+    }
+    Ok(Value::Object(out))
+}
+
+/// `query context`: names only, for the model that writes requests (D91). No addresses,
+/// balances, hashes or history: the payload names things as the user does and the engine
+/// resolves them.
+pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Result<Value> {
+    let history = storage::Writer::open(db_path)?;
+    let payees: Vec<Value> = (data.payees.iter())
+        .map(|p| Ok(json!({"name": p.name, "tag": history.linked_tag(p.address)?})))
+        .collect::<Result<_>>()?;
+    let reader = storage::Reader::open(db_path)?;
+    let tags: Vec<String> = (reader.list_tags()?.into_iter())
+        .filter(|t| t.is_active)
+        .map(|t| t.tag_id)
+        .collect();
+    let mandates: Vec<String> = reader
+        .mandates(net.chain_id, None)?
+        .iter()
+        .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
+        .map(|m| {
+            let amount = U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default();
+            let every = match m.every_days {
+                0 => "month".to_string(),
+                1 => "day".to_string(),
+                7 => "week".to_string(),
+                d => format!("{d} days"),
+            };
+            format!(
+                "{} #{}: {} ETH/{every} from {}, {}",
+                m.payee_name.as_deref().unwrap_or("(unsaved payee)"),
+                m.mandate_id,
+                fmt_eth(amount),
+                m.payer_wallet_name,
+                m.status
+            )
+        })
+        .collect();
+    let pending = reader
+        .query(&storage::Filter {
+            status: Some("pending".into()),
+            limit: MAX_ROWS as u32,
+            ..Default::default()
+        })?
+        .len();
+    Ok(json!({
+        "wallets": data.payers.iter().map(|p| &p.name).collect::<Vec<_>>(),
+        "payees": payees,
+        "tags": tags,
+        "network": net.name,
+        "mandates": mandates,
+        "pending": pending,
+    }))
+}
+
+fn schema(conn: &Connection) -> Result<Value> {
+    let mut stmt =
+        conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1")?;
+    let tables = TABLES
+        .iter()
+        .map(|t| stmt.query_row([t], |r| r.get::<_, String>(0)))
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({ "tables": tables, "notes": NOTES }))
+}
+
+/// Read-only connection (already `query_only`), plus: an authorizer that allows only SELECT,
+/// reads of `TABLES` and calls to `FUNCTIONS`, and a time limit.
+fn sandbox(conn: &mut Connection) -> Result<()> {
+    conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+        AuthAction::Select | AuthAction::Recursive => Authorization::Allow,
+        // A read that names no column (`count(*)`) comes with no database name (BUG-07).
+        // ATTACH is denied, so a table here is always main's.
+        AuthAction::Read { table_name, .. }
+            if matches!(ctx.database_name, None | Some("main")) && TABLES.contains(&table_name) =>
+        {
+            Authorization::Allow
+        }
+        AuthAction::Function { function_name }
+            if FUNCTIONS.contains(&function_name.to_ascii_lowercase().as_str()) =>
+        {
+            Authorization::Allow
+        }
+        _ => Authorization::Deny,
+    }))?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_VALUE)?;
+    let start = Instant::now();
+    conn.progress_handler(1000, Some(move || start.elapsed() > TIME_LIMIT))?;
+    Ok(())
+}
+
+/// One statement only: rusqlite refuses a second one after the first.
+fn select(conn: &Connection, sql: &str) -> Result<Value> {
+    let mut stmt = conn.prepare(sql).context("query refused")?;
+    if !stmt.readonly() {
+        bail!("query refused: only SELECT is allowed");
+    }
+    let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
+    let mut rows = stmt.query([]).context("query refused")?;
+    let mut out = Vec::new();
+    let mut truncated = false;
+    let mut size = 0;
+    while let Some(row) = rows.next().context("query stopped")? {
+        if out.len() == MAX_ROWS || size > MAX_ANSWER {
+            truncated = true;
+            break;
+        }
+        let cells = (0..columns.len())
+            .map(|i| {
+                Ok(match row.get_ref(i)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(n) => json!(n),
+                    ValueRef::Real(f) => json!(f),
+                    ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+                    ValueRef::Blob(b) => json!(alloy_primitives::hex::encode(b)),
+                })
+            })
+            .collect::<rusqlite::Result<Vec<Value>>>()?;
+        size += cells.iter().map(|c| c.to_string().len()).sum::<usize>();
+        out.push(cells);
+    }
+    Ok(json!({ "columns": columns, "rows": out, "truncated": truncated }))
+}
+
+/// `reserved`: what a payee's live mandates can still collect this week (D85), counted
+/// like money already sent.
+fn caps(
+    data: &Data,
+    chain_id: u64,
+    now: u64,
+    reserved: &dyn Fn(alloy_primitives::Address) -> U256,
+) -> Value {
+    let eth = |w: Option<U256>| w.map(fmt_eth);
+    let payees: Vec<Value> = data
+        .payees
+        .iter()
+        .map(|p| {
+            let held = reserved(p.address);
+            let spent = data
+                .week_total(p.address, chain_id, now)
+                .saturating_add(held);
+            json!({
+                "recurring_reserved_eth": fmt_eth(held),
+                "name": p.name,
+                "address": p.address,
+                "tx_cap_eth": eth(p.tx_cap_wei),
+                "weekly_cap_eth": eth(p.weekly_cap_wei),
+                "week_total_eth": fmt_eth(spent),
+                "weekly_left_eth": eth(p.weekly_cap_wei.map(|c| c.saturating_sub(spent))),
+            })
+        })
+        .collect();
+    json!({ "chain_id": chain_id, "payees": payees })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_primitives::Address;
+
+    /// A history DB with one row, opened the way `query sql` opens it.
+    fn plain(tag: &str) -> Connection {
+        let dir = std::env::temp_dir().join(format!("pe-query-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("h.db");
+        let mut w = storage::Writer::open(&path).unwrap();
+        w.add_tag("rent").unwrap();
+        storage::Reader::open(&path).unwrap().into_connection()
+    }
+
+    fn conn(tag: &str) -> Connection {
+        let mut c = plain(tag);
+        sandbox(&mut c).unwrap();
+        c
+    }
+
+    #[test]
+    fn select_runs() {
+        let c = conn("ok");
+        let v = select(&c, "SELECT tag_id, count(*) AS n FROM tags GROUP BY 1").unwrap();
+        assert_eq!(v["columns"], json!(["tag_id", "n"]));
+        assert!(v["rows"].as_array().unwrap().contains(&json!(["rent", 1])));
+        assert_eq!(v["truncated"], json!(false));
+        select(
+            &c,
+            "SELECT coalesce(sum(amount_gwei), 0) AS total_gwei FROM transactions \
+             WHERE occurred_at >= unixepoch('2026-01-01')",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn everything_else_is_refused() {
+        let c = conn("deny");
+        for sql in [
+            "INSERT INTO tags VALUES ('x','x',1,0)",
+            "DELETE FROM tags",
+            "UPDATE tags SET is_active = 0",
+            "SELECT 1; DELETE FROM tags",
+            "SELECT 1; SELECT 2",
+            "ATTACH DATABASE '/tmp/x.db' AS x",
+            "PRAGMA query_only = OFF",
+            "SELECT * FROM attachments",
+            "SELECT path FROM attachments",
+            "SELECT * FROM meta",
+            "SELECT sql FROM sqlite_master",
+            "SELECT load_extension('x')",
+            "SELECT * FROM pragma_table_info('tags')",
+            "SELECT * FROM json_each('[1]')",
+            "CREATE TABLE t (x)",
+        ] {
+            assert!(select(&c, sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn runaway_query_is_stopped_and_rows_are_capped() {
+        let c = conn("limit");
+        let t = Instant::now();
+        let r = select(
+            &c,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
+             SELECT count(*) FROM n",
+        );
+        assert!(r.is_err());
+        assert!(t.elapsed() < TIME_LIMIT * 3);
+
+        let c = conn("rows");
+        let v = select(
+            &c,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 5000) \
+             SELECT i FROM n",
+        )
+        .unwrap();
+        assert_eq!(v["rows"].as_array().unwrap().len(), MAX_ROWS);
+        assert_eq!(v["truncated"], json!(true));
+    }
+
+    /// BUG-07: a read that names no column is a read of the table.
+    #[test]
+    fn count_star_reads_only_the_allowed_tables() {
+        let c = conn("star");
+        for sql in [
+            "SELECT count(*) FROM transactions",
+            "SELECT count(*) FROM tags",
+            "SELECT 1 FROM transaction_tags",
+            "SELECT EXISTS (SELECT 1 FROM tags)",
+        ] {
+            select(&c, sql).unwrap_or_else(|e| panic!("{sql}: {e:#}"));
+        }
+        for sql in [
+            "SELECT count(*) FROM attachments",
+            "SELECT count(*) FROM meta",
+        ] {
+            assert!(select(&c, sql).is_err(), "{sql}");
+        }
+    }
+
+    /// BUG-02: no value or answer grows past its bound, however it is built.
+    #[test]
+    fn big_values_and_answers_are_bounded() {
+        let c = conn("big");
+        for sql in [
+            "SELECT length(printf('%.*d', 300000000, 1))",
+            "WITH RECURSIVE d(s) AS (SELECT 'x' UNION ALL SELECT s || s FROM d) \
+             SELECT length(s) FROM d",
+        ] {
+            let e = select(&c, sql).unwrap_err();
+            assert!(format!("{e:#}").contains("too big"), "{sql}: {e:#}");
+        }
+        let v = select(
+            &c,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 500) \
+             SELECT printf('%.*d', 16000, i) FROM n",
+        )
+        .unwrap();
+        assert_eq!(v["truncated"], json!(true));
+        assert!(v.to_string().len() < MAX_ANSWER + 2 * MAX_VALUE as usize);
+    }
+
+    #[test]
+    fn schema_lists_only_allowed_tables() {
+        let v = schema(&plain("schema")).unwrap();
+        let text = v["tables"].to_string();
+        assert!(text.contains("amount_gwei") && text.contains("transaction_tags"));
+        assert!(!text.contains("attachments"));
+    }
+
+    #[test]
+    fn caps_show_what_is_left() {
+        let mut d = Data::default();
+        let a = Address::repeat_byte(1);
+        d.add_payee(store::Payee {
+            name: "vinay".into(),
+            address: a,
+            tx_cap_wei: None,
+            weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
+        })
+        .unwrap();
+        d.ledger.push(store::LedgerEntry {
+            id: 1,
+            chain_id: 1,
+            payee: a,
+            wei: U256::from(4u64) * U256::from(10u64).pow(U256::from(16u64)),
+            timestamp: 100,
+            status: store::Status::Sent,
+            tx_hash: None,
+            overridden: false,
+            request: None,
+            history_id: None,
+        });
+        let v = caps(&d, 1, 200, &|_| U256::ZERO);
+        let p = &v["payees"][0];
+        assert_eq!(p["weekly_cap_eth"], json!("0.1"));
+        assert_eq!(p["week_total_eth"], json!("0.04"));
+        assert_eq!(p["weekly_left_eth"], json!("0.06"));
+        assert_eq!(p["tx_cap_eth"], Value::Null);
+    }
+
+    #[test]
+    fn refused_while_switch_is_off() {
+        let dir = std::env::temp_dir().join(format!("pe-query-{}-off", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = dir.join("store.json");
+        let err = answer(&Query::Directory, &store, &dir.join("h.db"), 1).unwrap_err();
+        assert!(err.to_string().contains("pipeline reads are off"));
+    }
+}

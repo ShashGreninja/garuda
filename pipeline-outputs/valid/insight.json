@@ -1,0 +1,8 @@
+{
+  "intent": "insight",
+  "requested_at": 1794571200,
+  "sql": "SELECT payee_address, SUM(CAST(amount_wei AS REAL)) / 1e18 AS eth FROM transactions WHERE status = 'confirmed' GROUP BY payee_address ORDER BY eth DESC LIMIT 5",
+  "meta": {
+    "700": "who did I pay the most?"
+  }
+}

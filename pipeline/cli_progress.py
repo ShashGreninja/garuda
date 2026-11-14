@@ -25,11 +25,11 @@ LINES: dict[Phase, tuple[str, ...]] = {
         "Reading your message…",
         "Working out what you're asking for…",
     ),
-    Phase.PLANNING: (
-        "Preparing the details…",
-        "Working out the specifics…",
+    Phase.RUNNING: (
+        "Running the plan…",
+        "Working through the steps…",
         "Putting the pieces together…",
-        "Drafting what needs to happen…",
+        "Preparing the request…",
     ),
     Phase.READING_DOCUMENT: (
         "Reading your document…",

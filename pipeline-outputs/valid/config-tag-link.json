@@ -1,0 +1,19 @@
+{
+  "intent": "config",
+  "requested_at": 1794571200,
+  "changes": [
+    {
+      "change": "tag_add",
+      "name": "loan"
+    },
+    {
+      "change": "tag_link",
+      "payee": "vinay",
+      "tag": "loan"
+    },
+    {
+      "change": "tag_unlink",
+      "payee": "alice"
+    }
+  ]
+}

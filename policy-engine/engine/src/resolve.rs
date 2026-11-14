@@ -201,6 +201,7 @@ mod tests {
             tx_hash: None,
             overridden: false,
             request: None,
+            history_id: None,
         });
         let payer = Payer {
             name: "savings".into(),
@@ -247,6 +248,7 @@ mod tests {
                     amount_wei: U256::from(1u64),
                 })
                 .collect(),
+            tags: Vec::new(),
         };
         let alice = PayeeRef::Name("alice".into());
         let alice_addr = PayeeRef::Address(Address::repeat_byte(0xa));

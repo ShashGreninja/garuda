@@ -1,41 +1,51 @@
-#!/usr/bin/env python3
 """
-extract_hybrid.py - standalone text extractor. PDF/DOCX/XLSX use "visibility-gated
+Copied from branch f010102_ocr_injection (doc_tools/extractor.py) and changed for this
+pipeline's document-safety rules (docs/pipeline/new/DOCUMENT-SAFETY.md):
+  - hidden text of any kind is no longer dropped silently: the whole line becomes a
+    `white_text` line that keeps its text (invisible Unicode tag characters decoded),
+    so the injection classifier can judge it and the user can be shown it;
+  - lines only OCR could read (images, scans, pictures in a PDF) are `ocr_only`;
+  - `unverified` lines (text layer and OCR disagree) carry the text-layer reading;
+  - the model-facing result is `read_document(path) -> DocMessage` (core/doc_contract.py).
+
+extract.py - document text extractor. PDF/DOCX/XLSX use "visibility-gated
 native text" instead of plain OCR, so characters come out exact (O vs 0, I vs 1,
 ₹, Ξ ...) while hidden text (white, tiny, transparent, covered, ...) is still
 never extracted.
 
 Usage (Python):
-    from extract_hybrid import extract
+    from doc_tools import extract
     result = extract("invoice.pdf")
     -> {"file": "invoice.pdf", "ok": true,
         "pages": [{"page": 1, "lines": [
             {"line": 1, "status": "verified",   "text": "INVOICE #INV-2026-0004"},
-            {"line": 2, "status": "unverified", "text": "not able to read"},
-            {"line": 3, "status": "injection",  "text": "white text detected"}]}]}
+            {"line": 2, "status": "unverified", "text": "OCR-observed text"},
+            {"line": 3, "status": "verified",  "text": "visible invoice text"}]}]}
     extract_detailed(path) gives the full internal result (debugging, checkers).
 
 Usage (command line):
-    python extract_hybrid.py FILE [FILE ...] [-o OUTDIR] [--detailed] [--ocr-lang eng]
+    python -m doc_tools.extractor FILE [FILE ...] [-o OUTDIR] [--detailed] [--ocr-lang eng]
 
 How it works, per PDF page
 --------------------------
 1. Image A = the page rendered as-is (what a human sees).
    Image B = a copy of the page with ALL text deleted, rendered the same way.
-2. Pixel check: for every character in the PDF's text layer, compare A and B at
+2. Pixel and color checks: for every character in the PDF's text layer, compare A and B at
    that character's position. If removing the text changed nothing there, the
-   character was invisible -> it is thrown away. Text below MIN_SIZE_PT and
-   fully transparent text is thrown away too.
+   character was invisible -> it is thrown away. Text below MIN_SIZE_PT,
+   fully transparent text, and near-white text blending into a light background
+   are also thrown away character by character.
 3. OCR check: Image A is OCR'd. Each native line (built only from the visible
    characters) is compared with what OCR read at the same spot. Look-alike
    characters OCR cannot tell apart (O/0/q/g, I/1/l, S/5, Z/2) are treated as
    equal; any OTHER letter/digit difference is a mismatch (catches tampered
    fonts whose text layer says something different from what is drawn).
-   OCR text never replaces the stored text. Each line gets a status:
+   Verified lines retain their stored text. Unverified lines emit only OCR-observed
+   text; lines without readable OCR text are omitted. Each line gets a status:
      verified   - OCR confirmed every letter/digit: stored text emitted as-is
-     unverified - even one letter/digit unconfirmed: no text, only ⟦UNVERIFIED⟧
-     injection  - the line contains white text (white on a light background,
-                  i.e. invisible): no text at all, only ⟦WHITE TEXT DETECTED⟧
+     unverified - OCR did not confirm every letter/digit; readable OCR text is
+                  retained, and a line with no readable text is omitted.
+     Characters that fail deterministic visibility checks are dropped and counted.
    The per-line statuses are in each section's "lines" list.
 4. Text lines drawn on top of each other ("contested") get the same check.
 5. OCR text with no native counterpart (images, scans) is emitted as OCR.
@@ -68,6 +78,7 @@ import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps
+from ..core.doc_contract import MAX_LINE_CHARS, DocLine, DocMessage, LineOrigin, LineTag
 
 try:
     import pytesseract
@@ -140,8 +151,6 @@ MATCH_RATIO = 0.80          # minimum overall similarity of native vs OCR line
 MAX_SYMBOL_DIFF = 0.20      # max share of non-alphanumeric chars allowed to differ
 OVERLAP = 0.30              # line boxes overlapping more than this are "contested"
 WHITE_MIN = 200             # text fill grey level (0-255) at or above this counts as "white"
-MARK_UNVERIFIED = "⟦UNVERIFIED⟧"
-MARK_INJECTION = "⟦WHITE TEXT DETECTED⟧"
 
 # Look-alikes OCR cannot reliably separate. Applied after lower-casing.
 # "@ ® © ø" are how Tesseract reads a dotted / slashed zero; "g" is how it
@@ -197,11 +206,6 @@ def _unconfirmed(native: str, ocr: str) -> float:
         na, ob = len(_ALNUM.findall(a[i1:i2])), len(_ALNUM.findall(b[j1:j2]))
         bad += na if na else ob
     return bad / total
-
-
-def _safe(t: str) -> str:
-    """Document text must not be able to fake our status markers."""
-    return t.replace("⟦", "[").replace("⟧", "]")
 
 
 # --------------------------------------------------------------------------
@@ -476,7 +480,7 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
              if any(c["c"].strip() for sp in l["spans"] for c in sp["chars"])]
 
     if not lines:                                    # scanned page: plain whole-page OCR
-        t = _safe(ocr_image(_render(page)))
+        t = ocr_image(_render(page))
         return t, "ocr", {"verified": 0}, ([{"text": t, "status": "ocr"}] if t else [])
 
     # 1. Image A (as seen) and Image B (no text), both turned so the text is upright
@@ -494,34 +498,45 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
     except OCRUnavailable:
         words, have_ocr = [], False
 
-    stats = {"verified": 0, "confirmed_on_retry": 0, "unverified": 0, "injection": 0,
+    stats = {"verified": 0, "confirmed_on_retry": 0, "unverified": 0,
              "unchecked": 0, "ocr": 0, "contested": 0, "dropped_lines": 0,
              "hidden_chars_removed": 0, "ocr_only_lines": 0}
     out, recs = [], []
     boxes = [_box(l["bbox"]) for l in lines]
     for li, l in enumerate(lines):
         # 2. pixel check, character by character
-        chars, hidden, white = [], 0, False
+        chars, hidden, near_white_dropped = [], 0, False
+        raw, hidden_kind = [], False                 # the whole line incl. hidden text (white_text)
         for sp in l["spans"]:
             tiny_or_clear = sp["size"] < MIN_SIZE_PT or sp.get("alpha", 255) == 0
             for c in sp["chars"]:
                 ch = c["c"]
-                if (not white and not ch.isspace() and sp.get("alpha", 255) != 0
-                        and _char_white(sp.get("fill"), _box(c["bbox"]), img_b, s)):
-                    white = True                     # any white character -> whole line is "injection"
                 if ch.isspace():
                     chars.append(" ")
-                elif ch < " " or ch == "�":     # control chars / missing glyphs
+                    raw.append(" ")
+                elif ch < " " or ch == "\ufffd":     # control chars / missing glyphs: font noise,
+                    hidden += 1                      # not hidden text; dropped as before
                     continue
                 elif unicodedata.category(ch) == "Cf":
                     hidden += 1                      # zero-width / bidi / tag chars: invisible
-                    continue                         # by definition; no space either
+                    hidden_kind = True               # by definition; no space either
+                    raw.append(_decode_tag(ch))
+                    continue
+                elif _char_white(sp.get("fill"), _box(c["bbox"]), img_b, s):
+                    hidden += 1
+                    hidden_kind = near_white_dropped = True
+                    chars.append(" ")
+                    raw.append(ch)
                 elif tiny_or_clear or not _char_visible(_box(c["bbox"]), diff, s):
                     hidden += 1
-                    chars.append(" ")                # never emitted
+                    hidden_kind = True
+                    chars.append(" ")                # never emitted as visible text
+                    raw.append(ch)
                 else:
                     chars.append(ch)
+                    raw.append(ch)
         native = re.sub(r"\s+", " ", "".join(chars)).strip()
+        raw_text = re.sub(r"\s+", " ", "".join(raw)).strip()
         stats["hidden_chars_removed"] += hidden
 
         x0, y0, x1, y1 = boxes[li]
@@ -532,15 +547,18 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
         ocr = " ".join(w["t"] for w in mine)
         contested = any(_overlaps(boxes[li], o) for oi, o in enumerate(boxes) if oi != li)
 
-        # 3./4. decide. OCR text never replaces stored text: a line is either
-        # injection (contains white text: nothing of it is emitted), verified
-        # (stored text) or unverified (even one letter/digit unconfirmed: no text).
+        # 3./4. decide. The detailed result preserves the text-layer value;
+        # the model-facing result uses OCR-observed text for unverified lines.
         # Contested lines get the same check: hidden text lying over visible
         # text cannot match what OCR reads there, so it fails on its own.
         status, unconf = None, None
-        if white:
-            status = "injection"
-        elif native:
+        if hidden_kind and raw_text:
+            # any hidden text on the line: the whole line is white_text, kept with its text
+            stats["white_text"] = stats.get("white_text", 0) + 1
+            rec = {"text": raw_text, "status": "white_text", "box": [round(v, 1) for v in boxes[li]]}
+            recs.append(rec)
+            continue
+        if native:
             if not have_ocr:
                 status = "unchecked"                 # pixel-checked only (no tesseract)
             elif _ocr_confirms(native, ocr):
@@ -567,7 +585,7 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
                 if status is None:
                     status = "unverified"            # even one character unconfirmed
             text = native
-        elif ocr:
+        elif ocr and not near_white_dropped:
             # every stored character here is invisible, but OCR reads visible
             # text at this spot (e.g. text inside an image): OCR is all we have
             status, text = "ocr", ocr
@@ -577,18 +595,16 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
             stats["dropped_lines"] += 1
             continue
         stats[status] += 1
-        if status == "injection":
-            text = None
-        text = _safe(text) if text is not None else None
-        shown = {"unverified": MARK_UNVERIFIED, "injection": MARK_INJECTION}.get(status, text)
+        shown = ocr if status == "unverified" and ocr else text
         if mine:   # use the union box so the row layout stays right
             x0 = min(x0, *(w["box"][0] for w in mine))
-        out.append((x0, y0, x1, y1, shown))
-        rec = {"text": None if status in ("unverified", "injection") else text, "status": status,
+        if isinstance(shown, str) and shown.strip():
+            out.append((x0, y0, x1, y1, shown))
+        rec = {"text": text, "status": status,            # unverified: the text-layer reading
                "box": [round(v, 1) for v in (x0, y0, x1, y1)]}
         if status == "unverified":
             rec["unconfirmed"] = round(min(unconf, 1.0), 3)
-            rec["ocr_read"] = _safe(ocr)             # what OCR saw drawn there (visible pixels)
+            rec["ocr_read"] = ocr                    # what OCR saw drawn there (visible pixels)
         recs.append(rec)
 
     # 5. visible text OCR found where the text layer has nothing (images etc.)
@@ -600,7 +616,7 @@ def _hybrid_page(doc, doc_a, doc_b, pno):
         ws.sort(key=lambda w: w["box"][0])
         item = (ws[0]["box"][0], min(w["box"][1] for w in ws),
                 ws[-1]["box"][2], max(w["box"][3] for w in ws),
-                _safe(" ".join(w["t"] for w in ws)))
+                " ".join(w["t"] for w in ws))
         out.append(item)
         recs.append({"text": item[4], "status": "ocr", "box": [round(v, 1) for v in item[:4]]})
         stats["ocr_only_lines"] += 1
@@ -1001,15 +1017,30 @@ def _decode(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def _decode_tag(ch: str) -> str:
+    """Unicode tag characters (U+E0020-E007E) spell ASCII invisibly: decode them so the
+    classifier and the user can read the hidden message. Other format characters vanish."""
+    cp = ord(ch)
+    return chr(cp - 0xE0000) if 0xE0020 <= cp <= 0xE007E else ""
+
+
+def _reveal(t: str) -> str:
+    """A text line with its invisible characters made readable (for white_text lines)."""
+    out = "".join(_decode_tag(c) if unicodedata.category(c) == "Cf" else c for c in t)
+    return _VARIATION_SELECTORS.sub("", out)
+
+
 def extract_txt(path: Path):
-    text, removed = _strip_invisible(_decode(path.read_bytes()))
-    return [{"section": "text", "text": text, "hidden_chars_removed": removed}]
+    raw = _decode(path.read_bytes())
+    _, removed = _strip_invisible(raw)
+    return [{"section": "text", "text": raw, "hidden_chars_removed": removed}]
 
 
 def extract_csv(path: Path):
-    raw, removed = _strip_invisible(_decode(path.read_bytes()))
+    raw = _decode(path.read_bytes())
+    _, removed = _strip_invisible(raw)
     try:
-        dialect = csv.Sniffer().sniff(raw[:5000], delimiters=",;\t|")
+        dialect = csv.Sniffer().sniff(_strip_invisible(raw[:5000])[0], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
     rows = ["\t".join(r) for r in csv.reader(io.StringIO(raw), dialect) if any(r)]
@@ -1052,72 +1083,66 @@ def extract_detailed(path) -> dict:
 
 
 # --------------------------------------------------------------------------
-# Model-facing output (formerly final_extract.py)
+# Model-facing output
 # --------------------------------------------------------------------------
-NOT_READ = "not able to read"
-WHITE_TEXT = "white text detected"
-
-# internal line status -> model-facing status
-_STATUS = {
-    "verified": "verified",
-    "unverified": "unverified",
-    "injection": "injection",
-    "ocr": "unverified",        # read only by OCR (pictures, scans): nothing to confirm it against
-    "unchecked": "unverified",  # no Tesseract: ink check only
-}
+class OcrFailed(Exception):
+    """The document could not be safely read; the message contains no document text."""
 
 
-def _numbered(entries):
-    return [{"line": i, "status": st, "text": tx} for i, (st, tx) in enumerate(entries, 1)]
-
-
-def _split(text, status):
-    return [(status, ln) for ln in (text or "").splitlines() if ln.strip()]
-
-
-def _page(sec):
-    """One internal section -> list of (status, text)."""
+def _rows(sec) -> list[tuple[str, str, LineOrigin]]:
+    """One internal section -> [(tag, text, origin)] in reading order."""
     if sec.get("method") == "native-fallback":
-        return [("unverified", NOT_READ)]         # raw text layer: may contain hidden text
+        return []                                  # raw fallback may contain hidden text: not read
+    out: list[tuple[str, str, LineOrigin]] = []
     if "lines" in sec:                             # PDF / DOCX / XLSX page
-        out = []
         for l in sec["lines"]:
-            st = _STATUS.get(l["status"])
-            if st == "injection":
-                out.append((st, WHITE_TEXT))
-            elif st is None or l["status"] == "unverified":
-                out.append(("unverified", NOT_READ))
-            elif l["status"] == "ocr" and "\n" in (l.get("text") or ""):
-                out += _split(l["text"], st)        # whole-page OCR of a scanned page
-            elif (l.get("text") or "").strip():
-                out.append((st, l["text"]))
+            text, st = l.get("text") or "", l["status"]
+            if st == "ocr":                        # picture / scanned page: OCR only
+                out += [("ocr_only", t, LineOrigin.IMAGE) for t in text.splitlines() if t.strip()]
+            elif st in ("verified", "unverified", "white_text"):
+                out.append((st, text, LineOrigin.TEXT))
+            elif st == "unchecked":                # no tesseract: pixel-checked only
+                out.append(("unverified", text, LineOrigin.TEXT))
         return out
     if sec["section"] in ("text", "rows"):         # txt / md / log / csv / tsv
-        return _split(sec["text"], "text")
-    return _split(sec["text"], "unverified")       # image files: OCR only
+        for t in (sec["text"] or "").splitlines():
+            clean, removed = _strip_invisible(t)
+            if removed and _reveal(t).strip():
+                out.append(("white_text", _reveal(t), LineOrigin.TEXT))
+            elif clean.strip():
+                out.append(("verified", clean, LineOrigin.TEXT))
+        return out
+    return [("ocr_only", t, LineOrigin.IMAGE) for t in (sec["text"] or "").splitlines() if t.strip()]
+
+
+def read_document(path: str | Path) -> DocMessage:
+    """A file -> the document message: numbered, tagged lines (see core/doc_contract.py)."""
+    detailed = extract_detailed(path)
+    if not detailed.get("ok"):
+        raise OcrFailed("the document could not be read (unsupported type or unreadable file)")
+    lines: list[DocLine] = []
+    unverified = False
+    for page_no, sec in enumerate(detailed["sections"], 1):
+        for tag, text, origin in _rows(sec):
+            unverified = unverified or tag in ("unverified", "ocr_only")
+            text = re.sub(r" {2,}", " ", text).strip()
+            for start in range(0, len(text), MAX_LINE_CHARS):
+                part = text[start:start + MAX_LINE_CHARS].strip()
+                if part:
+                    lines.append(DocLine(tag=LineTag(tag), content=part, line=len(lines) + 1,
+                                         page=page_no, origin=origin))
+    dropped = sum(int(sec.get("hidden_chars_removed", (sec.get("stats") or {}).get("hidden_chars_removed", 0)) or 0)
+                  for sec in detailed["sections"])
+    return DocMessage(file=Path(detailed["file"]).name, lines=lines, pages=len(detailed["sections"]),
+                      delta=float(dropped) + (0.1 if unverified else 0.0))
 
 
 def extract(path) -> dict:
-    """Model-facing result:
-    {"file", "ok": True, "pages": [{"page", "lines": [{"line", "status", "text"}]}]}
-    or {"file", "ok": False, "error", "pages": []}.
-    Statuses:
-      verified   - OCR confirmed every letter/digit; stored text, exact
-      unverified - even one letter/digit not confirmed by OCR: text is only
-                   "not able to read". Exception: text read only by OCR (picture,
-                   scan) or with no Tesseract available keeps its text; use with care
-      injection  - the line contains white text: text is only "white text detected"
-      text       - plain text files (txt/md/log/csv/tsv): no visual check exists;
-                   invisible Unicode characters were removed
-    Other hidden lines (tiny, transparent, covered, off-page) are left out completely.
-    A page that could only be read by the raw fallback (which can contain hidden
-    text) becomes one unverified "not able to read" line."""
-    r = extract_detailed(path)
-    if not r["ok"]:
-        return {"file": r["file"], "ok": False, "error": r["error"], "pages": []}
-    pages = [{"page": n, "lines": _numbered(_page(sec))}
-             for n, sec in enumerate(r["sections"], 1)]
-    return {"file": r["file"], "ok": True, "pages": pages}
+    """The document message as plain JSON (command line, debugging)."""
+    try:
+        return {"ok": True, **read_document(path).model_dump(mode="json")}
+    except OcrFailed as exc:
+        return {"file": Path(path).name, "ok": False, "error": str(exc), "delta": 0.0, "lines": []}
 
 
 def render_text(res: dict) -> str:
@@ -1136,8 +1161,9 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("-o", "--outdir", help="write <name>.json here instead of stdout")
     ap.add_argument("--detailed", action="store_true",
-                    help="debug: full internal output (page text with markers, boxes, stats) instead of the model format")
+                    help="debug: full internal output (boxes and stats) instead of the model format")
     ap.add_argument("--ocr-lang", default="eng", help="tesseract language(s), e.g. eng+hin")
+    # usage: uv run python -m pipeline.ocr.extract FILE [--detailed]
     a = ap.parse_args()
     OCR_LANG = a.ocr_lang
 

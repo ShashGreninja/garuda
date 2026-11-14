@@ -24,12 +24,11 @@ pub mod batch;
 // f020203 (one-off pay runs with several payees: modes A, B, B.1, B.2)
 pub mod multi;
 
-// f030203 (pipeline -> engine handoff through a spool, HANDOFF-PLAN.md)
-pub mod spool;
-
 // f030201
 pub mod log;
 pub mod storage;
 
-// f0301 (WinSol: the engine as a client of winsol-bridge's engine.sock)
-pub mod winsol;
+// f03_engine_refactor (the daemon behind engine.sock, queries and config proposals, D69-D72)
+pub mod config;
+pub mod daemon;
+pub mod query;

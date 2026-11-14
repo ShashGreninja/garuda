@@ -1,4 +1,1 @@
-"""Prompt-injection detection for untrusted documents: OCR message in, scan message out."""
-from .detect import ScanFailed, ScanResult, scan
-
-__all__ = ["ScanFailed", "ScanResult", "scan"]
+"""Prompt-injection classifier for document lines (copied from f010102_ocr_injection; see classifier.py)."""

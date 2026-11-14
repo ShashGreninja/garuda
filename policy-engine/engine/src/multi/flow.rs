@@ -75,7 +75,7 @@ struct Ready {
 }
 
 /// Costs for mode A only need plain transfers; no profile, no setup.
-fn plain_costs() -> (Costs, Limits) {
+pub(crate) fn plain_costs() -> (Costs, Limits) {
     (
         Costs {
             plain_existing: 21_000,

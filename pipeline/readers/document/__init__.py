@@ -1,1 +1,1 @@
-"""Document reader: payments from attached text documents."""
+"""Document reader: file -> lines -> injection check -> safety decision (prepare.py, decide.py)."""

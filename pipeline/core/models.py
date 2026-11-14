@@ -1,9 +1,10 @@
 """Model gateway: every model call in the pipeline goes through here.
 
-Per role (router, planner, reader) it tries the local Ollama model first, then
-OpenRouter if the cloud is enabled for that role. Before a cloud call the
-caller's CloudMasker replaces names, PII (and, for readers, addresses) with
-tokens; the reply is mapped back afterwards.
+Per role (pllm, qllm) it tries the local Ollama model first, when Ollama is
+running with the model pulled (`Settings.local_enabled`), then OpenRouter if the
+cloud is enabled for that role. Before a cloud call the caller's CloudMasker
+replaces names, PII (and, for the Q-LLM, addresses) with tokens; the reply is
+mapped back afterwards.
 
 Output handling is the same for every backend and doesn't depend on the
 provider supporting structured output (free OpenRouter models often don't):

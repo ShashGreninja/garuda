@@ -24,9 +24,9 @@ log = logging.getLogger("pipeline.progress")
 
 
 class Phase(str, Enum):
-    UNDERSTANDING = "understanding"        # router
-    PLANNING = "planning"                  # planner
-    READING_DOCUMENT = "reading_document"  # document reader, all chunks together
+    UNDERSTANDING = "understanding"        # the P-LLM call (chat reply or program)
+    RUNNING = "running"                    # the interpreter process running the program
+    READING_DOCUMENT = "reading_document"  # Q-LLM over one document, all chunks together
     ENGINE = "engine"                      # policy engine holds the terminal (not displayed)
 
 
@@ -45,9 +45,8 @@ class Event:
 Progress = Callable[[Event], None]
 
 ROLE_PHASE: dict[str, Phase] = {
-    "router": Phase.UNDERSTANDING,
-    "planner": Phase.PLANNING,
-    "reader": Phase.READING_DOCUMENT,
+    "pllm": Phase.UNDERSTANDING,
+    "qllm": Phase.READING_DOCUMENT,
 }
 
 
@@ -69,7 +68,7 @@ class PhaseEmitter:
     READING_DOCUMENT around its chunk loop, so each chunk's model call adds
     nothing of its own)."""
 
-    progress: Progress = null
+    progress: Progress = staticmethod(null)   # a plain function here would bind as a method
     _open_phase: Phase | None = None
 
     @contextmanager

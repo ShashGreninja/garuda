@@ -1,137 +1,87 @@
-"""Test doubles: scripted model gateway, fake engine runner, session factory."""
+"""Test doubles: a scripted model gateway, in-process interpreter deps, a session factory."""
 from __future__ import annotations
 
 import json
-import os
-import re
-import subprocess
-from dataclasses import dataclass, field
+from pathlib import Path
 
+from pipeline.core import schemas
 from pipeline.core.config import Settings
-from pipeline.core.errors import PipelineError
 from pipeline.core.models import ModelResult
 from pipeline.core.progress import ROLE_PHASE, PhaseEmitter
-from pipeline.core.registry import Registry
-from pipeline.graph.build import build, run_turn
-from pipeline.graph.session import Session
-from pipeline.sinks.policy_engine import Directory, PolicyEngineSink
+from pipeline.interpreter.job import deps_for, run_job
+from pipeline.orchestrator.session import make_session as _make_session
+from pipeline.qllm.extractor import Extractor
+from pipeline.readers.document.prepare import prepare
+from pipeline.ui import ScriptedUI
 
-SAVINGS = "0x1111111111111111111111111111111111111111"
-DAILY = "0x2222222222222222222222222222222222222222"
-ADDR = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"          # valid EIP-55
-ADDR2 = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"         # valid EIP-55
+DOCS = Path(__file__).resolve().parent / "fixtures" / "documents"
 
 
-def settings_for_tests(**over) -> Settings:
-    base = dict(backends=("local",), allow_cloud=False, default_payer="savings",
-                engine_cmd=("policy-engine",), network="anvil")
-    base.update(over)
-    return Settings(**base)
+def keyword(texts):
+    """Stands in for the injection classifier: 'ignore' anywhere is an attack."""
+    return [1.0 if "ignore" in t.lower() else 0.0 for t in texts]
 
 
-def route(mode="act", utilities=("eth_transfer",), reply=None) -> dict:
-    return {"mode": mode, "utilities": list(utilities) if mode in ("act", "answer_pending") else [], "reply": reply}
+class ScriptedGateway(PhaseEmitter):
+    """Returns queued answers per role; checks each against the schema the caller passed."""
 
+    def __init__(self):
+        self.queue: dict[str, list[dict]] = {}
+        self.calls: list[dict] = []
+        self.settings = Settings(backends=("cloud",))
 
-def plan(payee=None, amount=None, unit=None, kind=None, payer=None, words=None, missing=(), unsupported=None,
-         empty=False) -> dict:
-    if kind is None and payee is not None:
-        kind = "address" if payee.startswith("<ADDR_") else "document" if payee.startswith("$doc") else "name"
-    calls = [] if empty else [{"payer": payer, "payee_kind": kind, "payee": payee, "amount": amount,
-                               "amount_words": words, "unit": unit}]
-    return {"calls": calls, "missing": list(missing), "unsupported": unsupported}
-
-
-def payments(*items) -> dict:
-    return {"payments": [dict(address=a, amount=m, unit=u, name=n) for a, m, u, n in items]}
-
-
-@dataclass
-class Scripted(PhaseEmitter):
-    """Gateway double: pops scripted outputs per role and records every call.
-    Emits the same progress phases as ModelGateway."""
-    script: dict[str, list] = field(default_factory=dict)
-    calls: list[dict] = field(default_factory=list)
-
-    def push(self, role: str, *outputs) -> "Scripted":
-        self.script.setdefault(role, []).extend(outputs)
+    def push(self, role: str, data: dict) -> "ScriptedGateway":
+        self.queue.setdefault(role, []).append(data)
         return self
 
     def invoke_json(self, role, system, messages, schema, masker=None, cloud_allowed=True):
         with self.phase(ROLE_PHASE.get(role)):
-            return self._invoke_json(role, system, messages, schema)
-
-    def _invoke_json(self, role, system, messages, schema):
-        self.calls.append({"role": role, "system": system, "messages": [m.content for m in messages],
-                           "schema": schema})
-        queue = self.script.get(role) or []
-        if not queue:
-            raise PipelineError("E_MODEL_UNAVAILABLE", detail=f"no scripted output for {role}")
-        out = queue.pop(0)
-        if isinstance(out, Exception):
-            raise out
-        out = out(system, messages) if callable(out) else out
-        return ModelResult(out, "local", "scripted")
+            self.calls.append({"role": role, "system": system, "messages": [m.content for m in messages]})
+            if not self.queue.get(role):
+                raise AssertionError(f"no scripted answer for {role}")
+            data = self.queue[role].pop(0)
+            problems = schemas.errors(schema, data)
+            assert not problems, problems
+            return ModelResult(data, "cloud", "scripted")
 
 
-class FakeRunner:
-    """Stands in for subprocess.run when the sink calls the engine."""
-
-    def __init__(self, exit_code=0, payers=None, payees=None, list_ok=True):
-        self.exit_code = exit_code
-        self.list_ok = list_ok
-        self.payers = payers if payers is not None else {"savings": SAVINGS, "daily": DAILY}
-        self.payees = payees if payees is not None else {"alice": ADDR2, "bob": "0x3333333333333333333333333333333333333333"}
-        self.runs: list[dict] = []
-        self.lists: list[str] = []      # "payer" / "payee", one per `<what> list` call
-
-    def __call__(self, cmd, **kw):
-        if cmd[-1] == "list":
-            self.lists.append(cmd[-2])
-            if not self.list_ok:
-                raise FileNotFoundError(cmd[0])
-            if cmd[-2] == "payer":
-                out = "".join(f"{n:<16} {a}  keystore: {n}-ks\n" for n, a in self.payers.items())
-            else:
-                out = f"{'name':<16} {'address':<42}  {'per-tx cap':>14}  {'weekly cap':>14}\n"
-                out += "".join(f"{n:<16} {a}  {'-':>14}  {'-':>14}\n" for n, a in self.payees.items())
-            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
-        i = cmd.index("run")
-        path = cmd[i + 1]
-        m = re.match(r"^/mnt/([a-z])/(.*)$", path)
-        if m and os.name == "nt":  # a WSL path handed to wsl.exe: read it from the Windows side
-            path = f"{m.group(1).upper()}:\\" + m.group(2).replace("/", "\\")
-        with open(path, encoding="utf-8") as f:
-            payload = json.load(f)
-        self.runs.append({"cmd": list(cmd), "payload": payload, "path": path, "network": cmd[i + 3]})
-        return subprocess.CompletedProcess(cmd, self.exit_code)
+def chat(reply: str) -> dict:
+    return {"kind": "chat", "reply": reply, "script": None, "schemas": None}
 
 
-def make_session(gateway=None, runner=None, settings=None, documents=None, progress=None) -> Session:
-    settings = settings or settings_for_tests()
-    gateway = gateway or Scripted()
-    runner = runner or FakeRunner()
-    registry = Registry.load(settings.utilities, gateway=gateway, settings=settings)
-    sink = PolicyEngineSink(settings, runner=runner)
-    if progress is not None:
-        gateway.progress = progress
-        sink.progress = progress
-    session = Session(settings=settings, gateway=gateway, registry=registry, sinks={"policy_engine": sink},
-                      directory=sink.directory(), emit=lambda text: None)
-    for name, text in (documents or {}).items():
-        session.add_document(name, text)
-    return session
+def program(script: str, schemas_: dict | None = None, reply: str = "doing it") -> dict:
+    return {"kind": "program", "reply": reply, "script": script, "schemas": schemas_}
 
 
-class Chat:
-    """Drive the graph like the CLI does."""
+def records(*rows: dict) -> dict:
+    return {"records": list(rows)}
 
-    def __init__(self, session: Session):
-        self.session = session
-        self.graph = build(session)
-        self.log: list[tuple[str, str, str]] = []
 
-    def say(self, text: str) -> tuple[str, str]:
-        reply, outcome = run_turn(self.graph, self.session, text)
-        self.log.append((text, reply, outcome))
-        return reply, outcome
+def keyword_scorer(texts):
+    """Stands in for the injection model in classifier.classify_lines: 'ignore' = an attack."""
+    return [1.0 if "ignore" in t.lower() else 0.0 for t in texts]
+
+
+def prepare_offline(path, level, scorer=keyword_scorer):
+    """Document preparation in-process, with the keyword scorer (no model, no subprocess)."""
+    return prepare(path, level, scorer=scorer)
+
+
+def inprocess_runner(gateway):
+    """The interpreter in-process with a scripted Q-LLM, documents as prepared at attach time."""
+    extractor = Extractor(gateway)
+
+    def factory(job):
+        return deps_for(job, lambda doc, spec: extractor.extract(doc.text, doc.name, spec, doc.suspect_addresses,
+                                                                 doc.lines))
+
+    return lambda job: json.loads(json.dumps(run_job(job, factory)))   # JSON round trip, as over the pipe
+
+
+def make_session(gateway=None, ui=None, engine=None, default_payer="savings", runner=None, level="medium",
+                 prepare_fn=prepare_offline):
+    gateway = gateway or ScriptedGateway()
+    ui = ui or ScriptedUI()
+    settings = Settings(backends=("cloud",), default_payer=default_payer, injection_level=level)
+    return _make_session(settings, ui, engine=engine, gateway=gateway,
+                         run_interpreter=runner or inprocess_runner(gateway), prepare=prepare_fn)

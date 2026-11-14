@@ -16,7 +16,7 @@ from pipeline.core.progress import Event, Phase, Status
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["n"],
           "properties": {"n": {"type": "integer"}}}
 
-U, P, R, E = Phase.UNDERSTANDING, Phase.PLANNING, Phase.READING_DOCUMENT, Phase.ENGINE
+U, P, R, E = Phase.UNDERSTANDING, Phase.RUNNING, Phase.READING_DOCUMENT, Phase.ENGINE
 START, END, FAILED = Status.START, Status.END, Status.FAILED
 
 
@@ -41,13 +41,13 @@ class Replies:
 
 def gateway(*replies, progress=None):
     model = Replies(*replies)
-    g = ModelGateway(Settings(backends=("local",)), factory=lambda backend, role, schema: model)
+    g = ModelGateway(Settings(backends=("local",), local_probe=False), factory=lambda backend, role, schema: model)
     if progress is not None:
         g.progress = progress
     return g
 
 
-def call(g, role="router"):
+def call(g, role="pllm"):
     return g.invoke_json(role, "sys", [HumanMessage("hi")], SCHEMA)
 
 
@@ -60,9 +60,9 @@ def test_events_carry_no_metadata():
 def test_gateway_emits_one_phase_per_call_including_the_repair_attempt():
     seen = []
     g = gateway('{"n": "x"}', '{"n": 1}', '{"n": 2}', progress=seen.append)
-    call(g, "router")
-    call(g, "planner")
-    assert [(e.phase, e.status) for e in seen] == [(U, START), (U, END), (P, START), (P, END)]
+    call(g, "pllm")
+    call(g, "qllm")
+    assert [(e.phase, e.status) for e in seen] == [(U, START), (U, END), (R, START), (R, END)]
 
 
 def test_failed_model_call_ends_its_phase_as_failed():
@@ -77,9 +77,9 @@ def test_an_open_phase_absorbs_the_calls_inside_it():
     seen = []
     g = gateway('{"n": 1}', '{"n": 2}', '{"n": 3}', progress=seen.append)
     with g.phase(R):
-        call(g, "reader")
-        call(g, "reader")
-    call(g, "router")
+        call(g, "qllm")
+        call(g, "qllm")
+    call(g, "pllm")
     assert [(e.phase, e.status) for e in seen] == [(R, START), (R, END), (U, START), (U, END)]
 
 

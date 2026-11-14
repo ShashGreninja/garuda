@@ -13,28 +13,32 @@ TEMPLATES: dict[str, str] = {
     "E_BAD_CHECKSUM": "That address fails its EIP-55 checksum, so it probably has a typo. Please check it and type it again.",
     "E_MODEL_UNAVAILABLE": "I couldn't get an answer from a model ({detail}). Nothing was sent.",
     "E_PLAN_REJECTED": "I couldn't turn that into a safe request ({detail}). Please rephrase it.",
+    "E_SCRIPT_REJECTED": "The program I wrote for this didn't pass the interpreter's checks ({detail}). Nothing was sent; please rephrase.",
+    "E_SCRIPT_FAILED": "The program stopped at line {line}: {detail}. Nothing was sent.",
+    "E_INTERPRETER": "The interpreter failed ({detail}). Nothing was sent.",
+    "E_UNGROUNDED": "The plan used {what} that you didn't type. Nothing was sent; please say it explicitly.",
     "E_UNSUPPORTED": "{detail}",
-    "E_CLARIFY_LIMIT": "I still don't have {missing}. Let's start again: tell me the whole payment in one message.",
+    "E_WEB_UNSUPPORTED": "Reading web pages isn't supported yet. Paste the details or attach the document instead.",
     "E_AMOUNT_INVALID": "{detail}",
-    "E_DOCUMENT": "I found no usable payment in {name} ({detail}).",
+    "E_DOCUMENT": "I found nothing usable in {name} ({detail}).",
     "E_DOCUMENT_BLOCKED": "I can't use {name}: {detail}. Nothing from it was read.",
-    "E_FLOW_BLOCKED": "A value from {source} can't be used for '{arg}' without your explicit choice.",
-    "E_CONTACT_UNCONFIRMED": "'{arg}' was marked as one of your saved entries, but the policy engine doesn't confirm it. Nothing was sent.",
-    "E_PAYLOAD_INVALID": "The payment details didn't pass the final check ({detail}). Nothing was sent.",
+    "E_DOCUMENT_UNKNOWN": "The plan named a document ({handle}) that isn't attached.",
+    "E_FLOW_BLOCKED": "A value from {source} can't be used for '{arg}'. Nothing was sent.",
+    "E_PAYLOAD_INVALID": "The request didn't pass the final check ({detail}). Nothing was sent.",
     "E_SAME_WALLET": "The payer and the payee are the same wallet ('{name}'). Nothing was sent.",
-    "E_ENGINE_MISSING": "The policy engine isn't reachable (tried: {cmd}). Nothing was sent.",
-    "E_ENGINE_STOPPED": "The policy engine stopped this transfer (exit code {exit_code}); its reason is shown above. Nothing was sent unless it printed a transaction hash.",
+    "E_ENGINE_UNREACHABLE": "The policy engine isn't reachable ({detail}). Nothing was sent.",
+    "E_ENGINE_PROTOCOL": "The policy engine sent something I don't understand ({detail}). Nothing more was sent.",
     "E_CANCELLED": "Cancelled. Nothing was sent.",
     "E_CONFIG": "Configuration problem: {detail}",
 }
 
 # Conversation-memory text for errors whose user-facing message interpolates an
 # untrusted string (a document filename, a reader source). Memory is replayed into
-# the privileged router/planner prompt, so it must never carry that text verbatim.
+# the privileged P-LLM prompt, so it must never carry that text verbatim.
 MEMORY_TEMPLATES: dict[str, str] = {
-    "E_DOCUMENT": "I found no usable payment in that document.",
+    "E_DOCUMENT": "I found nothing usable in that document.",
     "E_DOCUMENT_BLOCKED": "I couldn't use that document. Nothing from it was read.",
-    "E_FLOW_BLOCKED": "A value from an untrusted source can't be used for '{arg}' without your explicit choice.",
+    "E_FLOW_BLOCKED": "A value from an untrusted source can't be used for '{arg}'.",
 }
 
 

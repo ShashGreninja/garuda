@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import platform
-import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,7 +15,8 @@ from .errors import PipelineError
 from .paths import ENV_FILE
 
 NETWORKS = ("sepolia", "anvil")
-ROLES = ("router", "planner", "reader")
+# pllm: the privileged planner (one call per user message). qllm: the quarantined extractor.
+ROLES = ("pllm", "qllm")
 BACKENDS = ("local", "cloud")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -62,25 +61,6 @@ def _float(name: str, default: float) -> float:
     return value
 
 
-def default_engine_cmd() -> list[str]:
-    if platform.system() == "Windows":
-        return ["wsl.exe", "-d", "Ubuntu", "--", "policy-engine"]
-    return ["policy-engine"]
-
-
-def parse_cmd(raw: str | None) -> list[str]:
-    """POLICY_ENGINE_CMD: a JSON array (safest on Windows) or a shell-style string."""
-    if raw is None or not raw.strip():
-        return default_engine_cmd()
-    raw = raw.strip()
-    if raw.startswith("["):
-        value = json.loads(raw)
-        if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
-            raise PipelineError("E_CONFIG", detail="POLICY_ENGINE_CMD must be a JSON array of strings")
-        return value
-    return shlex.split(raw, posix=platform.system() != "Windows")
-
-
 @dataclass(frozen=True)
 class Settings:
     pllm_model: str = "qwen2.5:7b-instruct"
@@ -96,15 +76,17 @@ class Settings:
     local_timeout: float = 60.0
     cloud_timeout: float = 90.0
     default_payer: str | None = None
-    utilities: tuple[str, ...] = ("eth_transfer",)
-    engine_cmd: tuple[str, ...] = field(default_factory=lambda: tuple(default_engine_cmd()))
-    engine_store: str | None = None
+    engine_socket: str = "/run/policy-engine/engine.sock"
     network: str = "sepolia"
     max_message_chars: int = 2000
     memory_messages: int = 12
-    max_clarify_rounds: int = 3
+    interpreter_timeout: float = 600.0
+    injection_level: str = "medium"   # document safety level: easy | medium | hard
+    local_probe: bool = True     # False: trust PIPELINE_BACKENDS without asking Ollama (tests, fakes)
 
     def __post_init__(self) -> None:
+        if self.injection_level not in ("easy", "medium", "hard"):
+            raise PipelineError("E_CONFIG", detail="PIPELINE_INJECTION_LEVEL must be easy, medium or hard")
         if self.network not in NETWORKS:
             raise PipelineError("E_CONFIG", detail=f"network must be one of {', '.join(NETWORKS)}")
         bad = [b for b in self.backends if b not in BACKENDS]
@@ -123,11 +105,14 @@ class Settings:
         )
 
     def local_enabled(self) -> bool:
-        return "local" in self.backends
+        """Local Ollama is used only when it is listed AND answers with the model pulled."""
+        if "local" not in self.backends:
+            return False
+        return not self.local_probe or ollama_has(self.ollama_host, (self.pllm_model, self.qllm_model))
 
     def model_for(self, role: str, backend: str) -> str:
         if backend == "local":
-            return self.qllm_model if role == "reader" else self.pllm_model
+            return self.qllm_model if role == "qllm" else self.pllm_model
         return self.openrouter_role_models.get(role, self.openrouter_model)
 
     @classmethod
@@ -152,8 +137,39 @@ class Settings:
             local_timeout=_float("PIPELINE_LOCAL_TIMEOUT", 60.0),
             cloud_timeout=_float("PIPELINE_CLOUD_TIMEOUT", 90.0),
             default_payer=(e("PIPELINE_DEFAULT_PAYER") or "").strip().lower() or None,
-            utilities=_list(e("PIPELINE_UTILITIES"), ("eth_transfer",)),
-            engine_cmd=tuple(parse_cmd(e("POLICY_ENGINE_CMD"))),
-            engine_store=e("POLICY_ENGINE_STORE") or None,
+            engine_socket=e("POLICY_ENGINE_SOCKET") or cls.engine_socket,
             network=(e("PIPELINE_NETWORK") or "sepolia").strip().lower(),
+            interpreter_timeout=_float("PIPELINE_INTERPRETER_TIMEOUT", 600.0),
+            injection_level=(e("PIPELINE_INJECTION_LEVEL") or "medium").strip().lower(),
         )
+
+
+_OLLAMA_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, bool]] = {}
+_OLLAMA_TTL = 60.0
+
+
+def ollama_has(host: str, models: tuple[str, ...], timeout: float = 1.5) -> bool:
+    """Is an Ollama server reachable at `host` with every model in `models` pulled?
+
+    Cached for a minute so a missing server costs one short timeout, not one per call.
+    Only loopback hosts are probed without question; the answer is never logged with the host.
+    """
+    import time
+    import urllib.request
+
+    key = (host, tuple(sorted(set(models))))
+    now = time.monotonic()
+    hit = _OLLAMA_CACHE.get(key)
+    if hit is not None and now - hit[0] < _OLLAMA_TTL:
+        return hit[1]
+    ok = False
+    try:
+        with urllib.request.urlopen(host.rstrip("/") + "/api/tags", timeout=timeout) as resp:  # noqa: S310 - fixed path
+            data = json.loads(resp.read(1_000_000) or b"{}")
+        names = {m.get("name", "") for m in data.get("models", []) if isinstance(m, dict)}
+        names |= {n.split(":")[0] + ":latest" for n in names if ":" not in n}
+        ok = all(m in names or f"{m}:latest" in names for m in key[1])
+    except Exception:  # noqa: BLE001 - not running, refused, bad JSON: all mean "no local model"
+        ok = False
+    _OLLAMA_CACHE[key] = (now, ok)
+    return ok
