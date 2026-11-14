@@ -143,6 +143,7 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
 {{"intent":"insight","sql":"<one SQLite SELECT over the history tables>"}}
 {{"intent":"rate","base":"ETH","quote":"USDC","amount":"1"}}
+{{"intent":"request","wallet":null,"counterparty":"<saved payee name or 0x address>","amount":"0.5"}}   (asks someone to pay the user; "wallet" is where the user receives, null for the default wallet; nothing is sent)
 
 A <change> is one of:
 {{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}
@@ -158,6 +159,7 @@ Rules:
 - Tags: tags[i] is your suggestion for what payment i is for, a short lowercase name. Prefer an existing tag; you may suggest a new one, and the user confirms or changes it on the approval card. Use null when nothing is said about the purpose. Recurring requests take no tags.
 - "How much / when / how many" questions are "insight". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
 - "Show / list my payments" is "history". Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.
+- "Ask X to pay me", "request money from X", "invoice X" is "request": counterparty is who is asked, never who the user pays. Use "pay" only when the user sends money.
 - Recurring: starts[i] is today unless the user names a start date. "until <date>" or "for N months/weeks" sets counts[i]: the number of payments from the start through that date, counting the first. caps[i] is amounts[i] unless the user says otherwise.
 - One message that asks for several things that depend on each other (add a payee, then pay them; swap, then pay) is "steps", in the order they must run. Several independent things (pay vinay, and what's my balance) are a "plan", one item each, run in order.
 - If/else, "only if", "unless" and "otherwise" go in the plan as an "if" item, which can sit anywhere in it and nest:
@@ -295,6 +297,16 @@ fn request(v: &Value, payer: Option<&str>) -> Result<Value> {
             payer.context("no wallet to pay from; add one: add wallet <name> <keystore file>")?;
         o.insert("payer".into(), json!(p));
     }
+    if intent == "request" {
+        if !o.contains_key("wallet") {
+            let w = payer
+                .context("no wallet to receive into; add one: add wallet <name> <keystore file>")?;
+            o.insert("wallet".into(), json!(w));
+        }
+        if let Some(Value::Number(n)) = o.get("amount").cloned() {
+            o.insert("amount".into(), json!(n.to_string()));
+        }
+    }
     for k in ["amounts", "caps"] {
         if let Some(Value::Array(a)) = o.get_mut(k) {
             for x in a.iter_mut() {
@@ -362,6 +374,7 @@ mod tests {
             r#"{"intent":"tx_control","action":"speed_up","target":"stuck"}"#,
             r#"{"intent":"network","action":"use","network":"ephemery","rpc":null}"#,
             r#"{"intent":"rate","base":"ETH","quote":"USDC"}"#,
+            r#"{"intent":"request","wallet":null,"counterparty":"alice","amount":0.5}"#,
         ] {
             let Reply::Submit(v) = reply(ok, Some("savings")) else {
                 panic!("{ok}")

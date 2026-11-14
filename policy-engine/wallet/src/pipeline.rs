@@ -153,6 +153,7 @@ fn decimal(s: &str) -> Option<i128> {
 pub const HELP: &str = "Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
+  request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
   add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
@@ -292,6 +293,8 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["help"] | ["?"] => Reply::Chat(HELP.into()),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
+        ["request", ..] => request(&w[1..], default_payer),
+        ["ask", who, "for", ..] => request_from(who, &w[3..], default_payer),
         ["add", "payee", name, _addr, ..] => {
             let mut change = json!({"change": "payee_add", "name": name, "address": orig[3]});
             if let Some(c) = after(&w, &["weekly", "cap"]) {
@@ -500,6 +503,33 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     }
 }
 
+/// `request 0.5 eth from alice [into savings]`: ask someone to pay the user. The wallet is
+/// the one that receives.
+fn request(w: &[&str], default_wallet: Option<&str>) -> Reply {
+    match after(w, &["from"]) {
+        Some(who) => request_from(who, w, default_wallet),
+        None => Reply::Chat("From whom? Say: request 0.5 eth from alice".into()),
+    }
+}
+
+/// The amount and the receiving wallet for a request to `who`.
+fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
+    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
+        return Reply::Chat("How much? Say it in ETH, like 0.5.".into());
+    };
+    let Some(wallet) = after(w, &["into"]).or(default_wallet) else {
+        return Reply::Chat(
+            "Into which wallet? Add one first: add wallet <name> <keystore file>".into(),
+        );
+    };
+    Reply::Submit(json!({
+        "intent": "request",
+        "wallet": wallet,
+        "counterparty": who,
+        "amount": amount,
+    }))
+}
+
 /// "every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]": one mandate, its
 /// cap per payment the amount itself. Starts today unless a start is given.
 fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
@@ -649,6 +679,14 @@ mod tests {
             (
                 r#"{"intent":"status","requested_at":1}"#,
                 json!({"intent":"status","requested_at":1}),
+            ),
+            (
+                "request 0.5 eth from alice",
+                json!({"intent":"request","wallet":"savings","counterparty":"alice","amount":"0.5"}),
+            ),
+            (
+                "Ask vinay for 0.25 into rent",
+                json!({"intent":"request","wallet":"rent","counterparty":"vinay","amount":"0.25"}),
             ),
         ];
         for (text, want) in cases {

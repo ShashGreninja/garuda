@@ -12,6 +12,8 @@ pub enum Request {
     Pay(PayRequest),
     Recurring(RecurringRequest),
     Config(ConfigRequest),
+    /// `request`: ask someone to pay the user. Sends and signs nothing.
+    PaymentRequest(PaymentRequest),
     /// Declared intents (PIPELINE-OUTPUT section 3, status Parsed): validated in full, then
     /// answered `unsupported` until the engine implements them.
     Declared(Declared),
@@ -76,6 +78,8 @@ pub enum Declared {
     Asset { asset: String },
     /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
     RecurringTags,
+    /// A payment request in an asset other than ETH.
+    RequestAsset { asset: String },
 }
 
 impl Declared {
@@ -90,6 +94,7 @@ impl Declared {
             Declared::ConfigChange { .. } => "config",
             Declared::Asset { .. } => "pay",
             Declared::RecurringTags => "recurring",
+            Declared::RequestAsset { .. } => "request",
         }
     }
 
@@ -104,6 +109,9 @@ impl Declared {
             }
             Declared::RecurringTags => {
                 "tags on recurring payments are not supported yet; send null tags".into()
+            }
+            Declared::RequestAsset { asset } => {
+                format!("requesting {asset} is not supported yet; only ETH")
             }
             other => format!("\"{}\" requests are not supported yet", other.intent()),
         }
@@ -181,6 +189,17 @@ pub struct PayRequest {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     pub payee: PayeeRef,
+    pub amount_wei: U256,
+}
+
+/// `intent: "request"`: the user asks `counterparty` to pay `amount_wei` to their own
+/// wallet `wallet`. Nothing leaves the wallet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaymentRequest {
+    /// The user's receiving wallet, looked up in the payer list.
+    pub wallet: String,
+    /// Who is asked: a saved payee name or an address.
+    pub counterparty: PayeeRef,
     pub amount_wei: U256,
 }
 

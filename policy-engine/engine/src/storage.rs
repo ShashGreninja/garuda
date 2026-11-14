@@ -33,11 +33,12 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 6;
-/// The version `SCHEMA` itself creates; `V4`, `V5` then `V6` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 7;
+/// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
+const V6_VERSION: i64 = 6;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -266,6 +267,26 @@ CREATE TABLE IF NOT EXISTS payee_tags (
 ) STRICT;
 "#;
 
+/// v7: payment requests the user made (the `request` intent). Nothing here moves money.
+const V7: &str = r#"
+CREATE TABLE IF NOT EXISTS payment_requests (
+  request_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id            TEXT NOT NULL REFERENCES requests(run_id),
+  chain_id          INTEGER NOT NULL,
+  wallet_name       TEXT NOT NULL,
+  to_address        TEXT NOT NULL,
+  counterparty_name TEXT,
+  counterparty_addr TEXT NOT NULL,
+  asset_type        TEXT NOT NULL CHECK (asset_type IN ('native')),
+  amount_atomic     TEXT NOT NULL,
+  uri               TEXT NOT NULL,
+  status            TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending','paid','cancelled')),
+  created_at        INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_payment_requests_time ON payment_requests (created_at);
+"#;
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -334,6 +355,17 @@ pub struct NewRequest<'a> {
     pub sha256: &'a str,
     pub approver: Option<&'a str>,
     pub meta: &'a [(u16, String)],
+}
+
+pub struct NewPaymentRequest<'a> {
+    pub run_id: &'a str,
+    pub chain_id: u64,
+    pub wallet_name: &'a str,
+    pub to_address: Address,
+    pub counterparty_name: Option<&'a str>,
+    pub counterparty_addr: Address,
+    pub amount_wei: U256,
+    pub uri: &'a str,
 }
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -600,7 +632,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -623,11 +655,17 @@ impl Writer {
             ))
             .context("migrating the history to schema v5")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V6_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {V6_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v6")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v7")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -998,6 +1036,30 @@ impl Writer {
             params![run_id, code, decided_at.map(|t| t as i64)],
         )?;
         lock_down(&self.path)
+    }
+
+    /// Records a payment request the user approved; returns its id.
+    pub fn add_payment_request(&mut self, r: &NewPaymentRequest<'_>) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO payment_requests
+               (run_id, chain_id, wallet_name, to_address, counterparty_name,
+                counterparty_addr, asset_type, amount_atomic, uri, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'native', ?7, ?8, ?9)",
+            params![
+                r.run_id,
+                r.chain_id as i64,
+                r.wallet_name,
+                format!("{:#x}", r.to_address),
+                r.counterparty_name,
+                format!("{:#x}", r.counterparty_addr),
+                r.amount_wei.to_string(),
+                r.uri,
+                crate::store::now() as i64
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        lock_down(&self.path)?;
+        Ok(id)
     }
 
     /// One-time import of `store.json`'s old write-ahead ledger, so the weekly cap survives

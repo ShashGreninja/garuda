@@ -125,6 +125,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3) | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Live (daemon, D85; `batch_payer` D87) | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`; optional `method`, `deposit_cycles`, `align_days`, `skip_missed`; optional `tags[]` and `assets[]` (Parsed when any tag is set or any asset isn't ETH) | `input/recurring.rs` | `send` per mandate: the amount against the tx cap, the worst week against the weekly cap | f02_recurring |
 | `config` | Live (engine) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/config.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
+| `request` | Live (engine) | `intent`, `wallet`, `counterparty`, `amount`; optional `asset` | `input/request.rs` | None: a confirm | policy-engine-daemon-intents |
 | `swap` | Parsed | `payer`, `sell`, `buy` (asset symbols, different), `exact` (`"sell"`: `amount` is what is sold; `"buy"`: what is bought), `amount` | `input/declared.rs` | `send` (planned) | policy-engine-daemon-intents |
 | `mandate` | Parsed | `payer`, `action` (`pause`, `resume`, `cancel`, `revoke`), `mandates[]` (a payee name or address, or `"#<id>"`; required for all but `revoke`, refused with `revoke`, which ends every mandate of the wallet), optional `pay_missed` (`resume` only, default false) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
 | `deposit` | Parsed | `payer`, `action` (`fund`, `withdraw`); `fund`: `deposit` and/or `gas` (amounts); `withdraw`: `amount` (an amount or `"all"`), optional `sweep_gas` | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
@@ -217,6 +218,26 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | `tags` | As `query tags` |
 | `payees` | `[{name, address, tag}]`: each saved payee with its linked tag |
 
+### 3.6 Field rules for `request`
+
+Asks someone to pay the user. Nothing is sent or signed; the engine records the request and
+builds a payment link.
+
+| Field | Rules |
+|---|---|
+| `wallet` | The user's own wallet that receives: section 1's `payer` name rules. Never an address. |
+| `counterparty` | Who is asked: section 1's `payee` rules (a saved name or an address). |
+| `amount` | Section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, a JSON string. |
+| `asset` | Optional symbol of 1 to 11 letters or digits. Absent = `ETH`. Anything else is answered `unsupported`. |
+
+There is no `memo` field. Free text goes in `meta` (2.1 rule 10): the engine stores it and
+never shows it on the card or puts it in the link.
+
+On approval the engine answers `done` ok with `data: {id, uri, amount_eth, asset, network,
+chain_id}`. `uri` is an EIP-681 link, `ethereum:<wallet address>@<chain id>?value=<wei>`.
+Declined: code `declined`. Unknown wallet: `unknown_payer`. A name that isn't a saved payee:
+`unknown_payee`. A counterparty equal to the receiving wallet: `bad_request`.
+
 ---
 
 ## 4. Implementation
@@ -260,6 +281,13 @@ class RecurringOutput(PayOutput):
     skip_missed: StrictBool | None = None            # batch_payer only
     # same_lengths also checks starts, every, counts and caps against payees
 
+class RequestOutput(_Envelope):
+    intent: Literal["request"]
+    wallet: str
+    counterparty: str
+    amount: str                                      # positive-decimal validator
+    asset: str | None = None                         # absent = ETH
+
 # ConfigOutput, SwapOutput, MandateOutput, DepositOutput, TxControlOutput, NetworkOutput,
 # StatusOutput, HistoryOutput, InsightOutput and RateOutput follow section 3 the same way.
 PipelineOutput = Annotated[Union[PayOutput, RecurringOutput, ...], Field(discriminator="intent")]
@@ -283,6 +311,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
     let rest = Value::Object(obj).to_string();
     let request = match intent.as_str() {
         "pay" => pay::parse(&rest)?, "recurring" => ..., "config" => ...,
+        "request" => request::parse(&rest)?,
         "swap" | "mandate" | "deposit" | "tx_control" | "network" => declared::parse(&rest)?,
         "status" | "history" | "insight" | "rate" => read::parse(&rest)?,
         other => bail!("unknown intent {other:?}"),
@@ -291,7 +320,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
 }
 ```
 
-`Request` has `Pay`, `Recurring`, `Config`, `Declared` (every Parsed intent, and a Live one with a field the engine can't run yet, such as a non-ETH asset) and `Read`.
+`Request` has `Pay`, `Recurring`, `Config`, `PaymentRequest`, `Declared` (every Parsed intent, and a Live one with a field the engine can't run yet, such as a non-ETH asset) and `Read`.
 
 - **Why not `#[serde(tag = "intent")]`:** its behaviour with `deny_unknown_fields` on internally tagged enums has had edge cases. The two-step parse is explicit and gives clearer errors. If it is ever swapped in, a test must prove unknown fields are still rejected.
 - **Lists:** check that every list has the same length before parsing any element, then parse element by element with the shared parsers. The error names the field and index (`amounts[1]: has more than 18 decimals`).

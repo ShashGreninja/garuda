@@ -176,7 +176,7 @@ fn run(
         Request::Config(_) => {
             bail!("config requests are approved through the daemon (`wallet`); nothing changed")
         }
-        Request::Declared(_) | Request::Read(_) => {
+        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
             bail!("only `pay` runs here; send other intents to the daemon (`wallet`)")
         }
     };
