@@ -400,6 +400,8 @@ pub struct TxRow {
     /// …and which cycle of how many, 1-based, e.g. `3/12`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle: Option<String>,
+    /// The payment in a sentence (`log::summary`).
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1498,6 +1500,7 @@ impl Reader {
                 memo: r.get("memo")?,
                 mandate: r.get("mandate")?,
                 cycle: r.get("cycle")?,
+                summary: String::new(),
             })
         })?;
 
@@ -1526,6 +1529,16 @@ impl Reader {
             row.mandate = clean_opt(row.mandate);
             row.amount_display =
                 display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+            row.summary = crate::log::summary(
+                &row.status,
+                &row.amount_display,
+                row.payee_name.as_deref().unwrap_or(&row.payee_address),
+                &row.payer_wallet_name,
+                &row.network_name,
+                &row.tags,
+                row.mandate.as_deref().zip(row.cycle.as_deref()),
+                row.overridden,
+            );
             out.push(row);
         }
         Ok(out)

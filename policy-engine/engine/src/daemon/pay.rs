@@ -701,7 +701,28 @@ fn publish(
         .iter()
         .zip(&status)
         .zip(picks)
-        .map(|((t, (s, h)), p)| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source}))
+        .map(|((t, (s, h)), p)| {
+            let who = (t.payee_name.clone()).unwrap_or_else(|| t.payee_address.to_string());
+            let mut summary = crate::log::summary(
+                s,
+                &format!("{} ETH", fmt_eth(t.amount_wei)),
+                &who,
+                &payer.name,
+                net.name,
+                std::slice::from_ref(&p.tag),
+                None,
+                !t.cap_breaches.is_empty(),
+            );
+            // What the week's cap leaves, counting this payment and what mandates can collect.
+            if let (true, Some(cap)) = (*s == "sent", t.weekly_cap_wei) {
+                summary += &format!(
+                    " {who} has {} ETH of the {} ETH weekly cap left.",
+                    fmt_eth(cap.saturating_sub(t.week_total_wei)),
+                    fmt_eth(cap)
+                );
+            }
+            json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "summary": summary})
+        })
         .collect();
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });

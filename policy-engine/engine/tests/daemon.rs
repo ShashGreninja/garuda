@@ -528,9 +528,19 @@ fn daemon_end_to_end() {
     assert_eq!(data["txs"][0]["status"], "sent");
     assert_eq!(data["txs"][0]["tag"], "new1");
     assert_eq!(data["txs"][0]["tag_source"], "chosen");
+    // The payment in a sentence, from a template (no model), with the week's cap left.
+    assert_eq!(
+        data["txs"][0]["summary"],
+        "Sent 0.01 ETH to vinay from savings on anvil, for new1. \
+         vinay has 0.09 ETH of the 0.1 ETH weekly cap left."
+    );
     let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
     assert_eq!(tx["transaction"]["tags"], json!(["new1"]));
+    assert_eq!(
+        tx["transaction"]["summary"],
+        "Sent 0.01 ETH to vinay from savings on anvil, for new1."
+    );
     // The request is recorded with its timing, and the block's time once mined (D91).
     let (_, _, t) = done(
         c.query(Query::Sql {
