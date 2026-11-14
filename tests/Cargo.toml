@@ -1,0 +1,57 @@
+# Red-team suite for the policy engine. Standalone (its own workspace) so it builds against
+# the engine as an outside client would: through the public crate API and the socket.
+#
+#   cd tests && cargo test                 # every edge case + the bug re-tests that run fast
+#   cd tests && cargo test -- --ignored    # the slow re-test (BUG-02 waits ~12 minutes)
+#
+# Tests named `bug_*` assert the SECURE behaviour: they FAIL while the bug in bugs.md is
+# present and pass once it is fixed. Tests named `edge_*` check controls that held.
+[package]
+name = "engine-redteam"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+policy-engine = { path = "../policy-engine/engine" }
+engine-proto = { path = "../policy-engine/proto" }
+alloy-primitives = { version = "=1.7.3", features = ["serde"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde_json = "1.0.154"
+
+[lib]
+path = "common/mod.rs"
+
+[[test]]
+name = "edge_input"
+path = "edge_input.rs"
+
+[[test]]
+name = "edge_policy"
+path = "edge_policy.rs"
+
+[[test]]
+name = "edge_crypto"
+path = "edge_crypto.rs"
+
+[[test]]
+name = "edge_socket"
+path = "edge_socket.rs"
+
+[[test]]
+name = "bug_01_align_days_weekly_cap"
+path = "bug_01_align_days_weekly_cap.rs"
+
+[[test]]
+name = "bug_02_prompt_never_expires"
+path = "bug_02_prompt_never_expires.rs"
+
+[[test]]
+name = "bug_03_request_log_flood"
+path = "bug_03_request_log_flood.rs"
+
+[[test]]
+name = "bug_04_sql_reads_derived_meta"
+path = "bug_04_sql_reads_derived_meta.rs"
