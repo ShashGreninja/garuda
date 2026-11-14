@@ -100,6 +100,9 @@ pub fn parse(json: &str) -> Result<MandateFile> {
         Request::Config(_) => {
             bail!("this is a `config` request: claim it with `policy-engine next`, not `batch`")
         }
+        Request::Declared(_) | Request::Read(_) => {
+            bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
+        }
     }
 }
 
@@ -215,7 +218,7 @@ mod tests {
 
     fn one(every: &str, start: &str, count: u32) -> String {
         format!(
-            r#"{{"intent":"recurring","payer":"savings","payees":["alice"],"amounts":["0.1"],"starts":["{start}"],"every":["{every}"],"counts":[{count}],"caps":["0.1"]}}"#
+            r#"{{"intent":"recurring","requested_at":1,"payer":"savings","payees":["alice"],"amounts":["0.1"],"starts":["{start}"],"every":["{every}"],"counts":[{count}],"caps":["0.1"]}}"#
         )
     }
 
@@ -275,7 +278,7 @@ mod tests {
     #[test]
     fn recurring_intent_becomes_mandates() {
         let f = parse(
-            r#"{"intent":"recurring","payer":"savings",
+            r#"{"intent":"recurring","requested_at":1,"payer":"savings",
                 "payees":["alice smith","0x00000000000000000000000000000000000000ab"],
                 "amounts":["0.1","0.25"],"starts":["2026-12-01","2026-12-15"],
                 "every":["week","month"],"counts":[4,6],"caps":["0.1","0.3"]}"#,
@@ -293,10 +296,10 @@ mod tests {
         raised.cap_wei = Some(input::eth("0.4").unwrap());
         assert_ne!(raised.fingerprint(), f.mandates[1].fingerprint());
         // The pipeline's own rules still apply: unequal lists, a repeated payee, a pay request.
-        let bad = r#"{"intent":"recurring","payer":"savings","payees":["alice"],"amounts":["1","2"],
+        let bad = r#"{"intent":"recurring","requested_at":1,"payer":"savings","payees":["alice"],"amounts":["1","2"],
             "starts":["2026-12-01"],"every":["week"],"counts":[1],"caps":["1"]}"#;
         assert!(parse(bad).is_err());
-        let pay = r#"{"intent":"pay","payer":"savings","payees":["alice"],"amounts":["1"]}"#;
+        let pay = r#"{"intent":"pay","requested_at":1,"payer":"savings","payees":["alice"],"amounts":["1"]}"#;
         assert!(
             parse(pay)
                 .unwrap_err()

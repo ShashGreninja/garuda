@@ -1,0 +1,11 @@
+{
+  "intent": "mandate",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "action": "resume",
+  "mandates": [
+    "netflix",
+    "#7"
+  ],
+  "pay_missed": true
+}

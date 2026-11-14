@@ -12,10 +12,14 @@ use serde_json::{Value, json};
 pub enum Reply {
     /// Something to tell the user.
     Chat(String),
-    /// A pipeline output for the engine (`pay` or `config`), with tags for a `pay`.
-    Submit(Value, Vec<String>),
-    /// Several pipeline outputs from one prompt, run in order by the engine.
+    /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
+    Submit(Value),
+    /// Several pipeline outputs from one prompt that depend on each other, run in order by
+    /// the engine under one lock.
     Sequence(Vec<Step>),
+    /// The prompt's plan: independent requests sent one after another (one `submit` each,
+    /// sharing meta 200, the prompt's id), and conditions that pick which ones go.
+    Plan(Vec<Item>),
     Query(Query),
     Admin(Admin),
     /// Add a wallet from a Foundry keystore file (the wallet reads the file).
@@ -23,6 +27,129 @@ pub enum Reply {
         name: String,
         path: String,
     },
+    /// List the pinned networks and their RPC providers (from a fresh `ready`).
+    Networks,
+}
+
+/// One item of a plan.
+#[derive(Debug, PartialEq, Clone)]
+pub enum Item {
+    Request(Value),
+    /// An if/else the plan folds in. The wallet, standing in for the pipeline's interpreter,
+    /// reads the value from the engine and runs one branch; the value never goes back to the
+    /// model (CaMeL: the plan is written once, from the prompt alone).
+    If(Box<Cond>),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Cond {
+    pub read: Read,
+    /// `>`, `>=`, `<`, `<=`, `==` or `!=`.
+    pub op: String,
+    /// An exact decimal (ETH for balances and caps).
+    pub value: String,
+    pub then: Vec<Item>,
+    pub otherwise: Vec<Item>,
+}
+
+/// The value a condition compares, read through the engine.
+#[derive(Debug, PartialEq, Clone)]
+pub enum Read {
+    /// A wallet's balance in ETH.
+    Balance(String),
+    /// What is left of a payee's weekly cap, in ETH.
+    WeeklyLeft(String),
+    /// The first cell of an insight query (`*_gwei` columns read in ETH).
+    Sql(String),
+}
+
+pub const OPS: &[&str] = &[">", ">=", "<", "<=", "==", "!="];
+
+impl Read {
+    /// The read intent the engine answers.
+    pub fn request(&self) -> Value {
+        match self {
+            Read::Balance(_) => json!({"intent": "status", "sections": ["wallets"]}),
+            Read::WeeklyLeft(p) => json!({"intent": "status", "sections": ["caps"], "payees": [p]}),
+            Read::Sql(sql) => json!({"intent": "insight", "sql": sql}),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Read::Balance(w) => format!("{w}'s balance"),
+            Read::WeeklyLeft(p) => format!("{p}'s weekly cap left"),
+            Read::Sql(sql) => format!("the query {sql}"),
+        }
+    }
+
+    /// The value from the engine's answer, or why there is none.
+    pub fn value(&self, data: &Value) -> Result<String, String> {
+        let s = |v: &Value| match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
+        match self {
+            Read::Balance(w) => (data["wallets"].as_array().into_iter().flatten())
+                .find(|x| x["name"] == w.as_str())
+                .ok_or(format!("no wallet called {w}"))
+                .and_then(|x| s(&x["balance_eth"]).ok_or("the balance couldn't be read".into())),
+            Read::WeeklyLeft(p) => s(&data["caps"]["payees"][0]["weekly_left_eth"])
+                .ok_or(format!("{p} has no weekly cap")),
+            Read::Sql(_) => {
+                let gwei = data["columns"][0]
+                    .as_str()
+                    .is_some_and(|c| c.ends_with("_gwei"));
+                match &data["rows"][0][0] {
+                    Value::Number(n) if gwei => n
+                        .as_i64()
+                        .map(|g| {
+                            format!(
+                                "{}.{:09}",
+                                g.div_euclid(1_000_000_000),
+                                g.rem_euclid(1_000_000_000)
+                            )
+                        })
+                        .ok_or("not a whole number of gwei".into()),
+                    v => s(v).ok_or("the query gave no value".into()),
+                }
+            }
+        }
+    }
+}
+
+impl Cond {
+    /// Whether `got` passes, compared exactly as decimals.
+    pub fn holds(&self, got: &str) -> Result<bool, String> {
+        let (Some(a), Some(b)) = (decimal(got), decimal(&self.value)) else {
+            return Err(format!("can't compare {got} with {}", self.value));
+        };
+        Ok(match self.op.as_str() {
+            ">" => a > b,
+            ">=" => a >= b,
+            "<" => a < b,
+            "<=" => a <= b,
+            "==" => a == b,
+            "!=" => a != b,
+            op => return Err(format!("unknown comparison {op}")),
+        })
+    }
+}
+
+/// An exact decimal with up to 18 places, scaled by 1e18.
+fn decimal(s: &str) -> Option<i128> {
+    let s = s.trim();
+    let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    if frac.len() > 18
+        || int.is_empty() && frac.is_empty()
+        || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let v: i128 = format!("{int}{frac:0<18}").parse().ok()?;
+    Some(if neg { -v } else { v })
 }
 
 pub const HELP: &str = "Try:
@@ -43,7 +170,14 @@ pub const HELP: &str = "Try:
   rotate executor [from savings]   calibrate
   attach ~/invoice.csv      (stored with the next payment)   detach
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
+  independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
+  status [wallets caps mandates deposits pending settings tags payees]
+  link rahul to rent   unlink rahul   recent   context
+  swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
+  {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
   add wallet savings ~/.foundry/keystores/savings
+  network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
+  rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
@@ -75,10 +209,27 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
-    )
+            | ["network", _]
+            | ["rpcs" | "networks"]
+            // Anything about providers stays local: a URL may hold an API key.
+            | ["rpc", ..]
+            | ["recent" | "context"]
+    ) || lower.starts_with('{')
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+    // Independent parts: one submit each, sharing a prompt id (meta 200, D91).
+    if text.contains(" & ") {
+        let mut parts = Vec::new();
+        for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
+            match one(p, default_payer) {
+                Reply::Submit(request) => parts.push(Item::Request(request)),
+                Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
+                _ => return Reply::Chat(format!("\"{p}\": only requests can be parts")),
+            }
+        }
+        return Reply::Plan(parts);
+    }
     let parts: Vec<&str> = text
         .split(';')
         .flat_map(|p| p.split(" then "))
@@ -91,9 +242,8 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     let mut steps = Vec::new();
     for p in parts {
         match one(p, default_payer) {
-            Reply::Submit(request, tags) => steps.push(Step {
+            Reply::Submit(request) => steps.push(Step {
                 request,
-                tags,
                 attachments: vec![],
             }),
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
@@ -112,8 +262,42 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
     let w: Vec<&str> = lower.split_whitespace().collect();
     // Original spelling, for addresses and paths.
     let orig: Vec<&str> = text.split_whitespace().collect();
+    if text.trim_start().starts_with('{') {
+        return match serde_json::from_str(text) {
+            Ok(v) => Reply::Submit(v),
+            Err(e) => Reply::Chat(format!("not a JSON object: {e}")),
+        };
+    }
     match w.as_slice() {
         [] => Reply::Chat(String::new()),
+        ["status"] => Reply::Submit(json!({"intent": "status"})),
+        ["status", sections @ ..] => {
+            Reply::Submit(json!({"intent": "status", "sections": sections}))
+        }
+        ["link", payee, "to", tag] => {
+            config(json!({"change": "tag_link", "payee": payee, "tag": tag}))
+        }
+        ["unlink", payee] => config(json!({"change": "tag_unlink", "payee": payee})),
+        ["recent"] => Reply::Query(Query::Recent {
+            limit: 0,
+            results: false,
+        }),
+        ["context"] => Reply::Query(Query::Context),
+        ["swap", amount, sell, "to" | "for", buy, rest @ ..] => {
+            match after(&w, &["from"]).or(default_payer) {
+                Some(payer) if rest.is_empty() || rest[0] == "from" => Reply::Submit(json!({
+                    "intent": "swap", "payer": payer, "sell": sell, "buy": buy,
+                    "exact": "sell", "amount": amount
+                })),
+                _ => Reply::Chat("Say: swap 0.1 eth to usdc [from savings]".into()),
+            }
+        }
+        ["rate", base, quote] => {
+            Reply::Submit(json!({"intent": "rate", "base": base, "quote": quote}))
+        }
+        ["rate", base, quote, amount] => {
+            Reply::Submit(json!({"intent": "rate", "base": base, "quote": quote, "amount": amount}))
+        }
         ["help"] | ["?"] => Reply::Chat(HELP.into()),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
         ["add", "payee", name, _addr, ..] => {
@@ -204,6 +388,33 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             })
         }
         ["calibrate"] => Reply::Admin(Admin::Calibrate),
+        ["network", n] => Reply::Admin(Admin::NetworkUse {
+            network: n.to_string(),
+        }),
+        ["rpcs" | "networks"] => Reply::Networks,
+        // The URL keeps its spelling (a key is case-sensitive); the name may have spaces.
+        ["rpc", "add", network, name @ .., _url] if !name.is_empty() => {
+            Reply::Admin(Admin::RpcAdd {
+                network: network.to_string(),
+                name: name.join(" "),
+                url: orig[orig.len() - 1].to_string(),
+            })
+        }
+        ["rpc", "add", ..] => Reply::Chat("Say: rpc add <network> <name> <url>".into()),
+        ["rpc", verb @ ("use" | "remove"), name @ ..] if !name.is_empty() => {
+            let name = name.join(" ");
+            Reply::Admin(match *verb {
+                "use" => Admin::RpcUse {
+                    network: None,
+                    name,
+                },
+                _ => Admin::RpcRemove {
+                    network: None,
+                    name,
+                },
+            })
+        }
+        ["rpc", ..] => Reply::Chat("Say: rpc use <name> (see rpcs)".into()),
         ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
             Some(p) => Reply::Admin(Admin::MandateRevoke {
                 payer: p.to_string(),
@@ -230,7 +441,17 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
 }
 
 fn config(change: Value) -> Reply {
-    Reply::Submit(json!({"intent": "config", "changes": [change]}), vec![])
+    Reply::Submit(json!({"intent": "config", "changes": [change]}))
+}
+
+/// A `pay`'s `tags`: the first tag the user named, suggested for every payee (D91: one tag
+/// per payment, which the card lets the user change).
+pub fn with_tags(mut request: Value, tags: &[String]) -> Value {
+    let n = request["payees"].as_array().map_or(0, Vec::len);
+    if let Some(t) = tags.first() {
+        request["tags"] = json!(vec![t; n]);
+    }
+    request
 }
 
 /// Every word after each `tag`.
@@ -291,10 +512,10 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     {
         let payees: Vec<&str> = body.iter().step_by(2).copied().collect();
         let amounts: Vec<&str> = body.iter().skip(1).step_by(2).copied().collect();
-        return Reply::Submit(
+        return Reply::Submit(with_tags(
             json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
-            tags(w),
-        );
+            &tags(w),
+        ));
     }
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
@@ -307,10 +528,10 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         (_, None) => Reply::Chat(
             "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
         ),
-        (Some(payee), Some(payer)) => Reply::Submit(
+        (Some(payee), Some(payer)) => Reply::Submit(with_tags(
             json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
-            tags(w),
-        ),
+            &tags(w),
+        )),
     }
 }
 
@@ -349,11 +570,11 @@ fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
             req["skip_missed"] = json!(true);
         }
     }
-    Reply::Submit(req, Vec::new())
+    Reply::Submit(req)
 }
 
 /// Today's UTC date, `YYYY-MM-DD` (H. Hinnant's civil-from-days).
-fn today() -> String {
+pub fn today() -> String {
     let days = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 86_400) as i64;
@@ -406,7 +627,7 @@ mod tests {
 
     fn submitted(text: &str) -> Value {
         match interpret(text, Some("savings")) {
-            Reply::Submit(v, _) => v,
+            Reply::Submit(v) => v,
             other => panic!("{text}: {other:?}"),
         }
     }
@@ -439,13 +660,98 @@ mod tests {
                 "add tag rent",
                 json!({"intent":"config","changes":[{"change":"tag_add","name":"rent"}]}),
             ),
+            ("status", json!({"intent":"status"})),
+            (
+                "status caps payees",
+                json!({"intent":"status","sections":["caps","payees"]}),
+            ),
+            (
+                "link rahul to rent",
+                json!({"intent":"config","changes":[{"change":"tag_link","payee":"rahul","tag":"rent"}]}),
+            ),
+            (
+                "unlink rahul",
+                json!({"intent":"config","changes":[{"change":"tag_unlink","payee":"rahul"}]}),
+            ),
+            (
+                "swap 0.1 eth to usdc",
+                json!({"intent":"swap","payer":"savings","sell":"eth","buy":"usdc","exact":"sell","amount":"0.1"}),
+            ),
+            (
+                "rate eth usdc",
+                json!({"intent":"rate","base":"eth","quote":"usdc"}),
+            ),
+            (
+                r#"{"intent":"status","requested_at":1}"#,
+                json!({"intent":"status","requested_at":1}),
+            ),
         ];
         for (text, want) in cases {
             let got = submitted(text);
             assert_eq!(got, want, "{text}");
-            policy_engine::input::parse(&got.to_string())
+            let mut stamped = got.clone();
+            stamped["requested_at"] = json!(1);
+            policy_engine::input::parse(&stamped.to_string())
                 .unwrap_or_else(|e| panic!("{text}: {e:#}"));
         }
+    }
+
+    #[test]
+    fn independent_parts_are_separate_requests() {
+        let Reply::Plan(p) = interpret(
+            "status & pay rahul 0.01 tag food & swap 1 eth to usdc",
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        let p: Vec<_> = (p.into_iter())
+            .map(|i| match i {
+                Item::Request(r) => r,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let intents: Vec<_> = p.iter().map(|r| r["intent"].as_str().unwrap()).collect();
+        assert_eq!(intents, ["status", "pay", "swap"]);
+        assert_eq!(p[1]["tags"], json!(["food"]));
+        assert!(matches!(interpret("status & tags", None), Reply::Chat(_)));
+    }
+
+    #[test]
+    fn conditions_read_and_compare_exactly() {
+        let c = |read, op: &str, value: &str| Cond {
+            read,
+            op: op.into(),
+            value: value.into(),
+            then: vec![],
+            otherwise: vec![],
+        };
+        let bal = c(Read::Balance("savings".into()), ">", "1");
+        let status = json!({"wallets": [{"name": "spare", "balance_eth": "9"},
+                                        {"name": "savings", "balance_eth": "1.000000000000000001"}]});
+        let got = bal.read.value(&status).unwrap();
+        assert!(bal.holds(&got).unwrap());
+        assert!(!bal.holds("1").unwrap());
+        assert!(
+            c(Read::Balance("x".into()), "<=", "0.5")
+                .holds("0.5")
+                .unwrap()
+        );
+        assert!(bal.holds("lots").is_err());
+        let left = c(Read::WeeklyLeft("rahul".into()), "<", "0.1");
+        let caps = json!({"caps": {"payees": [{"weekly_left_eth": null}]}});
+        assert_eq!(
+            left.read.value(&caps),
+            Err("rahul has no weekly cap".into())
+        );
+        // An insight's *_gwei cell is read in ETH; a count as itself.
+        let sql = Read::Sql("SELECT ...".into());
+        let rows = |col: &str, v: Value| json!({"columns": [col], "rows": [[v]]});
+        assert_eq!(
+            sql.value(&rows("spent_gwei", json!(1_500_000_000)))
+                .unwrap(),
+            "1.500000000"
+        );
+        assert_eq!(sql.value(&rows("n", json!(3))).unwrap(), "3");
     }
 
     #[test]
@@ -473,9 +779,9 @@ mod tests {
     fn tags_history_and_pending() {
         assert_eq!(
             interpret("pay vinay 0.01 tag rent tag Home", Some("savings")),
+            // One tag per payment (D91): the first one named is the suggestion.
             Reply::Submit(
-                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]}),
-                vec!["rent".into(), "home".into()]
+                json!({"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"],"tags":["rent"]})
             )
         );
         let Reply::Query(Query::Log {
@@ -512,8 +818,7 @@ mod tests {
                 Some("savings")
             ),
             Reply::Submit(
-                json!({"intent":"pay","payer":"savings","payees":["vinay","rahul","0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"],"amounts":["0.01","0.02","1"]}),
-                vec![]
+                json!({"intent":"pay","payer":"savings","payees":["vinay","rahul","0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"],"amounts":["0.01","0.02","1"]})
             )
         );
         // The mode decides who is paid when one payment fails: never the model's call.
@@ -604,7 +909,7 @@ mod tests {
                 payer: "savings".into()
             })
         );
-        let Reply::Submit(v, _) = interpret(
+        let Reply::Submit(v) = interpret(
             "every week pay vinay 0.01 4 times start 2026-12-01",
             Some("savings"),
         ) else {
@@ -618,7 +923,7 @@ mod tests {
         );
         assert_eq!(today().len(), 10);
         assert!(is_command("cancel mandate 2"));
-        let Reply::Submit(v, _) = interpret(
+        let Reply::Submit(v) = interpret(
             "every day pay vinay 0.01 9 times start 2026-12-01 by deposit deposit 2 align 3 skip missed",
             Some("savings"),
         ) else {
@@ -658,5 +963,50 @@ mod tests {
             })
         );
         assert!(is_command("rotate executor") && is_command("calibrate"));
+    }
+
+    #[test]
+    fn networks_and_rpcs() {
+        assert_eq!(
+            interpret("network Ephemery", None),
+            Reply::Admin(Admin::NetworkUse {
+                network: "ephemery".into()
+            })
+        );
+        assert_eq!(interpret("rpcs", None), Reply::Networks);
+        assert_eq!(
+            interpret("rpc add ephemery our node https://Node.example/KeY", None),
+            Reply::Admin(Admin::RpcAdd {
+                network: "ephemery".into(),
+                name: "our node".into(),
+                url: "https://Node.example/KeY".into(),
+            })
+        );
+        assert_eq!(
+            interpret("rpc use our node", None),
+            Reply::Admin(Admin::RpcUse {
+                network: None,
+                name: "our node".into()
+            })
+        );
+        assert_eq!(
+            interpret("rpc remove ours", None),
+            Reply::Admin(Admin::RpcRemove {
+                network: None,
+                name: "ours".into()
+            })
+        );
+        assert!(matches!(
+            interpret("rpc add sepolia https://x", None),
+            Reply::Chat(_)
+        ));
+        for cmd in [
+            "rpc add sepolia k https://x/KEY",
+            "rpc whatever https://x/KEY",
+            "rpcs",
+            "network hoodi",
+        ] {
+            assert!(is_command(cmd), "{cmd}");
+        }
     }
 }

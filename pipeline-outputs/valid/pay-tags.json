@@ -1,0 +1,17 @@
+{
+  "intent": "pay",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": [
+    "alice",
+    "bob"
+  ],
+  "amounts": [
+    "0.01",
+    "0.02"
+  ],
+  "tags": [
+    "rent",
+    null
+  ]
+}

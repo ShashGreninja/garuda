@@ -30,7 +30,19 @@ const TABLES: &[&str] = &[
     "transaction_tags",
     "mandates",
     "mandate_events",
+    "requests",
+    "request_meta",
+    "payee_tags",
 ];
+
+/// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
+/// (PIPELINE-OUTPUT section 9, trust `user`): the only ones `recent` returns. Any other id,
+/// unknown ones included, counts as `derived`.
+pub const USER_META: &[u16] = &[
+    100, 101, 102, 104, 105, 106, 200, 201, 202, 300, 302, 303, 700, 701,
+];
+/// Most requests `recent` returns.
+const MAX_RECENT: u32 = 100;
 
 /// Scalar and aggregate functions a query may call. No `load_extension`, no table-valued
 /// functions, nothing that reads files.
@@ -95,7 +107,14 @@ days since 1970-01-01, status active/paused/cancelled/revoked; contract_address 
 from a deposit by the executor, NULL when the payee collects); join on chain_id, payer_address and \
 mandates.mandate_id = transactions.schedule_id. mandate_events logs created/paused/resumed/\
 cancelled/revoked, and for deposit-paid mandates run (executor gas in gas_cost_wei), unpaid, \
-deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.";
+deposit and withdraw (amount_wei) and executor; mandate_id 0 means the whole deposit contract.
+Times of a payment: occurred_at (sent; for a collected cycle, its block), block_time (the block that \
+included it), settled_at (when the engine settled its final status). A request's own times are in \
+requests: requested_at (the user's prompt), received_at, decided_at (the user's last answer); code is \
+how it ended ('ok', 'declined', 'unsupported', ...). Payments join requests on run_id. request_meta \
+holds each request's metadata (meta_id, value as text; ids in PIPELINE-OUTPUT section 9, e.g. 105 is \
+the prompt text, 200 groups the parts of one prompt). payee_tags holds the tag each payee_address's \
+payments default to.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads, or only the setgid wallet can connect (D93).
@@ -127,7 +146,13 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             })
         }
         // Answered by the daemon, which can read the chain.
-        Query::Mandates => bail!("mandates are listed by the daemon"),
+        Query::Mandates | Query::Context => bail!("answered by the daemon"),
+        Query::Recent { limit, results } => {
+            if *results {
+                bail!("request results are not returned yet");
+            }
+            recent(&storage::Reader::open(db_path)?.into_connection(), *limit)?
+        }
         Query::Directory => store::names(&data),
         Query::Log {
             since,
@@ -183,6 +208,221 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             })?)?
         }
     })
+}
+
+/// The latest requests, newest first, with their `user`-trust metadata only.
+fn recent(conn: &Connection, limit: u32) -> Result<Value> {
+    let limit = if limit == 0 {
+        20
+    } else {
+        limit.min(MAX_RECENT)
+    };
+    let mut reqs = conn.prepare(
+        "SELECT run_id, requested_at, received_at, intent FROM requests
+         ORDER BY received_at DESC, rowid DESC LIMIT ?1",
+    )?;
+    let mut meta = conn.prepare("SELECT meta_id, value FROM request_meta WHERE run_id = ?1")?;
+    let rows = reqs
+        .query_map([limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (run, requested_at, received_at, intent) in rows {
+        let mut m = serde_json::Map::new();
+        for kv in meta.query_map([&run], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (id, value) = kv?;
+            if USER_META.contains(&(id as u16)) {
+                m.insert(id.to_string(), Value::String(value));
+            }
+        }
+        out.push(json!({
+            "requested_at": requested_at,
+            "received_at": received_at,
+            "intent": intent,
+            "meta": m,
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+/// `status`: the wallet's state by section (all when `sections` is empty), narrowed to
+/// `payees` when given. Built from the other reads, plus balances from the chain.
+pub fn status(
+    ctx: &crate::daemon::Ctx,
+    data: &Data,
+    sections: &[String],
+    payees: &[crate::types::PayeeRef],
+) -> Result<Value> {
+    use crate::types::PayeeRef;
+    let want = |s: &str| sections.is_empty() || sections.iter().any(|x| x == s);
+    let chain_id = ctx.net.chain_id;
+    // The addresses to keep, when narrowed; a name must be saved.
+    let only: Option<Vec<alloy_primitives::Address>> = if payees.is_empty() {
+        None
+    } else {
+        Some(
+            payees
+                .iter()
+                .map(|p| match p {
+                    PayeeRef::Address(a) => Ok(*a),
+                    PayeeRef::Name(n) => (data.payees.iter())
+                        .find(|q| &q.name == n)
+                        .map(|q| q.address)
+                        .with_context(|| format!("no payee called \"{n}\"")),
+                })
+                .collect::<Result<_>>()?,
+        )
+    };
+    let keep = |addr: &Value| {
+        only.as_ref().is_none_or(|o| {
+            addr.as_str()
+                .and_then(|a| a.parse::<alloy_primitives::Address>().ok())
+                .is_some_and(|a| o.contains(&a))
+        })
+    };
+    let ask = |q: Query| answer(&q, &ctx.store_path, &ctx.db_path, chain_id);
+    let mut out = serde_json::Map::new();
+    if want("wallets") {
+        let wallets: Vec<Value> = (data.payers.iter())
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
+                })
+            })
+            .collect();
+        out.insert("wallets".into(), Value::Array(wallets));
+    }
+    if want("caps") {
+        let mut c = ask(Query::Caps)?;
+        if let Some(list) = c["payees"].as_array_mut() {
+            list.retain(|p| keep(&p["address"]));
+        }
+        out.insert("caps".into(), c);
+    }
+    if want("mandates") || want("deposits") {
+        let mut m = crate::daemon::recurring::list(ctx)?;
+        if want("mandates") {
+            let mut list = m["mandates"].take();
+            if let Some(l) = list.as_array_mut() {
+                l.retain(|x| keep(&x["payee_address"]));
+            }
+            out.insert("mandates".into(), list);
+        }
+        if want("deposits") {
+            out.insert("deposits".into(), m["deposits"].take());
+        }
+    }
+    if want("pending") {
+        let mut p = ask(Query::Pending)?;
+        if let Some(l) = p.as_array_mut() {
+            l.retain(|x| keep(&x["payeeAddress"]));
+        }
+        out.insert("pending".into(), p);
+    }
+    if want("settings") {
+        let s = crate::multi::settings::Settings::load(&crate::multi::settings::path_for(
+            &ctx.store_path,
+        ))?;
+        out.insert(
+            "settings".into(),
+            json!({
+                "network": ctx.net.name,
+                "rpc": crate::daemon::net::rpc_name(data, &ctx.net),
+                "chain_id": chain_id,
+                "batch_mode": s.mode().code(),
+                "watchdog": !data.watchdog_off,
+                "pipeline_reads": data.pipeline_reads,
+                "password_set": data.password_hash.is_some(),
+            }),
+        );
+    }
+    if want("tags") {
+        out.insert("tags".into(), ask(Query::Tags)?);
+    }
+    if want("payees") {
+        let r = storage::Writer::open(&ctx.db_path)?;
+        let list: Vec<Value> = (data.payees.iter())
+            .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
+            .map(|p| {
+                Ok(json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "tag": r.linked_tag(p.address)?,
+                }))
+            })
+            .collect::<Result<_>>()?;
+        out.insert("payees".into(), Value::Array(list));
+    }
+    Ok(Value::Object(out))
+}
+
+/// `query context`: names only, for the model that writes requests (D91). No addresses,
+/// balances, hashes or history: the payload names things as the user does and the engine
+/// resolves them.
+pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Result<Value> {
+    let history = storage::Writer::open(db_path)?;
+    let payees: Vec<Value> = (data.payees.iter())
+        .map(|p| Ok(json!({"name": p.name, "tag": history.linked_tag(p.address)?})))
+        .collect::<Result<_>>()?;
+    let reader = storage::Reader::open(db_path)?;
+    let tags: Vec<String> = (reader.list_tags()?.into_iter())
+        .filter(|t| t.is_active)
+        .map(|t| t.tag_id)
+        .collect();
+    let mandates: Vec<String> = reader
+        .mandates(net.chain_id, None)?
+        .iter()
+        .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
+        .map(|m| {
+            let amount = U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default();
+            let every = match m.every_days {
+                0 => "month".to_string(),
+                1 => "day".to_string(),
+                7 => "week".to_string(),
+                d => format!("{d} days"),
+            };
+            format!(
+                "{} #{}: {} ETH/{every} from {}, {}",
+                m.payee_name.as_deref().unwrap_or("(unsaved payee)"),
+                m.mandate_id,
+                fmt_eth(amount),
+                m.payer_wallet_name,
+                m.status
+            )
+        })
+        .collect();
+    let pending = reader
+        .query(&storage::Filter {
+            status: Some("pending".into()),
+            limit: MAX_ROWS as u32,
+            ..Default::default()
+        })?
+        .len();
+    Ok(json!({
+        "wallets": data.payers.iter().map(|p| &p.name).collect::<Vec<_>>(),
+        "payees": payees,
+        "tags": tags,
+        "network": net.name,
+        "rpc": crate::daemon::net::rpc_name(data, net),
+        "networks": crate::cast::PINS.iter().map(|p| {
+            let rpcs: Vec<String> = (crate::daemon::net::providers(net, data, p).into_iter())
+                .map(|(n, _)| n)
+                .collect();
+            json!({"name": p.name, "rpcs": rpcs})
+        }).collect::<Vec<_>>(),
+        "mandates": mandates,
+        "pending": pending,
+    }))
 }
 
 fn schema(conn: &Connection) -> Result<Value> {

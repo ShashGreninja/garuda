@@ -248,6 +248,7 @@ mod tests {
                     amount_wei: U256::from(1u64),
                 })
                 .collect(),
+            tags: Vec::new(),
         };
         let alice = PayeeRef::Name("alice".into());
         let alice_addr = PayeeRef::Address(Address::repeat_byte(0xa));

@@ -61,7 +61,7 @@ fn card_view(card: Option<Shown<'_>>) -> (String, Vec<Line<'static>>) {
             )],
         );
     };
-    let mut lines = crate::card_lines(s.card);
+    let mut lines = crate::card_lines(s.card, &[], None);
     lines.push(Line::raw(""));
     let status = if s.waiting {
         Line::styled(
