@@ -129,7 +129,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | `mandate` | Parsed | `payer`, `action` (`pause`, `resume`, `cancel`, `revoke`), `mandates[]` (a payee name or address, or `"#<id>"`; required for all but `revoke`, refused with `revoke`, which ends every mandate of the wallet), optional `pay_missed` (`resume` only, default false) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
 | `deposit` | Parsed | `payer`, `action` (`fund`, `withdraw`); `fund`: `deposit` and/or `gas` (amounts); `withdraw`: `amount` (an amount or `"all"`), optional `sweep_gas` | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
 | `tx_control` | Parsed | `action` (`speed_up`, `cancel`), `target` (`"stuck"`: the pending payments on the active network, listed for the user to pick; or a `0x` hash of 64 hex the user typed) | `input/declared.rs` | None: an `approve` card | policy-engine-daemon-intents |
-| `network` | Parsed (Live with policy-engine D92) | `action` (`use`, `add_rpc`, `remove_rpc`), `network` (a pinned testnet name), optional `rpc` (a provider name; required for `add_rpc` and `remove_rpc`), `url` (`add_rpc` only, `http(s)://`; the policy password) | `input/declared.rs` | None: a confirm | policy-engine-daemon-networks |
+| `network` | Live | `action` (`use`, `add_rpc`, `remove_rpc`), `network` (a pinned testnet name), optional `rpc` (a provider name; required for `add_rpc` and `remove_rpc`), `url` (`add_rpc` only, `http(s)://`; the policy password) | `input/declared.rs`, `daemon/net.rs` | `use`, `remove_rpc`: a confirm naming the checked network and provider; `add_rpc`: the policy password. Refused as a `sequence` step | policy-engine-daemon-networks |
 
 **Reads** (no card, no lock; answered by `done.data`; refused while pipeline reads are off, D70):
 
@@ -213,7 +213,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week |
 | `mandates`, `deposits` | As `query mandates` |
 | `pending` | As `query pending` |
-| `settings` | Network, chain ID, batching mode, watchdog, pipeline reads |
+| `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, pipeline reads |
 | `tags` | As `query tags` |
 | `payees` | `[{name, address, tag}]`: each saved payee with its linked tag |
 
@@ -361,7 +361,7 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 |---|---|
 | `directory` | `{"payers": [{name, address}], "payees": [{name, address}]}` |
 | `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
-| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, mandates: [label], pending}` |
+| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending}`, on the active network |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
 | `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` and `payee_tags` (D86, D91) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |

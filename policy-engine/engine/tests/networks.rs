@@ -317,6 +317,79 @@ fn networks_and_providers() {
     assert_eq!(c.caps_chain(), 31337);
     assert_eq!(c.ready().2, "startup");
 
+    // The `network` intent: a confirm with names the engine checked, then the same switch.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let submit = |c: &mut Client, request: Value, answer: Answer| {
+        let p = c.send(|id| ToEngine::Submit {
+            id,
+            request,
+            attachments: vec![],
+        });
+        let FromEngine::Prompt { id: re, prompt, .. } = &p else {
+            return p;
+        };
+        assert!(
+            matches!(prompt, engine_proto::Prompt::Confirm { .. }),
+            "{prompt:?}"
+        );
+        let re = re.clone();
+        c.send(|id| ToEngine::Answer { id, re, answer })
+    };
+    let use_sepolia = serde_json::json!({"intent": "network", "requested_at": now,
+        "action": "use", "network": "sepolia", "rpc": "local sepolia"});
+    assert_eq!(
+        code(submit(&mut c, use_sepolia.clone(), Answer::No)),
+        "declined"
+    );
+    assert_eq!(c.caps_chain(), 31337);
+    let (ok, code_, data) = done(submit(&mut c, use_sepolia, Answer::Yes));
+    assert!(ok, "{code_}");
+    assert_eq!(data["chain_id"], 11_155_111);
+    assert_eq!(c.caps_chain(), 11_155_111);
+    // Reads name the active network and its provider.
+    let (ok, _, context) = done(c.send(|id| ToEngine::Query {
+        id,
+        query: Query::Context,
+    }));
+    assert!(ok);
+    assert_eq!(
+        (context["network"].as_str(), context["rpc"].as_str()),
+        (Some("sepolia"), Some("local sepolia"))
+    );
+    assert_eq!(context["networks"].as_array().unwrap().len(), 4);
+    let status =
+        serde_json::json!({"intent": "status", "requested_at": now, "sections": ["settings"]});
+    let (ok, code_, status) = done(c.send(|id| ToEngine::Submit {
+        id,
+        request: status,
+        attachments: vec![],
+    }));
+    assert!(ok, "{code_}");
+    assert_eq!(status["settings"]["rpc"], "local sepolia");
+    let nobody = serde_json::json!({"intent": "network", "requested_at": now,
+        "action": "use", "network": "sepolia", "rpc": "nobody"});
+    assert_eq!(code(submit(&mut c, nobody, Answer::Yes)), "not_found");
+    // A preset is refused before any confirm.
+    let preset = serde_json::json!({"intent": "network", "requested_at": now,
+        "action": "remove_rpc", "network": "sepolia", "rpc": "publicnode"});
+    assert_eq!(code(submit(&mut c, preset, Answer::Yes)), "bad_request");
+    // A switch is never a sequence step: the later steps would run on the old network.
+    let back = serde_json::json!({"intent": "network", "requested_at": now,
+        "action": "use", "network": "anvil"});
+    let steps = vec![engine_proto::Step {
+        request: back.clone(),
+        attachments: vec![],
+    }];
+    assert_eq!(
+        code(c.send(|id| ToEngine::Sequence { id, steps })),
+        "bad_request"
+    );
+    assert!(done(submit(&mut c, back, Answer::Yes)).0);
+    assert_eq!(c.caps_chain(), 31337);
+
     // Removing the picked provider drops the pick; sepolia goes back to its first preset.
     assert!(
         done(c.admin(Admin::RpcRemove {

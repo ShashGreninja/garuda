@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use engine_proto::NetworkRpcs;
+use engine_proto::{Answer, ConfigLine, NetworkRpcs, Prompt};
 use serde_json::json;
 
 use crate::cast::{self, PINS, Pin};
@@ -57,6 +57,16 @@ pub fn chosen(startup: &Network, data: &Data, pin: &Pin) -> (String, String) {
         .and_then(|n| all.iter().find(|(m, _)| m == n))
         .unwrap_or(&all[0])
         .clone()
+}
+
+/// The provider a request's `net` goes through, found by its URL: a request's context
+/// doesn't keep the startup network, so a URL that is no saved provider's is `startup`.
+pub fn rpc_name(data: &Data, net: &Network) -> String {
+    let pin = cast::pin(net.name).unwrap_or(&PINS[0]);
+    // Reversed: the user's and the presets come before the `startup` entry for this URL.
+    (providers(net, data, pin).into_iter().rev())
+        .find(|(_, u)| *u == net.rpc_url)
+        .map_or_else(|| STARTUP.into(), |(n, _)| n)
 }
 
 /// The active network: the user's pick, else the one the daemon started on.
@@ -289,6 +299,68 @@ pub fn remove_rpc(ctx: &Ctx, store: &mut Store, network: Option<&str>, name: &st
         format!("provider \"{name}\" removed from {}", pin.name),
         serde_json::Value::Null,
     ))
+}
+
+/// The `network` intent (D92): `use` (and `remove_rpc`) after a confirm, `add_rpc` after
+/// the policy password, which shows the redacted URL. Names are checked against the pins and
+/// providers before anything is shown, so the confirm holds no text from the model. `ctx` is
+/// the daemon's shared context; the caller holds `busy`.
+pub fn intent(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    action: &str,
+    network: &str,
+    rpc: Option<&str>,
+    url: Option<&str>,
+) -> Outcome {
+    let mut store = Store::open(&ctx.store_path)?;
+    let pin = cast::pin(network).map_err(bad)?;
+    if let (Some(url), Some(name)) = (url, rpc) {
+        return add_rpc(c, ctx, re, &mut store, (pin.name, name, url));
+    }
+    let known = |name: &str| {
+        providers(&ctx.net, &store.data, pin)
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .map(|(n, _)| n)
+            .ok_or_else(|| {
+                stop(
+                    "not_found",
+                    format!("{} has no provider \"{name}\"", pin.name),
+                )
+            })
+    };
+    let text = match (action, rpc) {
+        ("use", None) => format!("Switch the wallet to {}", pin.name),
+        ("use", Some(r)) => format!("Switch the wallet to {} through {}", pin.name, known(r)?),
+        (_, Some(r)) => {
+            let r = known(r)?;
+            if r == STARTUP || pin.presets.iter().any(|(n, _)| *n == r) {
+                return Err(stop(
+                    "bad_request",
+                    format!("\"{r}\" is built in and can't be removed"),
+                ));
+            }
+            format!("Remove the provider {r} from {}", pin.name)
+        }
+        _ => return Err(stop("bad_request", "remove_rpc needs rpc")),
+    };
+    let lines = vec![ConfigLine {
+        text,
+        needs_password: false,
+    }];
+    if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
+        return Err(stop("declined", "the user declined the change"));
+    }
+    match (action, rpc) {
+        ("use", Some(r)) => {
+            use_rpc(ctx, &mut store, Some(pin.name), r)?;
+            use_network(ctx, &mut store, pin.name)
+        }
+        ("use", None) => use_network(ctx, &mut store, pin.name),
+        (_, r) => remove_rpc(ctx, &mut store, Some(pin.name), r.unwrap_or_default()),
+    }
 }
 
 #[cfg(test)]

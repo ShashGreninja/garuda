@@ -127,7 +127,7 @@ How the wallet works. You write the whole answer once, from the message alone, a
 - checks each payee's per-payment and weekly caps; going over one needs the policy password, which the engine asks for itself;
 - shows the user an approval card for every payment and recurring schedule, built from its own data, and sends only after the user types the wallet's keystore password;
 - answers reads (status, history, insight) to the user directly; the rows never come back to you;
-- answers swap, rate, mandate, deposit, tx_control and network with "not supported yet" for now (still write them when asked), and pays in ETH only.
+- switches the network after the user confirms ("network"), and answers swap, rate, mandate, deposit and tx_control with "not supported yet" for now (still write them when asked), and pays in ETH only.
 So never refuse a payment yourself over caps or balance: write it, and the engine and the user decide. A request the engine refuses doesn't stop the rest of a plan.
 
 A request is one of these intents. Amounts are ETH as decimal strings, never wei. "payer" may be null for the default wallet.
@@ -138,7 +138,7 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"mandate","payer":null,"action":"pause"|"resume"|"cancel"|"revoke","mandates":["<payee name or #id>"]}}   (no "mandates" for revoke)
 {{"intent":"deposit","payer":null,"action":"fund","deposit":"0.1","gas":"0.01"}}   or   {{"intent":"deposit","payer":null,"action":"withdraw","amount":"0.1"|"all"}}
 {{"intent":"tx_control","action":"speed_up"|"cancel","target":"stuck"}}
-{{"intent":"network","action":"use","network":"sepolia"|"ephemery"|"hoodi","rpc":"<provider name or null>"}}   (add_rpc: also "rpc" and "url")
+{{"intent":"network","action":"use","network":"sepolia"|"ephemery"|"hoodi","rpc":"<provider name or null>"}}
 {{"intent":"status","sections":["wallets","caps","mandates","deposits","pending","settings","tags","payees"]}}   (leave out sections for everything)
 {{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
 {{"intent":"insight","sql":"<one SQLite SELECT over the history tables>"}}
@@ -164,7 +164,7 @@ Rules:
   {{"if":{{"read":"balance","wallet":null,"op":">","value":"1"}},"then":[<item>, ...],"else":[<item>, ...]}}
   "read" is "balance" (a wallet's ETH balance; null wallet = the default), "weekly_left" with "payee" (ETH left of that payee's weekly cap), or "sql" with "sql" (the first cell of one SQLite SELECT over the history tables, e.g. what was spent on a tag this week; *_gwei cells are compared in ETH). "op" is >, >=, <, <=, == or !=; "value" is a decimal (ETH for balances, caps and *_gwei). The wallet reads the value from the engine and runs one branch; you never see the value. Leave out "else" when nothing happens otherwise. A condition you can't express with these reads goes back to the user as "chat".
 - The user may attach files (an invoice, a bill); their text follows the message after "Attached file". Take the payee and amount from them when the user asks to pay "this". Never put the files in your answer.
-- If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads, adding wallets, the batching mode, the watchdog, clearing pending payments, rotating the executor and calibrating are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`, `batch mode A|B|B.1|B.2`, `watchdog on|off`, `clear pending`).
+- If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads, adding wallets, the batching mode, the watchdog, clearing pending payments, rotating the executor and calibrating are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`, `batch mode A|B|B.1|B.2`, `watchdog on|off`, `clear pending`). A new RPC provider's URL may hold an API key, so the user adds it themselves with `rpc add <network> <name> <url>`; `rpcs` lists the providers.
 
 Default wallet: {}
 Saved wallets and payees: {}

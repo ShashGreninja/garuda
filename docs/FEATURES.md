@@ -79,8 +79,10 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Sepolia and anvil | Live | `cast.rs` | Pinned |
-| Ephemery and Hoodi, user-chosen RPC providers, switching | Branch | `policy-engine-daemon-networks` (D92) | Chain ID checked against the pin |
-| Switching network from a prompt | Declared | `network` intent | Live once D92 merges |
+| Ephemery and Hoodi | Live | `cast::PINS` (D92) | Ephemery's chain ID is a pinned range that moves at each reset (INADEQUACIES #56) |
+| RPC providers: presets plus the user's, switching provider and network | Live | `daemon/net.rs`; typed `network`, `rpc add/use/remove`, `rpcs` | Chain ID checked when added, switched to and before every send; adding one needs the policy password |
+| Switching network from a prompt | Live | `network` intent | A confirm; `add_rpc` asks for the policy password. Not a sequence step |
+| Network and provider in reads | Live | `status` `settings`, `query context` | |
 
 ## Access and safety
 

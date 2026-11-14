@@ -337,6 +337,7 @@ pub fn status(
             "settings".into(),
             json!({
                 "network": ctx.net.name,
+                "rpc": crate::daemon::net::rpc_name(data, &ctx.net),
                 "chain_id": chain_id,
                 "batch_mode": s.mode().code(),
                 "watchdog": !data.watchdog_off,
@@ -412,6 +413,13 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "payees": payees,
         "tags": tags,
         "network": net.name,
+        "rpc": crate::daemon::net::rpc_name(data, net),
+        "networks": crate::cast::PINS.iter().map(|p| {
+            let rpcs: Vec<String> = (crate::daemon::net::providers(net, data, p).into_iter())
+                .map(|(n, _)| n)
+                .collect();
+            json!({"name": p.name, "rpcs": rpcs})
+        }).collect::<Vec<_>>(),
         "mandates": mandates,
         "pending": pending,
     }))

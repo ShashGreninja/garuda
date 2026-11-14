@@ -36,7 +36,7 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::multi::settings::{self, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
-use crate::types::{ConfigRequest, Network, ReadRequest, Request};
+use crate::types::{ConfigRequest, Declared, Network, ReadRequest, Request};
 use crate::{cast, config, input, password, query, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
@@ -232,10 +232,13 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             id,
             query: engine_proto::Query::Context,
         } => {
-            let r = query::reads_allowed(&ctx.store_path)
-                .and_then(|data| query::context(&data, &ctx.db_path, &ctx.net))
-                .map(|data| (String::new(), data))
-                .map_err(|e| stop("refused", format!("{e:#}")));
+            // On the active network, so its mandates and provider are the ones listed.
+            let r = ctx.request().and_then(|ctx| {
+                query::reads_allowed(&ctx.store_path)
+                    .and_then(|data| query::context(&data, &ctx.db_path, &ctx.net))
+                    .map(|data| (String::new(), data))
+                    .map_err(|e| stop("refused", format!("{e:#}")))
+            });
             c.done(&id, r);
         }
         ToEngine::Query {
@@ -272,7 +275,13 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 request,
                 attachments,
             };
-            let r = ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step));
+            // `network` works on the shared context, like the admin network ops, so a provider
+            // that can't be reached never blocks switching away from it.
+            let r = if step.request.get("intent").and_then(Value::as_str) == Some("network") {
+                submit(c, ctx, &id, &step)
+            } else {
+                ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step))
+            };
             c.done(&id, r);
         }
         ToEngine::Sequence { id, steps } => {
@@ -346,6 +355,20 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
+        Request::Declared(Declared::Network {
+            action,
+            network,
+            rpc,
+            url,
+        }) => net::intent(
+            c,
+            ctx,
+            re,
+            &action,
+            &network,
+            rpc.as_deref(),
+            url.as_deref(),
+        ),
         Request::Declared(d) => Err(Stop {
             code: "unsupported",
             message: d.message(),
@@ -395,6 +418,13 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
         return Err(stop(
             "bad_request",
             format!("a sequence has 1 to {MAX_STEPS} steps"),
+        ));
+    }
+    // The steps run on one network, so a switch never lands between them (D92).
+    if (steps.iter()).any(|s| s.request.get("intent").and_then(Value::as_str) == Some("network")) {
+        return Err(stop(
+            "bad_request",
+            "a network change is a request of its own, not a sequence step",
         ));
     }
     let mut done = Vec::with_capacity(steps.len());
