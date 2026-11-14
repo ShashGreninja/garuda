@@ -61,6 +61,15 @@ struct TxControl {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Wallet {
+    #[allow(dead_code)]
+    intent: String,
+    action: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Network {
     #[allow(dead_code)]
     intent: String,
@@ -206,6 +215,18 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 network: super::name(&r.network).context("network")?,
                 rpc,
                 url: r.url,
+            }
+        }
+        "wallet" => {
+            let r: Wallet = serde_json::from_str(json)?;
+            if !matches!(r.action.as_str(), "add" | "create") {
+                bail!("action: {:?} must be \"add\" or \"create\"", r.action);
+            }
+            let name = super::name(&r.name).context("name")?;
+            super::account(&name).context("name")?;
+            Declared::Wallet {
+                action: r.action,
+                name,
             }
         }
         other => bail!("unknown intent {other:?}"),

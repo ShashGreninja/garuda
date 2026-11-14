@@ -137,8 +137,10 @@ struct Modal {
     id: String,
     prompt: Prompt,
     input: Zeroizing<String>,
-    /// `NewPassword`: the first entry, waiting for the repeat.
+    /// `NewPassword`, `NewKeystorePassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
+    /// `KeystoreFile`: the keystores found in `~/.foundry/keystores`, picked by number.
+    files: Vec<PathBuf>,
     note: Option<String>,
     /// `Approve`: the user's tag changes, the selected payment, and a tag being typed.
     edits: Vec<TagEdit>,
@@ -696,11 +698,16 @@ impl App {
                     }
                     _ => None,
                 };
+                let files = match &prompt {
+                    Prompt::KeystoreFile { .. } => local_keystores(),
+                    _ => Vec::new(),
+                };
                 self.modal = Some(Modal {
                     id,
                     prompt,
                     input: Zeroizing::new(String::new()),
                     first: None,
+                    files,
                     note,
                     edits: Vec::new(),
                     sel: 0,
@@ -864,29 +871,57 @@ impl App {
                 m.input.push(c);
                 None
             }
-            (Prompt::NewPassword, KeyCode::Enter) => match m.first.take() {
-                None if m.input.chars().count() < 4 => {
-                    m.note = Some("Use at least 4 characters.".into());
-                    m.input.zeroize();
-                    None
+            (Prompt::KeystoreFile { .. }, KeyCode::Enter) => {
+                let typed = m.input.trim().to_string();
+                let path = match typed.parse::<usize>() {
+                    Ok(n) if (1..=m.files.len()).contains(&n) => {
+                        Some(m.files[n - 1].display().to_string())
+                    }
+                    _ if typed.is_empty() => None,
+                    _ => Some(typed),
+                };
+                match path.map(|p| read_keystore(&p)) {
+                    Some(Ok(keystore)) => Some(Answer::Keystore { keystore }),
+                    Some(Err(e)) => {
+                        m.note = Some(format!("{e:#}"));
+                        None
+                    }
+                    None => {
+                        m.note = Some("Type a number from the list or a file's path.".into());
+                        None
+                    }
                 }
-                None => {
-                    m.first = Some(std::mem::replace(
-                        &mut m.input,
-                        Zeroizing::new(String::new()),
-                    ));
-                    m.note = None;
-                    None
+            }
+            (Prompt::NewPassword | Prompt::NewKeystorePassword { .. }, KeyCode::Enter) => {
+                let min = if matches!(m.prompt, Prompt::NewPassword) {
+                    4
+                } else {
+                    8
+                };
+                match m.first.take() {
+                    None if m.input.chars().count() < min => {
+                        m.note = Some(format!("Use at least {min} characters."));
+                        m.input.zeroize();
+                        None
+                    }
+                    None => {
+                        m.first = Some(std::mem::replace(
+                            &mut m.input,
+                            Zeroizing::new(String::new()),
+                        ));
+                        m.note = None;
+                        None
+                    }
+                    Some(first) if *first == *m.input => Some(Answer::Secret {
+                        secret: first.to_string(),
+                    }),
+                    Some(_) => {
+                        m.note = Some("They didn't match; start again.".into());
+                        m.input.zeroize();
+                        None
+                    }
                 }
-                Some(first) if *first == *m.input => Some(Answer::Secret {
-                    secret: first.to_string(),
-                }),
-                Some(_) => {
-                    m.note = Some("They didn't match; start again.".into());
-                    m.input.zeroize();
-                    None
-                }
-            },
+            }
             (Prompt::Approve { .. }, KeyCode::Enter) if !m.edits.is_empty() => {
                 Some(Answer::Approve {
                     secret: m.input.to_string(),
@@ -1061,6 +1096,39 @@ impl App {
                 "Keystore password: ".into(),
                 "Enter send · Esc cancel",
             ),
+            Prompt::KeystoreFile { wallet } => {
+                let mut l = vec![Line::raw(format!(
+                    "Pick the Foundry keystore file for \"{wallet}\": type its number, or a path."
+                ))];
+                if m.files.is_empty() {
+                    l.push(Line::raw("  (no keystores in ~/.foundry/keystores)"));
+                }
+                for (i, p) in m.files.iter().enumerate() {
+                    l.push(Line::raw(format!("  {}. {}", i + 1, p.display())));
+                }
+                (
+                    " Add wallet ",
+                    l,
+                    "File: ".into(),
+                    "Enter send · Esc cancel",
+                )
+            }
+            Prompt::NewKeystorePassword { wallet } => (
+                " New wallet ",
+                vec![
+                    Line::raw(format!(
+                        "Choose the keystore password for \"{wallet}\". It encrypts the new key."
+                    )),
+                    Line::raw("At least 8 characters. Nobody can recover it for you."),
+                ],
+                if m.first.is_some() {
+                    "Repeat it: "
+                } else {
+                    "New password: "
+                }
+                .into(),
+                "Enter next · Esc cancel",
+            ),
             Prompt::NewPassword => (
                 " Choose the policy password ",
                 vec![
@@ -1100,9 +1168,14 @@ impl App {
         };
         lines.push(Line::raw(""));
         if !ask.is_empty() {
+            // A file path is not a secret: show it as typed.
+            let typed = match m.prompt {
+                Prompt::KeystoreFile { .. } => m.input.to_string(),
+                _ => "•".repeat(m.input.chars().count()),
+            };
             lines.push(Line::from(vec![
                 Span::styled(ask, Style::new().add_modifier(Modifier::BOLD)),
-                Span::raw("•".repeat(m.input.chars().count())),
+                Span::raw(typed),
             ]));
         }
         if let Some(note) = &m.note {
@@ -1356,6 +1429,24 @@ fn expand(path: &str) -> Result<PathBuf> {
         }
         None => PathBuf::from(path),
     })
+}
+
+/// The files in `~/.foundry/keystores`, sorted, for the `KeystoreFile` picker.
+fn local_keystores() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let dir = PathBuf::from(home).join(".foundry/keystores");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    files.truncate(32);
+    files
 }
 
 fn read_keystore(path: &str) -> Result<Value> {

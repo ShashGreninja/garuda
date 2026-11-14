@@ -175,7 +175,7 @@ pub const HELP: &str = "Try:
   link rahul to rent   unlink rahul   recent   context   responses [50]
   swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
   {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
-  add wallet savings ~/.foundry/keystores/savings
+  add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)   create wallet travel
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
@@ -436,6 +436,13 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             name: name.to_string(),
             path: orig[3].to_string(),
         },
+        // The `wallet` intent (D98): only the name; the file is picked on the engine's prompt.
+        ["add", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
+        }
+        ["create" | "new", "wallet", name] | ["create", "a", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "create", "name": name}))
+        }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
@@ -686,6 +693,14 @@ mod tests {
             (
                 "rate eth usdc",
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
+            ),
+            (
+                "add wallet travel",
+                json!({"intent":"wallet","action":"add","name":"travel"}),
+            ),
+            (
+                "create a wallet travel",
+                json!({"intent":"wallet","action":"create","name":"travel"}),
             ),
             (
                 r#"{"intent":"status","requested_at":1}"#,

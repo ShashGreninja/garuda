@@ -16,6 +16,7 @@ pub mod recurring;
 pub mod sign;
 pub mod tags;
 pub mod tries;
+pub mod wallet;
 pub mod watch;
 
 use std::collections::BTreeSet;
@@ -276,7 +277,11 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             };
             // `network` works on the shared context, like the admin network ops, so a provider
             // that can't be reached never blocks switching away from it.
-            let r = if step.request.get("intent").and_then(Value::as_str) == Some("network") {
+            // `wallet` needs no chain, so a provider that is down doesn't stop it either.
+            let r = if matches!(
+                step.request.get("intent").and_then(Value::as_str),
+                Some("network" | "wallet")
+            ) {
                 submit(c, ctx, &id, &step)
             } else {
                 ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step))
@@ -415,6 +420,9 @@ fn run_parsed(
             rpc.as_deref(),
             url.as_deref(),
         ),
+        Request::Declared(Declared::Wallet { action, name }) => {
+            wallet::intent(c, ctx, re, &action, &name)
+        }
         Request::Declared(d) => Err(Stop {
             code: "unsupported",
             message: d.message(),
@@ -973,13 +981,8 @@ fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcom
 /// Copies a keystore (still encrypted) into the engine's keystore folder after its password
 /// proves which address it holds. Adding a wallet adds no trust: every send from it needs
 /// that password again.
-fn add_payer(
-    c: &mut Conn,
-    re: &str,
-    store: &mut Store,
-    name: &str,
-    keystore: &Value,
-) -> Result<Payer, Stop> {
+/// `name` as a new wallet's name: valid, free, and room for one more (BUG-09).
+pub(crate) fn new_wallet_name(store: &Store, name: &str) -> Result<String, Stop> {
     let name = input::name(name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     input::account(&name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     if store.data.payer(&name).is_some() {
@@ -991,6 +994,17 @@ fn add_payer(
             format!("the engine keeps at most {MAX_PAYERS} wallets"),
         ));
     }
+    Ok(name)
+}
+
+pub(crate) fn add_payer(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    name: &str,
+    keystore: &Value,
+) -> Result<Payer, Stop> {
+    let name = new_wallet_name(store, name)?;
     let bytes = serde_json::to_vec(keystore).map_err(anyhow::Error::from)?;
     if bytes.len() > MAX_KEYSTORE {
         return Err(stop(
@@ -1018,6 +1032,18 @@ fn add_payer(
     }
     let address =
         address.ok_or_else(|| stop("wrong_password", "three wrong keystore passwords"))?;
+    install_payer(store, &name, &bytes, address)
+}
+
+/// Writes the keystore (encrypted, 0600, never over an existing file) into the engine's
+/// keystore directory and adds the wallet to `store.data`. The caller saves the store.
+pub(crate) fn install_payer(
+    store: &mut Store,
+    name: &str,
+    bytes: &[u8],
+    address: Address,
+) -> Result<Payer, Stop> {
+    let name = name.to_string();
     if let Some(p) = store.data.payers.iter().find(|p| p.address == address) {
         return Err(stop(
             "exists",
@@ -1037,7 +1063,7 @@ fn add_payer(
         .mode(0o600)
         .open(&path)
         .with_context(|| format!("writing {}", path.display()))?;
-    std::io::Write::write_all(&mut f, &bytes).map_err(anyhow::Error::from)?;
+    std::io::Write::write_all(&mut f, bytes).map_err(anyhow::Error::from)?;
     let payer = Payer {
         name: name.clone(),
         address,

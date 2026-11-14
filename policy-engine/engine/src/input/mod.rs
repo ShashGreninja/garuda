@@ -66,7 +66,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
         "config" => config::parse(&rest)?,
-        "swap" | "mandate" | "deposit" | "tx_control" | "network" => {
+        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
             Request::Declared(declared::parse(&intent, &rest)?)
         }
         "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
@@ -332,6 +332,7 @@ mod tests {
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
+            "wallet-with-keystore-path.json" => "unknown field `keystore`",
             _ => "",
         };
         for (path, json) in examples("invalid") {

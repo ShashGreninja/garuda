@@ -70,6 +70,9 @@ pub enum Declared {
         rpc: Option<String>,
         url: Option<String>,
     },
+    /// Add a wallet from a keystore the user picks, or create one (D98). Only the name comes
+    /// from the request: the file, the passwords and the key never do.
+    Wallet { action: String, name: String },
     /// A `config` request holding a change kind that is declared but not live.
     ConfigChange { change: &'static str },
     /// A payment in an asset other than ETH.
@@ -87,6 +90,7 @@ impl Declared {
             Declared::Deposit { .. } => "deposit",
             Declared::TxControl { .. } => "tx_control",
             Declared::Network { .. } => "network",
+            Declared::Wallet { .. } => "wallet",
             Declared::ConfigChange { .. } => "config",
             Declared::Asset { .. } => "pay",
             Declared::RecurringTags => "recurring",
