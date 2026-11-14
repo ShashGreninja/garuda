@@ -643,29 +643,36 @@ fn daemon_end_to_end() {
         assert!(status.get(k).is_some(), "status lacks {k}: {status}");
     }
     assert_eq!(status["wallets"][0]["name"], "savings");
+    // Metadata is kept only for a request that ran (BUG-03), and SQL reads only its `user`
+    // ids (BUG-04): the refused swap left none; this status keeps 105 but not derived 604.
+    let (ok, _, _) = done(c.submit(json!({"intent": "status",
+        "meta": {"105": "what do i have", "604": "y"}})));
+    assert!(ok);
     let (ok, _, rows) = done(c.submit(json!({"intent": "insight",
         "sql": "SELECT meta_id, value FROM request_meta ORDER BY meta_id"})));
     assert!(ok, "{rows}");
-    assert_eq!(
-        rows["rows"],
-        json!([[105, "swap 0.1 eth to usdc"], [604, "x"]])
-    );
+    assert_eq!(rows["rows"], json!([[105, "what do i have"]]));
+    let (_, code, _) = done(c.submit(json!({"intent": "insight",
+        "sql": "SELECT meta_id, value FROM request_meta_derived"})));
+    assert_eq!(code, "refused");
     // `recent` gives back the prompt but never derived meta or results.
     let (_, _, recent) = done(c.query(Query::Recent {
         limit: 0,
         results: false,
     }));
-    let swap = recent
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["intent"] == "swap")
-        .unwrap();
-    assert_eq!(
-        swap["meta"],
-        json!({"105": "swap 0.1 eth to usdc"}),
-        "{swap}"
-    );
+    let find = |intent: &str| {
+        recent
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["intent"] == intent)
+            .cloned()
+            .unwrap()
+    };
+    let swap = find("swap");
+    assert_eq!(swap["meta"], json!({}), "{swap}");
+    let status = find("status");
+    assert_eq!(status["meta"], json!({"105": "what do i have"}), "{status}");
     let results = Query::Recent {
         limit: 1,
         results: true,

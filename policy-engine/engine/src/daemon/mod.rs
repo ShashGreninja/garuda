@@ -275,7 +275,16 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
 fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     let text = step.request.to_string();
     let sha256 = alloy_primitives::hex::encode(Sha256::digest(text.as_bytes()));
-    let parsed = input::parse_full(&text).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    let mut parsed = input::parse_full(&text).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    // Refusals that need no lock and no chain are answered before anything is written, so
+    // a client can't grow the history with requests that never run (BUG-03).
+    fresh(parsed.requested_at)?;
+    if !step.attachments.is_empty() && !matches!(parsed.request, Request::Pay(_)) {
+        return Err(stop("bad_request", "attachments go with a payment"));
+    }
+    if matches!(&parsed.request, Request::Read(r) if !matches!(r, ReadRequest::Rate { .. })) {
+        query::reads_allowed(&ctx.store_path).map_err(|e| stop("refused", format!("{e:#}")))?;
+    }
     // Parsed, so `intent` is a known string.
     let intent = step.request["intent"].as_str().unwrap_or_default();
     let run = storage::run_id();
@@ -285,17 +294,36 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         intent,
         sha256: &sha256,
         approver: c.peer.as_deref(),
-        meta: &parsed.meta,
     })?;
+    // Nothing in a run reads the metadata; it is stored once the request has run.
+    let meta = std::mem::take(&mut parsed.meta);
     c.decided_at = None;
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
+    let kept: &[(u16, String)] = if out.is_ok() { &meta } else { &[] };
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
-        .and_then(|mut h| h.finish_request(&run, code, c.decided_at))
+        .and_then(|mut h| h.finish_request(&run, code, c.decided_at, kept))
     {
         eprintln!("request {re}: could not record its outcome: {e:#}");
     }
     out
+}
+
+/// A request runs within `STALE_AFTER` of the prompt that made it, and not from the future.
+fn fresh(requested_at: u64) -> std::result::Result<(), Stop> {
+    let now = store::now();
+    if requested_at.saturating_add(STALE_AFTER) < now
+        || requested_at > now.saturating_add(FUTURE_SLACK)
+    {
+        return Err(stop(
+            "stale",
+            format!(
+                "requested_at is {}s from now; a request runs within {STALE_AFTER}s of the prompt",
+                requested_at as i64 - now as i64
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn run_parsed(
@@ -307,23 +335,8 @@ fn run_parsed(
     sha256: String,
     run: &str,
 ) -> Outcome {
-    let now = store::now();
-    if parsed.requested_at.saturating_add(STALE_AFTER) < now
-        || parsed.requested_at > now.saturating_add(FUTURE_SLACK)
-    {
-        return Err(stop(
-            "stale",
-            format!(
-                "requested_at is {}s from now; a request runs within {STALE_AFTER}s of the prompt",
-                parsed.requested_at as i64 - now as i64
-            ),
-        ));
-    }
     match parsed.request {
         Request::Pay(r) => pay::run(c, ctx, re, r, sha256, run, &step.attachments),
-        _ if !step.attachments.is_empty() => {
-            Err(stop("bad_request", "attachments go with a payment"))
-        }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
         Request::Declared(d) => Err(Stop {

@@ -39,12 +39,14 @@ fn bug_02_a_prompt_outlives_its_10_minute_deadline() {
         w.write_all(b"keep-alive\n").unwrap();
     }
     std::thread::sleep(Duration::from_secs(60));
+    // Once fixed, the engine has expired the prompt and closed the connection, so this late
+    // answer may hit a closed socket: that is the secure outcome, not a test failure.
     w.write_all(&engine_proto::line(&ToEngine::Answer {
         id: "a1".into(),
         re: "p1".into(),
         answer: Answer::No,
     }))
-    .unwrap();
+    .ok();
 
     let (result, waited) = asker.join().unwrap();
     eprintln!("ask returned {result:?} after {waited:?}");

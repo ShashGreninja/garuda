@@ -33,11 +33,12 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 6;
-/// The version `SCHEMA` itself creates; `V4`, `V5` then `V6` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 7;
+/// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
+const V6_VERSION: i64 = 6;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -266,6 +267,35 @@ CREATE TABLE IF NOT EXISTS payee_tags (
 ) STRICT;
 "#;
 
+/// v7 (BUG-01 of the second pentest): the days early a RecurringPayer may pay each mandate's
+/// cycles (`Terms.alignDays`), so `reserved` counts every cycle one run can reach. A
+/// batch_payer mandate logged before v7 has unknown terms and gets the contract's maximum
+/// (31), which only errs toward refusing; an EIP-7702 mandate has no terms (0).
+/// v7 also moves `derived` metadata (every id not in `query::USER_META`) out of
+/// `request_meta` into `request_meta_derived`, which the SQL sandbox can't read (BUG-04). A
+/// view or an authorizer rule on `request_meta` isn't enough: a CTE named like the view
+/// reads the table under the view's name.
+const V7: &str = r#"
+ALTER TABLE mandates ADD COLUMN align_days INTEGER NOT NULL DEFAULT 0;
+UPDATE mandates SET align_days = 31 WHERE contract_address IS NOT NULL;
+CREATE TABLE IF NOT EXISTS request_meta_derived (
+  run_id  TEXT NOT NULL REFERENCES requests(run_id),
+  meta_id INTEGER NOT NULL,
+  value   TEXT NOT NULL,
+  PRIMARY KEY (run_id, meta_id)
+) STRICT;
+"#;
+
+/// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
+fn split_meta() -> String {
+    let ids: Vec<String> = crate::query::USER_META.iter().map(u16::to_string).collect();
+    let ids = ids.join(", ");
+    format!(
+        "INSERT INTO request_meta_derived SELECT * FROM request_meta WHERE meta_id NOT IN ({ids});
+         DELETE FROM request_meta WHERE meta_id NOT IN ({ids});"
+    )
+}
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +320,8 @@ pub struct MandateRow {
     pub created_tx_hash: Option<String>,
     /// The RecurringPayer holding it; `None` for an EIP-7702 mandate (the wallet holds it).
     pub contract_address: Option<String>,
+    /// Days early a run may pay a cycle (the RecurringPayer's `Terms.alignDays`); 0 for 7702.
+    pub align_days: u32,
 }
 
 impl MandateRow {
@@ -326,14 +358,14 @@ pub struct Cycle<'a> {
     pub block_time: u64,
 }
 
-/// A parsed request as the daemon received it.
+/// A parsed request as the daemon received it. Its metadata is written by
+/// [`Writer::finish_request`], and only for a request that ran (BUG-03).
 pub struct NewRequest<'a> {
     pub run_id: &'a str,
     pub requested_at: u64,
     pub intent: &'a str,
     pub sha256: &'a str,
     pub approver: Option<&'a str>,
-    pub meta: &'a [(u16, String)],
 }
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -600,7 +632,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -623,11 +655,18 @@ impl Writer {
             ))
             .context("migrating the history to schema v5")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V6_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {V6_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v6")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V7} {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;",
+                split_meta()
+            ))
+            .context("migrating the history to schema v7")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -961,10 +1000,7 @@ impl Writer {
 
     /// Records a parsed request and its metadata as it arrives.
     pub fn add_request(&mut self, r: &NewRequest<'_>) -> Result<()> {
-        let dbtx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        dbtx.execute(
+        self.conn.execute(
             "INSERT INTO requests (run_id, requested_at, received_at, intent, request_sha256, approver)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -976,27 +1012,36 @@ impl Writer {
                 r.approver
             ],
         )?;
-        for (id, value) in r.meta {
-            dbtx.execute(
-                "INSERT INTO request_meta (run_id, meta_id, value) VALUES (?1, ?2, ?3)",
-                params![r.run_id, *id as i64, value],
-            )?;
-        }
-        dbtx.commit()?;
         lock_down(&self.path)
     }
 
-    /// How a request ended, and when the user last answered one of its prompts.
+    /// How a request ended, when the user last answered one of its prompts, and its
+    /// metadata. The daemon passes metadata only for a request that ended `ok`: one the
+    /// engine refused keeps just its row, so refusals can't fill the disk (BUG-03).
     pub fn finish_request(
         &mut self,
         run_id: &str,
         code: &str,
         decided_at: Option<u64>,
+        meta: &[(u16, String)],
     ) -> Result<()> {
-        self.conn.execute(
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        dbtx.execute(
             "UPDATE requests SET code = ?2, decided_at = ?3 WHERE run_id = ?1",
             params![run_id, code, decided_at.map(|t| t as i64)],
         )?;
+        for (id, value) in meta {
+            // `derived` ids go where the SQL sandbox can't read them (BUG-04).
+            let sql = if crate::query::USER_META.contains(id) {
+                "INSERT INTO request_meta (run_id, meta_id, value) VALUES (?1, ?2, ?3)"
+            } else {
+                "INSERT INTO request_meta_derived (run_id, meta_id, value) VALUES (?1, ?2, ?3)"
+            };
+            dbtx.execute(sql, params![run_id, *id as i64, value])?;
+        }
+        dbtx.commit()?;
         lock_down(&self.path)
     }
 
@@ -1158,8 +1203,8 @@ impl Writer {
             "INSERT OR IGNORE INTO mandates (
                chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-               request_sha256, approver, created_at, created_tx_hash, contract_address
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+               request_sha256, approver, created_at, created_tx_hash, contract_address, align_days
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
             params![
                 m.chain_id as i64,
                 m.payer_address,
@@ -1179,6 +1224,7 @@ impl Writer {
                 m.created_at,
                 m.created_tx_hash,
                 m.contract_address,
+                m.align_days,
             ],
         )?;
         lock_down(&self.path)
@@ -1634,7 +1680,7 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
     let mut stmt = conn.prepare(
         "SELECT chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                 amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-                request_sha256, approver, created_at, created_tx_hash, contract_address
+                request_sha256, approver, created_at, created_tx_hash, contract_address, align_days
          FROM mandates WHERE chain_id = ?1 AND (?2 IS NULL OR payer_address = ?2)
          ORDER BY payer_address, mandate_id",
     )?;
@@ -1659,6 +1705,7 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
                 created_at: r.get(15)?,
                 created_tx_hash: r.get(16)?,
                 contract_address: r.get(17)?,
+                align_days: r.get(18)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1666,8 +1713,9 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
 }
 
 /// What `payee`'s live (active or paused) mandates still owe in cycles due less than a week
-/// either side of `now`: money the payee can collect, without asking, inside any weekly
-/// window that also holds a payment made now. Added to the payee's week total for caps.
+/// either side of `now` (plus, ahead, the mandate's `align_days`, since one run can pay that
+/// early): money the payee can collect, without asking, inside any weekly window that also
+/// holds a payment made now. Added to the payee's week total for caps.
 /// ponytail: counts the 14 days around `now`, more than any one window holds, and a cycle
 /// skipped on resume until it is a week old; both only err toward refusing.
 fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
@@ -1688,9 +1736,10 @@ fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Resul
             )?
             .collect::<rusqlite::Result<_>>()?;
         let amount = U256::from_str_radix(&m.amount_atomic, 10)?;
+        let ahead = week + i64::from(m.align_days) * 86_400;
         for n in 0..m.count {
             let due = m.due_day(n) * 86_400;
-            if due >= now + week {
+            if due >= now + ahead {
                 break;
             }
             if due > now - week && !paid.contains(&n) {
@@ -2136,6 +2185,7 @@ mod tests {
             created_at: 1,
             created_tx_hash: Some("0xc0".into()),
             contract_address: None,
+            align_days: 0,
         }
     }
 
