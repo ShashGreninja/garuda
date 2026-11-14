@@ -14,6 +14,7 @@ pub mod net;
 pub mod pay;
 pub mod recurring;
 pub mod sign;
+pub mod tags;
 pub mod tries;
 pub mod watch;
 
@@ -35,7 +36,7 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::multi::settings::{self, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
-use crate::types::{ConfigRequest, Network, Request};
+use crate::types::{ConfigRequest, Network, ReadRequest, Request};
 use crate::{cast, config, input, password, query, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
@@ -43,6 +44,13 @@ use conn::{Conn, Outcome, Read, Stop, stop};
 const PASSWORD_TRIES: u32 = 3;
 const MIN_PASSWORD: usize = 8;
 const MAX_STEPS: usize = 8;
+/// A request whose `requested_at` is older than this is refused as `stale` (D91): a payload
+/// held in a queue or replayed can't run long after the user asked.
+const STALE_AFTER: u64 = 600;
+/// How far ahead of the engine's clock `requested_at` may be (clock skew).
+const FUTURE_SLACK: u64 = 60;
+/// Intents answered without a card or the busy lock.
+const READS: &[&str] = &["status", "history", "insight", "rate"];
 /// Open connections at once; more are closed at accept. Each is a thread (BUG-03).
 const MAX_CONNECTIONS: usize = 32;
 /// The wallets the engine keeps, and the largest keystore it copies in (BUG-09). Foundry's
@@ -220,6 +228,29 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             });
             c.done(&id, r);
         }
+        ToEngine::Query {
+            id,
+            query: engine_proto::Query::Context,
+        } => {
+            let r = query::reads_allowed(&ctx.store_path)
+                .and_then(|data| query::context(&data, &ctx.db_path, &ctx.net))
+                .map(|data| (String::new(), data))
+                .map_err(|e| stop("refused", format!("{e:#}")));
+            c.done(&id, r);
+        }
+        ToEngine::Query {
+            id,
+            query: engine_proto::Query::Recent { results: true, .. },
+        } => c.done(
+            &id,
+            Err(Stop {
+                code: "unsupported",
+                message:
+                    "request results go back only once inference is local or billed through zkAPI"
+                        .into(),
+                data: json!({"query": "recent", "results": true}),
+            }),
+        ),
         ToEngine::Query { id, query } => {
             let r = ctx.request().and_then(|ctx| {
                 query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
@@ -231,13 +262,14 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
         ToEngine::Submit {
             id,
             request,
-            tags,
             attachments,
         } => {
-            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            // Reads change nothing, so they don't wait behind another client's card.
+            let read =
+                (request.get("intent").and_then(Value::as_str)).is_some_and(|i| READS.contains(&i));
+            let _guard = (!read).then(|| ctx.busy.lock().unwrap_or_else(|p| p.into_inner()));
             let step = Step {
                 request,
-                tags,
                 attachments,
             };
             let r = ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step));
@@ -263,14 +295,95 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
 fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     let text = step.request.to_string();
     let sha256 = alloy_primitives::hex::encode(Sha256::digest(text.as_bytes()));
-    match input::parse(&text).map_err(|e| stop("bad_request", format!("{e:#}")))? {
-        Request::Pay(r) => pay::run(c, ctx, re, r, sha256, &step.tags, &step.attachments),
+    let parsed = input::parse_full(&text).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    // Parsed, so `intent` is a known string.
+    let intent = step.request["intent"].as_str().unwrap_or_default();
+    let run = storage::run_id();
+    storage::Writer::open(&ctx.db_path)?.add_request(&storage::NewRequest {
+        run_id: &run,
+        requested_at: parsed.requested_at,
+        intent,
+        sha256: &sha256,
+        approver: c.peer.as_deref(),
+        meta: &parsed.meta,
+    })?;
+    c.decided_at = None;
+    let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
+    let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
+    if let Err(e) = (storage::Writer::open(&ctx.db_path))
+        .and_then(|mut h| h.finish_request(&run, code, c.decided_at))
+    {
+        eprintln!("request {re}: could not record its outcome: {e:#}");
+    }
+    out
+}
+
+fn run_parsed(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    step: &Step,
+    parsed: crate::types::Parsed,
+    sha256: String,
+    run: &str,
+) -> Outcome {
+    let now = store::now();
+    if parsed.requested_at.saturating_add(STALE_AFTER) < now
+        || parsed.requested_at > now.saturating_add(FUTURE_SLACK)
+    {
+        return Err(stop(
+            "stale",
+            format!(
+                "requested_at is {}s from now; a request runs within {STALE_AFTER}s of the prompt",
+                parsed.requested_at as i64 - now as i64
+            ),
+        ));
+    }
+    match parsed.request {
+        Request::Pay(r) => pay::run(c, ctx, re, r, sha256, run, &step.attachments),
         _ if !step.attachments.is_empty() => {
             Err(stop("bad_request", "attachments go with a payment"))
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
+        Request::Declared(d) => Err(Stop {
+            code: "unsupported",
+            message: d.message(),
+            data: json!({ "intent": d.intent() }),
+        }),
+        Request::Read(r) => read(ctx, r),
     }
+}
+
+/// A read intent, under the same gate as `query`.
+fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
+    let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
+    let data = match r {
+        ReadRequest::Rate { base, quote, .. } => {
+            return Err(Stop {
+                code: "unsupported",
+                message: format!(
+                    "rates ({base}/{quote}) are not supported yet; they will come from Uniswap on Sepolia"
+                ),
+                data: json!({ "intent": "rate" }),
+            });
+        }
+        ReadRequest::Status { sections, payees } => {
+            let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            query::status(ctx, &data, &sections, &payees).map_err(refused)?
+        }
+        ReadRequest::History(q) => {
+            query::answer(&q, &ctx.store_path, &ctx.db_path, ctx.net.chain_id).map_err(refused)?
+        }
+        ReadRequest::Insight { sql } => query::answer(
+            &engine_proto::Query::Sql { sql },
+            &ctx.store_path,
+            &ctx.db_path,
+            ctx.net.chain_id,
+        )
+        .map_err(refused)?,
+    };
+    Ok((String::new(), data))
 }
 
 /// Runs each step as its own `submit` would, in order, holding the busy lock throughout so
@@ -317,8 +430,21 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
-    let (mut new, lines, tags) =
+    let (mut new, lines, tags, links) =
         config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    // A link needs its tag to exist, or to be added by this same request.
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    for (_, tag) in &links {
+        if let Some(t) = tag
+            && !tags.contains(t)
+            && !history.tag_exists(t)?
+        {
+            return Err(stop(
+                "unknown_tag",
+                format!("there is no tag \"{t}\"; add it in the same request (tag_add)"),
+            ));
+        }
+    }
     let lines: Vec<ConfigLine> = lines
         .into_iter()
         .map(|(text, needs_password)| ConfigLine {
@@ -336,11 +462,11 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
     }
     store.data = new;
     store.save()?;
-    if !tags.is_empty() {
-        let mut history = storage::Writer::open(&ctx.db_path)?;
-        for t in &tags {
-            history.add_tag(t)?;
-        }
+    for t in &tags {
+        history.add_tag(t)?;
+    }
+    for (payee, tag) in &links {
+        history.link_tag(*payee, tag.as_deref())?;
     }
     Ok((
         format!("applied {} change(s)", req.changes.len()),

@@ -19,8 +19,8 @@ Every client message has an `id`: 1 to 64 of `A-Z a-z 0-9 _ . : -`, unique per c
 
 ```json
 {"type":"hello","id":"c1","version":1}
-{"type":"submit","id":"c2","request":{"intent":"pay","payer":"savings","payees":["vinay"],"amounts":["0.01"]},"tags":["rent"]}
-{"type":"sequence","id":"c6","steps":[{"request":{"intent":"config","changes":[...]}},{"request":{"intent":"pay",...},"tags":["rent"]}]}
+{"type":"submit","id":"c2","request":{"intent":"pay","requested_at":1794571200,"payer":"savings","payees":["vinay"],"amounts":["0.01"],"tags":["rent"],"meta":{"105":"pay vinay 0.01 for rent"}}}
+{"type":"sequence","id":"c6","steps":[{"request":{"intent":"config","requested_at":1794571200,"changes":[...]}},{"request":{"intent":"pay",...}}]}
 {"type":"query","id":"c3","query":{"what":"sql","sql":"SELECT ..."}}
 {"type":"admin","id":"c4","op":{"op":"pipeline_allow"}}
 {"type":"answer","id":"c5","re":"p1","answer":{"kind":"secret","secret":"..."}}
@@ -29,11 +29,11 @@ Every client message has an `id`: 1 to 64 of `A-Z a-z 0-9 _ . : -`, unique per c
 | `type` | Fields | Notes |
 |---|---|---|
 | `hello` | `version` | Answered with `ready`, not `done` |
-| `submit` | `request`: a pipeline output; `tags[]` and `attachments[]` (optional, `pay` only; an attachment is `{filename, content}` with the bytes base64) | `pay`, `config` and `recurring` run (`recurring`: one card for every mandate, D85; `data`: `{tx_hash, mandates: [<mandate row>]}`, plus `contract` and `executor` with `method: "batch_payer"`, D87). No tags: `uncategorized`. A tag that doesn't exist is refused with `unknown_tag` before anything is asked; tags are created only by a `config` `tag_add` (D80) |
-| `sequence` | `steps[]`: 1 to 8 of `{request, tags[], attachments[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
-| `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending`, `mandates` | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off |
+| `submit` | `request`: a pipeline output, any intent in PIPELINE-OUTPUT section 3; `attachments[]` (optional, `pay` only; an attachment is `{filename, content}` with the bytes base64) | Every submit is recorded in `requests`/`request_meta` (D91), then: a request whose `requested_at` is over 600 s old or 60 s ahead is `stale`; `pay`, `config` and `recurring` run (`recurring`: one card for every mandate, D85; `data`: `{tx_hash, mandates: [<mandate row>]}`, plus `contract` and `executor` with `method: "batch_payer"`, D87); the reads (`status`, `history`, `insight`) answer in `data` without taking the lock, refused while pipeline reads are off; Parsed intents answer `unsupported` with `data: {intent}`. A payment's tag is settled on the card (below); `tags` is no longer a `submit` field (D91) |
+| `sequence` | `steps[]`: 1 to 8 of `{request, attachments[]}`, each what a `submit` carries | Several pipeline outputs from one prompt (add a payee, then pay them), run in order under one lock so nothing lands between them. Each step asks exactly as its own `submit` would. The first step that doesn't succeed ends the request with its code; later steps don't run. `data.steps[]`: `{ok, code, message, data}` per step that ran (D78) |
+| `query` | `query.what`: `sql` (+ `sql`), `schema`, `caps`, `directory`, `log`, `tx` (+ `hash`), `tags`, `pending`, `mandates`, `context`, `recent` (+ `limit`, `results`) | PIPELINE-OUTPUT section 8, and below. Refused (`refused`) while pipeline reads are off. `recent` with `results: true` is `unsupported` (D91) |
 | `admin` | `op.op`: `password_set` (changes it: the old one first; the first one is never set over the socket, D90), `pipeline_allow`, `pipeline_deny`, `payer_add` (+ `name`, `keystore`: the Foundry keystore file's JSON, still encrypted, at most 8 KiB; policy password; at most 32 wallets; D90), `tag_remove` (+ `name`), `clear_pending`, `batch_mode` (+ `mode`: `A`, `B`, `B.1` or `B.2`; policy password, D81), `speed_up` / `cancel` (+ `hash`: any hash the payment went out under; an `approve` card, no policy password; `data`: `{tx_hash, first_hash}`), `watchdog` (+ `on`: bool; off needs the policy password, on doesn't) (D83, D90), `mandate_pause` / `mandate_cancel` (+ `payer`, `id`), `mandate_resume` (+ `payer`, `id`, `pay_missed`: bool, default false), `mandate_revoke` (+ `payer`) (each an `approve` card, no policy password; D90; for a deposit-paid mandate, id 1 000 001 and up, the call goes to its RecurringPayer, D87), `recurring_fund` (+ `payer`, `deposit`, `gas`: ETH strings, empty for none), `recurring_withdraw` (+ `payer`, `amount`: ETH string, absent = the whole deposit, `sweep_gas`: bool), `recurring_rotate` (+ `payer`) (each an `approve` card; `data`: `{contract, executor}`; D87, D88), `calibrate` (no password; measures gas on an anvil fork, minutes), `network_use` (+ `network`: `sepolia`, `ephemery`, `hoodi` or `anvil`; no password), `rpc_add` (+ `network`, `name`, `url`: http(s), at most 512 bytes, may hold an API key; policy password), `rpc_use` (+ `network`: absent = the active one, `name`; no password), `rpc_remove` (+ `network`: absent = the active one, `name`; presets can't be removed) (D92) | `clear_pending`: below. Networks and providers: below. Everything that needs the policy password answers `no_password` while none is set |
-| `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `cancel`, `choice` (+ `choice`, for `stuck`) | The only way past a prompt |
+| `answer` | `re`: the prompt's `id`; `answer.kind`: `yes`, `no`, `secret` (+ `secret`), `approve` (+ `secret`, `tags[]`: `{payment, tag, link}`, for an `approve` card), `cancel`, `choice` (+ `choice`, for `stuck`) | The only way past a prompt |
 
 History queries (`policy-engine log`'s filters, D76):
 
@@ -67,7 +67,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 
 | `prompt.kind` | Fields | Answer | When |
 |---|---|---|---|
-| `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs); `cancel` declines | Every payment (D74) |
+| `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs), or `approve` with the password and the user's tag changes; `cancel` declines | Every payment (D74) |
 | `password` | `reason`, `details[]`, `wrong_tries` | `secret` = the **policy password**; `cancel` | Over a cap; a config change that loosens policy; `pipeline_allow`; changing the password |
 | `new_password` | | `secret` (8+ characters) | `password_set`, after the old password |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add`: proves which address the keystore holds |
@@ -76,7 +76,11 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 
 Three wrong passwords end the request (`wrong_password`). Wrong guesses also count across requests and restarts, per kind (policy, keystore): after three in a row the engine refuses that password's requests with `locked` for 30 s, doubling per further wrong guess up to 15 minutes; a right one resets it (D90). A prompt waits at most 10 minutes (`expired`). While a prompt is open, other requests on the same connection get `busy`.
 
-**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`), `total_eth`, `max_fee_eth`, `tags[]` (all existing), `notes[]` (engine-written lines on how it is sent: the batching mode and its example, which payments share a transaction, a one-time BatchPayer deploy; D81), `files[]` (`name, size bytes, sha256 <12 hex>` per attachment, stored if approved).
+**The card** (`approve`) is built by the engine from resolved data only: `network`, `chain_id`, `payer_name`, `payer_address`, `balance_eth`, `payments[]` (`payee_name` or null, `payee_address`, `saved`, `amount_eth`, `tx_cap_eth`, `weekly_cap_eth`, `week_total_eth` including this payment, `over_cap`, `tag`, `tag_source`, `suggested_tag`, `tag_is_new`), `total_eth`, `max_fee_eth`, `tags[]` (every active tag, for the picker), `notes[]` (engine-written lines on how it is sent: the batching mode and its example, which payments share a transaction, a one-time BatchPayer deploy; D81), `files[]` (`name, size bytes, sha256 <12 hex>` per attachment, stored if approved).
+
+**Tags on the card (D91):** each payment shows its `tag`: the payee's linked tag (`tag_source: "linked"`), else the request's suggestion (`"suggested"`; `tag_is_new` when no such tag exists yet), else `uncategorized` (`"none"`). `suggested_tag` is the suggestion when it differs from `tag`, shown as a suggestion only. The user may change any payment's tag (an existing one or a new name, checked against the name rules) and tick "link this payee"; the client sends those edits in the `approve` answer, `payment` being the index in `payments[]`. New tags and links are written only after the card is approved; a decline writes nothing. `data.txs[]` adds `tag` and `tag_source` (`chosen` for an edit, `created` for a new tag).
+
+**Summaries (D95):** each `data.txs[]` entry and each history row (`query log`, `query tx`, `query pending`, the `history` intent, `status.pending`) carries `summary`, the payment in one sentence from a fixed template filled only with resolved data, e.g. `Sent 0.4 ETH to rahul from savings on anvil, for rent. rahul has 0.6 ETH of the 1 ETH weekly cap left.` (the cap sentence only in `txs[]`, for a sent payment to a payee with a weekly cap). No model writes it, so a client may show it as is.
 
 **Several payees (D81):** a `pay` with more than one payee runs in the saved batching mode. In B, B.1 and B.2 the payments to accounts without code go in one `payChunk` call to the payer's BatchPayer; the rest are plain transfers. The first batch from a wallet sends an `approve` card with no payments and a deploy note first; approving it deploys the BatchPayer, then the payments' card follows. `data.txs[]` per payment: `status` `sent`, `failed` (skipped in B.2, or refused by the node), `reverted`, `not_sent` (after a transaction that failed to publish, D82) or `unknown`, with `tx_hash`.
 
@@ -90,14 +94,16 @@ Three wrong passwords end the request (`wrong_password`). Wrong guesses also cou
 | `declined` | The user said no or cancelled |
 | `wrong_password`, `weak_password`, `no_password`, `locked` | Password problems; nothing changed or was sent. `no_password`: none is set, and it is set only outside the socket (`policy-engine password set` as the engine user). `locked`: too many wrong guesses; the message says how long to wait |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |
-| `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name or tag must be saved first (a `config` request) |
+| `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name must be saved first (a `config` request). `unknown_tag`: a `history` filter, or a `tag_link` to a tag that doesn't exist and isn't added in the same request |
+| `stale` | `requested_at` is over 600 s old or over 60 s ahead of the engine's clock (D91); nothing ran |
 | `policy_denied` | Cedar said no, even with the password |
 | `preflight_failed`, `keystore_mismatch`, `signing_failed` | Stopped before anything was sent |
 | `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which (`status` `cancelled`: a cancel was mined at its nonce, D83). Unknown ones stay pending, with their hash recorded, until reconciled; `speed_up` / `cancel` take that hash |
 | `not_found`, `not_pending`, `already_mined`, `cancelled` | `speed_up` / `cancel`: no such transaction from the daemon, the payment is settled, its nonce is used, or a speed-up after a cancel. `mandate_*`: no such mandate or no mandates on that wallet (`not_found`), or a mandate transaction cancelled at its nonce (`cancelled`). `rpc_use` / `rpc_remove`: no such provider on that network (`not_found`). `rpc_add`: the name is taken (`exists`) |
 | `refused` | A `query` the engine won't answer (reads off, or the SQL sandbox refused it) |
 | `bad_rpc` | The provider reports a chain ID that isn't its network's, or can't be reached; nothing changed (D92). A request on Ephemery gets it when the active provider is down |
-| `busy`, `no_prompt`, `disconnected`, `expired`, `unsupported`, `engine_error` | As named |
+| `unsupported` | A Parsed intent, a non-ETH asset, tags on `recurring`, a Parsed `config` change, or `recent` with `results`: valid, recorded, not built yet (D91). `data.intent` names the intent |
+| `busy`, `no_prompt`, `disconnected`, `expired`, `engine_error` | As named |
 
 ## 4. Rules for clients
 

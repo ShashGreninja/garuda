@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::admin::cap_change;
-use crate::types::{ConfigChange, ConfigRequest};
+use crate::types::{ConfigChange, ConfigRequest, Declared, Request};
 
 /// Most changes one file may propose.
 pub const MAX_CHANGES: usize = 20;
@@ -38,9 +38,34 @@ enum RawChange {
     TagAdd {
         name: String,
     },
+    /// Payments to `payee` default to `tag` (the card can still change it).
+    TagLink {
+        payee: String,
+        tag: String,
+    },
+    TagUnlink {
+        payee: String,
+    },
+    // Declared (PIPELINE-OUTPUT 3.2, Parsed): validated, then answered `unsupported`.
+    PayeeRename {
+        name: String,
+        new_name: String,
+    },
+    TagRemove {
+        name: String,
+    },
+    TagRename {
+        name: String,
+        new_name: String,
+    },
+    WalletSetCap {
+        name: String,
+        tx_cap: Option<String>,
+        weekly_cap: Option<String>,
+    },
 }
 
-pub fn parse(json: &str) -> Result<ConfigRequest> {
+pub fn parse(json: &str) -> Result<Request> {
     let raw: Raw = serde_json::from_str(json)?;
     if raw.changes.is_empty() {
         bail!("changes is empty");
@@ -49,12 +74,13 @@ pub fn parse(json: &str) -> Result<ConfigRequest> {
         bail!("at most {MAX_CHANGES} changes are allowed");
     }
     let eth = |s: Option<String>| s.map(|s| super::eth(&s)).transpose();
+    let mut declared = None;
     let changes = raw
         .changes
         .into_iter()
         .enumerate()
         .map(|(i, c)| {
-            Ok::<_, anyhow::Error>(match c {
+            Ok::<_, anyhow::Error>(Some(match c {
                 RawChange::PayeeAdd {
                     name,
                     address,
@@ -86,11 +112,54 @@ pub fn parse(json: &str) -> Result<ConfigRequest> {
                 RawChange::TagAdd { name } => ConfigChange::TagAdd {
                     name: super::name(&name)?,
                 },
-            })
+                RawChange::TagLink { payee, tag } => ConfigChange::TagLink {
+                    payee: super::payee(&payee).context("payee")?,
+                    tag: super::name(&tag).context("tag")?,
+                },
+                RawChange::TagUnlink { payee } => ConfigChange::TagUnlink {
+                    payee: super::payee(&payee).context("payee")?,
+                },
+                RawChange::PayeeRename { name, new_name } => {
+                    super::name(&name)?;
+                    super::name(&new_name).context("new_name")?;
+                    declared.get_or_insert("payee_rename");
+                    return Ok(None);
+                }
+                RawChange::TagRename { name, new_name } => {
+                    super::name(&name)?;
+                    super::name(&new_name).context("new_name")?;
+                    declared.get_or_insert("tag_rename");
+                    return Ok(None);
+                }
+                RawChange::TagRemove { name } => {
+                    super::name(&name)?;
+                    declared.get_or_insert("tag_remove");
+                    return Ok(None);
+                }
+                RawChange::WalletSetCap {
+                    name,
+                    tx_cap,
+                    weekly_cap,
+                } => {
+                    super::name(&name)?;
+                    if tx_cap.is_none() && weekly_cap.is_none() {
+                        bail!("wallet_set_cap changes neither cap");
+                    }
+                    cap_change(tx_cap).context("tx_cap")?;
+                    cap_change(weekly_cap).context("weekly_cap")?;
+                    declared.get_or_insert("wallet_set_cap");
+                    return Ok(None);
+                }
+            }))
             .with_context(|| format!("changes[{i}]"))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(ConfigRequest { changes })
+    if let Some(change) = declared {
+        return Ok(Request::Declared(Declared::ConfigChange { change }));
+    }
+    Ok(Request::Config(ConfigRequest {
+        changes: changes.into_iter().flatten().collect(),
+    }))
 }
 
 #[cfg(test)]
@@ -103,7 +172,9 @@ mod tests {
     const A: &str = "0x0000000000000000000000000000000000000001";
 
     fn cfg(changes: &str) -> anyhow::Result<Vec<ConfigChange>> {
-        match parse(&format!(r#"{{"intent":"config","changes":{changes}}}"#))? {
+        match parse(&format!(
+            r#"{{"intent":"config","requested_at":1,"changes":{changes}}}"#
+        ))? {
             Request::Config(c) => Ok(c.changes),
             _ => unreachable!(),
         }

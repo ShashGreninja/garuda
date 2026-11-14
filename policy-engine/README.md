@@ -40,21 +40,23 @@ anvil --version
 
 ## Try the wallet on anvil
 
-This runs everything as your own user, with no root and nothing installed:
+It runs as your own user, with no root and nothing to install:
 
 ```sh
 policy-engine/scripts/demo.sh
 ```
 
-It starts anvil on port 8545, creates a demo keystore (you choose its password) and gives it 10 test ETH. It then asks you to choose the policy password, starts the daemon on a private socket and opens the wallet. Everything lives in one temporary folder that is deleted when you quit; set `KEEP=1` to keep it. The script prints these commands to type in the wallet:
+The script starts anvil on port 8545 and creates a demo keystore. You choose its password, and the keystore gets 100 test ETH. Next you choose the policy password, and the script starts the daemon on a private socket. It seeds the daemon through that socket with the wallet `savings`, the payees rahul, anshika, parth and kabir with caps, six tags, and about 20 payments. The payments are single and batched. One is over a cap and goes through with the policy password, one goes to an unsaved address, and the set includes a weekly mandate and a deposit schedule whose first payment is made.
 
-```text
-add wallet savings <the keystore file it printed>
-add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
-pay vinay 0.01
-allow reads
-how much did I spend this week
+The script asks for both passwords once, for the seeding, and answers the engine's prompts with them. Then it prints a checklist of things to type and opens the wallet. The checklist is also saved in the temporary folder and printed again when you quit, since the wallet fills the screen. Everything lives in that folder and is deleted when you quit. Set `KEEP=1` to keep it.
+
+To send one real payment on Sepolia instead (the check before every PR), point it at a funded Foundry keystore:
+
+```sh
+KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 ```
+
+It seeds the same payees and tags, pays rahul 0.0001 ETH and prints the transaction hash. Set `RAHUL`, `ANSHIKA`, `PARTH`, `KABIR` and `STRANGER` to change the payee addresses (by default anvil's public dev accounts), and `POLICY_RPC_URL` to set the Sepolia RPC.
 
 You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
 

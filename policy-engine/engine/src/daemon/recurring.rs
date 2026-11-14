@@ -359,6 +359,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
                 amount_wei: p.amount_wei,
             })
             .collect(),
+        tags: Vec::new(),
     };
     let mut txs = pay::resolve_all(&as_pay, &payer, &store, net)?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
@@ -417,6 +418,11 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             weekly_cap_eth: t.weekly_cap_wei.map(fmt_eth),
             week_total_eth: fmt_eth(t.week_total_wei),
             over_cap: !t.cap_breaches.is_empty(),
+            // Recurring cycles aren't tagged yet (D91): the request's tags must be null.
+            tag: String::new(),
+            tag_source: "none".into(),
+            suggested_tag: None,
+            tag_is_new: false,
         })
         .collect();
     let record = json!({

@@ -1,0 +1,8 @@
+{
+  "intent": "status",
+  "requested_at": 1794571200,
+  "sections": [
+    "wallets",
+    "secrets"
+  ]
+}

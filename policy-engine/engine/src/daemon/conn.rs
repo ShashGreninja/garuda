@@ -54,6 +54,8 @@ pub struct Conn {
     dead: bool,
     /// The connecting user's login name (SO_PEERCRED), recorded as the approver.
     pub peer: Option<String>,
+    /// When the user last answered a prompt: the request's `decided_at` (D91).
+    pub decided_at: Option<u64>,
 }
 
 impl Conn {
@@ -66,6 +68,7 @@ impl Conn {
             prompts: 0,
             dead: false,
             peer,
+            decided_at: None,
         })
     }
 
@@ -139,6 +142,7 @@ impl Conn {
         let answer = loop {
             match self.read() {
                 Ok(Read::Msg(ToEngine::Answer { re: r, answer, .. })) if r == id => {
+                    self.decided_at = Some(crate::store::now());
                     break Ok(answer);
                 }
                 Ok(Read::Msg(other)) => {

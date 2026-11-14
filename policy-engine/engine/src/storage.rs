@@ -33,10 +33,11 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 5;
-/// The version `SCHEMA` itself creates; `V4` then `V5` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 6;
+/// The version `SCHEMA` itself creates; `V4`, `V5` then `V6` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
+const V5_VERSION: i64 = 5;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -230,6 +231,41 @@ DROP TABLE mandate_events;
 ALTER TABLE mandate_events_v5 RENAME TO mandate_events;
 "#;
 
+/// v6 (D91): one row per request the daemon parsed (`requests`, reads included), its
+/// metadata (`request_meta`, stored and never acted on), the tag each payee's payments
+/// default to (`payee_tags`), and two more moments of a payment: the block's time and when
+/// the engine settled it.
+const V6: &str = r#"
+ALTER TABLE transactions ADD COLUMN block_time INTEGER;
+ALTER TABLE transactions ADD COLUMN settled_at INTEGER;
+UPDATE transactions SET block_time = occurred_at WHERE schedule_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS requests (
+  run_id         TEXT PRIMARY KEY,
+  requested_at   INTEGER NOT NULL,
+  received_at    INTEGER NOT NULL,
+  decided_at     INTEGER,
+  intent         TEXT NOT NULL,
+  request_sha256 TEXT NOT NULL,
+  approver       TEXT,
+  code           TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_requests_time ON requests (received_at);
+
+CREATE TABLE IF NOT EXISTS request_meta (
+  run_id  TEXT NOT NULL REFERENCES requests(run_id),
+  meta_id INTEGER NOT NULL,
+  value   TEXT NOT NULL,
+  PRIMARY KEY (run_id, meta_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS payee_tags (
+  payee_address TEXT PRIMARY KEY,
+  tag_id        TEXT NOT NULL REFERENCES tags(tag_id),
+  linked_at     INTEGER NOT NULL
+) STRICT;
+"#;
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -288,6 +324,16 @@ pub struct Cycle<'a> {
     pub block_number: u64,
     pub block_hash: Option<&'a str>,
     pub block_time: u64,
+}
+
+/// A parsed request as the daemon received it.
+pub struct NewRequest<'a> {
+    pub run_id: &'a str,
+    pub requested_at: u64,
+    pub intent: &'a str,
+    pub sha256: &'a str,
+    pub approver: Option<&'a str>,
+    pub meta: &'a [(u16, String)],
 }
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -354,6 +400,8 @@ pub struct TxRow {
     /// …and which cycle of how many, 1-based, e.g. `3/12`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle: Option<String>,
+    /// The payment in a sentence (`log::summary`).
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -552,7 +600,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -569,11 +617,17 @@ impl Writer {
             ))
             .context("migrating the history to schema v4")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V5_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V5} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V5} PRAGMA user_version = {V5_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v5")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v6")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -737,7 +791,8 @@ impl Writer {
                gas_price_wei = COALESCE(?7, gas_price_wei),
                max_fee_per_gas_wei = COALESCE(?8, max_fee_per_gas_wei),
                gas_cost_wei = ?9,
-               total_cost_wei = ?10
+               total_cost_wei = ?10,
+               settled_at = ?11
              WHERE tx_id = ?1 AND status = 'pending'",
             params![
                 tx_id,
@@ -750,6 +805,7 @@ impl Writer {
                 max_fee_wei.map(|v| v.to_string()),
                 gas_cost.map(|v| v.to_string()),
                 total.map(|v| v.to_string()),
+                crate::store::now() as i64,
             ],
         )?;
         if changed == 0 {
@@ -782,8 +838,9 @@ impl Writer {
     /// Marks a reserved row abandoned: it was never broadcast, so it stops counting.
     pub fn abandon(&mut self, tx_id: &str) -> Result<()> {
         let changed = self.conn.execute(
-            "UPDATE transactions SET status = 'abandoned' WHERE tx_id = ?1 AND status = 'pending'",
-            params![tx_id],
+            "UPDATE transactions SET status = 'abandoned', settled_at = ?2
+             WHERE tx_id = ?1 AND status = 'pending'",
+            params![tx_id, crate::store::now() as i64],
         )?;
         if changed == 0 {
             bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
@@ -855,6 +912,92 @@ impl Writer {
         }
         lock_down(&self.path)?;
         Ok(tag)
+    }
+
+    /// The time of block `block` on `chain_id`, for every row it settled.
+    pub fn set_block_time(&mut self, chain_id: u64, block: u64, time: u64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE transactions SET block_time = ?3
+             WHERE chain_id = ?1 AND block_number = ?2 AND block_time IS NULL",
+            params![chain_id as i64, block as i64, time as i64],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// The active tag payments to `payee` default to, if the user linked one.
+    pub fn linked_tag(&self, payee: Address) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT l.tag_id FROM payee_tags l JOIN tags t ON t.tag_id = l.tag_id
+                 WHERE l.payee_address = ?1 AND t.is_active = 1",
+                params![format!("{payee:#x}")],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Links `payee` to `tag` (which must exist), or unlinks it with `None`.
+    pub fn link_tag(&mut self, payee: Address, tag: Option<&str>) -> Result<()> {
+        let addr = format!("{payee:#x}");
+        match tag {
+            Some(t) => {
+                if !self.tag_exists(t)? {
+                    bail!("there is no tag \"{t}\"");
+                }
+                self.conn.execute(
+                    "INSERT INTO payee_tags (payee_address, tag_id, linked_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(payee_address) DO UPDATE SET tag_id = ?2, linked_at = ?3",
+                    params![addr, t, crate::store::now() as i64],
+                )?
+            }
+            None => self.conn.execute(
+                "DELETE FROM payee_tags WHERE payee_address = ?1",
+                params![addr],
+            )?,
+        };
+        lock_down(&self.path)
+    }
+
+    /// Records a parsed request and its metadata as it arrives.
+    pub fn add_request(&mut self, r: &NewRequest<'_>) -> Result<()> {
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        dbtx.execute(
+            "INSERT INTO requests (run_id, requested_at, received_at, intent, request_sha256, approver)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                r.run_id,
+                r.requested_at as i64,
+                crate::store::now() as i64,
+                r.intent,
+                r.sha256,
+                r.approver
+            ],
+        )?;
+        for (id, value) in r.meta {
+            dbtx.execute(
+                "INSERT INTO request_meta (run_id, meta_id, value) VALUES (?1, ?2, ?3)",
+                params![r.run_id, *id as i64, value],
+            )?;
+        }
+        dbtx.commit()?;
+        lock_down(&self.path)
+    }
+
+    /// How a request ended, and when the user last answered one of its prompts.
+    pub fn finish_request(
+        &mut self,
+        run_id: &str,
+        code: &str,
+        decided_at: Option<u64>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE requests SET code = ?2, decided_at = ?3 WHERE run_id = ?1",
+            params![run_id, code, decided_at.map(|t| t as i64)],
+        )?;
+        lock_down(&self.path)
     }
 
     /// One-time import of `store.json`'s old write-ahead ledger, so the weekly cap survives
@@ -1146,13 +1289,13 @@ impl Writer {
                confirmations, status, payer_wallet_name, payer_address, payee_address,
                payee_name, payee_name_source, asset_type, amount_atomic, total_cost_wei,
                occurred_at, created_at, overridden, policy_version, approval_decision,
-               approver, schedule_id, cycle, due_at
+               approver, schedule_id, cycle, due_at, block_time, settled_at
              ) VALUES (
                ?1, ?2, ?3, ?4, ?2, ?5, ?6,
                1, 'sent', ?7, ?8, ?9,
                ?10, ?11, 'native', ?12, ?12,
                ?13, ?14, ?15, ?16, 'auto',
-               ?17, ?18, ?19, ?20
+               ?17, ?18, ?19, ?20, ?13, ?14
              )",
             params![
                 id,
@@ -1357,6 +1500,7 @@ impl Reader {
                 memo: r.get("memo")?,
                 mandate: r.get("mandate")?,
                 cycle: r.get("cycle")?,
+                summary: String::new(),
             })
         })?;
 
@@ -1385,6 +1529,16 @@ impl Reader {
             row.mandate = clean_opt(row.mandate);
             row.amount_display =
                 display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+            row.summary = crate::log::summary(
+                &row.status,
+                &row.amount_display,
+                row.payee_name.as_deref().unwrap_or(&row.payee_address),
+                &row.payer_wallet_name,
+                &row.network_name,
+                &row.tags,
+                row.mandate.as_deref().zip(row.cycle.as_deref()),
+                row.overridden,
+            );
             out.push(row);
         }
         Ok(out)
@@ -1999,7 +2153,7 @@ mod tests {
             .unwrap();
         }
         let mut w = Writer::open(&path).unwrap();
-        assert_eq!(schema_version(&w.conn).unwrap(), 5);
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
         let kept: (String, Option<String>) = w
             .conn
             .query_row(
@@ -2059,7 +2213,7 @@ mod tests {
             assert_eq!(schema_version(&conn).unwrap(), 3);
         }
         let mut w = Writer::open(&path).unwrap();
-        assert_eq!(schema_version(&w.conn).unwrap(), 5);
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
         let (cycle, due): (Option<i64>, Option<i64>) = w
             .conn
             .query_row(

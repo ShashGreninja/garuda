@@ -1,0 +1,7 @@
+{
+  "intent": "network",
+  "requested_at": 1794571200,
+  "action": "use",
+  "network": "ephemery",
+  "rpc": "ours"
+}
