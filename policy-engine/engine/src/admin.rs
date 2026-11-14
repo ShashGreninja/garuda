@@ -155,6 +155,7 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
                 address: input::address(&address)?,
                 tx_cap_wei: optional_eth(tx_cap)?,
                 weekly_cap_wei: optional_eth(weekly_cap)?,
+                ens: None,
             };
             let saved = format!("Saved payee \"{}\" = {}", payee.name, payee.address);
             save_new_payee(&mut store, payee)?;

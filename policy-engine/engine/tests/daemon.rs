@@ -651,6 +651,42 @@ fn daemon_end_to_end() {
         }),
     );
     assert_eq!(t["rows"][0], json!([1]), "{t}");
+
+    // ENS (D99). Anvil has no ENS, and a name is only looked up on Sepolia: an unsaved one
+    // is refused here, and so is saving one. A payee saved from a name pays from its kept
+    // address on any network, and the card says so.
+    let ens_pay = |who: &str| json!({"intent": "pay", "payer": "savings", "payees": [who], "amounts": ["0.001"]});
+    let (_, code, _) = done(c.submit(ens_pay("nobody.eth")));
+    assert_eq!(code, "unsupported");
+    let (_, code, _) = done(c.submit(json!({"intent": "config", "changes": [
+        {"change": "payee_add", "ens": "nobody.eth"}
+    ]})));
+    assert_eq!(code, "unsupported");
+    {
+        let mut store =
+            policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
+        let v = store
+            .data
+            .payees
+            .iter_mut()
+            .find(|p| p.name == "vinay")
+            .unwrap();
+        v.ens = Some("vinay.eth".into());
+        store.save().unwrap();
+    }
+    let p = c.submit(ens_pay("Vinay.eth"));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("expected a card, got {p:?}")
+    };
+    assert_eq!(card.payments[0].payee_name.as_deref(), Some("vinay"));
+    assert!(card.payments[0].saved, "the saved payee's caps apply");
+    assert!(
+        card.notes[0].starts_with("vinay.eth is the saved payee \"vinay\"")
+            && card.notes[0].contains("isn't looked up again"),
+        "{:?}",
+        card.notes
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
     // Stored once by content, readable only by the engine; the socket never gives the path.
     let sha = tx["attachments"][0]["sha256"].as_str().unwrap();
     assert_eq!(

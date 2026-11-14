@@ -32,3 +32,6 @@ pub mod storage;
 pub mod config;
 pub mod daemon;
 pub mod query;
+
+// policy-engine-daemon-features (ENS names as payees, D99)
+pub mod ens;

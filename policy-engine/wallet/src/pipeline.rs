@@ -155,7 +155,7 @@ fn decimal(s: &str) -> Option<i128> {
 pub const HELP: &str = "Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
-  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
+  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]   add payee alice alice.eth   pay alice.eth 0.01 (ENS, Sepolia)
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
   caps   payees   how much did I spend this week [to vinay] [on rent]
@@ -306,8 +306,14 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["help"] | ["?"] => Reply::Chat(HELP.into()),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
-        ["add", "payee", name, _addr, ..] => {
-            let mut change = json!({"change": "payee_add", "name": name, "address": orig[3]});
+        ["add", "payee", name, addr, ..] => {
+            // An ENS name is looked up by the engine, on Sepolia (D99).
+            let field = if addr.ends_with(".eth") {
+                "ens"
+            } else {
+                "address"
+            };
+            let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
             if let Some(c) = after(&w, &["weekly", "cap"]) {
                 change["weekly_cap"] = json!(c);
             }
@@ -693,6 +699,15 @@ mod tests {
             (
                 "rate eth usdc",
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
+            ),
+            (
+                "add payee alice Alice.eth weekly cap 1",
+                json!({"intent":"config","changes":[{"change":"payee_add","name":"alice",
+                    "ens":"Alice.eth","weekly_cap":"1"}]}),
+            ),
+            (
+                "pay alice.eth 0.01",
+                json!({"intent":"pay","payer":"savings","payees":["alice.eth"],"amounts":["0.01"]}),
             ),
             (
                 "add wallet travel",

@@ -38,13 +38,14 @@ The rules for `payer`, a payee and an amount, used by every intent (section 2). 
 ### `payee` classification
 
 - **Starts with `0x` or `0X`:** an address. It must be exactly 40 hex characters, either valid EIP-55 or all lowercase. A malformed value is **rejected**, never treated as a name (D5, D25).
+- **Contains a `.`:** an ENS name (policy engine D99). Only ASCII `.eth` names: lowercase labels of `[a-z0-9-]`, 1 to 63 characters each, no `-` at either end, at most 255 bytes in all; anything else with a dot is rejected, never looked up. The engine uses a payee saved from that name (its address kept from when it was saved, on any network), or looks the name up on Sepolia's ENS; on another network an unsaved name is answered `unsupported`. The card shows the address it resolved to and whether the address's primary name agrees.
 - **Otherwise:** a name.
 
 ### Name rules (`payer`, and `payee` when it is a name)
 
 - 1 to 32 characters after trimming, matching `[a-z0-9 _-]`.
 - Compared case-insensitively and never fuzzy-matched.
-- ENS names such as `alice.eth` are rejected (the `.` fails the character set).
+- A name never holds a `.`, so an ENS name such as `alice.eth` is never a payee name; it is classified as ENS above.
 - The engine trims and lowercases before checking, so it accepts `Savings`. The pipeline must still emit the canonical form (trimmed, lowercase); its pydantic pattern below is stricter on purpose.
 
 ### What the engine does with it
@@ -183,7 +184,7 @@ A `config` request proposes changes to saved payees and tags. The engine applies
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
-| `payee_add` | `name`, `address`, optional `tx_cap`, optional `weekly_cap` | Always (a saved payee looks trusted on the approval screen, D69) |
+| `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`. With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D99) | Always (a saved payee looks trusted on the approval screen, D69) |
 | `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
 | `payee_remove` | `name` | When the payee has a cap |
 | `tag_add` | `name` | Never |
@@ -310,8 +311,8 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 | Path | What | Status | Owner |
 |---|---|---|---|
 | `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
-| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags` and `config-tag-link` | Live (`cargo test`) | Both |
-| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected, each for the reason its name gives (the test checks the error): list lengths that differ (`pay`, `recurring`, `tags`, `assets`), a duplicate payee, a recurring amount above its cap, an unknown config change, a meta ID out of range, a meta object value, a bad `swap.exact`, an unknown `status` section, `revoke` with mandates | Live (`cargo test`) | Both |
+| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags`, `pay-ens`, `config-tag-link` and `config-payee-ens` | Live (`cargo test`) | Both |
+| `pipeline-outputs/invalid/<case>.json` | Files that must be rejected, each for the reason its name gives (the test checks the error): list lengths that differ (`pay`, `recurring`, `tags`, `assets`), a duplicate payee, a recurring amount above its cap, an unknown config change, a meta ID out of range, a meta object value, a bad `swap.exact`, an unknown `status` section, `revoke` with mandates, a `wallet` request carrying a keystore path, an ENS name that isn't `.eth`, a `payee_add` with both `address` and `ens` | Live (`cargo test`) | Both |
 | `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
 | `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
 | `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Live | Engine |

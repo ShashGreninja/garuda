@@ -147,7 +147,7 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"rate","base":"ETH","quote":"USDC","amount":"1"}}
 
 A <change> is one of:
-{{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}
+{{"change":"payee_add","name":"<name>","address":"0x...","tx_cap":"<ETH>"|null,"weekly_cap":"<ETH>"|null}}   (or "ens":"<name>.eth" instead of "address")
 {{"change":"payee_set_cap","name":"<name>","tx_cap":"<ETH or none>","weekly_cap":"<ETH or none>"}}  (leave out a cap that doesn't change)
 {{"change":"payee_remove","name":"<name>"}}
 {{"change":"tag_add","name":"<name>"}}
@@ -157,6 +157,7 @@ A <change> is one of:
 Rules:
 - Lists in one request line up: payees[i] gets amounts[i] (and tags[i], starts[i], ...).
 - Use a payee's saved name when the user names one. Never invent an address; use one only if the user typed it.
+- An ENS name the user typed (ending in .eth, like alice.eth) may stand in for an address in "payees" and in payee_add as "ens" instead of "address" (the name is then optional). The engine looks it up on Sepolia and shows the address on the card. Never write an ENS name the user didn't type.
 - Tags: tags[i] is your suggestion for what payment i is for, a short lowercase name. Prefer an existing tag; you may suggest a new one, and the user confirms or changes it on the approval card. Use null when nothing is said about the purpose. Recurring requests take no tags.
 - "How much / when / how many" questions are "insight". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
 - "Show / list my payments" is "history". Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.

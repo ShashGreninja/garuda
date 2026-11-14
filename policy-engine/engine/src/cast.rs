@@ -478,6 +478,25 @@ pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// `cast resolve-name`: the address an ENS name points to on this network's ENS (D99). The
+/// name passed `ens::name`, so it is plain ASCII; it goes in argv like any other argument.
+pub fn resolve_name(net: &Network, name: &str) -> Result<Address> {
+    let out = cast(net, &["resolve-name", name]).context("looking up the ENS name")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .parse()
+        .with_context(|| format!("cast resolve-name returned {:?}", text.trim()))
+}
+
+/// `cast lookup-address`: the address's primary ENS name, `None` when it has none.
+pub fn lookup_address(net: &Network, who: Address) -> Result<Option<String>> {
+    match cast(net, &["lookup-address", &who.to_string()]) {
+        Ok(out) => Ok(non_empty(&out.stdout)),
+        Err(e) if format!("{e:#}").contains("not found") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The payer's next nonce, counting transactions still in the mempool (the daemon's pay flow).
 pub fn nonce(net: &Network, who: Address) -> Result<u64> {
     u64_out(

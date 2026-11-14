@@ -13,6 +13,8 @@ pub enum Lookup {
     Saved(Payee),
     UnknownName(String),
     UnknownAddress(Address),
+    /// An ENS name no payee was saved from: the daemon looks it up (D99).
+    UnknownEns(String),
 }
 
 pub fn lookup(payee: &PayeeRef, data: &Data) -> Lookup {
@@ -25,6 +27,10 @@ pub fn lookup(payee: &PayeeRef, data: &Data) -> Lookup {
             .payee_by_address(*a)
             .cloned()
             .map_or(Lookup::UnknownAddress(*a), Lookup::Saved),
+        PayeeRef::Ens(n) => data
+            .payee_by_ens(n)
+            .cloned()
+            .map_or_else(|| Lookup::UnknownEns(n.clone()), Lookup::Saved),
     }
 }
 
@@ -110,6 +116,9 @@ fn resolve_payee(payee: &PayeeRef, store: &mut Store) -> Result<(Address, Option
             eprintln!("{addr} isn't in your payee list.");
             (addr, offer_add(store, addr, None)?)
         }
+        Lookup::UnknownEns(n) => {
+            bail!("{n} isn't a saved payee; the CLI doesn't look up ENS names (the wallet does)")
+        }
     })
 }
 
@@ -140,6 +149,7 @@ fn offer_add(store: &mut Store, addr: Address, name: Option<&str>) -> Result<Opt
                 address: addr,
                 tx_cap_wei: prompt::ask_cap("Per-transaction cap")?,
                 weekly_cap_wei: prompt::ask_cap("Weekly cap (rolling 7 days)")?,
+                ens: None,
             };
             admin::save_new_payee(store, payee.clone())?;
             Ok(Some(payee))
@@ -159,13 +169,25 @@ mod tests {
             address: Address::repeat_byte(0xa),
             tx_cap_wei: Some(U256::from(5u64)),
             weekly_cap_wei: Some(U256::from(9u64)),
+            ens: None,
         });
         d
     }
 
     #[test]
     fn lookup_rows() {
-        let d = data();
+        let mut d = data();
+        d.payees[0].ens = Some("alice.eth".into());
+        assert_eq!(
+            lookup(&PayeeRef::Ens("alice.eth".into()), &d),
+            Lookup::Saved(d.payees[0].clone()),
+            "a saved ENS payee keeps its address"
+        );
+        assert_eq!(
+            lookup(&PayeeRef::Ens("bob.eth".into()), &d),
+            Lookup::UnknownEns("bob.eth".into())
+        );
+        d.payees[0].ens = None;
         let alice = d.payees[0].clone();
         assert_eq!(
             lookup(&PayeeRef::Name("alice".into()), &d),

@@ -38,3 +38,8 @@
 
 - **Choice:** the pipeline may emit `{"intent":"wallet","action":"add"|"create","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D98) when the user asks to add or make a wallet. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
 - **Reason:** the user asked for wallets to be added from a prompt, without letting the model choose which file the engine reads.
+
+### D10. ENS names as payees (2026-11-15)
+
+- **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D99). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
+- **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.

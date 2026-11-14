@@ -514,8 +514,40 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
-    let (mut new, lines, tags, links) =
+    // A payee saved from an ENS name is looked up now, on Sepolia only, and keeps that
+    // address (D99). The confirm says how it was resolved.
+    let mut ens_lines = Vec::new();
+    let mut req = req.clone();
+    for change in &mut req.changes {
+        if let crate::types::ConfigChange::PayeeAddEns {
+            name,
+            ens,
+            tx_cap_wei,
+            weekly_cap_wei,
+        } = change
+        {
+            let r = crate::ens::resolve(&ctx.net, ens).map_err(|e| {
+                let code = if ctx.net.chain_id == crate::ens::SEPOLIA {
+                    "bad_request"
+                } else {
+                    "unsupported"
+                };
+                stop(code, format!("{e:#}"))
+            })?;
+            ens_lines.push(r.line());
+            *change = crate::types::ConfigChange::PayeeAdd {
+                name: name.clone(),
+                address: r.address,
+                tx_cap_wei: *tx_cap_wei,
+                weekly_cap_wei: *weekly_cap_wei,
+                ens: Some(r.name),
+            };
+        }
+    }
+    let req = &req;
+    let (mut new, mut lines, tags, links) =
         config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    lines.extend(ens_lines.into_iter().map(|l| (l, false)));
     // A link needs its tag to exist, or to be added by this same request.
     let mut history = storage::Writer::open(&ctx.db_path)?;
     for (_, tag) in &links {

@@ -296,6 +296,10 @@ pub fn status(
                         .find(|q| &q.name == n)
                         .map(|q| q.address)
                         .with_context(|| format!("no payee called \"{n}\"")),
+                    PayeeRef::Ens(n) => data
+                        .payee_by_ens(n)
+                        .map(|q| q.address)
+                        .with_context(|| format!("no payee was saved from {n}")),
                 })
                 .collect::<Result<_>>()?,
         )
@@ -685,6 +689,7 @@ mod tests {
             address: a,
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
+            ens: None,
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {

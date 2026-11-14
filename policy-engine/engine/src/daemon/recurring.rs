@@ -361,7 +361,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             .collect(),
         tags: Vec::new(),
     };
-    let mut txs = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net)?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {
@@ -389,7 +389,8 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             count: m.cycles,
         })
         .collect();
-    let mut schedule = Vec::new();
+    // How each ENS name was resolved (D99) goes first on either method's card.
+    let mut schedule = ens_lines;
     let mut lifetime = U256::ZERO;
     for (m, t) in file.mandates.iter().zip(&txs) {
         let all = m.amount_wei.saturating_mul(U256::from(m.cycles));

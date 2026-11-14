@@ -148,6 +148,16 @@ pub enum ConfigChange {
         address: Address,
         tx_cap_wei: Option<U256>,
         weekly_cap_wei: Option<U256>,
+        /// The ENS name the address was looked up from, kept with the payee (D99).
+        ens: Option<String>,
+    },
+    /// `payee_add` with `ens` instead of `address`: the daemon looks it up on Sepolia and
+    /// turns it into a `PayeeAdd` before the confirm (D99).
+    PayeeAddEns {
+        name: String,
+        ens: String,
+        tx_cap_wei: Option<U256>,
+        weekly_cap_wei: Option<U256>,
     },
     /// `None` = leave unchanged, `Some(None)` = remove the cap, `Some(Some(x))` = set it.
     PayeeSetCap {
@@ -238,6 +248,8 @@ pub enum Every {
 pub enum PayeeRef {
     Name(String),
     Address(Address),
+    /// An ASCII `.eth` name (`ens::name`), looked up on Sepolia only unless saved (D99).
+    Ens(String),
 }
 
 /// A transaction with every name resolved and every cap number filled in.

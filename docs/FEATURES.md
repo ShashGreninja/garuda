@@ -39,6 +39,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| Pay or save a payee by ENS name | Live | `payees[]` and `payee_add.ens`; `ens.rs` | ASCII `.eth` only (INADEQUACIES #60); looked up on Sepolia only; a saved one keeps its address (D99) |
 | Add a wallet or create a new one from a prompt | Live | `wallet` intent; `daemon/wallet.rs` | Only the name comes from the prompt; the user picks the keystore file or chooses the new key's password (D98) |
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |

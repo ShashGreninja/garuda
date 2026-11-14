@@ -6,7 +6,7 @@
 //! (`input::name`) and checksummed addresses.
 
 use alloy_primitives::{Address, U256};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 
 use crate::admin::loosens;
 use crate::input::fmt_eth;
@@ -39,6 +39,11 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                 .find(|q| &q.name == n)
                 .map(|q| (q.address, format!("\"{n}\" ({})", q.address)))
                 .ok_or_else(|| anyhow!("no payee called \"{n}\"")),
+            // Only a saved one: a link never looks a name up (D99).
+            PayeeRef::Ens(n) => d
+                .payee_by_ens(n)
+                .map(|q| (q.address, format!("\"{}\" ({n}, {})", q.name, q.address)))
+                .ok_or_else(|| anyhow!("no payee was saved from {n}")),
         }
     };
     for c in &req.changes {
@@ -48,21 +53,30 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                 address,
                 tx_cap_wei,
                 weekly_cap_wei,
+                ens,
             } => {
                 new.add_payee(Payee {
                     name: name.clone(),
                     address: *address,
                     tx_cap_wei: *tx_cap_wei,
                     weekly_cap_wei: *weekly_cap_wei,
+                    ens: ens.clone(),
                 })?;
+                let from = ens
+                    .as_deref()
+                    .map(|e| format!(" (from {e}, kept as this address)"))
+                    .unwrap_or_default();
                 (
                     format!(
-                        "Add payee \"{name}\" = {address}, per-tx cap {}, weekly cap {}",
+                        "Add payee \"{name}\" = {address}{from}, per-tx cap {}, weekly cap {}",
                         cap(*tx_cap_wei),
                         cap(*weekly_cap_wei)
                     ),
                     true,
                 )
+            }
+            ConfigChange::PayeeAddEns { ens, .. } => {
+                bail!("{ens} must be looked up before it can be saved; the daemon does that")
             }
             ConfigChange::PayeeSetCap {
                 name,
@@ -132,6 +146,7 @@ mod tests {
             address: Address::repeat_byte(2),
             tx_cap_wei: Some(U256::from(10u64)),
             weekly_cap_wei: None,
+            ens: None,
         })
         .unwrap();
         d
@@ -156,6 +171,7 @@ mod tests {
                     address: Address::repeat_byte(3),
                     tx_cap_wei: None,
                     weekly_cap_wei: None,
+                    ens: None,
                 },
                 true,
             ),
@@ -202,6 +218,7 @@ mod tests {
                 address: Address::repeat_byte(2), // bob's address
                 tx_cap_wei: None,
                 weekly_cap_wei: None,
+                ens: None,
             },
         ] {
             assert!(preview(&d, &req(vec![c])).is_err());

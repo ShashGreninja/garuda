@@ -65,6 +65,7 @@ impl Mandate {
         let payee = match &self.payee {
             PayeeRef::Name(n) => format!("name:{n}"),
             PayeeRef::Address(a) => format!("addr:{a}"),
+            PayeeRef::Ens(n) => format!("ens:{n}"),
         };
         let every = match self.every {
             Every::Days(d) => format!("{d}d"),
@@ -120,6 +121,7 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
                 let h = alloy_primitives::hex::encode(a.as_slice());
                 format!("addr-{}{}", &h[..8], &h[36..])
             }
+            PayeeRef::Ens(n) => n.replace('.', "_"),
         };
         if !seen.insert(id.clone()) {
             bail!("payees[{i}]: derived mandate id {id:?} is not unique");

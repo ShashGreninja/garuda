@@ -50,7 +50,7 @@ pub fn run(
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let files = check_files(attachments)?;
 
-    let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
+    let (mut txs, ens_lines) = resolve_all(&req, &payer, &store, &ctx.net)?;
     // What live mandates can still collect counts toward the week like a payment (D85).
     for tx in &mut txs {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
@@ -114,6 +114,8 @@ pub fn run(
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
+    // How each ENS name was resolved, engine-written (D99), before the batching notes.
+    card.notes.splice(0..0, ens_lines);
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         sign_all(key, &unsigned)
     })?;
@@ -232,16 +234,28 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
 /// password, through a `config` request); a bare address is a one-off payee with no cap.
+/// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
+/// up now on Sepolia only (D99); a looked-up address that belongs to a saved payee pays that
+/// payee, caps included. The second list is the card's lines about the ENS names.
 pub(super) fn resolve_all(
     req: &PayRequest,
     payer: &Payer,
     store: &Store,
     net: &Network,
-) -> Result<Vec<ResolvedTx>, Stop> {
+) -> Result<(Vec<ResolvedTx>, Vec<String>), Stop> {
     let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
+    let mut ens_lines = Vec::new();
     for p in &req.payments {
         let (address, saved) = match resolve::lookup(&p.payee, &store.data) {
-            resolve::Lookup::Saved(p) => (p.address, Some(p)),
+            resolve::Lookup::Saved(s) => {
+                if let crate::types::PayeeRef::Ens(n) = &p.payee {
+                    ens_lines.push(format!(
+                        "{n} is the saved payee \"{}\" at {}, the address it was saved with; it isn't looked up again.",
+                        s.name, s.address
+                    ));
+                }
+                (s.address, Some(s))
+            }
             resolve::Lookup::UnknownName(name) => {
                 return Err(stop(
                     "unknown_payee",
@@ -249,6 +263,25 @@ pub(super) fn resolve_all(
                 ));
             }
             resolve::Lookup::UnknownAddress(a) => (a, None),
+            resolve::Lookup::UnknownEns(name) => {
+                let r = crate::ens::resolve(net, &name).map_err(|e| {
+                    let code = if net.chain_id == crate::ens::SEPOLIA {
+                        "unknown_payee"
+                    } else {
+                        "unsupported"
+                    };
+                    stop(code, format!("{e:#}"))
+                })?;
+                ens_lines.push(r.line());
+                let saved = store.data.payee_by_address(r.address).cloned();
+                if let Some(s) = &saved {
+                    ens_lines.push(format!(
+                        "{} is the saved payee \"{}\": its caps apply.",
+                        r.address, s.name
+                    ));
+                }
+                (r.address, saved)
+            }
         };
         if txs.iter().any(|t| t.payee_address == address) {
             return Err(stop(
@@ -266,7 +299,7 @@ pub(super) fn resolve_all(
             store::now(),
         ));
     }
-    Ok(txs)
+    Ok((txs, ens_lines))
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
