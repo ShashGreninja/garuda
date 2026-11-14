@@ -241,13 +241,15 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
         ],
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
-    let hash = cast::publish(net, &signed[0])?;
+    let mut history = storage::Writer::open(&ctx.db_path)?;
+    let hash = super::publish(net, &mut history, &signed[0], None, "batch_payer_deploy")?;
     let receipt = cast::wait_receipt(net, &hash, RECEIPT_TRIES).map_err(|e| {
         stop(
             "unknown_outcome",
             format!("the BatchPayer deploy {hash} has no receipt yet ({e:#}); try again later"),
         )
     })?;
+    history.save_receipt(net.chain_id, &receipt)?;
     if !receipt.success {
         return Err(stop(
             "not_sent",

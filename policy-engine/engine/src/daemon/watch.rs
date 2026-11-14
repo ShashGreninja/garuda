@@ -329,7 +329,7 @@ fn replace(
     let hash = cast::raw_tx_hash(signed)?;
     let kind = if cancel { "cancel" } else { "speed_up" };
     history.add_broadcast(first, &hash, kind, signed)?;
-    if let Err(e) = cast::publish(net, signed) {
+    if let Err(e) = super::publish(net, history, signed, None, kind) {
         if let Ok(false) = cast::knows_tx(net, &hash) {
             history.drop_broadcast(&hash)?;
             return Err(stop("not_sent", format!("{e:#}")));

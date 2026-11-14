@@ -423,6 +423,7 @@ impl Store {
                 gas_used: 0,
                 gas_price_wei: None,
                 success: false,
+                raw: None,
             },
         )
     }

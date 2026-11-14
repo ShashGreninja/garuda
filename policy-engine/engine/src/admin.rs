@@ -326,6 +326,7 @@ pub fn clear_pending(network: &str, path: &Path) -> Result<()> {
         gas_used: 0,
         gas_price_wei: None,
         success: paid,
+        raw: None,
     };
     for e in pending {
         let who = store.data.payee_by_address(e.payee).map_or_else(

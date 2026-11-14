@@ -363,7 +363,7 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 | `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
 | `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending}`, on the active network |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
-| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` and `payee_tags` (D86, D91) |
+| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta`, `payee_tags`, `receipts`, `node_errors` and `responses` (D86, D91, policy engine D96) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. At most 1000 rows |
 
 **Analytics flow (the pipeline's side):**

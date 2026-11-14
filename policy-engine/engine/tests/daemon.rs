@@ -551,6 +551,39 @@ fn daemon_end_to_end() {
         }),
     );
     assert_eq!(t["rows"][0], json!(["pay", "ok", 1, 1, 1]), "{t}");
+    // What the chain and the engine answered is kept (D96): the receipt, readable on `tx`
+    // and raw in `receipts`, and the `done` with the request it ran.
+    let lines = tx["receipt"].as_array().expect("receipt lines");
+    assert!(
+        lines[0].as_str().unwrap().starts_with("Mined in block ")
+            && lines[0].as_str().unwrap().ends_with(", succeeded."),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.as_str().unwrap().starts_with("Gas: 21,000 used"))
+    );
+    assert_eq!(tx["node_errors"], json!([]));
+    let (_, _, t) = done(c.query(Query::Sql {
+        sql: format!(
+            "SELECT count(*) FROM receipts WHERE tx_hash = '{hash}' AND length(raw) > 100"
+        ),
+    }));
+    assert_eq!(t["rows"][0], json!([1]), "{t}");
+    let (_, _, responses) = done(c.query(Query::Responses { limit: 1 }));
+    assert_eq!(responses[0]["kind"], "submit", "{responses}");
+    assert_eq!(responses[0]["code"], "ok");
+    assert_eq!(responses[0]["message"], "sent 1 payment(s)");
+    let (_, _, t) = done(
+        c.query(Query::Sql {
+            sql: "SELECT count(*) FROM responses s JOIN requests r \
+              ON s.run_ids = '[\"' || r.run_id || '\"]' \
+              WHERE r.intent = 'pay' AND s.data LIKE '%tx_hash%'"
+                .into(),
+        }),
+    );
+    assert_eq!(t["rows"][0], json!([1]), "{t}");
     // Stored once by content, readable only by the engine; the socket never gives the path.
     let sha = tx["attachments"][0]["sha256"].as_str().unwrap();
     assert_eq!(

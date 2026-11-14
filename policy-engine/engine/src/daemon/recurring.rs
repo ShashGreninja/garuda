@@ -256,7 +256,7 @@ pub(super) fn send_all(
         let hash = cast::raw_tx_hash(raw)?;
         history.add_broadcast(&hash, &hash, "original", raw)?;
         history.set_meta(&tx_key(&hash), &record.to_string())?;
-        if let Err(e) = cast::publish(net, raw) {
+        if let Err(e) = super::publish(net, history, raw, None, "recurring") {
             if let Ok(false) = cast::knows_tx(net, &hash) {
                 history.drop_broadcast(&hash)?;
                 return Err(stop("not_sent", format!("{what}: {e:#}")));
@@ -1036,6 +1036,9 @@ fn apply(
             *n - 1
         };
         let receipt = cast::receipt(net, &l.tx_hash).ok();
+        if let Some(r) = &receipt {
+            history.save_receipt(net.chain_id, r)?;
+        }
         let row = storage::MandateRow {
             chain_id: net.chain_id,
             payer_address: payer_hex.clone(),
@@ -1079,7 +1082,11 @@ fn apply(
             _ => return Ok(0),
         };
         let rec = record_of(history, &l.tx_hash)?;
-        let cost = cast::receipt(net, &l.tx_hash).ok().map(|r| gas_cost(&r));
+        let receipt = cast::receipt(net, &l.tx_hash).ok();
+        if let Some(r) = &receipt {
+            history.save_receipt(net.chain_id, r)?;
+        }
+        let cost = receipt.as_ref().map(gas_cost);
         history.mandate_event(
             key,
             id,

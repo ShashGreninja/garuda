@@ -282,23 +282,69 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             } else {
                 ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step))
             };
-            c.done(&id, r);
+            respond(c, ctx, &id, "submit", r);
         }
         ToEngine::Sequence { id, steps } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
             let r = ctx.request().and_then(|ctx| sequence(c, &ctx, &id, &steps));
-            c.done(&id, r);
+            respond(c, ctx, &id, "sequence", r);
         }
         ToEngine::Admin { id, op } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
             let r = admin(c, ctx, &id, op);
-            c.done(&id, r);
+            respond(c, ctx, &id, "admin", r);
         }
         ToEngine::Answer { id, .. } => c.done(
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
     }
+}
+
+/// Sends the `done` of a `submit`, `sequence` or `admin` message and records it in
+/// `responses` with the requests it ran (D96). A failed record is logged; it never changes
+/// the answer.
+fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
+    let runs = std::mem::take(&mut c.runs);
+    let (ok, code, message, data) = match &r {
+        Ok((m, d)) => (true, "ok", m.as_str(), d),
+        Err(s) => (false, s.code, s.message.as_str(), &s.data),
+    };
+    let logged = storage::Writer::open(&ctx.db_path).and_then(|mut h| {
+        h.add_response(&storage::NewResponse {
+            re,
+            kind,
+            run_ids: &runs,
+            peer: c.peer.as_deref(),
+            ok,
+            code,
+            message,
+            data,
+        })
+    });
+    if let Err(e) = logged {
+        eprintln!("request {re}: could not record the response: {e:#}");
+    }
+    c.done(re, r);
+}
+
+/// `cast publish`, recording the node's error with the transaction's hash when it fails
+/// (D96). `stage` names what was being sent (`payment`, `speed_up`, ...).
+pub(crate) fn publish(
+    net: &Network,
+    history: &mut storage::Writer,
+    raw: &str,
+    run: Option<&str>,
+    stage: &str,
+) -> Result<String> {
+    cast::publish(net, raw).inspect_err(|e| {
+        let hash = cast::raw_tx_hash(raw).ok();
+        if let Err(w) =
+            history.node_error(net.chain_id, hash.as_deref(), run, stage, &format!("{e:#}"))
+        {
+            eprintln!("recording a node error: {w:#}");
+        }
+    })
 }
 
 fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
@@ -317,6 +363,7 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         meta: &parsed.meta,
     })?;
     c.decided_at = None;
+    c.runs.push(run.clone());
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     if let Err(e) = (storage::Writer::open(&ctx.db_path))

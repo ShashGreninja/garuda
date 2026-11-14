@@ -468,6 +468,7 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
             .or_else(|| v.get("gasPrice"))
             .and_then(|p| json_u256(p).ok()),
         success: json_u64(status)? != 0,
+        raw: Some(text.trim().to_string()),
     })
 }
 

@@ -28,3 +28,8 @@
 
 - **Choice:** a conditional prompt becomes one plan with `if` items (a read: a wallet's balance, a payee's weekly cap left, or the first cell of an insight query; a comparison; `then` and `else` items). The interpreter runs the read, compares exact decimals and sends only the chosen branch; the value is shown to the user and never returned to the model. The Groq stub (`wallet/src/llm.rs`) does this today as `{"plan": [...]}`, `parts` kept as an alias. The system prompt now states today's date, how to turn "until <date>" into `counts`, and what the engine does (caps, cards, passwords, reads, what answers `unsupported`).
 - **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today). D6 is on `policy-engine-daemon-access`.
+
+### D8. The history schema lists three more tables (2026-11-15)
+
+- **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D96, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
+- **Reason:** the engine now keeps receipts, node errors and its own answers; the user asked for them to be logged and readable.

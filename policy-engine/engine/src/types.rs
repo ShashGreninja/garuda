@@ -297,4 +297,7 @@ pub struct Receipt {
     pub gas_price_wei: Option<U256>,
     /// False when the transaction was mined but reverted.
     pub success: bool,
+    /// The receipt JSON as the node or cast printed it, when it came from one (D96). Stored
+    /// in the history's `receipts` table; never parsed again for policy.
+    pub raw: Option<String>,
 }

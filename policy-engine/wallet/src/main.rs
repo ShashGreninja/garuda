@@ -101,6 +101,8 @@ enum Kind {
     Tx,
     Tags,
     Mandates,
+    /// The engine's latest answers (`responses`, D96).
+    Responses,
     /// A `status` read intent.
     Status,
     /// Shown as indented JSON (`context`, `recent`).
@@ -488,6 +490,7 @@ impl App {
                     Query::Tags => Kind::Tags,
                     Query::Mandates => Kind::Mandates,
                     Query::Context | Query::Recent { .. } => Kind::Json,
+                    Query::Responses { .. } => Kind::Responses,
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -806,6 +809,7 @@ impl App {
                     Some(Kind::Tx) => show_tx(&data),
                     Some(Kind::Tags) => show_tags(&data),
                     Some(Kind::Mandates) => show_mandates(&data),
+                    Some(Kind::Responses) => show_responses(&data),
                     Some(Kind::Status) => show_status(&data),
                     Some(Kind::Json) => serde_json::to_string_pretty(&data).unwrap_or(message),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
@@ -1539,7 +1543,8 @@ fn show_log(rows: &Value) -> String {
     }
 }
 
-/// One payment and its attachments' names.
+/// One payment, its attachments' names, and what the chain answered: the receipt and any
+/// node errors, in the engine's own words (D96).
 fn show_tx(data: &Value) -> String {
     let mut out = show_log(&json!([data["transaction"]]));
     for a in data["attachments"].as_array().into_iter().flatten() {
@@ -1548,6 +1553,52 @@ fn show_tx(data: &Value) -> String {
             a["filename"].as_str().unwrap_or("?"),
             a["filetype"].as_str().unwrap_or("?"),
             a["size"]
+        );
+    }
+    let receipt: Vec<&str> = (data["receipt"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    if !receipt.is_empty() {
+        out += "\n  Receipt:";
+        for l in receipt {
+            out += &format!("\n    {l}");
+        }
+    }
+    let errors: Vec<&str> = (data["node_errors"].as_array().into_iter().flatten())
+        .filter_map(|e| e["line"].as_str())
+        .collect();
+    if !errors.is_empty() {
+        out += "\n  The node said:";
+        for l in errors {
+            out += &format!("\n    {l}");
+        }
+    }
+    out
+}
+
+/// The engine's latest answers, newest first: when, what kind of request, and its outcome.
+fn show_responses(data: &Value) -> String {
+    let rows = data.as_array().map(Vec::as_slice).unwrap_or_default();
+    if rows.is_empty() {
+        return "No responses recorded yet.".into();
+    }
+    let mut out = String::from("The engine's latest answers, newest first:");
+    for r in rows {
+        let outcome = match r["ok"].as_bool() {
+            Some(true) => "ok",
+            _ => r["code"].as_str().unwrap_or("?"),
+        };
+        out += &format!(
+            "\n  {} UTC  {:<8} {:<14} {}{}",
+            r["at_utc"].as_str().unwrap_or("?"),
+            r["kind"].as_str().unwrap_or("?"),
+            outcome,
+            r["message"].as_str().unwrap_or_default(),
+            if r["truncated"].as_bool() == Some(true) {
+                " (its data was too large to keep)"
+            } else {
+                ""
+            }
         );
     }
     out

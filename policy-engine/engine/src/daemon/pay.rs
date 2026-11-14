@@ -600,7 +600,7 @@ fn publish(
             record_hash(history, store, &rows[i], entries[i], &hash);
             status[i] = ("unknown", Some(hash.clone()));
         }
-        if let Err(e) = cast::publish(net, raw) {
+        if let Err(e) = super::publish(net, history, raw, Some(run), "payment") {
             stopped = true;
             // `cast publish` can fail before or after the node took the transaction. Only a
             // node that says it doesn't hold it makes the payment not sent; otherwise the

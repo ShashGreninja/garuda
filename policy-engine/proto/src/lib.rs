@@ -138,6 +138,12 @@ pub enum Query {
         #[serde(default)]
         results: bool,
     },
+    /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
+    /// first: who asked, the code and the message, not `data` (D96). `limit` 0 = 20, at most 200.
+    Responses {
+        #[serde(default)]
+        limit: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -65,6 +65,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
 | Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
 | Request log with metadata IDs | Live | `requests`, `request_meta` tables | PIPELINE-OUTPUT section 9 |
+| Receipts, node errors and engine answers kept | Live | `receipts`, `node_errors`, `responses` tables; `query tx`, `log --tx`, `query responses`, the wallet's `responses` | Receipts and errors shown as engine-written sentences; raw JSON for `insight` (D96) |
 
 ## Rates and swaps
 

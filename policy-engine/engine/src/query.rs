@@ -33,6 +33,9 @@ const TABLES: &[&str] = &[
     "requests",
     "request_meta",
     "payee_tags",
+    "receipts",
+    "node_errors",
+    "responses",
 ];
 
 /// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
@@ -114,7 +117,13 @@ requests: requested_at (the user's prompt), received_at, decided_at (the user's 
 how it ended ('ok', 'declined', 'unsupported', ...). Payments join requests on run_id. request_meta \
 holds each request's metadata (meta_id, value as text; ids in PIPELINE-OUTPUT section 9, e.g. 105 is \
 the prompt text, 200 groups the parts of one prompt). payee_tags holds the tag each payee_address's \
-payments default to.";
+payments default to.
+What the chain and the engine answered: receipts holds each mined transaction's receipt JSON by \
+tx_hash (raw text as the node printed it; JSON functions aren't available, so join on tx_hash and use \
+the transactions columns for figures). node_errors holds what the node said when it refused a \
+broadcast (tx_hash, run_id, stage, message, at). responses holds every answer the engine sent for a \
+request (re, kind submit/sequence/admin, run_ids as a JSON array of requests.run_id, ok, code, message, \
+data as JSON text or NULL when truncated, at).";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads.
@@ -197,9 +206,19 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 .into_iter()
                 .map(|a| json!({"filename": a.filename, "filetype": a.filetype, "sha256": a.sha256, "size": a.size}))
                 .collect();
-            json!({"transaction": row, "attachments": files, "same_transaction": rows})
+            // What the chain answered, readable (D96); the raw JSON stays in `receipts`.
+            let (receipt, errors) =
+                crate::log::outcome(&reader, row.tx_hash.as_deref().unwrap_or(hash))?;
+            let errors: Vec<Value> = errors
+                .iter()
+                .map(|e| json!({"at": e.at, "at_utc": e.at_utc, "tx_hash": e.tx_hash, "stage": e.stage, "message": e.message, "line": crate::log::error_line(e)}))
+                .collect();
+            json!({"transaction": row, "attachments": files, "same_transaction": rows, "receipt": receipt, "node_errors": errors})
         }
         Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
+        Query::Responses { limit } => {
+            serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
+        }
         Query::Pending => {
             serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
                 status: Some("pending".into()),

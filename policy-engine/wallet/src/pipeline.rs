@@ -172,7 +172,7 @@ pub const HELP: &str = "Try:
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
-  link rahul to rent   unlink rahul   recent   context
+  link rahul to rent   unlink rahul   recent   context   responses [50]
   swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
   {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
   add wallet savings ~/.foundry/keystores/savings
@@ -214,6 +214,7 @@ pub fn is_command(text: &str) -> bool {
             // Anything about providers stays local: a URL may hold an API key.
             | ["rpc", ..]
             | ["recent" | "context"]
+            | ["responses", ..]
     ) || lower.starts_with('{')
 }
 
@@ -283,6 +284,11 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             results: false,
         }),
         ["context"] => Reply::Query(Query::Context),
+        ["responses"] => Reply::Query(Query::Responses { limit: 0 }),
+        ["responses", n] => match n.parse() {
+            Ok(limit) => Reply::Query(Query::Responses { limit }),
+            Err(_) => Reply::Chat("Say: responses, or responses 50".into()),
+        },
         ["swap", amount, sell, "to" | "for", buy, rest @ ..] => {
             match after(&w, &["from"]).or(default_payer) {
                 Some(payer) if rest.is_empty() || rest[0] == "from" => Reply::Submit(json!({
