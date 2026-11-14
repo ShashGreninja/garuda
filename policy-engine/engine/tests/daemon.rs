@@ -473,7 +473,36 @@ fn daemon_end_to_end() {
     assert!(done(c.query(Query::Caps)).0);
     assert!(done(c.admin(Admin::PipelineDeny)).0);
     assert!(done(c.query(Query::Tags)).0);
+    // `ready` and `status` say reads answer in setgid mode, whatever the stored flag (I42).
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: true,
+            ..
+        }
+    ));
+    let (ok, _, status) = done(c.submit(json!({"intent": "status", "sections": ["settings"]})));
+    assert!(ok, "{status}");
+    assert_eq!(status["settings"]["pipeline_reads"], json!(true));
+    assert_eq!(status["settings"]["access_mode"], json!("setgid"));
     set_mode(policy_engine::store::AccessMode::Dev);
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: false,
+            ..
+        }
+    ));
     assert_eq!(done(c.query(Query::Caps)).1, "refused");
 
     let p = c.admin(Admin::PipelineAllow);

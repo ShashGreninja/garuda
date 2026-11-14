@@ -213,7 +213,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week |
 | `mandates`, `deposits` | As `query mandates` |
 | `pending` | As `query pending` |
-| `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, pipeline reads |
+| `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, pipeline reads (true whenever reads answer), access mode |
 | `tags` | As `query tags` |
 | `payees` | `[{name, address, tag}]`: each saved payee with its linked tag |
 

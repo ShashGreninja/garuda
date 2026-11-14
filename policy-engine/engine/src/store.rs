@@ -164,6 +164,12 @@ impl AccessMode {
 }
 
 impl Data {
+    /// Whether `query` and the read intents answer: the user allowed pipeline reads, or only
+    /// the setgid wallet can connect (D93).
+    pub fn reads_open(&self) -> bool {
+        self.pipeline_reads || self.access_mode == AccessMode::Setgid
+    }
+
     pub fn payer(&self, name: &str) -> Option<&Payer> {
         self.payers.iter().find(|p| p.name == name)
     }

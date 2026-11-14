@@ -120,7 +120,7 @@ payments default to.";
 /// Fails unless the user allowed pipeline reads, or only the setgid wallet can connect (D93).
 pub fn reads_allowed(store_path: &Path) -> Result<Data> {
     let data = store::load(store_path)?;
-    if !data.pipeline_reads && data.access_mode != store::AccessMode::Setgid {
+    if !data.reads_open() {
         bail!("pipeline reads are off; the user can allow them");
     }
     Ok(data)
@@ -341,7 +341,8 @@ pub fn status(
                 "chain_id": chain_id,
                 "batch_mode": s.mode().code(),
                 "watchdog": !data.watchdog_off,
-                "pipeline_reads": data.pipeline_reads,
+                "pipeline_reads": data.reads_open(),
+                "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),
             }),
         );
