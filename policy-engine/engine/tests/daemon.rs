@@ -454,6 +454,57 @@ fn daemon_end_to_end() {
     ] {
         assert_eq!(done(c.query(q)).1, "refused");
     }
+
+    // The access mode (D93) has no op on the socket. Set as the engine user, `setgid` opens
+    // reads without `allow reads`; a request that saves the store keeps it; `dev` closes them.
+    c.w.write_all(
+        b"{\"type\":\"admin\",\"id\":\"am\",\"op\":{\"op\":\"access_mode\",\"mode\":\"setgid\"}}\n",
+    )
+    .unwrap();
+    assert_eq!(done(c.recv()).1, "bad_message");
+    assert_eq!(done(c.query(Query::Caps)).1, "refused");
+    let set_mode = |mode| {
+        let mut store =
+            policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
+        store.data.access_mode = mode;
+        store.save().unwrap();
+    };
+    set_mode(policy_engine::store::AccessMode::Setgid);
+    assert!(done(c.query(Query::Caps)).0);
+    assert!(done(c.admin(Admin::PipelineDeny)).0);
+    assert!(done(c.query(Query::Tags)).0);
+    // `ready` and `status` say reads answer in setgid mode, whatever the stored flag (I42).
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: true,
+            ..
+        }
+    ));
+    let (ok, _, status) = done(c.submit(json!({"intent": "status", "sections": ["settings"]})));
+    assert!(ok, "{status}");
+    assert_eq!(status["settings"]["pipeline_reads"], json!(true));
+    assert_eq!(status["settings"]["access_mode"], json!("setgid"));
+    set_mode(policy_engine::store::AccessMode::Dev);
+    let id = c.id();
+    c.send(&ToEngine::Hello {
+        id,
+        version: engine_proto::VERSION,
+    });
+    assert!(matches!(
+        c.recv(),
+        FromEngine::Ready {
+            pipeline_reads: false,
+            ..
+        }
+    ));
+    assert_eq!(done(c.query(Query::Caps)).1, "refused");
+
     let p = c.admin(Admin::PipelineAllow);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let (_, _, dir) = done(c.query(Query::Directory));

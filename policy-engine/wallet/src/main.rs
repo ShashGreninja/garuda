@@ -51,6 +51,7 @@ fn main() -> Result<()> {
             socket.display()
         )
     })?;
+    drop_group()?;
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
@@ -79,6 +80,21 @@ fn main() -> Result<()> {
     result
 }
 
+/// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
+/// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
+/// read, and children (`curl`) run, with the user's own groups only. A no-op when not setgid.
+fn drop_group() -> Result<()> {
+    // SAFETY: plain syscalls on this process's credentials.
+    let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
+    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
+        bail!(
+            "could not drop the pe-clients group: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Who {
     You,
@@ -90,6 +106,8 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
+    /// A `hello` whose `ready` lists the networks (`rpcs`).
+    Networks,
     /// The question and SQL when the model wrote it: its rows go back for a short answer.
     Sql(Option<(String, String)>),
     Caps,
@@ -145,6 +163,7 @@ struct Modal {
 struct Ready {
     network: String,
     chain_id: u64,
+    rpc: String,
     pipeline_reads: bool,
 }
 
@@ -353,7 +372,7 @@ impl App {
                     self.input = text.to_string();
                     self.say(Who::Note, "Still waiting for the model…");
                 } else if !text.is_empty() {
-                    self.say(Who::You, text);
+                    self.say(Who::You, hide_urls(text));
                     self.asked = Some((now(), text.to_string()));
                     if let Some(path) = text.strip_prefix("attach ") {
                         match read_attachment(path) {
@@ -489,6 +508,10 @@ impl App {
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
             Reply::Admin(op) => self.send(Kind::Admin, |id| ToEngine::Admin { id, op }),
+            Reply::Networks => self.send(Kind::Networks, |id| ToEngine::Hello {
+                id,
+                version: engine_proto::VERSION,
+            }),
             Reply::AddWallet { name, path } => match read_keystore(&path) {
                 Ok(keystore) => {
                     self.say(
@@ -609,10 +632,15 @@ impl App {
                 pipeline_reads,
                 password_set,
                 watchdog,
+                rpc,
+                networks,
                 re,
                 ..
             } => {
-                self.pending.remove(&re);
+                if let Some(Kind::Networks) = self.pending.remove(&re) {
+                    let text = show_networks(&network, &networks);
+                    self.say(Who::Wallet, text);
+                }
                 if self.payer.is_none() {
                     self.payer = payers.first().cloned();
                 }
@@ -641,6 +669,7 @@ impl App {
                 self.ready = Some(Ready {
                     network,
                     chain_id,
+                    rpc,
                     pipeline_reads,
                 });
                 // The model's context: refreshed on every `ready` (after each change).
@@ -905,9 +934,10 @@ impl App {
         .areas(f.area());
         let status = match &self.ready {
             Some(r) => format!(
-                " wallet · {} ({}) · paying from {} · pipeline reads {} · {}{}",
+                " wallet · {} ({}) via {} · paying from {} · pipeline reads {} · {}{}",
                 r.network,
                 r.chain_id,
+                r.rpc,
                 self.payer.as_deref().unwrap_or("(no wallet)"),
                 if r.pipeline_reads { "on" } else { "off" },
                 self.groq
@@ -1540,6 +1570,42 @@ fn show_tx(data: &Value) -> String {
 }
 
 /// Recurring payments: what each pays, how far along it is, and what its payee can take now.
+/// Each pinned network with its providers, the active one and each one's pick marked.
+fn show_networks(active: &str, networks: &[engine_proto::NetworkRpcs]) -> String {
+    let mut out = String::from("Networks (* active) and their RPC providers (* in use):");
+    for n in networks {
+        let rpcs: Vec<String> = n
+            .rpcs
+            .iter()
+            .map(|r| {
+                if *r == n.rpc {
+                    format!("*{r}")
+                } else {
+                    r.clone()
+                }
+            })
+            .collect();
+        let mark = if n.name == active { "*" } else { " " };
+        out += &format!("\n {mark}{:<9} {}", n.name, rpcs.join(", "));
+    }
+    out
+}
+
+/// What the user typed, with every URL cut to `scheme://host` before it is shown: an RPC
+/// URL may hold an API key.
+fn hide_urls(text: &str) -> String {
+    text.split(' ')
+        .map(|w| match w.split_once("://") {
+            Some((scheme, rest)) => {
+                let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+                format!("{scheme}://{}", host.rsplit('@').next().unwrap_or(host))
+            }
+            None => w.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn show_mandates(data: &Value) -> String {
     let lines: Vec<String> = data["mandates"]
         .as_array()
@@ -1773,6 +1839,8 @@ mod tests {
             password_set: true,
             pipeline_reads: reads,
             watchdog: true,
+            rpc: "local".into(),
+            networks: Vec::new(),
         };
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
@@ -1886,5 +1954,20 @@ mod tests {
             in_eth(&json!({"columns": ["rent_gwei", "n"], "rows": [[2_000_000_000i64, 1]]})),
             json!({"columns": ["rent_eth", "n"], "rows": [["2", 1]]})
         );
+    }
+
+    #[test]
+    fn typed_urls_are_cut_to_the_host() {
+        assert_eq!(
+            hide_urls("rpc add sepolia mine https://u:PW@x.example/v3/KEY?k=1"),
+            "rpc add sepolia mine https://x.example"
+        );
+        assert_eq!(hide_urls("pay vinay 0.01"), "pay vinay 0.01");
+        let nets = vec![engine_proto::NetworkRpcs {
+            name: "anvil".into(),
+            rpc: "local".into(),
+            rpcs: vec!["local".into(), "mine".into()],
+        }];
+        assert!(show_networks("anvil", &nets).contains("*anvil     *local, mine"));
     }
 }

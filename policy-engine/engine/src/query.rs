@@ -123,10 +123,10 @@ pending/paid/cancelled (paid is what the user said, not checked on chain), creat
 Join requests on run_id.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
-/// Fails unless the user allowed pipeline reads.
+/// Fails unless the user allowed pipeline reads, or only the setgid wallet can connect (D93).
 pub fn reads_allowed(store_path: &Path) -> Result<Data> {
     let data = store::load(store_path)?;
-    if !data.pipeline_reads {
+    if !data.reads_open() {
         bail!("pipeline reads are off; the user can allow them");
     }
     Ok(data)
@@ -364,10 +364,12 @@ pub fn status(
             "settings".into(),
             json!({
                 "network": ctx.net.name,
+                "rpc": crate::daemon::net::rpc_name(data, &ctx.net),
                 "chain_id": chain_id,
                 "batch_mode": s.mode().code(),
                 "watchdog": !data.watchdog_off,
-                "pipeline_reads": data.pipeline_reads,
+                "pipeline_reads": data.reads_open(),
+                "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),
             }),
         );
@@ -454,6 +456,13 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "payees": payees,
         "tags": tags,
         "network": net.name,
+        "rpc": crate::daemon::net::rpc_name(data, net),
+        "networks": crate::cast::PINS.iter().map(|p| {
+            let rpcs: Vec<String> = (crate::daemon::net::providers(net, data, p).into_iter())
+                .map(|(n, _)| n)
+                .collect();
+            json!({"name": p.name, "rpcs": rpcs})
+        }).collect::<Vec<_>>(),
         "mandates": mandates,
         "pending": pending,
         "requests": requests,

@@ -58,6 +58,8 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 It seeds the same payees and tags, pays rahul 0.0001 ETH and prints the transaction hash. Set `RAHUL`, `ANSHIKA`, `PARTH`, `KABIR` and `STRANGER` to change the payee addresses (by default anvil's public dev accounts), and `POLICY_RPC_URL` to set the Sepolia RPC.
 
+`demo.sh ephemery` (or `hoodi`) works the same way on that network, with a keystore funded there. In the wallet, `network sepolia` switches networks, `rpcs` lists the RPC providers, and `rpc add <network> <name> <url>` adds your own provider with the policy password.
+
 You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
 
 To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`) before you start the wallet. The wallet then sends what you type to Groq, turns its answer into the same requests the mock makes, and answers history questions in a sentence under the table. `GROQ_MODEL` picks another model. Use it only with dummy data: the model sees your payees' addresses, the history schema and the rows a question returns (D75). You type `set password`, `allow reads`, `deny reads`, `add wallet`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel` and `watchdog` yourself, and they never go to the model.
@@ -207,12 +209,22 @@ On Linux, the setup script installs the engine as a systemd service under its ow
 
 ```sh
 cd policy-engine && cargo build --release && cd ..
-sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh                # dev mode; pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh --mode setgid  # only the wallet can reach the engine
 ```
 
-The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
+The script creates the `policy-engine` user and the `pe-clients` group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely. Without `--mode` it keeps the mode you installed last.
 
-Log out and back in so the group applies, then open the wallet and set it up:
+The mode decides who can open the engine's socket:
+
+| Mode | Who can connect | Reads (history, caps, questions) |
+|---|---|---|
+| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `allow reads` |
+| `setgid` | Only `wallet`, installed setgid `pe-clients` and runnable by you alone; the script takes you out of the group | Open to the wallet |
+
+Use `dev` while you work on the code, since every `cargo build` makes a wallet without the setgid bit. `setgid` needs `setfacl` (the `acl` package). It also creates `/opt/ef-pipeline` for the pipeline, owned by root. The pipeline runs as you. Root owning its files keeps it, and anything else you run, from rewriting them. The pipeline isn't in this repo yet. When it is, install it into `/opt/ef-pipeline` as root and run the script again. Switch back with `--mode dev`.
+
+Log out and back in so the group change applies. In `setgid` mode, log out of every session, because older ones still hold the group. Then open the wallet and set it up:
 
 ```sh
 wallet
@@ -224,13 +236,22 @@ add wallet savings ~/.foundry/keystores/savings
 
 The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
 
-Anything you run as yourself can open the socket, the same way the wallet does. It still can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
+In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
 ```sh
 cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
 ls /var/lib/policy-engine/.foundry/keystores                 # Permission denied
+```
+
+In `setgid` mode, also check that only the wallet gets in:
+
+```sh
+ls -l /usr/local/bin/wallet            # -rwxr-s---+ root pe-clients
+id -nG                                 # no pe-clients
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/policy-engine/engine.sock")'   # PermissionError
+grep Gid /proc/$(pgrep -n wallet)/status   # with the wallet open: four times your own gid, not pe-clients
 ```
 
 ## Batching mode
@@ -256,14 +277,20 @@ The first time a wallet sends a batch, the engine asks how it should batch: thro
 
 ## Networks and RPC
 
-| `--network` | Chain ID | Default RPC |
+The engine knows four networks, and no RPC provider can send it anywhere else.
+
+| Network | Chain ID | Built-in providers |
 |---|---|---|
-| `sepolia` | 11155111 | `https://ethereum-sepolia-rpc.publicnode.com` |
-| `anvil` | 31337 | `http://127.0.0.1:8545` |
+| `sepolia` | 11155111 | `publicnode` (`https://ethereum-sepolia-rpc.publicnode.com`) |
+| `ephemery` | 39438000 plus the iteration; it changes at each reset, about every 28 days | `ephemery-dev` (`https://rpc.ephemery.dev`), `bordel` (`https://otter.bordel.wtf/erigon`) |
+| `hoodi` | 560048 | `publicnode` (`https://ethereum-hoodi-rpc.publicnode.com`) |
+| `anvil` | 31337 | `local` (`http://127.0.0.1:8545`) |
 
-Set `POLICY_RPC_URL` to use another HTTP(S) Sepolia endpoint. The value must start with `http://` or `https://`. Do not commit a URL that contains an API key.
+In the wallet, `network ephemery` moves the daemon to Ephemery. `rpcs` lists every network with its providers and marks the ones in use. `rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `rpc use ours` routes the active network through it, and `rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
 
-Any other network name is rejected, so the engine cannot reach mainnet. Preflight checks the RPC's chain ID before anything is signed.
+The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. The CLI commands take `--network` with any of the four names and use the first built-in provider. Do not commit a URL that contains an API key.
+
+Any other network name is rejected, so the engine cannot reach mainnet.
 
 ## Get test ETH
 

@@ -105,9 +105,71 @@ pub struct Data {
     /// `watchdog off`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
+    /// RPC providers the user added (D92); the pinned networks' presets are not saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rpcs: Vec<Rpc>,
+    /// The network the daemon uses and the provider picked for each; absent until the user
+    /// picks one, the daemon's `--network` meanwhile (D92).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<Active>,
+    /// Who can reach the socket (D93). Set only by `policy-engine access-mode` as the engine
+    /// user (`setup-engine-user.sh`), never over the socket.
+    #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
+    pub access_mode: AccessMode,
+}
+
+/// A provider the user added. `url` may hold an API key: it is shown only through
+/// `cast::redact`, and `Debug` prints it that way too.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Rpc {
+    pub network: String,
+    pub name: String,
+    pub url: String,
+}
+
+impl std::fmt::Debug for Rpc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rpc")
+            .field("network", &self.network)
+            .field("name", &self.name)
+            .field("url", &crate::cast::redact(&self.url))
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Active {
+    pub network: String,
+    /// Network name -> provider name. A network not listed uses its first provider.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rpc: std::collections::BTreeMap<String, String>,
+}
+
+/// `dev`: the login is in `pe-clients`, so anything it runs can connect, and reads wait for
+/// `allow reads` (D70). `setgid`: only the setgid `wallet` can connect, and reads are open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum AccessMode {
+    #[default]
+    Dev,
+    Setgid,
+}
+
+impl AccessMode {
+    fn is_dev(&self) -> bool {
+        *self == AccessMode::Dev
+    }
 }
 
 impl Data {
+    /// Whether `query` and the read intents answer: the user allowed pipeline reads, or only
+    /// the setgid wallet can connect (D93).
+    pub fn reads_open(&self) -> bool {
+        self.pipeline_reads || self.access_mode == AccessMode::Setgid
+    }
+
     pub fn payer(&self, name: &str) -> Option<&Payer> {
         self.payers.iter().find(|p| p.name == name)
     }
@@ -157,6 +219,34 @@ impl Data {
             }
             if !names.insert(&p.name) || !addresses.insert(p.address) {
                 bail!("payee \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        let mut rpcs = std::collections::HashSet::new();
+        for r in &self.rpcs {
+            let pin = crate::cast::pin(&r.network)?;
+            if pin.name != r.network || input::name(&r.name)? != r.name {
+                bail!(
+                    "RPC provider {:?} on {:?} isn't in normal form",
+                    r.name,
+                    r.network
+                );
+            }
+            crate::cast::rpc_url(&r.url)
+                .with_context(|| format!("RPC provider \"{}\" on {}", r.name, r.network))?;
+            if pin.presets.iter().any(|(n, _)| *n == r.name) || !rpcs.insert((&r.network, &r.name))
+            {
+                bail!(
+                    "RPC provider \"{}\" on {} is saved twice",
+                    r.name,
+                    r.network
+                );
+            }
+        }
+        if let Some(a) = &self.active {
+            for net in std::iter::once(&a.network).chain(a.rpc.keys()) {
+                if crate::cast::pin(net)?.name != net {
+                    bail!("network {net:?} isn't in normal form");
+                }
             }
         }
         Ok(())
@@ -404,6 +494,21 @@ pub(crate) mod tests {
         };
         assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(3u64));
         assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
+    }
+
+    #[test]
+    fn access_mode_defaults_to_dev() {
+        let parse = |s| serde_json::from_str::<Data>(s);
+        assert_eq!(parse("{}").unwrap().access_mode, AccessMode::Dev);
+        let d = parse(r#"{"accessMode":"setgid"}"#).unwrap();
+        assert_eq!(d.access_mode, AccessMode::Setgid);
+        assert!(parse(r#"{"accessMode":"root"}"#).is_err());
+        assert_eq!(
+            serde_json::to_string(&Data::default())
+                .unwrap()
+                .find("access"),
+            None
+        );
     }
 
     #[test]

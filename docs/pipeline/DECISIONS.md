@@ -24,10 +24,15 @@
 - **Choice:** the pipeline emits every request, reads included, as an intent from `docs/PIPELINE-OUTPUT.md` section 3, each with `requested_at` (unix seconds of the prompt, the same for every part of one prompt) and optional `meta` keyed by the IDs in section 9. Intents the engine doesn't run yet are emitted anyway and come back `unsupported`. Independent parts of a prompt are separate submits sharing meta 200; dependent parts are a `sequence`. Tags are suggestions in `tags[]`; the card decides. See the policy engine's D91.
 - **Reason:** features land in the engine without another pipeline change, and the engine records what was asked and when.
 
+### D6. The pipeline is a helper behind the front end (2026-11-13)
+
+- **Choice:** the pipeline never connects to `engine.sock`. The front end (the terminal `wallet`, later the extension bridge) starts it and talks JSON lines over stdin and stdout: the pipeline answers with requests, and sends a `query` line when it needs engine data mid-plan; the front end forwards it and returns the answer. See the policy engine's D94.
+- **Reason:** the approval card and the keystore password stay in the front end the user typed into, and the pipeline needs no socket access.
+
 ### D7. If/else folds into the plan; the model knows the date and how the engine works (2026-11-14)
 
 - **Choice:** a conditional prompt becomes one plan with `if` items (a read: a wallet's balance, a payee's weekly cap left, or the first cell of an insight query; a comparison; `then` and `else` items). The interpreter runs the read, compares exact decimals and sends only the chosen branch; the value is shown to the user and never returned to the model. The Groq stub (`wallet/src/llm.rs`) does this today as `{"plan": [...]}`, `parts` kept as an alias. The system prompt now states today's date, how to turn "until <date>" into `counts`, and what the engine does (caps, cards, passwords, reads, what answers `unsupported`).
-- **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today). D6 is on `policy-engine-daemon-access`.
+- **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today).
 
 ### D8. Payment requests: create, mark paid, cancel, read (2026-11-14)
 
