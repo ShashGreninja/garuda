@@ -33,6 +33,7 @@ const TABLES: &[&str] = &[
     "requests",
     "request_meta",
     "payee_tags",
+    "payment_requests",
 ];
 
 /// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
@@ -114,7 +115,12 @@ requests: requested_at (the user's prompt), received_at, decided_at (the user's 
 how it ended ('ok', 'declined', 'unsupported', ...). Payments join requests on run_id. request_meta \
 holds each request's metadata (meta_id, value as text; ids in PIPELINE-OUTPUT section 9, e.g. 105 is \
 the prompt text, 200 groups the parts of one prompt). payee_tags holds the tag each payee_address's \
-payments default to.";
+payments default to.
+Payment requests (money the user asked someone to send them; nothing in transactions) are in \
+payment_requests: request_id, wallet_name and to_address (the user's wallet that receives), \
+counterparty_name and counterparty_address (who was asked), amount_wei and amount_gwei, uri, status \
+pending/paid/cancelled (paid is what the user said, not checked on chain), created_at and settled_at (when it was marked). \
+Join requests on run_id.";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads.
@@ -329,6 +335,27 @@ pub fn status(
         }
         out.insert("pending".into(), p);
     }
+    if want("requests") {
+        let list: Vec<Value> = storage::Reader::open(&ctx.db_path)?
+            .payment_requests(chain_id, None)?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "counterparty_name": r.counterparty_name,
+                    "counterparty_address": r.counterparty_address,
+                    "wallet": r.wallet_name,
+                    "amount_eth": fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default()),
+                    "status": r.status,
+                    "uri": r.uri,
+                    "created_at": r.created_at,
+                    "settled_at": r.settled_at,
+                })
+            })
+            .filter(|r| keep(&r["counterparty_address"]))
+            .collect();
+        out.insert("requests".into(), Value::Array(list));
+    }
     if want("settings") {
         let s = crate::multi::settings::Settings::load(&crate::multi::settings::path_for(
             &ctx.store_path,
@@ -407,6 +434,21 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
             ..Default::default()
         })?
         .len();
+    // Open payment requests by number, so "cancel my request to alice" can name one.
+    let requests: Vec<String> = reader
+        .payment_requests(net.chain_id, Some("pending"))?
+        .iter()
+        .map(|r| {
+            let amount = U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default();
+            format!(
+                "{} #{}: {} ETH into {}",
+                r.counterparty_name.as_deref().unwrap_or("(unsaved payee)"),
+                r.id,
+                fmt_eth(amount),
+                r.wallet_name
+            )
+        })
+        .collect();
     Ok(json!({
         "wallets": data.payers.iter().map(|p| &p.name).collect::<Vec<_>>(),
         "payees": payees,
@@ -414,6 +456,7 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "network": net.name,
         "mandates": mandates,
         "pending": pending,
+        "requests": requests,
     }))
 }
 

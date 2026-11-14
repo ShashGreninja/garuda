@@ -327,7 +327,7 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
-        Request::PaymentRequest(r) => request::create(c, ctx, re, r, run),
+        Request::PaymentRequest(r) => request::run(c, ctx, re, r, run),
         Request::Declared(d) => Err(Stop {
             code: "unsupported",
             message: d.message(),

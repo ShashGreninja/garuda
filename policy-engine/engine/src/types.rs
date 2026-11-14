@@ -192,15 +192,21 @@ pub struct Payment {
     pub amount_wei: U256,
 }
 
-/// `intent: "request"`: the user asks `counterparty` to pay `amount_wei` to their own
-/// wallet `wallet`. Nothing leaves the wallet.
+/// `intent: "request"`. Nothing leaves the wallet either way.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PaymentRequest {
-    /// The user's receiving wallet, looked up in the payer list.
-    pub wallet: String,
-    /// Who is asked: a saved payee name or an address.
-    pub counterparty: PayeeRef,
-    pub amount_wei: U256,
+pub enum PaymentRequest {
+    /// The user asks `counterparty` to pay `amount_wei` to their own wallet `wallet`.
+    Create {
+        /// The user's receiving wallet, looked up in the payer list.
+        wallet: String,
+        /// Who is asked: a saved payee name or an address.
+        counterparty: PayeeRef,
+        amount_wei: U256,
+    },
+    /// The user says request `id` (the engine's number for it) was paid.
+    MarkPaid { id: i64 },
+    /// Close request `id` unpaid.
+    Cancel { id: i64 },
 }
 
 /// `intent: "recurring"`. Parsed and validated, not executed yet (I10).

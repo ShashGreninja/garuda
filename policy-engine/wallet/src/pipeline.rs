@@ -154,6 +154,7 @@ pub const HELP: &str = "Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
   request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
+  requests                  mark request 3 paid       cancel request 3
   add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
@@ -293,6 +294,18 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["help"] | ["?"] => Reply::Chat(HELP.into()),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
+        ["requests"] => Reply::Submit(json!({"intent": "status", "sections": ["requests"]})),
+        ["cancel", "request", id] | ["mark", "request", id, "paid"] => {
+            let action = if w[0] == "cancel" {
+                "cancel"
+            } else {
+                "mark_paid"
+            };
+            match id.trim_start_matches('#').parse::<i64>() {
+                Ok(id) => Reply::Submit(json!({"intent": "request", "action": action, "id": id})),
+                Err(_) => Reply::Chat("Which request? Its number, from `requests`.".into()),
+            }
+        }
         ["request", ..] => request(&w[1..], default_payer),
         ["ask", who, "for", ..] => request_from(who, &w[3..], default_payer),
         ["add", "payee", name, _addr, ..] => {
@@ -687,6 +700,18 @@ mod tests {
             (
                 "Ask vinay for 0.25 into rent",
                 json!({"intent":"request","wallet":"rent","counterparty":"vinay","amount":"0.25"}),
+            ),
+            (
+                "requests",
+                json!({"intent":"status","sections":["requests"]}),
+            ),
+            (
+                "cancel request #3",
+                json!({"intent":"request","action":"cancel","id":3}),
+            ),
+            (
+                "Mark request 4 paid",
+                json!({"intent":"request","action":"mark_paid","id":4}),
             ),
         ];
         for (text, want) in cases {

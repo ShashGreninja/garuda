@@ -1,9 +1,11 @@
-//! `intent: "request"`: ask a counterparty to pay the user. `wallet` is the user's own
-//! wallet that would receive (section 1's `payer` name rules), `counterparty` is who is
-//! asked (section 1's `payee` rules), `amount` is ETH, `asset` is optional (absent = ETH).
+//! `intent: "request"`: ask a counterparty to pay the user, then mark it paid or cancel it.
+//! `action` is `create` (the default), `mark_paid` or `cancel`. A create takes `wallet` (the
+//! user's own wallet that receives; section 1's `payer` name rules), `counterparty` (who is
+//! asked; section 1's `payee` rules), `amount` (ETH) and an optional `asset` (absent = ETH).
+//! `mark_paid` and `cancel` take only `id`, the engine's number for the request.
 //! Nothing is sent or signed: the engine records the request and builds a payment link.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::types::{Declared, PaymentRequest, Request};
@@ -13,28 +15,67 @@ use crate::types::{Declared, PaymentRequest, Request};
 struct Raw {
     #[allow(dead_code)] // read by the envelope; declared so deny_unknown_fields accepts it
     intent: String,
-    wallet: String,
-    counterparty: String,
-    amount: String,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    wallet: Option<String>,
+    #[serde(default)]
+    counterparty: Option<String>,
+    #[serde(default)]
+    amount: Option<String>,
     #[serde(default)]
     asset: Option<String>,
+    #[serde(default)]
+    id: Option<i64>,
+}
+
+fn need(field: Option<String>, name: &str) -> Result<String> {
+    field.with_context(|| format!("missing field `{name}`"))
 }
 
 pub fn parse(json: &str) -> Result<Request> {
     let raw: Raw = serde_json::from_str(json)?;
-    let wallet = super::name(&raw.wallet).context("wallet")?;
-    let counterparty = super::payee(&raw.counterparty).context("counterparty")?;
+    match raw.action.as_deref().unwrap_or("create") {
+        "create" => {
+            if raw.id.is_some() {
+                bail!("id is only for actions \"mark_paid\" and \"cancel\"");
+            }
+        }
+        action @ ("mark_paid" | "cancel") => {
+            if raw.wallet.is_some()
+                || raw.counterparty.is_some()
+                || raw.amount.is_some()
+                || raw.asset.is_some()
+            {
+                bail!("{action} takes only id");
+            }
+            let id = raw.id.context("missing field `id`")?;
+            if id < 1 {
+                bail!("id: {id} is not a request number");
+            }
+            return Ok(Request::PaymentRequest(if action == "cancel" {
+                PaymentRequest::Cancel { id }
+            } else {
+                PaymentRequest::MarkPaid { id }
+            }));
+        }
+        other => bail!("action: {other:?} is not \"create\", \"mark_paid\" or \"cancel\""),
+    }
+    let wallet = super::name(&need(raw.wallet, "wallet")?).context("wallet")?;
+    let counterparty =
+        super::payee(&need(raw.counterparty, "counterparty")?).context("counterparty")?;
+    let amount = need(raw.amount, "amount")?;
     let asset = match raw.asset.as_deref() {
         Some(a) => super::asset(a).context("asset")?,
         None => "ETH".to_string(),
     };
     if asset != "ETH" {
         // Decimals of other assets aren't known yet: check the shape only.
-        super::decimal(&raw.amount).context("amount")?;
+        super::decimal(&amount).context("amount")?;
         return Ok(Request::Declared(Declared::RequestAsset { asset }));
     }
-    let amount_wei = super::eth(&raw.amount).context("amount")?;
-    Ok(Request::PaymentRequest(PaymentRequest {
+    let amount_wei = super::eth(&amount).context("amount")?;
+    Ok(Request::PaymentRequest(PaymentRequest::Create {
         wallet,
         counterparty,
         amount_wei,
@@ -62,12 +103,54 @@ mod tests {
         .unwrap();
         assert_eq!(
             r,
-            Request::PaymentRequest(PaymentRequest {
+            Request::PaymentRequest(PaymentRequest::Create {
                 wallet: "savings".into(),
                 counterparty: PayeeRef::Name("alice".into()),
                 amount_wei: U256::from(500_000_000_000_000_000u64),
             })
         );
+        let explicit = parse(&body(
+            r#""action":"create","wallet":"savings","counterparty":"alice","amount":"0.5""#,
+        ))
+        .unwrap();
+        assert!(matches!(
+            explicit,
+            Request::PaymentRequest(PaymentRequest::Create { .. })
+        ));
+    }
+
+    #[test]
+    fn mark_paid_and_cancel_take_only_an_id() {
+        assert_eq!(
+            parse(&body(r#""action":"cancel","id":3"#)).unwrap(),
+            Request::PaymentRequest(PaymentRequest::Cancel { id: 3 })
+        );
+        assert_eq!(
+            parse(&body(r#""action":"mark_paid","id":4"#)).unwrap(),
+            Request::PaymentRequest(PaymentRequest::MarkPaid { id: 4 })
+        );
+        for (fields, want) in [
+            (r#""action":"cancel""#, "missing field `id`"),
+            (r#""action":"mark_paid""#, "missing field `id`"),
+            (r#""action":"cancel","id":0"#, "not a request number"),
+            (r#""action":"mark_paid","id":"3""#, "expected i64"),
+            (
+                r#""action":"cancel","id":3,"counterparty":"alice""#,
+                "cancel takes only id",
+            ),
+            (
+                r#""action":"mark_paid","id":3,"amount":"1""#,
+                "mark_paid takes only id",
+            ),
+            (
+                r#""wallet":"savings","counterparty":"alice","amount":"1","id":3"#,
+                "only for actions",
+            ),
+            (r#""action":"refund","id":3"#, "is not \"create\""),
+        ] {
+            let e = format!("{:#}", parse(&body(fields)).unwrap_err());
+            assert!(e.contains(want), "{fields}: {e}");
+        }
     }
 
     #[test]
@@ -75,11 +158,16 @@ mod tests {
         let fields = format!(
             r#""wallet":"savings","counterparty":"{CHECKSUMMED}","amount":"2","asset":"eth""#
         );
-        let Request::PaymentRequest(r) = parse(&body(&fields)).unwrap() else {
+        let Request::PaymentRequest(PaymentRequest::Create {
+            counterparty,
+            amount_wei,
+            ..
+        }) = parse(&body(&fields)).unwrap()
+        else {
             panic!("not a payment request");
         };
-        assert!(matches!(r.counterparty, PayeeRef::Address(_)));
-        assert_eq!(r.amount_wei, U256::from(2_000_000_000_000_000_000u64));
+        assert!(matches!(counterparty, PayeeRef::Address(_)));
+        assert_eq!(amount_wei, U256::from(2_000_000_000_000_000_000u64));
     }
 
     #[test]
