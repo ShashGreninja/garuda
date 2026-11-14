@@ -112,6 +112,10 @@ pub struct Data {
     /// picks one, the daemon's `--network` meanwhile (D92).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<Active>,
+    /// Who can reach the socket (D93). Set only by `policy-engine access-mode` as the engine
+    /// user (`setup-engine-user.sh`), never over the socket.
+    #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
+    pub access_mode: AccessMode,
 }
 
 /// A provider the user added. `url` may hold an API key: it is shown only through
@@ -143,7 +147,29 @@ pub struct Active {
     pub rpc: std::collections::BTreeMap<String, String>,
 }
 
+/// `dev`: the login is in `pe-clients`, so anything it runs can connect, and reads wait for
+/// `allow reads` (D70). `setgid`: only the setgid `wallet` can connect, and reads are open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum AccessMode {
+    #[default]
+    Dev,
+    Setgid,
+}
+
+impl AccessMode {
+    fn is_dev(&self) -> bool {
+        *self == AccessMode::Dev
+    }
+}
+
 impl Data {
+    /// Whether `query` and the read intents answer: the user allowed pipeline reads, or only
+    /// the setgid wallet can connect (D93).
+    pub fn reads_open(&self) -> bool {
+        self.pipeline_reads || self.access_mode == AccessMode::Setgid
+    }
+
     pub fn payer(&self, name: &str) -> Option<&Payer> {
         self.payers.iter().find(|p| p.name == name)
     }
@@ -468,6 +494,21 @@ pub(crate) mod tests {
         };
         assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(3u64));
         assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
+    }
+
+    #[test]
+    fn access_mode_defaults_to_dev() {
+        let parse = |s| serde_json::from_str::<Data>(s);
+        assert_eq!(parse("{}").unwrap().access_mode, AccessMode::Dev);
+        let d = parse(r#"{"accessMode":"setgid"}"#).unwrap();
+        assert_eq!(d.access_mode, AccessMode::Setgid);
+        assert!(parse(r#"{"accessMode":"root"}"#).is_err());
+        assert_eq!(
+            serde_json::to_string(&Data::default())
+                .unwrap()
+                .find("access"),
+            None
+        );
     }
 
     #[test]

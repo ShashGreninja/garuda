@@ -89,8 +89,9 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
-| Setgid wallet, root-owned pipeline install, dev mode | Branch | `policy-engine-daemon-access` (D93) | |
-| Pipeline-reads gate | Live | `admin pipeline_allow` | Dropped in setgid mode (D93) |
+| Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
+| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I7 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
+| Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 
 ## Natural language (the pipeline)

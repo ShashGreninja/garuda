@@ -51,6 +51,7 @@ fn main() -> Result<()> {
             socket.display()
         )
     })?;
+    drop_group()?;
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
@@ -77,6 +78,21 @@ fn main() -> Result<()> {
     let result = app.run(&mut terminal, &rx);
     ratatui::restore();
     result
+}
+
+/// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
+/// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
+/// read, and children (`curl`) run, with the user's own groups only. A no-op when not setgid.
+fn drop_group() -> Result<()> {
+    // SAFETY: plain syscalls on this process's credentials.
+    let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
+    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
+        bail!(
+            "could not drop the pe-clients group: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq)]

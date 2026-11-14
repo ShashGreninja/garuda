@@ -207,7 +207,8 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         networks,
                         payers: d.payers.iter().map(|p| p.name.clone()).collect(),
                         password_set: d.password_hash.is_some(),
-                        pipeline_reads: d.pipeline_reads,
+                        // Whether reads answer, so setgid mode reads as on (I42).
+                        pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
                     }
                 }
