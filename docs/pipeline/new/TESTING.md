@@ -1,0 +1,36 @@
+# Testing
+
+## Suites
+
+| Folder | What | Needs |
+|---|---|---|
+| `tests/catalog/` | every `pipeline-outputs/valid` file parses and round-trips, every `invalid` file fails; field rules; generated schemas current; catalog render | — |
+| `tests/interpreter/` | refused constructs, provenance, per-call validation, picks, comprehensions, branching rules, limits, web placeholder; the real child process | — |
+| `tests/qllm/` | grounding, unit conversion, suspects, optional fields, merge, bad schema specs | — |
+| `tests/gate/` | grounding of payees/amounts/wallets/hashes, confirmations, picks, flow policy, sequence vs parts, envelope and meta | — |
+| `tests/engine/test_client.py` | socket client against `fixtures/fake_daemon.py`: hello, context, reads off, approve with password, cancel, config confirm, sequence | — |
+| `tests/engine/test_real_engine.py` | every valid example sent to the **real** `policy-engine daemon` (empty store, no chain); `stale` check | `cd policy-engine && cargo build` (skipped otherwise) |
+| `tests/flows/` | whole turns through the LangGraph graph with a scripted model, the in-process interpreter and the fake daemon | — |
+| `tests/ingest/test_documents.py` | contract; extractor tags (txt invisible Unicode, csv, PDF text layer, PDF white text, image and scanned PDF = ocr_only); classifier (chunks, flags, whole chunk, fail closed, masking); every cell of the safety table; white text per level; unverified share; preparation (withheld lines, suspects, secrets); schema file in step; real model; subprocess | tesseract and the downloaded model for some |
+| `tests/core/` | secrets, vault, gateway, progress | — |
+| `tests/live/` | real models: chat, pay, two requests, typed address, mainnet refusal, invoice end to end, planner schema, Q-LLM | `PIPELINE_LIVE_TESTS=1`, Ollama or OpenRouter key in `pipeline/.env` |
+
+```sh
+uv run pytest                                                      # offline
+PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live            # live
+PIPELINE_TEST_RESULTS=1 uv run pytest                              # also writes pipeline/tests/results/*.md|json
+```
+
+## Results on this branch (2026-11-13)
+
+| Run | Result |
+|---|---|
+| Offline, 2026-11-14 (document safety) | 272 passed, 8 skipped (live); tesseract 5.5 and the new model present, so the real-file and real-model tests ran |
+| Live, 2026-11-14 | 8 passed (one retry after an OpenRouter rate limit) |
+| Offline, 2026-11-13 | 298 passed, 18 skipped (8 live, 10 need tesseract or the downloaded injection model) |
+| Live, OpenRouter `openrouter/free` (Ollama not running, so the probe fell through to the cloud) | 8 passed, twice: `pipeline/tests/results/live.md` |
+| Real engine daemon (debug build from `policy-engine-daemon-intents`) | all 15 valid examples accepted by its parser; included in the offline count |
+| **End to end on anvil** (`pipeline/scripts/e2e.sh`, release engine, OpenRouter models) | wallet added, reads allowed, payees saved; `pay vinay 0.01 eth` sent; `pay vinay 0.01 and alice 0.02 for rent` → BatchPayer deploy card, then one batched transaction with both payees tagged `rent`; `add payee bob 0x… and pay bob 0.05` → one `sequence` (confirm + policy password, then the card), both steps ok; caps `status`; `insight` total 0.09 ETH (correct); `history`; invoice `$doc1` → user confirmed the document values → card showed the unsaved address and the attached file → sent; an injected text file → blocked at injection score 1.00, no Q-LLM call |
+| CLI smoke run against the real daemon | chat reply; `pay alice 0.01 eth` → engine `unknown_payer` (empty store); `show my caps` → `refused` (reads off) |
+
+`openrouter/free` picks a different model per call, so live results are a smoke signal, not a regression gate (ISSUES I11).

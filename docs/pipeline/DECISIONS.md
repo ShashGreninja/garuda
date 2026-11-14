@@ -135,3 +135,69 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** the CLI showed nothing until a turn finished. The CLI runs the graph in-process, so there is no HTTP to put SSE on; a callback works for the CLI now and can feed a socket (WinSol) or an SSE endpoint later. Model output is untrusted until it passes the schema, so it is never streamed. Events carry no text or metadata, so nothing from the user, a model or a document can reach the status line, and no payee name or address leaks through it.
 - **Rejected:** LangGraph `stream_mode="custom"` (document loading at startup runs outside the graph); showing role, backend, retry or chunk counts (the user asked for generic lines only).
 - **Cost:** the total includes silent deterministic steps, so it is usually more than the sum of the phase times. A web UI or WinSol still needs its own transport and renderer.
+
+### D29. One P-LLM call that answers in chat or writes a program; the interpreter runs it (2026-11-13)
+
+- **Choice:** the router + per-utility planner pair is replaced by one P-LLM call per user message (`pipeline/pllm/`). It returns `{"kind": "chat"|"program", "reply", "script", "schemas"}`. A program is a small Python subset run by our own AST evaluator (`pipeline/interpreter/runtime.py`); the P-LLM is not called again for that message. Details: docs/pipeline/new/.
+- **Reason:** the team asked for this architecture. It also lets one prompt drive any of the 12 engine intents, several requests per prompt and document reads without a model call per step, and the P-LLM never sees untrusted data or results (CaMeL).
+- **Rejected:** a JSON list of steps (easier to validate, but awkward for models to write loops and comprehensions over document rows); running model-written Python with `exec` in a sandbox (one escape is game over).
+- **Supersedes:** the router/planner/`eth_transfer` design of `PLAN-f0101_pllm.md` and D19 (saved payee names are now in the prompt, as `query context` gives them; see D33).
+
+### D30. The interpreter runs in a separate process with a JSON job and result (2026-11-13)
+
+- **Choice:** `python -m pipeline.interpreter`, job on stdin, one result line on stdout (`interpreter/job.py`). The child gets the program, schemas, document paths and wallet names; not the conversation, the vault or the engine socket path. The parent trusts only the shape-checked JSON.
+- **Reason:** the user asked for a separate process; it also keeps a crash, a hang (timeout) or a memory blow-up in a document parser away from the session holding the vault and the engine connection.
+- **Cost:** about 0.5 s start-up per program. Same OS user, so not a sandbox (INADEQUACIES).
+
+### D31. The P-LLM declares the Q-LLM's schema from a fixed set of field types (2026-11-13)
+
+- **Choice:** `schemas` in the P-LLM output name fields and pick types from `address`, `eth_amount`, `decimal`, `integer`, `date`, `name`, `text`, `boolean`, `enum` (`interpreter/schema_types.py`). Code builds the Q-LLM's JSON Schema and validates every value; addresses and amounts must appear verbatim in the chunk.
+- **Reason:** the user asked for the P-LLM to define the schema at each level; a fixed type set keeps every value checkable in code and stops open-ended blobs from reaching an intent.
+
+### D32. A release gate in code between the interpreter and the engine (2026-11-13)
+
+- **Choice:** `gate/release.py` checks every value by provenance and field kind: document values are refused in sensitive fields (all of `config`, payer, hashes, URLs) and need the user's yes for payees and amounts; P-LLM literals must be grounded in what the user typed; then tokens are unmasked, the envelope and meta added and the payload validated with the pipeline-output models.
+- **Reason:** the interpreter only reports what the program queued; something has to enforce the trust rules the old `flow_policy` did before anything reaches the engine. Agreed in the plan review.
+
+### D33. The engine is reached only through the daemon socket; the P-LLM's grounding is `query context` (2026-11-13)
+
+- **Choice:** `engine/client.py` speaks ENGINE-SOCKET.md (hello, query, submit, sequence, answers to prompts). `policy-engine run <file>` is no longer used. Before each P-LLM call the pipeline asks `query context` and `query schema`.
+- **Reason:** `policy-engine-daemon-intents` makes the daemon the only interface for clients; `run` is engine-user only there. `query context` is the engine's stated grounding for the model (PIPELINE-OUTPUT section 8).
+- **Supersedes:** D27 (handoff by `policy-engine run`) and D19 (no saved payees in the prompt).
+
+### D34. Local Ollama when it is running, else OpenRouter (2026-11-13)
+
+- **Choice:** `Settings.local_enabled()` probes `OLLAMA_HOST/api/tags` (1.5 s, cached 60 s) and needs the configured models pulled; otherwise the gateway goes straight to OpenRouter (`openrouter/free` by default). Roles are now `pllm` and `qllm`.
+- **Reason:** the user asked for local first with OpenRouter free models as the fallback; probing avoids a 60 s local timeout per call when Ollama isn't running.
+
+### D35. Web input is a placeholder (2026-11-13)
+
+- **Choice:** `fetch_web` is in the catalog as unavailable; the interpreter refuses it with `E_WEB_UNSUPPORTED`; `pipeline/readers/web/` holds only the plan.
+- **Reason:** the user asked to leave web input for later. The plan (docs/pipeline/new/WEB-PLACEHOLDER.md) reuses the document path so web text gets the same injection scan.
+
+### D36. Use the extractor and classifier from f010102_ocr_injection, copied into the current layout (2026-11-14)
+
+- **Choice:** `doc_tools/extractor.py` -> `pipeline/ocr/extract.py`, `doc_tools/injection_classifier/*` -> `pipeline/injection/`, `doc_tools/doc_contract.py` -> `pipeline/core/doc_contract.py`, changed for the rules below. The model is `icefireman/injection_classifier_eth@89c8fc5a` in a git-ignored folder. The old adapter, detector, combined score (D26), address-override rule and Horizon model are removed.
+- **Reason:** the branch's extractor keeps unverified text and counts hidden characters, and its model is trained for this wallet's documents. The branch is an orphan commit, so files are copied rather than merged; we own the copies.
+- **Supersedes:** D21-D26 (the OCR/scan messages with fixed macros, the Horizon classifier, the combined score and its bands).
+
+### D37. Five line tags; injection lines never reach the Q-LLM; white text only at easy (2026-11-14)
+
+- **Choice:** `verified`, `unverified` (text layer read, OCR disagreed), `ocr_only` (OCR only), `white_text` (any hidden kind, the whole line, kept for the classifier and the user), `injection` (classifier-flagged). Every line is classified, including white text. Withheld lines are replaced by placeholders wherever stored; their addresses become suspects. `unverified` and `ocr_only` lines are read, labelled `reliable_unverified` / `unreliable_unverified`. Details: docs/pipeline/new/DOCUMENT-SAFETY.md.
+- **Reason:** agreed with the user (2026-11-14): verifying OCR-dependent values is left to the engine's approval card via meta 405/601, not asked by the pipeline.
+
+### D38. One risk score S and three safety levels (2026-11-14)
+
+- **Choice:** S = max(I/I_max, r/r_max, [u > u_max], W, m·[M ≥ 0.4], a·[I ≥ 1]) with per-level limits; bands proceed / report / ask / block; easy never asks; the unverified share only blocks. Level from `PIPELINE_INJECTION_LEVEL`, `--safety` or the chat command `safety`, default medium.
+- **Reason:** the user wanted one number per document and a choice of strictness. M (highest chunk score) replaces the source branch's `delta_dash` average, which dilutes one bad chunk in a long document. Writing the tests showed the plain ratio form asked on easy and on a sub-limit unverified share, against the agreed table; both were fixed (easy never asks, `[u > u_max]`).
+
+### D39. Documents are prepared at attach time, in a separate process (2026-11-14)
+
+- **Choice:** `Session.attach` runs `python -m pipeline.readers.document` (extract, classify, decide), shows the report and asks there; the interpreter gets only the prepared readable lines and never opens the file.
+- **Reason:** the interpreter process has no UI, and the user's yes/no must come before any model reads the document. The interpreter no longer loads OCR or the classifier model.
+- **Rejected:** stopping the program at `parse_document`, asking, and running it again (two runs, more state).
+
+### D40. Meta 405, 601, 604, 605; 600 is now R (2026-11-14)
+
+- **Choice:** recorded in PIPELINE-OUTPUT 9 and 9.1 (policy-engine D94, ISSUES I41): 405 source lines with reliability, 601 least reliable, 604 level, 605 S; 600 = 1.0 if a line was flagged else M.
+- **Reason:** lets the engine show the user which lines an unverified value came from before approval.

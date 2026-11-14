@@ -2,17 +2,19 @@
 
 Known limits, not bugs. Each says what would fix it.
 
-1. **One payment per turn.** The structure allows more; `eth_transfer` caps `max_calls_per_turn` at 1. **Fix:** raise it once the batch confirmation in `graph/build.py` is tested with a multi-payment utility.
-2. **The model sees wallet names and the payee names the user types.** The saved payee list is not in any prompt (D19), but the wallet list is, and a name in the user's message reaches the model. Names never leave the machine with a local model; with the cloud they are tokenised (`<PAYEE_n>`), but other free text in the message is sent as typed. The pipeline process still holds the whole payee name list: for `CloudMasker`, and because each lookup reads all of `payee list` before keeping one answer. **Fix:** an engine query for one name (ISSUES I18); masking would still need the list.
-3. **Reader cloud fallback sends document text.** Addresses and PII are tokenised, but names, amounts and any other wording in the document reach OpenRouter. **Fix:** drop `reader` from `PIPELINE_CLOUD_ROLES`, or run a local model.
+Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): one prompt can now make several requests, the engine answers with `done` codes, the legacy modules are gone, and the pipeline has run against the real engine daemon. Item 2 changed with D33.
+
+1. **The interpreter process is not a sandbox.** It runs as the same OS user as the CLI. The evaluator refuses everything but a small AST subset and the child gets no vault and no socket path, but a bug in the evaluator would run with the user's rights, including connecting to the engine socket if the user is in `pe-clients`. **Fix:** run the child as a separate user or under seccomp/landlock with no socket access.
+2. **The model sees wallet and saved payee names.** `query context` puts them in the P-LLM prompt (D33). With the cloud they are tokenised (`<WALLET_n>`/`<PAYEE_n>`), but other free text in the message is sent as typed. **Fix:** a local model.
+3. **Q-LLM cloud fallback sends document text.** Addresses and PII are tokenised; names, amounts and any other wording reach OpenRouter. **Fix:** drop `qllm` from `PIPELINE_CLOUD_ROLES`, or run Ollama.
 4. **Secret detection is pattern-based.** A key split across lines with other text between, a seed phrase with two or more typos per 12 words, or an unknown token format can pass. **Fix:** more patterns and a larger measured corpus (`tests/core/test_security.py`).
-5. **Python can't wipe strings from memory.** A rejected secret is never stored, logged or sent, but stays in RAM until garbage collection. **Fix:** none in Python.
-6. **Engine outcomes are coarse.** Exit 0 is reported as sent; anything else as "stopped, see above"; 127 as "not reachable". **Fix:** engine result file (ISSUES I5).
-7. **Chat replies are model text and can be wrong.** A chat reply can't start or approve anything (tested), but a confused model could *claim* it sent something. **Fix:** a post-check that rejects chat replies claiming actions, or a fixed prefix marking chat as unverified.
-8. **Number words are only basic.** "two" works (with a confirmation); "two point five" or "a quarter" don't and lead to a question. **Fix:** a number-words parser.
-9. **Grounding is textual.** An amount is accepted if the same number appears anywhere in the task's messages, so "pay alice 2 eth, I owe her for 2 coffees" grounds 2 correctly but would also ground a model that picked the wrong "2". Several distinct numbers trigger a confirmation; equal ones don't. **Fix:** span-level grounding.
-10. **Legacy code is still in the tree.** `pipeline/pllm`, `interpreter`, `qllm`, `demo.py` are unused but present until deleted (TO_DELETE.md). They show addresses to the model and send unmasked text to Gemini; don't run them.
-11. **No end-to-end run.** The engine was never built or run by this branch; the WSL bridge (`POLICY_ENGINE_CMD`) is untested against the real binary (ISSUES I8).
+5. **Python can't wipe strings from memory.** Rejected secrets and passwords typed for engine prompts are never stored, logged or sent to a model, but stay in RAM until garbage collection. **Fix:** none in Python.
+6. **Chat replies are model text and can be wrong.** A chat reply can't start or approve anything, but a confused model could *claim* it did. **Fix:** a fixed prefix marking chat as unverified, or a post-check.
+7. **Grounding is textual.** An amount is accepted without a question if the same number appears in the user's recent messages; a model that picked the wrong one of two equal numbers passes. Number words always lead to a confirmation. **Fix:** span-level grounding.
+8. **The program is written blind.** The P-LLM can't look at a document before deciding what to do with it, and programs may not branch on document content. A request like "pay the invoice only if it is under 1 ETH" can't be expressed. **Fix:** a code-side comparison tool whose result is shown to the user, not branched on silently.
+9. **Payment confirmations are all-or-nothing.** The gate shows every document-derived value in one confirmation; the user can't keep some and drop others. **Fix:** per-line confirmation in the UI.
+10. **One document per request in meta.** Meta 404/600 are set only when a request used exactly one document. **Fix:** list values (meta lists hold up to 16 scalars).
+11. **Dates, names and text from documents aren't grounded.** Addresses and amounts must appear verbatim in the chunk; a `date` is whatever YYYY-MM-DD the Q-LLM wrote, and `name`/`text` are only cleaned. They are untrusted and confirmed where they matter (`recurring.starts`), but a converted date could be wrong. **Fix:** parse dates from the chunk in code.
 
 ## Off-chain quote provider (`offchain/`)
 
@@ -20,11 +22,12 @@ Known limits, not bugs. Each says what would fix it.
 13. **Freshness is not enforced.** `ExchangeRate` records when it was fetched, but callers must decide whether the timestamp is acceptable for their use.
 14. **The API key is available to the local process.** The provider does not protect a key from other code running as the same user. A deployment secret manager or separate service would be needed for stronger isolation.
 
-## Document path (`pipeline/ocr/`, `pipeline/injection/`)
+## Document path (`pipeline/ocr/`, `pipeline/injection/`, `pipeline/readers/document/`)
 
-15. **Scanned and image invoices yield nothing.** OCR-only text can't be confirmed against a text layer, so it is `unverified` and dropped (D22). **Fix:** a second OCR engine or a user confirmation of each scanned line.
-16. **The classifier sees blocks of lines, not pages.** The message has no page numbers, so 40-line blocks stand in for pages; a block boundary can split an attack across two scores. **Fix:** add a page field, or score overlapping blocks.
-17. **The extractor rule is a word list.** A legitimate address within 10 words of an override cue is caught too, and then neither address is paid; rewording evades it. **Fix:** a fine-tuned model in place of the rule.
-18. **Without the classifier model every document is blocked.** Fail-closed by design; the model must be downloaded once. **Fix:** none intended.
-19. **The combined score's constants are judgement, not measurement.** Noise floor, weights and bands (D26) were chosen by reasoning and checked on 29 files, not fitted on a labelled set; the classifier's probabilities aren't calibrated either. **Fix:** ISSUES I19.
-20. **A render swap scores low.** The swapped line is unverified and dropped, so it only counts toward the coverage gap (`attack_render_swap.pdf`: 0.12, proceed). An unverified line on an address is arguably attack evidence. **Fix:** count unverified lines that held an address in the text layer as a hit, which needs the OCR to say so without passing the text.
+15. **`ocr_only` and `unverified` values can contain OCR or text-layer mistakes.** They are read and labelled (`unreliable_unverified`, `reliable_unverified`, meta 405/601); the pipeline does not ask the user to check them. **Fix:** the engine shows them on the card (ISSUES I30).
+16. **The classifier sees 40-line chunks, not pages,** and can blame a whole chunk when it cannot pin an attack on 8 lines (W blocks at every level). **Fix:** page-aware chunks, a better attribution step.
+17. **Short documents block easily on medium:** one flagged line in 8 is 12.5 %, above r_max. **Fix:** a minimum N before r applies, or easy for short documents (ISSUES I31).
+18. **Without the classifier model every document is blocked.** Fail-closed by design. **Fix:** none intended.
+19. **The thresholds are judgement, not measurement** (ISSUES I31). The new model's scores are not calibrated either.
+20. **Hidden text that OCR also reads (e.g. light grey) may be verified,** not white text, if its pixels pass the visibility check; the classifier still scores it. **Fix:** contrast-based checks per character.
+21. **Control characters and missing-glyph marks are dropped, not reported** as white text, so a font trick that maps visible glyphs to junk codes is only counted in `delta`. **Fix:** report lines with many such characters.

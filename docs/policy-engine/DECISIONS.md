@@ -611,3 +611,10 @@ The pipeline writes either a name or an address into `payee`:
 - **Reads:** `status` (sections, balances, cap left), `history` (`query log`), `insight` (`query sql`), and `query context` (names only, the model's grounding) and `query recent` (prompts and `user` meta; `results: true` is `unsupported` until local inference or zkAPI billing). Reads skip the busy lock and keep the pipeline-reads gate.
 - **Why:** each feature used to need a pipeline change and an engine change together. With the registry fixed and meta open, the pipeline's side of a new feature is done once, and the engine can be built and turned on later. Rates and swaps are planned on Uniswap v3 on Sepolia read through `cast call` (no API key); other networks answer `unsupported`.
 
+
+### D94. Meta IDs 405, 601, 604, 605 for document provenance and safety (pipeline branch `f010103_pllm_interpreter`) (2026-11-14)
+
+- **Choice:** four new IDs in PIPELINE-OUTPUT section 9 (rows and 9.1): 405 source lines of each document value with its reliability, 601 the least reliable of them, 604 the injection safety level, 605 the document risk score. 600 now holds the pipeline's injection score R (1.0 if a line was flagged, else the highest chunk score). All `derived` trust; the engine stores them and acts on none.
+- **Reason:** documents can now be read from lines OCR could not confirm (`reliable_unverified`) or that only OCR read (`unreliable_unverified`); the user should be able to check those lines before approving, and the engine owns the approval card (ISSUES I41). Unknown IDs in range are already accepted, so no engine change is needed to store them.
+- **Numbering:** D92 and D93 are used on `policy-engine-daemon-networks` and `policy-engine-daemon-access`.
+- **What the engine owners need to do:** [HANDOFF-DOCUMENT-PROVENANCE.md](../HANDOFF-DOCUMENT-PROVENANCE.md).
