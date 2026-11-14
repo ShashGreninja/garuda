@@ -38,18 +38,8 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["pipeline/tests"]
-# Legacy tests for the pre-rebuild pllm/interpreter/qllm modules (listed in docs/pipeline/TO_DELETE.md).
-addopts = """
-  --ignore=pipeline/tests/test_interpreter.py
-  --ignore=pipeline/tests/test_interpreter_qllm.py
-  --ignore=pipeline/tests/test_interpreter_qllm_ollama.py
-  --ignore=pipeline/tests/test_planner_failover.py
-  --ignore=pipeline/tests/test_planner_ollama.py
-  --ignore=pipeline/tests/test_qllm.py
-  --ignore=pipeline/tests/test_qllm_ollama.py
-"""
 markers = [
-  "live: calls OpenRouter with the key in pipeline/.env; runs only with PIPELINE_LIVE_TESTS=1",
+  "live: calls real models (Ollama if running, else OpenRouter with the key in pipeline/.env); runs only with PIPELINE_LIVE_TESTS=1",
 ]
 filterwarnings = [
   "ignore::DeprecationWarning:langsmith.*",
