@@ -1,0 +1,112 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "pause",
+        "resume",
+        "cancel",
+        "revoke"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "intent": {
+      "const": "mandate",
+      "title": "Intent",
+      "type": "string"
+    },
+    "mandates": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mandates"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "pay_missed": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pay Missed"
+    },
+    "payer": {
+      "title": "Payer",
+      "type": "string"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent",
+    "payer",
+    "action"
+  ],
+  "title": "MandateOutput",
+  "type": "object"
+}
