@@ -15,7 +15,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Admin, Answer, Attachment, FromEngine, Prompt, Query, Step, ToEngine};
+use engine_proto::{Admin, Answer, Attachment, FromEngine, Prompt, Query, Step, TagEdit, ToEngine};
 use policy_engine::daemon;
 use policy_engine::types::Network;
 use serde_json::{Value, json};
@@ -140,17 +140,19 @@ impl Client {
         attachments: Vec<Attachment>,
     ) -> FromEngine {
         let id = self.id();
-        let tags = tags.iter().map(|t| t.to_string()).collect();
+        let request = stamp(request, tags);
         self.send(&ToEngine::Submit {
             id,
             request,
-            tags,
             attachments,
         });
         self.recv()
     }
 
-    fn sequence(&mut self, steps: Vec<Step>) -> FromEngine {
+    fn sequence(&mut self, mut steps: Vec<Step>) -> FromEngine {
+        for s in &mut steps {
+            s.request = stamp(s.request.take(), &[]);
+        }
         let id = self.id();
         self.send(&ToEngine::Sequence { id, steps });
         self.recv()
@@ -186,6 +188,23 @@ impl Client {
             answer,
         });
     }
+}
+
+/// Sets `requested_at` to now (unless the test set it) and, for a pay, suggests the first
+/// tag for every payee.
+fn stamp(mut request: Value, tags: &[&str]) -> Value {
+    if let Some(o) = request.as_object_mut() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        o.entry("requested_at").or_insert(json!(now));
+        if let (Some(t), Some(n)) = (tags.first(), o.get("payees").and_then(|p| p.as_array())) {
+            let tags = vec![json!(t); n.len()];
+            o.insert("tags".into(), json!(tags));
+        }
+    }
+    request
 }
 
 fn secret(s: &str) -> Answer {
@@ -465,11 +484,7 @@ fn daemon_end_to_end() {
         filename: "invoice.csv".into(),
         content: b"payee,amount\nvinay,0.01\n".to_vec(),
     };
-    let p = c.submit_with(
-        pay("0.01"),
-        &["Rent", "new1", "rent"],
-        vec![invoice.clone()],
-    );
+    let p = c.submit_with(pay("0.01"), &["Rent"], vec![invoice.clone()]);
     let Prompt::Approve {
         card,
         wrong_tries: 0,
@@ -481,7 +496,14 @@ fn daemon_end_to_end() {
     assert!(card.payments[0].saved && !card.payments[0].over_cap);
     assert_eq!(card.payments[0].amount_eth, "0.01");
     assert_eq!(card.payer_address, payer.to_string());
-    assert_eq!(card.tags, ["rent", "new1"]);
+    // The pipeline's suggestion is the default; the card offers every tag to switch to.
+    let pay0 = &card.payments[0];
+    assert_eq!(
+        (pay0.tag.as_str(), pay0.tag_source.as_str()),
+        ("rent", "suggested")
+    );
+    assert!(!pay0.tag_is_new && pay0.suggested_tag.is_none());
+    assert_eq!(card.tags, ["new1", "rent", "uncategorized"]);
     assert!(card.files[0].starts_with("invoice.csv, 24 bytes, sha256 "));
     // Nothing is stored before approval.
     assert!(!home.0.join("state/attachments").exists());
@@ -492,12 +514,43 @@ fn daemon_end_to_end() {
 
     let p = c.answer(&p, secret("wrong"));
     assert!(matches!(prompt(&p), Prompt::Approve { wrong_tries: 1, .. }));
-    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    // The user switches the tag on the card and links vinay to it.
+    let edit = Answer::Approve {
+        secret: KEYSTORE_PASSWORD.into(),
+        tags: vec![TagEdit {
+            payment: 0,
+            tag: "new1".into(),
+            link: true,
+        }],
+    };
+    let (ok, code, data) = done(c.answer(&p, edit));
     assert!(ok, "{code} {data}");
     assert_eq!(data["txs"][0]["status"], "sent");
+    assert_eq!(data["txs"][0]["tag"], "new1");
+    assert_eq!(data["txs"][0]["tag_source"], "chosen");
+    // The payment in a sentence, from a template (no model), with the week's cap left.
+    assert_eq!(
+        data["txs"][0]["summary"],
+        "Sent 0.01 ETH to vinay from savings on anvil, for new1. \
+         vinay has 0.09 ETH of the 0.1 ETH weekly cap left."
+    );
     let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
-    assert_eq!(tx["transaction"]["tags"], json!(["new1", "rent"]));
+    assert_eq!(tx["transaction"]["tags"], json!(["new1"]));
+    assert_eq!(
+        tx["transaction"]["summary"],
+        "Sent 0.01 ETH to vinay from savings on anvil, for new1."
+    );
+    // The request is recorded with its timing, and the block's time once mined (D91).
+    let (_, _, t) = done(
+        c.query(Query::Sql {
+            sql:
+                "SELECT r.intent, r.code, r.decided_at >= r.received_at, t.block_time IS NOT NULL, \
+              t.settled_at IS NOT NULL FROM requests r JOIN transactions t USING (run_id)"
+                    .into(),
+        }),
+    );
+    assert_eq!(t["rows"][0], json!(["pay", "ok", 1, 1, 1]), "{t}");
     // Stored once by content, readable only by the engine; the socket never gives the path.
     let sha = tx["attachments"][0]["sha256"].as_str().unwrap();
     assert_eq!(
@@ -537,11 +590,19 @@ fn daemon_end_to_end() {
     );
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
-    // A tag that doesn't exist is refused before anything is asked, and never created.
+    // A linked payee keeps its tag by default and the suggestion is shown beside it; a declined
+    // card creates no tag.
+    let p = c.submit_tagged(pay("0.01"), &["nope"]);
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    let pay0 = &card.payments[0];
     assert_eq!(
-        done(c.submit_tagged(pay("0.01"), &["nope"])).1,
-        "unknown_tag"
+        (pay0.tag.as_str(), pay0.tag_source.as_str()),
+        ("new1", "linked")
     );
+    assert_eq!(pay0.suggested_tag.as_deref(), Some("nope"));
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
     assert!(!tag_names(&mut c).contains(&"nope".to_string()));
     assert_eq!(
         balance(&url, VINAY) - before,
@@ -562,6 +623,63 @@ fn daemon_end_to_end() {
     }
     assert_eq!(done(c.query(by_tag)).2.as_array().unwrap().len(), 1);
     assert_eq!(done(c.query(log(Some("2026-13")))).1, "refused");
+
+    // Every intent is a submit (D91). Declared ones are parsed, recorded and answered
+    // `unsupported`; reads answer without a card; a request long after its prompt is stale.
+    let swap = json!({"intent": "swap", "payer": "savings", "sell": "ETH", "buy": "USDC",
+        "exact": "sell", "amount": "0.1", "meta": {"105": "swap 0.1 eth to usdc", "604": "x"}});
+    let (ok, code, data) = done(c.submit(swap));
+    assert_eq!(
+        (ok, code.as_str(), &data["intent"]),
+        (false, "unsupported", &json!("swap"))
+    );
+    let stale = json!({"intent": "status", "requested_at": 1});
+    assert_eq!(done(c.submit(stale)).1, "stale");
+    let (ok, _, status) = done(c.submit(json!({"intent": "status"})));
+    assert!(ok, "{status}");
+    for k in [
+        "wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees",
+    ] {
+        assert!(status.get(k).is_some(), "status lacks {k}: {status}");
+    }
+    assert_eq!(status["wallets"][0]["name"], "savings");
+    let (ok, _, rows) = done(c.submit(json!({"intent": "insight",
+        "sql": "SELECT meta_id, value FROM request_meta ORDER BY meta_id"})));
+    assert!(ok, "{rows}");
+    assert_eq!(
+        rows["rows"],
+        json!([[105, "swap 0.1 eth to usdc"], [604, "x"]])
+    );
+    // `recent` gives back the prompt but never derived meta or results.
+    let (_, _, recent) = done(c.query(Query::Recent {
+        limit: 0,
+        results: false,
+    }));
+    let swap = recent
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["intent"] == "swap")
+        .unwrap();
+    assert_eq!(
+        swap["meta"],
+        json!({"105": "swap 0.1 eth to usdc"}),
+        "{swap}"
+    );
+    let results = Query::Recent {
+        limit: 1,
+        results: true,
+    };
+    assert_eq!(done(c.query(results)).1, "unsupported");
+    let (_, _, ctx) = done(c.query(Query::Context));
+    assert_eq!(ctx["wallets"], json!(["savings"]));
+    assert!(
+        ctx["payees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "vinay" && p["tag"] == "new1")
+    );
 
     // No block within the receipt wait: the outcome is unknown, but the hash is recorded, so
     // reconcile settles both ledgers once it is mined.
@@ -652,12 +770,10 @@ fn daemon_end_to_end() {
             request: json!({"intent": "config", "changes": [
                 {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
             ]}),
-            tags: vec![],
             attachments: vec![],
         },
         Step {
-            request: json!({"intent": "pay", "payer": "savings", "payees": ["rahul"], "amounts": ["0.02"]}),
-            tags: vec!["rent".into()],
+            request: json!({"intent": "pay", "payer": "savings", "payees": ["rahul"], "amounts": ["0.02"], "tags": ["loan"]}),
             attachments: vec![],
         },
     ];
@@ -674,8 +790,11 @@ fn daemon_end_to_end() {
     };
     assert_eq!(card.payments[0].payee_name.as_deref(), Some("rahul"));
     assert_eq!(card.payments[0].tx_cap_eth.as_deref(), Some("0.05"));
+    assert!(card.payments[0].tag_is_new && card.payments[0].tag == "loan");
     let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
     assert!(ok, "{code} {data}");
+    assert_eq!(data["steps"][1]["data"]["txs"][0]["tag_source"], "created");
+    assert!(tag_names(&mut c).contains(&"loan".to_string()));
     assert_eq!(data["steps"][1]["data"]["txs"][0]["status"], "sent");
     assert_eq!(
         balance(&url, rahul) - before,

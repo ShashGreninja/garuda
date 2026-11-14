@@ -7,15 +7,15 @@ mod llm;
 mod panel;
 mod pipeline;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, ToEngine};
+use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, TagEdit, ToEngine};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -25,7 +25,7 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-use pipeline::Reply;
+use pipeline::{Cond, Item, Reply};
 
 fn main() -> Result<()> {
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
@@ -99,10 +99,16 @@ enum Kind {
     Tx,
     Tags,
     Mandates,
+    /// A `status` read intent.
+    Status,
+    /// Shown as indented JSON (`context`, `recent`).
+    Json,
     Submit,
     Admin,
     /// Fetched quietly for the model's context.
     Context(Ctx),
+    /// The read behind a plan's `if`: its answer picks the branch.
+    Cond(Box<Cond>),
 }
 
 enum Ctx {
@@ -130,6 +136,10 @@ struct Modal {
     /// `NewPassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
     note: Option<String>,
+    /// `Approve`: the user's tag changes, the selected payment, and a tag being typed.
+    edits: Vec<TagEdit>,
+    sel: usize,
+    tag_input: Option<String>,
 }
 
 struct Ready {
@@ -168,6 +178,10 @@ struct App {
     refreshed: Instant,
     /// The last approval card and how its request ended (`None` while it runs).
     last_card: Option<(Card, Option<String>)>,
+    /// When the user sent the current prompt, and its text: `requested_at` and meta 105.
+    asked: Option<(u64, String)>,
+    /// The rest of the prompt's plan, sent one item after another.
+    queue: VecDeque<Item>,
 }
 
 /// How often the panel's history is fetched again while idle.
@@ -207,6 +221,8 @@ impl App {
             scroll: 0,
             refreshed: Instant::now(),
             last_card: None,
+            asked: None,
+            queue: VecDeque::new(),
         }
     }
 
@@ -338,6 +354,7 @@ impl App {
                     self.say(Who::Note, "Still waiting for the model…");
                 } else if !text.is_empty() {
                     self.say(Who::You, text);
+                    self.asked = Some((now(), text.to_string()));
                     if let Some(path) = text.strip_prefix("attach ") {
                         match read_attachment(path) {
                             Ok(a) if total(&self.files) + a.content.len() > MAX_ATTACH => {
@@ -425,42 +442,34 @@ impl App {
     fn act(&mut self, reply: Reply, question: Option<String>) {
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
-            Reply::Submit(request, tags) => {
-                let attachments = self.files_for(&request);
-                let shown = if tags.is_empty() {
-                    String::new()
-                } else {
-                    format!("  tags {}", tags.join(", "))
-                };
-                self.say(Who::Note, format!("pipeline output: {request}{shown}"));
-                self.send(Kind::Submit, |id| ToEngine::Submit {
-                    id,
-                    request,
-                    tags,
-                    attachments,
-                });
+            Reply::Submit(mut request) => {
+                self.stamp(&mut request, None);
+                self.submit(request, question);
             }
             Reply::Sequence(mut steps) => {
-                for s in &mut steps {
+                let n = steps.len();
+                for (i, s) in steps.iter_mut().enumerate() {
+                    self.stamp(&mut s.request, Some((i + 1, n)));
                     s.attachments = self.files_for(&s.request);
-                }
-                for (i, s) in steps.iter().enumerate() {
                     self.say(
                         Who::Note,
-                        format!(
-                            "pipeline output {}/{}: {}{}",
-                            i + 1,
-                            steps.len(),
-                            s.request,
-                            if s.tags.is_empty() {
-                                String::new()
-                            } else {
-                                format!("  tags {}", s.tags.join(", "))
-                            }
-                        ),
+                        format!("pipeline output {}/{n}: {}", i + 1, shown(&s.request)),
                     );
                 }
                 self.send(Kind::Submit, |id| ToEngine::Sequence { id, steps });
+            }
+            Reply::Plan(mut items) => {
+                // Meta 201/202 number every request the plan holds, taken branches or not.
+                let n = count(&items);
+                let mut i = 0;
+                self.stamp_all(&mut items, &mut i, n);
+                self.queue.extend(items);
+                if let Some(Item::Request(first)) = self.queue.front().cloned() {
+                    self.queue.pop_front();
+                    self.submit(first, question);
+                } else {
+                    self.next();
+                }
             }
             Reply::Query(query) => {
                 let kind = match &query {
@@ -475,6 +484,7 @@ impl App {
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
                     Query::Mandates => Kind::Mandates,
+                    Query::Context | Query::Recent { .. } => Kind::Json,
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
@@ -492,6 +502,92 @@ impl App {
                 }
                 Err(e) => self.say(Who::Error, format!("{e:#}")),
             },
+        }
+    }
+
+    /// One stamped request as a `submit`, its answer shown by its intent.
+    fn submit(&mut self, request: Value, question: Option<String>) {
+        let kind = match request["intent"].as_str() {
+            Some("insight") => {
+                let sql = request["sql"].as_str().unwrap_or_default().to_string();
+                self.say(Who::Note, format!("SQL: {sql}"));
+                Kind::Sql(question.map(|q| (q, sql)))
+            }
+            Some("history") => Kind::Log,
+            Some("status") => Kind::Status,
+            _ => Kind::Submit,
+        };
+        self.say(Who::Note, format!("pipeline output: {}", shown(&request)));
+        let attachments = self.files_for(&request);
+        self.send(kind, |id| ToEngine::Submit {
+            id,
+            request,
+            attachments,
+        });
+    }
+
+    /// The envelope the wallet fills in (D91): `requested_at` (when the user sent the
+    /// prompt), meta 102 (typed) and 105 (the prompt), and for one part of several, 200
+    /// (the prompt's id), 201 (which part) and 202 (how many).
+    fn stamp(&self, request: &mut Value, part: Option<(usize, usize)>) {
+        let (at, text) = self.asked.clone().unwrap_or_else(|| (now(), String::new()));
+        let Some(o) = request.as_object_mut() else {
+            return;
+        };
+        o.entry("requested_at").or_insert(json!(at));
+        let meta = o.entry("meta").or_insert(json!({}));
+        let Some(m) = meta.as_object_mut() else {
+            return;
+        };
+        m.insert("102".into(), json!("typed"));
+        if !text.is_empty() {
+            // The engine refuses a value over 8 KiB; a longer prompt is cut on a char boundary.
+            let mut end = text.len().min(8 * 1024);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            m.insert("105".into(), json!(&text[..end]));
+        }
+        if let Some((i, n)) = part {
+            m.insert("200".into(), json!(format!("{at}-{}", self.n)));
+            m.insert("201".into(), json!(i));
+            m.insert("202".into(), json!(n));
+        }
+    }
+
+    fn stamp_all(&self, items: &mut [Item], i: &mut usize, n: usize) {
+        for item in items {
+            match item {
+                Item::Request(r) => {
+                    *i += 1;
+                    self.stamp(r, Some((*i, n)));
+                }
+                Item::If(c) => {
+                    self.stamp_all(&mut c.then, i, n);
+                    self.stamp_all(&mut c.otherwise, i, n);
+                }
+            }
+        }
+    }
+
+    /// Sends the plan's next item: a request, or the read an `if` needs.
+    fn next(&mut self) {
+        match self.queue.pop_front() {
+            Some(Item::Request(r)) => self.submit(r, None),
+            Some(Item::If(c)) => {
+                let mut request = c.read.request();
+                self.stamp(&mut request, None);
+                self.say(
+                    Who::Note,
+                    format!("checking: is {} {} {}?", c.read.describe(), c.op, c.value),
+                );
+                self.send(Kind::Cond(c), |id| ToEngine::Submit {
+                    id,
+                    request,
+                    attachments: vec![],
+                });
+            }
+            None => {}
         }
     }
 
@@ -590,6 +686,9 @@ impl App {
                     input: Zeroizing::new(String::new()),
                     first: None,
                     note,
+                    edits: Vec::new(),
+                    sel: 0,
+                    tag_input: None,
                 });
             }
             FromEngine::Done {
@@ -600,6 +699,41 @@ impl App {
                 data,
             } => {
                 let kind = self.pending.remove(&re);
+                if let Some(Kind::Cond(c)) = kind {
+                    // The value stays here: it picks the branch and is shown to the user only.
+                    let chosen = if ok {
+                        c.read.value(&data)
+                    } else {
+                        Err(message)
+                    }
+                    .and_then(|got| c.holds(&got).map(|yes| (got, yes)));
+                    match chosen {
+                        Ok((got, yes)) => {
+                            self.say(
+                                Who::Note,
+                                format!(
+                                    "{} is {got}: {}",
+                                    c.read.describe(),
+                                    if yes { "yes" } else { "no" }
+                                ),
+                            );
+                            let branch = if yes { c.then } else { c.otherwise };
+                            for item in branch.into_iter().rev() {
+                                self.queue.push_front(item);
+                            }
+                            self.next();
+                        }
+                        Err(why) => {
+                            self.queue.clear();
+                            self.say(Who::Error, format!("the plan stopped: {why}"));
+                        }
+                    }
+                    return;
+                }
+                // The plan's next item goes out now the engine is free.
+                if !matches!(kind, Some(Kind::Context(_)) | None) {
+                    self.next();
+                }
                 if let Some(Kind::Context(which)) = kind {
                     let data = if ok { data } else { Value::Null };
                     match which {
@@ -659,6 +793,8 @@ impl App {
                     Some(Kind::Tx) => show_tx(&data),
                     Some(Kind::Tags) => show_tags(&data),
                     Some(Kind::Mandates) => show_mandates(&data),
+                    Some(Kind::Status) => show_status(&data),
+                    Some(Kind::Json) => serde_json::to_string_pretty(&data).unwrap_or(message),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
                     Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
                     _ => message,
@@ -673,6 +809,19 @@ impl App {
 
     fn modal_key(&mut self, k: KeyEvent) {
         let Some(m) = self.modal.as_mut() else { return };
+        if let Prompt::Approve { card, .. } = &m.prompt
+            && tag_key(m.sel, &mut m.tag_input, &mut m.edits, card, k.code)
+        {
+            if let (KeyCode::Up | KeyCode::Down, n, None) =
+                (k.code, card.payments.len(), &m.tag_input)
+            {
+                m.sel = match k.code {
+                    KeyCode::Up => m.sel.saturating_sub(1),
+                    _ => (m.sel + 1).min(n.saturating_sub(1)),
+                };
+            }
+            return;
+        }
         let answer = match (&m.prompt, k.code) {
             (Prompt::Confirm { .. }, KeyCode::Char('y' | 'Y')) => Some(Answer::Yes),
             (Prompt::Confirm { .. }, KeyCode::Char('n' | 'N')) => Some(Answer::No),
@@ -721,6 +870,12 @@ impl App {
                     None
                 }
             },
+            (Prompt::Approve { .. }, KeyCode::Enter) if !m.edits.is_empty() => {
+                Some(Answer::Approve {
+                    secret: m.input.to_string(),
+                    tags: m.edits.clone(),
+                })
+            }
             (_, KeyCode::Enter) => Some(Answer::Secret {
                 secret: m.input.to_string(),
             }),
@@ -842,12 +997,30 @@ impl App {
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
         let (title, mut lines, ask, keys) = match &m.prompt {
-            Prompt::Approve { card, .. } => (
-                " Approve payment ",
-                card_lines(card),
-                format!("Keystore password for {}: ", card.payer_name),
-                "Enter approve and sign · Esc decline",
-            ),
+            Prompt::Approve { card, .. } => {
+                let mut l = card_lines(card, &m.edits, Some(m.sel));
+                if let Some(t) = &m.tag_input {
+                    l.push(Line::from(vec![
+                        Span::styled(
+                            "New tag  ",
+                            Style::new().add_modifier(Modifier::BOLD).fg(Color::Yellow),
+                        ),
+                        Span::raw(format!("{t}_")),
+                    ]));
+                }
+                (
+                    " Approve payment ",
+                    l,
+                    format!("Keystore password for {}: ", card.payer_name),
+                    if m.tag_input.is_some() {
+                        "Enter keep this tag · Esc leave it as it was"
+                    } else if card.payments.is_empty() {
+                        "Enter approve and sign · Esc decline"
+                    } else {
+                        "Enter approve and sign · Esc decline · ↑/↓ payment · F4 change tag · F5 link payee to its tag"
+                    },
+                )
+            }
             Prompt::Password {
                 reason, details, ..
             } => {
@@ -935,8 +1108,87 @@ impl App {
     }
 }
 
-/// The approval card. Every value comes from the engine's resolved data.
-fn card_lines(c: &Card) -> Vec<Line<'static>> {
+/// Unix seconds now.
+/// The requests a plan holds, in every branch.
+fn count(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|i| match i {
+            Item::Request(_) => 1,
+            Item::If(c) => count(&c.then) + count(&c.otherwise),
+        })
+        .sum()
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A request for the chat log: the JSON without its meta (the prompt is already there).
+fn shown(request: &Value) -> String {
+    let mut r = request.clone();
+    if let Some(o) = r.as_object_mut() {
+        o.remove("meta");
+        o.remove("requested_at");
+    }
+    r.to_string()
+}
+
+/// The tag keys on an approval card; true when the key was one of them. F4 types a new tag
+/// for the selected payment (Enter keeps it, Esc drops it); F5 links the payee to its tag.
+fn tag_key(
+    sel: usize,
+    input: &mut Option<String>,
+    edits: &mut Vec<TagEdit>,
+    card: &Card,
+    key: KeyCode,
+) -> bool {
+    let Some(p) = card.payments.get(sel) else {
+        return false;
+    };
+    let current = |edits: &[TagEdit]| {
+        (edits.iter().find(|e| e.payment == sel)).map_or(p.tag.clone(), |e| e.tag.clone())
+    };
+    let set = |edits: &mut Vec<TagEdit>, tag: String, link: bool| {
+        edits.retain(|e| e.payment != sel);
+        edits.push(TagEdit {
+            payment: sel,
+            tag,
+            link,
+        });
+    };
+    let linked = |edits: &[TagEdit]| edits.iter().any(|e| e.payment == sel && e.link);
+    match (input.as_mut(), key) {
+        (Some(t), KeyCode::Char(c)) => t.push(c.to_ascii_lowercase()),
+        (Some(t), KeyCode::Backspace) => {
+            t.pop();
+        }
+        (Some(_), KeyCode::Esc) => *input = None,
+        (Some(t), KeyCode::Enter) => {
+            let tag = t.trim().to_string();
+            if !tag.is_empty() {
+                let link = linked(edits);
+                set(edits, tag, link);
+            }
+            *input = None;
+        }
+        (Some(_), _) => {}
+        (None, KeyCode::F(4)) => *input = Some(String::new()),
+        (None, KeyCode::F(5)) => {
+            let (tag, link) = (current(edits), !linked(edits));
+            set(edits, tag, link);
+        }
+        (None, KeyCode::Up | KeyCode::Down) => {}
+        _ => return false,
+    }
+    true
+}
+
+/// The approval card. Every value comes from the engine's resolved data, except the tag
+/// changes the user is making (`edits`); `sel` marks the payment those keys act on.
+fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'static>> {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let row =
         |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:<9}"), bold), Span::raw(v)]);
@@ -945,7 +1197,7 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
         row("From", format!("{}  {}", c.payer_name, c.payer_address)),
         row("Balance", format!("{} ETH", c.balance_eth)),
     ];
-    for p in &c.payments {
+    for (i, p) in c.payments.iter().enumerate() {
         let who = match (&p.payee_name, p.saved) {
             (Some(n), true) => format!("{n} (saved)"),
             (Some(n), false) => format!("{n} (NOT SAVED)"),
@@ -971,12 +1223,37 @@ fn card_lines(c: &Card) -> Vec<Line<'static>> {
                 Style::new().fg(Color::Red),
             ));
         }
+        let mut tag = match edits.iter().find(|e| e.payment == i) {
+            Some(e) if e.tag != p.tag => format!(
+                "{}{} (your change)",
+                e.tag,
+                if c.tags.contains(&e.tag) { "" } else { ", new" }
+            ),
+            _ => format!(
+                "{}{} ({})",
+                p.tag,
+                if p.tag_is_new { ", new" } else { "" },
+                p.tag_source
+            ),
+        };
+        if let Some(s) = &p.suggested_tag {
+            tag += &format!(" · suggested: {s}");
+        }
+        if edits.iter().any(|e| e.payment == i && e.link) {
+            tag += " · link payee";
+        }
+        let mark = if sel == Some(i) && c.payments.len() > 1 {
+            "Tag ▸"
+        } else {
+            "Tag"
+        };
+        l.push(row(mark, tag));
     }
     l.push(Line::raw(""));
     for n in &c.notes {
         l.push(row("How", n.clone()));
     }
-    if !c.payments.is_empty() {
+    if !c.payments.is_empty() && sel.is_some() {
         l.push(row("Tags", c.tags.join(", ")));
     }
     for f in &c.files {
@@ -1224,34 +1501,20 @@ fn show_directory(data: &Value) -> String {
 
 /// History rows from `log` / `pending`, newest first.
 fn show_log(rows: &Value) -> String {
-    let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("-").to_string();
-    let lines: Vec<String> = rows
-        .as_array()
-        .into_iter()
-        .flatten()
+    let lines: Vec<String> = (rows.as_array().into_iter().flatten())
         .map(|r| {
-            let tags: Vec<&str> = r["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            // A collected recurring cycle: which mandate, and which payment of how many.
-            let recurring = match (r["mandate"].as_str(), r["cycle"].as_str()) {
-                (Some(m), Some(c)) => format!("  recurring: {m} {c}"),
-                _ => String::new(),
-            };
+            // Gas in ETH: wei / 1e9 is whole gwei, which reads exactly.
+            let gas = (r["gasCostWei"].as_str())
+                .and_then(|w| w.parse::<u128>().ok())
+                .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
+                .map_or(String::new(), |g| format!("  gas {} ETH", gwei_to_eth(g)));
             format!(
-                "{}  {:<9} {} -> {}  {}  [{}]  tx {}{recurring}",
-                s(r, "occurredUtc"),
-                s(r, "status"),
-                s(r, "payerWalletName"),
-                r["payeeName"]
+                "{}  {}{gas}{}",
+                r["occurredUtc"].as_str().unwrap_or("-"),
+                r["summary"].as_str().unwrap_or("-"),
+                r["txHash"]
                     .as_str()
-                    .map_or(s(r, "payeeAddress"), str::to_string),
-                s(r, "amountDisplay"),
-                tags.join(", "),
-                s(r, "txHash"),
+                    .map_or(String::new(), |h| format!("  tx {h}"))
             )
         })
         .collect();
@@ -1328,6 +1591,38 @@ fn show_mandates(data: &Value) -> String {
     }
 }
 
+/// A `status` answer, section by section, reusing the other reads' layouts.
+fn show_status(data: &Value) -> String {
+    let Some(sections) = data.as_object() else {
+        return data.to_string();
+    };
+    sections
+        .iter()
+        .map(|(k, v)| {
+            let body = match k.as_str() {
+                "caps" => show_caps(v),
+                "tags" => show_tags(v),
+                "pending" => show_log(v),
+                "mandates" => show_mandates(&json!({"mandates": v, "deposits": []})),
+                "wallets" => (v.as_array().into_iter().flatten())
+                    .map(|w| {
+                        format!(
+                            "{}  {}  {} ETH",
+                            w["name"].as_str().unwrap_or("?"),
+                            w["address"].as_str().unwrap_or("?"),
+                            w["balance_eth"].as_str().unwrap_or("?")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => v.to_string(),
+            };
+            format!("{k}:\n{body}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 fn show_tags(data: &Value) -> String {
     let lines: Vec<String> = data
         .as_array()
@@ -1378,9 +1673,15 @@ fn show_txs(txs: &Value) -> String {
         .flatten()
         .map(|t| {
             format!(
-                "{} to {}{}",
-                t["status"].as_str().unwrap_or("?"),
-                t["payee_address"].as_str().unwrap_or("?"),
+                "{}{}",
+                t["summary"].as_str().map_or_else(
+                    || format!(
+                        "{} to {}",
+                        t["status"].as_str().unwrap_or("?"),
+                        t["payee_address"].as_str().unwrap_or("?")
+                    ),
+                    str::to_string
+                ),
                 t["tx_hash"]
                     .as_str()
                     .map_or(String::new(), |h| format!("  tx {h}"))
@@ -1469,7 +1770,7 @@ mod tests {
         assert!(app.log.is_empty(), "the panel's query is quiet");
 
         // A payment: no history query while it is open; its card is kept with the outcome.
-        app.act(Reply::Submit(json!({"intent": "pay"}), Vec::new()), None);
+        app.act(Reply::Submit(json!({"intent": "pay"})), None);
         let ToEngine::Submit { id, .. } = next() else {
             panic!("expected the submit")
         };

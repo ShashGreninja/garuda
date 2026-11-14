@@ -21,14 +21,11 @@ pub enum ToEngine {
         id: String,
         version: u32,
     },
-    /// A pipeline output (docs/PIPELINE-OUTPUT.md): `pay` or `config`.
+    /// A pipeline output (docs/PIPELINE-OUTPUT.md): any intent, an action or a read. Tags
+    /// are the request's own `tags[]` (D91).
     Submit {
         id: String,
         request: Value,
-        /// Tags for a `pay`'s history rows; none means `uncategorized`. Each must exist:
-        /// an unknown one is refused (`unknown_tag`), never created (D80).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tags: Vec<String>,
         /// Files stored with a `pay`'s history rows once the card is approved (D79).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Attachment>,
@@ -62,8 +59,6 @@ pub enum ToEngine {
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub request: Value,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
 }
@@ -132,6 +127,17 @@ pub enum Query {
     /// Recurring payments (mandates) on this chain, with their state on chain: cycles paid,
     /// collectable now, and the next due date.
     Mandates,
+    /// Names only, for the model that writes requests: wallets, payees with their linked
+    /// tag, tags, the network, one label per mandate and how many payments are pending.
+    Context,
+    /// The latest requests with their `user`-trust metadata (the prompt, its group), newest
+    /// first. `results: true` (their outcomes) is declared and answers `unsupported`.
+    Recent {
+        #[serde(default)]
+        limit: u32,
+        #[serde(default)]
+        results: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -231,6 +237,12 @@ pub enum Answer {
     Secret {
         secret: String,
     },
+    /// Approves a card with the keystore password and the user's tag changes, if any.
+    Approve {
+        secret: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<TagEdit>,
+    },
     Cancel,
     /// One of a `Stuck` prompt's `choices`.
     Choice {
@@ -239,6 +251,17 @@ pub enum Answer {
 }
 
 /// Engine → client.
+/// The user's tag for `payments[payment]` on the card: an existing tag, a new name (created
+/// once the card is approved) or `uncategorized`. `link` makes it the payee's default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TagEdit {
+    pub payment: usize,
+    pub tag: String,
+    #[serde(default)]
+    pub link: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromEngine {
@@ -274,8 +297,9 @@ pub enum FromEngine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Prompt {
-    /// The approval card. `Secret` with the payer's keystore password approves and signs;
-    /// `Cancel` declines. `wrong_tries` counts wrong keystore passwords so far.
+    /// The approval card. `Secret` (or `Approve`, with tag changes) with the payer's keystore
+    /// password approves and signs; `Cancel` declines. `wrong_tries` counts wrong keystore
+    /// passwords so far.
     Approve { card: Card, wrong_tries: u32 },
     /// The policy password, for `reason` (an over-cap payment, a loosening change).
     Password {
@@ -311,7 +335,8 @@ pub struct Card {
     pub total_eth: String,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
-    /// Tags the payments get; all of them exist already.
+    /// Every active tag, for the user to pick from when changing a payment's tag (D91;
+    /// before D91, the tags the payments got).
     pub tags: Vec<String>,
     /// Attached files: `name, size, sha256 prefix`, stored if the card is approved.
     pub files: Vec<String>,
@@ -335,6 +360,19 @@ pub struct CardPayment {
     pub week_total_eth: String,
     /// Over a cap, allowed by the policy password.
     pub over_cap: bool,
+    /// The tag this payment gets unless the user changes it.
+    #[serde(default)]
+    pub tag: String,
+    /// Where `tag` came from: `linked` (the payee's default), `suggested` (the pipeline's),
+    /// or `none` (`uncategorized`).
+    #[serde(default)]
+    pub tag_source: String,
+    /// The pipeline's suggestion when it differs from `tag`. A suggestion, never a fact.
+    #[serde(default)]
+    pub suggested_tag: Option<String>,
+    /// `tag` doesn't exist yet: approving creates it.
+    #[serde(default)]
+    pub tag_is_new: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,10 +427,22 @@ mod tests {
             }
         ));
         let s: ToEngine = serde_json::from_value(json!({
-            "type": "submit", "id": "c4", "request": {}, "tags": ["rent"]
+            "type": "submit", "id": "c4", "request": {}
         }))
         .unwrap();
-        assert!(matches!(s, ToEngine::Submit { ref tags, .. } if tags == &["rent"]));
+        assert!(matches!(s, ToEngine::Submit { .. }));
+        // Tags travel inside the request now (D91), not beside it.
+        assert!(
+            serde_json::from_value::<ToEngine>(json!({
+                "type": "submit", "id": "c4", "request": {}, "tags": ["rent"]
+            }))
+            .is_err()
+        );
+        let a: Answer = serde_json::from_value(json!({
+            "kind": "approve", "secret": "pw", "tags": [{"payment": 0, "tag": "loan", "link": true}]
+        }))
+        .unwrap();
+        assert!(matches!(a, Answer::Approve { ref tags, .. } if tags[0].link));
         let a: Attachment =
             serde_json::from_value(json!({"filename": "a.txt", "content": "aGk="})).unwrap();
         assert_eq!(a.content, b"hi");

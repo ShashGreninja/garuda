@@ -12,6 +12,122 @@ pub enum Request {
     Pay(PayRequest),
     Recurring(RecurringRequest),
     Config(ConfigRequest),
+    /// Declared intents (PIPELINE-OUTPUT section 3, status Parsed): validated in full, then
+    /// answered `unsupported` until the engine implements them.
+    Declared(Declared),
+    /// Reads: answered without a card or the busy lock.
+    Read(ReadRequest),
+}
+
+/// A pipeline output after the envelope fields are taken off: the request, when the user
+/// asked for it, and the metadata the engine stores but never acts on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    pub request: Request,
+    /// Unix seconds UTC, from the pipeline (`requested_at`).
+    pub requested_at: u64,
+    /// `(id, value)` pairs from `meta`; values are text (a JSON scalar or list as written).
+    pub meta: Vec<(u16, String)>,
+}
+
+/// Intents whose shape is fixed but which the engine doesn't run yet. The fields are kept
+/// so the handler that makes one live starts from validated data.
+#[allow(dead_code)] // read when each intent goes live
+#[derive(Debug, Clone, PartialEq)]
+pub enum Declared {
+    Swap {
+        payer: String,
+        sell: String,
+        buy: String,
+        /// True: `amount` is what is sold; false: what is bought.
+        exact_sell: bool,
+        amount: String,
+    },
+    Mandate {
+        payer: String,
+        action: String,
+        /// A payee name/address, or `#<id>`. Empty for `revoke`.
+        mandates: Vec<String>,
+        pay_missed: bool,
+    },
+    Deposit {
+        payer: String,
+        action: String,
+        deposit: Option<String>,
+        gas: Option<String>,
+        /// `withdraw`: a decimal or `all`.
+        amount: Option<String>,
+        sweep_gas: bool,
+    },
+    TxControl {
+        action: String,
+        /// `stuck` or a transaction hash.
+        target: String,
+    },
+    Network {
+        action: String,
+        network: String,
+        rpc: Option<String>,
+        url: Option<String>,
+    },
+    /// A `config` request holding a change kind that is declared but not live.
+    ConfigChange { change: &'static str },
+    /// A payment in an asset other than ETH.
+    Asset { asset: String },
+    /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
+    RecurringTags,
+}
+
+impl Declared {
+    /// The intent (or part of one) that isn't supported, for `done.data.intent`.
+    pub fn intent(&self) -> &'static str {
+        match self {
+            Declared::Swap { .. } => "swap",
+            Declared::Mandate { .. } => "mandate",
+            Declared::Deposit { .. } => "deposit",
+            Declared::TxControl { .. } => "tx_control",
+            Declared::Network { .. } => "network",
+            Declared::ConfigChange { .. } => "config",
+            Declared::Asset { .. } => "pay",
+            Declared::RecurringTags => "recurring",
+        }
+    }
+
+    /// What isn't supported yet, written by the engine from validated fields.
+    pub fn message(&self) -> String {
+        match self {
+            Declared::ConfigChange { change } => {
+                format!("the config change \"{change}\" is not supported yet")
+            }
+            Declared::Asset { asset } => {
+                format!("paying in {asset} is not supported yet; only ETH")
+            }
+            Declared::RecurringTags => {
+                "tags on recurring payments are not supported yet; send null tags".into()
+            }
+            other => format!("\"{}\" requests are not supported yet", other.intent()),
+        }
+    }
+}
+
+/// A read intent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadRequest {
+    /// The wallet's state, by section (empty = all), optionally narrowed to some payees.
+    Status {
+        sections: Vec<String>,
+        payees: Vec<PayeeRef>,
+    },
+    /// History rows: `query log`'s filters.
+    History(engine_proto::Query),
+    /// One SELECT over the history tables: `query sql`.
+    Insight { sql: String },
+    /// An exchange rate (declared: answered `unsupported` for now).
+    Rate {
+        base: String,
+        quote: String,
+        amount: Option<String>,
+    },
 }
 
 /// `intent: "config"`: changes the pipeline proposes to saved payees and tags. Nothing is
@@ -41,6 +157,14 @@ pub enum ConfigChange {
     TagAdd {
         name: String,
     },
+    /// Tag every payment to `payee` with `tag` by default (the card can still change it).
+    TagLink {
+        payee: PayeeRef,
+        tag: String,
+    },
+    TagUnlink {
+        payee: PayeeRef,
+    },
 }
 
 /// `intent: "pay"`: one payer, one or more one-off payments (distinct payees).
@@ -49,6 +173,9 @@ pub struct PayRequest {
     /// Wallet name, looked up in the payer list.
     pub payer: String,
     pub payments: Vec<Payment>,
+    /// The pipeline's suggested tag per payment (`tags[i]`), `None` for no suggestion. The
+    /// card shows the default (a linked tag wins) and the user can change it.
+    pub tags: Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::types::{Every, RecurringMethod, RecurringPayment, RecurringRequest};
+use crate::types::{Declared, Every, RecurringMethod, RecurringPayment, RecurringRequest, Request};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,19 +25,28 @@ struct Raw {
     align_days: Option<u8>,
     #[serde(default)]
     skip_missed: Option<bool>,
+    #[serde(default)]
+    tags: Option<Vec<Option<String>>>,
+    #[serde(default)]
+    assets: Option<Vec<String>>,
 }
 
 /// The most days early a cycle may be paid (RecurringPayer's `MAX_ALIGN_DAYS`, the CLI's).
 pub const MAX_ALIGN_DAYS: u8 = 31;
 
-pub fn parse(json: &str) -> Result<RecurringRequest> {
+pub fn parse(json: &str) -> Result<Request> {
     let raw: Raw = serde_json::from_str(json)?;
     let payer = super::name(&raw.payer).context("payer")?;
+    let n = raw.payees.len();
+    let tags = raw.tags.clone().unwrap_or_else(|| vec![None; n]);
+    let assets = raw.assets.clone().unwrap_or_else(|| vec!["ETH".into(); n]);
     let lens = [
         ("starts", raw.starts.len()),
         ("every", raw.every.len()),
         ("counts", raw.counts.len()),
         ("caps", raw.caps.len()),
+        ("tags", tags.len()),
+        ("assets", assets.len()),
     ];
     let mut payments = Vec::new();
     for (i, p) in super::payments(&raw.payees, &raw.amounts, &lens)?
@@ -89,14 +98,20 @@ pub fn parse(json: &str) -> Result<RecurringRequest> {
     if align_days > MAX_ALIGN_DAYS {
         bail!("align_days: {align_days} is above {MAX_ALIGN_DAYS}");
     }
-    Ok(RecurringRequest {
+    if let Some(asset) = super::non_eth(&assets)? {
+        return Ok(Request::Declared(Declared::Asset { asset }));
+    }
+    if super::tags(&tags)?.iter().any(Option::is_some) {
+        return Ok(Request::Declared(Declared::RecurringTags));
+    }
+    Ok(Request::Recurring(RecurringRequest {
         payer,
         payments,
         method,
         deposit_cycles: raw.deposit_cycles,
         align_days,
         skip_missed: raw.skip_missed.unwrap_or(false),
-    })
+    }))
 }
 
 /// A real calendar date written exactly `YYYY-MM-DD`.
@@ -155,7 +170,7 @@ mod tests {
     fn method_and_its_knobs() {
         let rec = |extra: &str| {
             crate::input::parse(&format!(
-                r#"{{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"],"starts":["2026-12-15"],"every":["week"],"counts":[4],"caps":["1"]{extra}}}"#
+                r#"{{"intent":"recurring","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"],"starts":["2026-12-15"],"every":["week"],"counts":[4],"caps":["1"]{extra}}}"#
             ))
             .map_err(|e| format!("{e:#}"))
         };
@@ -190,7 +205,7 @@ mod tests {
     fn schedule_fields() {
         let rec_capped = |every: &str, counts: &str, starts: &str, caps: &str| {
             crate::input::parse(&format!(
-                r#"{{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"],"starts":{starts},"every":{every},"counts":{counts},"caps":{caps}}}"#
+                r#"{{"intent":"recurring","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"],"starts":{starts},"every":{every},"counts":{counts},"caps":{caps}}}"#
             ))
             .map_err(|e| format!("{e:#}"))
         };

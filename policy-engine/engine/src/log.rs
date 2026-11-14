@@ -399,6 +399,45 @@ fn relative_secs(s: &str) -> Option<u64> {
     Some(n.saturating_mul(mult))
 }
 
+/// One payment in a sentence, from a fixed template (no model): filled only from the
+/// engine's own resolved data, so a front end can show it as is. `status` is a history
+/// status or one of pay's (`failed`, `cancelled`, `unknown`, `not_sent`); `recurring` is the
+/// mandate and its cycle (`3/12`).
+#[allow(clippy::too_many_arguments)] // one per placeholder
+pub fn summary(
+    status: &str,
+    amount: &str,
+    payee: &str,
+    payer: &str,
+    network: &str,
+    tags: &[String],
+    recurring: Option<(&str, &str)>,
+    overridden: bool,
+) -> String {
+    let what = format!("{amount} to {payee} from {payer} on {network}");
+    let mut s = match status {
+        "sent" | "confirmed" => format!("Sent {what}"),
+        "pending" | "unknown" => format!("Sending {what}; not mined yet"),
+        "reverted" => format!("{what} reverted; nothing was paid"),
+        "cancelled" => format!("Cancelled {what}; nothing was paid"),
+        "failed" | "not_sent" | "dropped" | "abandoned" => format!("{what} was not paid"),
+        other => format!("{what}: {other}"),
+    };
+    if let Some((mandate, cycle)) = recurring {
+        s += &format!(", recurring payment {cycle} of {mandate}");
+    }
+    let tags: Vec<&str> = (tags.iter().map(String::as_str))
+        .filter(|t| *t != "uncategorized")
+        .collect();
+    if !tags.is_empty() {
+        s += &format!(", for {}", tags.join(", "));
+    }
+    if overridden {
+        s += ", over a cap, allowed with the policy password";
+    }
+    s + "."
+}
+
 /// Used by `tag list` output and tests.
 pub fn sorted_tags(tags: &[String]) -> Vec<String> {
     tags.iter()
@@ -414,6 +453,41 @@ mod tests {
     use crate::storage::{NewTx, SCHEMA_VERSION, Writer};
     use alloy_primitives::{Address, U256};
     use std::path::PathBuf;
+
+    #[test]
+    fn summaries_read_as_sentences() {
+        let t = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            summary(
+                "sent",
+                "0.4 ETH",
+                "rahul",
+                "savings",
+                "anvil",
+                &t(&["rent"]),
+                None,
+                false
+            ),
+            "Sent 0.4 ETH to rahul from savings on anvil, for rent."
+        );
+        assert_eq!(
+            summary(
+                "confirmed",
+                "0.01 ETH",
+                "anshika",
+                "savings",
+                "sepolia",
+                &t(&["uncategorized"]),
+                Some(("anshika #1", "2/4")),
+                false
+            ),
+            "Sent 0.01 ETH to anshika from savings on sepolia, recurring payment 2/4 of anshika #1."
+        );
+        assert_eq!(
+            summary("sent", "1 ETH", "0xab", "savings", "anvil", &[], None, true),
+            "Sent 1 ETH to 0xab from savings on anvil, over a cap, allowed with the policy password."
+        );
+    }
 
     fn temp_path(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pe-log-{}-{tag}", std::process::id()));
@@ -528,6 +602,6 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
     }
 }

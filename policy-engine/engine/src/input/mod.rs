@@ -3,27 +3,21 @@
 //! intent and by the other input paths (prompts, admin).
 
 mod config;
+mod declared;
 mod pay;
+mod read;
 mod recurring;
 
 use std::path::Path;
 
 use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
 
-use crate::types::{PayeeRef, Payment, Request};
+use crate::types::{Parsed, PayeeRef, Payment, Request};
 
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
 /// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
 pub const MAX_PAYEES: usize = 100;
-
-/// Step one of the two-step parse: only the tag. Other fields are ignored here and checked
-/// by the intent's own `deny_unknown_fields` struct.
-#[derive(Deserialize)]
-struct Envelope {
-    intent: String,
-}
 
 pub fn load(path: &Path) -> Result<Request> {
     let text =
@@ -31,14 +25,111 @@ pub fn load(path: &Path) -> Result<Request> {
     parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
+/// The request alone, for paths that keep no request record (the legacy CLI, tests).
 pub fn parse(json: &str) -> Result<Request> {
-    let env: Envelope = serde_json::from_str(json).context("missing or invalid intent")?;
-    match env.intent.as_str() {
-        "pay" => Ok(Request::Pay(pay::parse(json)?)),
-        "recurring" => Ok(Request::Recurring(recurring::parse(json)?)),
-        "config" => Ok(Request::Config(config::parse(json)?)),
+    parse_full(json).map(|p| p.request)
+}
+
+/// Most `meta` entries one request may carry (PIPELINE-OUTPUT section 9).
+pub const MAX_META: usize = 32;
+/// Longest `meta` string value, in bytes (room for a prompt or a P-LLM program).
+pub const MAX_META_TEXT: usize = 8 * 1024;
+/// Most bytes all of `meta` may hold, as written.
+pub const MAX_META_TOTAL: usize = 32 * 1024;
+/// Longest list in a `meta` value.
+pub const MAX_META_LIST: usize = 16;
+
+/// The envelope (`intent`, `requested_at`, `meta`), then the intent's strict parse on what
+/// is left. `meta` is checked for shape only: the engine stores it and never acts on it.
+pub fn parse_full(json: &str) -> Result<Parsed> {
+    let mut v: serde_json::Value =
+        serde_json::from_str(json).context("not a single JSON object")?;
+    let obj = v
+        .as_object_mut()
+        .context("the request must be one JSON object")?;
+    let intent = match obj.get("intent") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        _ => bail!("missing or invalid intent"),
+    };
+    let requested_at = match obj.remove("requested_at") {
+        Some(t) => t
+            .as_u64()
+            .context("requested_at must be whole unix seconds (a JSON integer)")?,
+        None => bail!("missing field `requested_at` (unix seconds the user sent the prompt)"),
+    };
+    let meta = match obj.remove("meta") {
+        Some(m) => meta(&m).context("meta")?,
+        None => Vec::new(),
+    };
+    let rest = v.to_string();
+    let request = match intent.as_str() {
+        "pay" => pay::parse(&rest)?,
+        "recurring" => recurring::parse(&rest)?,
+        "config" => config::parse(&rest)?,
+        "swap" | "mandate" | "deposit" | "tx_control" | "network" => {
+            Request::Declared(declared::parse(&intent, &rest)?)
+        }
+        "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
+    };
+    Ok(Parsed {
+        request,
+        requested_at,
+        meta,
+    })
+}
+
+/// `{"<100-999>": scalar or list of scalars}` -> `(id, text)`. Strings are kept as written,
+/// anything else as its JSON, so plain SQL can read every value.
+fn meta(v: &serde_json::Value) -> Result<Vec<(u16, String)>> {
+    use serde_json::Value;
+    let obj = v.as_object().context("must be an object of id: value")?;
+    if obj.len() > MAX_META {
+        bail!("has {} entries; at most {MAX_META}", obj.len());
     }
+    let scalar = |x: &Value| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_));
+    let mut out = Vec::with_capacity(obj.len());
+    let mut total = 0;
+    for (k, val) in obj {
+        let id: u16 = match (k.len(), k.parse::<u16>()) {
+            (3, Ok(n)) if (100..=999).contains(&n) => n,
+            _ => bail!("{k:?} is not an id from \"100\" to \"999\""),
+        };
+        let text = match val {
+            Value::String(s) => s.clone(),
+            Value::Array(a) if a.len() <= MAX_META_LIST && a.iter().all(scalar) => val.to_string(),
+            x if scalar(x) => x.to_string(),
+            _ => bail!(
+                "\"{k}\": a value is a string, number, bool or a list of up to {MAX_META_LIST} of those"
+            ),
+        };
+        if text.len() > MAX_META_TEXT {
+            bail!("\"{k}\" is over {MAX_META_TEXT} bytes");
+        }
+        total += text.len();
+        out.push((id, text));
+    }
+    if total > MAX_META_TOTAL {
+        bail!("is over {MAX_META_TOTAL} bytes in all");
+    }
+    Ok(out)
+}
+
+/// An asset symbol (`ETH`, `USDC`): 1-11 ASCII letters or digits, returned uppercase. Which
+/// assets exist is the engine's pinned list per network, checked when the intent runs.
+pub fn asset(s: &str) -> Result<String> {
+    let a = s.trim().to_ascii_uppercase();
+    if a.is_empty() || a.len() > 11 || !a.chars().all(|c| c.is_ascii_alphanumeric()) {
+        bail!("{s:?} is not an asset symbol like ETH or USDC");
+    }
+    Ok(a)
+}
+
+/// A positive decimal amount (at most 18 decimals), kept as written for an asset whose
+/// decimals aren't known yet.
+pub fn decimal(s: &str) -> Result<String> {
+    eth(s)?;
+    Ok(s.trim().to_string())
 }
 
 /// Every list must have as many entries as `payees` (checked before any element is parsed),
@@ -70,6 +161,30 @@ fn payments(
         out.push(Payment { payee, amount_wei });
     }
     Ok(out)
+}
+
+/// `tags[i]`: a tag name or null, each checked by the name rules.
+fn tags(raw: &[Option<String>]) -> Result<Vec<Option<String>>> {
+    raw.iter()
+        .enumerate()
+        .map(|(i, t)| {
+            t.as_deref()
+                .map(name)
+                .transpose()
+                .with_context(|| format!("tags[{i}]"))
+        })
+        .collect()
+}
+
+/// The first asset that isn't ETH, if any: only ETH is paid today.
+fn non_eth(raw: &[String]) -> Result<Option<String>> {
+    for (i, a) in raw.iter().enumerate() {
+        let a = asset(a).with_context(|| format!("assets[{i}]"))?;
+        if a != "ETH" {
+            return Ok(Some(a));
+        }
+    }
+    Ok(None)
 }
 
 /// `0x...` is an address and must be valid; anything else is a name. Never falls back.
@@ -208,15 +323,70 @@ mod tests {
                 panic!("{} must parse: {e:#}", path.display());
             }
         }
+        // Each invalid example must fail for the reason its name gives.
+        let why = |name: &str| match name {
+            "meta-id-out-of-range.json" => "is not an id",
+            "meta-object-value.json" => "a value is a string",
+            "swap-bad-exact.json" => "exact",
+            "status-unknown-section.json" => "is not one of",
+            "mandate-revoke-with-ids.json" => "leave out mandates",
+            "pay-assets-length.json" => "assets",
+            "pay-tags-length.json" => "tags",
+            _ => "",
+        };
         for (path, json) in examples("invalid") {
-            assert!(parse(&json).is_err(), "{} must be rejected", path.display());
+            let e = match parse(&json) {
+                Ok(_) => panic!("{} must be rejected", path.display()),
+                Err(e) => format!("{e:#}"),
+            };
+            let want = why(path.file_name().unwrap().to_str().unwrap());
+            assert!(e.contains(want), "{}: {e}", path.display());
         }
+    }
+
+    #[test]
+    fn meta_limits() {
+        let pay = |meta: &str| {
+            parse_full(&format!(
+                r#"{{"intent":"pay","requested_at":5,"payer":"savings","payees":["alice"],"amounts":["1"],"meta":{meta}}}"#
+            ))
+        };
+        let p = pay(r#"{"105":"pay alice","201":1,"999":[true,"x"]}"#).unwrap();
+        assert_eq!(p.requested_at, 5);
+        assert!(p.meta.contains(&(105, "pay alice".into())));
+        assert!(p.meta.contains(&(201, "1".into())));
+        assert!(p.meta.contains(&(999, r#"[true,"x"]"#.into())));
+        for bad in [
+            r#"{"099":"x"}"#,
+            r#"{"1000":"x"}"#,
+            r#"{"100":null}"#,
+            r#"{"100":{"a":1}}"#,
+            r#"{"100":[[1]]}"#,
+            "[]",
+        ] {
+            assert!(pay(bad).is_err(), "{bad}");
+        }
+        let big = format!(r#"{{"100":"{}"}}"#, "x".repeat(MAX_META_TEXT + 1));
+        assert!(pay(&big).is_err());
+        let many: Vec<String> = (100..100 + MAX_META + 1)
+            .map(|i| format!(r#""{i}":1"#))
+            .collect();
+        assert!(pay(&format!("{{{}}}", many.join(","))).is_err());
+        let total: Vec<String> = (100..105)
+            .map(|i| format!(r#""{i}":"{}""#, "x".repeat(MAX_META_TEXT)))
+            .collect();
+        assert!(pay(&format!("{{{}}}", total.join(","))).is_err());
+        assert!(
+            parse(r#"{"intent":"pay","payer":"savings","payees":["alice"],"amounts":["1"]}"#)
+                .is_err(),
+            "requested_at is required"
+        );
     }
 
     #[test]
     fn pay() {
         let r = parse(&format!(
-            r#"{{"intent":"pay","payer":" Savings ","payees":["alice","{LOWER}"],"amounts":["1.5","2"]}}"#
+            r#"{{"intent":"pay","requested_at":1,"payer":" Savings ","payees":["alice","{LOWER}"],"amounts":["1.5","2"]}}"#
         ))
         .unwrap();
         let Request::Pay(r) = r else {
@@ -240,11 +410,11 @@ mod tests {
         // the old single-payee shape and old field names
         rejected(r#"{"payer":"s","payee":"a","amount":"1"}"#, "intent");
         rejected(
-            r#"{"intent":"Pay","payer":"s","payees":["a"],"amounts":["1"]}"#,
+            r#"{"intent":"Pay","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"]}"#,
             "unknown intent",
         );
         rejected(
-            r#"{"intent":"send","payer":"s","payees":["a"],"amounts":["1"]}"#,
+            r#"{"intent":"send","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"]}"#,
             "unknown intent",
         );
         rejected(
@@ -253,20 +423,20 @@ mod tests {
         );
         // tag and fields must agree; extra fields are rejected
         rejected(
-            r#"{"intent":"pay","payer":"s","payees":["a"],"amounts":["1"],"every":["week"]}"#,
+            r#"{"intent":"pay","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"],"every":["week"]}"#,
             "unknown field",
         );
         rejected(
-            r#"{"intent":"pay","payer":"s","payees":["a"],"amounts":["1"],"note":"x"}"#,
+            r#"{"intent":"pay","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"],"note":"x"}"#,
             "unknown field",
         );
         rejected(
-            r#"{"intent":"recurring","payer":"s","payees":["a"],"amounts":["1"]}"#,
+            r#"{"intent":"recurring","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"]}"#,
             "missing field",
         );
         // a second document after the first
         rejected(
-            r#"{"intent":"pay","payer":"s","payees":["a"],"amounts":["1"]} {}"#,
+            r#"{"intent":"pay","requested_at":1,"payer":"s","payees":["a"],"amounts":["1"]} {}"#,
             "trailing",
         );
     }
@@ -275,7 +445,7 @@ mod tests {
     fn lists() {
         let pay = |payees: &str, amounts: &str| {
             parse(&format!(
-                r#"{{"intent":"pay","payer":"s","payees":{payees},"amounts":{amounts}}}"#
+                r#"{{"intent":"pay","requested_at":1,"payer":"s","payees":{payees},"amounts":{amounts}}}"#
             ))
             .map_err(|e| format!("{e:#}"))
         };
