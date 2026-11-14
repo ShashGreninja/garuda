@@ -100,7 +100,7 @@ pub fn parse(json: &str) -> Result<MandateFile> {
         Request::Config(_) => {
             bail!("this is a `config` request: claim it with `policy-engine next`, not `batch`")
         }
-        Request::Declared(_) | Request::Read(_) => {
+        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
             bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
         }
     }

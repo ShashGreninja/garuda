@@ -95,7 +95,7 @@ Three wrong passwords end the request (`wrong_password`). Wrong guesses also cou
 | `policy_denied` | Cedar said no, even with the password |
 | `preflight_failed`, `keystore_mismatch`, `signing_failed` | Stopped before anything was sent |
 | `not_sent`, `unknown_outcome` | Some or all payments didn't go through, or may have; `data.txs` says which (`status` `cancelled`: a cancel was mined at its nonce, D83). Unknown ones stay pending, with their hash recorded, until reconciled; `speed_up` / `cancel` take that hash |
-| `not_found`, `not_pending`, `already_mined`, `cancelled` | `speed_up` / `cancel`: no such transaction from the daemon, the payment is settled, its nonce is used, or a speed-up after a cancel. `mandate_*`: no such mandate or no mandates on that wallet (`not_found`), or a mandate transaction cancelled at its nonce (`cancelled`) |
+| `not_found`, `not_pending`, `already_mined`, `cancelled` | `speed_up` / `cancel`: no such transaction from the daemon, the payment is settled, its nonce is used, or a speed-up after a cancel. `mandate_*`: no such mandate or no mandates on that wallet (`not_found`), or a mandate transaction cancelled at its nonce (`cancelled`). A `request` `mark_paid` or `cancel`: no such payment request on this network (`not_found`), or it is already paid or cancelled (`not_pending`) |
 | `refused` | A `query` the engine won't answer (reads off, or the SQL sandbox refused it) |
 | `unsupported` | A Parsed intent, a non-ETH asset, tags on `recurring`, a Parsed `config` change, or `recent` with `results`: valid, recorded, not built yet (D91). `data.intent` names the intent |
 | `busy`, `no_prompt`, `disconnected`, `expired`, `engine_error` | As named |
