@@ -50,7 +50,7 @@ pub fn run(
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let files = check_files(attachments)?;
 
-    let mut txs = resolve_all(&req, &payer, &store, &ctx.net)?;
+    let (mut txs, ens_lines) = resolve_all(&req, &payer, &store, &ctx.net)?;
     // What live mandates can still collect counts toward the week like a payment (D85).
     for tx in &mut txs {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
@@ -114,6 +114,8 @@ pub fn run(
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
     }
+    // How each ENS name was resolved, engine-written (D106), before the batching notes.
+    card.notes.splice(0..0, ens_lines);
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         sign_all(key, &unsigned)
     })?;
@@ -232,16 +234,28 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
 /// password, through a `config` request); a bare address is a one-off payee with no cap.
+/// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
+/// up now on Sepolia only (D106); a looked-up address that belongs to a saved payee pays that
+/// payee, caps included. The second list is the card's lines about the ENS names.
 pub(super) fn resolve_all(
     req: &PayRequest,
     payer: &Payer,
     store: &Store,
     net: &Network,
-) -> Result<Vec<ResolvedTx>, Stop> {
+) -> Result<(Vec<ResolvedTx>, Vec<String>), Stop> {
     let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
+    let mut ens_lines = Vec::new();
     for p in &req.payments {
         let (address, saved) = match resolve::lookup(&p.payee, &store.data) {
-            resolve::Lookup::Saved(p) => (p.address, Some(p)),
+            resolve::Lookup::Saved(s) => {
+                if let crate::types::PayeeRef::Ens(n) = &p.payee {
+                    ens_lines.push(format!(
+                        "{n} is the saved payee \"{}\" at {}, the address it was saved with; it isn't looked up again.",
+                        s.name, s.address
+                    ));
+                }
+                (s.address, Some(s))
+            }
             resolve::Lookup::UnknownName(name) => {
                 return Err(stop(
                     "unknown_payee",
@@ -249,6 +263,18 @@ pub(super) fn resolve_all(
                 ));
             }
             resolve::Lookup::UnknownAddress(a) => (a, None),
+            resolve::Lookup::UnknownEns(name) => {
+                let r = super::resolve_ens(net, &name, "unknown_payee")?;
+                ens_lines.push(r.line());
+                let saved = store.data.payee_by_address(r.address).cloned();
+                if let Some(s) = &saved {
+                    ens_lines.push(format!(
+                        "{} is the saved payee \"{}\": its caps apply.",
+                        r.address, s.name
+                    ));
+                }
+                (r.address, saved)
+            }
         };
         if txs.iter().any(|t| t.payee_address == address) {
             return Err(stop(
@@ -266,7 +292,7 @@ pub(super) fn resolve_all(
             store::now(),
         ));
     }
-    Ok(txs)
+    Ok((txs, ens_lines))
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
@@ -565,6 +591,8 @@ fn publish(
 
     let mut status = vec![("not_sent", None::<String>); txs.len()];
     let mut stopped = false;
+    // What the node said when it refused a broadcast, for the answer (D103).
+    let mut refused: Option<String> = None;
     let mut watching = !store.data.watchdog_off;
     for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
@@ -600,13 +628,14 @@ fn publish(
             record_hash(history, store, &rows[i], entries[i], &hash);
             status[i] = ("unknown", Some(hash.clone()));
         }
-        if let Err(e) = cast::publish(net, raw) {
+        if let Err(e) = super::publish(net, history, raw, Some(run), "payment") {
             stopped = true;
             // `cast publish` can fail before or after the node took the transaction. Only a
             // node that says it doesn't hold it makes the payment not sent; otherwise the
             // outcome is unknown, which never frees the cap.
             if let Ok(false) = cast::knows_tx(net, &hash) {
                 eprintln!("refused by the node ({e:#}); this and later payments not sent");
+                refused = Some(format!("the node refused {hash}: {e:#}"));
                 for &i in &o.items {
                     if let Err(e) = history.forget_hash(&rows[i], &hash) {
                         eprintln!("{hash}: {e:#}");
@@ -701,7 +730,28 @@ fn publish(
         .iter()
         .zip(&status)
         .zip(picks)
-        .map(|((t, (s, h)), p)| json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source}))
+        .map(|((t, (s, h)), p)| {
+            let who = (t.payee_name.clone()).unwrap_or_else(|| t.payee_address.to_string());
+            let mut summary = crate::log::summary(
+                s,
+                &format!("{} ETH", fmt_eth(t.amount_wei)),
+                &who,
+                &payer.name,
+                net.name,
+                std::slice::from_ref(&p.tag),
+                None,
+                !t.cap_breaches.is_empty(),
+            );
+            // What the week's cap leaves, counting this payment and what mandates can collect.
+            if let (true, Some(cap)) = (*s == "sent", t.weekly_cap_wei) {
+                summary += &format!(
+                    " {who} has {} ETH of the {} ETH weekly cap left.",
+                    fmt_eth(cap.saturating_sub(t.week_total_wei)),
+                    fmt_eth(cap)
+                );
+            }
+            json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "summary": summary})
+        })
         .collect();
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
@@ -717,7 +767,10 @@ fn publish(
     if sent < txs.len() {
         return Err(Stop {
             code: "not_sent",
-            message: format!("{sent} of {} payments went through", txs.len()),
+            message: match &refused {
+                Some(r) => format!("{sent} of {} payments went through; {r}", txs.len()),
+                None => format!("{sent} of {} payments went through", txs.len()),
+            },
             data,
         });
     }

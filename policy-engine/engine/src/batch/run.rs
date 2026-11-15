@@ -72,6 +72,10 @@ fn open(file: &Path, network: &str, store_path: &Path) -> Result<Ctx> {
                 "mandate {:?}: \"{n}\" isn't in your payee list. Add it with `policy-engine payee add`, or use its address.",
                 m.id
             ),
+            Lookup::UnknownEns(n) => bail!(
+                "mandate {:?}: {n} isn't a saved payee; the CLI doesn't look up ENS names",
+                m.id
+            ),
         });
     }
     Ok(Ctx {

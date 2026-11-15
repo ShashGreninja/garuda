@@ -1,10 +1,25 @@
 #!/usr/bin/env bash
-# The whole wallet on a local anvil chain, as your own user: no root, no sudo, no packages.
-# Starts anvil on 8545, makes a fresh demo keystore (you choose its password), funds it with
-# 10 test ETH, starts `policy-engine daemon` on a private socket and opens `wallet` on it.
-# Everything lives in one temporary folder, removed on exit unless KEEP=1.
+# The whole wallet, seeded and ready to try, as your own user: no root, no sudo, no packages.
+#
+#   scripts/demo.sh                         # local anvil: a fresh keystore with 100 test ETH,
+#                                           # payees, tags and a payment history
+#   KEYSTORE=~/.foundry/keystores/me scripts/demo.sh sepolia
+#                                           # Sepolia: payees and tags, then one real
+#                                           # 0.0001 ETH payment to rahul (the PR's testnet check)
+#   KEYSTORE=... scripts/demo.sh ephemery   # the same on Ephemery (or hoodi); in the wallet,
+#                                           # `network sepolia` switches over
+#
+# Seeds `savings`, payees rahul (tx cap 0.5, weekly 1), anshika (0.2, 0.4), parth (0.05, 0.1) and
+# kabir (0.1, 0.5), tags rent/food/travel/gifts/utilities/subscriptions with rahul linked to rent
+# and parth to food, through the socket (scripts/seed.py). On anvil also about 20 payments: single
+# and batched, one over a cap with the policy password, one to an unsaved address, a weekly
+# mandate for anshika and a daily deposit schedule for kabir whose first payment is made.
+# RAHUL, ANSHIKA, PARTH, KABIR and STRANGER override the addresses (default: anvil's dev
+# accounts 1-5). POLICY_RPC_URL overrides Sepolia's RPC. KEEP=1 keeps the temporary folder.
 set -euo pipefail
 
+NET=${1:-anvil}
+case $NET in anvil | sepolia | ephemery | hoodi) ;; *) echo "usage: $0 [anvil|sepolia|ephemery|hoodi]" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engine -p wallet
 BIN=$HERE/target/release
@@ -18,41 +33,73 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if cast chain-id --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1; then
-    echo "Something already answers on 127.0.0.1:8545; stop it first (the anvil network is pinned there)." >&2
-    exit 1
+if [ "$NET" = anvil ]; then
+    if cast chain-id --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1; then
+        echo "Something already answers on 127.0.0.1:8545; stop it first (the anvil network is pinned there)." >&2
+        exit 1
+    fi
+    anvil --port 8545 --silent >/dev/null 2>&1 &
+    ANVIL=$!
+    for _ in $(seq 100); do cast chain-id --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1 && break; sleep 0.1; done
+    echo "Creating the demo wallet's keystore. Choose its password; you'll type it to approve payments."
+    cast wallet new "$DEMO/mine" | tee "$DEMO/new.txt"
+    KEYSTORE=$(ls "$DEMO/mine"/*)
+    ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
+    cast rpc anvil_setBalance "$ADDRESS" 0x56bc75e2d63100000 --rpc-url http://127.0.0.1:8545 >/dev/null # 100 ETH
+else
+    : "${KEYSTORE:?set KEYSTORE to a Foundry keystore funded on $NET, e.g. ~/.foundry/keystores/me}"
+    [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE" >&2; exit 1; }
 fi
-anvil --port 8545 --silent >/dev/null 2>&1 &
-ANVIL=$!
-for _ in $(seq 100); do cast chain-id --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1 && break; sleep 0.1; done
 
-echo "Creating the demo wallet's keystore. Choose its password; you'll type it to approve payments."
-# cast reads the password from the terminal, so tee only sees the address it prints.
-cast wallet new "$DEMO/mine" | tee "$DEMO/new.txt"
-KEYSTORE=$(ls "$DEMO/mine"/*)
-ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
-cast rpc anvil_setBalance "$ADDRESS" 0x8ac7230489e80000 --rpc-url http://127.0.0.1:8545 >/dev/null
-
-echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
-# Set here, not over the socket, where any client could choose it first (BUG-12).
+echo "Choose the policy password (it guards caps and settings; at least 4 characters)."
 HOME="$DEMO/engine" "$BIN/policy-engine" --store "$DEMO/engine/store.json" password set
 
-# The daemon as you, with its own HOME, so it reads only the demo store and keystores.
 HOME="$DEMO/engine" "$BIN/policy-engine" \
     --store "$DEMO/engine/store.json" --db "$DEMO/engine/history.db" \
-    daemon --socket "$DEMO/engine.sock" --network anvil 2>"$DEMO/daemon.log" &
+    daemon --socket "$DEMO/engine.sock" --network "$NET" 2>"$DEMO/daemon.log" &
 DAEMON=$!
 for _ in $(seq 50); do [ -S "$DEMO/engine.sock" ] && break; sleep 0.1; done
 
-cat <<EOF
+python3 -I "$HERE/scripts/seed.py" "$DEMO/engine.sock" "$KEYSTORE" "$NET"
 
-Demo wallet $ADDRESS has 10 test ETH. In the wallet, try:
-  add wallet savings $KEYSTORE
-  add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
-  pay vinay 0.01
-  allow reads
-  how much did I spend this week
-The daemon's log is $DEMO/daemon.log. Press Enter to open the wallet.
+tee "$DEMO/checklist.txt" <<'EOF'
+
+Things to try (type these in the wallet; `help` lists everything). With GROQ_API_KEY set, plain
+sentences go to the model instead, e.g. "pay rahul 0.01 for groceries, what's my status, and
+swap 0.1 eth to usdc".
+
+ 1. status                          every section: balances, caps and cap left, mandates, tags,
+    status caps payees              payees with their linked tag; or only the sections you name
+ 2. pay parth 0.03 tag gifts        the card's tag is food (parth is linked), "suggested: gifts"
+ 3. pay anshika 0.02 tag books      tag "books" marked new; approving creates it
+ 4. pay anshika 0.01                on the card: F4, type travel, Enter (change the tag), F5 (link
+                                    anshika); approve. Then pay anshika 0.01 again: travel, linked
+ 5. pay parth 0.06                  over both of parth's caps: the policy password is asked
+ 6. link rahul to food              a confirm, no password;  unlink rahul
+ 7. swap 0.1 eth to usdc            not supported yet (declared);  rate eth usdc  likewise
+ 8. status & pay rahul 0.01 & swap 0.1 eth to usdc
+                                    three separate requests from one prompt (meta 200-202)
+ 9. recent                          your last prompts with their metadata, never results
+    context                         the names the model gets: wallets, payees, tags, mandates
+10. {"intent":"status","requested_at":1}            refused: stale
+    {"intent":"status","meta":{"99":"x"}}            refused: meta ids are 100-999
+    {"intent":"status","meta":{"901":"anything"}}    accepted and stored, never acted on
+11. {"intent":"insight","sql":"SELECT r.intent, r.code, m.meta_id, m.value FROM requests r JOIN request_meta m USING (run_id) ORDER BY r.received_at DESC LIMIT 15"}
+    {"intent":"insight","sql":"SELECT r.requested_at, r.received_at, r.decided_at, t.occurred_at, t.block_time, t.settled_at FROM requests r JOIN transactions t USING (run_id)"}
+                                    what was asked, and each payment's timeline
+12. history   history tag food   mandates   tags
+                                    each payment as a sentence (the engine's
+                                    template, no model), e.g. "Sent 0.4 ETH to rahul ..."
+With GROQ_API_KEY set (the model knows today's date and how the engine works):
+13. every week pay anshika 0.01 until the end of next month      starts today; counts worked out
+14. if my balance is above 1 eth pay rahul 0.05, otherwise pay parth 0.01
+                                    "checking: is savings's balance > 1?", the value, then one card
+15. if I spent less than 0.1 eth on food this week pay parth 0.02
+                                    the condition is an SQL read; the model never sees its value
 EOF
+echo "The wallet fills the screen, so this list is also in $DEMO/checklist.txt:"
+echo "open it in another terminal with: less $DEMO/checklist.txt"
+echo "The daemon's log is $DEMO/daemon.log. Press Enter to open the wallet."
 read -r _
-"$BIN/wallet" --socket "$DEMO/engine.sock"
+"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings
+cat "$DEMO/checklist.txt"

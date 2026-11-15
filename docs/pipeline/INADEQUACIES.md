@@ -43,3 +43,7 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 28. **Paste detection relies on the terminal.** Without bracketed paste it relies on timing; a paste under 24 characters on one line looks like typing, and piped input has no detection. Pastes of 160 characters or fewer are never classified (D45). **Fix:** frontends that report paste events.
 29. **The URL finder is a heuristic.** It misses a site written without a dot ending ("acme") or with an upper-case ending in bare text, and a sentence like "ok.so" can be read as a site and fetched (ISSUES I33).
 30. **Merged Q-LLM records are a heuristic.** Two partial records that share an address or name and don't disagree are joined; two different payments to the same address in separate chunks, each missing a different field, could be joined into one. The joined values are confirmed at the gate. **Fix:** record identity from line positions.
+
+## Running behind the front end
+
+31. **The pipeline is not sandboxed (policy engine D94).** It runs as the user, a child of the front end, so a prompt injection that reaches code execution can read the user's files and use the network, though it can't reach the engine socket or see a keystore password. The root-owned install (policy engine D93) only stops it rewriting itself. **Fix:** start it under bubblewrap or landlock with read access to its own code, no home directory except files the user attached (passed through the front end), and network only to the model backend; pentest it for injection reaching the host (I6).

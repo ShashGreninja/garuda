@@ -4,13 +4,14 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine_proto::{Answer, FromEngine, MAX_LINE, Prompt, ToEngine};
 use serde_json::Value;
 use zeroize::Zeroize;
 
-/// How long a prompt waits for the user before the request stops.
+/// How long a prompt waits for the user before the request stops. An absolute deadline:
+/// lines the client sends meanwhile don't extend it (BUG-02 of the second pentest).
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long one write may block. A client that stops reading would otherwise hold the
 /// request, and with it `Ctx::busy`, for ever (BUG-08).
@@ -47,8 +48,32 @@ pub enum Read {
     Eof,
 }
 
+/// The connection's stream as the line reader sees it. With a deadline set, every `read`
+/// waits only for the time left, so neither whole lines nor a line trickled in byte by
+/// byte can keep a prompt open past it.
+struct Timed {
+    s: UnixStream,
+    deadline: Option<Instant>,
+}
+
+impl std::io::Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(d) = self.deadline {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the prompt's deadline passed",
+                ));
+            }
+            self.s.set_read_timeout(Some(left))?;
+        }
+        self.s.read(buf)
+    }
+}
+
 pub struct Conn {
-    r: BufReader<UnixStream>,
+    r: BufReader<Timed>,
     prompts: u64,
     /// A write failed or timed out: the connection is finished.
     dead: bool,
@@ -56,6 +81,8 @@ pub struct Conn {
     pub peer: Option<String>,
     /// When the user last answered a prompt: the request's `decided_at` (D91).
     pub decided_at: Option<u64>,
+    /// The `requests.run_id`s the message being answered ran, for its `responses` row (D103).
+    pub runs: Vec<String>,
 }
 
 impl Conn {
@@ -64,11 +91,15 @@ impl Conn {
         stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
         Ok(Conn {
             // One descriptor per connection: writes go through the reader's own stream.
-            r: BufReader::new(stream),
+            r: BufReader::new(Timed {
+                s: stream,
+                deadline: None,
+            }),
             prompts: 0,
             dead: false,
             peer,
             decided_at: None,
+            runs: Vec::new(),
         })
     }
 
@@ -99,7 +130,7 @@ impl Conn {
         if self.dead {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
-        let r = self.r.get_ref().write_all(&engine_proto::line(msg));
+        let r = (&self.r.get_ref().s).write_all(&engine_proto::line(msg));
         // Half a line may have gone out: nothing more can be framed on this connection.
         self.dead = r.is_err();
         r
@@ -130,6 +161,15 @@ impl Conn {
     /// Sends `prompt` for request `re` and waits for its answer. Anything else that arrives
     /// meanwhile is refused with `busy` (one request at a time per connection).
     pub fn ask(&mut self, re: &str, prompt: Prompt) -> std::result::Result<Answer, Stop> {
+        self.ask_within(re, prompt, PROMPT_TIMEOUT)
+    }
+
+    fn ask_within(
+        &mut self,
+        re: &str,
+        prompt: Prompt,
+        timeout: Duration,
+    ) -> std::result::Result<Answer, Stop> {
         self.prompts += 1;
         let id = format!("p{}", self.prompts);
         self.send(&FromEngine::Prompt {
@@ -138,8 +178,16 @@ impl Conn {
             prompt,
         })
         .map_err(|e| stop("disconnected", e))?;
-        self.r.get_ref().set_read_timeout(Some(PROMPT_TIMEOUT)).ok();
+        let deadline = Instant::now() + timeout;
+        self.r.get_mut().deadline = Some(deadline);
         let answer = loop {
+            // Lines already buffered are not read past the deadline either.
+            if Instant::now() >= deadline {
+                break Err(stop(
+                    "expired",
+                    format!("no answer within {}s", timeout.as_secs()),
+                ));
+            }
             match self.read() {
                 Ok(Read::Msg(ToEngine::Answer { re: r, answer, .. })) if r == id => {
                     self.decided_at = Some(crate::store::now());
@@ -161,7 +209,9 @@ impl Conn {
                 break Err(stop("disconnected", "the client stopped reading"));
             }
         };
-        self.r.get_ref().set_read_timeout(None).ok();
+        let t = self.r.get_mut();
+        t.deadline = None;
+        t.s.set_read_timeout(None).ok();
         answer
     }
 }
@@ -335,5 +385,36 @@ mod tests {
         assert!(
             matches!(&lines[2], FromEngine::Done { re, code, .. } if re == "c2" && code == "busy")
         );
+    }
+
+    #[test]
+    fn lines_sent_during_a_prompt_dont_extend_its_deadline() {
+        let (engine, client) = UnixStream::pair().unwrap();
+        let mut w = client.try_clone().unwrap();
+        std::thread::spawn(move || std::io::copy(&mut &client, &mut std::io::sink()));
+        let started = Instant::now();
+        let asker = std::thread::spawn(move || {
+            let mut conn = Conn::new(engine).unwrap();
+            let r = conn.ask_within("c1", Prompt::NewPassword, Duration::from_secs(2));
+            (r.map_err(|s| s.code), started.elapsed())
+        });
+        // A keep-alive line, then half a line trickled a byte at a time, past the deadline.
+        std::thread::sleep(Duration::from_millis(1200));
+        w.write_all(b"keep-alive\n").unwrap();
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(400));
+            if w.write_all(b"x").is_err() {
+                break;
+            }
+        }
+        w.write_all(&engine_proto::line(&ToEngine::Answer {
+            id: "a1".into(),
+            re: "p1".into(),
+            answer: Answer::No,
+        }))
+        .ok();
+        let (result, waited) = asker.join().unwrap();
+        assert_eq!(result, Err("expired"));
+        assert!(waited < Duration::from_millis(2600), "waited {waited:?}");
     }
 }

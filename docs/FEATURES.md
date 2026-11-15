@@ -15,13 +15,19 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
-| Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81) |
-| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID |
+| Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81), in the saved mode, one chunk per run (no chunk splitting, I38) |
+| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
+| Watchdog on or off | Live | `admin watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Batching mode | Live | `admin batch_mode`; typed `batch mode` | A, B, B.1, B.2; policy password (D81) |
+| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `admin clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
+| Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
+| See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
+| Payment summaries in a sentence | Live | `summary` on `txs[]` and history rows; `log::summary` | Fixed templates, no model (D95); with the weekly cap left after a payment |
 
 ## Recurring payments
 
@@ -38,6 +44,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| Pay or save a payee by ENS name | Live | `payees[]` and `payee_add.ens`; `ens.rs` | ASCII `.eth` only (INADEQUACIES #63); looked up on Sepolia only; a saved one keeps its address (D106) |
+| Add a wallet from a prompt | Live | `wallet` intent; `daemon/wallet.rs` | Only the name comes from the prompt; the user picks the keystore file. The engine never creates a wallet (D105) |
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `config` `payee_rename` | |
@@ -57,13 +65,15 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees) | Live | `status` intent; `query::status` | Sections selectable |
-| Payment history with filters | Live | `history` intent, `query log` | |
+| Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees, requests) | Live | `status` intent; `query::status` | Sections selectable |
+| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86); the CLI's multi-payee `run` and `batch run` still don't (I34) |
 | Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
 | Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
 | Request log with metadata IDs | Live | `requests`, `request_meta` tables | PIPELINE-OUTPUT section 9 |
+| Side panel: the card or the latest payments beside the chat | Live | `wallet/src/panel.rs` | From 100 columns; history only while reads are on (D84) |
+| Receipts, node errors and engine answers kept | Live | `receipts`, `node_errors`, `responses` tables; `query tx`, `log --tx`, `query responses`, the wallet's `responses` | Receipts and errors shown as engine-written sentences; raw JSON for `insight` (D103) |
 
 ## Rates and swaps
 
@@ -78,16 +88,19 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Sepolia and anvil | Live | `cast.rs` | Pinned |
-| Ephemery and Hoodi, user-chosen RPC providers, switching | Branch | `policy-engine-daemon-networks` (D92) | Chain ID checked against the pin |
-| Switching network from a prompt | Declared | `network` intent | Live once D92 merges |
+| Ephemery and Hoodi | Live | `cast::PINS` (D92) | Ephemery's chain ID is a pinned range that moves at each reset (INADEQUACIES #56) |
+| RPC providers: presets plus the user's, switching provider and network | Live | `daemon/net.rs`; typed `network`, `rpc add/use/remove`, `rpcs` | Chain ID checked when added, switched to and before every send; adding one needs the policy password |
+| Switching network from a prompt | Live | `network` intent | A confirm; `add_rpc` asks for the policy password. Not a sequence step |
+| Network and provider in reads | Live | `status` `settings`, `query context` | |
 
 ## Access and safety
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
-| Setgid wallet, root-owned pipeline install, dev mode | Branch | `policy-engine-daemon-access` (D93) | |
-| Pipeline-reads gate | Live | `admin pipeline_allow` | Dropped in setgid mode (D93) |
+| Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
+| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I41 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
+| Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 
 ## Natural language (the pipeline)
@@ -96,7 +109,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
 | Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
-| Several requests from one prompt | Live (stub side) | `Reply::Parts`, `Reply::Sequence` | Parts share meta 200 |
+| Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
+| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D50) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Branch | `f010103_pllm_interpreter` | Not merged (I1, I40) |
 | Document safety levels (easy / medium / hard) and injection checks on attached documents | Branch | `f010103_pllm_interpreter`, pipeline D36-D40 | Pipeline only |
-| Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D94 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
+| Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D108 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |

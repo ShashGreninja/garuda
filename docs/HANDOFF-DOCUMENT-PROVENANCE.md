@@ -1,6 +1,6 @@
 # Handoff to the policy-engine owners: document provenance in `meta`
 
-**From:** pipeline branch `f010103_pllm_interpreter` (2026-11-14). **Contract:** [PIPELINE-OUTPUT.md](PIPELINE-OUTPUT.md) section 9 (rows 405, 600, 601, 604, 605) and 9.1. **Tracking:** [policy-engine ISSUES I41](policy-engine/ISSUES.md), [policy-engine DECISIONS D94](policy-engine/DECISIONS.md). **Pipeline side:** [pipeline/new/DOCUMENT-SAFETY.md](pipeline/new/DOCUMENT-SAFETY.md), pipeline DECISIONS D36-D40.
+**From:** pipeline branch `f010103_pllm_interpreter` (2026-11-14). **Contract:** [PIPELINE-OUTPUT.md](PIPELINE-OUTPUT.md) section 9 (rows 405, 600, 601, 604, 605) and 9.1. **Tracking:** [policy-engine ISSUES I41](policy-engine/ISSUES.md), [policy-engine DECISIONS D108](policy-engine/DECISIONS.md). **Pipeline side:** [pipeline/new/DOCUMENT-SAFETY.md](pipeline/new/DOCUMENT-SAFETY.md), pipeline DECISIONS D36-D40.
 
 ## TL;DR
 

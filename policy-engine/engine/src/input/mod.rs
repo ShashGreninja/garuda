@@ -7,6 +7,9 @@ mod declared;
 mod pay;
 mod read;
 mod recurring;
+mod request;
+
+pub use recurring::MAX_ALIGN_DAYS;
 
 use std::path::Path;
 
@@ -66,7 +69,8 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
         "config" => config::parse(&rest)?,
-        "swap" | "mandate" | "deposit" | "tx_control" | "network" => {
+        "request" => request::parse(&rest)?,
+        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
             Request::Declared(declared::parse(&intent, &rest)?)
         }
         "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
@@ -192,6 +196,9 @@ pub fn payee(s: &str) -> Result<PayeeRef> {
     let s = s.trim();
     if s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")) {
         Ok(PayeeRef::Address(address(s)?))
+    } else if s.contains('.') {
+        // A name can't hold a dot, so a dot means ENS (D106).
+        Ok(PayeeRef::Ens(crate::ens::name(s)?))
     } else {
         Ok(PayeeRef::Name(name(s)?))
     }
@@ -332,6 +339,12 @@ mod tests {
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
+            "wallet-with-keystore-path.json" => "unknown field `keystore`",
+            "pay-ens-not-eth.json" => "only .eth",
+            "config-payee-address-and-ens.json" => "exactly one",
+            "request-bad-amount.json" => "18 decimals",
+            "request-unknown-field.json" => "unknown field",
+            "request-missing-wallet.json" => "missing field",
             _ => "",
         };
         for (path, json) in examples("invalid") {
@@ -502,8 +515,21 @@ mod tests {
     }
 
     #[test]
+    fn ens_names_are_their_own_kind_of_payee() {
+        assert_eq!(
+            payee("Alice.eth").unwrap(),
+            PayeeRef::Ens("alice.eth".into())
+        );
+        assert_eq!(payee("alice").unwrap(), PayeeRef::Name("alice".into()));
+        // A dot is never a name: anything but plain ASCII .eth is refused, not looked up.
+        for bad in ["alice.xyz", "alice.", "аlice.eth", "a b.eth"] {
+            assert!(payee(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn names() {
-        assert!(name("alice.eth").is_err()); // ENS never reaches cast
+        assert!(name("alice.eth").is_err()); // a payee name never holds an ENS name
         assert!(name("аlice").is_err()); // Cyrillic а
         assert!(name("").is_err());
         assert_eq!(name(" Bob_2 ").unwrap(), "bob_2");

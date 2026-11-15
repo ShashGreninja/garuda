@@ -1,16 +1,16 @@
 # Policy engine
 
-The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it with Foundry's `cast` on Sepolia or a local anvil chain.
+The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it on one of four pinned testnets: Sepolia, Ephemery, Hoodi or a local anvil chain. The daemon signs in its own process. It uses Foundry's `cast` only to read the chain and to broadcast the signed transaction (`cast publish`).
 
 It runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want ("pay vinay 0.01"). A mock pipeline in `wallet` turns that into a request, and the engine answers with an approval card. You approve a payment by typing the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, and wipes it afterwards.
 
-Each request is one JSON object. Its `intent` field says what kind of request it is, and the engine runs `pay` and `config` today:
+Each request is one JSON object, and its `intent` field says what kind of request it is. The daemon runs `pay`, `config`, `recurring`, `request`, `wallet` and `network`, and answers the reads `status`, `history` and `insight`. It checks the other intents against the format and answers `unsupported`. [FEATURES.md](../docs/FEATURES.md) lists them. A `pay` request looks like this:
 
 ```json
-{ "intent": "pay", "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
+{ "intent": "pay", "requested_at": 1794571200, "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name or a full `0x` address, and `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. The engine rejects a file with no `intent` or an unknown one, unknown fields, lists of different lengths, malformed addresses and amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below); on the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a file with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -40,29 +40,35 @@ anvil --version
 
 ## Try the wallet on anvil
 
-This runs everything as your own user, with no root and nothing installed:
+It runs as your own user, with no root and nothing to install:
 
 ```sh
 policy-engine/scripts/demo.sh
 ```
 
-It starts anvil on port 8545, creates a demo keystore (you choose its password) and gives it 10 test ETH. It then asks you to choose the policy password, starts the daemon on a private socket and opens the wallet. Everything lives in one temporary folder that is deleted when you quit; set `KEEP=1` to keep it. The script prints these commands to type in the wallet:
+The script starts anvil on port 8545 and creates a demo keystore. You choose its password, and the keystore gets 100 test ETH. Next you choose the policy password, and the script starts the daemon on a private socket. It seeds the daemon through that socket with the wallet `savings`, the payees rahul, anshika, parth and kabir with caps, six tags, and about 20 payments. The payments are single and batched. One is over a cap and goes through with the policy password, one goes to an unsaved address, and the set includes a weekly mandate and a deposit schedule whose first payment is made.
 
-```text
-add wallet savings <the keystore file it printed>
-add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5
-pay vinay 0.01
-allow reads
-how much did I spend this week
+You choose both passwords when the script creates them. Then you type each one again for the seeding, which answers the engine's prompts. After that, the script prints a checklist of things to type and opens the wallet. The checklist is also saved in the temporary folder and printed again when you quit, since the wallet fills the screen. Everything lives in that folder and is deleted when you quit. Set `KEEP=1` to keep it.
+
+To send one real payment on Sepolia instead (the check before every PR), point it at a funded Foundry keystore:
+
+```sh
+KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 ```
 
-You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+It seeds the same payees and tags, pays rahul 0.0001 ETH and prints the transaction hash. Set `RAHUL`, `ANSHIKA`, `PARTH`, `KABIR` and `STRANGER` to change the payee addresses (by default anvil's public dev accounts), and `POLICY_RPC_URL` to set the Sepolia RPC.
 
-To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`) before you start the wallet. The wallet then sends what you type to Groq, turns its answer into the same requests the mock makes, and answers history questions in a sentence under the table. `GROQ_MODEL` picks another model. Use it only with dummy data: the model sees your payees' addresses, the history schema and the rows a question returns (D75). You type `set password`, `allow reads`, `deny reads`, `add wallet`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel` and `watchdog` yourself, and they never go to the model.
+`demo.sh ephemery` (or `hoodi`) works the same way on that network, with a keystore funded there. In the wallet, `network sepolia` switches networks, `rpcs` lists the RPC providers, and `rpc add <network> <name> <url>` adds your own provider with the policy password.
 
-To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. The tag has to exist already; the engine refuses one it doesn't know. If you say what a payment is for and none of your tags fit, the model suggests a new one and waits for your answer. Say yes and it adds the tag, then pays. To add one yourself, type `add tag rent`. With reads on, `history` lists payments (`history 7d`, `history 2026-06 tag rent to vinay`), `tx <hash>` shows one payment, `tags` lists your tags and `pending` shows payments whose outcome isn't known yet. `remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password. A payment whose nonce hasn't been used by another transaction can still be mined, so `clear pending` won't offer to mark it not paid.
+You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. It needs at least 4 characters. The engine mixes a secret from the `pepper` file next to the store into its hash, so move or back up that file along with the store. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. You can also type `add wallet travel` and pick the keystore file from a list. The engine does not create wallets. Make a new key with `cast wallet new`, which keeps your own copy, and then add it. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. In dev mode, questions like "how much did I spend" only work after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+
+To use a real model, put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`) before you start the wallet. The wallet then sends what you type to Groq, turns its answer into the same requests the mock makes, and answers history questions in a sentence under the table. `GROQ_MODEL` picks another model. Use it only with dummy data: the model sees your payees' addresses, the history schema and the rows a question returns (D75). Some commands never go to the model, so you always type them yourself: `set password`, `allow reads`, `deny reads`, `add wallet <name> <file>`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel`, `watchdog`, `network`, the `rpc` commands, `mandates`, `fund`, `withdraw`, `rotate executor`, `calibrate`, `responses`, `recent` and `context`. `help` lists them all. The short form `add wallet travel` does go to the model, which turns it into a `wallet` request. You still pick the file and type both passwords.
+
+To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. The tag has to exist already; the engine refuses one it doesn't know. If you say what a payment is for and none of your tags fit, the model suggests a new one and waits for your answer. Say yes and it adds the tag, then pays. To add one yourself, type `add tag rent`. With reads on, `history` lists payments (`history 7d`, `history 2026-06 tag rent to vinay`). `tx <hash>` shows one payment with its receipt, and anything the node said when it refused a broadcast. `tags` lists your tags. `pending` shows payments whose outcome isn't known yet. `responses` lists the engine's latest answers to your requests. `remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password. A payment whose nonce hasn't been used by another transaction can still be mined, so `clear pending` won't offer to mark it not paid.
 
 One line can hold several requests. With Groq, "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" becomes two steps; with the mock, separate them with `;` or `then`. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
+
+On Sepolia you can pay an ENS name: `pay alice.eth 0.01`. The engine looks it up, and the card shows the address it found and whether that address's primary name agrees. Only plain `.eth` names work. `add payee alice alice.eth` saves the payee with that address, and later payments to `alice` or `alice.eth` use it on any network without looking the name up again.
 
 To pay several people at once, put them in one request: `pay vinay 0.01 and rahul 0.02` (with Groq, any wording works). Your batching mode decides how they go out. In mode B, the default, they all go in one transaction, so either everyone is paid or no one is. Mode B.2 also batches them, but a payment that fails is skipped and its ETH refunded while the rest go through. Mode B.1 fails per chunk, and through the daemon everything fits in one chunk, so it acts like B. In mode A each payment is its own transaction and fails on its own. A payee whose address holds contract code always gets its own transaction. The first batch from a wallet deploys a small BatchPayer contract that only that wallet can call; you approve the deploy on its own card, and then the payments' card shows the mode and which payments share a transaction. `batch mode A` (or B, B.1, B.2) changes the mode and asks for the policy password.
 
@@ -73,6 +79,8 @@ To pay someone on a schedule, type `every week pay vinay 0.01 4 times` (`every d
 If you'd rather the engine paid than wait for the payee to collect, add `by deposit`: `every week pay vinay 0.01 4 times by deposit`. The card then deploys a RecurringPayer contract for your wallet holding the schedule and a deposit for all of it (`deposit 2` deposits two payments per payee instead), and sends a small gas budget to an executor key the engine keeps for your wallet. Every few minutes the daemon checks what is due and has that key pay it from the deposit. You aren't asked again. The key can only pay what is due: it can't withdraw, add a payee or change an amount. `align 3` lets a payment go up to three days early so nearby payments share a transaction, and `skip missed` pays only the latest of several overdue payments. `mandates` shows the deposit and the executor's gas money, with a warning when either runs short. `fund deposit 0.1 gas 0.01` tops them up, `withdraw all and gas` takes everything back, and `rotate executor` swaps in a new key. If the deposit can't cover a payment, it's logged as unpaid and paid on the next run after you top it up.
 
 To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
+
+To ask someone to pay you, type `request 0.5 eth from alice` (or `ask alice for 0.5`). To receive in another wallet, add `into savings`. You confirm a card, and the engine gives you an `ethereum:` link to send them. Nothing leaves your wallet. The engine doesn't watch the chain, so once alice has paid, type `mark request 3 paid`. To close a request that won't be paid, type `cancel request 3`. Both ask you to confirm. `requests` lists them all with their status.
 
 In a terminal at least 100 columns wide, a side panel sits next to the chat. It shows either the card (the one waiting for your approval, or the last one and how it ended) or your latest 20 payments, with pending ones in yellow and a batch's payments grouped under the first. F2 hides or shows it, F3 or Tab switches between card and history, and the arrow keys scroll the history; typing `panel on`, `panel off`, `panel card` or `panel history` does the same. The history needs pipeline reads on (`allow reads`). Cards and passwords still open in the popup, so the panel can't hide a card that's waiting for you.
 
@@ -96,7 +104,7 @@ Both commands ask for a keystore password. Do not pass `--private-key`. The inte
 
 ## Use the command line
 
-The rest of this section is the older command-line path. It still covers what the daemon doesn't do yet: multi-payee runs with batching, recurring payments through `batch`, tags on a payment, `reconcile` and `clear-pending`. The commands work on whatever store you point them at. Once the engine runs as a service, only its own user can open that store.
+The rest of this section covers the older command-line path. It handles what the daemon doesn't do yet: batching through an EIP-7702 delegation, splitting a batch into several chunks, and switching the batching mode on the approval screen. The commands work on whatever store you point them at. Run them from `policy-engine/engine/`, which the paths below assume. Once the engine runs as a service, only its own user can open that store.
 
 ## Add a payer and a payee
 
@@ -147,8 +155,8 @@ The command looks up each pending payment's transaction hash, or a hash you give
 
 ## History and tags
 
-A single-payment `run` (and `next` for a `pay` request) is recorded in SQLite before it is
-broadcast, then updated from the receipt. The default file is
+A single-payment `run` is written to SQLite before it is broadcast, then updated from the
+receipt. The default file is
 `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to
 `~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file.
 
@@ -203,12 +211,22 @@ On Linux, the setup script installs the engine as a systemd service under its ow
 
 ```sh
 cd policy-engine && cargo build --release && cd ..
-sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh                # dev mode; pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh --mode setgid  # only the wallet can reach the engine
 ```
 
-The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
+The script creates the `policy-engine` user and the `pe-clients` group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely. Without `--mode` it keeps the mode you installed last.
 
-Log out and back in so the group applies, then open the wallet and set it up:
+The mode decides who can open the engine's socket:
+
+| Mode | Who can connect | Reads (history, caps, questions) |
+|---|---|---|
+| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `allow reads` |
+| `setgid` | Only `wallet`, installed setgid `pe-clients` and runnable by you alone; the script takes you out of the group | Open to the wallet |
+
+Use `dev` while you work on the code, since every `cargo build` makes a wallet without the setgid bit. `setgid` needs `setfacl` (the `acl` package). It also creates `/opt/ef-pipeline` for the pipeline, owned by root. The pipeline runs as you. Root owning its files keeps it, and anything else you run, from rewriting them. The pipeline isn't in this repo yet. When it is, install it into `/opt/ef-pipeline` as root and run the script again. Switch back with `--mode dev`.
+
+Log out and back in so the group change applies. In `setgid` mode, log out of every session, because older ones still hold the group. Then open the wallet and set it up:
 
 ```sh
 wallet
@@ -220,13 +238,22 @@ add wallet savings ~/.foundry/keystores/savings
 
 The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
 
-Anything you run as yourself can open the socket, the same way the wallet does. It still can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
+In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
 ```sh
 cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
 ls /var/lib/policy-engine/.foundry/keystores                 # Permission denied
+```
+
+In `setgid` mode, also check that only the wallet gets in:
+
+```sh
+ls -l /usr/local/bin/wallet            # -rwxr-s---+ root pe-clients
+id -nG                                 # no pe-clients
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/policy-engine/engine.sock")'   # PermissionError
+grep Gid /proc/$(pgrep -n wallet)/status   # with the wallet open: four times your own gid, not pe-clients
 ```
 
 ## Batching mode
@@ -252,14 +279,20 @@ The first time a wallet sends a batch, the engine asks how it should batch: thro
 
 ## Networks and RPC
 
-| `--network` | Chain ID | Default RPC |
+The engine knows four networks, and no RPC provider can send it anywhere else.
+
+| Network | Chain ID | Built-in providers |
 |---|---|---|
-| `sepolia` | 11155111 | `https://ethereum-sepolia-rpc.publicnode.com` |
-| `anvil` | 31337 | `http://127.0.0.1:8545` |
+| `sepolia` | 11155111 | `publicnode` (`https://ethereum-sepolia-rpc.publicnode.com`) |
+| `ephemery` | 39438000 plus the iteration; it changes at each reset, about every 28 days | `ephemery-dev` (`https://rpc.ephemery.dev`), `bordel` (`https://otter.bordel.wtf/erigon`) |
+| `hoodi` | 560048 | `publicnode` (`https://ethereum-hoodi-rpc.publicnode.com`) |
+| `anvil` | 31337 | `local` (`http://127.0.0.1:8545`) |
 
-Set `POLICY_RPC_URL` to use another HTTP(S) Sepolia endpoint. The value must start with `http://` or `https://`. Do not commit a URL that contains an API key.
+In the wallet, `network ephemery` moves the daemon to Ephemery. `rpcs` lists every network with its providers and marks the ones in use. `rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `rpc use ours` routes the active network through it, and `rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
 
-Any other network name is rejected, so the engine cannot reach mainnet. Preflight checks the RPC's chain ID before anything is signed.
+The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. The CLI commands take `--network` with any of the four names, and they use the first built-in provider. On Sepolia, `POLICY_RPC_URL` replaces it if set. Do not commit a URL that contains an API key.
+
+Any other network name is rejected, so the engine cannot reach mainnet.
 
 ## Get test ETH
 
@@ -292,6 +325,7 @@ The keystore account passed to `payer add` must exist. Import one of anvil's pri
 ```json
 {
   "intent": "recurring",
+  "requested_at": 1794571200,
   "payer": "savings",
   "payees": ["alice", "0x0000000000000000000000000000000000000002"],
   "amounts": ["0.1", "0.25"],
@@ -342,6 +376,8 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 
 `tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
 
+`tests/networks.rs` checks the network rules. It refuses a provider on the wrong chain, rejects an unpinned network, keeps the built-in providers from being removed, and confirms that switching networks works.
+
 `tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
 
 ```sh
@@ -350,7 +386,7 @@ cd contracts && forge test
 
 ## Store and history
 
-Config lives in `$XDG_CONFIG_HOME/policy-engine/store.json`, falling back to `~/.config/policy-engine/store.json`. Use `--store <path>` for another file. It holds the payer and payee lists, caps, the Argon2id hash of the policy password, and the spend ledger the weekly cap counts.
+Config lives in `$XDG_CONFIG_HOME/policy-engine/store.json`, or in `~/.config/policy-engine/store.json` if `$XDG_CONFIG_HOME` isn't set. Use `--store <path>` for another file. The store holds the payer and payee lists, the caps, the peppered Argon2id hash of the policy password, the spend ledger that the weekly cap counts, your RPC providers and the active network. The `pepper` file next to it is part of the password hash. Without it the password can't be checked, so back it up and move it together with the store. The engine also keeps `tries.json`, `batch.json`, `settings.json` and `executors/` next to it.
 
 History lives in `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file. It holds transaction rows, tags and attachment pointers, and the ledger is copied into it once on the first run.
 

@@ -60,4 +60,4 @@ The OCR (`pipeline/ocr/`) and injection (`pipeline/injection/`) layers and their
 | Removed | `pipeline/ocr/adapter.py`, `pipeline/injection/{detect,score,rules}.py`, `pipeline/readers/document/{ingest,load}.py`, `schemas/doc/{ocr_lines,scan}.schema.json`, the old ingest tests |
 | Added | `pipeline/readers/document/{decide,prepare,__main__}.py`, `pipeline/orchestrator/commands.py`, `schemas/doc/document.schema.json`, `pipeline/tests/ingest/test_documents.py`, `docs/pipeline/new/DOCUMENT-SAFETY.md` |
 | Changed | `Session.attach` (prepare, report, ask), `interpreter/job.py` (prepared documents), `qllm/extractor.py` (source lines), `interpreter/values.py` (lines, reliability on values), `gate/release.py` (meta 405/601/604/605, line in confirmations), `core/config.py` (`PIPELINE_INJECTION_LEVEL`), CLI `--safety` and `safety` command |
-| Contract | `docs/PIPELINE-OUTPUT.md` meta rows 405, 601, 604, 605 and section 9.1; `docs/policy-engine/DECISIONS.md` D94, `ISSUES.md` I41 |
+| Contract | `docs/PIPELINE-OUTPUT.md` meta rows 405, 601, 604, 605 and section 9.1; `docs/policy-engine/DECISIONS.md` D108, `ISSUES.md` I41 |

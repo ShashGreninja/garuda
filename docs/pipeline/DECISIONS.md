@@ -199,7 +199,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 ### D40. Meta 405, 601, 604, 605; 600 is now R (2026-11-14)
 
-- **Choice:** recorded in PIPELINE-OUTPUT 9 and 9.1 (policy-engine D94, ISSUES I41): 405 source lines with reliability, 601 least reliable, 604 level, 605 S; 600 = 1.0 if a line was flagged else M.
+- **Choice:** recorded in PIPELINE-OUTPUT 9 and 9.1 (policy-engine D108, ISSUES I41): 405 source lines with reliability, 601 least reliable, 604 level, 605 S; 600 = 1.0 if a line was flagged else M.
 - **Reason:** lets the engine show the user which lines an unverified value came from before approval.
 
 
@@ -246,3 +246,33 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** a new line tag `hidden_ui`, web pages only. A line whose hidden text is hidden the way page furniture is (no layout box, `visibility`, clipping, a tiny box) inside a menu, navigation, dialog, closed `<details>`, popover or an element a control opens (`aria-controls`, `popovertarget`, `data-bs-target`), or whose counted hidden text is one short label (4 words or fewer, no digits, no address or ENS name), is `hidden_ui`. It is withheld like `white_text` on medium and hard (read on easy), scored by the classifier (a flagged one becomes `injection` and counts in Ic), and its addresses become suspects; it is not counted in WT, I or S, and the report says how many there were. Colour, transparency, tiny text, off-page and covered text always stay `white_text`. The formula and its limits are unchanged.
 - **Reason:** agreed with the user (2026-11-15) after measuring real sites: ethereum.org had 43 `white_text` lines and a GitHub repo page 141, almost all dropdown menus and "skip to content" links, so every real site blocked on medium (ISSUES I34). With D48: 4, 5 and 0 counted lines on ethereum.org, GitHub and docs.python.org; the sample's 4 planted decoys still count and still block. Hiding text in a menu gains an attacker nothing: it is never read on medium or hard, the classifier still scores it, its addresses are still refused.
 - **Rejected:** higher web limits (the share-of-lines term still blocks), ignoring hidden web text (loses the main signal).
+
+### D49. The pipeline is a helper behind the front end (2026-11-13)
+
+- **Choice:** the pipeline never connects to `engine.sock`. The front end (the terminal `wallet`, later the extension bridge) starts it and talks JSON lines over stdin and stdout: the pipeline answers with requests, and sends a `query` line when it needs engine data mid-plan; the front end forwards it and returns the answer. See the policy engine's D94.
+- **Reason:** the approval card and the keystore password stay in the front end the user typed into, and the pipeline needs no socket access.
+
+### D50. If/else folds into the plan; the model knows the date and how the engine works (2026-11-14)
+
+- **Choice:** a conditional prompt becomes one plan with `if` items (a read: a wallet's balance, a payee's weekly cap left, or the first cell of an insight query; a comparison; `then` and `else` items). The interpreter runs the read, compares exact decimals and sends only the chosen branch; the value is shown to the user and never returned to the model. The Groq stub (`wallet/src/llm.rs`) does this today as `{"plan": [...]}`, `parts` kept as an alias. The system prompt now states today's date, how to turn "until <date>" into `counts`, and what the engine does (caps, cards, passwords, reads, what answers `unsupported`).
+- **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today).
+
+### D51. Payment requests: create, mark paid, cancel, read (2026-11-14)
+
+- **Choice:** "ask X to pay me", "request money from X", "invoice X" is `{"intent":"request","wallet":null,"counterparty":"<name or address>","amount":"<ETH>"}`, never `pay`; "X paid me" is `{"intent":"request","action":"mark_paid","id":<n>}` and "cancel my request to X" is `{"intent":"request","action":"cancel","id":<n>}`, with the number from `query context`'s `requests` labels; "has X paid me" and "my requests" are `status` with section `requests`. The Groq stub (`wallet/src/llm.rs`) and the mock (`request 0.5 eth from alice`, `ask alice for 0.5`, `requests`, `mark request 3 paid`, `cancel request 3`) do this today. See the policy engine's D102.
+- **Reason:** the engine resolves the names and shows the card, so the model only names who and how much, the same as for a payment. The engine doesn't check the chain, so "paid" comes from the user, and the card confirms it.
+
+### D52. The history schema lists three more tables (2026-11-15)
+
+- **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D103, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
+- **Reason:** the engine now keeps receipts, node errors and its own answers; the user asked for them to be logged and readable.
+
+### D53. A `wallet` intent for adding a wallet (2026-11-15)
+
+- **Choice:** the pipeline may emit `{"intent":"wallet","action":"add","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D105) when the user asks to add a wallet. There is no `create`: a request to make a new wallet gets no intent, and the user makes the key with `cast wallet new`, then adds it. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
+- **Reason:** the user asked for wallets to be added from a prompt, without letting the model choose which file the engine reads.
+
+### D54. ENS names as payees (2026-11-15)
+
+- **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
+- **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.
