@@ -21,8 +21,15 @@ set -euo pipefail
 NET=${1:-anvil}
 case $NET in anvil | sepolia | ephemery | hoodi) ;; *) echo "usage: $0 [anvil|sepolia|ephemery|hoodi]" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$HERE/.." && pwd)
 cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engine -p wallet
 BIN=$HERE/target/release
+# The pipeline the wallet starts as its child, in dev mode: the repo's .venv.
+if command -v uv >/dev/null; then
+    (cd "$REPO" && uv sync --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
+else
+    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync in $REPO)." >&2
+fi
 
 DEMO=$(mktemp -d -t wallet-demo.XXXXXX)
 chmod 700 "$DEMO"
@@ -64,9 +71,9 @@ python3 -I "$HERE/scripts/seed.py" "$DEMO/engine.sock" "$KEYSTORE" "$NET"
 
 tee "$DEMO/checklist.txt" <<'EOF'
 
-Things to try (type these in the wallet; `help` lists everything). With GROQ_API_KEY set, plain
-sentences go to the model instead, e.g. "pay rahul 0.01 for groceries, what's my status, and
-swap 0.1 eth to usdc".
+Things to try (type these in the wallet; `help` lists everything). The mock answers what it
+understands; other sentences go to the pipeline, which needs Ollama running with
+qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth of an eth".
 
  1. status                          every section: balances, caps and cap left, mandates, tags,
     status caps payees              payees with their linked tag; or only the sections you name
@@ -90,16 +97,21 @@ swap 0.1 eth to usdc".
 12. history   history tag food   mandates   tags
                                     each payment as a sentence (the engine's
                                     template, no model), e.g. "Sent 0.4 ETH to rahul ..."
-With GROQ_API_KEY set (the model knows today's date and how the engine works):
+Through the pipeline (Ollama running; the mock doesn't understand these):
 13. every week pay anshika 0.01 until the end of next month      starts today; counts worked out
 14. if my balance is above 1 eth pay rahul 0.05, otherwise pay parth 0.01
                                     "checking: is savings's balance > 1?", the value, then one card
 15. if I spent less than 0.1 eth on food this week pay parth 0.02
                                     the condition is an SQL read; the model never sees its value
+16. attach ~/invoice.pdf   then   pay this invoice
+                                    the pipeline checks the file; the card lists it, and it is
+                                    stored with the payment
+    safety hard                     stricter document checks for files attached after it
 EOF
 echo "The wallet fills the screen, so this list is also in $DEMO/checklist.txt:"
 echo "open it in another terminal with: less $DEMO/checklist.txt"
-echo "The daemon's log is $DEMO/daemon.log. Press Enter to open the wallet."
+echo "The daemon's log is $DEMO/daemon.log; the pipeline's is pipeline.log in the wallet's"
+echo "session dir (the wallet names it if the pipeline stops). Press Enter to open the wallet."
 read -r _
-"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings
+"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO"
 cat "$DEMO/checklist.txt"
