@@ -21,7 +21,7 @@ use crate::batch::abi::{self, NewMandate};
 use crate::batch::chain::{Chain, Keys, parse_u64};
 use crate::batch::mandate::{self, Every};
 use crate::batch::run::{describe_code, max_fee};
-use crate::input::fmt_eth;
+use crate::input::{MAX_ALIGN_DAYS, fmt_eth};
 use crate::store::{self, Payer, Store};
 use crate::types::{Network, PayRequest, Payment, Receipt, RecurringMethod, RecurringRequest};
 use crate::{cast, storage};
@@ -43,6 +43,8 @@ const CANCEL_SIG: &str = "cancel(uint256)";
 const CANCEL_ALL_SIG: &str = "cancelAll()";
 const MANDATE_SIG: &str = "mandate(uint256)";
 const COLLECTABLE_SIG: &str = "collectable(uint256)";
+/// RecurringPayer's public `terms` mapping: `(uint8 alignDays, bool skipMissed)`.
+const TERMS_SIG: &str = "terms(uint256)";
 
 pub(super) fn chain(net: &Network) -> Chain<'_> {
     Chain {
@@ -65,14 +67,18 @@ fn tx_key(first_hash: &str) -> String {
     format!("mandate_tx:{first_hash}")
 }
 
-/// Cycles of one mandate that can fall in one 7-day window: the most a payee can collect
-/// in a week, checked against the weekly cap when the mandate is approved.
-fn worst_week(every: Every, count: u32) -> u32 {
-    let per_week = match every {
-        Every::Days(d) => 7u32.div_ceil(d.max(1)),
-        Every::Monthly => 1,
+/// Cycles of one mandate that can be paid inside one 7-day window: the most a payee can
+/// collect in a week, checked against the weekly cap when the mandate is approved. A run
+/// pays every cycle due up to `align_days` ahead (RecurringPayer's `_window`), so a week
+/// can hold the cycles due in `7 + align_days` days (BUG-01).
+fn worst_week(every: Every, count: u32, align_days: u32) -> u32 {
+    let window = 7 + align_days;
+    let per = match every {
+        Every::Days(d) => window.div_ceil(d.max(1)),
+        // Months are at least 28 days apart.
+        Every::Monthly => (window - 1) / 28 + 1,
     };
-    per_week.min(count)
+    per.min(count)
 }
 
 fn every_days(every: Every) -> u32 {
@@ -367,7 +373,11 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {
         // The week counted: what was paid, what live mandates can still collect, and the
         // most this one can take in a week.
-        let worst = U256::from(worst_week(m.every, m.cycles));
+        let align = match req.method {
+            RecurringMethod::BatchPayer => u32::from(req.align_days),
+            _ => 0,
+        };
+        let worst = U256::from(worst_week(m.every, m.cycles, align));
         tx.week_total_wei = tx
             .week_total_wei
             .saturating_add(history.reserved(net.chain_id, tx.payee_address, now)?)
@@ -1041,6 +1051,19 @@ fn apply(
         if let Some(r) = &receipt {
             history.save_receipt(net.chain_id, r);
         }
+        // A RecurringPayer stores each mandate's terms; a run pays up to `alignDays` early,
+        // which the weekly cap's reservation must count. Unknown terms count as the maximum.
+        let align_days = if holder == payer {
+            0
+        } else {
+            chain(net)
+                .call(holder, &abi::mandate_call(TERMS_SIG, id, None))
+                .ok()
+                .filter(|d| d.len() >= 32)
+                .map_or(u32::from(MAX_ALIGN_DAYS), |d| {
+                    (small(word(&d, 0)) as u32).min(u32::from(MAX_ALIGN_DAYS))
+                })
+        };
         let row = storage::MandateRow {
             chain_id: net.chain_id,
             payer_address: payer_hex.clone(),
@@ -1060,6 +1083,7 @@ fn apply(
             created_at: time as i64,
             created_tx_hash: Some(l.tx_hash.clone()),
             contract_address: (holder != payer).then(|| format!("{holder:#x}")),
+            align_days,
         };
         history.add_mandate(&row)?;
         // The setup's gas, shared by the mandates it created.
@@ -1206,11 +1230,24 @@ mod tests {
 
     #[test]
     fn the_worst_week_counts_every_cycle_a_week_can_hold() {
-        assert_eq!(worst_week(Every::Days(1), 30), 7);
-        assert_eq!(worst_week(Every::Days(1), 3), 3);
-        assert_eq!(worst_week(Every::Days(3), 30), 3);
-        assert_eq!(worst_week(Every::Days(7), 30), 1);
-        assert_eq!(worst_week(Every::Days(10), 30), 1);
-        assert_eq!(worst_week(Every::Monthly, 12), 1);
+        assert_eq!(worst_week(Every::Days(1), 30, 0), 7);
+        assert_eq!(worst_week(Every::Days(1), 3, 0), 3);
+        assert_eq!(worst_week(Every::Days(3), 30, 0), 3);
+        assert_eq!(worst_week(Every::Days(7), 30, 0), 1);
+        assert_eq!(worst_week(Every::Days(10), 30, 0), 1);
+        assert_eq!(worst_week(Every::Monthly, 12, 0), 1);
+    }
+
+    #[test]
+    fn the_worst_week_counts_the_cycles_a_run_pays_early() {
+        // BUG-01: a daily mandate with align 31 pays 32 cycles in one run, plus the rest of
+        // that week's.
+        assert_eq!(worst_week(Every::Days(1), 40, 31), 38);
+        assert_eq!(worst_week(Every::Days(1), 20, 31), 20);
+        assert_eq!(worst_week(Every::Days(7), 30, 6), 2);
+        assert_eq!(worst_week(Every::Days(7), 30, 7), 2);
+        assert_eq!(worst_week(Every::Days(7), 30, 8), 3);
+        assert_eq!(worst_week(Every::Monthly, 12, 21), 1);
+        assert_eq!(worst_week(Every::Monthly, 12, 22), 2);
     }
 }
