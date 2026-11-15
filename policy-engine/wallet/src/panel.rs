@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use serde_json::Value;
 
 /// Narrower than this, the panel is hidden and the chat gets the whole width.
@@ -44,7 +44,12 @@ pub fn draw(
     };
     f.render_widget(
         Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(title))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(title),
+            )
             .wrap(Wrap { trim: false })
             .scroll((if view == View::History { scroll } else { 0 }, 0)),
         area,

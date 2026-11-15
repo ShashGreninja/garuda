@@ -92,6 +92,8 @@ On the approval card, F4 opens a tag picker for the selected payment. It lists t
 
 When the engine's policy refuses something, the chat shows a red POLICY BLOCK. Security warnings are amber. A message that tries to get around the wallet's rules isn't sent, and three of those in ten minutes flag the session: FLAGGED appears in the top bar and every card comes with a reminder. If you add a contact whose address or name is already saved, the wallet stops before anything is asked and says what you can do instead. The guard is only a list of phrases. The engine still checks every request, and you still approve every card.
 
+Point the mouse at a shortened address to see it in full, and use the wheel to scroll the chat. While the wallet has the mouse, your terminal can't select text the usual way, though holding Shift works in most terminals. Type `/mouse off` to give the mouse back and `/mouse on` to take it again, or start the wallet with `WALLET_MOUSE=off`. Set `NO_COLOR` to draw without colours (badges and banners show reversed instead), and `WALLET_ASCII=1` to draw only plain ASCII characters.
+
 Some requests skip the model and go straight to the engine, so the answer comes back at once: `/balance`, `/caps`, `/contacts`, `/history 5`, `/tags`, `/pending`, `/requests` and `/status`. Plain phrases like "balance", "my contacts" or "show me the last 5 transactions" work the same way. Type `/` to see the list at the bottom of the screen, and press Tab to complete a name. Answers are tables: contacts with their tag and caps, payments with amount, gas and status. `/debug on` also shows the JSON the pipeline sent and the SQL it ran, and `/debug off` hides them again.
 
 ## Create a keystore account

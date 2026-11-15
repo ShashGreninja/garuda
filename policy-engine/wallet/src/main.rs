@@ -8,6 +8,7 @@ mod fmt;
 mod guard;
 mod home;
 mod llm;
+mod look;
 mod panel;
 mod pipeline;
 mod strength;
@@ -24,7 +25,8 @@ use anyhow::{Context, Result, bail};
 use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, TagEdit, ToEngine};
 use ratatui::Frame;
 use ratatui::crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, KeyboardEnhancementFlags, MouseEvent, MouseEventKind,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -94,7 +96,13 @@ fn main() -> Result<()> {
         PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     )
     .is_ok();
+    if app.mouse_on {
+        app.mouse_on = ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture).is_ok();
+    }
     let result = app.run(&mut terminal, &rx);
+    if app.mouse_on {
+        let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture);
+    }
     if enhanced {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
     }
@@ -289,6 +297,12 @@ struct App {
     answering: bool,
     /// Prompts the guard or the model refused; three in ten minutes flag the session.
     strikes: guard::Strikes,
+    /// `NO_COLOR` and `WALLET_ASCII`, applied to every frame.
+    look: look::Look,
+    /// The mouse is captured (hover, wheel); `/mouse off` gives selection back to the terminal.
+    mouse_on: bool,
+    /// Where the mouse last was, for the full-address hover.
+    mouse: Option<(u16, u16)>,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -330,6 +344,9 @@ const HISTORY: usize = 12;
 /// records among its responses, so less often than the history.
 const BALANCE_EVERY: Duration = Duration::from_secs(120);
 
+/// Columns of the speaker label before each chat message.
+const LABEL: usize = 8;
+
 /// Lines PgUp/PgDn move the chat by.
 const PAGE: u16 = 10;
 
@@ -367,6 +384,9 @@ impl App {
             busy_since: None,
             answering: false,
             strikes: guard::Strikes::default(),
+            look: look::Look::from_env(),
+            mouse_on: std::env::var("WALLET_MOUSE").map_or(true, |v| v != "off"),
+            mouse: None,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -398,12 +418,14 @@ impl App {
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
-            if event::poll(Duration::from_millis(50))?
-                && let Event::Key(k) = event::read()?
-                && k.kind == KeyEventKind::Press
-                && !self.key(k)?
-            {
-                return Ok(());
+            if event::poll(Duration::from_millis(50))? {
+                match event::read()? {
+                    Event::Key(k) if k.kind == KeyEventKind::Press && !self.key(k)? => {
+                        return Ok(());
+                    }
+                    Event::Mouse(m) => self.mouse_event(m),
+                    _ => {}
+                }
             }
             if self.refreshed.elapsed() >= REFRESH {
                 self.refresh();
@@ -611,6 +633,74 @@ impl App {
         Ok(true)
     }
 
+    /// The mouse: moving shows the full address under it, the wheel scrolls the chat.
+    fn mouse_event(&mut self, m: MouseEvent) {
+        match m.kind {
+            MouseEventKind::Moved => self.mouse = Some((m.column, m.row)),
+            MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
+            MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
+            _ => {}
+        }
+    }
+
+    /// The full address a shortened one (`0xC511…37f7`) stands for, from the addresses the
+    /// wallet holds: wallets, contacts, the latest payments and the last card.
+    fn full_address(&self, short: &str) -> Option<String> {
+        let mut known: Vec<&str> = Vec::new();
+        for k in ["payers", "payees"] {
+            known.extend(
+                (self.directory[k].as_array().into_iter().flatten())
+                    .filter_map(|p| p["address"].as_str()),
+            );
+        }
+        known.extend(
+            (self.wallets.as_array().into_iter().flatten()).filter_map(|w| w["address"].as_str()),
+        );
+        for r in self.rows.as_array().into_iter().flatten() {
+            known.extend(r["payeeAddress"].as_str());
+            known.extend(r["payerAddress"].as_str());
+        }
+        if let Some((card, _)) = &self.last_card {
+            known.push(&card.payer_address);
+            known.extend(card.payments.iter().map(|p| p.payee_address.as_str()));
+        }
+        known
+            .into_iter()
+            .find(|a| a.len() > 12 && fmt::short_addr(a) == short)
+            .map(str::to_string)
+    }
+
+    /// A one-line box with the full address under the mouse, next to it.
+    fn draw_hover(&self, f: &mut Frame) {
+        let Some((x, y)) = self.mouse else { return };
+        if self.modal.is_some() {
+            return;
+        }
+        let word = look::word_at(f.buffer_mut(), x, y);
+        let Some(full) = self.full_address(&word) else {
+            return;
+        };
+        let area = f.area();
+        let w = (full.chars().count() as u16 + 4).min(area.width);
+        let top = if y + 4 <= area.bottom() {
+            y + 1
+        } else {
+            y.saturating_sub(3)
+        };
+        let left = x.min(area.right().saturating_sub(w));
+        let tip = Rect::new(left, top, w, 3);
+        f.render_widget(Clear, tip);
+        f.render_widget(
+            Paragraph::new(full).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(" Full address "),
+            ),
+            tip,
+        );
+    }
+
     /// Shows `text` in the footer for a few seconds, without adding it to the chat.
     fn flash(&mut self, text: impl Into<String>) {
         self.flash = Some((Instant::now(), text.into()));
@@ -680,6 +770,25 @@ impl App {
         let lower = text.to_lowercase();
         match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["/quit"] => return false,
+            ["/mouse", on @ ("on" | "off")] => {
+                let on = *on == "on";
+                let done = if on {
+                    ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture)
+                } else {
+                    ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture)
+                };
+                self.mouse_on = on && done.is_ok();
+                self.mouse = None;
+                self.say(
+                    Who::Note,
+                    if self.mouse_on {
+                        "The mouse shows full addresses and scrolls the chat."
+                    } else {
+                        "The mouse is the terminal's again: select and copy as usual."
+                    },
+                );
+                return true;
+            }
             ["/chart" | "/charts"] => {
                 let reads = self.ready.as_ref().is_some_and(|r| r.pipeline_reads);
                 if reads {
@@ -1236,7 +1345,8 @@ impl App {
                             ),
                         ),
                         _ if message.is_empty() => self.say(Who::Error, code.clone()),
-                        _ => self.say(Who::Error, format!("{message} ({code})")),
+                        // The words first; the engine's code under them, for reports.
+                        _ => self.say(Who::Error, format!("{message}\ncode: {code}")),
                     }
                     if let Some(txs) = data.get("txs") {
                         self.say(Who::Wallet, show_txs(txs));
@@ -1467,10 +1577,10 @@ impl App {
                     let first = text.lines().next().unwrap_or_default().to_string();
                     match who {
                         Who::You => {
-                            Line::styled(format!("you  {first}"), Style::new().fg(Color::Cyan))
+                            Line::styled(format!("You     {first}"), Style::new().fg(Color::Cyan))
                         }
                         Who::Error => {
-                            Line::styled(format!("  !  {first}"), Style::new().fg(Color::Red))
+                            Line::styled(format!("Problem {first}"), Style::new().fg(Color::Red))
                         }
                         _ => Line::raw(format!("     {first}")),
                     }
@@ -1595,17 +1705,28 @@ impl App {
         let width = body.width.saturating_sub(2).max(10) as usize;
         let mut lines: Vec<Line> = Vec::new();
         for (who, text) in &self.log {
-            let (prefix, style) = match who {
-                Who::You => (
-                    "you  ",
-                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            // Who said it, on the first line of each message; the text lines up after it.
+            let label =
+                |s: &'static str, c: Color| (s, Style::new().fg(c).add_modifier(Modifier::BOLD));
+            let ((prefix, label_style), style) = match who {
+                Who::You => (label("You     ", Color::Cyan), Style::new().fg(Color::Cyan)),
+                Who::Wallet | Who::Table | Who::Chart => {
+                    (label("Wallet  ", Color::Green), Style::new())
+                }
+                Who::Block => (label("        ", Color::Red), Style::new().fg(Color::Red)),
+                Who::Warn => (
+                    label("        ", Color::Yellow),
+                    Style::new().fg(Color::Yellow),
                 ),
-                Who::Wallet | Who::Table | Who::Chart => ("     ", Style::new()),
-                Who::Block => ("     ", Style::new().fg(Color::Red)),
-                Who::Warn => ("     ", Style::new().fg(Color::Yellow)),
-                Who::Error => ("  !  ", Style::new().fg(Color::Red)),
-                Who::Note => ("  ·  ", Style::new().fg(Color::DarkGray)),
-                Who::Debug if self.debug => ("  ⚙  ", Style::new().fg(Color::DarkGray)),
+                Who::Error => (label("Problem ", Color::Red), Style::new().fg(Color::Red)),
+                Who::Note => (
+                    label("  ·     ", Color::DarkGray),
+                    Style::new().fg(Color::DarkGray),
+                ),
+                Who::Debug if self.debug => (
+                    label("  ⚙     ", Color::DarkGray),
+                    Style::new().fg(Color::DarkGray),
+                ),
                 Who::Debug => continue,
             };
             // A table's title and header rows stand out; each row wraps on its own.
@@ -1627,20 +1748,27 @@ impl App {
                     (Who::Chart, _) if line.starts_with("Spent") => {
                         Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
                     }
+                    // A problem's engine code comes after the words, dimmed.
+                    (Who::Error, r) if r > 0 => Style::new().fg(Color::DarkGray),
                     _ => style,
                 };
-                for (i, chunk) in wrap(line, width.saturating_sub(5)).into_iter().enumerate() {
+                for (i, chunk) in wrap(line, width.saturating_sub(LABEL))
+                    .into_iter()
+                    .enumerate()
+                {
+                    let first = row == 0 && i == 0;
                     let p = match who {
-                        Who::Block | Who::Warn if row > 0 => "  ┃  ",
-                        _ if row == 0 && i == 0 => prefix,
-                        _ => "     ",
+                        Who::Block | Who::Warn if row > 0 => "  ┃     ",
+                        _ if first => prefix,
+                        _ => "        ",
                     };
+                    let p_style = if first { label_style } else { style };
                     let chunk = match (who, row) {
                         (Who::Block | Who::Warn, 0) => format!(" {chunk} "),
                         _ => chunk,
                     };
                     lines.push(Line::from(vec![
-                        Span::styled(p, style),
+                        Span::styled(p, p_style),
                         Span::styled(chunk, style),
                     ]));
                 }
@@ -1660,7 +1788,12 @@ impl App {
         };
         f.render_widget(
             Paragraph::new(lines)
-                .block(Block::default().borders(Borders::ALL).title(title))
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(title),
+                )
                 .scroll(((bottom - back) as u16, 0)),
             body,
         );
@@ -1707,6 +1840,7 @@ impl App {
             Paragraph::new(typed).style(style).block(
                 Block::default()
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .title(title)
                     .border_style(style),
             ),
@@ -1755,7 +1889,7 @@ impl App {
                 }
             }
             (None, None) => Line::styled(
-                " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn scroll · \
+                " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn or wheel scroll · \
                  F1 Home · Alt+←/→ back/forward · F2 panel · F3 card/history · Ctrl+C quit",
                 Style::new().fg(Color::DarkGray),
             ),
@@ -1764,6 +1898,8 @@ impl App {
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
         }
+        self.draw_hover(f);
+        look::finish(f.buffer_mut(), self.look);
     }
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
@@ -3552,6 +3688,69 @@ mod tests {
             lines.contains(" 🏷 fuel ") && lines.contains("your change"),
             "{lines}"
         );
+    }
+
+    #[test]
+    fn hover_plain_terminals_and_labels() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        let addr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        app.directory = json!({"payers": [], "payees": [{"name": "vinay", "address": addr}]});
+        app.log.extend(show_directory(&app.directory));
+        app.say(
+            Who::Error,
+            "the RPC provider did not answer
+code: rpc_failed",
+        );
+        let frame = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            t.backend().buffer().clone()
+        };
+        let text = |b: &ratatui::buffer::Buffer| {
+            b.content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        let b = frame(&app);
+        let s = text(&b);
+        assert!(
+            s.contains("Wallet  Wallets") || s.contains("Wallet  No wallets"),
+            "{s}"
+        );
+        assert!(s.contains("Problem the RPC provider did not answer"), "{s}");
+        assert!(!s.contains(addr), "shortened until hovered");
+
+        // Hovering the short address shows the full one.
+        let (x, y) = (0..b.area.height)
+            .find_map(|y| {
+                let row: String = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+                row.find("0x7099")
+                    .map(|i| (row[..i].chars().count() as u16 + 2, y))
+            })
+            .unwrap();
+        app.mouse_event(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        });
+        let s = text(&frame(&app));
+        assert!(s.contains("Full address") && s.contains(addr), "{s}");
+
+        // NO_COLOR and ASCII: no colour anywhere, no symbol outside ASCII.
+        app.look = look::Look {
+            color: false,
+            ascii: true,
+        };
+        let b = frame(&app);
+        assert!(
+            b.content()
+                .iter()
+                .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
+        );
+        assert!(text(&b).is_ascii(), "{}", text(&b));
     }
 
     #[test]

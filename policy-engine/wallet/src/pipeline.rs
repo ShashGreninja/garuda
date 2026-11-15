@@ -553,6 +553,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     ("/chat", "", "back to the conversation"),
     ("/chart", "", "spending per day and per tag, in the chat"),
     (
+        "/mouse",
+        "",
+        "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
         "/debug",
         "",
         "show the pipeline's JSON and SQL (/debug on or off)",
