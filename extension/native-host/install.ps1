@@ -1,0 +1,36 @@
+param(
+    [string]$ExtensionId = "efbnkdiacejkfegcmcagkbiaeofljflh",
+    [ValidateSet("setgid", "demo")][string]$Mode = "setgid",
+    [string]$Distro = "",
+    [string]$HostPath = ""
+)
+$ErrorActionPreference = "Stop"
+
+$dir = Join-Path $env:LOCALAPPDATA "ef-wallet"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$bat = Join-Path $dir "wallet-host.bat"
+$json = Join-Path $dir "com.ef.wallet.json"
+
+$wsl = if ($Distro) { "wsl.exe -d $Distro" } else { "wsl.exe" }
+if ($Mode -eq "setgid") {
+    $hp = if ($HostPath) { $HostPath } else { "/usr/local/bin/wallet-host" }
+    $cmd = "$wsl -e $hp"
+}
+else {
+    $hp = if ($HostPath) { $HostPath } else { '$HOME/wallet-host' }
+    $cmd = "$wsl -e sh -c ""WALLET_SOCKET=`$(ls -dt /tmp/wallet-demo.*/engine.sock | head -1) exec $hp"""
+}
+[System.IO.File]::WriteAllText($bat, "@echo off`r`n$cmd`r`n", [System.Text.Encoding]::ASCII)
+
+$manifest = [ordered]@{
+    name            = "com.ef.wallet"
+    description     = "AI Wallet native host"
+    path            = $bat
+    type            = "stdio"
+    allowed_origins = @("chrome-extension://$ExtensionId/")
+} | ConvertTo-Json
+[System.IO.File]::WriteAllText($json, $manifest, (New-Object System.Text.UTF8Encoding $false))
+
+reg.exe add "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.ef.wallet" /ve /t REG_SZ /d "$json" /f | Out-Null
+Write-Host "Installed ($Mode mode). Host: $bat"
+Write-Host "Now reload the extension in chrome://extensions and reopen the side panel."
