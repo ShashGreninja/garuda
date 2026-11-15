@@ -3,7 +3,27 @@ target/
 __pycache__/
 .agents/settings.local.json
 .agents/worktrees/
+
+.env
+__pycache__/
+*.pyc
+
+.venv
+
+# local cleanup list kept by the agent
+TO_DELETE.md
+docs/pipeline/TO_DELETE.md
+flow.md
+
+uv.lock
+
 contracts/out/
 contracts/cache/
 contracts/broadcast/
 contracts/deployments/anvil.env
+
+# local flow-tracing dev tool (not part of the pipeline)
+flowtrace/
+
+# injection classifier model files (~615 MB, downloaded once)
+pipeline/injection/models/

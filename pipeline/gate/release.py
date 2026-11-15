@@ -1,0 +1,377 @@
+"""The release gate: interpreter result -> engine-ready requests. Plain code, no model.
+
+For every value of every queued request, by the field's kind (catalog/spec.py):
+- untrusted (read from a document by the Q-LLM): `never` fields refuse it
+  (E_FLOW_BLOCKED); `confirm` fields show it with its source and taint reasons and
+  need the user's yes; when the document stated several records the user picks one
+  first (all fields of a request then come from that record);
+- literal (written by the P-LLM): the value must come from the user:
+    payer   a wallet the engine lists (or the default wallet)
+    payee   a name the user typed, or an <ADDR_n> token the user typed (a raw 0x address
+            in the program is always refused: the P-LLM never saw one)
+    amount  a number the user typed (unit conversions allowed), else the user confirms it
+    typed   appears in what the user typed
+    free    the P-LLM's choice (enums, dates, tags, SQL)
+- then tokens become real addresses (vault), the envelope and meta are added, and the
+  request is validated one last time with the pipeline-output models.
+
+Several requests: a `config` followed by anything else is sent as one `sequence`
+(the payee must exist before the payment); otherwise each request is its own
+`submit`, sharing meta 200 (prompt id) with 201/202 (part, parts).
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from eth_utils import to_checksum_address
+
+from ..catalog import intents as models
+from ..catalog.spec import CONFIG_CHANGE_FIELDS, INTENTS
+from ..core.errors import PipelineError
+from ..core.security.vault import TOKEN, Vault
+from ..core.doc_contract import Reliability, worst
+from ..interpreter.values import is_leaf, project
+from ..ui import UI
+
+PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
+MAX_ATTACHMENT = 600_000          # bytes; base64 must fit the engine's 1 MiB line
+_NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei)?\b", re.IGNORECASE)
+UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
+_ATTACH_NAME = re.compile(r"[^a-zA-Z0-9 ._-]")
+
+
+@dataclass
+class GateInput:
+    result: dict                    # interpreter result (ok: true)
+    vault: Vault
+    user_texts: list[str]           # masked user messages of this conversation, newest last
+    wallets: list[str]
+    default_payer: str | None
+    requested_at: int
+    prompt: str                     # masked text of this message
+    script: str
+    model: str
+    sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
+
+
+@dataclass
+class Released:
+    requests: list[dict]
+    mode: str                       # "single" | "parts" | "sequence"
+    attachments: dict[int, list[tuple[str, bytes]]] = field(default_factory=dict)
+
+
+def typed_amounts(texts: list[str]) -> set[Decimal]:
+    out: set[Decimal] = set()
+    for text in texts:
+        for m in _NUM.finditer(TOKEN.sub(" ", text)):
+            try:
+                n = Decimal(m.group(1))
+            except InvalidOperation:
+                continue
+            out.add(n.normalize())
+            if m.group(2):
+                out.add((n * UNIT[m.group(2).lower()]).normalize())
+    return out
+
+
+def typed_word(value: str, texts: list[str]) -> bool:
+    v = value.strip().lower()
+    if not v:
+        return False
+    pat = re.compile(rf"(?<![a-z0-9_]){re.escape(v)}(?![a-z0-9_])")
+    return any(pat.search(t.lower()) for t in texts)
+
+
+class Gate:
+    def __init__(self, ui: UI):
+        self.ui = ui
+
+    def release(self, g: GateInput) -> Released:
+        reqs = g.result.get("requests") or []
+        if not reqs:
+            raise PipelineError("E_PLAN_REJECTED", detail="the program queued no request")
+        docs = g.result.get("docs") or {}
+        choose = self._picks(g.result.get("groups") or {}, reqs, docs)
+        self._choose = choose
+        amounts = typed_amounts(g.user_texts)
+        confirm_lines: list[str] = []
+        plains: list[dict] = []
+        for req in reqs:
+            intent = req["intent"]
+            args = req["args"]
+            self._check_fields(intent, args, g, amounts, docs, confirm_lines)
+            plain = {"intent": intent, **project(args, choose)}
+            plains.append(self._finish(plain, g))
+        if confirm_lines:
+            ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)
+            if not ok:
+                raise PipelineError("E_CANCELLED")
+        mode = "single" if len(plains) == 1 else (
+            "sequence" if any(p["intent"] == "config" for p in plains[:-1]) else "parts")
+        prompt_id = f"p-{uuid.uuid4().hex[:8]}"
+        out = []
+        for i, (plain, req) in enumerate(zip(plains, reqs), start=1):
+            meta = self._meta(plain["intent"], req, g, docs, self._choose)
+            if len(plains) > 1:
+                meta.update({"200": prompt_id, "201": i, "202": len(plains)})
+            plain["requested_at"] = g.requested_at
+            plain["meta"] = meta
+            try:
+                out.append(models.dump(models.parse_output(plain)))
+            except ValueError as exc:
+                raise PipelineError("E_PAYLOAD_INVALID", detail=str(exc)) from None
+        attachments = {}
+        for i, (plain, req) in enumerate(zip(out, reqs)):
+            if plain["intent"] == "pay" and req.get("docs"):
+                files = [f for h in req["docs"] if (f := _attachment(docs.get(h, {}))) is not None]
+                if files:
+                    attachments[i] = files
+        return Released(out, mode, attachments)
+
+    # ---- picks --------------------------------------------------------------------------------
+    def _picks(self, groups: dict, reqs: list[dict], docs: dict) -> dict[str, int]:
+        used = {g for r in reqs for g in _groups(r["args"])}
+        choose: dict[str, int] = {}
+        for gid in sorted(used):
+            grp = groups.get(gid)
+            if not grp:
+                raise PipelineError("E_PAYLOAD_INVALID", detail="a choice refers to nothing")
+            doc = docs.get(grp.get("doc"), {})
+            options = [", ".join(f"{k}: {v}" for k, v in c.items() if v is not None) for c in grp["candidates"]]
+            idx = self.ui.choose(f"{doc.get('name', 'The document')} states several records. Which one is meant?"
+                                 + _taint_note(doc), options)
+            if idx is None:
+                raise PipelineError("E_CANCELLED")
+            choose[gid] = idx
+        return choose
+
+    # ---- per-field checks ---------------------------------------------------------------------
+    def _check_fields(self, intent: str, args: dict, g: GateInput, amounts: set[Decimal], docs: dict,
+                      confirm: list[str]) -> None:
+        spec = INTENTS[intent]
+        for name, wire in args.items():
+            if intent == "config" and name == "changes":
+                for i, ch in enumerate(wire if isinstance(wire, list) else []):
+                    kinds = CONFIG_CHANGE_FIELDS.get(project(ch.get("change"), {}) if isinstance(ch, dict) else None, {})
+                    for k, v in (ch.items() if isinstance(ch, dict) else []):
+                        if k == "change":
+                            continue
+                        self._check_leafs(f"changes[{i}].{k}", kinds.get(k, "typed"), "never", v, g, amounts, docs, confirm)
+                continue
+            f = spec.field(name)
+            self._check_leafs(name, f.kind, f.untrusted, wire, g, amounts, docs, confirm)
+
+    def _check_leafs(self, where, kind, untrusted, wire, g, amounts, docs, confirm) -> None:
+        if isinstance(wire, list):
+            for i, w in enumerate(wire):
+                self._check_leafs(f"{where}[{i}]", kind, untrusted, w, g, amounts, docs, confirm)
+            return
+        if isinstance(wire, dict) and "pick" in wire:
+            # Every option must be allowed in this field; only the one you picked is shown to confirm.
+            for opt in wire["options"]:
+                if opt is not None:
+                    self._check_leafs(where, kind, untrusted, opt, g, amounts, docs, [])
+            chosen = wire["options"][getattr(self, "_choose", {}).get(wire["pick"], 0)]
+            if chosen is not None:
+                self._check_leafs(where, kind, untrusted, chosen, g, amounts, docs, confirm)
+            return
+        if not is_leaf(wire):
+            raise PipelineError("E_PAYLOAD_INVALID", detail=f"{where}: unexpected value")
+        value, prov = wire["v"], wire["p"]
+        if prov == "untrusted":
+            if untrusted == "never":
+                raise PipelineError("E_FLOW_BLOCKED", source="a document", arg=where)
+            if untrusted == "confirm":
+                reasons = next((d.get("taint_reasons") for d in docs.values() if d.get("name") == wire["s"]), None)
+                note = f"  [note: {'; '.join(reasons)}]" if wire.get("t") and reasons else (
+                    "  [this document had unverified or suspicious parts]" if wire.get("t") else "")
+                where_from = wire["s"]
+                if wire.get("l"):
+                    where_from += f", line {', '.join(map(str, wire['l']))}"
+                if wire.get("r"):
+                    where_from += f", {wire['r']}"
+                confirm.append(f"{where} = {value}   (read from {where_from}){note}")
+            return
+        if prov in ("config", "tool") or value is None:
+            return
+        self._check_literal(where, kind, value, g, amounts, confirm)
+
+    def _check_literal(self, where, kind, value, g: GateInput, amounts, confirm) -> None:
+        if kind == "free":
+            return
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            if kind == "amount" and isinstance(value, float):
+                value = repr(value)
+            else:
+                return
+        text = str(value)
+        if kind == "payer":
+            if g.wallets and text.strip().lower() not in g.wallets:
+                raise PipelineError("E_UNGROUNDED", what=f"a wallet ('{text}') the engine doesn't list")
+            return
+        if kind == "payee":
+            if TOKEN.fullmatch(text.strip()):
+                if g.vault.get(text.strip()) is None:
+                    raise PipelineError("E_UNGROUNDED", what="an address")
+                return
+            if text.lower().startswith("0x"):
+                raise PipelineError("E_UNGROUNDED", what="an address")
+            if text.startswith("#") and typed_word(text[1:], g.user_texts):
+                return
+            if not typed_word(text, g.user_texts):
+                raise PipelineError("E_UNGROUNDED", what=f"a payee name ('{text}')")
+            return
+        if kind == "amount":
+            if text == "all" or text == "none":
+                return
+            try:
+                d = Decimal(text).normalize()
+            except InvalidOperation:
+                return  # the model check reports the bad shape
+            if d not in amounts:
+                confirm.append(f"{where} = {text}   (worked out by the assistant, not typed by you)")
+            return
+        if kind == "typed":
+            if text == "stuck":
+                return
+            if TOKEN.fullmatch(text.strip()) and g.vault.get(text.strip()) is not None:
+                return
+            if not any(text.lower() in t.lower() for t in g.user_texts):
+                raise PipelineError("E_UNGROUNDED", what=f"a value for {where}")
+
+    # ---- finishing -----------------------------------------------------------------------------
+    def _finish(self, plain: dict, g: GateInput) -> dict:
+        intent = plain["intent"]
+        spec = INTENTS[intent]
+        out = _unmask(plain, g.vault)
+        for f in spec.fields:
+            if f.kind in ("payee", "payer") and f.name in out:
+                out[f.name] = _canon(out[f.name])
+        if intent == "config":
+            for ch in out.get("changes", []):
+                for k in ("name", "payee", "address", "tag", "new_name"):
+                    if isinstance(ch.get(k), str):
+                        ch[k] = _canon(ch[k])
+        if intent in ("pay", "recurring"):
+            payer = out.get("payer")
+            if isinstance(payer, str) and payer in [p for p in out.get("payees", []) if isinstance(p, str)]:
+                raise PipelineError("E_SAME_WALLET", name=payer)
+            if out.get("tags"):
+                out["tags"] = [_canon(t) if isinstance(t, str) else t for t in out["tags"]]
+            if out.get("assets"):
+                out["assets"] = [a.upper() if isinstance(a, str) else a for a in out["assets"]]
+        return out
+
+    def _meta(self, intent: str, req: dict, g: GateInput, docs: dict, choose: dict | None = None) -> dict:
+        prompt = g.vault.unmask(g.prompt)
+        for handle, typed in sorted(g.sources.items(), key=lambda kv: -len(kv[0])):   # $web10 before $web1
+            prompt = prompt.replace(handle, typed)
+        meta: dict = {"100": PIPELINE_VERSION, "101": g.model[:200], "102": "typed",
+                      "105": prompt[:8000], "106": g.script[:8000]}
+        if INTENTS[intent].kind == "read":
+            meta["700"] = prompt[:8000]
+        used = [docs[h] for h in req.get("docs", []) if h in docs]
+        if len(used) == 1 and used[0].get("sha256") and used[0].get("kind", "document") == "document":
+            meta["404"] = used[0]["sha256"]
+        hosts = sorted({d["host"] for d in used if d.get("kind") == "web" and d.get("host")})
+        if hosts:
+            meta["603"] = ",".join(hosts)          # web source host(s)
+        if used:
+            # PIPELINE-OUTPUT section 9: 600 injection score R, 604 safety level, 605 risk score S
+            scores = [d["injection_score"] for d in used if d.get("injection_score") is not None]
+            if scores:
+                meta["600"] = max(scores)
+            levels = sorted({d.get("level") for d in used if d.get("level")})
+            if levels:
+                meta["604"] = ",".join(levels)
+            meta["605"] = max(float(d.get("risk") or 0.0) for d in used)
+            # 405: where each document value came from; 601: the least reliable of those lines
+            src = list(_sources(req["args"], choose or {}))
+            if src:
+                meta["405"] = "; ".join(
+                    f"{path}:L{','.join(map(str, lf.get('l') or []))}({lf.get('r') or 'unknown'})"
+                    for path, lf in src)[:8000]
+                meta["601"] = worst(lf.get("r") or Reliability.UNRELIABLE_UNVERIFIED for _, lf in src).value
+        return meta
+
+
+def _sources(wire, choose: dict, path: str = ""):
+    """(path, leaf) for every document value in the request, the picked option for picks."""
+    if isinstance(wire, dict) and "pick" in wire:
+        opt = wire["options"][choose.get(wire["pick"], 0)]
+        if opt is not None:
+            yield from _sources(opt, choose, path)
+    elif is_leaf(wire):
+        if wire["p"] == "untrusted":
+            yield path, wire
+    elif isinstance(wire, list):
+        for i, w in enumerate(wire):
+            yield from _sources(w, choose, f"{path}[{i}]")
+    elif isinstance(wire, dict):
+        for k, v in wire.items():
+            yield from _sources(v, choose, f"{path}.{k}" if path else k)
+
+
+def _groups(wire):
+    if isinstance(wire, dict) and "pick" in wire:
+        yield wire["pick"]
+    elif isinstance(wire, list):
+        for w in wire:
+            yield from _groups(w)
+    elif isinstance(wire, dict) and not is_leaf(wire):
+        for v in wire.values():
+            yield from _groups(v)
+
+
+def _unmask(value, vault: Vault):
+    if isinstance(value, str):
+        s = value.strip()
+        if TOKEN.fullmatch(s) and vault.get(s) is not None:
+            return vault.get(s).address
+        return TOKEN.sub(lambda m: vault.get(m.group(0)).address if vault.get(m.group(0)) else m.group(0), value)
+    if isinstance(value, list):
+        return [_unmask(v, vault) for v in value]
+    if isinstance(value, dict):
+        return {k: _unmask(v, vault) for k, v in value.items()}
+    return value
+
+
+def _canon(v):
+    if isinstance(v, list):
+        return [_canon(x) for x in v]
+    if not isinstance(v, str):
+        return v
+    s = v.strip()
+    if s[:2].lower() == "0x" and len(s) == 42:
+        try:
+            return to_checksum_address(s)
+        except ValueError:
+            return s
+    return s.lower()
+
+
+def _taint_note(doc: dict) -> str:
+    return " (Parts of this document couldn't be verified.)" if doc.get("tainted") else ""
+
+
+def _attachment(doc: dict) -> tuple[str, bytes] | None:
+    path = doc.get("path")
+    if not path or doc.get("kind", "document") != "document":   # web pages and pastes have no file
+        return None
+    p = Path(path)
+    try:
+        if not p.is_file() or p.stat().st_size > MAX_ATTACHMENT or p.stat().st_size == 0:
+            return None
+        data = p.read_bytes()
+    except OSError:
+        return None
+    name = _ATTACH_NAME.sub("_", p.name).lstrip(".")[:64] or "document"
+    return name, data
+
+
+__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_word"]

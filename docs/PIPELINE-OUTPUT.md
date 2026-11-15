@@ -147,7 +147,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 
 **Several requests from one prompt.** Independent parts are one `submit` each, sharing meta 200 (prompt id) with 201 (part) and 202 (parts); each succeeds or fails on its own. Dependent parts (add a payee, then pay them) are one `sequence` (ENGINE-SOCKET).
 
-**Conditions are the plan's, not the engine's (pipeline D7).** "If my balance is above 1 ETH pay rahul 0.5, else pay parth 0.01" is folded into the plan the model writes once: the pipeline's interpreter sends a read (`status` or `insight`), compares the value itself and submits only the chosen branch's requests. The value never goes back to the model. The engine sees ordinary requests and checks each one as usual, so a condition can never loosen a cap. In a plan with conditions, 201/202 number every request written, in branches not taken too.
+**Conditions are the plan's, not the engine's (pipeline D50).** "If my balance is above 1 ETH pay rahul 0.5, else pay parth 0.01" is folded into the plan the model writes once: the pipeline's interpreter sends a read (`status` or `insight`), compares the value itself and submits only the chosen branch's requests. The value never goes back to the model. The engine sees ordinary requests and checks each one as usual, so a condition can never loosen a cap. In a plan with conditions, 201/202 number every request written, in branches not taken too.
 
 **References by meaning.** The payload names things the way the user said them and the engine resolves them: a payee name stands for a mandate, `"stuck"` for a stuck payment, a provider name for an RPC. When a reference matches several things, the card lists them for the user. The model never needs IDs, hashes, URLs or balances; what it needs is in `query context`.
 
@@ -356,7 +356,7 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 | Path | What | Status | Owner |
 |---|---|---|---|
 | `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
-| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags`, `pay-ens`, `config-tag-link`, `config-payee-ens` and `request-address` | Live (`cargo test`) | Both |
+| `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags`, `pay-document`, `pay-ens`, `config-tag-link`, `config-payee-ens` and `request-address` | Live (`cargo test`) | Both |
 | `pipeline-outputs/invalid/<case>.json` | Files that must be rejected, each for the reason its name gives (the test checks the error): list lengths that differ (`pay`, `recurring`, `tags`, `assets`), a duplicate payee, a recurring amount above its cap, an unknown config change, a meta ID out of range, a meta object value, a bad `swap.exact`, an unknown `status` section, `revoke` with mandates, a `wallet` request carrying a keystore path, an ENS name that isn't `.eth`, a `payee_add` with both `address` and `ens`, a `request` amount with more than 18 decimals, a `request` without `wallet`, a `request` with an unknown field, a `wallet` `create` action. The expected error substrings are in `input::tests::shared_examples` | Live (`cargo test`) | Both |
 | `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
 | `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
@@ -472,15 +472,34 @@ Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.
 | 402 | Due date | string | derived | Assigned |
 | 403 | Issuer | string | derived | Assigned |
 | 404 | Document file sha256 | string | derived | Assigned |
+| 405 | Document lines the payload's values were read from, each with its reliability (9.1) | string | derived | Assigned |
 | 500 | Rate the pipeline used | string | derived | Assigned |
 | 501 | Pair (`ETH/USDC`) | string | derived | Assigned |
 | 502 | Rate source | string | derived | Assigned |
 | 503 | Rate fetched at (unix seconds) | number | derived | Assigned |
-| 600 | Prompt-injection score | number | derived | Assigned |
+| 600 | Prompt-injection score: 1.0 if any line of the document was flagged, else the classifier's highest chunk score (0 to 1) | number | derived | Assigned |
+| 601 | Input reliability: the least reliable line any document value came from (9.1) | string | derived | Assigned |
 | 602 | OCR confidence | number | derived | Assigned |
 | 603 | Web source host | string | derived | Assigned |
+| 604 | Injection safety level the document was checked under: `easy`, `medium` or `hard` (comma-separated if several documents) | string | derived | Assigned |
+| 605 | Document risk score S (0 and up; 1 or more blocks the document, so a request carries less than 1) | number | derived | Assigned |
 | 700 | The user's question (`insight`, `status`, `history`) | string | user | Assigned |
 | 701 | Period as said (`"last month"`) | string | user | Assigned |
 
 The `user` IDs are `query::USER_META` in the engine; the two lists must agree.
+
+### 9.1 Document provenance: 405 and 601
+
+When a request uses values read from an attached document, the pipeline records where each value came from. The engine stores both IDs like any meta and does not act on them; showing them to the user before approval ("the payload was generated from these lines, which are unverified: check them") is the engine's part (policy-engine ISSUES I41; what to build: [HANDOFF-DOCUMENT-PROVENANCE.md](HANDOFF-DOCUMENT-PROVENANCE.md)). Example: `pipeline-outputs/valid/pay-document.json`.
+
+| Reliability | Line tag | Meaning |
+|---|---|---|
+| `verified` | `verified` | The document's text layer and OCR of the rendered page agree; or a plain-text file (txt, md, csv), where nothing is drawn to check |
+| `reliable_unverified` | `unverified` | A text layer exists and was read, but OCR could not confirm every letter or digit |
+| `unreliable_unverified` | `ocr_only` | Only OCR could read it (scan, image, picture inside a PDF): nothing to check it against, so it may contain OCR mistakes |
+
+- **405** lists every document value of the request as `<field path>:L<line numbers>(<reliability>)`, separated by `; `. Line numbers count across the whole document, from 1. Example: `"payees[0]:L12(unreliable_unverified); amounts[0]:L13(verified)"`.
+- **601** is the least reliable entry of 405: `verified` < `reliable_unverified` < `unreliable_unverified`.
+- Lines flagged as prompt injection are never read, so no value comes from them. Lines with hidden (white) text are read only at safety level `easy`; a value from one is `reliable_unverified`.
+- **604** and **605** describe the check the document passed; the decision rules are in `docs/pipeline/new/DOCUMENT-SAFETY.md`.
 

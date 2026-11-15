@@ -184,7 +184,7 @@ wallet (TUI) ── mock pipeline (pipeline.rs; the real pipeline later, same re
 ### The `wallet` client
 
 - **Model (D75):** `wallet/src/llm.rs` uses Groq (`https://api.groq.com/openai/v1/chat/completions`, default model `qwen/qwen3.8-27b`, `GROQ_MODEL` to change it). The key comes from `GROQ_API_KEY` or `~/.config/wallet/groq.key`; with none the wallet uses the mock. Each call runs `curl` with the key in a config block on stdin (never in `ps`), a 60 s timeout and up to 3 retries on a 429. A second call turns `insight` rows into a short answer (test build only, I36).
-- **Mock pipeline:** `wallet/src/pipeline.rs` maps what the user typed to a `Reply` (`Chat`, `Submit`, `Sequence`, `Plan`, `Query`, `Admin`, `AddWallet`, `Networks`). A `Plan` holds `Item`s with `If`/`Cond` branches the wallet evaluates against engine reads; the plan is written once from the prompt alone (pipeline D7). `is_command` keeps admin commands away from the model.
+- **Mock pipeline:** `wallet/src/pipeline.rs` maps what the user typed to a `Reply` (`Chat`, `Submit`, `Sequence`, `Plan`, `Query`, `Admin`, `AddWallet`, `Networks`). A `Plan` holds `Item`s with `If`/`Cond` branches the wallet evaluates against engine reads; the plan is written once from the prompt alone (pipeline D50). `is_command` keeps admin commands away from the model.
 - **Attachments:** at most 512 KiB in all; text files up to 64 KiB go to the model with the request.
 - **Flags:** `--socket <path>`, `--payer <wallet>`.
 

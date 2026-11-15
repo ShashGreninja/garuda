@@ -1,0 +1,53 @@
+# The P-LLM (`pipeline/pllm/`)
+
+## Job
+
+Called **once per user message** (`Planner.plan`). It decides between:
+
+| `kind` | When | What happens |
+|---|---|---|
+| `chat` | Greetings, questions about the assistant, explanations, a refusal (mainnet, web pages, other chains), or something essential missing (it asks one question) | `reply` is shown as `assistant> ...`; nothing else runs |
+| `program` | The request maps to catalog intents and tools | `script` + `schemas` go to the interpreter; `reply` is a one-line summary kept in memory |
+
+It never sees what the program produces, and it is not called again for that message. A follow-up question from the user is a new message and a new call.
+
+## Output
+
+JSON Schema `schemas/pllm/output.llm.json`, then the pydantic model `PllmOutput`:
+
+```json
+{"kind": "program",
+ "reply": "Read the invoice and pay what it asks.",
+ "script": "doc = parse_document(\"$doc1\")\ninv = qllm_extract(doc, \"invoice\")\npay(payees=[inv.payee], amounts=[inv.amount])",
+ "schemas": {"invoice": {"description": "the payment the invoice asks for", "many": false,
+                         "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}}
+```
+
+- `chat` needs a non-empty `reply`; `program` needs a non-empty `script` (at most 6000 characters).
+- `schemas`: at most 8, each checked by `interpreter/schema_types.py` (`SchemaSpec`) inside the interpreter.
+
+## What it sees
+
+The system prompt is `pllm/prompts/system.txt` + `catalog.spec.render()` + `PlannerContext.block()`:
+
+| Part | Source | Notes |
+|---|---|---|
+| Rules and language | `prompts/system.txt` | Decide chat/program; the program subset; amounts as ETH strings; copy `<ADDR_n>` tokens; never invent values; examples |
+| Catalog | `catalog/spec.py` `render()` | Every intent with fields, list markers, optional markers and an example; config change objects; tools (web marked unavailable); schema field types |
+| `network`, `wallets` | daemon `ready` and `query context` | names only |
+| `default wallet` | `PIPELINE_DEFAULT_PAYER`, else the only wallet | |
+| `saved payees` (with linked tag), `tags`, `recurring payments` (labels), `pending` | `query context` | names only; refused while engine reads are off → a note instead |
+| `attached documents` | `Session.documents` | handle and file extension only (`$doc1 (.pdf file)`), never the file name or content |
+| `TODAY` | clock (UTC) | for relative dates |
+| `ENGINE SCHEMA` | `query schema` | tables and notes, for `insight` SQL |
+| conversation | LangGraph memory | masked; see ARCHITECTURE "Conversation memory" |
+
+With the cloud backend, wallet and payee names in all of this are replaced by `<WALLET_n>` / `<PAYEE_n>` and mapped back in the reply, including inside the script text.
+
+## Why one call
+
+- The P-LLM never sees untrusted data, so it can't be steered by a document. It plans before any document is read.
+- One call keeps latency and cost bounded. The old router + planner pair needed two to three calls.
+- Results (balances, history rows, document values) never go back to a model (ENGINE-SOCKET section 4, PIPELINE-OUTPUT section 8).
+
+The price is that the program must be written blind: the P-LLM can't look at a document and then decide. Branching on document content is forbidden anyway (INTERPRETER.md), so this costs only convenience.

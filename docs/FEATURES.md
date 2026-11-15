@@ -99,7 +99,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
-| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I7 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
+| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I41 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
 | Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 
@@ -110,5 +110,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
 | Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
 | Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
-| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
-| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Planned | `f01_pipeline` | Not merged (I1, I40; pipeline I5, I6) |
+| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D50) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
+| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Branch | `f010103_pllm_interpreter` | Not merged (I1, I40) |
+| Document safety levels (easy / medium / hard) and injection checks on attached documents | Branch | `f010103_pllm_interpreter`, pipeline D36-D40 | Pipeline only |
+| Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D108 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |

@@ -1,55 +1,278 @@
-# Decisions
+# Pipeline: Decisions
 
-### D1. Use the Uniswap Trading API for indicative rates (2026-11-09)
+Newest at the bottom. One entry per decision: what we chose and why.
+
+### D1. uv for the Python environment (2026-11-08)
+
+All Python runs through `uv run`; dependencies are added with `uv add`. `pyproject.toml`, `uv.lock` and `.python-version` are committed (previously gitignored) so anyone can reproduce the environment. `pipeline/requirements.txt` is kept for non-uv users and regenerated with `uv export`. No conda.
+
+### D2. LangGraph and LangChain instead of hand-written clients (2026-11-08)
+
+The interpreter becomes a LangGraph `StateGraph` (fixed control flow, `interrupt()` for clarification, `InMemorySaver` for RAM-only memory). Models are LangChain `ChatOllama` (local) and `ChatOpenAI` pointed at OpenRouter, with `with_retry` / `with_fallbacks`. LangChain agents and tool calling are not used: the model must not choose the next action (CaMeL).
+
+### D3. Schemas are JSON Schema files under `schemas/` (2026-11-08)
+
+Every contract (model outputs, reader records, utility arguments, engine request) is a JSON Schema 2020-12 file in a top-level `schemas/` folder, not a pydantic model, because other languages (the Rust engine, later components) must read the same contracts. Python validates with `jsonschema` and passes the schema dict to `with_structured_output`.
+
+### D4. Plugin architecture: utilities, readers, sinks (2026-11-08)
+
+Capabilities are utilities (manifest + schemas + handler), untrusted sources are readers, side effects go through sinks. The graph and core never name a utility. New capabilities (multiple payments, several tasks, web browsing) are added as plugins. Guide: `.agents/skills/adding-a-utility/SKILL.md`.
+
+### D5. Router and planner as two P-LLM calls (2026-11-08)
+
+A router picks the mode (chat, act, cancel, answer to a pending question) and the utilities; a planner fills one utility's flat argument schema. Small local models fill short flat schemas reliably; one schema uniting every utility grows with each new utility.
+
+### D6. Local model first, OpenRouter fallback for every role (2026-11-08)
+
+Router, planner, chat and reader each try Ollama first and fall back to OpenRouter only when `PIPELINE_ALLOW_CLOUD=1`. Each role masks its cloud input (names, addresses, PII to tokens) and maps tokens back. Replaces the Gemini fallback.
+
+### D7. Secret detection in plain code before any model (2026-11-08)
+
+Private keys (64-hex, xprv, keystore JSON), BIP-39 phrases (`mnemonic` wordlist) and API keys (`detect-secrets`) are detected by local code; the turn is rejected and never stored. A model can't be used for this without seeing the secret.
+
+### D8. `policy-engine/` is read-only for this branch; no end-to-end run (2026-11-08)
+
+The pipeline is tested against a fake engine command that checks the payload against `schemas/engine/request.schema.json` and records it. Engine improvements are proposals for the engine owners (E2E-SETUP.md section 5).
+
+### D9. The router writes the chat reply; no separate chat model call (2026-11-09)
+
+Supersedes the separate "chat" role in PLAN v3 section 5.3. A chat turn is one router call that returns `mode: "chat"` and `reply`. One call fewer per turn matters on rate-limited free models, and the router already sees exactly what a chat role would. Roles are now `router`, `planner`, `reader`.
+
+### D10. Turn-based pending tasks instead of LangGraph `interrupt()` (2026-11-09)
+
+Each user message is one graph run. A half-finished task (waiting for a field, a yes/no, a pick) stays in the checkpointed state and the next message continues it. Every answer then goes through the same ingest (secret scan, masking) and router as any message, so "what's gwei?" or "cancel" in the middle of a question just work. Yes/no, pick numbers and cancel are answered in code without a model.
+
+### D11. Structured output by prompt + parse + jsonschema, not provider features (2026-11-09)
+
+Free OpenRouter models differ in support for `response_format`/tool calling. The gateway puts the JSON Schema in the system prompt, parses the first JSON object of the reply and validates it with `jsonschema`, with one repair attempt per backend. Ollama additionally gets `format=<schema>`. Same behaviour on every backend.
+
+### D12. OpenRouter `openrouter/free` with `data_collection: deny` (2026-11-09)
+
+The user chose `openrouter/free` (routes to whichever free model is available). Probed on 2026-11-09: plain, `data_collection: deny` and `json_object` requests all succeed; `deny` is the default.
+
+### D13. Legacy modules stay but are unused; their tests are ignored (2026-11-09)
+
+The agent doesn't delete files. `pipeline/pllm`, `pipeline/interpreter`, `pipeline/qllm`, `pipeline/demo.py`, `pipeline/provenance.py` and the seven legacy test files are no longer imported by anything; `pyproject.toml` `--ignore`s those tests. All are listed in `TO_DELETE.md`.
+
+### D14. Grounding is scoped to the current task (2026-11-09)
+
+Amounts, units and payee names must appear in the user's messages since the last finished task (the "anchor"), so a value typed for an earlier payment can't ground a new one. Unsupported-request errors don't move the anchor, so "one payment at a time; which first?" → "alice" still sees the original amounts.
+
+### D15. Accepting a typo suggestion counts as choosing a saved payee (2026-11-09)
+
+Found while tracing `flow_example_human.md` example 4: "Did you mean 'alice'?" → "yes" failed grounding, because "alice" wasn't typed. `Confirm` now has `flag_no`; the suggestion records `suggested_payee` on yes (grounding accepts a saved payee with that flag) and `new_payee` on no. `flow_policy.check` also stopped repeating the same taint warning per argument.
+
+
+### D16. Use the Uniswap Trading API for indicative rates (2026-11-09)
 
 - **Choice:** Fetch exact-input ETH/USDC quotes from `https://trade-api.gateway.uniswap.org/v1/quote`.
 - **Reason:** The feature needs a current off-chain rate and does not need to implement pool discovery or swap execution.
 
-### D2. Keep the provider quote-only (2026-11-09)
+### D17. Keep the provider quote-only (2026-11-09)
 
 - **Choice:** Return validated rate data and never sign or broadcast transactions.
 - **Reason:** Rate retrieval has a smaller trust and key-management surface and can be consumed independently by other pipeline features.
 
-### D3. Use a provider-owned quote address (2026-11-09)
+### D18. Use a provider-owned quote address (2026-11-09)
 
 - **Choice:** Supply a fixed nonzero address internally when the caller does not provide one.
 - **Reason:** Uniswap requires `swapper` in the quote schema, but indicative quote callers should not need to own or disclose a wallet address.
-### D4. `recurring` may name how it is paid (2026-11-13)
 
-- **Choice:** the `recurring` intent gains optional fields: `method` (`"7702"`, the default, or `"batch_payer"`), and for `"batch_payer"` only `deposit_cycles`, `align_days` (0 to 31) and `skip_missed`. The engine refuses the three with `"7702"`. See `docs/PIPELINE-OUTPUT.md` and the policy engine's D87.
-- **Reason:** the policy engine can now pay a schedule from a deposit with its own executor key, besides letting each payee collect. The user picks per request; a pipeline that never sets `method` keeps today's behaviour.
+### D19. Saved payees are asked of the engine per name, never put in a prompt (2026-11-10)
 
-### D5. One intent registry with metadata IDs and `requested_at` (2026-11-13)
+- **Choice:** The router and planner prompts no longer carry `KNOWN PAYEES`. `eth_transfer` asks the policy engine whether each payee name is saved (`Session.payee_saved`, cached per task). A name the engine doesn't have always gets the "new payee, confirm?" question; typo suggestions are dropped. `KNOWN WALLETS` stays in the prompt, since the planner needs it to pick the payer. `CloudMasker` keeps a payee name list in memory (`Directory.mask_payees`) so names stay masked from the cloud.
+- **flow_policy:** `flow_policy.check` now confirms every `Prov.CONTACT` label itself through the session (payee names with the engine, wallets against the payer list), declared per argument in the manifest's `contact_kinds`. An unconfirmed label raises `E_CONTACT_UNCONFIRMED`. This closes H8 in `pipeline/vulnerabilities_to_fix.md` for saved-data labels.
+- **Adding payees:** left to the engine. `policy-engine run` already asks for an unknown name's address and offers Add / Not now / Never ask again; the pipeline adds nothing of its own.
+- **Reason:** The model doesn't need the whole payee list to copy a name the user typed, and the list shouldn't sit in every prompt. A suggestion needs the list, and the engine never fuzzy-matches names either.
+- **Rejected:** a pipeline-side "save this payee?" prompt after the send (it would repeat the engine's own offer); dropping cloud masking of names (names would reach OpenRouter in clear text).
+- **Supersedes:** D15 (no suggestion is offered any more, so `suggested_payee` is gone).
 
-- **Choice:** the pipeline emits every request, reads included, as an intent from `docs/PIPELINE-OUTPUT.md` section 3, each with `requested_at` (unix seconds of the prompt, the same for every part of one prompt) and optional `meta` keyed by the IDs in section 9. Intents the engine doesn't run yet are emitted anyway and come back `unsupported`. Independent parts of a prompt are separate submits sharing meta 200; dependent parts are a `sequence`. Tags are suggestions in `tags[]`; the card decides. See the policy engine's D91.
-- **Reason:** features land in the engine without another pipeline change, and the engine records what was asked and when.
+### D20. OCR and injection detection talk through two fixed messages (2026-11-10)
 
-### D6. The pipeline is a helper behind the front end (2026-11-13)
+f0101_ocr's `extract()` and f0101_injection's `scan_document()` are joined by two JSON messages defined in `core/doc_contract.py`: the OCR message `{lines: [{tag, content, line}]}` (tags `verified`, `unverified`, `white_text`) and the scan message `{combined_score, lines: [{tag, content, line}]}` (adds `injection`). Only `verified` carries text; every other tag carries a fixed macro, so withheld or attacking text can't travel inside a message. `extract.py` is copied verbatim and only `ocr/adapter.py` knows its format, so OCR fixes can be copied over without touching the detector.
+
+### D21. Line numbers run across the whole document; no page field (2026-11-10)
+
+The agreed message has a line number but no page. `extract()` restarts numbering per page, so the adapter renumbers 1..N across pages. The classifier, tuned on whole pages, now scores blocks of 40 consecutive verified lines instead (INADEQUACIES 16).
+
+### D22. OCR-only text (scans, images) is unverified (2026-11-10)
+
+`extract()` marks scan text `unverified` but keeps it. The OCR message carries only the macro for `unverified`, so that text is dropped. Safer, at the cost of image invoices yielding nothing (INADEQUACIES 15).
+
+### D23. Plain-text files are verified but taint the document (2026-11-10)
+
+txt/md/csv lines (`extract()` status `text`) have no render to check against. They go through as `verified` so typed invoices keep working, and the document is tainted ("no visual check") so its values carry the approval warning.
+
+### D24. `combined_score` is a placeholder; injection lines are always dropped (2026-11-10)
+
+The formula isn't decided, so `combined_score` is the constant `COMBINED_SCORE_PLACEHOLDER` and gates nothing. Safety doesn't depend on it: injection, white-text and unverified lines never reach the reader, rule-caught addresses are refused, and any failure blocks the document.
+
+### D25. Classifier blocks are split evenly (2026-11-11)
+
+With the real model, fixed blocks of 40 split the 121-line `payroll_120_rows.csv` into 40/40/40/1, and the lone last row scored 0.83 (0.07 inside a full block): a false injection. Blocks are now at most 40 lines and as even as possible (121 → 31/30/30/30). A document of one verified line is still scored alone. Results in `pipeline/tests/results/injection-real-model.md`.
+
+### D26. Combined score: noisy-OR attack evidence plus a coverage gap, three bands (2026-11-11)
+
+Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noisy-OR of the classifier's block scores above a 0.10 noise floor and the deterministic hits (tag characters 1.0, rule 0.95, white text 0.55), each weighted 1.0 near a line with an address or amount and 0.6 elsewhere, and `C` the weighted share of unverified lines. Below 0.15 the file is used; from 0.15 it is tainted with the score as a reason; at 0.60 it is blocked.
+
+- **Why not IES (the average):** one redirect line in a 1,000-line file scores 0.001 (tested). A single line is enough to redirect a payment.
+- **Why not the maximum:** it ignores several weaker signals and the unverified share.
+- **Why the noise floor:** without it, the 120-row payroll's four blocks at 0.05-0.07 add up to 0.22.
+- **Why A and C stay apart:** an unverified line is missing evidence, not an attack. `C` alone tops out at 0.5, so a fully unverified file is confirmed, never blocked by the score (it is blocked anyway when no line is verified).
+- **White text at 0.55, not 0.7 as first proposed:** its text is withheld and never read, and 0.7 near the amount would block the white-text invoice outright; 0.55 keeps it at "confirm".
+- **Constants are not fitted yet** (ISSUES I19). Results on 29 files: `pipeline/tests/results/injection-real-model.md`.
+
+### D27. Send the `pay` intent through `policy-engine run <file>`, not the spool (2026-11-11)
+
+- **Choice:** `eth_transfer.prepare` emits `{"intent": "pay", "payer": ..., "payees": [<one>], "amounts": [<one>]}` (docs/PIPELINE-OUTPUT.md), checked against `schemas/engine/request.schema.json`; `PolicyEngineSink.run` also checks the two lists have the same length. The handoff stays `policy-engine run <file> --network <net>` with the terminal attached, run as the user's own account with the engine's default store.
+- **Reason:** the merged engine rejects the retired `{payer, payee, amount}` shape (policy-engine D30), so no payment could reach a send. The team chose to keep the pipeline calling the engine directly for now instead of moving to the HANDOFF-PLAN.md spool.
+- **Cost:** HANDOFF-PLAN.md keeps `run <file>` for development and tests only. Running it from the pipeline gives up the two-user isolation: the pipeline runs as the account that owns `store.json` and the keystores. The engine still re-validates every field, enforces caps and the Cedar policy, and shows the approval screen.
+- **Resolves:** I17.
+
+### D28. Progress is an in-process event callback with fixed wording per interface, not SSE or token streaming (2026-11-13)
+
+- **Choice:** the gateway, the document reader and the engine sink emit `(phase, status)` events to a callback (`core/progress.py`). Phases exist only for LLM steps (`understanding`, `planning`, `reading_document`) plus a hidden `engine` marker. The CLI renders them on stderr as a spinner with one of 3-4 predefined lines per phase picked at random, the phase's time and a turn total that leaves out the engine's time.
+- **Reason:** the CLI showed nothing until a turn finished. The CLI runs the graph in-process, so there is no HTTP to put SSE on; a callback works for the CLI now and can feed a socket (WinSol) or an SSE endpoint later. Model output is untrusted until it passes the schema, so it is never streamed. Events carry no text or metadata, so nothing from the user, a model or a document can reach the status line, and no payee name or address leaks through it.
+- **Rejected:** LangGraph `stream_mode="custom"` (document loading at startup runs outside the graph); showing role, backend, retry or chunk counts (the user asked for generic lines only).
+- **Cost:** the total includes silent deterministic steps, so it is usually more than the sum of the phase times. A web UI or WinSol still needs its own transport and renderer.
+
+### D29. One P-LLM call that answers in chat or writes a program; the interpreter runs it (2026-11-13)
+
+- **Choice:** the router + per-utility planner pair is replaced by one P-LLM call per user message (`pipeline/pllm/`). It returns `{"kind": "chat"|"program", "reply", "script", "schemas"}`. A program is a small Python subset run by our own AST evaluator (`pipeline/interpreter/runtime.py`); the P-LLM is not called again for that message. Details: docs/pipeline/new/.
+- **Reason:** the team asked for this architecture. It also lets one prompt drive any of the 12 engine intents, several requests per prompt and document reads without a model call per step, and the P-LLM never sees untrusted data or results (CaMeL).
+- **Rejected:** a JSON list of steps (easier to validate, but awkward for models to write loops and comprehensions over document rows); running model-written Python with `exec` in a sandbox (one escape is game over).
+- **Supersedes:** the router/planner/`eth_transfer` design of `PLAN-f0101_pllm.md` and D19 (saved payee names are now in the prompt, as `query context` gives them; see D33).
+
+### D30. The interpreter runs in a separate process with a JSON job and result (2026-11-13)
+
+- **Choice:** `python -m pipeline.interpreter`, job on stdin, one result line on stdout (`interpreter/job.py`). The child gets the program, schemas, document paths and wallet names; not the conversation, the vault or the engine socket path. The parent trusts only the shape-checked JSON.
+- **Reason:** the user asked for a separate process; it also keeps a crash, a hang (timeout) or a memory blow-up in a document parser away from the session holding the vault and the engine connection.
+- **Cost:** about 0.5 s start-up per program. Same OS user, so not a sandbox (INADEQUACIES).
+
+### D31. The P-LLM declares the Q-LLM's schema from a fixed set of field types (2026-11-13)
+
+- **Choice:** `schemas` in the P-LLM output name fields and pick types from `address`, `eth_amount`, `decimal`, `integer`, `date`, `name`, `text`, `boolean`, `enum` (`interpreter/schema_types.py`). Code builds the Q-LLM's JSON Schema and validates every value; addresses and amounts must appear verbatim in the chunk.
+- **Reason:** the user asked for the P-LLM to define the schema at each level; a fixed type set keeps every value checkable in code and stops open-ended blobs from reaching an intent.
+
+### D32. A release gate in code between the interpreter and the engine (2026-11-13)
+
+- **Choice:** `gate/release.py` checks every value by provenance and field kind: document values are refused in sensitive fields (all of `config`, payer, hashes, URLs) and need the user's yes for payees and amounts; P-LLM literals must be grounded in what the user typed; then tokens are unmasked, the envelope and meta added and the payload validated with the pipeline-output models.
+- **Reason:** the interpreter only reports what the program queued; something has to enforce the trust rules the old `flow_policy` did before anything reaches the engine. Agreed in the plan review.
+
+### D33. The engine is reached only through the daemon socket; the P-LLM's grounding is `query context` (2026-11-13)
+
+- **Choice:** `engine/client.py` speaks ENGINE-SOCKET.md (hello, query, submit, sequence, answers to prompts). `policy-engine run <file>` is no longer used. Before each P-LLM call the pipeline asks `query context` and `query schema`.
+- **Reason:** `policy-engine-daemon-intents` makes the daemon the only interface for clients; `run` is engine-user only there. `query context` is the engine's stated grounding for the model (PIPELINE-OUTPUT section 8).
+- **Supersedes:** D27 (handoff by `policy-engine run`) and D19 (no saved payees in the prompt).
+
+### D34. Local Ollama when it is running, else OpenRouter (2026-11-13)
+
+- **Choice:** `Settings.local_enabled()` probes `OLLAMA_HOST/api/tags` (1.5 s, cached 60 s) and needs the configured models pulled; otherwise the gateway goes straight to OpenRouter (`openrouter/free` by default). Roles are now `pllm` and `qllm`.
+- **Reason:** the user asked for local first with OpenRouter free models as the fallback; probing avoids a 60 s local timeout per call when Ollama isn't running.
+
+### D35. Web input is a placeholder (2026-11-13)
+
+- **Choice:** `fetch_web` is in the catalog as unavailable; the interpreter refuses it with `E_WEB_UNSUPPORTED`; `pipeline/readers/web/` holds only the plan.
+- **Reason:** the user asked to leave web input for later. The plan (docs/pipeline/new/WEB-PLACEHOLDER.md) reuses the document path so web text gets the same injection scan.
+
+### D36. Use the extractor and classifier from f010102_ocr_injection, copied into the current layout (2026-11-14)
+
+- **Choice:** `doc_tools/extractor.py` -> `pipeline/ocr/extract.py`, `doc_tools/injection_classifier/*` -> `pipeline/injection/`, `doc_tools/doc_contract.py` -> `pipeline/core/doc_contract.py`, changed for the rules below. The model is `icefireman/injection_classifier_eth@89c8fc5a` in a git-ignored folder. The old adapter, detector, combined score (D26), address-override rule and Horizon model are removed.
+- **Reason:** the branch's extractor keeps unverified text and counts hidden characters, and its model is trained for this wallet's documents. The branch is an orphan commit, so files are copied rather than merged; we own the copies.
+- **Supersedes:** D21-D26 (the OCR/scan messages with fixed macros, the Horizon classifier, the combined score and its bands).
+
+### D37. Five line tags; injection lines never reach the Q-LLM; white text only at easy (2026-11-14)
+
+- **Choice:** `verified`, `unverified` (text layer read, OCR disagreed), `ocr_only` (OCR only), `white_text` (any hidden kind, the whole line, kept for the classifier and the user), `injection` (classifier-flagged). Every line is classified, including white text. Withheld lines are replaced by placeholders wherever stored; their addresses become suspects. `unverified` and `ocr_only` lines are read, labelled `reliable_unverified` / `unreliable_unverified`. Details: docs/pipeline/new/DOCUMENT-SAFETY.md.
+- **Reason:** agreed with the user (2026-11-14): verifying OCR-dependent values is left to the engine's approval card via meta 405/601, not asked by the pipeline.
+
+### D38. One risk score S and three safety levels (2026-11-14)
+
+- **Choice:** S = max(I/I_max, r/r_max, [u > u_max], W, m·[M ≥ 0.4], a·[I ≥ 1]) with per-level limits; bands proceed / report / ask / block; easy never asks; the unverified share only blocks. Level from `PIPELINE_INJECTION_LEVEL`, `--safety` or the chat command `safety`, default medium.
+- **Reason:** the user wanted one number per document and a choice of strictness. M (highest chunk score) replaces the source branch's `delta_dash` average, which dilutes one bad chunk in a long document. Writing the tests showed the plain ratio form asked on easy and on a sub-limit unverified share, against the agreed table; both were fixed (easy never asks, `[u > u_max]`).
+
+### D39. Documents are prepared at attach time, in a separate process (2026-11-14)
+
+- **Choice:** `Session.attach` runs `python -m pipeline.readers.document` (extract, classify, decide), shows the report and asks there; the interpreter gets only the prepared readable lines and never opens the file.
+- **Reason:** the interpreter process has no UI, and the user's yes/no must come before any model reads the document. The interpreter no longer loads OCR or the classifier model.
+- **Rejected:** stopping the program at `parse_document`, asking, and running it again (two runs, more state).
+
+### D40. Meta 405, 601, 604, 605; 600 is now R (2026-11-14)
+
+- **Choice:** recorded in PIPELINE-OUTPUT 9 and 9.1 (policy-engine D108, ISSUES I41): 405 source lines with reliability, 601 least reliable, 604 level, 605 S; 600 = 1.0 if a line was flagged else M.
+- **Reason:** lets the engine show the user which lines an unverified value came from before approval.
+
+
+### D41. Web pages and pastes go through the document path: same classifier, formula and levels (2026-11-15)
+
+- **Choice:** a web page (`$webN`) and a long paste (`$pasteN`) become tagged lines in the document message shape (`core/doc_contract.py`) and go through `readers/document/prepare.prepare_message`: the injection classifier, `decide()` with the session's level, sanitise, secret scan. Hidden page text is a `white_text` line, counted and withheld exactly as in a document. The formula and its limits are unchanged; only `report_text` got a label ("Web page", "Pasted text"). The Q-LLM reads them with a P-LLM schema like a document. Details: docs/pipeline/new/WEB.md, PASTE.md.
+- **Reason:** agreed with the user (2026-11-15): one risk score for every untrusted source, without changing the agreed document formula.
+- **Rejected:** extra score terms for web pages (render mismatch, hidden payment data, look-alike letters, no browser).
+
+### D42. The web-extract branch was copied over, not merged (2026-11-15)
+
+- **Choice:** from `f0101_web_extract_and_detect_cpy_paste` (`ingest/`): `web.py` → `readers/web/fetch.py`, the Markdown builder of `html_clean.py` → `readers/web/page.py`, `normalize.py` → `readers/web/normalize.py`, the reader of `paste.py` → `readers/paste/terminal.py`, its table detection → `readers/paste/prepare.py`. Left out: `tables.py` and `extract_csv`/`extract_image` (`ocr/extract.py` already reads PDF, CSV and images into tagged lines), `pdf_hidden.py` (PyMuPDF is AGPL-3.0; `ocr/extract.py`'s render check covers the text tricks), `web_render.py`/`visual_check.py` (replaced, D43), `bundle.to_report`/`to_markdown` (one report format, `decide.report_text`), its CLI, its root `pyproject.toml`, `route()`'s writing of pastes to disk.
+- **Reason:** the branch shares only the first two commits with this one and is a separate project at the repo root; a merge would add a second PDF reader and a second project.
+
+### D43. The browser check is an element check in Playwright's pinned Chromium (2026-11-15)
+
+- **Choice:** `readers/web/browser.py` opens the fetched HTML in Playwright's headless Chromium with page JavaScript off, loads the page's stylesheets and images only through `safe_fetch`, and asks the browser per text node whether it is laid out, visible, opaque, large enough, on the page, not clipped, not the background colour and not covered. Chromium is downloaded by `ensure_installed()` the first time a message names a site. No Chromium → the page is not read.
+- **Reason:** the source branch's check needed the user's own Chrome on PATH and silently skipped when it was missing, and screenshot OCR misreads small or decorative text (false positives) and can't see text hidden only by an external stylesheet. The spike (2026-11-15) showed `page.evaluate` runs with page JS off, the page's own script didn't, and all four CSS/display decoys of the sample were caught in under a second.
+- **Rejected:** the user's installed Chrome (not shippable), a Docker image (later, for servers), evaluating CSS in Python (no layout).
+
+### D44. Web pages are fetched when the message arrives; fetch_web takes a handle (2026-11-15)
+
+- **Choice:** `Session.ingest` turns every web address into `$webN` and fetches and checks the page before the P-LLM is called, like `attach` (D39). A page that can't be fetched, can't be checked, is blocked or is declined is kept as unusable: the message goes on, the P-LLM sees "could not be read", and `fetch_web` on it stops the program with the reason. `fetch_web` accepts only a `$web` handle; a URL in the script is refused.
+- **Reason:** the user's choice (all sources checked as soon as they come in); the ask must come from the parent's UI; the P-LLM must never choose which address is visited (exfiltration through a query string, SSRF). The cost, sites only mentioned are fetched too, is ISSUES I33.
+
+### D45. Paste routing: 160 characters, and the user's own text isn't a paste (2026-11-15)
+
+- **Choice:** a paste of at most 160 characters stays inline as typed text and isn't classified; a longer one becomes `$pasteN` and is checked. A paste of text the user already typed in this message or an earlier one counts as typed. A blocked or declined paste stops the message.
+- **Reason:** agreed with the user (2026-11-15): "under two lines" as a character count; a pasted address must keep working; copying your own words isn't third-party content.
+
+### D46. Q-LLM chunking: whole lines, bigger chunks, table headers, records merged in code (2026-11-15)
+
+- **Choice:** `qllm/extractor.py` replaces the 1500-character `RecursiveCharacterTextSplitter` with `chunk_lines`: whole lines, ~6000 characters, ~400 overlap, cuts before a heading or after a table, a continued table's header repeated. Partial records are kept per chunk and merged after the last chunk (`merge_records`): records that agree on every field they both have are joined when they share an address or name or one adds nothing; for a single-record schema the parts are combined when no field disagrees; `required` is checked after the merge. 60 records per chunk; `MAX_CHUNKS` follows `MAX_CHARS`. The local Q-LLM gets `num_ctx` 16384 (`QLLM_NUM_CTX`). Applies to documents too.
+- **Reason:** with 1500-character chunks an invoice with the payee at the top and the total at the bottom was lost (each half dropped for a missing required field), overlapping chunks produced near-duplicates that made `pay()` fail on a repeated payee, and later table chunks had no header. The Q-LLM still sees one chunk at a time and every value is still checked against the chunk it came from.
+- **Rejected:** feeding the records found so far into the next chunk's prompt (a 7B model drops rows when recopying a list; grounding would have to move to the whole document).
+
+### D47. Link targets with payment data are kept, as unverified lines; look-alike letters only flagged (2026-11-15)
+
+- **Choice:** a link whose target holds an address, ENS name or e-mail keeps the target next to its text (as on the source branch); the line is `unverified` because the target isn't drawn. Links are never visited. Look-alike letters (mixed-script words) are flagged in the report and folded to Latin only in the classifier's copy, for web pages only, not in S.
+- **Reason:** the user's choice (2026-11-15); the source branch measured the Q-LLM missing a payee whose address was only in an Etherscan link. Look-alike letters in the score and for documents are ISSUES I35.
+
+### D48. Hidden page furniture is withheld but not counted (hidden_ui) (2026-11-15)
+
+- **Choice:** a new line tag `hidden_ui`, web pages only. A line whose hidden text is hidden the way page furniture is (no layout box, `visibility`, clipping, a tiny box) inside a menu, navigation, dialog, closed `<details>`, popover or an element a control opens (`aria-controls`, `popovertarget`, `data-bs-target`), or whose counted hidden text is one short label (4 words or fewer, no digits, no address or ENS name), is `hidden_ui`. It is withheld like `white_text` on medium and hard (read on easy), scored by the classifier (a flagged one becomes `injection` and counts in Ic), and its addresses become suspects; it is not counted in WT, I or S, and the report says how many there were. Colour, transparency, tiny text, off-page and covered text always stay `white_text`. The formula and its limits are unchanged.
+- **Reason:** agreed with the user (2026-11-15) after measuring real sites: ethereum.org had 43 `white_text` lines and a GitHub repo page 141, almost all dropdown menus and "skip to content" links, so every real site blocked on medium (ISSUES I34). With D48: 4, 5 and 0 counted lines on ethereum.org, GitHub and docs.python.org; the sample's 4 planted decoys still count and still block. Hiding text in a menu gains an attacker nothing: it is never read on medium or hard, the classifier still scores it, its addresses are still refused.
+- **Rejected:** higher web limits (the share-of-lines term still blocks), ignoring hidden web text (loses the main signal).
+
+### D49. The pipeline is a helper behind the front end (2026-11-13)
 
 - **Choice:** the pipeline never connects to `engine.sock`. The front end (the terminal `wallet`, later the extension bridge) starts it and talks JSON lines over stdin and stdout: the pipeline answers with requests, and sends a `query` line when it needs engine data mid-plan; the front end forwards it and returns the answer. See the policy engine's D94.
 - **Reason:** the approval card and the keystore password stay in the front end the user typed into, and the pipeline needs no socket access.
 
-### D7. If/else folds into the plan; the model knows the date and how the engine works (2026-11-14)
+### D50. If/else folds into the plan; the model knows the date and how the engine works (2026-11-14)
 
 - **Choice:** a conditional prompt becomes one plan with `if` items (a read: a wallet's balance, a payee's weekly cap left, or the first cell of an insight query; a comparison; `then` and `else` items). The interpreter runs the read, compares exact decimals and sends only the chosen branch; the value is shown to the user and never returned to the model. The Groq stub (`wallet/src/llm.rs`) does this today as `{"plan": [...]}`, `parts` kept as an alias. The system prompt now states today's date, how to turn "until <date>" into `counts`, and what the engine does (caps, cards, passwords, reads, what answers `unsupported`).
 - **Reason:** CaMeL: the P-LLM writes the program once from the prompt alone, and data it never saw drives the branch. The engine keeps checking every request as usual, so a condition can't loosen a cap. Without the date the model picked a start in June 2026 and the engine refused every recurring prompt (`bad_request`, a start before today).
 
-### D8. Payment requests: create, mark paid, cancel, read (2026-11-14)
+### D51. Payment requests: create, mark paid, cancel, read (2026-11-14)
 
 - **Choice:** "ask X to pay me", "request money from X", "invoice X" is `{"intent":"request","wallet":null,"counterparty":"<name or address>","amount":"<ETH>"}`, never `pay`; "X paid me" is `{"intent":"request","action":"mark_paid","id":<n>}` and "cancel my request to X" is `{"intent":"request","action":"cancel","id":<n>}`, with the number from `query context`'s `requests` labels; "has X paid me" and "my requests" are `status` with section `requests`. The Groq stub (`wallet/src/llm.rs`) and the mock (`request 0.5 eth from alice`, `ask alice for 0.5`, `requests`, `mark request 3 paid`, `cancel request 3`) do this today. See the policy engine's D102.
 - **Reason:** the engine resolves the names and shows the card, so the model only names who and how much, the same as for a payment. The engine doesn't check the chain, so "paid" comes from the user, and the card confirms it.
 
-### D9. The history schema lists three more tables (2026-11-15)
+### D52. The history schema lists three more tables (2026-11-15)
 
 - **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D103, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
 - **Reason:** the engine now keeps receipts, node errors and its own answers; the user asked for them to be logged and readable.
 
-### D10. A `wallet` intent for adding a wallet (2026-11-15)
+### D53. A `wallet` intent for adding a wallet (2026-11-15)
 
 - **Choice:** the pipeline may emit `{"intent":"wallet","action":"add","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D105) when the user asks to add a wallet. There is no `create`: a request to make a new wallet gets no intent, and the user makes the key with `cast wallet new`, then adds it. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
 - **Reason:** the user asked for wallets to be added from a prompt, without letting the model choose which file the engine reads.
 
-### D11. ENS names as payees (2026-11-15)
+### D54. ENS names as payees (2026-11-15)
 
 - **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
 - **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.
