@@ -45,9 +45,15 @@
 
         textarea {
             width: 100%;
-            height: 110px;
+            height: 90px;
             box-sizing: border-box;
             font-family: monospace;
+        }
+
+        #ask {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 4px;
         }
 
         #modal {
@@ -98,7 +104,12 @@
         <button data-what="log">log</button>
     </div>
     <div id="out"></div>
-    <p>Pipeline output (JSON, e.g. from pipeline-outputs/valid):</p>
+    <p>Ask in plain words:</p>
+    <input id="ask" type="text" autocomplete="off" placeholder="pay rahul 0.01 for rent">
+    <button id="askBtn">Ask</button>
+    <div class="note">Your text and the wallet and payee names go to Groq. The engine's approval card still decides
+        everything.</div>
+    <p>Or paste a pipeline output (JSON):</p>
     <textarea id="req" spellcheck="false"></textarea>
     <button id="submit">Submit</button>
     <div id="modal">
