@@ -4,17 +4,45 @@
       "additionalProperties": false,
       "properties": {
         "address": {
-          "title": "Address",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
         },
         "change": {
           "const": "payee_add",
           "title": "Change",
           "type": "string"
         },
+        "ens": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ens"
+        },
         "name": {
-          "title": "Name",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
         },
         "tx_cap": {
           "anyOf": [
@@ -42,9 +70,7 @@
         }
       },
       "required": [
-        "change",
-        "name",
-        "address"
+        "change"
       ],
       "title": "PayeeAdd",
       "type": "object"

@@ -7,8 +7,9 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
   first (all fields of a request then come from that record);
 - literal (written by the P-LLM): the value must come from the user:
     payer   a wallet the engine lists (or the default wallet)
-    payee   a name the user typed, or an <ADDR_n> token the user typed (a raw 0x address
-            in the program is always refused: the P-LLM never saw one)
+    payee   a name or an ENS name the user typed, or an <ADDR_n> token the user typed (a raw
+            0x address in the program is always refused: the P-LLM never saw one)
+    request_id  a number the user typed, or one of the engine's payment request labels
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
     free    the P-LLM's choice (enums, dates, tags, SQL)
@@ -16,8 +17,9 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
   request is validated one last time with the pipeline-output models.
 
 Several requests: a `config` followed by anything else is sent as one `sequence`
-(the payee must exist before the payment); otherwise each request is its own
-`submit`, sharing meta 200 (prompt id) with 201/202 (part, parts).
+(the payee must exist before the payment; a `network` request can't be in one, so
+that is refused); otherwise each request is its own `submit`, sharing meta 200
+(prompt id) with 201/202 (part, parts).
 """
 from __future__ import annotations
 
@@ -42,6 +44,7 @@ MAX_ATTACHMENT = 600_000          # bytes; base64 must fit the engine's 1 MiB li
 _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei)?\b", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
 _ATTACH_NAME = re.compile(r"[^a-zA-Z0-9 ._-]")
+_LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 
 
 @dataclass
@@ -56,6 +59,7 @@ class GateInput:
     script: str
     model: str
     sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
+    request_labels: list[str] = field(default_factory=list)  # `query context` requests ("alice #3: ...")
 
 
 @dataclass
@@ -87,6 +91,13 @@ def typed_word(value: str, texts: list[str]) -> bool:
     return any(pat.search(t.lower()) for t in texts)
 
 
+def typed_ens(value: str, texts: list[str]) -> bool:
+    """An ENS name the user typed whole: `alice.eth` is not grounded by `bob.alice.eth`."""
+    v = value.strip().lower()
+    pat = re.compile(rf"(?<![a-z0-9_.-]){re.escape(v)}(?![a-z0-9_-]|\.[a-z0-9])")
+    return bool(v) and any(pat.search(t.lower()) for t in texts)
+
+
 class Gate:
     def __init__(self, ui: UI):
         self.ui = ui
@@ -113,6 +124,9 @@ class Gate:
                 raise PipelineError("E_CANCELLED")
         mode = "single" if len(plains) == 1 else (
             "sequence" if any(p["intent"] == "config" for p in plains[:-1]) else "parts")
+        if mode == "sequence" and any(p["intent"] == "network" for p in plains):
+            raise PipelineError("E_PLAN_REJECTED", detail="a network change can't run in one sequence with a "
+                                                          "config change; ask for it on its own")
         prompt_id = f"p-{uuid.uuid4().hex[:8]}"
         out = []
         for i, (plain, req) in enumerate(zip(plains, reqs), start=1):
@@ -223,6 +237,10 @@ class Gate:
                 raise PipelineError("E_UNGROUNDED", what="an address")
             if text.startswith("#") and typed_word(text[1:], g.user_texts):
                 return
+            if "." in text:
+                if not typed_ens(text, g.user_texts):
+                    raise PipelineError("E_UNGROUNDED", what=f"an ENS name ('{text}')")
+                return
             if not typed_word(text, g.user_texts):
                 raise PipelineError("E_UNGROUNDED", what=f"a payee name ('{text}')")
             return
@@ -235,6 +253,11 @@ class Gate:
                 return  # the model check reports the bad shape
             if d not in amounts:
                 confirm.append(f"{where} = {text}   (worked out by the assistant, not typed by you)")
+            return
+        if kind == "request_id":
+            labelled = {m for lb in g.request_labels for m in _LABEL_ID.findall(lb)}
+            if not (text.isdigit() and (Decimal(text) in amounts or str(int(text)) in labelled)):
+                raise PipelineError("E_UNGROUNDED", what=f"a request number ({text})")
             return
         if kind == "typed":
             if text == "stuck":
@@ -254,7 +277,7 @@ class Gate:
                 out[f.name] = _canon(out[f.name])
         if intent == "config":
             for ch in out.get("changes", []):
-                for k in ("name", "payee", "address", "tag", "new_name"):
+                for k in ("name", "payee", "address", "ens", "tag", "new_name"):
                     if isinstance(ch.get(k), str):
                         ch[k] = _canon(ch[k])
         if intent in ("pay", "recurring"):
@@ -265,6 +288,8 @@ class Gate:
                 out["tags"] = [_canon(t) if isinstance(t, str) else t for t in out["tags"]]
             if out.get("assets"):
                 out["assets"] = [a.upper() if isinstance(a, str) else a for a in out["assets"]]
+        if intent == "request" and out.get("wallet") is not None and out.get("wallet") == out.get("counterparty"):
+            raise PipelineError("E_SAME_WALLET", name=out["wallet"])
         return out
 
     def _meta(self, intent: str, req: dict, g: GateInput, docs: dict, choose: dict | None = None) -> dict:
@@ -374,4 +399,4 @@ def _attachment(doc: dict) -> tuple[str, bytes] | None:
     return name, data
 
 
-__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_word"]
+__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_ens", "typed_word"]

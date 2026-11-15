@@ -17,7 +17,8 @@ from .intents import NETWORKS, STATUS_SECTIONS
 
 # Field kinds, i.e. how the gate checks a literal the P-LLM wrote:
 #   payer    a wallet name from the engine context, or the configured default
-#   payee    a name the user typed, or an <ADDR_n> token the user typed
+#   payee    a name or an ENS name (alice.eth) the user typed, or an <ADDR_n> token the user typed
+#   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
@@ -46,6 +47,7 @@ class IntentSpec:
     fields: tuple[FieldSpec, ...]
     example: str
     payer: bool = False   # takes a payer (the default wallet fills a missing one)
+    payer_field: str = "payer"
 
     def field(self, name: str) -> FieldSpec | None:
         return next((f for f in self.fields if f.name == name), None)
@@ -58,13 +60,13 @@ _ASSETS = FieldSpec("assets", "free", "asset per payment, default all ETH (only 
 INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     IntentSpec("pay", "action", "live", "Send ETH now to one or more payees (one card, one approval).", (
         _PAYER,
-        FieldSpec("payees", "payee", "saved payee names or <ADDR_n> tokens, at most 100, no repeats", many=True, untrusted="confirm"),
+        FieldSpec("payees", "payee", "saved payee names, ENS names the user typed (alice.eth) or <ADDR_n> tokens, at most 100, no repeats", many=True, untrusted="confirm"),
         FieldSpec("amounts", "amount", "decimal ETH strings like \"0.25\", one per payee", many=True, untrusted="confirm"),
         _TAGS, _ASSETS,
     ), 'pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', payer=True),
     IntentSpec("recurring", "action", "live", "Set up repeating payments, a schedule per payee.", (
         _PAYER,
-        FieldSpec("payees", "payee", "payee names or <ADDR_n> tokens", many=True, untrusted="confirm"),
+        FieldSpec("payees", "payee", "payee names, ENS names or <ADDR_n> tokens", many=True, untrusted="confirm"),
         FieldSpec("amounts", "amount", "ETH per payment", many=True, untrusted="confirm"),
         FieldSpec("starts", "free", "first payment date YYYY-MM-DD, not in the past", many=True, untrusted="confirm"),
         FieldSpec("every", "free", "\"day\", \"week\" or \"month\"", many=True),
@@ -102,15 +104,34 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("action", "free", "\"speed_up\" or \"cancel\""),
         FieldSpec("target", "typed", "\"stuck\" (the engine lists them) or a 0x tx hash the user typed"),
     ), 'tx_control(action="speed_up", target="stuck")'),
-    IntentSpec("network", "action", "parsed", "Switch the test network or manage RPC providers.", (
+    IntentSpec("network", "action", "live", "Switch the test network or manage its RPC providers. Ask for it on its "
+               "own: it can't follow a config change in one request.", (
         FieldSpec("action", "free", "\"use\", \"add_rpc\" or \"remove_rpc\""),
         FieldSpec("network", "free", " / ".join(NETWORKS)),
-        FieldSpec("rpc", "typed", "provider name", required=False),
+        FieldSpec("rpc", "typed", "provider name from CONTEXT networks (required for add_rpc and remove_rpc; with use, "
+                  "switches through it)", required=False),
         FieldSpec("url", "typed", "add_rpc only: http(s) URL the user typed", required=False),
     ), 'network(action="use", network="sepolia")'),
-    IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees.", (
+    IntentSpec("request", "action", "live", "Ask someone to pay the user (\"request 0.5 from alice\", \"invoice bob\"), "
+               "or close such a request: action mark_paid (\"alice paid me\") or cancel. Nothing is sent.", (
+        FieldSpec("action", "free", "\"create\" (default), \"mark_paid\" or \"cancel\"", required=False),
+        FieldSpec("wallet", "payer", "create: the user's wallet that receives; leave it out for the default wallet",
+                  required=False),
+        FieldSpec("counterparty", "payee", "create: who is asked: a payee name, ENS name or <ADDR_n> token",
+                  required=False, untrusted="confirm"),
+        FieldSpec("amount", "amount", "create: decimal ETH string", required=False, untrusted="confirm"),
+        FieldSpec("asset", "free", "create: asset symbol, default ETH", required=False),
+        FieldSpec("id", "request_id", "mark_paid/cancel only (then nothing else): the request's number from CONTEXT "
+                  "payment requests (\"alice #3: ...\" is 3) or one the user typed", required=False),
+    ), 'request(counterparty="alice", amount="0.5")', payer=True, payer_field="wallet"),
+    IntentSpec("wallet", "action", "live", "Add an existing wallet (a Foundry keystore the user picks on the "
+               "engine's prompt). There is no creating a wallet: the user runs `cast wallet new`, then adds it.", (
+        FieldSpec("action", "free", "\"add\" (the only one)"),
+        FieldSpec("name", "typed", "the new wallet's name the user typed (no spaces); never a file or path"),
+    ), 'wallet(action="add", name="travel")'),
+    IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),
-        FieldSpec("payees", "payee", "narrow per-payee sections", required=False, many=True),
+        FieldSpec("payees", "payee", "narrow per-payee sections (and requests) to these names, ENS names or <ADDR_n>", required=False, many=True),
     ), 'status(sections=["caps"])'),
     IntentSpec("history", "read", "live", "Past payments with filters.", (
         FieldSpec("since", "free", "7d, 24h, 2026-06 or 2026-06-01", required=False),
@@ -132,7 +153,7 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
 
 # `config` change objects: field -> kind, checked by the gate like an intent field.
 CONFIG_CHANGE_FIELDS: dict[str, dict[str, str]] = {
-    "payee_add": {"name": "typed", "address": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
+    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
     "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
     "payee_remove": {"name": "payee"},
     "tag_add": {"name": "free"},
@@ -200,6 +221,7 @@ def render(available_only: bool = True) -> str:
     out.append("  config change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in CONFIG_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
+    out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():

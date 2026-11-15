@@ -369,11 +369,13 @@ class Interpreter:
         extra = set(kwargs) - allowed
         if extra:
             raise ScriptError(f"{intent}() has no argument '{sorted(extra)[0]}'", line)
-        if spec.payer and (kwargs.get("payer") is None or _plain_or_none(kwargs.get("payer")) is None):
+        pf = spec.payer_field
+        closes = intent == "request" and _plain_or_none(kwargs.get("action")) not in (None, "create")
+        if spec.payer and not closes and _plain_or_none(kwargs.get(pf)) is None:
             payer = self.deps.default_payer or (self.deps.wallets[0] if len(self.deps.wallets) == 1 else None)
             if payer is None:
                 raise ScriptError("no wallet was named and there is no default wallet", line, "E_PLAN_REJECTED")
-            kwargs["payer"] = Tracked(payer, CONFIG, "your default wallet")
+            kwargs[pf] = Tracked(payer, CONFIG, "your default wallet")
         kwargs = {k: v for k, v in kwargs.items() if not (isinstance(v, Tracked) and v.value is None)}
         for k in AMOUNT_FIELDS & set(kwargs):
             kwargs[k] = _amount_text(kwargs[k])
