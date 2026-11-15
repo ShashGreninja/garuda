@@ -6,6 +6,7 @@
 mod llm;
 mod panel;
 mod pipeline;
+mod presets;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -65,14 +66,18 @@ fn main() -> Result<()> {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
+    // No model that may read free text: preset commands only (D110).
+    let offline = match &model {
+        None => Some("no model is set (LLM_BACKEND=zkapi)"),
+        Some(m) if !m.reachable() => Some("zkapi-clientd isn't answering"),
+        Some(_) => None,
+    };
     let mut app = App::new(stream, tx, payer, model);
-    app.say(
-        Who::Note,
-        format!(
-            "Connected to {}. Type `help` for examples.",
-            socket.display()
-        ),
-    );
+    app.say(Who::Note, format!("Connected to {}.", socket.display()));
+    match offline {
+        Some(why) => app.enter_presets(why),
+        None => app.say(Who::Note, "Type `help` for examples."),
+    }
     app.hello();
     let mut terminal = ratatui::init();
     let result = app.run(&mut terminal, &rx);
@@ -128,6 +133,11 @@ enum Ev {
     Closed,
     /// The user's text and the model's raw answer to it.
     Model(String, Result<String, String>),
+    /// Whether zkapi-clientd answered a check; `asked` when the user picked "try again".
+    Reachable {
+        ok: bool,
+        asked: bool,
+    },
 }
 
 struct Modal {
@@ -184,6 +194,10 @@ struct App {
     asked: Option<(u64, String)>,
     /// The rest of the prompt's plan, sent one item after another.
     queue: VecDeque<Item>,
+    /// Preset commands, while no model may read free text (D110).
+    presets: Option<presets::Presets>,
+    /// A zkapi-clientd check is running.
+    checking: bool,
 }
 
 /// How often the panel's history is fetched again while idle.
@@ -224,6 +238,68 @@ impl App {
             last_card: None,
             asked: None,
             queue: VecDeque::new(),
+            presets: None,
+            checking: false,
+        }
+    }
+
+    /// Preset commands only, and the user is told why (D110).
+    fn enter_presets(&mut self, why: &str) {
+        let names = presets::Names::from_context(&self.context);
+        let retry = self.model.is_some();
+        self.presets = Some(presets::Presets::new(names, self.payer.clone(), retry));
+        self.say(
+            Who::Error,
+            format!(
+                "zkAPI isn't connected ({why}), so you can only choose from the preset commands below. Nothing you type is read as a request."
+            ),
+        );
+        if retry {
+            self.say(
+                Who::Note,
+                "The wallet checks zkapi-clientd every 30 seconds and goes back to typed requests when it answers.",
+            );
+        }
+    }
+
+    /// The preset pickers' names, after `query context` answers or reads are turned off.
+    fn preset_names(&mut self) {
+        if let Some(p) = self.presets.as_mut() {
+            p.names = presets::Names::from_context(&self.context);
+            p.payer = self.payer.clone();
+        }
+    }
+
+    /// Checks zkapi-clientd on a worker thread; the answer arrives as `Ev::Reachable`.
+    fn check_zkapi(&mut self, asked: bool) {
+        let Some(model) = self.model.clone() else {
+            return;
+        };
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Ev::Reachable {
+                ok: model.reachable(),
+                asked,
+            });
+        });
+    }
+
+    fn reachable(&mut self, ok: bool, asked: bool) {
+        self.checking = false;
+        match (ok, self.presets.is_some()) {
+            (true, true) => {
+                self.presets = None;
+                self.say(
+                    Who::Note,
+                    "zkapi-clientd is connected again: type your requests.",
+                );
+            }
+            (false, true) if asked => self.say(Who::Error, "zkapi-clientd still isn't answering."),
+            _ => {}
         }
     }
 
@@ -243,6 +319,9 @@ impl App {
             }
             if self.refreshed.elapsed() >= REFRESH {
                 self.refresh();
+                if self.presets.is_some() {
+                    self.check_zkapi(false);
+                }
             }
             while let Ok(ev) = rx.try_recv() {
                 match ev {
@@ -252,6 +331,7 @@ impl App {
                         self.modal = None;
                     }
                     Ev::Model(text, answer) => self.model_answer(text, answer),
+                    Ev::Reachable { ok, asked } => self.reachable(ok, asked),
                 }
             }
         }
@@ -309,6 +389,62 @@ impl App {
         });
     }
 
+    /// A key on the preset screen (D110): the menu and fields take ↑/↓, Enter, Esc and what a
+    /// field can hold; PgUp/PgDn scroll the side panel. False to quit.
+    fn preset_key(&mut self, k: KeyEvent) -> bool {
+        let key = match k.code {
+            KeyCode::F(2) => {
+                self.panel = !self.panel;
+                return true;
+            }
+            KeyCode::F(3) | KeyCode::Tab => {
+                self.panel = true;
+                self.view = match self.view {
+                    panel::View::Card => panel::View::History,
+                    panel::View::History => panel::View::Card,
+                };
+                return true;
+            }
+            KeyCode::PageUp => {
+                self.scroll = self.scroll.saturating_sub(1);
+                return true;
+            }
+            KeyCode::PageDown => {
+                let n = self.rows.as_array().map_or(0, Vec::len);
+                self.scroll = (self.scroll + 1).min(n.saturating_sub(1) as u16);
+                return true;
+            }
+            KeyCode::Up => presets::Key::Up,
+            KeyCode::Down => presets::Key::Down,
+            KeyCode::Enter => presets::Key::Enter,
+            KeyCode::Esc => presets::Key::Esc,
+            KeyCode::Backspace => presets::Key::Back,
+            KeyCode::Char(c) => presets::Key::Char(c),
+            _ => return true,
+        };
+        let Some(p) = self.presets.as_mut() else {
+            return true;
+        };
+        match p.key(key) {
+            None => {}
+            Some(presets::Outcome::Quit) => return false,
+            Some(presets::Outcome::Retry) => {
+                self.say(Who::Note, "Checking zkapi-clientd…");
+                self.check_zkapi(true);
+            }
+            Some(presets::Outcome::Run { summary, reply }) => {
+                if self.thinking || !self.queue.is_empty() {
+                    self.say(Who::Note, "Wait for the last command to finish.");
+                    return true;
+                }
+                self.say(Who::You, &summary);
+                self.asked = Some((now(), summary));
+                self.act(reply);
+            }
+        }
+        true
+    }
+
     /// False to quit.
     fn key(&mut self, k: KeyEvent) -> Result<bool> {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
@@ -317,6 +453,9 @@ impl App {
         if self.modal.is_some() {
             self.modal_key(k);
             return Ok(true);
+        }
+        if self.presets.is_some() {
+            return Ok(self.preset_key(k));
         }
         match k.code {
             KeyCode::F(2) => self.panel = !self.panel,
@@ -377,6 +516,11 @@ impl App {
                         self.say(Who::Note, "no files attached");
                         return Ok(true);
                     }
+                    if text == "presets" {
+                        self.enter_presets("you asked for the preset commands");
+                        return Ok(true);
+                    }
+                    // Typed text reaches here only with a model (no model: presets, D110).
                     match &self.model {
                         Some(_) if !pipeline::is_command(text) => self.ask_model(text),
                         _ => self.act(pipeline::interpret(text, self.payer.as_deref())),
@@ -422,7 +566,21 @@ impl App {
         self.thinking = false;
         let content = match answer {
             Ok(c) => c,
-            Err(e) => return self.say(Who::Error, e),
+            Err(e) => {
+                self.say(Who::Error, e);
+                // zkAPI dropped: offered, never switched to on its own (D110).
+                if self
+                    .model
+                    .as_ref()
+                    .is_some_and(|m| m.kind == llm::Kind::Zkapi)
+                {
+                    self.say(
+                        Who::Note,
+                        "If zkapi-clientd is down, type `presets` to choose from preset commands until it's back.",
+                    );
+                }
+                return;
+            }
         };
         self.history.push(json!({"role": "user", "content": text}));
         self.history
@@ -647,18 +805,22 @@ impl App {
                     pipeline_reads,
                 });
                 // The model's context: refreshed on every `ready` (after each change).
-                if self.model.is_some() && pipeline_reads {
+                // The names also fill the preset pickers, so they are fetched without a model.
+                if pipeline_reads {
                     self.send(Kind::Context(Ctx::Context), |id| ToEngine::Query {
                         id,
                         query: Query::Context,
                     });
-                    self.send(Kind::Context(Ctx::Schema), |id| ToEngine::Query {
-                        id,
-                        query: Query::Schema,
-                    });
+                    if self.model.is_some() {
+                        self.send(Kind::Context(Ctx::Schema), |id| ToEngine::Query {
+                            id,
+                            query: Query::Schema,
+                        });
+                    }
                 } else {
                     self.context = Value::Null;
                     self.schema = Value::Null;
+                    self.preset_names();
                 }
                 self.refresh();
             }
@@ -735,7 +897,10 @@ impl App {
                 if let Some(Kind::Context(which)) = kind {
                     let data = if ok { data } else { Value::Null };
                     match which {
-                        Ctx::Context => self.context = data,
+                        Ctx::Context => {
+                            self.context = data;
+                            self.preset_names();
+                        }
                         Ctx::Schema => self.schema = data,
                         Ctx::History => self.rows = data,
                     }
@@ -899,9 +1064,10 @@ impl App {
                 r.rpc,
                 self.payer.as_deref().unwrap_or("(no wallet)"),
                 if r.pipeline_reads { "on" } else { "off" },
-                self.model
-                    .as_ref()
-                    .map_or("rule-based phrases".into(), llm::Backend::label),
+                match (&self.presets, &self.model) {
+                    (Some(_), _) => "preset commands only (zkapi not connected)".into(),
+                    (None, m) => m.as_ref().map_or("no model".into(), llm::Backend::label),
+                },
                 if self.thinking { " · thinking…" } else { "" }
             ),
             None => " wallet · connecting…".into(),
@@ -940,6 +1106,21 @@ impl App {
         } else {
             body
         };
+        // Preset commands take the lower part of the chat column (D110).
+        let view = self.presets.as_ref().map(presets::Presets::view);
+        let body = match &view {
+            Some(v) => {
+                let room = body.height.saturating_sub(4).max(3);
+                let h = (v.lines.len() as u16 + 2)
+                    .min((body.height * 3 / 5).max(8))
+                    .min(room);
+                let [chat, menu] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(h)]).areas(body);
+                draw_presets(f, menu, v);
+                chat
+            }
+            None => body,
+        };
         let width = body.width.saturating_sub(2).max(10) as usize;
         let mut lines: Vec<Line> = Vec::new();
         for (who, text) in &self.log {
@@ -968,6 +1149,32 @@ impl App {
                 .scroll((scroll, 0)),
             body,
         );
+        if let Some(v) = &view {
+            let (text, title) = match &v.typing {
+                Some((label, t)) => (
+                    format!("> {t}"),
+                    format!(" {label} (Enter to confirm · Esc back) "),
+                ),
+                None => (
+                    "  ↑/↓ choose · Enter pick · Esc back (quits from the menu) · PgUp/PgDn panel"
+                        .into(),
+                    " Preset commands only: zkAPI isn't connected ".into(),
+                ),
+            };
+            f.render_widget(
+                Paragraph::new(text)
+                    .style(Style::new().fg(Color::Yellow))
+                    .block(Block::default().borders(Borders::ALL).title(title)),
+                input,
+            );
+            if let (Some((_, t)), None) = (&v.typing, &self.modal) {
+                f.set_cursor_position((input.x + 3 + t.chars().count() as u16, input.y + 1));
+            }
+            if let Some(m) = &self.modal {
+                self.draw_modal(f, m);
+            }
+            return;
+        }
         f.render_widget(
             Paragraph::new(format!("> {}", self.input)).block(
                 Block::default()
@@ -1366,6 +1573,37 @@ fn cell(v: &Value, gwei: bool) -> String {
     }
 }
 
+/// The preset list or form, scrolled so the selected line shows.
+fn draw_presets(f: &mut Frame, area: Rect, v: &presets::View) {
+    use presets::Look;
+    let lines: Vec<Line> = (v.lines.iter())
+        .map(|(text, look)| {
+            let style = match look {
+                Look::Header => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                Look::Item => Style::new(),
+                Look::Selected => Style::new().fg(Color::Black).bg(Color::Cyan),
+                Look::Disabled => Style::new().fg(Color::DarkGray),
+                Look::Done => Style::new().fg(Color::Green),
+                Look::Error => Style::new().fg(Color::Red),
+            };
+            Line::styled(text.clone(), style)
+        })
+        .collect();
+    let inner = area.height.saturating_sub(2) as usize;
+    let scroll = (v.selected + 1).saturating_sub(inner) as u16;
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lines)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(v.title.clone()),
+            )
+            .scroll((scroll, 0)),
+        area,
+    );
+}
+
 /// An insight's answer, written by the wallet from the rows (D109): one value becomes a line
 /// (`total spent: 2 ETH`), anything else the table with its row count. The rows never go to
 /// a model.
@@ -1757,6 +1995,68 @@ mod tests {
     /// The panel follows the engine: an approval card shows as waiting, then with its
     /// outcome; the history comes from a quiet `log` query sent once reads are on, and is
     /// not asked for while a request is open (the engine would answer `busy`).
+    fn without_zkapi_only_presets_reach_the_engine() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        let mut sent = BufReader::new(engine);
+        app.context = json!({"wallets": ["savings"], "payees": [{"name": "vinay", "tag": null}],
+            "tags": [], "network": "anvil", "networks": []});
+        app.enter_presets("no model is set");
+        assert!(
+            app.log
+                .iter()
+                .any(|(_, l)| l.contains("only choose from the preset commands"))
+        );
+        let key =
+            |app: &mut App, c: KeyCode| app.key(KeyEvent::new(c, KeyModifiers::NONE)).unwrap();
+        // Typing goes nowhere: no free text in preset mode.
+        for c in "pay vinay 10 dollars".chars() {
+            assert!(key(&mut app, KeyCode::Char(c)));
+        }
+        assert!(app.input.is_empty() && app.pending.is_empty());
+        // "Pay someone" (first): vinay, 0.01, ETH, no tag, savings.
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Enter);
+        for c in "0.01".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        for _ in 0..4 {
+            key(&mut app, KeyCode::Enter);
+        }
+        let mut line = String::new();
+        sent.read_line(&mut line).unwrap();
+        let ToEngine::Submit { request, .. } = serde_json::from_str(&line).unwrap() else {
+            panic!("{line}")
+        };
+        assert_eq!(request["payees"], json!(["vinay"]));
+        assert_eq!(request["amounts"], json!(["0.01"]));
+        assert_eq!(request["payer"], "savings");
+        // Drawn under the chat, at a phone-like and a wide size.
+        for (w, h) in [(60, 20), (120, 30)] {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            let s: String = t
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(
+                s.contains("Pay someone") && s.contains("zkAPI isn't connected"),
+                "{w}x{h}"
+            );
+        }
+        // The way back: zkapi answering again leaves preset mode.
+        app.reachable(true, false);
+        assert!(app.presets.is_none());
+        // Esc on the menu quits.
+        app.enter_presets("again");
+        assert!(!key(&mut app, KeyCode::Esc));
+    }
+
+    #[test]
     fn the_panel_follows_the_engine() {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = mpsc::channel();
@@ -1782,6 +2082,21 @@ mod tests {
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
         app.engine(ready(true));
+        // The saved names come first, for the preset pickers even without a model (D110).
+        let ToEngine::Query {
+            id,
+            query: Query::Context,
+        } = next()
+        else {
+            panic!("expected the context query");
+        };
+        app.engine(FromEngine::Done {
+            re: id,
+            ok: true,
+            code: "ok".into(),
+            message: String::new(),
+            data: json!({"wallets": ["savings"], "payees": []}),
+        });
         let ToEngine::Query {
             id,
             query: Query::Log { limit, .. },

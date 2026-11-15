@@ -133,6 +133,32 @@ impl Backend {
         }
     }
 
+    /// Whether zkapi-clientd answers at all (any HTTP status within 3 s; no proof, no cost).
+    /// Groq is never checked: dev mode reports its errors per call.
+    pub fn reachable(&self) -> bool {
+        if self.kind != Kind::Zkapi {
+            return true;
+        }
+        let base = self.url.trim_end_matches("/chat/completions");
+        Command::new("curl")
+            .args([
+                "-s",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--max-time",
+                "3",
+            ])
+            .args(["--noproxy", "*", &format!("{base}/models")])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| {
+                let code = String::from_utf8_lossy(&o.stdout);
+                !code.trim().is_empty() && code.trim() != "000"
+            })
+    }
+
     /// The curl config for one call (read from stdin, so the key is never in `argv`).
     fn curl_config(&self, body: &str) -> String {
         let body = body.replace('\\', "\\\\").replace('"', "\\\"");
