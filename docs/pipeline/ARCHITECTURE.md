@@ -49,7 +49,9 @@ Never call `python` directly. Python 3.14, uv project with `package = false`. Co
 | `pipeline/interpreter/` | program checker/evaluator, values and provenance, schema types, the child process |
 | `pipeline/qllm/` | the Q-LLM extractor and its prompt |
 | `pipeline/readers/document/` | attach-time preparation: `prepare.py` (extract, classify, decide), `decide.py` (risk score, levels), `sanitize.py` |
-| `pipeline/readers/web/` | placeholder (D35) |
+| `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines, then the document decision (WEB.md, D41-D44) |
+| `pipeline/readers/paste/` | pasted text: terminal paste detection, lines, then the document decision (PASTE.md, D45) |
+| `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | daemon socket client; context and delivery |

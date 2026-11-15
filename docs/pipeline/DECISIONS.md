@@ -201,3 +201,48 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** recorded in PIPELINE-OUTPUT 9 and 9.1 (policy-engine D94, ISSUES I41): 405 source lines with reliability, 601 least reliable, 604 level, 605 S; 600 = 1.0 if a line was flagged else M.
 - **Reason:** lets the engine show the user which lines an unverified value came from before approval.
+
+
+### D41. Web pages and pastes go through the document path: same classifier, formula and levels (2026-11-15)
+
+- **Choice:** a web page (`$webN`) and a long paste (`$pasteN`) become tagged lines in the document message shape (`core/doc_contract.py`) and go through `readers/document/prepare.prepare_message`: the injection classifier, `decide()` with the session's level, sanitise, secret scan. Hidden page text is a `white_text` line, counted and withheld exactly as in a document. The formula and its limits are unchanged; only `report_text` got a label ("Web page", "Pasted text"). The Q-LLM reads them with a P-LLM schema like a document. Details: docs/pipeline/new/WEB.md, PASTE.md.
+- **Reason:** agreed with the user (2026-11-15): one risk score for every untrusted source, without changing the agreed document formula.
+- **Rejected:** extra score terms for web pages (render mismatch, hidden payment data, look-alike letters, no browser).
+
+### D42. The web-extract branch was copied over, not merged (2026-11-15)
+
+- **Choice:** from `f0101_web_extract_and_detect_cpy_paste` (`ingest/`): `web.py` → `readers/web/fetch.py`, the Markdown builder of `html_clean.py` → `readers/web/page.py`, `normalize.py` → `readers/web/normalize.py`, the reader of `paste.py` → `readers/paste/terminal.py`, its table detection → `readers/paste/prepare.py`. Left out: `tables.py` and `extract_csv`/`extract_image` (`ocr/extract.py` already reads PDF, CSV and images into tagged lines), `pdf_hidden.py` (PyMuPDF is AGPL-3.0; `ocr/extract.py`'s render check covers the text tricks), `web_render.py`/`visual_check.py` (replaced, D43), `bundle.to_report`/`to_markdown` (one report format, `decide.report_text`), its CLI, its root `pyproject.toml`, `route()`'s writing of pastes to disk.
+- **Reason:** the branch shares only the first two commits with this one and is a separate project at the repo root; a merge would add a second PDF reader and a second project.
+
+### D43. The browser check is an element check in Playwright's pinned Chromium (2026-11-15)
+
+- **Choice:** `readers/web/browser.py` opens the fetched HTML in Playwright's headless Chromium with page JavaScript off, loads the page's stylesheets and images only through `safe_fetch`, and asks the browser per text node whether it is laid out, visible, opaque, large enough, on the page, not clipped, not the background colour and not covered. Chromium is downloaded by `ensure_installed()` the first time a message names a site. No Chromium → the page is not read.
+- **Reason:** the source branch's check needed the user's own Chrome on PATH and silently skipped when it was missing, and screenshot OCR misreads small or decorative text (false positives) and can't see text hidden only by an external stylesheet. The spike (2026-11-15) showed `page.evaluate` runs with page JS off, the page's own script didn't, and all four CSS/display decoys of the sample were caught in under a second.
+- **Rejected:** the user's installed Chrome (not shippable), a Docker image (later, for servers), evaluating CSS in Python (no layout).
+
+### D44. Web pages are fetched when the message arrives; fetch_web takes a handle (2026-11-15)
+
+- **Choice:** `Session.ingest` turns every web address into `$webN` and fetches and checks the page before the P-LLM is called, like `attach` (D39). A page that can't be fetched, can't be checked, is blocked or is declined is kept as unusable: the message goes on, the P-LLM sees "could not be read", and `fetch_web` on it stops the program with the reason. `fetch_web` accepts only a `$web` handle; a URL in the script is refused.
+- **Reason:** the user's choice (all sources checked as soon as they come in); the ask must come from the parent's UI; the P-LLM must never choose which address is visited (exfiltration through a query string, SSRF). The cost, sites only mentioned are fetched too, is ISSUES I33.
+
+### D45. Paste routing: 160 characters, and the user's own text isn't a paste (2026-11-15)
+
+- **Choice:** a paste of at most 160 characters stays inline as typed text and isn't classified; a longer one becomes `$pasteN` and is checked. A paste of text the user already typed in this message or an earlier one counts as typed. A blocked or declined paste stops the message.
+- **Reason:** agreed with the user (2026-11-15): "under two lines" as a character count; a pasted address must keep working; copying your own words isn't third-party content.
+
+### D46. Q-LLM chunking: whole lines, bigger chunks, table headers, records merged in code (2026-11-15)
+
+- **Choice:** `qllm/extractor.py` replaces the 1500-character `RecursiveCharacterTextSplitter` with `chunk_lines`: whole lines, ~6000 characters, ~400 overlap, cuts before a heading or after a table, a continued table's header repeated. Partial records are kept per chunk and merged after the last chunk (`merge_records`): records that agree on every field they both have are joined when they share an address or name or one adds nothing; for a single-record schema the parts are combined when no field disagrees; `required` is checked after the merge. 60 records per chunk; `MAX_CHUNKS` follows `MAX_CHARS`. The local Q-LLM gets `num_ctx` 16384 (`QLLM_NUM_CTX`). Applies to documents too.
+- **Reason:** with 1500-character chunks an invoice with the payee at the top and the total at the bottom was lost (each half dropped for a missing required field), overlapping chunks produced near-duplicates that made `pay()` fail on a repeated payee, and later table chunks had no header. The Q-LLM still sees one chunk at a time and every value is still checked against the chunk it came from.
+- **Rejected:** feeding the records found so far into the next chunk's prompt (a 7B model drops rows when recopying a list; grounding would have to move to the whole document).
+
+### D47. Link targets with payment data are kept, as unverified lines; look-alike letters only flagged (2026-11-15)
+
+- **Choice:** a link whose target holds an address, ENS name or e-mail keeps the target next to its text (as on the source branch); the line is `unverified` because the target isn't drawn. Links are never visited. Look-alike letters (mixed-script words) are flagged in the report and folded to Latin only in the classifier's copy, for web pages only, not in S.
+- **Reason:** the user's choice (2026-11-15); the source branch measured the Q-LLM missing a payee whose address was only in an Etherscan link. Look-alike letters in the score and for documents are ISSUES I35.
+
+### D48. Hidden page furniture is withheld but not counted (hidden_ui) (2026-11-15)
+
+- **Choice:** a new line tag `hidden_ui`, web pages only. A line whose hidden text is hidden the way page furniture is (no layout box, `visibility`, clipping, a tiny box) inside a menu, navigation, dialog, closed `<details>`, popover or an element a control opens (`aria-controls`, `popovertarget`, `data-bs-target`), or whose counted hidden text is one short label (4 words or fewer, no digits, no address or ENS name), is `hidden_ui`. It is withheld like `white_text` on medium and hard (read on easy), scored by the classifier (a flagged one becomes `injection` and counts in Ic), and its addresses become suspects; it is not counted in WT, I or S, and the report says how many there were. Colour, transparency, tiny text, off-page and covered text always stay `white_text`. The formula and its limits are unchanged.
+- **Reason:** agreed with the user (2026-11-15) after measuring real sites: ethereum.org had 43 `white_text` lines and a GitHub repo page 141, almost all dropdown menus and "skip to content" links, so every real site blocked on medium (ISSUES I34). With D48: 4, 5 and 0 counted lines on ethereum.org, GitHub and docs.python.org; the sample's 4 planted decoys still count and still block. Hiding text in a menu gains an attacker nothing: it is never read on medium or hard, the classifier still scores it, its addresses are still refused.
+- **Rejected:** higher web limits (the share-of-lines term still blocks), ignoring hidden web text (loses the main signal).

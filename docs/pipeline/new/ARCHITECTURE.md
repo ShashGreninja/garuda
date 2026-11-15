@@ -24,7 +24,7 @@ LangGraph turn (orchestrator/graph.py)
        │              job: script, schemas, document paths, default wallet, wallet names
        │              tools: parse_document → readers/document (OCR → injection scan → verified lines)
        │                     qllm_extract  → qllm/extractor.py (Q-LLM, schema from the P-LLM, grounding)
-       │                     fetch_web     → placeholder, refused
+       │                     fetch_web("$webN") → the page checked when the message came in (WEB.md)
        │                     today()
        │              intents: pay(...), recurring(...), config(...), status(...), ... each validated
        │              result: requests with every value labelled (literal/config/tool/untrusted), picks, docs
@@ -69,11 +69,12 @@ pipeline/
     job.py               job/result protocol; run_job (in-process), run_subprocess (child)
     __main__.py          child entry: stdin job → stdout result
   qllm/
-    extractor.py         chunking (LangChain splitter), Q-LLM calls, grounding, merge
+    extractor.py         chunking (whole lines, table headers repeated), Q-LLM calls, grounding, merge of partial records (D46)
     prompts/system.txt
   readers/
     document/            ingest.py (OCR → injection scan), load.py (→ DocRef), sanitize.py
-    web/                 placeholder only
+    web/                 urls.py, fetch.py, browser.py (Playwright Chromium), page.py, normalize.py, prepare.py (WEB.md)
+    paste/               terminal.py (bracketed paste, burst timing), prepare.py (PASTE.md)
   ocr/  injection/       unchanged from f0101_base_pipeline
   gate/release.py        the release gate
   engine/
@@ -96,7 +97,8 @@ policy-engine/                    imported from policy-engine-daemon-intents (no
 | Turn orchestration, conversation memory | LangGraph `StateGraph`, `add_messages`, `InMemorySaver` |
 | Model clients | LangChain `ChatOllama`, `ChatOpenAI` (OpenRouter base URL) |
 | Memory trimming | LangChain `trim_messages` |
-| Chunking documents for the Q-LLM | LangChain `RecursiveCharacterTextSplitter` |
+| Chunking documents for the Q-LLM | own `chunk_lines` (D46) |
+| Web pages | httpx (fetch), Playwright Chromium (visibility check), BeautifulSoup + lxml (lines), tldextract (sites), confusable_homoglyphs |
 | Payload and schema validation | pydantic v2 (intents, P-LLM output, schema specs), jsonschema (model replies) |
 | Program parsing | Python `ast` (parse only; the evaluator is ours, nothing is executed) |
 | Engine transport | `socket` (AF_UNIX), JSON lines |
