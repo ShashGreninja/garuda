@@ -6,6 +6,8 @@
 #   KEYSTORE=~/.foundry/keystores/me scripts/demo.sh sepolia
 #                                           # Sepolia: payees and tags, then one real
 #                                           # 0.0001 ETH payment to rahul (the PR's testnet check)
+#   KEYSTORE=... scripts/demo.sh ephemery   # the same on Ephemery (or hoodi); in the wallet,
+#                                           # `network sepolia` switches over
 #
 # Seeds `savings`, payees rahul (tx cap 0.5, weekly 1), anshika (0.2, 0.4), parth (0.05, 0.1) and
 # kabir (0.1, 0.5), tags rent/food/travel/gifts/utilities/subscriptions with rahul linked to rent
@@ -17,7 +19,7 @@
 set -euo pipefail
 
 NET=${1:-anvil}
-case $NET in anvil | sepolia) ;; *) echo "usage: $0 [anvil|sepolia]" >&2; exit 2 ;; esac
+case $NET in anvil | sepolia | ephemery | hoodi) ;; *) echo "usage: $0 [anvil|sepolia|ephemery|hoodi]" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engine -p wallet
 BIN=$HERE/target/release
@@ -45,11 +47,11 @@ if [ "$NET" = anvil ]; then
     ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
     cast rpc anvil_setBalance "$ADDRESS" 0x56bc75e2d63100000 --rpc-url http://127.0.0.1:8545 >/dev/null # 100 ETH
 else
-    : "${KEYSTORE:?set KEYSTORE to your funded Sepolia Foundry keystore, e.g. ~/.foundry/keystores/me}"
+    : "${KEYSTORE:?set KEYSTORE to a Foundry keystore funded on $NET, e.g. ~/.foundry/keystores/me}"
     [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE" >&2; exit 1; }
 fi
 
-echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
+echo "Choose the policy password (it guards caps and settings; at least 4 characters)."
 HOME="$DEMO/engine" "$BIN/policy-engine" --store "$DEMO/engine/store.json" password set
 
 HOME="$DEMO/engine" "$BIN/policy-engine" \

@@ -43,11 +43,12 @@ impl Drop for TempHome {
     }
 }
 
-/// The RPC calibration forks from (see the module comment): Sepolia's built-in public
-/// endpoint, or the local anvil itself (localhost URLs carry no key).
+/// The RPC calibration forks from (see the module comment): the network's first built-in
+/// public endpoint, or the local anvil itself (localhost URLs carry no key). A user's
+/// provider may hold a key, and anvil's `--fork-url` is in argv.
 pub fn fork_source(net: &Network) -> String {
-    match net.name {
-        "sepolia" => "https://ethereum-sepolia-rpc.publicnode.com".to_string(),
+    match crate::cast::pin(net.name) {
+        Ok(pin) if pin.name != "anvil" => pin.presets[0].1.to_string(),
         _ => net.rpc_url.clone(),
     }
 }

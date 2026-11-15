@@ -68,7 +68,7 @@ The skills require the **humanizer** (MIT, [blader/humanizer](https://github.com
 
 ## Safety rules (never break these)
 
-- **Testnets only:** Sepolia or a local `anvil`. Never add mainnet or any network that isn't pinned.
+- **Testnets only:** pinned testnets: sepolia, ephemery, hoodi, local anvil. Never add mainnet or any network that isn't pinned.
 - **Never handle private keys:**
   - Never write, log or commit a private key or seed phrase.
   - Never pass `--private-key` to `cast`. Keys live only in Foundry keystores.

@@ -10,11 +10,14 @@
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod net;
 pub mod pay;
 pub mod recurring;
+pub mod request;
 pub mod sign;
 pub mod tags;
 pub mod tries;
+pub mod wallet;
 pub mod watch;
 
 use std::collections::BTreeSet;
@@ -35,13 +38,12 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::multi::settings::{self, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
-use crate::types::{ConfigRequest, Network, ReadRequest, Request};
+use crate::types::{ConfigRequest, Declared, Network, ReadRequest, Request};
 use crate::{cast, config, input, password, query, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
 const PASSWORD_TRIES: u32 = 3;
-const MIN_PASSWORD: usize = 8;
 const MAX_STEPS: usize = 8;
 /// A request whose `requested_at` is older than this is refused as `stale` (D91): a payload
 /// held in a queue or replayed can't run long after the user asked.
@@ -59,13 +61,16 @@ const MAX_KEYSTORE: usize = 8 * 1024;
 /// How often pending payments are looked up on chain (and once at start).
 const RECONCILE_EVERY: Duration = Duration::from_secs(300);
 
-/// What every connection shares.
+/// What every connection shares, and, through `Ctx::request`, what one request runs with.
 pub struct Ctx {
+    /// In the daemon's shared context: the network it started on (`--network`,
+    /// POLICY_RPC_URL), used until the user picks one. In a request's: the active network
+    /// through its provider, looked up once at the start (D92).
     pub net: Network,
     pub store_path: PathBuf,
     pub db_path: PathBuf,
     /// One request that changes state at a time, across connections.
-    pub busy: Mutex<()>,
+    pub busy: Arc<Mutex<()>>,
 }
 
 pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
@@ -98,10 +103,17 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
         std::thread::spawn(move || {
             loop {
                 // Skipped while a request is open: nothing is settled under a payment in flight.
+                // Every network with something to settle or run, not just the active one.
                 if let Ok(_busy) = ctx.busy.try_lock()
                     && let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
                         let mut history = storage::Writer::open(&ctx.db_path)?;
-                        reconcile(&ctx.net, &ctx.store_path, &mut store, &mut history)
+                        for n in net::served(&ctx.net, &store.data, &history) {
+                            if let Err(e) = reconcile(&n, &ctx.store_path, &mut store, &mut history)
+                            {
+                                eprintln!("reconcile on {}: {e:#}", n.name);
+                            }
+                        }
+                        Ok(())
                     })
                 {
                     eprintln!("reconcile: {e:#}");
@@ -185,16 +197,22 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 );
             }
             let msg = match store::load(&ctx.store_path) {
-                Ok(d) => FromEngine::Ready {
-                    re: id,
-                    version: VERSION,
-                    network: ctx.net.name.into(),
-                    chain_id: ctx.net.chain_id,
-                    payers: d.payers.iter().map(|p| p.name.clone()).collect(),
-                    password_set: d.password_hash.is_some(),
-                    pipeline_reads: d.pipeline_reads,
-                    watchdog: !d.watchdog_off,
-                },
+                Ok(d) => {
+                    let (network, chain_id, rpc, networks) = net::ready(&ctx.net, &d);
+                    FromEngine::Ready {
+                        re: id,
+                        version: VERSION,
+                        network: network.into(),
+                        chain_id,
+                        rpc,
+                        networks,
+                        payers: d.payers.iter().map(|p| p.name.clone()).collect(),
+                        password_set: d.password_hash.is_some(),
+                        // Whether reads answer, so setgid mode reads as on (I42).
+                        pipeline_reads: d.reads_open(),
+                        watchdog: !d.watchdog_off,
+                    }
+                }
                 Err(e) => return c.done(&id, Err(e.into())),
             };
             let _ = c.send(&msg);
@@ -204,20 +222,25 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             query: engine_proto::Query::Mandates,
         } => {
             // Reads the chain too, so it is answered here rather than in `query`.
-            let r = query::reads_allowed(&ctx.store_path)
-                .and_then(|_| recurring::list(ctx))
-                .map(|data| (String::new(), data))
-                .map_err(|e| stop("refused", format!("{e:#}")));
+            let r = ctx.request().and_then(|ctx| {
+                query::reads_allowed(&ctx.store_path)
+                    .and_then(|_| recurring::list(&ctx))
+                    .map(|data| (String::new(), data))
+                    .map_err(|e| stop("refused", format!("{e:#}")))
+            });
             c.done(&id, r);
         }
         ToEngine::Query {
             id,
             query: engine_proto::Query::Context,
         } => {
-            let r = query::reads_allowed(&ctx.store_path)
-                .and_then(|data| query::context(&data, &ctx.db_path, &ctx.net))
-                .map(|data| (String::new(), data))
-                .map_err(|e| stop("refused", format!("{e:#}")));
+            // On the active network, so its mandates and provider are the ones listed.
+            let r = ctx.request().and_then(|ctx| {
+                query::reads_allowed(&ctx.store_path)
+                    .and_then(|data| query::context(&data, &ctx.db_path, &ctx.net))
+                    .map(|data| (String::new(), data))
+                    .map_err(|e| stop("refused", format!("{e:#}")))
+            });
             c.done(&id, r);
         }
         ToEngine::Query {
@@ -234,9 +257,11 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             }),
         ),
         ToEngine::Query { id, query } => {
-            let r = query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
-                .map(|data| (String::new(), data))
-                .map_err(|e| stop("refused", format!("{e:#}")));
+            let r = ctx.request().and_then(|ctx| {
+                query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
+                    .map(|data| (String::new(), data))
+                    .map_err(|e| stop("refused", format!("{e:#}")))
+            });
             c.done(&id, r);
         }
         ToEngine::Submit {
@@ -252,24 +277,99 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 request,
                 attachments,
             };
-            let r = submit(c, ctx, &id, &step);
-            c.done(&id, r);
+            // `network` works on the shared context, like the admin network ops, so a provider
+            // that can't be reached never blocks switching away from it.
+            // `wallet` needs no chain, so a provider that is down doesn't stop it either.
+            let r = if matches!(
+                step.request.get("intent").and_then(Value::as_str),
+                Some("network" | "wallet")
+            ) {
+                submit(c, ctx, &id, &step)
+            } else {
+                ctx.request().and_then(|ctx| submit(c, &ctx, &id, &step))
+            };
+            respond(c, ctx, &id, "submit", r);
         }
         ToEngine::Sequence { id, steps } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-            let r = sequence(c, ctx, &id, &steps);
-            c.done(&id, r);
+            let r = ctx.request().and_then(|ctx| sequence(c, &ctx, &id, &steps));
+            respond(c, ctx, &id, "sequence", r);
         }
         ToEngine::Admin { id, op } => {
             let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
             let r = admin(c, ctx, &id, op);
-            c.done(&id, r);
+            respond(c, ctx, &id, "admin", r);
         }
         ToEngine::Answer { id, .. } => c.done(
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
     }
+}
+
+/// `ens::resolve` as a `Stop` (D106): off Sepolia an unsaved name is `unsupported`; on
+/// Sepolia a failed lookup is `code`.
+pub(crate) fn resolve_ens(
+    net: &Network,
+    name: &str,
+    code: &'static str,
+) -> Result<crate::ens::Resolved, Stop> {
+    crate::ens::resolve(net, name).map_err(|e| {
+        let code = if net.chain_id == crate::ens::SEPOLIA {
+            code
+        } else {
+            "unsupported"
+        };
+        // The user gets the engine's sentence; cast's own error (revert data and all) is logged.
+        eprintln!("ENS lookup of {name}: {e:#}");
+        stop(code, e.to_string())
+    })
+}
+
+/// Sends the `done` of a `submit`, `sequence` or `admin` message and records it in
+/// `responses` with the requests it ran (D103). A failed record is logged; it never changes
+/// the answer.
+fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
+    let runs = std::mem::take(&mut c.runs);
+    let (ok, code, message, data) = match &r {
+        Ok((m, d)) => (true, "ok", m.as_str(), d),
+        Err(s) => (false, s.code, s.message.as_str(), &s.data),
+    };
+    let logged = storage::Writer::open(&ctx.db_path).and_then(|mut h| {
+        h.add_response(&storage::NewResponse {
+            re,
+            kind,
+            run_ids: &runs,
+            peer: c.peer.as_deref(),
+            ok,
+            code,
+            message,
+            data,
+        })
+    });
+    if let Err(e) = logged {
+        eprintln!("request {re}: could not record the response: {e:#}");
+    }
+    c.done(re, r);
+}
+
+/// `cast publish`, recording the node's error with the transaction's hash when it fails
+/// (D103). `stage` names what was being sent (`payment`, `speed_up`, ...).
+pub(crate) fn publish(
+    net: &Network,
+    history: &mut storage::Writer,
+    raw: &str,
+    run: Option<&str>,
+    stage: &str,
+) -> Result<String> {
+    cast::publish(net, raw).inspect_err(|e| {
+        let hash = cast::raw_tx_hash(raw).ok();
+        if let Err(w) =
+            history.node_error(net.chain_id, hash.as_deref(), run, stage, &format!("{e:#}"))
+        {
+            eprintln!("recording a node error: {w:#}");
+        }
+    })
 }
 
 fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
@@ -288,6 +388,7 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         meta: &parsed.meta,
     })?;
     c.decided_at = None;
+    c.runs.push(run.clone());
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
@@ -326,6 +427,24 @@ fn run_parsed(
         }
         Request::Config(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
+        Request::PaymentRequest(r) => request::run(c, ctx, re, r, run),
+        Request::Declared(Declared::Network {
+            action,
+            network,
+            rpc,
+            url,
+        }) => net::intent(
+            c,
+            ctx,
+            re,
+            &action,
+            &network,
+            rpc.as_deref(),
+            url.as_deref(),
+        ),
+        Request::Declared(Declared::Wallet { action, name }) => {
+            wallet::intent(c, ctx, re, &action, &name)
+        }
         Request::Declared(d) => Err(Stop {
             code: "unsupported",
             message: d.message(),
@@ -377,6 +496,13 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
             format!("a sequence has 1 to {MAX_STEPS} steps"),
         ));
     }
+    // The steps run on one network, so a switch never lands between them (D92).
+    if (steps.iter()).any(|s| s.request.get("intent").and_then(Value::as_str) == Some("network")) {
+        return Err(stop(
+            "bad_request",
+            "a network change is a request of its own, not a sequence step",
+        ));
+    }
     let mut done = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         match submit(c, ctx, re, step) {
@@ -410,8 +536,33 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
-    let (mut new, lines, tags, links) =
+    // A payee saved from an ENS name is looked up now, on Sepolia only, and keeps that
+    // address (D106). The confirm says how it was resolved.
+    let mut ens_lines = Vec::new();
+    let mut req = req.clone();
+    for change in &mut req.changes {
+        if let crate::types::ConfigChange::PayeeAddEns {
+            name,
+            ens,
+            tx_cap_wei,
+            weekly_cap_wei,
+        } = change
+        {
+            let r = resolve_ens(&ctx.net, ens, "bad_request")?;
+            ens_lines.push(r.line());
+            *change = crate::types::ConfigChange::PayeeAdd {
+                name: name.clone(),
+                address: r.address,
+                tx_cap_wei: *tx_cap_wei,
+                weekly_cap_wei: *weekly_cap_wei,
+                ens: Some(r.name),
+            };
+        }
+    }
+    let req = &req;
+    let (mut new, mut lines, tags, links) =
         config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    lines.extend(ens_lines.into_iter().map(|l| (l, false)));
     // A link needs its tag to exist, or to be added by this same request.
     let mut history = storage::Writer::open(&ctx.db_path)?;
     for (_, tag) in &links {
@@ -461,7 +612,8 @@ const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wal
     `sudo -u policy-engine policy-engine password set` (scripts/demo.sh sets it for you)";
 
 /// Asks for the policy password, up to three tries, and fewer once wrong guesses have
-/// piled up (`tries`).
+/// piled up (`tries`). A right password whose hash is from before the pepper gets a
+/// peppered hash in `store.data`, saved with the caller's next `store.save()` (D104).
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
@@ -482,8 +634,14 @@ pub fn policy_password(
         };
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
-                if password::verify(&phc, &Zeroizing::new(secret)) {
-                    return tries::right(&path, "policy");
+                let secret = Zeroizing::new(secret);
+                match password::verify(&path, &phc, &secret)? {
+                    password::Verified::Right => return tries::right(&path, "policy"),
+                    password::Verified::Legacy => {
+                        store.data.password_hash = Some(password::hash(&path, &secret)?);
+                        return tries::right(&path, "policy");
+                    }
+                    password::Verified::Wrong => {}
                 }
                 tries::wrong(&path, "policy")?;
             }
@@ -497,21 +655,39 @@ fn new_password(c: &mut Conn, re: &str, store: &mut Store) -> Result<(), Stop> {
     match c.ask(re, Prompt::NewPassword)? {
         Answer::Secret { secret } => {
             let secret = Zeroizing::new(secret);
-            if secret.chars().count() < MIN_PASSWORD {
+            if secret.chars().count() < password::MIN_LEN {
                 return Err(stop(
                     "weak_password",
-                    format!("use at least {MIN_PASSWORD} characters"),
+                    format!("use at least {} characters", password::MIN_LEN),
                 ));
             }
-            store.data.password_hash = Some(password::hash(&secret)?);
+            store.data.password_hash = Some(password::hash(store.path(), &secret)?);
             Ok(())
         }
         _ => Err(stop("declined", "no password was chosen")),
     }
 }
 
+/// `ctx` is the daemon's shared context: the network ops work on it, so a provider that
+/// can't be reached never blocks switching away from it; the rest run on the request's.
 fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
+    let ctx = &match op {
+        Admin::NetworkUse { network } => return net::use_network(ctx, &mut store, &network),
+        Admin::RpcUse { network, name } => {
+            return net::use_rpc(ctx, &mut store, network.as_deref(), &name);
+        }
+        Admin::RpcRemove { network, name } => {
+            return net::remove_rpc(ctx, &mut store, network.as_deref(), &name);
+        }
+        Admin::RpcAdd { network, name, url } => {
+            return net::add_rpc(c, ctx, re, &mut store, (&network, &name, &url));
+        }
+        // On the payment's own network, which may not be the active one.
+        Admin::SpeedUp { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), false),
+        Admin::Cancel { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), true),
+        _ => ctx.request()?,
+    };
     let message = match op {
         Admin::PasswordSet => {
             policy_password(c, re, &mut store, "change the policy password", vec![])?;
@@ -540,9 +716,6 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             return Ok((format!("tag \"{tag}\" removed"), Value::Null));
         }
         Admin::ClearPending => return clear_pending(c, ctx, re, &mut store),
-        // Same payments, higher fees, signed on a card: no policy password (D83).
-        Admin::SpeedUp { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), false),
-        Admin::Cancel { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), true),
         // Turning it off hides stuck payments from the user, so it takes the password;
         // turning it on doesn't (BUG-10).
         Admin::Watchdog { on } => {
@@ -654,6 +827,12 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
                 Value::Null,
             ));
         }
+        Admin::NetworkUse { .. }
+        | Admin::SpeedUp { .. }
+        | Admin::Cancel { .. }
+        | Admin::RpcAdd { .. }
+        | Admin::RpcUse { .. }
+        | Admin::RpcRemove { .. } => unreachable!("handled above"),
         // Writes to the engine's disk and store: the password, and bounded (BUG-09).
         Admin::PayerAdd { name, keystore } => {
             policy_password(c, re, &mut store, "add a wallet", vec![name.clone()])?;
@@ -849,13 +1028,8 @@ fn clear_pending(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Outcom
 /// Copies a keystore (still encrypted) into the engine's keystore folder after its password
 /// proves which address it holds. Adding a wallet adds no trust: every send from it needs
 /// that password again.
-fn add_payer(
-    c: &mut Conn,
-    re: &str,
-    store: &mut Store,
-    name: &str,
-    keystore: &Value,
-) -> Result<Payer, Stop> {
+/// `name` as a new wallet's name: valid, free, and room for one more (BUG-09).
+pub(crate) fn new_wallet_name(store: &Store, name: &str) -> Result<String, Stop> {
     let name = input::name(name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     input::account(&name).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     if store.data.payer(&name).is_some() {
@@ -867,6 +1041,17 @@ fn add_payer(
             format!("the engine keeps at most {MAX_PAYERS} wallets"),
         ));
     }
+    Ok(name)
+}
+
+pub(crate) fn add_payer(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    name: &str,
+    keystore: &Value,
+) -> Result<Payer, Stop> {
+    let name = new_wallet_name(store, name)?;
     let bytes = serde_json::to_vec(keystore).map_err(anyhow::Error::from)?;
     if bytes.len() > MAX_KEYSTORE {
         return Err(stop(

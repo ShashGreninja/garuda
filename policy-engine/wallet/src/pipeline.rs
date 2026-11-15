@@ -27,6 +27,8 @@ pub enum Reply {
         name: String,
         path: String,
     },
+    /// List the pinned networks and their RPC providers (from a fresh `ready`).
+    Networks,
 }
 
 /// One item of a plan.
@@ -153,7 +155,9 @@ fn decimal(s: &str) -> Option<i128> {
 pub const HELP: &str = "Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
-  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
+  request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
+  requests                  mark request 3 paid       cancel request 3
+  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]   add payee alice alice.eth   pay alice.eth 0.01 (ENS, Sepolia)
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
   caps   payees   how much did I spend this week [to vinay] [on rent]
@@ -170,10 +174,12 @@ pub const HELP: &str = "Try:
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
-  link rahul to rent   unlink rahul   recent   context
+  link rahul to rent   unlink rahul   recent   context   responses [50]
   swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
   {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
-  add wallet savings ~/.foundry/keystores/savings
+  add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
+  network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
+  rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
@@ -205,7 +211,12 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["network", _]
+            | ["rpcs" | "networks"]
+            // Anything about providers stays local: a URL may hold an API key.
+            | ["rpc", ..]
             | ["recent" | "context"]
+            | ["responses", ..]
     ) || lower.starts_with('{')
 }
 
@@ -275,6 +286,11 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             results: false,
         }),
         ["context"] => Reply::Query(Query::Context),
+        ["responses"] => Reply::Query(Query::Responses { limit: 0 }),
+        ["responses", n] => match n.parse() {
+            Ok(limit) => Reply::Query(Query::Responses { limit }),
+            Err(_) => Reply::Chat("Say: responses, or responses 50".into()),
+        },
         ["swap", amount, sell, "to" | "for", buy, rest @ ..] => {
             match after(&w, &["from"]).or(default_payer) {
                 Some(payer) if rest.is_empty() || rest[0] == "from" => Reply::Submit(json!({
@@ -292,8 +308,28 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["help"] | ["?"] => Reply::Chat(HELP.into()),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
-        ["add", "payee", name, _addr, ..] => {
-            let mut change = json!({"change": "payee_add", "name": name, "address": orig[3]});
+        ["requests"] => Reply::Submit(json!({"intent": "status", "sections": ["requests"]})),
+        ["cancel", "request", id] | ["mark", "request", id, "paid"] => {
+            let action = if w[0] == "cancel" {
+                "cancel"
+            } else {
+                "mark_paid"
+            };
+            match id.trim_start_matches('#').parse::<i64>() {
+                Ok(id) => Reply::Submit(json!({"intent": "request", "action": action, "id": id})),
+                Err(_) => Reply::Chat("Which request? Its number, from `requests`.".into()),
+            }
+        }
+        ["request", ..] => request(&w[1..], default_payer),
+        ["ask", who, "for", ..] => request_from(who, &w[3..], default_payer),
+        ["add", "payee", name, addr, ..] => {
+            // An ENS name is looked up by the engine, on Sepolia (D106).
+            let field = if addr.ends_with(".eth") {
+                "ens"
+            } else {
+                "address"
+            };
+            let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
             if let Some(c) = after(&w, &["weekly", "cap"]) {
                 change["weekly_cap"] = json!(c);
             }
@@ -380,6 +416,33 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             })
         }
         ["calibrate"] => Reply::Admin(Admin::Calibrate),
+        ["network", n] => Reply::Admin(Admin::NetworkUse {
+            network: n.to_string(),
+        }),
+        ["rpcs" | "networks"] => Reply::Networks,
+        // The URL keeps its spelling (a key is case-sensitive); the name may have spaces.
+        ["rpc", "add", network, name @ .., _url] if !name.is_empty() => {
+            Reply::Admin(Admin::RpcAdd {
+                network: network.to_string(),
+                name: name.join(" "),
+                url: orig[orig.len() - 1].to_string(),
+            })
+        }
+        ["rpc", "add", ..] => Reply::Chat("Say: rpc add <network> <name> <url>".into()),
+        ["rpc", verb @ ("use" | "remove"), name @ ..] if !name.is_empty() => {
+            let name = name.join(" ");
+            Reply::Admin(match *verb {
+                "use" => Admin::RpcUse {
+                    network: None,
+                    name,
+                },
+                _ => Admin::RpcRemove {
+                    network: None,
+                    name,
+                },
+            })
+        }
+        ["rpc", ..] => Reply::Chat("Say: rpc use <name> (see rpcs)".into()),
         ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
             Some(p) => Reply::Admin(Admin::MandateRevoke {
                 payer: p.to_string(),
@@ -395,6 +458,10 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             name: name.to_string(),
             path: orig[3].to_string(),
         },
+        // The `wallet` intent (D105): only the name; the file is picked on the engine's prompt.
+        ["add", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
+        }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
@@ -498,6 +565,33 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
             &tags(w),
         )),
     }
+}
+
+/// `request 0.5 eth from alice [into savings]`: ask someone to pay the user. The wallet is
+/// the one that receives.
+fn request(w: &[&str], default_wallet: Option<&str>) -> Reply {
+    match after(w, &["from"]) {
+        Some(who) => request_from(who, w, default_wallet),
+        None => Reply::Chat("From whom? Say: request 0.5 eth from alice".into()),
+    }
+}
+
+/// The amount and the receiving wallet for a request to `who`.
+fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
+    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
+        return Reply::Chat("How much? Say it in ETH, like 0.5.".into());
+    };
+    let Some(wallet) = after(w, &["into"]).or(default_wallet) else {
+        return Reply::Chat(
+            "Into which wallet? Add one first: add wallet <name> <keystore file>".into(),
+        );
+    };
+    Reply::Submit(json!({
+        "intent": "request",
+        "wallet": wallet,
+        "counterparty": who,
+        "amount": amount,
+    }))
 }
 
 /// "every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]": one mandate, its
@@ -647,8 +741,41 @@ mod tests {
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
             ),
             (
+                "add payee alice Alice.eth weekly cap 1",
+                json!({"intent":"config","changes":[{"change":"payee_add","name":"alice",
+                    "ens":"Alice.eth","weekly_cap":"1"}]}),
+            ),
+            (
+                "pay alice.eth 0.01",
+                json!({"intent":"pay","payer":"savings","payees":["alice.eth"],"amounts":["0.01"]}),
+            ),
+            (
+                "add wallet travel",
+                json!({"intent":"wallet","action":"add","name":"travel"}),
+            ),
+            (
                 r#"{"intent":"status","requested_at":1}"#,
                 json!({"intent":"status","requested_at":1}),
+            ),
+            (
+                "request 0.5 eth from alice",
+                json!({"intent":"request","wallet":"savings","counterparty":"alice","amount":"0.5"}),
+            ),
+            (
+                "Ask vinay for 0.25 into rent",
+                json!({"intent":"request","wallet":"rent","counterparty":"vinay","amount":"0.25"}),
+            ),
+            (
+                "requests",
+                json!({"intent":"status","sections":["requests"]}),
+            ),
+            (
+                "cancel request #3",
+                json!({"intent":"request","action":"cancel","id":3}),
+            ),
+            (
+                "Mark request 4 paid",
+                json!({"intent":"request","action":"mark_paid","id":4}),
             ),
         ];
         for (text, want) in cases {
@@ -928,5 +1055,50 @@ mod tests {
             })
         );
         assert!(is_command("rotate executor") && is_command("calibrate"));
+    }
+
+    #[test]
+    fn networks_and_rpcs() {
+        assert_eq!(
+            interpret("network Ephemery", None),
+            Reply::Admin(Admin::NetworkUse {
+                network: "ephemery".into()
+            })
+        );
+        assert_eq!(interpret("rpcs", None), Reply::Networks);
+        assert_eq!(
+            interpret("rpc add ephemery our node https://Node.example/KeY", None),
+            Reply::Admin(Admin::RpcAdd {
+                network: "ephemery".into(),
+                name: "our node".into(),
+                url: "https://Node.example/KeY".into(),
+            })
+        );
+        assert_eq!(
+            interpret("rpc use our node", None),
+            Reply::Admin(Admin::RpcUse {
+                network: None,
+                name: "our node".into()
+            })
+        );
+        assert_eq!(
+            interpret("rpc remove ours", None),
+            Reply::Admin(Admin::RpcRemove {
+                network: None,
+                name: "ours".into()
+            })
+        );
+        assert!(matches!(
+            interpret("rpc add sepolia https://x", None),
+            Reply::Chat(_)
+        ));
+        for cmd in [
+            "rpc add sepolia k https://x/KEY",
+            "rpc whatever https://x/KEY",
+            "rpcs",
+            "network hoodi",
+        ] {
+            assert!(is_command(cmd), "{cmd}");
+        }
     }
 }

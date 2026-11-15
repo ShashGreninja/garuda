@@ -12,6 +12,8 @@ pub const VERSION: u32 = 1;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// The shortest policy password the engine accepts (D104), shared so the client checks the same.
+pub const MIN_POLICY_PASSWORD: usize = 4;
 
 /// Client → engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,6 +140,12 @@ pub enum Query {
         #[serde(default)]
         results: bool,
     },
+    /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
+    /// first: who asked, the code and the message, not `data` (D103). `limit` 0 = 20, at most 200.
+    Responses {
+        #[serde(default)]
+        limit: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -226,6 +234,41 @@ pub enum Admin {
     /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
     /// run limits. Takes minutes.
     Calibrate,
+    /// Switches the daemon to the pinned network `network` (`sepolia`, `ephemery`, `hoodi`,
+    /// `anvil`), once its provider's chain ID checks out. No password (D92).
+    NetworkUse {
+        network: String,
+    },
+    /// Adds an RPC provider to `network`. `url` is http(s) and may hold an API key; the
+    /// engine never shows more than its scheme and host. Needs the policy password, and the
+    /// provider's chain ID must be the network's.
+    RpcAdd {
+        network: String,
+        name: String,
+        url: String,
+    },
+    /// Picks the provider `network` (absent: the active one) goes through, once its chain
+    /// ID checks out. No password.
+    RpcUse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        name: String,
+    },
+    /// Removes a provider the user added; the presets can't be removed.
+    RpcRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        name: String,
+    },
+}
+
+/// A pinned network in `ready`: the provider it goes through and all of its providers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkRpcs {
+    pub name: String,
+    pub rpc: String,
+    pub rpcs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -247,6 +290,10 @@ pub enum Answer {
     /// One of a `Stuck` prompt's `choices`.
     Choice {
         choice: String,
+    },
+    /// The keystore file the user picked for a `KeystoreFile` prompt, still encrypted.
+    Keystore {
+        keystore: serde_json::Value,
     },
 }
 
@@ -276,6 +323,12 @@ pub enum FromEngine {
         /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
         #[serde(default = "on")]
         watchdog: bool,
+        /// The provider the active network goes through (D92).
+        #[serde(default)]
+        rpc: String,
+        /// Every pinned network with its providers.
+        #[serde(default)]
+        networks: Vec<NetworkRpcs>,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -309,7 +362,10 @@ pub enum Prompt {
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },
-    /// No policy password is set yet: choose one (`Secret`, at least 8 characters).
+    /// The `wallet` intent's `add` (D105): the user picks the Foundry keystore file for
+    /// `wallet` in the client. Answer `Keystore` with the file's JSON, still encrypted.
+    KeystoreFile { wallet: String },
+    /// No policy password is set yet: choose one (`Secret`, at least `MIN_POLICY_PASSWORD` characters).
     NewPassword,
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
     /// `No` drops it.

@@ -33,11 +33,17 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 6;
-/// The version `SCHEMA` itself creates; `V4`, `V5` then `V6` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 8;
+/// The version `SCHEMA` itself creates; `V4` to `V8` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
+const V6_VERSION: i64 = 6;
+const V7_VERSION: i64 = 7;
+/// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
+pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
+/// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
+pub const MAX_LOGGED_DATA: usize = 64 * 1024;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -266,6 +272,120 @@ CREATE TABLE IF NOT EXISTS payee_tags (
 ) STRICT;
 "#;
 
+/// v7: payment requests the user made (the `request` intent). Nothing here moves money.
+/// ETH only: a token request adds its own columns when tokens are paid. `status` changes
+/// only when the user marks it paid or cancels it; `settled_at` is when.
+const V7: &str = r#"
+CREATE TABLE IF NOT EXISTS payment_requests (
+  request_id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id               TEXT NOT NULL REFERENCES requests(run_id),
+  chain_id             INTEGER NOT NULL,
+  wallet_name          TEXT NOT NULL,
+  to_address           TEXT NOT NULL,
+  counterparty_name    TEXT,
+  counterparty_address TEXT NOT NULL,
+  amount_wei           TEXT NOT NULL,
+  amount_gwei          INTEGER NOT NULL,
+  uri                  TEXT NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'pending'
+                         CHECK (status IN ('pending','paid','cancelled')),
+  created_at           INTEGER NOT NULL,
+  settled_at           INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_payment_requests_open ON payment_requests (chain_id, status);
+"#;
+
+/// v8 (D103): what the chain and the engine answered. `receipts` keeps each receipt's JSON as
+/// the node or cast printed it, by hash; `node_errors` what the node said when it refused a
+/// broadcast (RPC URL scrubbed); `responses` every `done` the daemon sent for a `submit`,
+/// `sequence` or `admin` message (not the pipeline's `query` reads).
+const V8: &str = r#"
+CREATE TABLE IF NOT EXISTS receipts (
+  tx_hash  TEXT PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  raw      TEXT NOT NULL,
+  saved_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS node_errors (
+  error_id INTEGER PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  tx_hash  TEXT,
+  run_id   TEXT,
+  stage    TEXT NOT NULL,
+  message  TEXT NOT NULL,
+  at       INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_node_errors_hash ON node_errors (tx_hash);
+
+CREATE TABLE IF NOT EXISTS responses (
+  response_id INTEGER PRIMARY KEY,
+  re          TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('submit','sequence','admin')),
+  run_ids     TEXT NOT NULL,
+  peer        TEXT,
+  ok          INTEGER NOT NULL,
+  code        TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  data        TEXT,
+  truncated   INTEGER NOT NULL DEFAULT 0,
+  at          INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_responses_time ON responses (at);
+"#;
+
+/// A broadcast the node refused, or a `cast publish` that failed (D103).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NodeError {
+    pub at: i64,
+    /// `at` as `YYYY-MM-DD HH:MM:SS`, UTC.
+    pub at_utc: String,
+    pub tx_hash: Option<String>,
+    pub stage: String,
+    pub message: String,
+}
+
+/// One `done` the daemon sent, as `query responses` lists it (D103).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResponseRow {
+    pub at: i64,
+    /// `at` as `YYYY-MM-DD HH:MM:SS`, UTC.
+    pub at_utc: String,
+    pub re: String,
+    pub kind: String,
+    pub run_ids: Vec<String>,
+    pub peer: Option<String>,
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    /// The `done.data` was over [`MAX_LOGGED_DATA`] and was not kept.
+    pub truncated: bool,
+}
+
+/// A response to log: what `Conn::done` sent, who asked, and for which requests.
+pub struct NewResponse<'a> {
+    pub re: &'a str,
+    pub kind: &'a str,
+    pub run_ids: &'a [String],
+    pub peer: Option<&'a str>,
+    pub ok: bool,
+    pub code: &'a str,
+    pub message: &'a str,
+    pub data: &'a serde_json::Value,
+}
+
+/// At most `max` bytes of `s`, cut on a character boundary.
+fn bounded(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -334,6 +454,32 @@ pub struct NewRequest<'a> {
     pub sha256: &'a str,
     pub approver: Option<&'a str>,
     pub meta: &'a [(u16, String)],
+}
+
+pub struct NewPaymentRequest<'a> {
+    pub run_id: &'a str,
+    pub chain_id: u64,
+    pub wallet_name: &'a str,
+    pub to_address: Address,
+    pub counterparty_name: Option<&'a str>,
+    pub counterparty_address: Address,
+    pub amount_wei: U256,
+    pub uri: &'a str,
+}
+
+/// A payment request as the history keeps it. Addresses are lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentRequestRow {
+    pub id: i64,
+    pub wallet_name: String,
+    pub to_address: String,
+    pub counterparty_name: Option<String>,
+    pub counterparty_address: String,
+    pub amount_wei: String,
+    pub uri: String,
+    pub status: String,
+    pub created_at: i64,
+    pub settled_at: Option<i64>,
 }
 
 /// What `run` hands to [`Writer::reserve`]. Money and chain facts only; nothing from the
@@ -600,7 +746,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -623,11 +769,23 @@ impl Writer {
             ))
             .context("migrating the history to schema v5")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V6_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V6} PRAGMA user_version = {V6_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v6")?;
+        }
+        if v < V7_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {V7_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v7")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v8")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -812,7 +970,89 @@ impl Writer {
             bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
         }
         lock_down(&self.path)?;
+        match self.conn.query_row(
+            "SELECT chain_id FROM transactions WHERE tx_id = ?1",
+            params![tx_id],
+            |r| r.get::<_, i64>(0),
+        ) {
+            Ok(chain_id) => self.save_receipt(chain_id as u64, receipt),
+            Err(e) => eprintln!("could not save the receipt of {tx_id}: {e}"),
+        }
         Ok(())
+    }
+
+    /// Keeps the receipt's JSON by hash, when it has one (D103). Saving it again (the
+    /// payments of one batch share a receipt) replaces it with the same text. It is a log: a
+    /// failure is printed and never fails the payment, deploy or run that produced it.
+    pub fn save_receipt(&mut self, chain_id: u64, receipt: &Receipt) {
+        let Some(raw) = &receipt.raw else {
+            return;
+        };
+        let saved = self.conn.execute(
+            "INSERT OR REPLACE INTO receipts (tx_hash, chain_id, raw, saved_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                receipt.tx_hash,
+                chain_id as i64,
+                raw,
+                crate::store::now() as i64
+            ],
+        );
+        if let Err(e) = saved
+            .map_err(anyhow::Error::from)
+            .and_then(|_| lock_down(&self.path))
+        {
+            eprintln!("could not save the receipt of {}: {e:#}", receipt.tx_hash);
+        }
+    }
+
+    /// Records what the node said when a broadcast failed (D103). `message` is already
+    /// scrubbed of the RPC URL's secrets (`cast::scrub`).
+    pub fn node_error(
+        &mut self,
+        chain_id: u64,
+        tx_hash: Option<&str>,
+        run_id: Option<&str>,
+        stage: &str,
+        message: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO node_errors (chain_id, tx_hash, run_id, stage, message, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                chain_id as i64,
+                tx_hash,
+                run_id,
+                stage,
+                bounded(message, MAX_LOGGED_MESSAGE),
+                crate::store::now() as i64
+            ],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// Records one `done` the daemon sent (D103). `data` over [`MAX_LOGGED_DATA`] is left out
+    /// and marked `truncated`.
+    pub fn add_response(&mut self, r: &NewResponse<'_>) -> Result<()> {
+        let data = (!r.data.is_null()).then(|| r.data.to_string());
+        let truncated = data.as_ref().is_some_and(|d| d.len() > MAX_LOGGED_DATA);
+        self.conn.execute(
+            "INSERT INTO responses (re, kind, run_ids, peer, ok, code, message, data, truncated, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                r.re,
+                r.kind,
+                serde_json::to_string(r.run_ids)?,
+                r.peer,
+                r.ok,
+                r.code,
+                bounded(r.message, MAX_LOGGED_MESSAGE),
+                if truncated { None } else { data },
+                truncated,
+                crate::store::now() as i64
+            ],
+        )?;
+        lock_down(&self.path)
     }
 
     /// Removes the hash from a pending row whose transaction the node refused: the hash was
@@ -998,6 +1238,52 @@ impl Writer {
             params![run_id, code, decided_at.map(|t| t as i64)],
         )?;
         lock_down(&self.path)
+    }
+
+    /// Records a payment request the user approved; returns its id.
+    pub fn add_payment_request(&mut self, r: &NewPaymentRequest<'_>) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO payment_requests
+               (run_id, chain_id, wallet_name, to_address, counterparty_name,
+                counterparty_address, amount_wei, amount_gwei, uri, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                r.run_id,
+                r.chain_id as i64,
+                r.wallet_name,
+                format!("{:#x}", r.to_address),
+                r.counterparty_name,
+                format!("{:#x}", r.counterparty_address),
+                r.amount_wei.to_string(),
+                crate::caps::amount_gwei(r.amount_wei)?,
+                r.uri,
+                crate::store::now() as i64
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        lock_down(&self.path)?;
+        Ok(id)
+    }
+
+    /// The payment requests on `chain_id`, newest first; only those in `status` when given.
+    pub fn payment_requests(
+        &self,
+        chain_id: u64,
+        status: Option<&str>,
+    ) -> Result<Vec<PaymentRequestRow>> {
+        payment_requests(&self.conn, chain_id, status)
+    }
+
+    /// Marks a pending request `paid` or `cancelled`. False when there is no such pending
+    /// request on `chain_id`.
+    pub fn settle_payment_request(&mut self, chain_id: u64, id: i64, status: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE payment_requests SET status = ?3, settled_at = ?4
+             WHERE chain_id = ?1 AND request_id = ?2 AND status = 'pending'",
+            params![chain_id as i64, id, status, crate::store::now() as i64],
+        )?;
+        lock_down(&self.path)?;
+        Ok(n == 1)
     }
 
     /// One-time import of `store.json`'s old write-ahead ledger, so the weekly cap survives
@@ -1452,7 +1738,14 @@ impl Reader {
             args.push(Value::Text(tag.clone()));
         }
         if let Some(hash) = &f.tx_hash {
-            clauses.push("lower(t.tx_hash) = lower(?)".into());
+            // A payment the node refused lost its hash (`forget_hash`): it is found through
+            // the node error recorded under that hash for its run (D103).
+            clauses.push(
+                "(lower(t.tx_hash) = lower(?) OR (t.tx_hash IS NULL AND t.status = 'abandoned' \
+                 AND t.run_id IN (SELECT run_id FROM node_errors WHERE lower(tx_hash) = lower(?))))"
+                    .into(),
+            );
+            args.push(Value::Text(hash.clone()));
             args.push(Value::Text(hash.clone()));
         }
 
@@ -1548,6 +1841,14 @@ impl Reader {
         mandates(&self.conn, chain_id, payer)
     }
 
+    pub fn payment_requests(
+        &self,
+        chain_id: u64,
+        status: Option<&str>,
+    ) -> Result<Vec<PaymentRequestRow>> {
+        payment_requests(&self.conn, chain_id, status)
+    }
+
     pub fn meta_like(&self, prefix: &str) -> Result<Vec<(String, String)>> {
         meta_like(&self.conn, prefix)
     }
@@ -1580,6 +1881,66 @@ impl Reader {
                 path: clean(r.get(3)?),
                 sha256: clean(r.get(4)?),
                 size: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The saved receipt JSON of `hash`, if any (D103).
+    pub fn receipt_json(&self, hash: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT raw FROM receipts WHERE tx_hash = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Node errors for `hash` and for every hash the same payment went out under (its
+    /// speed-ups and cancels), oldest first (D103).
+    pub fn node_errors(&self, hash: &str) -> Result<Vec<NodeError>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at, tx_hash, stage, message, datetime(at, 'unixepoch') FROM node_errors
+             WHERE tx_hash = ?1 OR tx_hash IN (
+               SELECT tx_hash FROM broadcasts WHERE first_hash =
+                 (SELECT first_hash FROM broadcasts WHERE tx_hash = ?1))
+             ORDER BY at, error_id",
+        )?;
+        let rows = stmt.query_map(params![hash], |r| {
+            Ok(NodeError {
+                at: r.get(0)?,
+                tx_hash: r.get::<_, Option<String>>(1)?.map(clean),
+                stage: clean(r.get(2)?),
+                message: clean(r.get(3)?),
+                at_utc: clean(r.get(4)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The latest responses, newest first (D103). `limit` 0 = 20, at most 200.
+    pub fn responses(&self, limit: u32) -> Result<Vec<ResponseRow>> {
+        let limit = if limit == 0 { 20 } else { limit.min(200) };
+        let mut stmt = self.conn.prepare(
+            "SELECT at, re, kind, run_ids, peer, ok, code, message, truncated,
+                    datetime(at, 'unixepoch') FROM responses
+             ORDER BY at DESC, response_id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |r| {
+            let runs: String = r.get(3)?;
+            Ok(ResponseRow {
+                at: r.get(0)?,
+                re: clean(r.get(1)?),
+                kind: clean(r.get(2)?),
+                run_ids: serde_json::from_str(&runs).unwrap_or_default(),
+                peer: r.get::<_, Option<String>>(4)?.map(clean),
+                ok: r.get::<_, i64>(5)? != 0,
+                code: clean(r.get(6)?),
+                message: clean(r.get(7)?),
+                truncated: r.get::<_, i64>(8)? != 0,
+                at_utc: clean(r.get(9)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1626,6 +1987,36 @@ fn meta_like(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
     )?;
     let rows = stmt
         .query_map(params![prefix], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+fn payment_requests(
+    conn: &Connection,
+    chain_id: u64,
+    status: Option<&str>,
+) -> Result<Vec<PaymentRequestRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT request_id, wallet_name, to_address, counterparty_name, counterparty_address,
+                amount_wei, uri, status, created_at, settled_at
+         FROM payment_requests WHERE chain_id = ?1 AND (?2 IS NULL OR status = ?2)
+         ORDER BY request_id DESC",
+    )?;
+    let rows = stmt
+        .query_map(params![chain_id as i64, status], |r| {
+            Ok(PaymentRequestRow {
+                id: r.get(0)?,
+                wallet_name: clean(r.get(1)?),
+                to_address: r.get(2)?,
+                counterparty_name: clean_opt(r.get(3)?),
+                counterparty_address: r.get(4)?,
+                amount_wei: r.get(5)?,
+                uri: r.get(6)?,
+                status: r.get(7)?,
+                created_at: r.get(8)?,
+                settled_at: r.get(9)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
@@ -1850,6 +2241,7 @@ mod tests {
                 gas_used: 21_000,
                 gas_price_wei: Some(U256::from(2u64)),
                 success: true,
+                raw: None,
             },
             Some(21_000),
             Some(U256::from(3u64)),
@@ -1870,6 +2262,7 @@ mod tests {
                     gas_used: 21_000,
                     gas_price_wei: None,
                     success: false,
+                    raw: None,
                 },
                 None,
                 None,
@@ -1972,6 +2365,7 @@ mod tests {
             gas_used: 1,
             gas_price_wei: None,
             success: true,
+            raw: None,
         };
         w.settle(&id, &receipt, None, None).unwrap();
         assert!(
@@ -2194,6 +2588,84 @@ mod tests {
         }
     }
 
+    /// A v6 history gains `payment_requests`; a request is listed, looked for, then settled
+    /// once.
+    #[test]
+    fn a_v6_history_migrates_to_v7_and_settles_a_request_once() {
+        let path = temp_path("v6");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            migrate(&conn).unwrap();
+            conn.execute_batch(&format!(
+                "{V4} {V5} {V6} PRAGMA user_version = {V6_VERSION};"
+            ))
+            .unwrap();
+        }
+        let mut w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
+        w.add_request(&NewRequest {
+            run_id: "r1",
+            requested_at: 1,
+            intent: "request",
+            sha256: "00",
+            approver: None,
+            meta: &[],
+        })
+        .unwrap();
+        let new = NewPaymentRequest {
+            run_id: "r1",
+            chain_id: 31337,
+            wallet_name: "savings",
+            to_address: Address::with_last_byte(1),
+            counterparty_name: Some("alice"),
+            counterparty_address: Address::with_last_byte(2),
+            amount_wei: U256::from(1_500_000_000u64),
+            uri: "ethereum:0x01@31337?value=1500000000",
+        };
+        let first = w.add_payment_request(&new).unwrap();
+        let second = w.add_payment_request(&new).unwrap();
+        let open = w.payment_requests(31337, Some("pending")).unwrap();
+        assert_eq!(
+            open.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [second, first]
+        );
+        assert_eq!(
+            open[1].counterparty_address,
+            format!("{:#x}", Address::with_last_byte(2))
+        );
+        let gwei: i64 = w
+            .conn
+            .query_row(
+                "SELECT amount_gwei FROM payment_requests WHERE request_id = ?1",
+                [first],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gwei, 2, "rounded up");
+
+        assert!(w.settle_payment_request(31337, first, "paid").unwrap());
+        assert!(!w.settle_payment_request(31337, first, "cancelled").unwrap());
+        assert!(
+            !w.settle_payment_request(1, second, "cancelled").unwrap(),
+            "other chain"
+        );
+        assert!(
+            w.settle_payment_request(31337, second, "cancelled")
+                .unwrap()
+        );
+        let rows = Reader::open(&path)
+            .unwrap()
+            .payment_requests(31337, None)
+            .unwrap();
+        let status: Vec<&str> = rows.iter().map(|r| r.status.as_str()).collect();
+        assert_eq!(status, ["cancelled", "paid"]);
+        assert!(rows.iter().all(|r| r.settled_at.is_some()));
+        // The schema refuses any other status.
+        let third = w.add_payment_request(&new).unwrap();
+        assert!(w.settle_payment_request(31337, third, "lost").is_err());
+    }
+
     #[test]
     fn a_v3_history_migrates_to_v4() {
         let path = temp_path("v3");
@@ -2396,6 +2868,120 @@ mod tests {
                 .reserved(31337, alice, at(20_008))
                 .unwrap(),
             U256::from(100u64)
+        );
+    }
+    #[test]
+    fn receipts_node_errors_and_responses_are_kept() {
+        let path = temp_path("v7-logs");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = vec![DEFAULT_TAG.to_string()];
+        let id = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
+        let hash = format!("0x{}", "d".repeat(64));
+        let raw = format!(r#"{{"transactionHash":"{hash}","status":"0x1","blockNumber":"0x7"}}"#);
+        let receipt = Receipt {
+            tx_hash: hash.clone(),
+            block: 7,
+            gas_used: 21_000,
+            gas_price_wei: None,
+            success: true,
+            raw: Some(raw.clone()),
+        };
+        w.settle(&id, &receipt, None, None).unwrap();
+
+        // A refused speed-up of the same payment is found through its first hash.
+        let bumped = format!("0x{}", "e".repeat(64));
+        w.add_broadcast(&hash, &hash, "original", "0x01").unwrap();
+        w.add_broadcast(&hash, &bumped, "speed_up", "0x02").unwrap();
+        let long = "x".repeat(MAX_LOGGED_MESSAGE + 100);
+        w.node_error(11_155_111, Some(&bumped), None, "speed_up", &long)
+            .unwrap();
+        w.node_error(
+            11_155_111,
+            None,
+            Some("run-test"),
+            "payment",
+            "nonce too low",
+        )
+        .unwrap();
+
+        let runs = vec!["run-test".to_string()];
+        let base = NewResponse {
+            re: "c2",
+            kind: "submit",
+            run_ids: &runs,
+            peer: Some("tester"),
+            ok: true,
+            code: "ok",
+            message: "sent 1 payment(s)",
+            data: &serde_json::json!({"txs": []}),
+        };
+        w.add_response(&base).unwrap();
+        let big = serde_json::json!({"blob": "y".repeat(MAX_LOGGED_DATA)});
+        w.add_response(&NewResponse {
+            re: "c3",
+            ok: false,
+            code: "refused",
+            message: "no",
+            data: &big,
+            ..base
+        })
+        .unwrap();
+
+        let r = Reader::open(&path).unwrap();
+        assert_eq!(
+            r.receipt_json(&hash).unwrap().as_deref(),
+            Some(raw.as_str())
+        );
+        assert_eq!(r.receipt_json(&bumped).unwrap(), None);
+        let errors = r.node_errors(&hash).unwrap();
+        assert_eq!(errors.len(), 1, "only the errors of this payment's hashes");
+        assert_eq!(errors[0].stage, "speed_up");
+        assert_eq!(errors[0].message.len(), MAX_LOGGED_MESSAGE, "bounded");
+        assert!(errors[0].at_utc.contains('-'));
+
+        let responses = r.responses(0).unwrap();
+        assert_eq!(responses.len(), 2);
+        assert_eq!(
+            (
+                responses[0].re.as_str(),
+                responses[0].code.as_str(),
+                responses[0].truncated
+            ),
+            ("c3", "refused", true),
+            "newest first; an oversized data is dropped, not cut"
+        );
+        assert_eq!(responses[1].run_ids, runs);
+        assert!(responses[1].ok && !responses[1].truncated);
+        let kept: Option<String> = r
+            .conn
+            .query_row("SELECT data FROM responses WHERE re = 'c3'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, None);
+    }
+
+    #[test]
+    fn a_v7_history_gains_the_v8_tables() {
+        let path = temp_path("v7-to-v8");
+        drop(Writer::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        }
+        let w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
+        drop(w);
+        assert!(
+            Reader::open(&path)
+                .unwrap()
+                .responses(5)
+                .unwrap()
+                .is_empty()
         );
     }
 }

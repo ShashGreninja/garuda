@@ -11,7 +11,7 @@ use clap::Subcommand;
 
 use crate::input::{self, fmt_eth};
 use crate::storage;
-use crate::store::{Payee, Payer, Store};
+use crate::store::{AccessMode, Payee, Payer, Store};
 use crate::{password, prompt};
 
 #[derive(Subcommand)]
@@ -155,6 +155,7 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
                 address: input::address(&address)?,
                 tx_cap_wei: optional_eth(tx_cap)?,
                 weekly_cap_wei: optional_eth(weekly_cap)?,
+                ens: None,
             };
             let saved = format!("Saved payee \"{}\" = {}", payee.name, payee.address);
             save_new_payee(&mut store, payee)?;
@@ -250,6 +251,15 @@ pub fn password(cmd: PasswordCmd, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// No policy password: only the engine user or root can run this against the engine's store.
+pub fn access_mode(mode: AccessMode, path: &Path) -> Result<()> {
+    let mut store = Store::open(path)?;
+    store.data.access_mode = mode;
+    store.save()?;
+    println!("Access mode: {}.", format!("{mode:?}").to_lowercase());
+    Ok(())
+}
+
 pub fn tag(cmd: TagCmd, db: &Path) -> Result<()> {
     match cmd {
         TagCmd::Add { name } => {
@@ -326,6 +336,7 @@ pub fn clear_pending(network: &str, path: &Path) -> Result<()> {
         gas_used: 0,
         gas_price_wei: None,
         success: paid,
+        raw: None,
     };
     for e in pending {
         let who = store.data.payee_by_address(e.payee).map_or_else(

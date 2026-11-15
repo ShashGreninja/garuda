@@ -256,7 +256,7 @@ pub(super) fn send_all(
         let hash = cast::raw_tx_hash(raw)?;
         history.add_broadcast(&hash, &hash, "original", raw)?;
         history.set_meta(&tx_key(&hash), &record.to_string())?;
-        if let Err(e) = cast::publish(net, raw) {
+        if let Err(e) = super::publish(net, history, raw, None, "recurring") {
             if let Ok(false) = cast::knows_tx(net, &hash) {
                 history.drop_broadcast(&hash)?;
                 return Err(stop("not_sent", format!("{what}: {e:#}")));
@@ -361,7 +361,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             .collect(),
         tags: Vec::new(),
     };
-    let mut txs = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net)?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {
@@ -389,7 +389,8 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             count: m.cycles,
         })
         .collect();
-    let mut schedule = Vec::new();
+    // How each ENS name was resolved (D106) goes first on either method's card.
+    let mut schedule = ens_lines;
     let mut lifetime = U256::ZERO;
     for (m, t) in file.mandates.iter().zip(&txs) {
         let all = m.amount_wei.saturating_mul(U256::from(m.cycles));
@@ -1036,6 +1037,9 @@ fn apply(
             *n - 1
         };
         let receipt = cast::receipt(net, &l.tx_hash).ok();
+        if let Some(r) = &receipt {
+            history.save_receipt(net.chain_id, r);
+        }
         let row = storage::MandateRow {
             chain_id: net.chain_id,
             payer_address: payer_hex.clone(),
@@ -1079,7 +1083,11 @@ fn apply(
             _ => return Ok(0),
         };
         let rec = record_of(history, &l.tx_hash)?;
-        let cost = cast::receipt(net, &l.tx_hash).ok().map(|r| gas_cost(&r));
+        let receipt = cast::receipt(net, &l.tx_hash).ok();
+        if let Some(r) = &receipt {
+            history.save_receipt(net.chain_id, r);
+        }
+        let cost = receipt.as_ref().map(gas_cost);
         history.mandate_event(
             key,
             id,
