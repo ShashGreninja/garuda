@@ -1,0 +1,110 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>AI Wallet</title>
+    <style>
+        body {
+            font: 13px system-ui, sans-serif;
+            margin: 0;
+            padding: 8px;
+        }
+
+        #status {
+            background: #0891b2;
+            color: #fff;
+            padding: 4px 8px;
+            margin-bottom: 8px;
+        }
+
+        #out {
+            height: 220px;
+            overflow: auto;
+            border: 1px solid #999;
+            padding: 4px;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+
+        .err {
+            color: #c00;
+        }
+
+        .ok {
+            color: #070;
+        }
+
+        .note {
+            color: #666;
+        }
+
+        button {
+            margin: 2px;
+        }
+
+        textarea {
+            width: 100%;
+            height: 110px;
+            box-sizing: border-box;
+            font-family: monospace;
+        }
+
+        #modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, .45);
+            display: none;
+        }
+
+        #modal.open {
+            display: block;
+        }
+
+        #box {
+            background: #fff;
+            margin: 16px 8px;
+            padding: 12px;
+            border: 2px solid #d4a000;
+            max-height: 85vh;
+            overflow: auto;
+        }
+
+        #box input {
+            width: 100%;
+            box-sizing: border-box;
+            margin: 4px 0;
+        }
+
+        #box .line {
+            white-space: pre-wrap;
+            margin: 2px 0;
+        }
+
+        #box .bad {
+            color: #c00;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="status">connecting…</div>
+    <div>
+        <button data-what="directory">directory</button>
+        <button data-what="caps">caps</button>
+        <button data-what="tags">tags</button>
+        <button data-what="mandates">mandates</button>
+        <button data-what="pending">pending</button>
+        <button data-what="log">log</button>
+    </div>
+    <div id="out"></div>
+    <p>Pipeline output (JSON, e.g. from pipeline-outputs/valid):</p>
+    <textarea id="req" spellcheck="false"></textarea>
+    <button id="submit">Submit</button>
+    <div id="modal">
+        <div id="box"></div>
+    </div>
+    <script src="panel.js"></script>
+</body>
+
+</html>
