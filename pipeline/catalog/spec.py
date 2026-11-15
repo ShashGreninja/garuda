@@ -174,6 +174,7 @@ class ToolSpec:
     doc: str
     available: bool = True
     untrusted_output: bool = False
+    condition: bool = False   # a read handle: only `if <handle> <op> <literal>:` may use it (D50)
 
 
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in (
@@ -191,7 +192,19 @@ TOOLS: dict[str, ToolSpec] = {t.name: t for t in (
              "with qllm_extract like a document. You never see its content or its address.",
              untrusted_output=True),
     ToolSpec("today", "today()", "str YYYY-MM-DD", "Today's date (UTC)."),
+    ToolSpec("read_balance", 'read_balance("savings")', "condition handle",
+             "A wallet's balance in ETH (leave the wallet out for the default one).", condition=True),
+    ToolSpec("weekly_left", 'weekly_left("alice")', "condition handle",
+             "What is left of a payee's weekly cap this week, in ETH.", condition=True),
+    ToolSpec("insight_value", 'insight_value("SELECT COUNT(*) FROM transactions")', "condition handle",
+             "The first cell of one SELECT over ENGINE SCHEMA (*_gwei columns are read in ETH).", condition=True),
 )}
+# The arguments of each condition handle: (name, field kind), checked by the gate like intent fields.
+CONDITION_ARGS: dict[str, tuple[str, str, str]] = {
+    "read_balance": ("balance", "wallet", "payer"),
+    "weekly_left": ("weekly_left", "payee", "payee"),
+    "insight_value": ("sql", "sql", "free"),
+}
 
 # Field types the P-LLM may use in a schema for qllm_extract (interpreter/schema_types.py).
 SCHEMA_TYPES = {
@@ -225,13 +238,24 @@ def render(available_only: bool = True) -> str:
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():
+        if t.condition:
+            continue
         if available_only and not t.available:
             out.append(f"- {t.name}: not available yet (never call it)")
             continue
         out.append(f"- {t.signature} -> {t.returns}: {t.doc}")
     out.append("")
+    out.append("CONDITIONS (if/else on a value only the wallet sees; you never learn it):")
+    out.append("  if <handle> <op> <number>:   (op is >, >=, <, <=, == or !=; then an optional else:)")
+    for t in TOOLS.values():
+        if t.condition:
+            out.append(f"- {t.signature}: {t.doc}")
+    out.append("  A handle is used only directly in an if test, compared with a number you write. Both branches "
+               "are planned now; the wallet reads the value and runs one. Variables set inside a branch end with "
+               "it. Every request in a branch counts toward the 8.")
+    out.append("")
     out.append("SCHEMA FIELD TYPES (for qllm_extract): " + "; ".join(f"{k}: {v}" for k, v in SCHEMA_TYPES.items()))
     return "\n".join(out)
 
 
-__all__ = ["CONFIG_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]
+__all__ = ["CONDITION_ARGS", "CONFIG_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]
