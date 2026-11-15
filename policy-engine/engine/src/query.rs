@@ -33,6 +33,9 @@ const TABLES: &[&str] = &[
     "requests",
     "request_meta",
     "payee_tags",
+    "receipts",
+    "node_errors",
+    "responses",
     "payment_requests",
 ];
 
@@ -120,7 +123,13 @@ Payment requests (money the user asked someone to send them; nothing in transact
 payment_requests: request_id, wallet_name and to_address (the user's wallet that receives), \
 counterparty_name and counterparty_address (who was asked), amount_wei and amount_gwei, uri, status \
 pending/paid/cancelled (paid is what the user said, not checked on chain), created_at and settled_at (when it was marked). \
-Join requests on run_id.";
+Join requests on run_id.
+What the chain and the engine answered: receipts holds each mined transaction's receipt JSON by \
+tx_hash (raw text as the node printed it; JSON functions aren't available, so join on tx_hash and use \
+the transactions columns for figures). node_errors holds what the node said when it refused a \
+broadcast (tx_hash, run_id, stage, message, at). responses holds every answer the engine sent for a \
+request (re, kind submit/sequence/admin, run_ids as a JSON array of requests.run_id, ok, code, message, \
+data as JSON text or NULL when truncated, at).";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
 /// Fails unless the user allowed pipeline reads, or only the setgid wallet can connect (D93).
@@ -203,9 +212,23 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 .into_iter()
                 .map(|a| json!({"filename": a.filename, "filetype": a.filetype, "sha256": a.sha256, "size": a.size}))
                 .collect();
-            json!({"transaction": row, "attachments": files, "same_transaction": rows})
+            // What the chain answered, readable (D103); the raw JSON stays in `receipts`.
+            let (receipt, errors) =
+                crate::log::outcome(&reader, row.tx_hash.as_deref().unwrap_or(hash))?;
+            let errors: Vec<Value> = errors
+                .iter()
+                .map(|e| {
+                    let mut v = json!(e);
+                    v["line"] = json!(crate::log::error_line(e));
+                    v
+                })
+                .collect();
+            json!({"transaction": row, "attachments": files, "same_transaction": rows, "receipt": receipt, "node_errors": errors})
         }
         Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
+        Query::Responses { limit } => {
+            serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
+        }
         Query::Pending => {
             serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
                 status: Some("pending".into()),
@@ -283,6 +306,10 @@ pub fn status(
                         .find(|q| &q.name == n)
                         .map(|q| q.address)
                         .with_context(|| format!("no payee called \"{n}\"")),
+                    PayeeRef::Ens(n) => data
+                        .payee_by_ens(n)
+                        .map(|q| q.address)
+                        .with_context(|| format!("no payee was saved from {n}")),
                 })
                 .collect::<Result<_>>()?,
         )
@@ -710,6 +737,7 @@ mod tests {
             address: a,
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
+            ens: None,
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {

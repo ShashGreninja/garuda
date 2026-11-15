@@ -229,7 +229,8 @@ mod tests {
                 "counterparty",
             ),
             (
-                r#""wallet":"savings","counterparty":"alice.eth","amount":"1""#.into(),
+                // `alice.eth` is an ENS counterparty since D106; other suffixes still aren't.
+                r#""wallet":"savings","counterparty":"alice.xyz","amount":"1""#.into(),
                 "counterparty",
             ),
             (

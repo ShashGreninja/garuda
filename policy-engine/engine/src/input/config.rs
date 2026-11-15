@@ -20,9 +20,12 @@ struct Raw {
 #[derive(Deserialize)]
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 enum RawChange {
+    /// `address` or `ens`, exactly one. With `ens`, `name` may be left out: it is then the
+    /// name's first label (D106).
     PayeeAdd {
-        name: String,
-        address: String,
+        name: Option<String>,
+        address: Option<String>,
+        ens: Option<String>,
         tx_cap: Option<String>,
         weekly_cap: Option<String>,
     },
@@ -84,14 +87,40 @@ pub fn parse(json: &str) -> Result<Request> {
                 RawChange::PayeeAdd {
                     name,
                     address,
+                    ens,
                     tx_cap,
                     weekly_cap,
-                } => ConfigChange::PayeeAdd {
-                    name: super::name(&name)?,
-                    address: super::address(&address)?,
-                    tx_cap_wei: eth(tx_cap).context("tx_cap")?,
-                    weekly_cap_wei: eth(weekly_cap).context("weekly_cap")?,
-                },
+                } => {
+                    let (tx_cap_wei, weekly_cap_wei) = (
+                        eth(tx_cap).context("tx_cap")?,
+                        eth(weekly_cap).context("weekly_cap")?,
+                    );
+                    match (address, ens) {
+                        (Some(address), None) => ConfigChange::PayeeAdd {
+                            name: super::name(name.as_deref().context("payee_add needs name")?)?,
+                            address: super::address(&address)?,
+                            tx_cap_wei,
+                            weekly_cap_wei,
+                            ens: None,
+                        },
+                        (None, Some(ens)) => {
+                            let ens = crate::ens::name(&ens).context("ens")?;
+                            let name = match name {
+                                Some(n) => super::name(&n).context("name")?,
+                                None => super::name(crate::ens::label(&ens)).with_context(|| {
+                                    format!("{ens}'s first label can't be a payee name; give one with name")
+                                })?,
+                            };
+                            ConfigChange::PayeeAddEns {
+                                name,
+                                ens,
+                                tx_cap_wei,
+                                weekly_cap_wei,
+                            }
+                        }
+                        _ => bail!("payee_add takes address or ens, exactly one"),
+                    }
+                }
                 RawChange::PayeeSetCap {
                     name,
                     tx_cap,
@@ -189,6 +218,30 @@ mod tests {
                 {{"change":"tag_add","name":"rent"}}]"#
         ))
         .unwrap();
+        let ens = |change: &str| cfg(&format!("[{change}]"));
+        let r = ens(r#"{"change":"payee_add","ens":"Pay.Alice.eth"}"#).unwrap();
+        assert_eq!(
+            r[0],
+            ConfigChange::PayeeAddEns {
+                name: "pay".into(),
+                ens: "pay.alice.eth".into(),
+                tx_cap_wei: None,
+                weekly_cap_wei: None,
+            },
+            "the name defaults to the first label"
+        );
+        assert!(ens(r#"{"change":"payee_add","ens":"alice.eth","address":"0x0000000000000000000000000000000000000001"}"#).is_err());
+        assert!(ens(r#"{"change":"payee_add","name":"alice"}"#).is_err());
+        assert!(ens(r#"{"change":"payee_add","ens":"alice.xyz"}"#).is_err());
+        // A first label over 32 characters can't be the payee's name: one is asked for.
+        let long = format!(r#"{{"change":"payee_add","ens":"{}.eth"}}"#, "a".repeat(40));
+        let e = format!("{:#}", ens(&long).unwrap_err());
+        assert!(e.contains("give one with name"), "{e}");
+        let named = format!(
+            r#"{{"change":"payee_add","name":"al","ens":"{}.eth"}}"#,
+            "a".repeat(40)
+        );
+        assert!(ens(&named).is_ok());
         assert_eq!(
             c[0],
             ConfigChange::PayeeAdd {
@@ -196,6 +249,7 @@ mod tests {
                 address: Address::with_last_byte(1),
                 tx_cap_wei: None,
                 weekly_cap_wei: Some(U256::from(5u64) * U256::from(10u64).pow(U256::from(17u64))),
+                ens: None,
             }
         );
         assert_eq!(

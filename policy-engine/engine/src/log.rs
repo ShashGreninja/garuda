@@ -7,9 +7,12 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 
-use crate::storage::{self, AttachmentRow, Filter, Reader, TxRow};
+use crate::input::{fmt_eth, fmt_units};
+use crate::storage::{self, AttachmentRow, Filter, NodeError, Reader, TxRow};
 use crate::{cast, password, store};
 
 #[derive(clap::Args, Debug)]
@@ -68,16 +71,31 @@ pub fn run(args: LogArgs, db: &Path) -> Result<()> {
             return Ok(());
         };
         let attachments = reader.attachments(&row.tx_id)?;
+        let (receipt, errors) = outcome(&reader, row.tx_hash.as_deref().unwrap_or(hash))?;
         if args.json {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "transaction": row,
                     "attachments": attachments,
+                    "receipt": receipt,
+                    "node_errors": errors,
                 }))?
             );
         } else {
             print_story(&row, &attachments);
+            if !receipt.is_empty() {
+                println!("  receipt");
+                for l in &receipt {
+                    println!("    {l}");
+                }
+            }
+            if !errors.is_empty() {
+                println!("  node errors");
+                for e in &errors {
+                    println!("    {}", error_line(e));
+                }
+            }
         }
         return Ok(());
     }
@@ -438,6 +456,110 @@ pub fn summary(
     s + "."
 }
 
+/// A saved receipt in a few plain lines (D103), read from its JSON alone: the outcome, the
+/// block, what the gas cost, who sent it where, and what it created or logged. Fields the
+/// node left out are left out. Engine-written, so a client may show them as they are.
+pub fn receipt_lines(raw: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        return vec!["The saved receipt can't be read.".into()];
+    };
+    let qty = |k: &str| v.get(k).and_then(quantity);
+    let addr = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| s.starts_with("0x"))
+    };
+    let status = match qty("status") {
+        Some(s) if s == U256::from(1u64) => "succeeded",
+        Some(s) if s.is_zero() => "reverted, so no value moved",
+        _ => "with no status",
+    };
+    let mut out = vec![match qty("blockNumber") {
+        Some(b) => format!("Mined in block {}, {status}.", grouped(b)),
+        None => format!("Receipt {status}."),
+    }];
+    if let Some(used) = qty("gasUsed") {
+        out.push(match qty("effectiveGasPrice").or_else(|| qty("gasPrice")) {
+            Some(p) => format!(
+                "Gas: {} used at {} gwei, a fee of {} ETH.",
+                grouped(used),
+                fmt_units(p, 9),
+                fmt_eth(used.saturating_mul(p))
+            ),
+            None => format!("Gas: {} used.", grouped(used)),
+        });
+    }
+    match (addr("from"), addr("to")) {
+        (Some(f), Some(t)) => out.push(format!("From {f} to {t}.")),
+        (Some(f), None) => out.push(format!("From {f}.")),
+        _ => {}
+    }
+    if let Some(c) = addr("contractAddress") {
+        out.push(format!("Created the contract {c}."));
+    }
+    // The RPC is untrusted: a huge `type` must not panic.
+    let kind = qty("type").map(|t| match u64::try_from(t).unwrap_or(u64::MAX) {
+        0 => "legacy".to_string(),
+        1 => "access list (type 1)".to_string(),
+        2 => "EIP-1559 (type 2)".to_string(),
+        3 => "blob (type 3)".to_string(),
+        4 => "EIP-7702 set code (type 4)".to_string(),
+        n => format!("type {n}"),
+    });
+    let logs = v.get("logs").and_then(Value::as_array).map(Vec::len);
+    let logs = logs.map(|n| match n {
+        1 => "1 log entry".to_string(),
+        n => format!("{n} log entries"),
+    });
+    match (kind, logs) {
+        (Some(k), Some(l)) => out.push(format!("Kind: {k}, {l}.")),
+        (Some(k), None) => out.push(format!("Kind: {k}.")),
+        (None, Some(l)) => out.push(format!("{l}.")),
+        (None, None) => {}
+    }
+    out
+}
+
+/// What the chain answered for `hash` (D103): its receipt as plain lines (empty when none was
+/// saved) and the node's errors for it and its speed-ups or cancels.
+pub fn outcome(reader: &Reader, hash: &str) -> Result<(Vec<String>, Vec<NodeError>)> {
+    let receipt = reader
+        .receipt_json(hash)?
+        .map(|raw| receipt_lines(&raw))
+        .unwrap_or_default();
+    Ok((receipt, reader.node_errors(hash)?))
+}
+
+/// A node error in one line (D103).
+pub fn error_line(e: &NodeError) -> String {
+    format!("{} UTC, {}: {}", e.at_utc, e.stage, e.message)
+}
+
+/// A receipt quantity: a `0x` hex string (the RPC's form), a decimal string or a number.
+fn quantity(v: &Value) -> Option<U256> {
+    match v {
+        Value::String(s) => match s.strip_prefix("0x") {
+            Some(h) => U256::from_str_radix(h, 16).ok(),
+            None => U256::from_str_radix(s, 10).ok(),
+        },
+        Value::Number(n) => n.as_u64().map(U256::from),
+        _ => None,
+    }
+}
+
+/// `1234567` as `1,234,567`.
+fn grouped(n: U256) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Used by `tag list` output and tests.
 pub fn sorted_tags(tags: &[String]) -> Vec<String> {
     tags.iter()
@@ -602,6 +724,36 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
+    }
+
+    #[test]
+    fn a_receipt_reads_as_plain_lines() {
+        let raw = r#"{"status":"0x1","blockNumber":"0x12d687","gasUsed":"0x5208",
+            "effectiveGasPrice":"0x3b9aca00","from":"0x1111111111111111111111111111111111111111",
+            "to":"0x2222222222222222222222222222222222222222","contractAddress":null,
+            "type":"0x2","logs":[]}"#;
+        assert_eq!(
+            receipt_lines(raw),
+            vec![
+                "Mined in block 1,234,567, succeeded.",
+                "Gas: 21,000 used at 1 gwei, a fee of 0.000021 ETH.",
+                "From 0x1111111111111111111111111111111111111111 to 0x2222222222222222222222222222222222222222.",
+                "Kind: EIP-1559 (type 2), 0 log entries.",
+            ]
+        );
+        let reverted = receipt_lines(
+            r#"{"status":"0x0","gasUsed":21000,"type":"0xffffffffffffffffffffffff"}"#,
+        );
+        assert_eq!(reverted[0], "Receipt reverted, so no value moved.");
+        assert_eq!(reverted[1], "Gas: 21,000 used.");
+        assert!(
+            reverted[2].starts_with("Kind: type "),
+            "a huge type is not a panic"
+        );
+        assert_eq!(
+            receipt_lines("not json"),
+            vec!["The saved receipt can't be read."]
+        );
     }
 }

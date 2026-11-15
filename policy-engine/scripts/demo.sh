@@ -51,7 +51,7 @@ else
     [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE" >&2; exit 1; }
 fi
 
-echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
+echo "Choose the policy password (it guards caps and settings; at least 4 characters)."
 HOME="$DEMO/engine" "$BIN/policy-engine" --store "$DEMO/engine/store.json" password set
 
 HOME="$DEMO/engine" "$BIN/policy-engine" \

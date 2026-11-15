@@ -409,6 +409,7 @@ fn parse_sent(text: &str) -> Result<Sent> {
             gas_used: json_u64(get("gasUsed")?)?,
             gas_price_wei: None,
             success: json_u64(get("status")?)? != 0,
+            raw: Some(text.trim().to_string()),
         },
         contract,
     })

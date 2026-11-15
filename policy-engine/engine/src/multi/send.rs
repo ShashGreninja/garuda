@@ -500,6 +500,7 @@ pub fn ledger_receipt(o: &Outcome) -> Option<Receipt> {
         gas_used: 0,
         gas_price_wei: None,
         success,
+        raw: None,
     };
     match o {
         Outcome::Paid { hash } => Some(r(hash, true)),
@@ -582,6 +583,7 @@ mod tests {
                     gas_used: 1,
                     gas_price_wei: None,
                     success,
+                    raw: None,
                 },
                 logs,
             },

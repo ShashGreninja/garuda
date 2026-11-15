@@ -72,6 +72,9 @@ pub enum Declared {
         rpc: Option<String>,
         url: Option<String>,
     },
+    /// Add a wallet from a keystore the user picks, or create one (D105). Only the name comes
+    /// from the request: the file, the passwords and the key never do.
+    Wallet { action: String, name: String },
     /// A `config` request holding a change kind that is declared but not live.
     ConfigChange { change: &'static str },
     /// A payment in an asset other than ETH.
@@ -91,6 +94,7 @@ impl Declared {
             Declared::Deposit { .. } => "deposit",
             Declared::TxControl { .. } => "tx_control",
             Declared::Network { .. } => "network",
+            Declared::Wallet { .. } => "wallet",
             Declared::ConfigChange { .. } => "config",
             Declared::Asset { .. } => "pay",
             Declared::RecurringTags => "recurring",
@@ -150,6 +154,16 @@ pub enum ConfigChange {
     PayeeAdd {
         name: String,
         address: Address,
+        tx_cap_wei: Option<U256>,
+        weekly_cap_wei: Option<U256>,
+        /// The ENS name the address was looked up from, kept with the payee (D106).
+        ens: Option<String>,
+    },
+    /// `payee_add` with `ens` instead of `address`: the daemon looks it up on Sepolia and
+    /// turns it into a `PayeeAdd` before the confirm (D106).
+    PayeeAddEns {
+        name: String,
+        ens: String,
         tx_cap_wei: Option<U256>,
         weekly_cap_wei: Option<U256>,
     },
@@ -259,6 +273,8 @@ pub enum Every {
 pub enum PayeeRef {
     Name(String),
     Address(Address),
+    /// An ASCII `.eth` name (`ens::name`), looked up on Sepolia only unless saved (D106).
+    Ens(String),
 }
 
 /// A transaction with every name resolved and every cap number filled in.
@@ -322,4 +338,7 @@ pub struct Receipt {
     pub gas_price_wei: Option<U256>,
     /// False when the transaction was mined but reverted.
     pub success: bool,
+    /// The receipt JSON as the node or cast printed it, when it came from one (D103). Stored
+    /// in the history's `receipts` table; never parsed again for policy.
+    pub raw: Option<String>,
 }
