@@ -115,9 +115,9 @@ enum Kind {
 }
 
 enum Ctx {
-    Directory,
+    /// `query context`: names only, never an address (D108).
+    Context,
     Schema,
-    Tags,
     /// The side panel's latest payments.
     History,
 }
@@ -166,9 +166,9 @@ struct App {
     model: Option<llm::Backend>,
     /// Recent turns sent to the model with each request.
     history: Vec<Value>,
-    directory: Value,
+    /// The model's grounding: `query context` (names only).
+    context: Value,
     schema: Value,
-    tags: Value,
     thinking: bool,
     /// Attached files: shown to the model (text ones) and sent with the next payment.
     files: Vec<Attachment>,
@@ -213,9 +213,8 @@ impl App {
             tx,
             model,
             history: Vec::new(),
-            directory: Value::Null,
+            context: Value::Null,
             schema: Value::Null,
-            tags: Value::Null,
             thinking: false,
             files: Vec::new(),
             files_sent: false,
@@ -405,7 +404,7 @@ impl App {
         };
         let mut messages = vec![json!({
             "role": "system",
-            "content": llm::system(&self.directory, &self.schema, &self.tags, self.payer.as_deref()),
+            "content": llm::system(&self.context, &self.schema, self.payer.as_deref()),
         })];
         messages.extend(self.history.iter().cloned());
         let mut content = text.to_string();
@@ -659,22 +658,17 @@ impl App {
                 });
                 // The model's context: refreshed on every `ready` (after each change).
                 if self.model.is_some() && pipeline_reads {
-                    self.send(Kind::Context(Ctx::Directory), |id| ToEngine::Query {
+                    self.send(Kind::Context(Ctx::Context), |id| ToEngine::Query {
                         id,
-                        query: Query::Directory,
+                        query: Query::Context,
                     });
                     self.send(Kind::Context(Ctx::Schema), |id| ToEngine::Query {
                         id,
                         query: Query::Schema,
                     });
-                    self.send(Kind::Context(Ctx::Tags), |id| ToEngine::Query {
-                        id,
-                        query: Query::Tags,
-                    });
                 } else {
-                    self.directory = Value::Null;
+                    self.context = Value::Null;
                     self.schema = Value::Null;
-                    self.tags = Value::Null;
                 }
                 self.refresh();
             }
@@ -751,9 +745,8 @@ impl App {
                 if let Some(Kind::Context(which)) = kind {
                     let data = if ok { data } else { Value::Null };
                     match which {
-                        Ctx::Directory => self.directory = data,
+                        Ctx::Context => self.context = data,
                         Ctx::Schema => self.schema = data,
-                        Ctx::Tags => self.tags = data,
                         Ctx::History => self.rows = data,
                     }
                     return;

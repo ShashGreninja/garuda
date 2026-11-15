@@ -235,9 +235,10 @@ fn is_loopback(url: &str) -> bool {
 }
 
 /// The instructions for turning a request into pipeline outputs (docs/PIPELINE-OUTPUT.md
-/// section 3). `directory`, `schema` and `tags` are the engine's answers to those queries,
-/// or null while pipeline reads are off.
-pub fn system(directory: &Value, schema: &Value, tags: &Value, payer: Option<&str>) -> String {
+/// section 3). `context` and `schema` are the engine's answers to `query context` (names only:
+/// wallets, payees with their linked tag, tags, networks, mandate labels; never an address,
+/// D108) and `query schema`, or null while pipeline reads are off.
+pub fn system(context: &Value, schema: &Value, payer: Option<&str>) -> String {
     let known = |v: &Value| {
         if v.is_null() {
             "(not available: pipeline reads are off; the user can type `allow reads`)".to_string()
@@ -295,12 +296,10 @@ Rules:
 - If something needed is missing or unclear, use "chat" to ask. Passwords, allowing reads, adding wallets, the batching mode, the watchdog, clearing pending payments, rotating the executor and calibrating are commands the user types themselves; tell them the command (`set password`, `allow reads`, `add wallet <name> <keystore file>`, `batch mode A|B|B.1|B.2`, `watchdog on|off`, `clear pending`). A new RPC provider's URL may hold an API key, so the user adds it themselves with `rpc add <network> <name> <url>`; `rpcs` lists the providers.
 
 Default wallet: {}
-Saved wallets and payees: {}
-Existing tags: {}
+Saved names (wallets, payees with their linked tag, existing tags, networks and their providers, recurring payments, pending count): {}
 History schema: {}"#,
         payer.unwrap_or("(none yet)"),
-        known(directory),
-        known(tags),
+        known(context),
         known(schema),
         today = crate::pipeline::today(),
     )
@@ -505,9 +504,8 @@ mod tests {
         let g = Backend::from_env()
             .unwrap()
             .expect("no model: set WALLET_MODE=dev and a Groq key, or LLM_BACKEND=zkapi");
-        let dir = json!({"payers": [{"name": "savings", "address": "0x0000000000000000000000000000000000000001"}],
-                         "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}]});
-        let sys = json!({"role": "system", "content": system(&dir, &Value::Null, &Value::Null, Some("savings"))});
+        let sys =
+            json!({"role": "system", "content": system(&context(), &Value::Null, Some("savings"))});
         let ask = |text: &str| {
             let content = g
                 .chat(
@@ -651,6 +649,25 @@ mod tests {
         ] {
             assert!(matches!(reply(bad, None), Reply::Chat(_)), "{bad}");
         }
+    }
+
+    /// What `query context` answers (engine `query::context`): names only.
+    fn context() -> Value {
+        json!({"wallets": ["savings"], "payees": [{"name": "vinay", "tag": "rent"}],
+               "tags": ["rent"], "network": "sepolia", "rpc": "publicnode",
+               "networks": [{"name": "sepolia", "rpcs": ["publicnode"]}],
+               "mandates": ["vinay #1: 0.01 ETH/month from savings, active"], "pending": 0})
+    }
+
+    #[test]
+    fn the_model_is_told_names_never_addresses() {
+        let s = system(&context(), &Value::Null, Some("savings"));
+        assert!(s.contains("\"vinay\"") && s.contains("rent"), "{s}");
+        // Only the prompt's own examples hold "0x": no saved address reaches the model.
+        let rest = s.replace("0x address", "").replace("\"0x...\"", "");
+        assert!(!rest.contains("0x"), "{rest}");
+        let off = system(&Value::Null, &Value::Null, None);
+        assert!(off.contains("pipeline reads are off"));
     }
 
     fn backend(vars: &[(&str, &str)], key_file: Option<&str>) -> Result<Option<Backend>> {
