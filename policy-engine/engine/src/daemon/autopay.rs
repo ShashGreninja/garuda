@@ -518,7 +518,7 @@ fn settle_runs(
             .iter()
             .find_map(|h| cast::wait_receipt(net, h, 1).ok())
         {
-            history.save_receipt(net.chain_id, &rc)?;
+            history.save_receipt(net.chain_id, &rc);
             history.payer_event(
                 (net.chain_id, &wallet_hex),
                 0,

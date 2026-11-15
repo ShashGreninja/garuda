@@ -249,7 +249,7 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
             format!("the BatchPayer deploy {hash} has no receipt yet ({e:#}); try again later"),
         )
     })?;
-    history.save_receipt(net.chain_id, &receipt)?;
+    history.save_receipt(net.chain_id, &receipt);
     if !receipt.success {
         return Err(stop(
             "not_sent",

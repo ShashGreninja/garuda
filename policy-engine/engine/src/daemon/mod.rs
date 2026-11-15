@@ -307,6 +307,23 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     }
 }
 
+/// `ens::resolve` as a `Stop` (D106): off Sepolia an unsaved name is `unsupported`; on
+/// Sepolia a failed lookup is `code`.
+pub(crate) fn resolve_ens(
+    net: &Network,
+    name: &str,
+    code: &'static str,
+) -> Result<crate::ens::Resolved, Stop> {
+    crate::ens::resolve(net, name).map_err(|e| {
+        let code = if net.chain_id == crate::ens::SEPOLIA {
+            code
+        } else {
+            "unsupported"
+        };
+        stop(code, format!("{e:#}"))
+    })
+}
+
 /// Sends the `done` of a `submit`, `sequence` or `admin` message and records it in
 /// `responses` with the requests it ran (D103). A failed record is logged; it never changes
 /// the answer.
@@ -529,14 +546,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
             weekly_cap_wei,
         } = change
         {
-            let r = crate::ens::resolve(&ctx.net, ens).map_err(|e| {
-                let code = if ctx.net.chain_id == crate::ens::SEPOLIA {
-                    "bad_request"
-                } else {
-                    "unsupported"
-                };
-                stop(code, format!("{e:#}"))
-            })?;
+            let r = resolve_ens(&ctx.net, ens, "bad_request")?;
             ens_lines.push(r.line());
             *change = crate::types::ConfigChange::PayeeAdd {
                 name: name.clone(),
@@ -623,7 +633,7 @@ pub fn policy_password(
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
                 let secret = Zeroizing::new(secret);
-                match password::verify(&path, &phc, &secret) {
+                match password::verify(&path, &phc, &secret)? {
                     password::Verified::Right => return tries::right(&path, "policy"),
                     password::Verified::Legacy => {
                         store.data.password_hash = Some(password::hash(&path, &secret)?);

@@ -12,6 +12,8 @@ pub const VERSION: u32 = 1;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// The shortest policy password the engine accepts (D104), shared so the client checks the same.
+pub const MIN_POLICY_PASSWORD: usize = 4;
 
 /// Client → engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -363,7 +365,7 @@ pub enum Prompt {
     /// The `wallet` intent's `add` (D105): the user picks the Foundry keystore file for
     /// `wallet` in the client. Answer `Keystore` with the file's JSON, still encrypted.
     KeystoreFile { wallet: String },
-    /// No policy password is set yet: choose one (`Secret`, at least 4 characters).
+    /// No policy password is set yet: choose one (`Secret`, at least `MIN_POLICY_PASSWORD` characters).
     NewPassword,
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
     /// `No` drops it.

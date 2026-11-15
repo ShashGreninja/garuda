@@ -109,7 +109,8 @@ pub fn parse(json: &str) -> Result<MandateFile> {
 
 /// Each list entry of a `recurring` request becomes a mandate. The request has no ids, so
 /// one is derived from the payee (payees are unique per request): a name with spaces as
-/// `_`, or `addr-` plus the address's first 8 and last 4 hex digits. Progress is keyed by
+/// `_`, `addr-` plus the address's first 8 and last 4 hex digits, or an ENS name as it is
+/// (names never hold a dot, so it can't collide). Progress is keyed by
 /// that id, and the fingerprint still refuses a changed schedule under it.
 pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
     let mut seen = HashSet::new();
@@ -121,7 +122,7 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
                 let h = alloy_primitives::hex::encode(a.as_slice());
                 format!("addr-{}{}", &h[..8], &h[36..])
             }
-            PayeeRef::Ens(n) => n.replace('.', "_"),
+            PayeeRef::Ens(n) => n.clone(),
         };
         if !seen.insert(id.clone()) {
             bail!("payees[{i}]: derived mandate id {id:?} is not unique");

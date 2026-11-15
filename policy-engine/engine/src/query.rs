@@ -217,7 +217,11 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 crate::log::outcome(&reader, row.tx_hash.as_deref().unwrap_or(hash))?;
             let errors: Vec<Value> = errors
                 .iter()
-                .map(|e| json!({"at": e.at, "at_utc": e.at_utc, "tx_hash": e.tx_hash, "stage": e.stage, "message": e.message, "line": crate::log::error_line(e)}))
+                .map(|e| {
+                    let mut v = json!(e);
+                    v["line"] = json!(crate::log::error_line(e));
+                    v
+                })
                 .collect();
             json!({"transaction": row, "attachments": files, "same_transaction": rows, "receipt": receipt, "node_errors": errors})
         }

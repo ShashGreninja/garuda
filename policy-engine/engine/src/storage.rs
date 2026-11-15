@@ -969,23 +969,26 @@ impl Writer {
         if changed == 0 {
             bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
         }
-        let chain_id: i64 = self.conn.query_row(
+        lock_down(&self.path)?;
+        match self.conn.query_row(
             "SELECT chain_id FROM transactions WHERE tx_id = ?1",
             params![tx_id],
-            |r| r.get(0),
-        )?;
-        self.save_receipt(chain_id as u64, receipt)?;
-        lock_down(&self.path)?;
+            |r| r.get::<_, i64>(0),
+        ) {
+            Ok(chain_id) => self.save_receipt(chain_id as u64, receipt),
+            Err(e) => eprintln!("could not save the receipt of {tx_id}: {e}"),
+        }
         Ok(())
     }
 
     /// Keeps the receipt's JSON by hash, when it has one (D103). Saving it again (the
-    /// payments of one batch share a receipt) replaces it with the same text.
-    pub fn save_receipt(&mut self, chain_id: u64, receipt: &Receipt) -> Result<()> {
+    /// payments of one batch share a receipt) replaces it with the same text. It is a log: a
+    /// failure is printed and never fails the payment, deploy or run that produced it.
+    pub fn save_receipt(&mut self, chain_id: u64, receipt: &Receipt) {
         let Some(raw) = &receipt.raw else {
-            return Ok(());
+            return;
         };
-        self.conn.execute(
+        let saved = self.conn.execute(
             "INSERT OR REPLACE INTO receipts (tx_hash, chain_id, raw, saved_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![
@@ -994,8 +997,13 @@ impl Writer {
                 raw,
                 crate::store::now() as i64
             ],
-        )?;
-        lock_down(&self.path)
+        );
+        if let Err(e) = saved
+            .map_err(anyhow::Error::from)
+            .and_then(|_| lock_down(&self.path))
+        {
+            eprintln!("could not save the receipt of {}: {e:#}", receipt.tx_hash);
+        }
     }
 
     /// Records what the node said when a broadcast failed (D103). `message` is already

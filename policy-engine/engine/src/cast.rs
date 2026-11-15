@@ -490,11 +490,9 @@ pub fn resolve_name(net: &Network, name: &str) -> Result<Address> {
 
 /// `cast lookup-address`: the address's primary ENS name, `None` when it has none.
 pub fn lookup_address(net: &Network, who: Address) -> Result<Option<String>> {
-    match cast(net, &["lookup-address", &who.to_string()]) {
-        Ok(out) => Ok(non_empty(&out.stdout)),
-        Err(e) if format!("{e:#}").contains("not found") => Ok(None),
-        Err(e) => Err(e),
-    }
+    Ok(non_empty(
+        &cast(net, &["lookup-address", &who.to_string()])?.stdout,
+    ))
 }
 
 /// The payer's next nonce, counting transactions still in the mempool (the daemon's pay flow).

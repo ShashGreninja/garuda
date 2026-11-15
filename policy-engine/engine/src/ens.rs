@@ -42,8 +42,9 @@ pub fn name(s: &str) -> Result<String> {
     Ok(n)
 }
 
-/// The payee name an ENS name gets when the user gives none: its first label (`alice` for
-/// `pay.alice.eth` is `pay`), which fits the name rules.
+/// The payee name an ENS name gets when the user gives none: its first label (`pay` for
+/// `pay.alice.eth`). Its characters fit the name rules; a label over 32 characters doesn't,
+/// and the caller asks for a name.
 pub fn label(ens: &str) -> &str {
     ens.split('.').next().unwrap_or(ens)
 }

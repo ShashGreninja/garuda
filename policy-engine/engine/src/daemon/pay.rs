@@ -264,14 +264,7 @@ pub(super) fn resolve_all(
             }
             resolve::Lookup::UnknownAddress(a) => (a, None),
             resolve::Lookup::UnknownEns(name) => {
-                let r = crate::ens::resolve(net, &name).map_err(|e| {
-                    let code = if net.chain_id == crate::ens::SEPOLIA {
-                        "unknown_payee"
-                    } else {
-                        "unsupported"
-                    };
-                    stop(code, format!("{e:#}"))
-                })?;
+                let r = super::resolve_ens(net, &name, "unknown_payee")?;
                 ens_lines.push(r.line());
                 let saved = store.data.payee_by_address(r.address).cloned();
                 if let Some(s) = &saved {

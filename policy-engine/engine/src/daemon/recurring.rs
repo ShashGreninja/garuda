@@ -1038,7 +1038,7 @@ fn apply(
         };
         let receipt = cast::receipt(net, &l.tx_hash).ok();
         if let Some(r) = &receipt {
-            history.save_receipt(net.chain_id, r)?;
+            history.save_receipt(net.chain_id, r);
         }
         let row = storage::MandateRow {
             chain_id: net.chain_id,
@@ -1085,7 +1085,7 @@ fn apply(
         let rec = record_of(history, &l.tx_hash)?;
         let receipt = cast::receipt(net, &l.tx_hash).ok();
         if let Some(r) = &receipt {
-            history.save_receipt(net.chain_id, r)?;
+            history.save_receipt(net.chain_id, r);
         }
         let cost = receipt.as_ref().map(gas_cost);
         history.mandate_event(

@@ -67,14 +67,7 @@ fn create(
         resolve::Lookup::UnknownAddress(a) => (a, None),
         // As for a payment (D106): looked up on Sepolia only, and the confirm says how.
         resolve::Lookup::UnknownEns(n) => {
-            let r = crate::ens::resolve(&ctx.net, &n).map_err(|e| {
-                let code = if ctx.net.chain_id == crate::ens::SEPOLIA {
-                    "unknown_payee"
-                } else {
-                    "unsupported"
-                };
-                stop(code, format!("{e:#}"))
-            })?;
+            let r = super::resolve_ens(&ctx.net, &n, "unknown_payee")?;
             ens_line = Some(r.line());
             let saved = store
                 .data

@@ -21,7 +21,7 @@ use crate::store::Store;
 const TRIES: u32 = 3;
 /// The shortest policy password (D104). Short on purpose: the backoff (`daemon::tries`) holds
 /// online guessing to about 100 a day, and the pepper stops offline guessing.
-pub const MIN_LEN: usize = 4;
+pub const MIN_LEN: usize = engine_proto::MIN_POLICY_PASSWORD;
 const PEPPERED: &str = "pepper1:";
 const PEPPER_LEN: usize = 32;
 
@@ -56,7 +56,9 @@ fn read_pepper(store_path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
     }
 }
 
-/// The pepper, made on first use (0600, created exclusively so two writers can't race).
+/// The pepper, made on first use (0600). It is written whole under a temporary name and then
+/// hard-linked into place: a crash never leaves a short pepper, and a second writer's link
+/// fails instead of replacing the first one's, so it reads that one.
 fn pepper(store_path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     if let Some(p) = read_pepper(store_path)? {
         return Ok(p);
@@ -68,15 +70,22 @@ fn pepper(store_path: &Path) -> Result<Zeroizing<Vec<u8>>> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let bytes = crate::daemon::sign::random(PEPPER_LEN)?;
-    let mut f = std::fs::OpenOptions::new()
+    let tag = alloy_primitives::hex::encode(&*crate::daemon::sign::random(8)?);
+    let tmp = path.with_file_name(format!("pepper.{tag}.tmp"));
+    let linked = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    f.write_all(&bytes)?;
-    f.sync_all()?;
-    Ok(bytes)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::hard_link(&tmp, &path));
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_pepper(store_path)?
+            .ok_or_else(|| anyhow!("{} disappeared while it was made", path.display())),
+        Err(e) => Err(e).with_context(|| format!("creating {}", path.display())),
+    }
 }
 
 fn argon(pepper: &[u8]) -> Result<Argon2<'_>> {
@@ -98,27 +107,31 @@ pub fn hash(store_path: &Path, password: &str) -> Result<String> {
     Ok(format!("{PEPPERED}{phc}"))
 }
 
-/// Checks `password` against the stored hash. Never creates a pepper: a peppered hash whose
-/// pepper is gone matches nothing, like a forgotten password (INADEQUACIES #5).
-pub fn verify(store_path: &Path, stored: &str, password: &str) -> Verified {
+/// Checks `password` against the stored hash. Never creates a pepper. A peppered hash whose
+/// pepper is missing, damaged or unreadable is an error, not a wrong guess, so typing the
+/// right password then never counts toward the backoff. Without its pepper the password
+/// can't be checked at all, like a forgotten one (INADEQUACIES #5).
+pub fn verify(store_path: &Path, stored: &str, password: &str) -> Result<Verified> {
     let matches = |phc: &str, a: &Argon2| {
         PasswordHash::new(phc).is_ok_and(|h| a.verify_password(password.as_bytes(), &h).is_ok())
     };
-    match stored.strip_prefix(PEPPERED) {
-        Some(phc) => match read_pepper(store_path) {
-            Ok(Some(p)) if argon(&p).is_ok_and(|a| matches(phc, &a)) => Verified::Right,
-            Ok(None) => {
-                eprintln!(
+    Ok(match stored.strip_prefix(PEPPERED) {
+        Some(phc) => {
+            let pepper = read_pepper(store_path)?.ok_or_else(|| {
+                anyhow!(
                     "{} is missing, so the policy password can't be checked",
                     pepper_path(store_path).display()
-                );
+                )
+            })?;
+            if matches(phc, &argon(&pepper)?) {
+                Verified::Right
+            } else {
                 Verified::Wrong
             }
-            _ => Verified::Wrong,
-        },
+        }
         None if matches(stored, &Argon2::default()) => Verified::Legacy,
         None => Verified::Wrong,
-    }
+    })
 }
 
 fn require_terminal() -> Result<()> {
@@ -159,7 +172,7 @@ pub fn create(store: &mut Store) -> Result<()> {
 fn prompt_and_verify(store_path: &Path, phc: &str) -> Result<bool> {
     require_terminal()?;
     for attempt in 1..=TRIES {
-        if verify(store_path, phc, &ask("Policy password")?).ok() {
+        if verify(store_path, phc, &ask("Policy password")?)?.ok() {
             return Ok(true);
         }
         eprintln!("Wrong password ({attempt}/{TRIES}).");
@@ -211,16 +224,28 @@ mod tests {
         let phc = hash(&store, "1234").unwrap();
         assert!(phc.starts_with("pepper1:$argon2id$"));
         assert!(!phc.contains("1234"));
-        assert_eq!(verify(&store, &phc, "1234"), Verified::Right);
-        assert_eq!(verify(&store, &phc, "1235"), Verified::Wrong);
-        assert_eq!(verify(&store, "not a phc string", "1234"), Verified::Wrong);
-        assert_eq!(verify(&store, "pepper1:junk", "1234"), Verified::Wrong);
+        assert_eq!(verify(&store, &phc, "1234").unwrap(), Verified::Right);
+        assert_eq!(verify(&store, &phc, "1235").unwrap(), Verified::Wrong);
+        assert_eq!(
+            verify(&store, "not a phc string", "1234").unwrap(),
+            Verified::Wrong
+        );
+        assert_eq!(
+            verify(&store, "pepper1:junk", "1234").unwrap(),
+            Verified::Wrong
+        );
         assert_ne!(phc, hash(&store, "1234").unwrap(), "salt must be random");
 
         use std::os::unix::fs::PermissionsExt;
         let meta = std::fs::metadata(pepper_path(&store)).unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         assert_eq!(meta.len(), PEPPER_LEN as u64);
+        // The temporary file the pepper was written to is gone.
+        let dir = std::fs::read_dir(store.parent().unwrap()).unwrap();
+        assert!(
+            dir.flatten()
+                .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+        );
     }
 
     #[test]
@@ -234,14 +259,19 @@ mod tests {
                 .is_ok_and(|h| Argon2::default().verify_password(b"abcd", &h).is_err()),
             "the PHC must not verify without the pepper"
         );
-        // Another store's pepper doesn't match either, and a missing one is never made here.
+        // Another store's pepper doesn't match.
         let other = store_path("pepper-other");
         hash(&other, "x").unwrap();
-        let moved = other.with_file_name("moved.json");
-        std::fs::copy(pepper_path(&other), pepper_path(&moved)).unwrap();
-        assert_eq!(verify(&moved, &phc, "abcd"), Verified::Wrong);
+        let own = std::fs::read(pepper_path(&store)).unwrap();
+        std::fs::copy(pepper_path(&other), pepper_path(&store)).unwrap();
+        assert_eq!(verify(&store, &phc, "abcd").unwrap(), Verified::Wrong);
+        std::fs::write(pepper_path(&store), own).unwrap();
+        assert_eq!(verify(&store, &phc, "abcd").unwrap(), Verified::Right);
+        // A damaged or missing pepper is an error, never a wrong guess, and is never made here.
+        std::fs::write(pepper_path(&store), b"short").unwrap();
+        assert!(verify(&store, &phc, "abcd").is_err());
         std::fs::remove_file(pepper_path(&store)).unwrap();
-        assert_eq!(verify(&store, &phc, "abcd"), Verified::Wrong);
+        assert!(verify(&store, &phc, "abcd").is_err());
         assert!(
             !pepper_path(&store).exists(),
             "verify never creates a pepper"
@@ -255,8 +285,11 @@ mod tests {
             .hash_password(b"correct horse")
             .unwrap()
             .to_string();
-        assert_eq!(verify(&store, &legacy, "correct horse"), Verified::Legacy);
-        assert_eq!(verify(&store, &legacy, "wrong"), Verified::Wrong);
+        assert_eq!(
+            verify(&store, &legacy, "correct horse").unwrap(),
+            Verified::Legacy
+        );
+        assert_eq!(verify(&store, &legacy, "wrong").unwrap(), Verified::Wrong);
         assert!(Verified::Legacy.ok() && !Verified::Wrong.ok());
         assert!(!pepper_path(&store).exists());
     }

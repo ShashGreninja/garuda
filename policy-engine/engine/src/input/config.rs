@@ -105,9 +105,14 @@ pub fn parse(json: &str) -> Result<Request> {
                         },
                         (None, Some(ens)) => {
                             let ens = crate::ens::name(&ens).context("ens")?;
-                            let name = name.unwrap_or_else(|| crate::ens::label(&ens).into());
+                            let name = match name {
+                                Some(n) => super::name(&n).context("name")?,
+                                None => super::name(crate::ens::label(&ens)).with_context(|| {
+                                    format!("{ens}'s first label can't be a payee name; give one with name")
+                                })?,
+                            };
                             ConfigChange::PayeeAddEns {
-                                name: super::name(&name).context("name")?,
+                                name,
                                 ens,
                                 tx_cap_wei,
                                 weekly_cap_wei,
@@ -228,6 +233,15 @@ mod tests {
         assert!(ens(r#"{"change":"payee_add","ens":"alice.eth","address":"0x0000000000000000000000000000000000000001"}"#).is_err());
         assert!(ens(r#"{"change":"payee_add","name":"alice"}"#).is_err());
         assert!(ens(r#"{"change":"payee_add","ens":"alice.xyz"}"#).is_err());
+        // A first label over 32 characters can't be the payee's name: one is asked for.
+        let long = format!(r#"{{"change":"payee_add","ens":"{}.eth"}}"#, "a".repeat(40));
+        let e = format!("{:#}", ens(&long).unwrap_err());
+        assert!(e.contains("give one with name"), "{e}");
+        let named = format!(
+            r#"{{"change":"payee_add","name":"al","ens":"{}.eth"}}"#,
+            "a".repeat(40)
+        );
+        assert!(ens(&named).is_ok());
         assert_eq!(
             c[0],
             ConfigChange::PayeeAdd {
