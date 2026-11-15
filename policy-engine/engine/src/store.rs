@@ -52,6 +52,10 @@ pub struct Payee {
     pub tx_cap_wei: Option<U256>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_cap_wei: Option<U256>,
+    /// The ENS name the address was looked up from when the payee was saved (D106). The
+    /// address is never looked up again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ens: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +116,10 @@ pub struct Data {
     /// picks one, the daemon's `--network` meanwhile (D92).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<Active>,
+    /// Who can reach the socket (D93). Set only by `policy-engine access-mode` as the engine
+    /// user (`setup-engine-user.sh`), never over the socket.
+    #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
+    pub access_mode: AccessMode,
 }
 
 /// A provider the user added. `url` may hold an API key: it is shown only through
@@ -143,7 +151,29 @@ pub struct Active {
     pub rpc: std::collections::BTreeMap<String, String>,
 }
 
+/// `dev`: the login is in `pe-clients`, so anything it runs can connect, and reads wait for
+/// `allow reads` (D70). `setgid`: only the setgid `wallet` can connect, and reads are open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum AccessMode {
+    #[default]
+    Dev,
+    Setgid,
+}
+
+impl AccessMode {
+    fn is_dev(&self) -> bool {
+        *self == AccessMode::Dev
+    }
+}
+
 impl Data {
+    /// Whether `query` and the read intents answer: the user allowed pipeline reads, or only
+    /// the setgid wallet can connect (D93).
+    pub fn reads_open(&self) -> bool {
+        self.pipeline_reads || self.access_mode == AccessMode::Setgid
+    }
+
     pub fn payer(&self, name: &str) -> Option<&Payer> {
         self.payers.iter().find(|p| p.name == name)
     }
@@ -154,6 +184,11 @@ impl Data {
 
     pub fn payee_by_address(&self, address: Address) -> Option<&Payee> {
         self.payees.iter().find(|p| p.address == address)
+    }
+
+    /// The payee saved from this ENS name (D106).
+    pub fn payee_by_ens(&self, ens: &str) -> Option<&Payee> {
+        self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
     }
 
     pub fn never_ask(&self, key: &str) -> bool {
@@ -233,6 +268,13 @@ impl Data {
         }
         if let Some(p) = self.payee_by_address(payee.address) {
             bail!("{} is already saved as \"{}\"", p.address, p.name);
+        }
+        if let Some(p) = payee.ens.as_deref().and_then(|e| self.payee_by_ens(e)) {
+            bail!(
+                "{} is already saved as \"{}\"",
+                payee.ens.as_deref().unwrap_or_default(),
+                p.name
+            );
         }
         self.payees.push(payee);
         Ok(())
@@ -423,6 +465,7 @@ impl Store {
                 gas_used: 0,
                 gas_price_wei: None,
                 success: false,
+                raw: None,
             },
         )
     }
@@ -471,6 +514,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn access_mode_defaults_to_dev() {
+        let parse = |s| serde_json::from_str::<Data>(s);
+        assert_eq!(parse("{}").unwrap().access_mode, AccessMode::Dev);
+        let d = parse(r#"{"accessMode":"setgid"}"#).unwrap();
+        assert_eq!(d.access_mode, AccessMode::Setgid);
+        assert!(parse(r#"{"accessMode":"root"}"#).is_err());
+        assert_eq!(
+            serde_json::to_string(&Data::default())
+                .unwrap()
+                .find("access"),
+            None
+        );
+    }
+
+    #[test]
     fn one_name_one_address() {
         let mut d = Data::default();
         let p = |n: &str, b| Payee {
@@ -478,10 +536,22 @@ pub(crate) mod tests {
             address: Address::repeat_byte(b),
             tx_cap_wei: None,
             weekly_cap_wei: None,
+            ens: None,
         };
         d.add_payee(p("alice", 1)).unwrap();
         assert!(d.add_payee(p("alice", 2)).is_err());
         assert!(d.add_payee(p("bob", 1)).is_err());
+        // One ENS name, one payee: it is how a payment finds it (D106).
+        let mut carol = p("carol", 3);
+        carol.ens = Some("carol.eth".into());
+        d.add_payee(carol.clone()).unwrap();
+        assert_eq!(
+            d.payee_by_ens("carol.eth").map(|p| p.name.as_str()),
+            Some("carol")
+        );
+        let mut again = p("carol2", 4);
+        again.ens = carol.ens;
+        assert!(d.add_payee(again).is_err());
     }
 
     #[test]
@@ -538,6 +608,7 @@ pub(crate) mod tests {
                 address: Address::repeat_byte(0xa),
                 tx_cap_wei: Some(U256::from(1u64)),
                 weekly_cap_wei: None,
+                ens: None,
             })
             .unwrap();
         let id = s

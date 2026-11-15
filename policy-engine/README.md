@@ -60,13 +60,15 @@ It seeds the same payees and tags, pays rahul 0.0001 ETH and prints the transact
 
 `demo.sh ephemery` (or `hoodi`) works the same way on that network, with a keystore funded there. In the wallet, `network sepolia` switches networks, `rpcs` lists the RPC providers, and `rpc add <network> <name> <url>` adds your own provider with the policy password.
 
-You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. It needs at least 4 characters. The engine mixes a secret from the `pepper` file next to the store into its hash, so move or back up that file along with the store. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. You can also type `add wallet travel` and pick the keystore file from a list. The engine does not create wallets. Make a new key with `cast wallet new`, which keeps your own copy, and then add it. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. Questions like "how much did I spend" work only after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
 
 To use a real model, run zkapi-clientd on this machine and start the wallet with `LLM_BACKEND=zkapi` and `ZKAPI_MODEL=<a model it serves>`. zkAPI pays for each call from a prepaid deposit with a zero-knowledge proof, so the provider can't tell who asked or link your calls together. It still sees what you type. `ZKAPI_BASE_URL` changes the address (by default `http://127.0.0.1:8787/v1`), and it has to be on this machine. The first call can take a few minutes while zkapi-clientd builds the proof. The wallet turns the model's answer into the same requests the mock makes. It answers history questions itself from the rows, with a line like `rent: 2 ETH`, and the rows never go to the model (D109). If zkapi-clientd is down or out of funds, the wallet tells you and doesn't fall back to another model. Groq is for development only: set `WALLET_MODE=dev` and put a Groq API key in `~/.config/wallet/groq.key` (or export `GROQ_API_KEY`). `GROQ_MODEL` picks another model, and the status bar turns red while Groq is in use. Only use it with dummy data, since it sees what you type, your payee and tag names and the history schema (D75, D107). Neither model gets your saved addresses; it sees an address only when you type one (D108). Without zkAPI (no `LLM_BACKEND`, or zkapi-clientd not answering when the wallet starts), the wallet ignores typed requests and shows a list of preset commands. Pick one with ↑/↓ and Enter, then fill in its fields from your saved names or in boxes that only take an amount, a date or an address (D110). The wallet checks zkapi-clientd every 30 seconds and goes back to typed requests once it answers. If a call fails partway through a session, type `presets` to switch. The typed examples below need zkAPI. You type `set password`, `allow reads`, `deny reads`, `add wallet`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel` and `watchdog` yourself, and they never go to the model.
 
 To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. The tag has to exist already; the engine refuses one it doesn't know. If you say what a payment is for and none of your tags fit, the model suggests a new one and waits for your answer. Say yes and it adds the tag, then pays. To add one yourself, type `add tag rent`. With reads on, `history` lists payments (`history 7d`, `history 2026-06 tag rent to vinay`), `tx <hash>` shows one payment, `tags` lists your tags and `pending` shows payments whose outcome isn't known yet. `remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password. A payment whose nonce hasn't been used by another transaction can still be mined, so `clear pending` won't offer to mark it not paid.
 
 One line can hold several requests. With Groq, "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" becomes two steps; with the mock, separate them with `;` or `then`. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
+
+On Sepolia you can pay an ENS name: `pay alice.eth 0.01`. The engine looks it up, and the card shows the address it found and whether that address's primary name agrees. Only plain `.eth` names work. `add payee alice alice.eth` saves the payee with that address, and later payments to `alice` or `alice.eth` use it on any network without looking the name up again.
 
 To pay several people at once, put them in one request: `pay vinay 0.01 and rahul 0.02` (with Groq, any wording works). Your batching mode decides how they go out. In mode B, the default, they all go in one transaction, so either everyone is paid or no one is. Mode B.2 also batches them, but a payment that fails is skipped and its ETH refunded while the rest go through. Mode B.1 fails per chunk, and through the daemon everything fits in one chunk, so it acts like B. In mode A each payment is its own transaction and fails on its own. A payee whose address holds contract code always gets its own transaction. The first batch from a wallet deploys a small BatchPayer contract that only that wallet can call; you approve the deploy on its own card, and then the payments' card shows the mode and which payments share a transaction. `batch mode A` (or B, B.1, B.2) changes the mode and asks for the policy password.
 
@@ -77,6 +79,8 @@ To pay someone on a schedule, type `every week pay vinay 0.01 4 times` (`every d
 If you'd rather the engine paid than wait for the payee to collect, add `by deposit`: `every week pay vinay 0.01 4 times by deposit`. The card then deploys a RecurringPayer contract for your wallet holding the schedule and a deposit for all of it (`deposit 2` deposits two payments per payee instead), and sends a small gas budget to an executor key the engine keeps for your wallet. Every few minutes the daemon checks what is due and has that key pay it from the deposit. You aren't asked again. The key can only pay what is due: it can't withdraw, add a payee or change an amount. `align 3` lets a payment go up to three days early so nearby payments share a transaction, and `skip missed` pays only the latest of several overdue payments. `mandates` shows the deposit and the executor's gas money, with a warning when either runs short. `fund deposit 0.1 gas 0.01` tops them up, `withdraw all and gas` takes everything back, and `rotate executor` swaps in a new key. If the deposit can't cover a payment, it's logged as unpaid and paid on the next run after you top it up.
 
 To keep a file with a payment, type `attach ~/invoice.csv` before you ask (pasting or dragging the path in works too). The input box shows what's attached, and `detach` drops it. The next payment carries the files: the card lists each one with its size and the start of its SHA-256, and the engine stores them only if you approve. `tx <hash>` lists them later. With Groq, the text of attached .txt, .csv, .md and .json files goes to the model with your request, so "pay this invoice" works; other files are only named. You can attach up to 512 KB in all.
+
+To ask someone to pay you, type `request 0.5 eth from alice` (or `ask alice for 0.5`). To receive in another wallet, add `into savings`. You confirm a card, and the engine gives you an `ethereum:` link to send them. Nothing leaves your wallet. The engine doesn't watch the chain, so once alice has paid, type `mark request 3 paid`. To close a request that won't be paid, type `cancel request 3`. Both ask you to confirm. `requests` lists them all with their status.
 
 In a terminal at least 100 columns wide, a side panel sits next to the chat. It shows either the card (the one waiting for your approval, or the last one and how it ended) or your latest 20 payments, with pending ones in yellow and a batch's payments grouped under the first. F2 hides or shows it, F3 or Tab switches between card and history, and the arrow keys scroll the history; typing `panel on`, `panel off`, `panel card` or `panel history` does the same. The history needs pipeline reads on (`allow reads`). Cards and passwords still open in the popup, so the panel can't hide a card that's waiting for you.
 
@@ -207,12 +211,22 @@ On Linux, the setup script installs the engine as a systemd service under its ow
 
 ```sh
 cd policy-engine && cargo build --release && cd ..
-sudo policy-engine/scripts/setup-engine-user.sh   # pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh                # dev mode; pass cast's path if it isn't in ~/.foundry/bin
+sudo policy-engine/scripts/setup-engine-user.sh --mode setgid  # only the wallet can reach the engine
 ```
 
-The script creates the `policy-engine` user and the `pe-clients` group and adds you to the group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely.
+The script creates the `policy-engine` user and the `pe-clients` group. It copies `cast`, `policy-engine` and `wallet` into `/usr/local/bin`, installs `policy-engine.service`, asks you to choose the policy password and starts the service. It also removes the `pe` wrapper and the sudo rule an older setup left behind. You can run it again safely. Without `--mode` it keeps the mode you installed last.
 
-Log out and back in so the group applies, then open the wallet and set it up:
+The mode decides who can open the engine's socket:
+
+| Mode | Who can connect | Reads (history, caps, questions) |
+|---|---|---|
+| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `allow reads` |
+| `setgid` | Only `wallet`, installed setgid `pe-clients` and runnable by you alone; the script takes you out of the group | Open to the wallet |
+
+Use `dev` while you work on the code, since every `cargo build` makes a wallet without the setgid bit. `setgid` needs `setfacl` (the `acl` package). It also creates `/opt/ef-pipeline` for the pipeline, owned by root. The pipeline runs as you. Root owning its files keeps it, and anything else you run, from rewriting them. The pipeline isn't in this repo yet. When it is, install it into `/opt/ef-pipeline` as root and run the script again. Switch back with `--mode dev`.
+
+Log out and back in so the group change applies. In `setgid` mode, log out of every session, because older ones still hold the group. Then open the wallet and set it up:
 
 ```sh
 wallet
@@ -224,13 +238,22 @@ add wallet savings ~/.foundry/keystores/savings
 
 The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
 
-Anything you run as yourself can open the socket, the same way the wallet does. It still can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
+In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../docs/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../docs/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
 ```sh
 cat /var/lib/policy-engine/.config/policy-engine/store.json   # Permission denied
 ls /var/lib/policy-engine/.foundry/keystores                 # Permission denied
+```
+
+In `setgid` mode, also check that only the wallet gets in:
+
+```sh
+ls -l /usr/local/bin/wallet            # -rwxr-s---+ root pe-clients
+id -nG                                 # no pe-clients
+python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/policy-engine/engine.sock")'   # PermissionError
+grep Gid /proc/$(pgrep -n wallet)/status   # with the wallet open: four times your own gid, not pe-clients
 ```
 
 ## Batching mode

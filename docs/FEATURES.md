@@ -16,11 +16,13 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
 | Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81) |
-| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID |
+| Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
+| Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
+| See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
 | Payment summaries in a sentence | Live | `summary` on `txs[]` and history rows; `log::summary` | Fixed templates, no model (D95); with the weekly cap left after a payment |
 
@@ -39,6 +41,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| Pay or save a payee by ENS name | Live | `payees[]` and `payee_add.ens`; `ens.rs` | ASCII `.eth` only (INADEQUACIES #63); looked up on Sepolia only; a saved one keeps its address (D106) |
+| Add a wallet from a prompt | Live | `wallet` intent; `daemon/wallet.rs` | Only the name comes from the prompt; the user picks the keystore file. The engine never creates a wallet (D105) |
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `config` `payee_rename` | |
@@ -65,6 +69,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
 | Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
 | Request log with metadata IDs | Live | `requests`, `request_meta` tables | PIPELINE-OUTPUT section 9 |
+| Receipts, node errors and engine answers kept | Live | `receipts`, `node_errors`, `responses` tables; `query tx`, `log --tx`, `query responses`, the wallet's `responses` | Receipts and errors shown as engine-written sentences; raw JSON for `insight` (D103) |
 
 ## Rates and swaps
 
@@ -89,8 +94,9 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
-| Setgid wallet, root-owned pipeline install, dev mode | Branch | `policy-engine-daemon-access` (D93) | |
-| Pipeline-reads gate | Live | `admin pipeline_allow` | Dropped in setgid mode (D93) |
+| Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
+| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I7 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
+| Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 
 ## Natural language (the pipeline)

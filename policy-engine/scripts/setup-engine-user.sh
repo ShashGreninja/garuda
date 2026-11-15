@@ -1,42 +1,64 @@
 #!/usr/bin/env bash
 # One-time setup: the policy engine as a systemd service under its own OS user (D72).
-# Run from your login account:  sudo policy-engine/scripts/setup-engine-user.sh [path/to/cast]
+# Run from your login account:  sudo policy-engine/scripts/setup-engine-user.sh [--mode dev|setgid] [path/to/cast]
 # Build first:                  (cd policy-engine && cargo build --release)
 # Safe to run again: it only creates what is missing and replaces the binaries and the unit.
 # No sudo rule is installed: you reach the engine only through its socket, with `wallet`.
+#
+# Who can reach the socket (D93). Run it again with the other --mode to switch.
+#   dev     your login is in pe-clients, so anything you run can open the socket; reads wait
+#           for `allow reads`. The default on a first install, and what `cargo build` needs.
+#   setgid  wallet is setgid pe-clients and only you may run it; your login leaves the group;
+#           the pipeline is root-owned under /opt/ef-pipeline; reads are open.
+# Without --mode it keeps the installed mode, so a re-run never switches by accident.
 set -euo pipefail
+
+MODE=
+if [[ ${1:-} == --mode ]]; then
+  [[ $# -ge 2 ]] || { echo "--mode needs dev or setgid" >&2; exit 1; }
+  MODE=$2
+  shift 2
+fi
 
 HUMAN=${SUDO_USER:?run this with sudo from your login account}
 ENGINE_USER=policy-engine
 GROUP=pe-clients
 HOME_DIR=/var/lib/policy-engine
+WALLET=/usr/local/bin/wallet
+PIPELINE=/opt/ef-pipeline
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN=$HERE/../target/release
 HUMAN_HOME=$(getent passwd "$HUMAN" | cut -d: -f6)
 CAST_BIN=${1:-$HUMAN_HOME/.foundry/bin/cast}
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }
+if [[ -z $MODE ]]; then
+  if [[ -g $WALLET ]]; then MODE=setgid; else MODE=dev; fi
+fi
+[[ $MODE == dev || $MODE == setgid ]] || { echo "--mode is dev or setgid, not $MODE" >&2; exit 1; }
 for b in policy-engine wallet; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b: run cargo build --release in policy-engine/" >&2; exit 1; }
 done
 [[ -x $CAST_BIN ]] || { echo "cast not found at $CAST_BIN: pass its path as the first argument" >&2; exit 1; }
+if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
+  echo "setfacl not found: install the acl package (setgid mode limits wallet to $HUMAN with an ACL)" >&2
+  exit 1
+fi
 
-# 1. The engine user, and the group whose members may talk to it.
+# 1. The engine user, and the group allowed to open its socket.
 getent group "$GROUP" >/dev/null || groupadd --system "$GROUP"
 id "$ENGINE_USER" >/dev/null 2>&1 ||
   useradd --system --user-group --home-dir "$HOME_DIR" --no-create-home \
     --shell "$(command -v nologin || echo /usr/sbin/nologin)" "$ENGINE_USER"
-usermod -aG "$GROUP" "$HUMAN"
 
 # 2. The engine's home: store, history and keystores, readable by nobody else.
 E=$ENGINE_USER
 install -d -o "$E" -g "$E" -m 0700 "$HOME_DIR" "$HOME_DIR/.config" "$HOME_DIR/.config/policy-engine" \
   "$HOME_DIR/.foundry" "$HOME_DIR/.foundry/keystores"
 
-# 3. Binaries and the service.
+# 3. Binaries and the service (wallet comes in step 6: how depends on the mode).
 install -o root -g root -m 0755 "$CAST_BIN" /usr/local/bin/cast
 install -o root -g root -m 0755 "$BIN/policy-engine" /usr/local/bin/policy-engine
-install -o root -g root -m 0755 "$BIN/wallet" /usr/local/bin/wallet
 install -o root -g root -m 0644 "$HERE/policy-engine.service" /etc/systemd/system/policy-engine.service
 install -d -o root -g root -m 0755 /etc/policy-engine
 [[ -e /etc/policy-engine/env ]] || install -o root -g root -m 0600 /dev/null /etc/policy-engine/env
@@ -47,17 +69,49 @@ rm -f /etc/sudoers.d/policy-engine /usr/local/bin/pe
 # 5. The policy password, typed here: the daemon never creates one over its socket, where
 #    the pipeline could choose it first (BUG-12). Changing it later works in the wallet.
 STORE=$HOME_DIR/.config/policy-engine/store.json
+engine() { sudo -u "$E" env HOME="$HOME_DIR" /usr/local/bin/policy-engine "$@"; }
 if ! grep -q '"passwordHash"' "$STORE" 2>/dev/null; then
-  echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
-  sudo -u "$E" env HOME="$HOME_DIR" /usr/local/bin/policy-engine password set
+  echo "Choose the policy password (it guards caps and settings; at least 4 characters)."
+  engine password set
+fi
+
+# 6. Who can reach the socket (D93). Each branch undoes the other, ordered so a switch never
+#    opens reads while the group is still wide: setgid opens reads last, dev closes them first.
+if [[ $MODE == setgid ]]; then
+  if id -nG "$HUMAN" | tr ' ' '\n' | grep -qx "$GROUP"; then gpasswd -d "$HUMAN" "$GROUP" >/dev/null; fi
+  # The ACL lets only you run it; others on this machine can't, so they can't connect.
+  install -o root -g "$GROUP" -m 2750 "$BIN/wallet" "$WALLET"
+  setfacl -m "u:$HUMAN:rx" "$WALLET"
+  # The pipeline runs as you with the pe-clients group. Root owning every file is what stops
+  # anything you run, the pipeline included, from rewriting it.
+  install -d -o root -g root -m 0755 "$PIPELINE"
+  chown -hR root:root "$PIPELINE"
+  chmod -R go-w "$PIPELINE"
+  engine access-mode setgid
+else
+  engine access-mode dev
+  install -o root -g root -m 0755 "$BIN/wallet" "$WALLET"
+  usermod -aG "$GROUP" "$HUMAN"
 fi
 
 systemctl daemon-reload
 systemctl enable --now policy-engine.service
 
+if [[ $MODE == setgid ]]; then
+  STEP1="Log out of every session, or reboot. Sessions started before this keep the $GROUP
+     group and can still open the socket directly, now with reads open."
+  STEP4="
+  4. Install the pipeline (not in the repo yet) as root under $PIPELINE, code and venv, then
+     run this script again so every file there is root-owned and writable by root only.
+  Back to dev mode: sudo $0 --mode dev"
+else
+  STEP1="Log out and back in, so $HUMAN is in the $GROUP group."
+  STEP4="
+  Only the wallet, not everything you run, can reach the engine with: sudo $0 --mode setgid"
+fi
 cat <<DONE
-Done. The engine runs as $ENGINE_USER; its socket is /run/policy-engine/engine.sock.
-  1. Log out and back in, so $HUMAN is in the $GROUP group.
+Done ($MODE mode). The engine runs as $ENGINE_USER; its socket is /run/policy-engine/engine.sock.
+  1. $STEP1
   2. Network and RPC (default: sepolia on a public RPC): edit /etc/policy-engine/env, e.g.
        POLICY_NETWORK=sepolia
        POLICY_RPC_URL=https://...
@@ -65,7 +119,9 @@ Done. The engine runs as $ENGINE_USER; its socket is /run/policy-engine/engine.s
   3. Open the wallet and add a wallet (it asks for the policy password set above):
        wallet
        > add wallet savings ~/.foundry/keystores/<account>
-     The keystore is copied to the engine still encrypted; you can delete your copy after.
-  An existing store moves in with:
+     The keystore is copied to the engine still encrypted; you can delete your copy after.$STEP4
+  An existing store moves in with its pepper, which the policy password can't be checked
+  without (then run this script again, to set its access mode):
        sudo install -o $ENGINE_USER -g $ENGINE_USER -m 0600 <store.json> $HOME_DIR/.config/policy-engine/store.json
+       sudo install -o $ENGINE_USER -g $ENGINE_USER -m 0600 <pepper> $HOME_DIR/.config/policy-engine/pepper
 DONE
