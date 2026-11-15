@@ -1,5 +1,8 @@
-"""Live model tests: the real P-LLM and Q-LLM through the gateway (local Ollama if it is
-running, else OpenRouter with the key in pipeline/.env). Run with:
+"""Live model tests: the real P-LLM and Q-LLM through the gateway. Settings are built with
+`Settings.from_config`, as the wallet sends them: from the JSON file named by
+PIPELINE_LIVE_CONFIG (docs/PIPELINE-STDIO.md section 5), or else local Ollama with
+OpenRouter as the auto fallback when pipeline/.env has OPENROUTER_API_KEY and
+PIPELINE_ALLOW_CLOUD=1. Run with:
 
     PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live
 
@@ -7,9 +10,13 @@ Free models vary, so the checks are on what our code guarantees (schema-valid ou
 the interpreter accepting the program, the gate and fake engine agreeing), plus the
 intent a sensible model must pick.
 """
+import json
+import os
+from pathlib import Path
+
 import pytest
 
-from pipeline.core.config import Settings
+from pipeline.core.config import DEFAULT_LOCAL_MODEL, OPENROUTER_BASE_URL, Settings, load_env_file
 from pipeline.core.models import ModelGateway
 from pipeline.engine.client import EngineClient
 from pipeline.interpreter.schema_types import SchemaSpec
@@ -25,11 +32,27 @@ pytestmark = pytest.mark.live
 GOOD = "0x8888888888888888888888888888888888888888"
 
 
+def live_config() -> dict:
+    if os.environ.get("PIPELINE_LIVE_CONFIG"):
+        return json.loads(Path(os.environ["PIPELINE_LIVE_CONFIG"]).read_text())
+    load_env_file()
+    e = os.environ.get
+    key = (e("OPENROUTER_API_KEY") or "").strip() if e("PIPELINE_ALLOW_CLOUD") == "1" else ""
+    local = {"backend": "local", "model": e("PLLM_MODEL") or DEFAULT_LOCAL_MODEL}
+    remote = {"backend": "remote", "endpoint": "openrouter", "model": e("OPENROUTER_MODEL") or "openrouter/free"}
+    role = {"primary": local, "fallback": remote if key else None, "on_fail": "auto"}
+    return {"pllm": role, "qllm": role, "local": {"host": e("OLLAMA_HOST") or "http://127.0.0.1:11434"},
+            "remote": {"openrouter": {"base_url": OPENROUTER_BASE_URL, "key": key}} if key else {},
+            "default_payer": "savings"}
+
+
 @pytest.fixture(scope="module")
 def settings():
-    s = Settings.from_env()
-    if not (s.local_enabled() or s.cloud_enabled("pllm")):
-        pytest.skip("no model backend: start Ollama or set OPENROUTER_API_KEY and PIPELINE_ALLOW_CLOUD=1")
+    s = Settings.from_config(live_config())
+    g = ModelGateway(s)
+    if not any(g.ping(role, which)["ok"] for role in ("pllm", "qllm") for which in ("primary", "fallback")):
+        pytest.skip("no model answers: start Ollama, set OPENROUTER_API_KEY and PIPELINE_ALLOW_CLOUD=1, "
+                    "or point PIPELINE_LIVE_CONFIG at a config JSON")
     return s
 
 
