@@ -6,7 +6,8 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from pipeline.core import config
-from pipeline.core.config import Settings, ollama_has
+from pipeline.core import models
+from pipeline.core.config import ModelRef, RoleModels, Settings, ollama_has
 from pipeline.core.errors import PipelineError
 from pipeline.core.jsonparse import extract_object
 from pipeline.core.models import ModelGateway
@@ -33,68 +34,297 @@ class Recorder:
         return AIMessage(r)
 
 
-def gateway(local=None, cloud=None, **settings):
-    s = Settings(**{"backends": ("local", "cloud"), "allow_cloud": True, "openrouter_api_key": "k", "local_probe": False, **settings})
-    models = {"local": local, "cloud": cloud}
-    return ModelGateway(s, factory=lambda backend, role, schema: models[backend])
+GOOD = {
+    "pllm": {"primary": {"backend": "local", "model": "qwen2.5:7b-instruct"},
+             "fallback": {"backend": "remote", "endpoint": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
+             "on_fail": "ask"},
+    "qllm": {"primary": {"backend": "local", "model": "qwen2.5:7b-instruct"}, "fallback": None, "on_fail": "off"},
+    "local": {"host": "http://127.0.0.1:11434", "timeout": 60},
+    "remote": {"openrouter": {"base_url": "https://openrouter.ai/api/v1", "key": "sk-supersecret", "timeout": 90}},
+    "safety": "medium",
+    "default_payer": "Savings",
+}
+LOCAL, REMOTE = ModelRef("local", "small"), ModelRef("remote", "big", "or")
 
+
+def settings(on_fail="auto", fallback=REMOTE, primary=LOCAL, **kw):
+    from pipeline.core.config import Endpoint
+    rm = RoleModels(primary, fallback, on_fail)
+    return Settings(pllm=rm, qllm=rm, remote={"or": Endpoint("https://example.org/v1")}, local_probe=False, **kw)
+
+
+def gateway(local=None, remote=None, ask=None, **kw):
+    models_ = {"local": local, "remote": remote}
+    return ModelGateway(settings(**kw), factory=lambda ref, role, schema, timeout: models_[ref.backend],
+                        ask_fallback=ask)
+
+
+def call(g, role="pllm", **kw):
+    return g.invoke_json(role, "sys", [HumanMessage("hi")], SCHEMA, **kw)
+
+
+# ---- from_config -----------------------------------------------------------------
+
+def test_from_config_parses_the_stdio_example():
+    s = Settings.from_config(GOOD)
+    assert s.pllm.primary == ModelRef("local", "qwen2.5:7b-instruct")
+    assert s.pllm.fallback == ModelRef("remote", "meta-llama/llama-3.3-70b-instruct", "openrouter")
+    assert s.pllm.on_fail == "ask" and s.qllm.fallback is None and s.qllm.on_fail == "off"
+    assert s.remote["openrouter"].key.get_secret_value() == "sk-supersecret"
+    assert s.local_host == "http://127.0.0.1:11434" and s.default_payer == "savings"
+    assert s.injection_level == "medium"
+
+
+def test_key_is_not_in_repr_or_str():
+    s = Settings.from_config(GOOD)
+    assert "supersecret" not in repr(s) and "supersecret" not in str(s)
+    assert "supersecret" not in repr(s.remote["openrouter"])
+
+
+def _with(path, value):
+    cfg = json.loads(json.dumps(GOOD))
+    *parents, last = path
+    obj = cfg
+    for p in parents:
+        obj = obj[p]
+    if value is KeyError:
+        del obj[last]
+    else:
+        obj[last] = value
+    return cfg
+
+
+@pytest.mark.parametrize("path,value,words", [
+    (("extra",), 1, "unknown key(s) in config: extra"),
+    (("pllm", "temperature"), 0.5, "unknown key(s) in pllm"),
+    (("pllm", "primary", "url"), "x", "unknown key(s) in pllm.primary"),
+    (("remote", "openrouter", "headers"), {}, "unknown key(s) in remote.openrouter"),
+    (("qllm",), KeyError, "config is missing qllm"),
+    (("pllm", "primary", "backend"), "cloud", "backend must be local or remote"),
+    (("pllm", "primary", "model"), "", "model must be a model name"),
+    (("pllm", "fallback", "endpoint"), "groq", "'groq' is not in remote"),
+    (("pllm", "fallback", "endpoint"), KeyError, "endpoint must name an entry of remote"),
+    (("pllm", "primary", "endpoint"), "openrouter", "only for remote models"),
+    (("pllm", "on_fail"), "sometimes", "on_fail must be auto, ask or off"),
+    (("safety",), "extreme", "safety must be"),
+    (("default_payer",), 7, "default_payer must be a string or null"),
+    (("remote", "openrouter", "base_url"), "http://openrouter.ai/api/v1", "base_url must be https://"),
+    (("remote", "openrouter", "base_url"), "http://127.0.0.1.evil.com/v1", "base_url must be https://"),
+    (("remote", "openrouter", "base_url"), "https://u:p@example.org/v1", "base_url must be https://"),
+    (("remote", "openrouter", "base_url"), "https://example.org/v1?key=sk-x", "no user, query or fragment"),
+    (("remote", "openrouter", "timeout"), True, "timeout must be a number"),
+    (("remote", "openrouter", "timeout"), 0, "timeout must be a number"),
+    (("local", "host"), "https://ollama.example.org", "local.host must be http://127.0.0.1"),
+])
+def test_from_config_refuses(path, value, words):
+    with pytest.raises(PipelineError) as e:
+        Settings.from_config(_with(path, value))
+    assert e.value.code == "E_CONFIG" and words in e.value.message
+    assert "sk-x" not in e.value.message and "evil" not in e.value.message
+
+
+@pytest.mark.parametrize("url", ["https://api.groq.com/openai/v1", "http://127.0.0.1:8787/v1", "http://localhost:8080/v1"])
+def test_from_config_accepts_https_and_local_openai_servers(url):
+    assert Settings.from_config(_with(("remote", "openrouter", "base_url"), url)).remote["openrouter"].base_url == url
+
+
+def test_from_config_defaults_optional_parts():
+    s = Settings.from_config({"pllm": {"primary": {"backend": "local", "model": "m"}},
+                              "qllm": {"primary": {"backend": "local", "model": "m"}}})
+    assert s.pllm.fallback is None and s.pllm.on_fail == "off" and s.remote == {} and s.default_payer is None
+
+
+# ---- the gateway -----------------------------------------------------------------
 
 def test_langchain_fake_model_through_gateway():
     fake = GenericFakeChatModel(messages=iter([AIMessage('Sure! ```json\n{"n": 2}\n```')]))
-    r = gateway(local=fake).invoke_json("pllm", "sys", [HumanMessage("hi")], SCHEMA)
-    assert r.data == {"n": 2} and r.backend == "local"
+    r = call(gateway(local=fake))
+    assert r.data == {"n": 2} and (r.backend, r.model) == ("local", "small")
 
 
 def test_invalid_output_gets_one_repair_attempt():
     local = Recorder(['{"n": "two"}', '{"n": 2}'])
-    r = gateway(local=local).invoke_json("pllm", "sys", [HumanMessage("hi")], SCHEMA)
-    assert r.data == {"n": 2}
+    assert call(gateway(local=local)).data == {"n": 2}
     assert "didn't match the schema" in local.seen[1][-1]
 
 
-def test_local_failure_falls_back_to_cloud():
-    r = gateway(local=Recorder([ConnectionError("down")]), cloud=Recorder(['{"n": 3}'])).invoke_json(
-        "pllm", "sys", [HumanMessage("x")], SCHEMA)
-    assert r.backend == "cloud" and r.data == {"n": 3}
+def test_auto_falls_back_and_names_the_model_that_answered():
+    r = call(gateway(local=Recorder([ConnectionError("down")]), remote=Recorder(['{"n": 3}'])))
+    assert (r.backend, r.model, r.data) == ("remote", "big", {"n": 3})
 
 
-def test_cloud_input_is_masked_and_output_unmasked():
+def test_repair_failure_then_fallback():
+    local = Recorder(["nope", '{"n": "still no"}'])
+    r = call(gateway(local=local, remote=Recorder(['{"n": 4}'])))
+    assert len(local.seen) == 2 and r.backend == "remote"
+
+
+def test_off_reports_the_failure_without_trying_the_fallback():
+    remote = Recorder(['{"n": 1}'])
+    with pytest.raises(PipelineError) as e:
+        call(gateway(local=Recorder([TimeoutError()]), remote=remote, on_fail="off"))
+    assert e.value.code == "E_MODEL_UNAVAILABLE" and "local:small: timed out" in e.value.message
+    assert remote.seen == []
+
+
+def test_no_fallback_configured_raises():
+    with pytest.raises(PipelineError) as e:
+        call(gateway(local=Recorder([OSError()]), fallback=None))
+    assert "no fallback is set" in e.value.message
+
+
+def test_both_failing_names_both():
+    with pytest.raises(PipelineError) as e:
+        call(gateway(local=Recorder([OSError()]), remote=Recorder(["nope", "still nope"])))
+    assert "local:small: OSError" in e.value.message
+    assert "fallback remote:big: output didn't match the schema" in e.value.message
+
+
+class Asker:
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, role, failed, error, fallback):
+        self.asked.append((role, failed, error, fallback))
+        return self.answers.pop(0)
+
+
+def test_ask_once_asks_every_time():
+    ask = Asker("once", "once")
+    g = gateway(local=Recorder([OSError(), OSError()]), remote=Recorder(['{"n": 1}', '{"n": 2}']), ask=ask, on_fail="ask")
+    assert call(g).data == {"n": 1} and call(g).data == {"n": 2}
+    assert ask.asked[0] == ("pllm", {"backend": "local", "model": "small"}, "OSError",
+                            {"backend": "remote", "model": "big"})
+    assert len(ask.asked) == 2
+
+
+def test_ask_always_sticks_as_auto_for_that_role():
+    ask = Asker("always")
+    g = gateway(local=Recorder([OSError(), OSError()]), remote=Recorder(['{"n": 1}', '{"n": 2}']), ask=ask, on_fail="ask")
+    call(g)
+    assert call(g).backend == "remote" and len(ask.asked) == 1
+    assert g.on_fail == {"pllm": "auto", "qllm": "ask"}
+
+
+def test_ask_never_sticks_as_off():
+    ask = Asker("never")
+    remote = Recorder([])
+    g = gateway(local=Recorder([OSError(), OSError()]), remote=remote, ask=ask, on_fail="ask")
+    for _ in range(2):
+        with pytest.raises(PipelineError) as e:
+            call(g)
+        assert "the fallback is off" in e.value.message
+    assert len(ask.asked) == 1 and remote.seen == []
+
+
+def test_ask_without_anyone_to_ask_does_not_fall_back():
+    with pytest.raises(PipelineError):
+        call(gateway(local=Recorder([OSError()]), remote=Recorder(['{"n": 1}']), on_fail="ask"))
+
+
+def test_remote_input_is_masked_and_output_unmasked():
     schema = {"type": "object", "additionalProperties": False, "required": ["who"], "properties": {"who": {"type": "string"}}}
-    cloud = Recorder(['{"who": "<PAYEE_1>"}'])
-    g = gateway(local=Recorder([TimeoutError()]), cloud=cloud)
+    remote = Recorder(['{"who": "<PAYEE_1>"}'])
+    g = gateway(remote=remote, primary=REMOTE, fallback=None)
     m = CloudMasker(wallet_names=["savings"], payee_names=["alice"])
-    r = g.invoke_json("pllm", "KNOWN PAYEES: [\"alice\"]", [HumanMessage("pay alice from savings")], schema, masker=m)
-    sent = json.dumps(cloud.seen)
-    assert "alice" not in sent and "savings" not in sent
+    r = g.invoke_json("pllm", "KNOWN PAYEES: [\"alice\"]", [HumanMessage("pay alice from savings, a@b.io")], schema, masker=m)
+    sent = json.dumps(remote.seen)
+    assert "alice" not in sent and "savings" not in sent and "a@b.io" not in sent
     assert r.data == {"who": "alice"}
 
 
-def test_both_backends_failing_is_model_unavailable():
-    g = gateway(local=Recorder([OSError()]), cloud=Recorder(["nope", "still nope"]))
+def test_remote_without_a_masker_still_masks_pii():
+    remote = Recorder(['{"n": 1}'])
+    gateway(remote=remote, primary=REMOTE, fallback=None).invoke_json("pllm", "s", [HumanMessage("mail a@b.io")], SCHEMA)
+    assert "a@b.io" not in json.dumps(remote.seen)
+
+
+def test_local_input_is_not_masked():
+    local = Recorder(['{"n": 1}'])
+    m = CloudMasker(payee_names=["alice"])
+    gateway(local=local).invoke_json("pllm", "s", [HumanMessage("pay alice")], SCHEMA, masker=m)
+    assert "pay alice" in local.seen[0]
+
+
+def test_cloud_allowed_false_keeps_the_call_off_remote_models():
+    remote = Recorder(['{"n": 1}'])
     with pytest.raises(PipelineError) as e:
-        g.invoke_json("pllm", "s", [HumanMessage("x")], SCHEMA)
-    assert e.value.code == "E_MODEL_UNAVAILABLE"
-    assert "local: OSError" in e.value.message and "cloud: output didn't match" in e.value.message
+        call(gateway(remote=remote, primary=REMOTE, fallback=LOCAL, local=Recorder([OSError()])), cloud_allowed=False)
+    assert "remote models aren't allowed" in e.value.message and remote.seen == []
 
 
-def test_cloud_is_skipped_without_opt_in():
-    g = gateway(local=Recorder([OSError()]), cloud=Recorder(['{"n": 1}']), allow_cloud=False)
-    with pytest.raises(PipelineError):
-        g.invoke_json("pllm", "s", [HumanMessage("x")], SCHEMA)
-
-
-def test_cloud_roles_can_exclude_the_qllm():
-    g = gateway(local=Recorder([OSError()]), cloud=Recorder(['{"n": 1}']), cloud_roles=("pllm",))
-    with pytest.raises(PipelineError):
-        g.invoke_json("qllm", "s", [HumanMessage("x")], SCHEMA)
-
-
-def test_no_backend_configured():
-    g = gateway(backends=("cloud",), allow_cloud=False)
+def test_per_role_local_check(monkeypatch):
+    asked = []
+    monkeypatch.setattr(models.config, "ollama_has", lambda host, model: asked.append(model) or model == "small")
+    s = Settings(pllm=RoleModels(LOCAL), qllm=RoleModels(ModelRef("local", "missing")))
+    g = ModelGateway(s, factory=lambda ref, role, schema, timeout: Recorder(['{"n": 1}']))
+    assert call(g, "pllm").data == {"n": 1}     # a missing Q-LLM model doesn't block the P-LLM
     with pytest.raises(PipelineError) as e:
-        g.invoke_json("pllm", "s", [], SCHEMA)
-    assert "no backend" in e.value.message
+        call(g, "qllm")
+    assert "Ollama isn't running or missing isn't pulled" in e.value.message
+    assert asked == ["small", "missing"]
 
+
+def test_ollama_has_checks_one_model_and_caches():
+    assert not ollama_has("http://127.0.0.1:9", "qwen2.5:7b-instruct", timeout=0.2)
+    assert config.OLLAMA_CACHE[("http://127.0.0.1:9", "qwen2.5:7b-instruct")][1] is False
+
+
+# ---- ping ------------------------------------------------------------------------
+
+class Leaky(Exception):
+    status_code = 401
+
+    def __str__(self):
+        return "Incorrect API key provided: sk-supe****cret at https://openrouter.ai/api/v1?x=1"
+
+
+def test_ping_success():
+    g = gateway(local=Recorder(['{"ok": true}']))
+    assert g.ping("pllm", "primary") == {"ok": True, "backend": "local", "model": "small", "message": "local:small answered"}
+
+
+@pytest.mark.parametrize("exc,words", [(Leaky(), "key was refused (HTTP 401)"), (TimeoutError(), "timed out"),
+                                       (ConnectionError("http://h?k=v"), "unreachable")])
+def test_ping_failure_message_is_safe(exc, words):
+    p = gateway(remote=Recorder([exc])).ping("pllm", "fallback")
+    assert not p["ok"] and (p["backend"], p["model"]) == ("remote", "big") and words in p["message"]
+    assert "sk-" not in p["message"] and "http" not in p["message"]
+
+
+def test_ping_bad_json_and_missing_fallback():
+    assert not gateway(local=Recorder(["pong"])).ping("pllm", "primary")["ok"]
+    p = gateway(fallback=None).ping("qllm", "fallback")
+    assert p == {"ok": False, "backend": "", "model": "", "message": "no fallback model is set for qllm"}
+
+
+def test_ping_sends_no_user_data_and_a_short_timeout():
+    seen = {}
+    rec = Recorder(['{"ok": true}'])
+
+    def factory(ref, role, schema, timeout):
+        seen["timeout"] = timeout
+        return rec
+
+    ModelGateway(settings(), factory=factory).ping("pllm", "primary")
+    assert seen["timeout"] <= models.PING_TIMEOUT and rec.seen == [['Reply with exactly {"ok": true}', "ping"]]
+
+
+# ---- the real factory ------------------------------------------------------------
+
+def test_default_factory_builds_both_kinds():
+    s = Settings.from_config(_with(("remote", "groq"), {"base_url": "https://api.groq.com/openai/v1"}))
+    make = models.default_factory(s)
+    local = make(s.pllm.primary, "qllm", SCHEMA, 5)
+    assert type(local).__name__ == "ChatOllama" and local.base_url == "http://127.0.0.1:11434" and local.num_ctx == 16384
+    orr = make(s.pllm.fallback, "pllm", SCHEMA, 5)
+    assert orr.extra_body == {"provider": {"data_collection": "deny"}}
+    assert orr.openai_api_key.get_secret_value() == "sk-supersecret"
+    groq = make(ModelRef("remote", "m", "groq"), "pllm", SCHEMA, 5)
+    assert type(groq).__name__ == "ChatOpenAI" and not groq.extra_body
+
+
+# ---- misc ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text,obj", [
     ('{"a": 1}', {"a": 1}),
@@ -113,32 +343,32 @@ def test_tracing_is_forced_off():
 
 
 def test_settings_from_env(monkeypatch):
-    for k, v in {"PIPELINE_BACKENDS": "cloud", "PIPELINE_ALLOW_CLOUD": "1", "OPENROUTER_API_KEY": " k ",
+    for k, v in {"PIPELINE_BACKENDS": "cloud,local", "PIPELINE_ALLOW_CLOUD": "1", "OPENROUTER_API_KEY": " k ",
+                 "OPENROUTER_MODEL_QLLM": "q-big", "PIPELINE_CLOUD_ROLES": "qllm", "PLLM_MODEL": "p-small",
                  "PIPELINE_DEFAULT_PAYER": "Savings", "PIPELINE_NETWORK": "anvil",
                  "POLICY_ENGINE_SOCKET": "/tmp/e.sock"}.items():
         monkeypatch.setenv(k, v)
     s = Settings.from_env(env_file=None)
-    assert s.backends == ("cloud",) and s.cloud_enabled("pllm") and not s.local_enabled()
-    assert s.default_payer == "savings" and s.network == "anvil"
-    assert s.engine_socket == "/tmp/e.sock"
-    assert s.openrouter_api_key == "k"
+    assert s.qllm == RoleModels(ModelRef("remote", "q-big", "openrouter"), ModelRef("local", "p-small"), "auto")
+    assert s.pllm == RoleModels(ModelRef("local", "p-small"), None, "auto")   # pllm isn't in the cloud roles
+    assert s.remote["openrouter"].key.get_secret_value() == "k"
+    assert s.default_payer == "savings" and s.network == "anvil" and s.engine_socket == "/tmp/e.sock"
 
 
-def test_api_key_is_not_in_repr():
-    assert "supersecret" not in repr(Settings(openrouter_api_key="supersecret"))
+def test_from_env_without_cloud_consent_is_local_only(monkeypatch):
+    monkeypatch.setenv("PIPELINE_BACKENDS", "cloud")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.delenv("PIPELINE_ALLOW_CLOUD", raising=False)
+    s = Settings.from_env(env_file=None)
+    assert s.pllm.primary.backend == "local" and s.remote == {}
 
 
-@pytest.mark.parametrize("bad", [{"network": "mainnet"}, {"backends": ("gpu",)}, {"cloud_roles": ("chat2",)}])
+@pytest.mark.parametrize("bad", [{"network": "mainnet"}, {"injection_level": "x"},
+                                 {"pllm": RoleModels(ModelRef("gpu", "m"))},
+                                 {"pllm": RoleModels(REMOTE)}])
 def test_settings_validation(bad):
     with pytest.raises(PipelineError):
         Settings(**bad)
-
-
-def test_local_is_skipped_when_ollama_is_not_running():
-    assert not ollama_has("http://127.0.0.1:9", ("qwen2.5:7b-instruct",), timeout=0.2)
-    s = Settings(backends=("local", "cloud"), ollama_host="http://127.0.0.1:9")
-    assert not s.local_enabled()
-    assert Settings(backends=("local",), local_probe=False).local_enabled()
 
 
 def test_disable_tracing_respects_opt_in(monkeypatch):
