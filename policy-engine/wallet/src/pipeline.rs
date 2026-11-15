@@ -138,7 +138,7 @@ impl Cond {
 }
 
 /// An exact decimal with up to 18 places, scaled by 1e18.
-fn decimal(s: &str) -> Option<i128> {
+pub fn decimal(s: &str) -> Option<i128> {
     let s = s.trim();
     let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
     let (int, frac) = s.split_once('.').unwrap_or((s, ""));

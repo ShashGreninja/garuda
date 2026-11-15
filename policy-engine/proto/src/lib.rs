@@ -359,6 +359,11 @@ pub enum Prompt {
         reason: String,
         details: Vec<String>,
         wrong_tries: u32,
+        /// For a payment over its cap: the payment as its card will show it (resolved data
+        /// only), the over-cap ones marked, so the user sees what they unlock (D115). The
+        /// fee is the preflight estimate, before any batching. Absent for everything else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<Box<Card>>,
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },

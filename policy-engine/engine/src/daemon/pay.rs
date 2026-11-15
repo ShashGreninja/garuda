@@ -21,7 +21,7 @@ use crate::types::{CapKind, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password, sign, tags, tries, watch};
+use super::{Ctx, batch, policy_password_with, sign, tags, tries, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -56,7 +56,6 @@ pub fn run(
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
     }
-    override_caps(c, re, &mut store, &mut txs)?;
     let mut picks = tags::defaults(&history, &txs, &req.tags)?;
 
     let pres: Vec<Preflight> = txs
@@ -65,6 +64,10 @@ pub fn run(
             cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
+    // After preflight, so the password popup can show the fee and a payment that can't go
+    // never asks for it; before batching, so nothing is deployed without the password (D115).
+    let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
+    override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the saved batching mode (D81); a first batch deploys the
     // payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
@@ -296,11 +299,13 @@ pub(super) fn resolve_all(
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
+/// `summary`: the payments' card, shown with the password prompt, the over-cap ones marked.
 pub(super) fn override_caps(
     c: &mut Conn,
     re: &str,
     store: &mut Store,
     txs: &mut [ResolvedTx],
+    summary: Option<Card>,
 ) -> Result<(), Stop> {
     let mut over = Vec::new();
     for (i, tx) in txs.iter().enumerate() {
@@ -339,7 +344,15 @@ pub(super) fn override_caps(
             })
         })
         .collect();
-    policy_password(c, re, store, "a payment is over its cap", details)?;
+    let summary = summary.map(|mut s| {
+        for &i in &over {
+            if let Some(p) = s.payments.get_mut(i) {
+                p.over_cap = true;
+            }
+        }
+        Box::new(s)
+    });
+    policy_password_with(c, re, store, "a payment is over its cap", details, summary)?;
     for &i in &over {
         if !policy::allows(&txs[i], true).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
             return Err(stop(

@@ -70,7 +70,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 | `prompt.kind` | Fields | Answer | When |
 |---|---|---|---|
 | `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs), or `approve` with the password and the user's tag changes; `cancel` declines | Every payment (D74) |
-| `password` | `reason`, `details[]`, `wrong_tries` | `secret` = the **policy password**; `cancel` | Over a cap; a config change that loosens policy; `pipeline_allow`; changing the password |
+| `password` | `reason`, `details[]`, `wrong_tries`, optional `summary` (a card, as `approve`'s, for an over-cap payment: the payments, over-cap ones marked, and the preflight fee; absent otherwise and for recurring schedules, D115) | `secret` = the **policy password**; `cancel` | Over a cap (after preflight, before any batch deploy); a config change that loosens policy; `pipeline_allow`; changing the password |
 | `new_password` | | `secret` (4+ characters, D104) | `password_set`, after the old password |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add` and the `wallet` intent's `add`: proves which address the keystore holds |
 | `keystore_file` | `wallet` | `keystore` (+ `keystore`: the Foundry keystore file's JSON, still encrypted, at most 8 KiB); `cancel` | The `wallet` intent's `add`, after the policy password: the client lets the user pick the file (the wallet lists `~/.foundry/keystores`). The file never comes from the request (D105) |

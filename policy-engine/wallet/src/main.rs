@@ -9,6 +9,7 @@ mod home;
 mod llm;
 mod panel;
 mod pipeline;
+mod strength;
 mod table;
 
 use std::collections::{HashMap, VecDeque};
@@ -28,7 +29,7 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -1018,7 +1019,10 @@ impl App {
                     | Prompt::KeystorePassword { wrong_tries, .. }
                         if *wrong_tries > 0 =>
                     {
-                        Some(format!("Wrong password ({wrong_tries}/3)."))
+                        Some(format!(
+                            "Wrong password: {} of 3 attempts left.",
+                            3u32.saturating_sub(*wrong_tries)
+                        ))
                     }
                     _ => None,
                 };
@@ -1230,6 +1234,14 @@ impl App {
                 }
             }
             (Prompt::NewPassword, KeyCode::Enter) => match m.first.take() {
+                None if strength::strength(&m.input) < strength::Strength::Fair => {
+                    let missing: Vec<&str> = (strength::rules(&m.input).into_iter())
+                        .filter(|r| !r.met)
+                        .map(|r| r.text)
+                        .collect();
+                    m.note = Some(format!("Too weak. Still missing: {}.", missing.join("; ")));
+                    None
+                }
                 None if m.input.chars().count() < engine_proto::MIN_POLICY_PASSWORD => {
                     m.note = Some(format!(
                         "Use at least {} characters.",
@@ -1615,13 +1627,39 @@ impl App {
                 )
             }
             Prompt::Password {
-                reason, details, ..
+                reason,
+                details,
+                summary,
+                ..
             } => {
-                let mut l = vec![Line::raw(format!(
-                    "The policy password is needed: {reason}."
-                ))];
-                l.extend(details.iter().map(|d| Line::raw(format!("  {d}"))));
-                (" Password ", l, "Password: ".into())
+                let over = reason.contains("over its cap");
+                let mut l = vec![Line::styled(
+                    if over {
+                        "This payment goes over a spending cap. The policy password lets it through once."
+                            .to_string()
+                    } else {
+                        format!("The policy password is needed: {reason}.")
+                    },
+                    Style::new().add_modifier(Modifier::BOLD),
+                )];
+                l.extend(
+                    details
+                        .iter()
+                        .map(|d| Line::styled(format!("  ⚠ {d}"), Style::new().fg(Color::Red))),
+                );
+                if let Some(card) = summary {
+                    l.push(Line::raw(""));
+                    l.extend(card_lines(card, &[], None));
+                }
+                (
+                    if over {
+                        " ⚠ Cap Override Required "
+                    } else {
+                        " Policy password required "
+                    },
+                    l,
+                    "Policy password ".into(),
+                )
             }
             Prompt::KeystorePassword { wallet, .. } => (
                 " Add wallet ",
@@ -1642,22 +1680,57 @@ impl App {
                 }
                 (" Add wallet ", l, "File: ".into())
             }
-            Prompt::NewPassword => (
-                " Choose the policy password ",
-                vec![
+            Prompt::NewPassword => {
+                let mut l = vec![
                     Line::raw("It guards going over a cap and loosening policy."),
-                    Line::raw(format!(
-                        "At least {} characters. Nobody can recover it for you.",
-                        engine_proto::MIN_POLICY_PASSWORD
-                    )),
-                ],
+                    Line::raw("Nobody can recover it for you."),
+                    Line::raw(""),
+                ];
                 if m.first.is_some() {
-                    "Repeat it: "
+                    l.push(Line::raw("Type it once more to make sure."));
                 } else {
-                    "New password: "
+                    l.push(Line::styled(
+                        "A good password has:",
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ));
+                    // Before typing, every rule shows as still to do.
+                    for r in strength::rules(&m.input) {
+                        let (mark, colour) = if r.met {
+                            ("✓", Color::Green)
+                        } else {
+                            ("✗", Color::DarkGray)
+                        };
+                        l.push(Line::from(vec![
+                            Span::styled(format!("  {mark} "), Style::new().fg(colour)),
+                            Span::raw(r.text),
+                        ]));
+                    }
+                    let s = strength::strength(&m.input);
+                    let colour = match s {
+                        strength::Strength::Weak => Color::Red,
+                        strength::Strength::Fair => Color::Yellow,
+                        _ => Color::Green,
+                    };
+                    l.push(Line::from(vec![
+                        Span::raw("Strength  "),
+                        Span::styled(strength::meter(s), Style::new().fg(colour)),
+                        Span::styled(
+                            "   (Fair or better to continue)",
+                            Style::new().fg(Color::DarkGray),
+                        ),
+                    ]));
                 }
-                .into(),
-            ),
+                (
+                    " Choose the policy password ",
+                    l,
+                    if m.first.is_some() {
+                        "Repeat it "
+                    } else {
+                        "New password "
+                    }
+                    .into(),
+                )
+            }
             Prompt::Confirm { lines } => (
                 " Confirm ",
                 lines
@@ -1686,10 +1759,21 @@ impl App {
                 Prompt::KeystoreFile { .. } => m.input.to_string(),
                 _ => "•".repeat(m.input.chars().count()),
             };
-            lines.push(Line::from(vec![
+            let count = m.input.chars().count();
+            let mut field = vec![
                 Span::styled(ask, Style::new().add_modifier(Modifier::BOLD)),
-                Span::raw(typed),
-            ]));
+                Span::styled(
+                    format!(" {typed}▌ "),
+                    Style::new().fg(Color::White).bg(Color::DarkGray),
+                ),
+            ];
+            if !matches!(m.prompt, Prompt::KeystoreFile { .. }) {
+                field.push(Span::styled(
+                    format!("  {count} character{}", if count == 1 { "" } else { "s" }),
+                    Style::new().fg(Color::DarkGray),
+                ));
+            }
+            lines.push(Line::from(field));
         }
         if let Some(note) = &m.note {
             lines.push(Line::styled(note.clone(), Style::new().fg(Color::Red)));
@@ -1702,13 +1786,35 @@ impl App {
         let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
         let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
         let area = centered(f.area(), rows as u16 + 2);
+        // Everything behind the popup fades, so only the popup reads.
+        let back = f.area();
+        let buf = f.buffer_mut();
+        for y in back.top()..back.bottom() {
+            for x in back.left()..back.right() {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_style(
+                        Style::new()
+                            .fg(Color::DarkGray)
+                            .bg(Color::Reset)
+                            .add_modifier(Modifier::DIM)
+                            .remove_modifier(Modifier::BOLD | Modifier::REVERSED),
+                    );
+                }
+            }
+        }
         f.render_widget(Clear, area);
+        let warn =
+            matches!(&m.prompt, Prompt::Password { reason, .. } if reason.contains("over its cap"));
         f.render_widget(
             Paragraph::new(lines).wrap(Wrap { trim: false }).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(title)
-                    .border_style(Style::new().fg(Color::Yellow)),
+                    .border_type(BorderType::Thick)
+                    .title(Span::styled(
+                        title,
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ))
+                    .border_style(Style::new().fg(if warn { Color::Red } else { Color::Yellow })),
             ),
             area,
         );
@@ -1901,10 +2007,23 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     for f in &c.files {
         l.push(row("File", f.clone()));
     }
+    // What is sent, what the network takes, and what leaves the wallet, each on its own line
+    // and exact: nothing is rounded where the user approves.
+    l.push(row("Sending", format!("{} ETH", c.total_eth)));
     l.push(row(
-        "Total",
-        format!("{} ETH + gas up to {} ETH", c.total_eth, c.max_fee_eth),
+        "Fee",
+        format!("up to {} ETH (network fee)", c.max_fee_eth),
     ));
+    l.push(Line::from(vec![
+        Span::styled(format!("{:<9}", "Total"), bold),
+        Span::styled(
+            match fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
+                Some(t) => format!("up to {t} ETH leaves {}", c.payer_name),
+                None => format!("{} ETH + up to {} ETH fee", c.total_eth, c.max_fee_eth),
+            },
+            bold,
+        ),
+    ]));
     l
 }
 
@@ -2203,6 +2322,12 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 .and_then(|w| w.parse::<u128>().ok())
                 .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
                 .map_or("-".into(), |g| format!("{} ETH", fmt::eth(&gwei_to_eth(g))));
+            // What left the wallet: the amount plus the gas, from the engine's own sum.
+            let total = (r["totalCostWei"].as_str())
+                .and_then(|w| w.parse::<i128>().ok())
+                .map_or("-".into(), |w| {
+                    format!("{} ETH", fmt::eth(&fmt::wei_to_eth(w)))
+                });
             let when = r["occurredUtc"].as_str().unwrap_or("-");
             let when: String = when.replacen('T', " ", 1).chars().take(16).collect();
             let tags: Vec<String> = (r["tags"].as_array().into_iter().flatten())
@@ -2217,6 +2342,7 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 ),
                 fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
                 gas,
+                total,
                 str_cell(&r["status"]),
                 if tags.is_empty() {
                     "-".into()
@@ -2233,7 +2359,16 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
     };
     vec![tab(
         &title,
-        &["When (UTC)", "To", "Amount", "Gas", "Status", "Tags", "Tx"],
+        &[
+            "When (UTC)",
+            "To",
+            "Amount",
+            "Gas",
+            "Total",
+            "Status",
+            "Tags",
+            "Tx",
+        ],
         table_rows,
         "No payments match.",
     )]
@@ -2781,6 +2916,7 @@ mod tests {
                 reason: "a payment is over its cap".into(),
                 details: vec![],
                 wrong_tries: 0,
+                summary: None,
             },
         });
         let s = screen(&app, 120);
@@ -2857,6 +2993,101 @@ mod tests {
         assert_eq!(t.lines().count(), 2 + 5);
         assert!(t.contains("0.01 ETH") && t.contains("#rent"), "{t}");
         assert_eq!(show_log(&json!([]), None)[0].1, "No payments match.");
+    }
+
+    #[test]
+    fn cap_override_and_new_password_popups() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        app.say(Who::Wallet, "text behind the popup");
+        let addr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        let card = Card {
+            network: "anvil".into(),
+            chain_id: 31337,
+            payer_name: "savings".into(),
+            payer_address: "0xabc".into(),
+            balance_eth: "10".into(),
+            payments: vec![engine_proto::CardPayment {
+                payee_name: Some("vinay".into()),
+                payee_address: addr.into(),
+                saved: true,
+                amount_eth: "0.5".into(),
+                tx_cap_eth: Some("0.1".into()),
+                weekly_cap_eth: None,
+                week_total_eth: "0".into(),
+                over_cap: true,
+                tag: "rent".into(),
+                tag_source: "linked".into(),
+                suggested_tag: None,
+                tag_is_new: false,
+            }],
+            total_eth: "0.5".into(),
+            max_fee_eth: "0.000021".into(),
+            tags: vec![],
+            files: vec![],
+            notes: vec![],
+        };
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: "w1".into(),
+            prompt: Prompt::Password {
+                reason: "a payment is over its cap".into(),
+                details: vec!["vinay: 0.5 ETH against a per-payment cap of 0.1 ETH".into()],
+                wrong_tries: 1,
+                summary: Some(Box::new(card)),
+            },
+        });
+        for c in "abcd".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| app.draw(f)).unwrap();
+        let buf = t.backend().buffer().clone();
+        let s: String = buf.content().iter().map(|c| c.symbol()).collect();
+        for want in [
+            "⚠ Cap Override Required",
+            "vinay (saved)",
+            addr,
+            "Sending  0.5 ETH",
+            "up to 0.000021 ETH (network fee)",
+            "up to 0.500021 ETH leaves savings",
+            "OVER CAP",
+            "••••▌",
+            "4 characters",
+            "2 of 3 attempts left",
+        ] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
+        // The chat behind is dimmed.
+        let behind = (0..buf.area.height)
+            .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
+            .find(|&(x, y)| buf[(x, y)].symbol() == "t" && buf[(x + 1, y)].symbol() == "e")
+            .unwrap();
+        assert!(buf[behind].modifier.contains(Modifier::DIM));
+
+        // A new password below Fair is refused with what's missing; Fair goes on.
+        app.modal = None;
+        app.engine(FromEngine::Prompt {
+            id: "p2".into(),
+            re: "w2".into(),
+            prompt: Prompt::NewPassword,
+        });
+        let typing = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+            app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        };
+        typing(&mut app, "abcdefgh");
+        let m = app.modal.as_ref().unwrap();
+        assert!(m.first.is_none() && m.note.as_deref().unwrap().contains("A number"));
+        typing(&mut app, "1");
+        assert!(
+            app.modal.as_ref().unwrap().first.is_some(),
+            "abcdefgh1 is Fair"
+        );
     }
 
     #[test]

@@ -621,6 +621,18 @@ pub fn policy_password(
     reason: &str,
     details: Vec<String>,
 ) -> Result<(), Stop> {
+    policy_password_with(c, re, store, reason, details, None)
+}
+
+/// `policy_password`, with the payment the password unlocks shown beside it (D115).
+pub fn policy_password_with(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    reason: &str,
+    details: Vec<String>,
+    summary: Option<Box<engine_proto::Card>>,
+) -> Result<(), Stop> {
     let Some(phc) = store.data.password_hash.clone() else {
         return Err(stop("no_password", SET_IT_FIRST));
     };
@@ -631,6 +643,7 @@ pub fn policy_password(
             reason: reason.into(),
             details: details.clone(),
             wrong_tries,
+            summary: summary.clone(),
         };
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {

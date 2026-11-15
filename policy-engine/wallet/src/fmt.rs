@@ -55,6 +55,25 @@ pub fn eth(exact: &str) -> String {
     }
 }
 
+/// Wei (or any value scaled by 1e18) as an exact decimal ETH string.
+pub fn wei_to_eth(wei: i128) -> String {
+    let sign = if wei < 0 { "-" } else { "" };
+    let w = wei.unsigned_abs();
+    let frac = format!("{:018}", w % 1_000_000_000_000_000_000);
+    let frac = frac.trim_end_matches('0');
+    if frac.is_empty() {
+        format!("{sign}{}", w / 1_000_000_000_000_000_000)
+    } else {
+        format!("{sign}{}.{frac}", w / 1_000_000_000_000_000_000)
+    }
+}
+
+/// Two exact ETH strings added exactly, or None when either isn't a plain decimal.
+pub fn add_eth(a: &str, b: &str) -> Option<String> {
+    let (a, b) = (crate::pipeline::decimal(a)?, crate::pipeline::decimal(b)?);
+    Some(wei_to_eth(a.checked_add(b)?))
+}
+
 /// `"<amount> ETH"` text (the engine's `amountDisplay`) with the amount rounded by `eth`.
 pub fn eth_text(text: &str) -> String {
     match text.strip_suffix(" ETH") {
@@ -98,6 +117,10 @@ mod tests {
             assert_eq!(eth(exact), shown, "{exact}");
         }
         assert_eq!(eth_text("0.0100004 ETH"), "0.01 ETH");
+        assert_eq!(add_eth("0.5", "0.000021").as_deref(), Some("0.500021"));
+        assert_eq!(add_eth("0.1", "0.2").as_deref(), Some("0.3"));
+        assert_eq!(add_eth("1", "x"), None);
+        assert_eq!(wei_to_eth(1), "0.000000000000000001");
         assert_eq!(eth_text("pending"), "pending");
     }
 
