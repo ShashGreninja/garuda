@@ -15,10 +15,13 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
-| Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81) |
+| Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81), in the saved mode, one chunk per run (no chunk splitting, I38) |
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
+| Watchdog on or off | Live | `admin watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Batching mode | Live | `admin batch_mode`; typed `batch mode` | A, B, B.1, B.2; policy password (D81) |
+| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `admin clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
@@ -62,13 +65,14 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees) | Live | `status` intent; `query::status` | Sections selectable |
-| Payment history with filters | Live | `history` intent, `query log` | |
+| Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees, requests) | Live | `status` intent; `query::status` | Sections selectable |
+| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86); the CLI's multi-payee `run` and `batch run` still don't (I34) |
 | Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
 | Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
 | Request log with metadata IDs | Live | `requests`, `request_meta` tables | PIPELINE-OUTPUT section 9 |
+| Side panel: the card or the latest payments beside the chat | Live | `wallet/src/panel.rs` | From 100 columns; history only while reads are on (D84) |
 | Receipts, node errors and engine answers kept | Live | `receipts`, `node_errors`, `responses` tables; `query tx`, `log --tx`, `query responses`, the wallet's `responses` | Receipts and errors shown as engine-written sentences; raw JSON for `insight` (D103) |
 
 ## Rates and swaps
