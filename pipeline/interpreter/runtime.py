@@ -293,7 +293,7 @@ class Interpreter:
             return self._emit(name, kwargs, line)
         tool = TOOLS[name]
         if not tool.available:
-            raise ScriptError("web pages can't be read yet", line, "E_WEB_UNSUPPORTED")
+            raise ScriptError(f"{name}() isn't available", line, "E_SCRIPT_REJECTED")
         return getattr(self, f"_tool_{name}")(args, kwargs, line)
 
     def _tool_today(self, args, kwargs, line):
@@ -303,6 +303,18 @@ class Interpreter:
 
     def _tool_parse_document(self, args, kwargs, line):
         handle = _one_text(args, kwargs, "handle", "parse_document", line)
+        if handle.startswith("$web"):
+            raise ScriptError('web pages are read with fetch_web("$web1")', line)
+        return self._source(handle, line)
+
+    def _tool_fetch_web(self, args, kwargs, line):
+        handle = _one_text(args, kwargs, "handle", "fetch_web", line)
+        if not handle.startswith("$web"):
+            raise ScriptError('fetch_web takes a web page handle like "$web1", never an address', line)
+        return self._source(handle, line)
+
+    def _source(self, handle: str, line: int):
+        """The DocRef for an attached document, web page or paste (checked when it came in)."""
         if handle in self.docs:
             return self.docs[handle]
         try:

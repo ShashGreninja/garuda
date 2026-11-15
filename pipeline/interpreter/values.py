@@ -72,6 +72,8 @@ class DocRef:
     lines: tuple[dict, ...] = field(default=(), repr=False)   # [{line, page, tag, text}] that may be read
     level: str = ""                   # safety level the document was prepared under (meta 604)
     risk: float = 0.0                 # risk score S (meta 605)
+    kind: str = "document"            # "document" | "web" | "paste"
+    host: str = ""                    # web pages: the site (meta 603)
 
 
 class ScriptError(Exception):

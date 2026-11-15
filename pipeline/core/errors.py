@@ -18,11 +18,11 @@ TEMPLATES: dict[str, str] = {
     "E_INTERPRETER": "The interpreter failed ({detail}). Nothing was sent.",
     "E_UNGROUNDED": "The plan used {what} that you didn't type. Nothing was sent; please say it explicitly.",
     "E_UNSUPPORTED": "{detail}",
-    "E_WEB_UNSUPPORTED": "Reading web pages isn't supported yet. Paste the details or attach the document instead.",
+    "E_WEB_UNAVAILABLE": "I couldn't read {name}: {detail}. Nothing from it was used.",
     "E_AMOUNT_INVALID": "{detail}",
     "E_DOCUMENT": "I found nothing usable in {name} ({detail}).",
     "E_DOCUMENT_BLOCKED": "I can't use {name}: {detail}. Nothing from it was read.",
-    "E_DOCUMENT_UNKNOWN": "The plan named a document ({handle}) that isn't attached.",
+    "E_DOCUMENT_UNKNOWN": "The plan named {handle}, which isn't an attached document, web page or paste.",
     "E_FLOW_BLOCKED": "A value from {source} can't be used for '{arg}'. Nothing was sent.",
     "E_PAYLOAD_INVALID": "The request didn't pass the final check ({detail}). Nothing was sent.",
     "E_SAME_WALLET": "The payer and the payee are the same wallet ('{name}'). Nothing was sent.",
@@ -38,6 +38,7 @@ TEMPLATES: dict[str, str] = {
 MEMORY_TEMPLATES: dict[str, str] = {
     "E_DOCUMENT": "I found nothing usable in that document.",
     "E_DOCUMENT_BLOCKED": "I couldn't use that document. Nothing from it was read.",
+    "E_WEB_UNAVAILABLE": "I couldn't read that web page. Nothing from it was used.",
     "E_FLOW_BLOCKED": "A value from an untrusted source can't be used for '{arg}'.",
 }
 

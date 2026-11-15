@@ -6,6 +6,8 @@ Variables
     N   lines with text (every tag)
     Ic  lines the classifier flagged (tag becomes `injection`)
     WT  `white_text` lines the classifier did not flag
+    HU  `hidden_ui` lines the classifier did not flag (web pages: menus, dialogs, short labels);
+        withheld like white_text, never counted in S (D48)
     I   Ic, plus WT on medium and hard
     r   I / N
     U   `unverified` lines (text layer and OCR disagree; `ocr_only` excluded)
@@ -65,6 +67,7 @@ class Signals:
     N: int = 0
     Ic: int = 0
     WT: int = 0
+    HU: int = 0
     I: int = 0
     r: float = 0.0
     U: int = 0
@@ -128,6 +131,7 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     sig = Signals(N=len(lines), M=round(max_score, 4), W=whole_chunk)
     sig.Ic = sum(1 for t in tags if t is LineTag.INJECTION)
     sig.WT = sum(1 for t in tags if t is LineTag.WHITE_TEXT)
+    sig.HU = sum(1 for t in tags if t is LineTag.HIDDEN_UI)
     sig.I = sig.Ic + (sig.WT if lim.white_counts else 0)
     sig.r = round(sig.I / sig.N, 4) if sig.N else 0.0
     sig.U = sum(1 for t in tags if t is LineTag.UNVERIFIED)
@@ -139,7 +143,7 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     read, report, document, suspects = [], [], [], set()
     for ln, tag in zip(lines, tags):
         allowed = tag in (LineTag.VERIFIED, LineTag.UNVERIFIED, LineTag.OCR_ONLY) or (
-            tag is LineTag.WHITE_TEXT and lim.white_read)
+            tag in (LineTag.WHITE_TEXT, LineTag.HIDDEN_UI) and lim.white_read)
         base = {"line": ln.line, "page": ln.page, "tag": tag.value}
         if tag in (LineTag.INJECTION, LineTag.WHITE_TEXT):
             report.append({**base, "text": ln.content, "read": allowed})
@@ -161,6 +165,10 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     if sig.WT:
         reasons.append(f"{sig.WT} line(s) with hidden (white) text "
                        + ("were read (easy level)" if lim.white_read else "were left out"))
+    if sig.HU:
+        reasons.append(f"{sig.HU} hidden menu, dialog or label line(s) of the page "
+                       + ("were read (easy level)" if lim.white_read else "were left out")
+                       + "; they don't count in the risk score")
     if sig.U:
         reasons.append(f"{sig.U} line(s) could not be confirmed by OCR (reliable_unverified)")
     if any(t is LineTag.OCR_ONLY for t in tags):
@@ -171,10 +179,11 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     return Decision(level, band, sig, read, report, document, sorted(suspects), reasons)
 
 
-def report_text(d: Decision, name: str) -> str:
-    """What the user sees: findings, every withheld or hidden line with its number and text."""
+def report_text(d: Decision, name: str, label: str = "Document") -> str:
+    """What the user sees: findings, every withheld or hidden line with its number and text.
+    `label` names the kind of source ("Document", "Web page", "Pasted text")."""
     s = d.signals
-    out = [f"Document {name}  ·  safety level: {d.level}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
+    out = [f"{label} {name}  ·  safety level: {d.level}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
            f"lines {s.N}, injection {s.Ic}, white text {s.WT}, counted I = {s.I} ({s.r:.0%}), "
            f"unverified {s.U}/{s.T} ({s.u:.0%}), highest chunk score M = {s.M:.2f}"
            + (", whole chunk blamed" if s.W else "")]

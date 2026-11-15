@@ -15,6 +15,9 @@ Tags set by the extractor:
     ocr_only    only OCR could read it (image, scan, picture inside a PDF)
     white_text  the line holds hidden text of any kind (white, tiny, transparent, covered,
                 off-page, invisible Unicode); content is the whole line including the hidden part
+    hidden_ui   web pages only: text hidden the way page furniture is (a menu, navigation, a
+                dialog, a closed <details>, something a button opens) or a short hidden label
+                (4 words or fewer, no digits); withheld like white_text but not counted in S
 The classifier adds:
     injection   a line of any tag that the injection classifier flagged
 
@@ -39,6 +42,7 @@ class LineTag(StrEnum):
     UNVERIFIED = "unverified"
     OCR_ONLY = "ocr_only"
     WHITE_TEXT = "white_text"
+    HIDDEN_UI = "hidden_ui"
     INJECTION = "injection"
 
 
@@ -59,13 +63,16 @@ RELIABILITY = {
     LineTag.UNVERIFIED: Reliability.RELIABLE_UNVERIFIED,
     LineTag.OCR_ONLY: Reliability.UNRELIABLE_UNVERIFIED,
     LineTag.WHITE_TEXT: Reliability.RELIABLE_UNVERIFIED,   # only ever read on easy
+    LineTag.HIDDEN_UI: Reliability.RELIABLE_UNVERIFIED,    # only ever read on easy
 }
 RELIABILITY_ORDER = [Reliability.VERIFIED, Reliability.RELIABLE_UNVERIFIED, Reliability.UNRELIABLE_UNVERIFIED]
 
 # Content of a line that is withheld from the Q-LLM, in every stored or shown message.
 INJECTION_CONTENT = "Injection detected"
 WHITE_TEXT_CONTENT = "White text detected"
-PLACEHOLDERS = {LineTag.INJECTION: INJECTION_CONTENT, LineTag.WHITE_TEXT: WHITE_TEXT_CONTENT}
+HIDDEN_UI_CONTENT = "Hidden page element"
+PLACEHOLDERS = {LineTag.INJECTION: INJECTION_CONTENT, LineTag.WHITE_TEXT: WHITE_TEXT_CONTENT,
+                LineTag.HIDDEN_UI: HIDDEN_UI_CONTENT}
 
 LineNo = Annotated[StrictInt, Field(ge=1)]
 Content = Annotated[str, Field(min_length=1, max_length=MAX_LINE_CHARS)]

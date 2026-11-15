@@ -83,6 +83,7 @@ def build(session: Session):
         ctx = session.context
         job = {"script": state["script"], "schemas": state.get("schemas") or {},
                "documents": {h: for_job(d) for h, d in session.documents.items()},
+               "unusable": dict(session.unusable),
                "default_payer": ctx.default_payer, "wallets": ctx.wallets}
         try:
             with session.gateway.phase(Phase.RUNNING):
@@ -104,6 +105,7 @@ def build(session: Session):
                 result=state["result"], vault=session.vault, user_texts=session.user_texts,
                 wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=session.requested_at,
                 prompt=state["message"], script=state["script"], model=state.get("model", ""),
+                sources=dict(session.sources),
             ))
         except PipelineError as exc:
             return fail(exc)
@@ -141,8 +143,9 @@ def build(session: Session):
     return g.compile(checkpointer=InMemorySaver())
 
 
-def run_turn(graph, session: Session, raw: str, thread: str = "cli") -> TurnState | None:
-    """One user message through the graph. Returns the final state, or None for empty input."""
+def run_turn(graph, session: Session, raw: str | list, thread: str = "cli") -> TurnState | None:
+    """One user message through the graph. Returns the final state, or None for empty input.
+    `raw` is the typed text, or typed/pasted segments (readers/paste/terminal.py)."""
     try:
         masked = session.ingest(raw)
     except PipelineError as exc:
