@@ -1236,6 +1236,16 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     assert!(!ok && code_ == "not_sent", "{code_} {data}");
     assert_eq!(data["txs"][0]["status"], "failed");
     assert_eq!(data["txs"][1]["status"], "not_sent");
+    // The answer says what the node said, and the hash it refused finds the payment and the
+    // node's error (D103), although the payment's row no longer holds that hash.
+    let (_, _, responses) = done(c.query(Query::Responses { limit: 1 }));
+    let message = responses[0]["message"].as_str().unwrap().to_string();
+    assert!(message.contains("the node refused 0x"), "{message}");
+    let refused = message.split("the node refused ").nth(1).unwrap()[..66].to_string();
+    let (ok, _, tx) = done(c.query(Query::Tx { hash: refused }));
+    assert!(ok, "{tx}");
+    assert_eq!(tx["transaction"]["status"], "abandoned", "{tx}");
+    assert_eq!(tx["node_errors"][0]["stage"], "payment", "{tx}");
     rpc(&[
         "anvil_setBalance",
         &payer.to_string(),

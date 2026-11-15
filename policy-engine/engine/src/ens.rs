@@ -7,7 +7,7 @@
 //! saved with and is never looked up again.
 
 use alloy_primitives::Address;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::cast;
 use crate::types::Network;
@@ -97,7 +97,9 @@ pub fn resolve(net: &Network, name: &str) -> Result<Resolved> {
             net.name
         );
     }
-    let address = cast::resolve_name(net, name)?;
+    let address = cast::resolve_name(net, name).with_context(|| {
+        format!("{name} could not be looked up on Sepolia ENS: it may not be registered, or the provider failed")
+    })?;
     if address == Address::ZERO {
         bail!("{name} has no address on Sepolia ENS");
     }
@@ -152,6 +154,22 @@ mod tests {
         };
         let e = resolve(&net, "alice.eth").unwrap_err().to_string();
         assert!(e.contains("Sepolia only"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_lookup_reads_as_one_sentence() {
+        // Sepolia's chain ID with nothing listening: cast fails, and the error's top line is
+        // the engine's sentence, not cast's output.
+        let net = Network {
+            name: "sepolia",
+            chain_id: SEPOLIA,
+            rpc_url: "http://127.0.0.1:1".into(),
+        };
+        let e = resolve(&net, "alice.eth").unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "alice.eth could not be looked up on Sepolia ENS: it may not be registered, or the provider failed"
+        );
     }
 
     #[test]

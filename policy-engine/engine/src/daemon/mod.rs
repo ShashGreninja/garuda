@@ -320,7 +320,9 @@ pub(crate) fn resolve_ens(
         } else {
             "unsupported"
         };
-        stop(code, format!("{e:#}"))
+        // The user gets the engine's sentence; cast's own error (revert data and all) is logged.
+        eprintln!("ENS lookup of {name}: {e:#}");
+        stop(code, e.to_string())
     })
 }
 

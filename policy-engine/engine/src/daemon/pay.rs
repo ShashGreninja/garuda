@@ -591,6 +591,8 @@ fn publish(
 
     let mut status = vec![("not_sent", None::<String>); txs.len()];
     let mut stopped = false;
+    // What the node said when it refused a broadcast, for the answer (D103).
+    let mut refused: Option<String> = None;
     let mut watching = !store.data.watchdog_off;
     for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
@@ -633,6 +635,7 @@ fn publish(
             // outcome is unknown, which never frees the cap.
             if let Ok(false) = cast::knows_tx(net, &hash) {
                 eprintln!("refused by the node ({e:#}); this and later payments not sent");
+                refused = Some(format!("the node refused {hash}: {e:#}"));
                 for &i in &o.items {
                     if let Err(e) = history.forget_hash(&rows[i], &hash) {
                         eprintln!("{hash}: {e:#}");
@@ -764,7 +767,10 @@ fn publish(
     if sent < txs.len() {
         return Err(Stop {
             code: "not_sent",
-            message: format!("{sent} of {} payments went through", txs.len()),
+            message: match &refused {
+                Some(r) => format!("{sent} of {} payments went through; {r}", txs.len()),
+                None => format!("{sent} of {} payments went through", txs.len()),
+            },
             data,
         });
     }

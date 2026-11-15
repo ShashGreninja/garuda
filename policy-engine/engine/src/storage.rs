@@ -1738,7 +1738,14 @@ impl Reader {
             args.push(Value::Text(tag.clone()));
         }
         if let Some(hash) = &f.tx_hash {
-            clauses.push("lower(t.tx_hash) = lower(?)".into());
+            // A payment the node refused lost its hash (`forget_hash`): it is found through
+            // the node error recorded under that hash for its run (D103).
+            clauses.push(
+                "(lower(t.tx_hash) = lower(?) OR (t.tx_hash IS NULL AND t.status = 'abandoned' \
+                 AND t.run_id IN (SELECT run_id FROM node_errors WHERE lower(tx_hash) = lower(?))))"
+                    .into(),
+            );
+            args.push(Value::Text(hash.clone()));
             args.push(Value::Text(hash.clone()));
         }
 
