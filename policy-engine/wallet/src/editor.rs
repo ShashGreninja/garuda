@@ -145,6 +145,12 @@ impl Editor {
         self.cur = (end + 1 + col).min(self.line_end(end + 1));
     }
 
+    /// Replaces what is typed (a completed command), cursor at the end.
+    pub fn set(&mut self, text: &str) {
+        self.load(text);
+        self.edited();
+    }
+
     fn load(&mut self, text: &str) {
         self.buf = text.chars().collect();
         self.cur = self.buf.len();

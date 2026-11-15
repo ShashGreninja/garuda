@@ -142,7 +142,7 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"network","action":"use","network":"sepolia"|"ephemery"|"hoodi","rpc":"<provider name or null>"}}
 {{"intent":"wallet","action":"add","name":"<new wallet name, lowercase>"}}   (an existing keystore the user picks; the engine never creates a wallet)
 {{"intent":"status","sections":["wallets","caps","mandates","deposits","pending","settings","tags","payees","requests"]}}   (leave out sections for everything)
-{{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
+{{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null,"limit":5|null}}
 {{"intent":"insight","sql":"<one SQLite SELECT over the history tables>"}}
 {{"intent":"rate","base":"ETH","quote":"USDC","amount":"1"}}
 {{"intent":"request","wallet":null,"counterparty":"<saved payee name or 0x address>","amount":"0.5"}}   (asks someone to pay the user; "wallet" is where the user receives, null for the default wallet; nothing is sent)
@@ -162,7 +162,7 @@ Rules:
 - An ENS name the user typed (ending in .eth, like alice.eth) may stand in for an address in "payees" and in payee_add as "ens" instead of "address" (the name is then optional). The engine looks it up on Sepolia and shows the address on the card. Never write an ENS name the user didn't type.
 - Tags: tags[i] is your suggestion for what payment i is for, a short lowercase name. Prefer an existing tag; you may suggest a new one, and the user confirms or changes it on the approval card. Use null when nothing is said about the purpose. Recurring requests take no tags.
 - "How much / when / how many" questions are "insight". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
-- "Show / list my payments" is "history". Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.
+- "Show / list my payments" is "history". "The last N payments" or "my N most recent transactions" sets "limit" to N; leave it null otherwise. Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.
 - "Ask X to pay me", "request money from X", "invoice X" is "request": counterparty is who is asked, never who the user pays. Use "pay" only when the user sends money. "X paid me" (the user says so) is "request" with "action":"mark_paid" and X's open request's id; the engine doesn't check the chain. "Has X paid me", "my requests" is "status" with "requests".
 - Recurring: starts[i] is today unless the user names a start date. "until <date>" or "for N months/weeks" sets counts[i]: the number of payments from the start through that date, counting the first. caps[i] is amounts[i] unless the user says otherwise.
 - One message that asks for several things that depend on each other (add a payee, then pay them; swap, then pay) is "steps", in the order they must run. Several independent things (pay vinay, and what's my balance) are a "plan", one item each, run in order.

@@ -8,6 +8,7 @@ mod fmt;
 mod llm;
 mod panel;
 mod pipeline;
+mod table;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -119,6 +120,10 @@ enum Who {
     Wallet,
     Error,
     Note,
+    /// `table::table` text: the title and header lines are drawn bold.
+    Table,
+    /// What the pipeline produced (its JSON, the SQL): shown only after `/debug on`.
+    Debug,
 }
 
 /// What a request was, so its result is shown the right way.
@@ -130,8 +135,8 @@ enum Kind {
     Sql(Option<(String, String)>),
     Caps,
     Directory,
-    /// History rows (`log`, `pending`).
-    Log,
+    /// History rows (`log`, `pending`), and how many were asked for.
+    Log(Option<usize>),
     Tx,
     Tags,
     Mandates,
@@ -198,6 +203,8 @@ struct App {
     chat_back: u16,
     /// A short note for the footer that is never written to the chat, and when it was set.
     flash: Option<(Instant, String)>,
+    /// `/debug on`: the pipeline's JSON and SQL are shown in the chat.
+    debug: bool,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -258,6 +265,7 @@ impl App {
             editor: editor::Editor::default(),
             chat_back: 0,
             flash: None,
+            debug: false,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -386,6 +394,12 @@ impl App {
         let e = &mut self.editor;
         match k.code {
             KeyCode::F(2) => self.panel = !self.panel,
+            KeyCode::Tab if slash_prefix(&e.text()).is_some() => {
+                let typed = e.text();
+                if let Some((name, _, _)) = pipeline::complete(typed.trim()).first() {
+                    e.set(&format!("{name} "));
+                }
+            }
             KeyCode::F(3) | KeyCode::Tab => {
                 self.panel = true;
                 self.view = match self.view {
@@ -471,6 +485,44 @@ impl App {
             self.say(Who::Note, "no files attached");
             return true;
         }
+        let lower = text.to_lowercase();
+        match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["/quit"] => return false,
+            ["/debug", rest @ ..] => {
+                self.debug = match rest {
+                    ["on"] => true,
+                    ["off"] => false,
+                    _ => !self.debug,
+                };
+                let state = if self.debug { "on" } else { "off" };
+                self.say(
+                    Who::Note,
+                    format!(
+                        "Debug is {state}: the pipeline's JSON and SQL are {}shown.",
+                        if self.debug { "" } else { "not " }
+                    ),
+                );
+                return true;
+            }
+            _ => {}
+        }
+        // Simple reads go straight to the engine, without waiting for a model.
+        if let Some(command) = pipeline::quick(text) {
+            self.act(pipeline::interpret(&command, self.payer.as_deref()), None);
+            return true;
+        }
+        if text.starts_with('/') {
+            let names: Vec<&str> = pipeline::SLASH.iter().map(|(n, _, _)| *n).collect();
+            self.say(
+                Who::Error,
+                format!(
+                    "There's no {} command. Try {}.",
+                    text.split_whitespace().next().unwrap_or(text),
+                    names.join(" ")
+                ),
+            );
+            return true;
+        }
         match &self.groq {
             Some(_) if !pipeline::is_command(text) => self.ask_model(text),
             _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
@@ -536,7 +588,7 @@ impl App {
                     self.stamp(&mut s.request, Some((i + 1, n)));
                     s.attachments = self.files_for(&s.request);
                     self.say(
-                        Who::Note,
+                        Who::Debug,
                         format!("pipeline output {}/{n}: {}", i + 1, shown(&s.request)),
                     );
                 }
@@ -558,13 +610,14 @@ impl App {
             Reply::Query(query) => {
                 let kind = match &query {
                     Query::Sql { sql } => {
-                        self.say(Who::Note, format!("SQL: {sql}"));
+                        self.say(Who::Debug, format!("SQL: {sql}"));
                         Kind::Sql(question.map(|q| (q, sql.clone())))
                     }
                     Query::Caps => Kind::Caps,
                     Query::Directory => Kind::Directory,
                     Query::Schema => Kind::Sql(None),
-                    Query::Log { .. } | Query::Pending => Kind::Log,
+                    Query::Log { limit, .. } => Kind::Log(limit_of(*limit)),
+                    Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
                     Query::Mandates => Kind::Mandates,
@@ -599,14 +652,16 @@ impl App {
         let kind = match request["intent"].as_str() {
             Some("insight") => {
                 let sql = request["sql"].as_str().unwrap_or_default().to_string();
-                self.say(Who::Note, format!("SQL: {sql}"));
+                self.say(Who::Debug, format!("SQL: {sql}"));
                 Kind::Sql(question.map(|q| (q, sql)))
             }
-            Some("history") => Kind::Log,
+            Some("history") => {
+                Kind::Log(request["limit"].as_u64().and_then(|n| limit_of(n as u32)))
+            }
             Some("status") => Kind::Status,
             _ => Kind::Submit,
         };
-        self.say(Who::Note, format!("pipeline output: {}", shown(&request)));
+        self.say(Who::Debug, format!("pipeline output: {}", shown(&request)));
         let attachments = self.files_for(&request);
         self.send(kind, |id| ToEngine::Submit {
             id,
@@ -885,22 +940,30 @@ impl App {
                     self.files.clear();
                     self.say(Who::Note, "the attached files were stored with the payment");
                 }
-                let text = match kind {
+                let wallet = |t: String| vec![(Who::Wallet, t)];
+                let entries = match kind {
                     Some(Kind::Sql(_)) => show_rows(&data),
                     Some(Kind::Caps) => show_caps(&data),
                     Some(Kind::Directory) => show_directory(&data),
-                    Some(Kind::Log) => show_log(&data),
+                    Some(Kind::Log(limit)) => show_log(&data, limit),
                     Some(Kind::Tx) => show_tx(&data),
-                    Some(Kind::Tags) => show_tags(&data),
-                    Some(Kind::Mandates) => show_mandates(&data),
-                    Some(Kind::Responses) => show_responses(&data),
+                    Some(Kind::Tags) => vec![show_tags(&data)],
+                    Some(Kind::Mandates) => wallet(show_mandates(&data)),
+                    Some(Kind::Responses) => wallet(show_responses(&data)),
                     Some(Kind::Status) => show_status(&data),
-                    Some(Kind::Json) => serde_json::to_string_pretty(&data).unwrap_or(message),
-                    Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
-                    Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
-                    _ => message,
+                    // `context` and `recent` are for debugging: JSON is what they are.
+                    Some(Kind::Json) => {
+                        wallet(serde_json::to_string_pretty(&data).unwrap_or(message))
+                    }
+                    Some(Kind::Submit) if data.get("txs").is_some() => {
+                        wallet(show_txs(&data["txs"]))
+                    }
+                    Some(Kind::Submit) if data.get("steps").is_some() => {
+                        wallet(show_steps(&data["steps"]))
+                    }
+                    _ => wallet(message),
                 };
-                self.say(Who::Wallet, text);
+                self.log.extend(entries);
                 if matches!(kind, Some(Kind::Admin | Kind::Submit)) {
                     self.hello();
                 }
@@ -1085,16 +1148,31 @@ impl App {
                     "you  ",
                     Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
                 ),
-                Who::Wallet => ("     ", Style::new()),
+                Who::Wallet | Who::Table => ("     ", Style::new()),
                 Who::Error => ("  !  ", Style::new().fg(Color::Red)),
                 Who::Note => ("  ·  ", Style::new().fg(Color::DarkGray)),
+                Who::Debug if self.debug => ("  ⚙  ", Style::new().fg(Color::DarkGray)),
+                Who::Debug => continue,
             };
-            for (i, chunk) in wrap(text, width.saturating_sub(5)).into_iter().enumerate() {
-                let p = if i == 0 { prefix } else { "     " };
-                lines.push(Line::from(vec![
-                    Span::styled(p, style),
-                    Span::styled(chunk, style),
-                ]));
+            // A table's title and header rows stand out; each row wraps on its own.
+            for (row, line) in text.split('\n').enumerate() {
+                let style = match (who, row) {
+                    (Who::Table, 0) => Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    (Who::Table, 1) => Style::new()
+                        .add_modifier(Modifier::BOLD)
+                        .add_modifier(Modifier::UNDERLINED),
+                    _ => style,
+                };
+                for (i, chunk) in wrap(line, width.saturating_sub(5)).into_iter().enumerate() {
+                    let p = if row == 0 && i == 0 { prefix } else { "     " };
+                    lines.push(Line::from(vec![
+                        Span::styled(p, style),
+                        Span::styled(chunk, style),
+                    ]));
+                }
+            }
+            if *who == Who::Table {
+                lines.push(Line::raw(""));
             }
         }
         let height = body.height.saturating_sub(2) as usize;
@@ -1118,7 +1196,7 @@ impl App {
         let top = row.saturating_sub(INPUT_ROWS - 1);
         let typed: Vec<Line> = if self.editor.is_empty() {
             vec![Line::styled(
-                "Ask anything, or try: caps · payees · history 7d · help",
+                "Ask anything, or try /balance · /caps · /contacts · /history 5",
                 Style::new().fg(Color::DarkGray),
             )]
         } else {
@@ -1164,6 +1242,34 @@ impl App {
                 Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
             ),
             (None, Some(t)) => Line::styled(format!(" {t}"), Style::new().fg(Color::Yellow)),
+            (None, None) if slash_prefix(&self.editor.text()).is_some() => {
+                let typed = self.editor.text();
+                let found = pipeline::complete(typed.trim());
+                match found.as_slice() {
+                    [] => Line::styled(
+                        " No such command · /help lists them",
+                        Style::new().fg(Color::Yellow),
+                    ),
+                    [(name, _, what), rest @ ..] => {
+                        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
+                        Line::from(vec![
+                            Span::styled(
+                                format!(" {name}"),
+                                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                            ),
+                            Span::raw(format!(" {what}")),
+                            Span::styled(
+                                if more.is_empty() {
+                                    "  · Tab completes".to_string()
+                                } else {
+                                    format!("  · also {} · Tab completes", more.join(" "))
+                                },
+                                Style::new().fg(Color::DarkGray),
+                            ),
+                        ])
+                    }
+                }
+            }
             (None, None) => Line::styled(
                 " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn scroll · \
                  F2 panel · F3 card/history · Ctrl+C quit",
@@ -1329,6 +1435,17 @@ fn count(items: &[Item]) -> usize {
             Item::If(c) => count(&c.then) + count(&c.otherwise),
         })
         .sum()
+}
+
+/// The command being typed, while the prompt box holds only `/` and a name.
+fn slash_prefix(text: &str) -> Option<&str> {
+    let t = text.trim_start();
+    (t.starts_with('/') && !t.contains(char::is_whitespace)).then_some(t)
+}
+
+/// A history `limit` as asked: 0 is the engine's default, so no limit of the user's.
+fn limit_of(n: u32) -> Option<usize> {
+    (n > 0).then_some(n as usize)
 }
 
 /// Unix seconds now.
@@ -1629,145 +1746,194 @@ fn in_eth(data: &Value) -> Value {
     out
 }
 
-/// Query rows as a table. `*_gwei` columns are shown in ETH.
-fn show_rows(data: &Value) -> String {
-    let cols: Vec<&str> = data["columns"]
-        .as_array()
-        .into_iter()
-        .flatten()
+/// Query rows as a table. `*_gwei` columns are shown in ETH, rounded for reading.
+fn show_rows(data: &Value) -> Vec<(Who, String)> {
+    let cols: Vec<&str> = (data["columns"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .collect();
     let gwei: Vec<bool> = cols.iter().map(|c| c.ends_with("_gwei")).collect();
-    let mut table: Vec<Vec<String>> = vec![
-        cols.iter()
-            .map(|c| {
-                c.strip_suffix("_gwei")
-                    .map_or(c.to_string(), |b| format!("{b}_eth"))
-            })
-            .collect(),
-    ];
-    for r in data["rows"].as_array().into_iter().flatten() {
-        let r = r.as_array().cloned().unwrap_or_default();
-        table.push(
-            r.iter()
-                .enumerate()
+    let header: Vec<String> = (cols.iter())
+        .map(|c| {
+            c.strip_suffix("_gwei")
+                .map_or(c.to_string(), |b| format!("{b} (ETH)"))
+        })
+        .collect();
+    let rows: Vec<Vec<String>> = (data["rows"].as_array().into_iter().flatten())
+        .map(|r| {
+            (r.as_array().into_iter().flatten().enumerate())
                 .map(|(i, v)| match gwei.get(i) == Some(&true) {
                     true => fmt::eth(&cell(v, true)),
                     false => cell(v, false),
                 })
-                .collect(),
-        );
-    }
-    if table.len() == 1 {
-        return "No rows.".into();
-    }
-    let widths: Vec<usize> = (0..cols.len())
-        .map(|i| {
-            table
-                .iter()
-                .map(|r| r.get(i).map_or(0, |c| c.chars().count()))
-                .max()
-                .unwrap_or(0)
+                .collect()
         })
         .collect();
-    let mut out: Vec<String> = table
-        .iter()
-        .map(|r| {
-            r.iter()
-                .enumerate()
-                .map(|(i, c)| format!("{c:<w$}", w = widths[i]))
-                .collect::<Vec<_>>()
-                .join("  ")
-        })
-        .collect();
+    let header: Vec<&str> = header.iter().map(String::as_str).collect();
+    let mut out = vec![tab("Result", &header, rows, "No rows.")];
     if data["truncated"] == Value::Bool(true) {
-        out.push("(only the first rows)".into());
+        out.push((Who::Note, "Only the first rows are shown.".into()));
     }
-    out.join("\n")
+    out
 }
 
-fn show_caps(data: &Value) -> String {
-    let rows: Vec<String> = data["payees"]
-        .as_array()
-        .into_iter()
-        .flatten()
+/// A table entry, or `empty` in words when there are no rows.
+fn tab(title: &str, header: &[&str], rows: Vec<Vec<String>>, empty: &str) -> (Who, String) {
+    match table::table(title, header, rows) {
+        Some(t) => (Who::Table, t),
+        None => (Who::Wallet, empty.into()),
+    }
+}
+
+/// An ETH string field for a table: rounded, or `none`.
+fn eth_cell(v: &Value) -> String {
+    v.as_str()
+        .map_or("none".into(), |e| format!("{} ETH", fmt::eth(e)))
+}
+
+fn str_cell(v: &Value) -> String {
+    v.as_str().unwrap_or("-").to_string()
+}
+
+fn show_caps(data: &Value) -> Vec<(Who, String)> {
+    let rows = (data["payees"].as_array().into_iter().flatten())
         .map(|p| {
-            let s =
-                |k: &str| (p[k].as_str()).map_or("none".into(), |v| format!("{} ETH", fmt::eth(v)));
-            format!(
-                "{}: per payment {}, weekly {}, paid this week {}, left {}",
-                p["name"].as_str().unwrap_or("?"),
-                s("tx_cap_eth"),
-                s("weekly_cap_eth"),
-                s("week_total_eth"),
-                s("weekly_left_eth")
-            )
+            vec![
+                str_cell(&p["name"]),
+                eth_cell(&p["tx_cap_eth"]),
+                eth_cell(&p["weekly_cap_eth"]),
+                eth_cell(&p["week_total_eth"]),
+                eth_cell(&p["weekly_left_eth"]),
+            ]
         })
         .collect();
-    if rows.is_empty() {
-        "No saved payees.".into()
-    } else {
-        rows.join("\n")
-    }
+    vec![tab(
+        "Spending caps",
+        &[
+            "Contact",
+            "Per payment",
+            "Weekly",
+            "Paid this week",
+            "Left this week",
+        ],
+        rows,
+        "No saved contacts.",
+    )]
 }
 
-fn show_directory(data: &Value) -> String {
-    let list = |k: &str| -> Vec<String> {
-        data[k]
-            .as_array()
-            .into_iter()
-            .flatten()
+fn show_directory(data: &Value) -> Vec<(Who, String)> {
+    let rows = |k: &str| -> Vec<Vec<String>> {
+        (data[k].as_array().into_iter().flatten())
             .map(|p| {
-                format!(
-                    "  {}  {}",
-                    p["name"].as_str().unwrap_or("?"),
-                    fmt::short_addr(p["address"].as_str().unwrap_or("?"))
-                )
+                vec![
+                    str_cell(&p["name"]),
+                    fmt::short_addr(p["address"].as_str().unwrap_or("-")),
+                ]
             })
             .collect()
     };
-    let mut out = vec!["Wallets:".to_string()];
-    out.extend(list("payers"));
-    out.push("Payees:".into());
-    out.extend(list("payees"));
-    out.join("\n")
+    vec![
+        tab(
+            "Wallets",
+            &["Name", "Address"],
+            rows("payers"),
+            "No wallets yet.",
+        ),
+        tab(
+            "Contacts",
+            &["Name", "Address"],
+            rows("payees"),
+            "No saved contacts.",
+        ),
+    ]
 }
 
-/// History rows from `log` / `pending`, newest first.
-fn show_log(rows: &Value) -> String {
-    let lines: Vec<String> = (rows.as_array().into_iter().flatten())
+/// Contacts with their linked tag and, when the caps came too, their caps: `status`'s
+/// `payees` section (and `caps`).
+fn show_contacts(payees: &Value, caps: &Value) -> (Who, String) {
+    let cap = |name: &Value, k: &str| {
+        (caps["payees"].as_array().into_iter().flatten())
+            .find(|c| c["name"] == *name)
+            .map_or("-".into(), |c| eth_cell(&c[k]))
+    };
+    let with_caps = !caps.is_null();
+    let rows = (payees.as_array().into_iter().flatten())
+        .map(|p| {
+            let mut r = vec![
+                str_cell(&p["name"]),
+                fmt::short_addr(p["address"].as_str().unwrap_or("-")),
+                p["tag"].as_str().map_or("-".into(), |t| format!("#{t}")),
+            ];
+            if with_caps {
+                r.push(cap(&p["name"], "tx_cap_eth"));
+                r.push(cap(&p["name"], "weekly_cap_eth"));
+            }
+            r
+        })
+        .collect();
+    let header: &[&str] = if with_caps {
+        &["Name", "Address", "Tag", "Per payment", "Weekly"]
+    } else {
+        &["Name", "Address", "Tag"]
+    };
+    tab("Contacts", header, rows, "No saved contacts.")
+}
+
+/// History rows from `log` / `pending`, newest first, at most `limit` of them.
+fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
+    let all = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+    let shown = &all[..limit.map_or(all.len(), |n| n.min(all.len()))];
+    let table_rows = shown
+        .iter()
         .map(|r| {
             // Gas in ETH: wei / 1e9 is whole gwei, which reads exactly.
             let gas = (r["gasCostWei"].as_str())
                 .and_then(|w| w.parse::<u128>().ok())
                 .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
-                .map_or(String::new(), |g| {
-                    format!("  gas {} ETH", fmt::eth(&gwei_to_eth(g)))
-                });
-            format!(
-                "{}  {}{gas}{}",
-                r["occurredUtc"].as_str().unwrap_or("-"),
-                r["summary"].as_str().unwrap_or("-"),
-                r["txHash"]
-                    .as_str()
-                    .map_or(String::new(), |h| format!("  tx {h}"))
-            )
+                .map_or("-".into(), |g| format!("{} ETH", fmt::eth(&gwei_to_eth(g))));
+            let when = r["occurredUtc"].as_str().unwrap_or("-");
+            let when: String = when.replacen('T', " ", 1).chars().take(16).collect();
+            let tags: Vec<String> = (r["tags"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .map(|t| format!("#{t}"))
+                .collect();
+            vec![
+                when,
+                r["payeeName"].as_str().map_or_else(
+                    || fmt::short_addr(r["payeeAddress"].as_str().unwrap_or("-")),
+                    str::to_string,
+                ),
+                fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
+                gas,
+                str_cell(&r["status"]),
+                if tags.is_empty() {
+                    "-".into()
+                } else {
+                    tags.join(" ")
+                },
+                str_cell(&r["txHash"]),
+            ]
         })
         .collect();
-    if lines.is_empty() {
-        "No payments match.".into()
-    } else {
-        lines.join("\n")
-    }
+    let title = match limit {
+        Some(n) if all.len() >= n => format!("Last {n} payments"),
+        _ => "Payments".into(),
+    };
+    vec![tab(
+        &title,
+        &["When (UTC)", "To", "Amount", "Gas", "Status", "Tags", "Tx"],
+        table_rows,
+        "No payments match.",
+    )]
 }
 
 /// One payment, its attachments' names, and what the chain answered: the receipt and any
 /// node errors, in the engine's own words (D103).
-fn show_tx(data: &Value) -> String {
-    let mut out = show_log(&json!([data["transaction"]]));
+fn show_tx(data: &Value) -> Vec<(Who, String)> {
+    let mut out = show_log(&json!([data["transaction"]]), None);
+    let mut more = String::new();
     for a in data["attachments"].as_array().into_iter().flatten() {
-        out += &format!(
-            "\n  file {} ({}, {} bytes)",
+        more += &format!(
+            "\nFile {} ({}, {} bytes)",
             a["filename"].as_str().unwrap_or("?"),
             a["filetype"].as_str().unwrap_or("?"),
             a["size"]
@@ -1777,19 +1943,22 @@ fn show_tx(data: &Value) -> String {
         .filter_map(Value::as_str)
         .collect();
     if !receipt.is_empty() {
-        out += "\n  Receipt:";
+        more += "\nReceipt:";
         for l in receipt {
-            out += &format!("\n    {l}");
+            more += &format!("\n  {l}");
         }
     }
     let errors: Vec<&str> = (data["node_errors"].as_array().into_iter().flatten())
         .filter_map(|e| e["line"].as_str())
         .collect();
     if !errors.is_empty() {
-        out += "\n  The node said:";
+        more += "\nThe node said:";
         for l in errors {
-            out += &format!("\n    {l}");
+            more += &format!("\n  {l}");
         }
+    }
+    if !more.is_empty() {
+        out.push((Who::Wallet, more.trim_start().to_string()));
     }
     out
 }
@@ -1910,37 +2079,102 @@ fn show_mandates(data: &Value) -> String {
     }
 }
 
-/// A `status` answer, section by section, reusing the other reads' layouts.
-fn show_status(data: &Value) -> String {
+/// A `status` answer, section by section, each as a table or a few plain lines.
+fn show_status(data: &Value) -> Vec<(Who, String)> {
     let Some(sections) = data.as_object() else {
-        return data.to_string();
+        return vec![(Who::Wallet, data.to_string())];
     };
-    sections
-        .iter()
-        .map(|(k, v)| {
-            let body = match k.as_str() {
-                "caps" => show_caps(v),
-                "tags" => show_tags(v),
-                "pending" => show_log(v),
-                "mandates" => show_mandates(&json!({"mandates": v, "deposits": []})),
-                "requests" => show_requests(v),
-                "wallets" => (v.as_array().into_iter().flatten())
+    let mut out = Vec::new();
+    for (k, v) in sections {
+        match k.as_str() {
+            "caps" if sections.contains_key("payees") => {}
+            "caps" => out.extend(show_caps(v)),
+            "payees" => out.push(show_contacts(
+                v,
+                sections.get("caps").unwrap_or(&Value::Null),
+            )),
+            "tags" => out.push(show_tags(v)),
+            "pending" => out.extend(show_log(v, None)),
+            "mandates" => out.push((
+                Who::Wallet,
+                show_mandates(&json!({"mandates": v, "deposits": []})),
+            )),
+            "requests" => out.push((Who::Wallet, show_requests(v))),
+            "wallets" => {
+                let rows = (v.as_array().into_iter().flatten())
                     .map(|w| {
-                        format!(
-                            "{}  {}  {} ETH",
-                            w["name"].as_str().unwrap_or("?"),
-                            fmt::short_addr(w["address"].as_str().unwrap_or("?")),
-                            fmt::eth(w["balance_eth"].as_str().unwrap_or("?"))
-                        )
+                        vec![
+                            str_cell(&w["name"]),
+                            fmt::short_addr(w["address"].as_str().unwrap_or("-")),
+                            eth_cell(&w["balance_eth"]),
+                        ]
                     })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                _ => v.to_string(),
-            };
-            format!("{k}:\n{body}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+                    .collect();
+                out.push(tab(
+                    "Wallets",
+                    &["Name", "Address", "Balance"],
+                    rows,
+                    "No wallets yet.",
+                ));
+            }
+            other => out.push(show_fields(&title_case(other), v)),
+        }
+    }
+    out
+}
+
+/// A section the wallet has no layout for (settings, deposits, ...): one line per field,
+/// never raw JSON.
+fn show_fields(title: &str, v: &Value) -> (Who, String) {
+    // `key` tells an amount (`*_eth`, shown rounded) and an address (shortened) apart.
+    let plain = |key: &str, v: &Value| match v {
+        Value::String(s) if key.ends_with("_eth") => format!("{} ETH", fmt::eth(s)),
+        Value::String(s) if s.starts_with("0x") && s.len() == 42 => fmt::short_addr(s),
+        Value::String(s) => s.clone(),
+        Value::Bool(true) => "yes".into(),
+        Value::Bool(false) => "no".into(),
+        Value::Null => "-".into(),
+        Value::Number(n) => n.to_string(),
+        other => (other.as_array().into_iter().flatten())
+            .map(|x| x.as_str().map_or_else(|| x.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
+    match v {
+        Value::Object(o) => tab(
+            title,
+            &["Setting", "Value"],
+            o.iter().map(|(k, x)| vec![label(k), plain(k, x)]).collect(),
+            "Nothing here.",
+        ),
+        Value::Array(a) if a.iter().all(Value::is_object) => {
+            let keys: Vec<&str> = a
+                .first()
+                .and_then(Value::as_object)
+                .map(|o| o.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            let header: Vec<String> = keys.iter().map(|k| label(k)).collect();
+            let header: Vec<&str> = header.iter().map(String::as_str).collect();
+            let rows = a
+                .iter()
+                .map(|x| keys.iter().map(|k| plain(k, &x[*k])).collect())
+                .collect();
+            tab(title, &header, rows, "Nothing here.")
+        }
+        other => (Who::Wallet, format!("{title}: {}", plain("", other))),
+    }
+}
+
+/// A field name as a column label: `deposit_eth` reads `deposit`, `batch_mode` reads `batch mode`.
+fn label(key: &str) -> String {
+    key.strip_suffix("_eth").unwrap_or(key).replace('_', " ")
+}
+
+fn title_case(k: &str) -> String {
+    let mut c = k.chars();
+    c.next().map_or_else(String::new, |f| {
+        f.to_uppercase().collect::<String>() + c.as_str()
+    })
 }
 
 /// The `requests` section: one line per payment request, its link while it is open.
@@ -1971,25 +2205,21 @@ fn show_requests(data: &Value) -> String {
     }
 }
 
-fn show_tags(data: &Value) -> String {
-    let lines: Vec<String> = data
-        .as_array()
-        .into_iter()
-        .flatten()
+fn show_tags(data: &Value) -> (Who, String) {
+    let rows = (data.as_array().into_iter().flatten())
         .map(|t| {
-            format!(
-                "{} ({} payments){}",
-                t["tagId"].as_str().unwrap_or("?"),
-                t["txCount"],
+            vec![
+                format!("#{}", t["tagId"].as_str().unwrap_or("?")),
+                t["txCount"].to_string(),
                 if t["isActive"] == Value::Bool(false) {
-                    ", removed"
+                    "removed".into()
                 } else {
-                    ""
-                }
-            )
+                    "in use".into()
+                },
+            ]
         })
         .collect();
-    lines.join("\n")
+    tab("Tags", &["Tag", "Payments", "State"], rows, "No tags yet.")
 }
 
 /// What each step of a sequence did.
@@ -2236,11 +2466,100 @@ mod tests {
         let t = show_rows(
             &json!({"columns": ["total_gwei", "n"], "rows": [[10_000_000, 1]], "truncated": false}),
         );
-        assert!(t.starts_with("total_eth") && t.contains("0.01"), "{t}");
+        let (who, t) = &t[0];
+        assert!(
+            *who == Who::Table && t.contains("total (ETH)") && t.contains("0.01"),
+            "{t}"
+        );
         assert_eq!(
             in_eth(&json!({"columns": ["rent_gwei", "n"], "rows": [[2_000_000_000i64, 1]]})),
             json!({"columns": ["rent_eth", "n"], "rows": [["2", 1]]})
         );
+    }
+
+    /// Every read is a table or plain lines: no JSON reaches the chat.
+    #[test]
+    fn reads_are_tables_not_json() {
+        let text = |out: Vec<(Who, String)>| {
+            out.into_iter()
+                .map(|(_, t)| t)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let addr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        let status = json!({
+            "payees": [{"name": "vinay", "address": addr, "tag": "rent"},
+                       {"name": "rahul", "address": addr, "tag": null}],
+            "caps": {"payees": [{"name": "vinay", "tx_cap_eth": "0.5", "weekly_cap_eth": "1.0000004"}]},
+            "settings": {"network": "anvil", "watchdog": true, "batch_mode": "B"},
+            "deposits": [{"contract": addr, "deposit_eth": "0.1"}],
+            "wallets": [{"name": "savings", "address": addr, "balance_eth": "9999.123456789"}],
+        });
+        let s = text(show_status(&status));
+        assert!(!s.contains('{') && !s.contains('"'), "{s}");
+        assert!(
+            s.contains("Contacts") && s.contains("#rent") && s.contains("1 ETH"),
+            "{s}"
+        );
+        assert!(s.contains("0x7099…79C8") && !s.contains(addr), "{s}");
+        assert!(s.contains("watchdog") && s.contains("yes"), "{s}");
+        assert!(s.contains("9999.123457 ETH"), "{s}");
+        let caps = show_caps(&json!({"payees": [{"name": "vinay", "tx_cap_eth": null}]}));
+        let caps = text(caps);
+        assert!(caps.contains("vinay    none"), "{caps}");
+
+        // Five asked, five shown, and the title says so.
+        let rows: Vec<Value> = (0..8)
+            .map(|i| {
+                json!({"occurredUtc": format!("2026-11-1{i}T10:00:00Z"), "payeeName": "vinay",
+                            "amountDisplay": "0.0100004 ETH", "status": "sent", "tags": ["rent"]})
+            })
+            .collect();
+        let out = show_log(&json!(rows), Some(5));
+        let t = &out[0].1;
+        assert!(t.starts_with("Last 5 payments"), "{t}");
+        assert_eq!(t.lines().count(), 2 + 5);
+        assert!(t.contains("0.01 ETH") && t.contains("#rent"), "{t}");
+        assert_eq!(show_log(&json!([]), None)[0].1, "No payments match.");
+    }
+
+    #[test]
+    fn simple_reads_skip_the_model() {
+        for (typed, command) in [
+            ("/balance", "status wallets"),
+            ("/history 5", "history 5"),
+            ("/CONTACTS", "contacts"),
+            ("what's my balance?", "status wallets"),
+            ("show my contacts", "contacts"),
+            ("show me the last 5 transactions", "history 5"),
+            ("last 3 payments", "history 3"),
+        ] {
+            assert_eq!(pipeline::quick(typed).as_deref(), Some(command), "{typed}");
+        }
+        for typed in [
+            "/nope",
+            "pay vinay 0.01",
+            "last year",
+            "what did I spend on rent",
+        ] {
+            assert_eq!(pipeline::quick(typed), None, "{typed}");
+        }
+        assert!(matches!(
+            pipeline::interpret("history 5", None),
+            Reply::Query(Query::Log {
+                limit: 5,
+                since: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            pipeline::interpret("history 7d 5", None),
+            Reply::Query(Query::Log { limit: 5, since: Some(s), .. }) if s == "7d"
+        ));
+        let names: Vec<&str> = pipeline::complete("/h").iter().map(|c| c.0).collect();
+        assert_eq!(names, ["/history", "/help"]);
+        assert_eq!(slash_prefix("/ba"), Some("/ba"));
+        assert_eq!(slash_prefix("/history 5"), None);
     }
 
     #[test]
