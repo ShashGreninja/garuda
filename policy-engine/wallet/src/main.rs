@@ -93,8 +93,8 @@ enum Kind {
     Hello,
     /// A `hello` whose `ready` lists the networks (`rpcs`).
     Networks,
-    /// The question and SQL when the model wrote it: its rows go back for a short answer.
-    Sql(Option<(String, String)>),
+    /// SQL rows: a sentence for one value, else a table. Rows never go to the model (D109).
+    Sql,
     Caps,
     Directory,
     /// History rows (`log`, `pending`).
@@ -128,8 +128,6 @@ enum Ev {
     Closed,
     /// The user's text and the model's raw answer to it.
     Model(String, Result<String, String>),
-    /// A short answer from query rows.
-    Answer(Result<String, String>),
 }
 
 struct Modal {
@@ -254,13 +252,6 @@ impl App {
                         self.modal = None;
                     }
                     Ev::Model(text, answer) => self.model_answer(text, answer),
-                    Ev::Answer(answer) => {
-                        self.thinking = false;
-                        match answer {
-                            Ok(a) => self.say(Who::Wallet, a),
-                            Err(e) => self.say(Who::Error, e),
-                        }
-                    }
                 }
             }
         }
@@ -388,7 +379,7 @@ impl App {
                     }
                     match &self.model {
                         Some(_) if !pipeline::is_command(text) => self.ask_model(text),
-                        _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
+                        _ => self.act(pipeline::interpret(text, self.payer.as_deref())),
                     }
                 }
             }
@@ -438,16 +429,15 @@ impl App {
             .push(json!({"role": "assistant", "content": content}));
         let excess = self.history.len().saturating_sub(HISTORY);
         self.history.drain(..excess);
-        self.act(llm::reply(&content, self.payer.as_deref()), Some(text));
+        self.act(llm::reply(&content, self.payer.as_deref()));
     }
 
-    /// `question`: the user's words when the model produced `reply`.
-    fn act(&mut self, reply: Reply, question: Option<String>) {
+    fn act(&mut self, reply: Reply) {
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
             Reply::Submit(mut request) => {
                 self.stamp(&mut request, None);
-                self.submit(request, question);
+                self.submit(request);
             }
             Reply::Sequence(mut steps) => {
                 let n = steps.len();
@@ -469,7 +459,7 @@ impl App {
                 self.queue.extend(items);
                 if let Some(Item::Request(first)) = self.queue.front().cloned() {
                     self.queue.pop_front();
-                    self.submit(first, question);
+                    self.submit(first);
                 } else {
                     self.next();
                 }
@@ -478,11 +468,11 @@ impl App {
                 let kind = match &query {
                     Query::Sql { sql } => {
                         self.say(Who::Note, format!("SQL: {sql}"));
-                        Kind::Sql(question.map(|q| (q, sql.clone())))
+                        Kind::Sql
                     }
                     Query::Caps => Kind::Caps,
                     Query::Directory => Kind::Directory,
-                    Query::Schema => Kind::Sql(None),
+                    Query::Schema => Kind::Sql,
                     Query::Log { .. } | Query::Pending => Kind::Log,
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
@@ -513,12 +503,12 @@ impl App {
     }
 
     /// One stamped request as a `submit`, its answer shown by its intent.
-    fn submit(&mut self, request: Value, question: Option<String>) {
+    fn submit(&mut self, request: Value) {
         let kind = match request["intent"].as_str() {
             Some("insight") => {
                 let sql = request["sql"].as_str().unwrap_or_default().to_string();
                 self.say(Who::Note, format!("SQL: {sql}"));
-                Kind::Sql(question.map(|q| (q, sql)))
+                Kind::Sql
             }
             Some("history") => Kind::Log,
             Some("status") => Kind::Status,
@@ -580,7 +570,7 @@ impl App {
     /// Sends the plan's next item: a request, or the read an `if` needs.
     fn next(&mut self) {
         match self.queue.pop_front() {
-            Some(Item::Request(r)) => self.submit(r, None),
+            Some(Item::Request(r)) => self.submit(r),
             Some(Item::If(c)) => {
                 let mut request = c.read.request();
                 self.stamp(&mut request, None);
@@ -779,21 +769,12 @@ impl App {
                     }
                     return;
                 }
-                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.model) {
-                    let messages = llm::answer_messages(question, sql, &in_eth(&data));
-                    let (groq, tx) = (groq.clone(), self.tx.clone());
-                    self.thinking = true;
-                    std::thread::spawn(move || {
-                        let answer = groq.chat(&messages, false).map_err(|e| format!("{e:#}"));
-                        let _ = tx.send(Ev::Answer(answer));
-                    });
-                }
                 if matches!(kind, Some(Kind::Submit)) && std::mem::take(&mut self.files_sent) {
                     self.files.clear();
                     self.say(Who::Note, "the attached files were stored with the payment");
                 }
                 let text = match kind {
-                    Some(Kind::Sql(_)) => show_rows(&data),
+                    Some(Kind::Sql) => show_answer(&data),
                     Some(Kind::Caps) => show_caps(&data),
                     Some(Kind::Directory) => show_directory(&data),
                     Some(Kind::Log) => show_log(&data),
@@ -1385,31 +1366,32 @@ fn cell(v: &Value, gwei: bool) -> String {
     }
 }
 
-/// The rows with every `*_gwei` column turned into exact ETH strings (`*_eth`), the way the
-/// table shows them, so the model never does the division itself (it got 2 ETH as 0.002).
-fn in_eth(data: &Value) -> Value {
-    let mut out = data.clone();
-    let gwei: Vec<bool> = data["columns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|c| c.as_str().is_some_and(|c| c.ends_with("_gwei")))
-        .collect();
-    if let Some(cols) = out["columns"].as_array_mut() {
-        for c in cols.iter_mut() {
-            if let Some(base) = c.as_str().and_then(|s| s.strip_suffix("_gwei")) {
-                *c = json!(format!("{base}_eth"));
-            }
-        }
+/// An insight's answer, written by the wallet from the rows (D109): one value becomes a line
+/// (`total spent: 2 ETH`), anything else the table with its row count. The rows never go to
+/// a model.
+fn show_answer(data: &Value) -> String {
+    let rows = data["rows"].as_array().map_or(&[][..], Vec::as_slice);
+    let cols = data["columns"].as_array().map_or(&[][..], Vec::as_slice);
+    if let ([row], [col]) = (rows, cols) {
+        let col = col.as_str().unwrap_or("result");
+        let value = row.get(0).unwrap_or(&Value::Null);
+        let (name, gwei) = match col.strip_suffix("_gwei") {
+            Some(base) => (base, true),
+            None => (col, false),
+        };
+        let name = name.replace('_', " ");
+        return match (value, gwei) {
+            (Value::Null, _) => format!("{name}: none"),
+            (v, true) => format!("{name}: {} ETH", cell(v, true)),
+            (v, false) => format!("{name}: {}", cell(v, false)),
+        };
     }
-    for row in out["rows"].as_array_mut().into_iter().flatten() {
-        for (i, v) in row.as_array_mut().into_iter().flatten().enumerate() {
-            if gwei.get(i) == Some(&true) {
-                *v = json!(cell(v, true));
-            }
-        }
+    let table = show_rows(data);
+    match rows.len() {
+        0 => table,
+        1 => format!("{table}\n(1 row)"),
+        n => format!("{table}\n({n} rows)"),
     }
-    out
 }
 
 /// Query rows as a table. `*_gwei` columns are shown in ETH.
@@ -1821,7 +1803,7 @@ mod tests {
         assert!(app.log.is_empty(), "the panel's query is quiet");
 
         // A payment: no history query while it is open; its card is kept with the outcome.
-        app.act(Reply::Submit(json!({"intent": "pay"})), None);
+        app.act(Reply::Submit(json!({"intent": "pay"})));
         let ToEngine::Submit { id, .. } = next() else {
             panic!("expected the submit")
         };
@@ -1905,9 +1887,30 @@ mod tests {
             &json!({"columns": ["total_gwei", "n"], "rows": [[10_000_000, 1]], "truncated": false}),
         );
         assert!(t.starts_with("total_eth") && t.contains("0.01"), "{t}");
+    }
+
+    #[test]
+    fn insight_answers_are_written_by_the_wallet() {
+        let one = |col: &str, v: Value| show_answer(&json!({"columns": [col], "rows": [[v]]}));
+        assert_eq!(one("rent_gwei", json!(2_000_000_000i64)), "rent: 2 ETH");
         assert_eq!(
-            in_eth(&json!({"columns": ["rent_gwei", "n"], "rows": [[2_000_000_000i64, 1]]})),
-            json!({"columns": ["rent_eth", "n"], "rows": [["2", 1]]})
+            one("total_spent_gwei", json!(10_000_000)),
+            "total spent: 0.01 ETH"
+        );
+        assert_eq!(one("payments", json!(3)), "payments: 3");
+        assert_eq!(one("last_payee", json!("vinay")), "last payee: vinay");
+        assert_eq!(one("total_gwei", Value::Null), "total: none");
+        let many = show_answer(&json!({"columns": ["payee", "total_gwei"],
+            "rows": [["vinay", 10_000_000], ["rahul", 20_000_000]]}));
+        assert!(
+            many.contains("total_eth") && many.ends_with("(2 rows)"),
+            "{many}"
+        );
+        let wide = show_answer(&json!({"columns": ["payee", "n"], "rows": [["vinay", 1]]}));
+        assert!(wide.ends_with("(1 row)"), "{wide}");
+        assert_eq!(
+            show_answer(&json!({"columns": ["n"], "rows": []})),
+            "No rows."
         );
     }
 

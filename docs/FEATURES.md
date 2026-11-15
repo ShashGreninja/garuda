@@ -60,7 +60,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees) | Live | `status` intent; `query::status` | Sections selectable |
 | Payment history with filters | Live | `history` intent, `query log` | |
-| Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
+| Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model. The wallet writes one-value answers as a line itself (`rent: 2 ETH`, D109) |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
 | Recent results back to the model | Declared | `query recent` with `results: true` | Waits for local inference or zkAPI billing |
