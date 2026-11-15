@@ -101,6 +101,7 @@ Three wrong passwords end the request (`wrong_password`). Wrong guesses also cou
 | `declined` | The user said no or cancelled |
 | `wrong_password`, `weak_password`, `no_password`, `locked` | Password problems; nothing changed or was sent. `no_password`: none is set, and it is set only outside the socket (`policy-engine password set` as the engine user). `locked`: too many wrong guesses; the message says how long to wait |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |
+| `duplicate_payee` | A `payee_add` names an address or a name that is already saved (and not removed earlier in the same request); refused before the confirm. `data`: the saved payee's `name` and `address` (D116) |
 | `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name must be saved first (a `config` request). `unknown_tag`: a `history` filter, or a `tag_link` to a tag that doesn't exist and isn't added in the same request |
 | `stale` | `requested_at` is over 600 s old or over 60 s ahead of the engine's clock (D91); nothing ran |
 | `policy_denied` | Cedar said no, even with the password |

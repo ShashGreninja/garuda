@@ -15,7 +15,7 @@ Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) �
 | 2. Structure: tables for contacts, caps, status and rows; history `limit`; slash commands that skip the model; developer notes behind `/debug` | 9, 14, 15, 16, 24 | Done (D113) |
 | 3. Header and dashboard: balance, network badge, activity strip, daily and weekly tiles, charts, screen Back/Forward | 4 (screens), 6, 7, 11, 12, 23 | Done (D114) |
 | 4. Popups: dimmed background, `⚠ Cap Override Required` with the payment summary, password checklist and strength floor (Fair) | 3, 8, 19, 20, 22 | Done (D115) |
-| 5. Security and contacts: `POLICY BLOCK` entries, repeated-bypass flag, duplicate payee checks, tag picker and chips | 5, 13, 17, 27 | |
+| 5. Security and contacts: `POLICY BLOCK` entries, repeated-bypass flag, duplicate payee checks, tag picker and chips | 5, 13, 17, 27 | Done (D116) |
 | 6. Polish: rounded look, address hover, ASCII and `NO_COLOR` modes | 2 (hover), 10 | |
 
 ## Interfaces touched

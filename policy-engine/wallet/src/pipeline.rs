@@ -29,6 +29,9 @@ pub enum Reply {
     },
     /// List the pinned networks and their RPC providers (from a fresh `ready`).
     Networks,
+    /// The model refused: the request tried to get around the wallet's rules. Its reason
+    /// is shown as a security warning and counts as a strike (`guard::Strikes`).
+    Blocked(String),
 }
 
 /// One item of a plan.
