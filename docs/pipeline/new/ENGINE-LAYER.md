@@ -1,37 +1,35 @@
 # The policy-engine layer (`pipeline/engine/`)
 
-The pipeline does not build or change the engine. It talks to the engine daemon from `policy-engine-daemon-intents` over its Unix socket, as [ENGINE-SOCKET.md](../../ENGINE-SOCKET.md) describes.
+The pipeline does not connect to the engine. The `wallet` front end is the only `engine.sock` client (pipeline D49 and D55, policy engine D94): it starts the pipeline as its child (`python -I -m pipeline.serve`, [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md)), relays the pipeline's engine reads, and runs the requests the pipeline hands back. Engine prompts, the approval card and every password stay in the wallet.
 
-## Client (`client.py`)
+## Reads (`client.py`)
 
-| Call | Sends | Handles |
+| Call | Sends to the wallet | Gets back |
 |---|---|---|
-| `connect()` | `hello` (version 1) | `ready` (network, chain id, payers, reads on/off) |
-| `query(what, ...)` | `query` | `done` with `data` |
-| `submit(request, attachments)` | `submit` | prompts, then `done` |
-| `sequence(steps)` | `sequence` (≤ 8 steps) | prompts, then `done` with `data.steps[]` |
+| `RelayEngine.connect()` | nothing | the engine's `ready` the wallet passed in `hello` (or a later `ready` line); `E_ENGINE_UNREACHABLE` when it passed none |
+| `RelayEngine.query(what, ...)` | `{"type": "query", "id": "pN", "query": {"what": ...}}` | the engine's `done`, relayed as `done{re}`, as a `Done(ok, code, message, data)` |
 
-- One JSON object per line, ≤ 1 MiB, ids `c1`, `c2`, …; a `done` for another id is ignored, a prompt for another id is a protocol error.
-- Connection or protocol failures are `E_ENGINE_UNREACHABLE` / `E_ENGINE_PROTOCOL`; nothing more is sent.
+- The wallet forwards only `context`, `schema` and `recent` (with `results: false`); anything else it answers `refused` without reaching the engine.
+- `EngineClient` is the interface `context.py` uses (`connect`, `query`); tests use `tests/fixtures/fake_wallet.py` `FakeEngine`.
+- Query rows and read results go to the user only, never back to a model.
 
-## Prompts: only the user answers
+## Context (`context.py`)
 
-| Engine prompt | Shown | Answer |
-|---|---|---|
-| `approve` | the card, drawn by `render_card` from the engine's fields only | keystore password (no echo) → `secret`; empty → `cancel` |
-| `password` | reason and details | policy password → `secret`; empty → `cancel` |
-| `keystore_password`, `new_password` | wallet name | `secret` / `cancel` |
-| `confirm` | the engine's lines, `[needs the policy password]` marks | `yes` / `no` |
-| `stuck` | the engine's lines | the user's choice, else `stop` |
-| anything else | — | `cancel` |
+`load_context` before each P-LLM call: `ready`, `query context`, `query schema`. If reads are off (`refused`) the P-LLM gets a note and no names; if the wallet has no engine, a note. The engine still checks every name when the wallet submits the request.
 
-No model output can answer a prompt: the P-LLM has finished before the engine is contacted, and prompts are read from the user through `UI`. Tag edits on the card (`approve` with `tags[]`) aren't offered by this CLI yet (ISSUES I27).
+## Delivery: the wallet's job
 
-## Context and delivery (`context.py`)
+The graph ends at the release gate. `run_turn` returns the gate's `Released`, and `serve.py` sends it as one `reply` (`reply_of`):
 
-- `load_context` before each P-LLM call: `ready`, `query context`, `query schema`. If reads are off (`refused`) the P-LLM gets a note and no names; if the engine is unreachable, a note. The engine still checks every name on submit.
-- `deliver` sends a `Released`: one `submit`, several `submit`s, or one `sequence`; each `done` is shown to the user (`policy engine [pay] done: sent 1 payment(s)`), `data` as a table for `insight` (`columns`/`rows`) or as JSON otherwise. The memory gets only `intent: code` pairs.
+| `Released.mode` | `reply` |
+|---|---|
+| `single` | the request object |
+| `parts` | `{"plan": [requests]}` (independent requests) |
+| `sequence` | `{"steps": [requests]}` (dependent requests, one engine lock) |
+| `plan` | `{"plan": [items]}`, items being requests or `if` items (D50) |
+
+`attach` maps a top-level request index to the `$docN` handles whose files the wallet adds to that `submit` (or `sequence` step); the pipeline never sends file contents. The wallet runs the reply through the same `act()` as its mock, shows the card, asks for passwords and shows each `done`. Afterwards it sends `note{results: [{intent, code}]}`, and the next turn's conversation memory gets `[engine answered: pay: ok]`, never data, hashes or rows.
 
 ## Codes seen in practice
 
-`ok`, `declined`, `unknown_payer`, `unknown_payee`, `refused` (reads off), `unsupported` (Parsed intents), `stale` (`requested_at` older than 600 s), `bad_request`, `wrong_password`, `policy_denied`. All are shown to the user as the engine wrote them.
+`ok`, `declined`, `unknown_payer`, `unknown_payee`, `refused` (reads off), `unsupported` (Parsed intents), `stale` (`requested_at` older than 600 s), `bad_request`, `wrong_password`, `policy_denied`. The wallet shows them as the engine wrote them; the pipeline sees only the codes (`note`).

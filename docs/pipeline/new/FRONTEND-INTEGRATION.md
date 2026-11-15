@@ -1,79 +1,76 @@
 # Building a front end on the pipeline: documents, web pages, pastes
 
-For whoever builds the face of the system (the WinSol extension in `extension/`, a web UI, a mobile app). The CLI (`pipeline/__main__.py`) is the reference implementation; everything below is what it does, so a front end can reuse it or reproduce it.
+For whoever builds the face of the system. The front end is the `wallet` TUI (`policy-engine/wallet/`), which starts the pipeline as its child and speaks [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md) to it (D49, D55). `pipeline/serve.py` is the pipeline's side; everything below is what it does with each message, so another front end (the extension bridge later) can speak the same protocol.
 
 ## 1. The one rule
 
-Untrusted content (an attached file, a web page, pasted text) is **checked when it comes in** and **read by the Q-LLM only when the P-LLM's program asks for it**. The P-LLM never sees it: only a handle (`$doc1`, `$web1`, `$paste1`). A front end must keep that split: never put file text, page text, page addresses or long pastes into the message text it sends.
+Untrusted content (an attached file, a web page, pasted text) is **checked when it comes in** and **read by the Q-LLM only when the P-LLM's program asks for it**. The P-LLM never sees it: only a handle (`$doc1`, `$web1`, `$paste1`). A front end must keep that split: never put file text, page text, page addresses or long pastes into the typed text it sends.
 
-## 2. Entry points
+## 2. Running it
 
-| Need | Call (Python, `pipeline.orchestrator`) | Notes |
-|---|---|---|
-| a session | `session.make_session(settings, ui, engine=...)` | one per conversation; holds the vault, handles, level |
-| a turn | `graph.run_turn(graph, session, raw)` with `graph = graph.build(session)` | `raw` is a string (all typed) or a list of `Segment` |
-| attach a file | `session.attach(path) -> "$docN"` | raises `PipelineError` when blocked or declined |
-| safety level | `session.set_level("easy" \| "medium" \| "hard")` | applies to content arriving from then on |
-| commands typed by the user | `commands.handle(session, text)` | `attach …`, `safety …`; only for typed text |
-
-`Segment` is `pipeline.readers.paste.terminal.Segment(kind, text, how)`: `kind` is `"typed"` or `"paste"`, `how` is free text (`"frontend"`). Example: the user typed "pay everyone in ", pasted a table, typed " 0.01 each":
-
-```python
-run_turn(graph, session, [Segment("typed", "pay everyone in "), Segment("paste", table, "frontend"),
-                          Segment("typed", " 0.01 each")])
+```sh
+uv sync                                   # installs `pipeline` into .venv (editable)
+.venv/bin/python -I -m pipeline.serve     # from any directory; JSON lines on stdin/stdout, logs on stderr
 ```
 
-A front end that can only send one string can wrap pastes in the bracketed-paste markers `\x1b[200~ … \x1b[201~` and call `parse_markers(text)`.
+At start the child makes itself non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`), points fd 1 at stderr (only protocol lines reach stdout; children and libraries can't write into it) and fd 0 at `/dev/null`, and sets `PYTHONNOUSERSITE`, `PYTHONSAFEPATH`, `PYTHONDONTWRITEBYTECODE` and, when `TMPDIR` is set, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME` under it, for every process it starts.
 
-## 3. What happens inside `run_turn` before any model
+## 3. Messages and what they call
+
+| Wallet sends | `serve.py` calls (Python, `pipeline.orchestrator`) | Answers |
+|---|---|---|
+| `hello{config, ready}` | `settings_from(config)`, `make_session(settings, RelayUI, engine=RelayEngine)`, `graph.build(session)` | `hello{documents, web}` |
+| `turn{segments, hint}` | `graph.run_turn(graph, session, [Segment(kind, text)], hint=hint)` | `ui`/`query` lines, then `reply` or `error` |
+| `attach{path, name}` | `session.attach(path, name)` (path must be inside `TMPDIR`) | `ui` lines, then `attached{handle, band}` or `error` |
+| `safety{level}` | `session.set_level(level)` | `ok` |
+| `config{config}` | new settings and gateway on the same session (memory, handles and vault kept) | `ok` |
+| `ping{role, which}` | `gateway.ping(role, which)` (MVP03) | `pong` |
+| `note{results}` | `session.notes` → the next turn's memory as `[engine answered: intent: code]` | nothing |
+
+`hint` (an onboarding question the wallet wrote) is added to the P-LLM's CONTEXT block as `the wallet asked the user: …`, never as the user's words. Strict parsing: an unknown `type` or field, a missing field or a bad `id` is answered `error{code: "bad_message"}`; a line over 1 MiB or stdin EOF ends the child. While a `ui` question or a `query` waits, only its `answer`/`done` (and `ready`) is read; anything else is refused with `bad_message`.
+
+## 4. What happens inside a turn before any model
 
 1. Pastes: text the user already typed (this or an earlier message) and pastes ≤ 160 characters stay inline as typed text; longer pastes become `$pasteN` (PASTE.md).
 2. Web addresses in the typed text, with or without `https://`, become `$webN` (WEB.md). The same address twice → one handle.
-3. Each new `$pasteN` and `$webN` is checked in its own process. The first web page of a session makes sure Playwright's Chromium is installed (downloads ~100 MB once).
+3. Each new `$pasteN` and `$webN` is checked in its own process. The first web page of a session makes sure Playwright's Chromium is installed.
 4. The rest is masked (addresses → `<ADDR_n>`) and goes to the P-LLM.
 
-## 4. The UI moments a front end must provide
+## 5. The UI moments the wallet draws
 
-The pipeline talks to the user only through the `UI` protocol (`pipeline/ui.py`: `say`, `show`, `confirm`, `choose`, `secret`). `TerminalUI` is the CLI's; `ScriptedUI` is the tests'. A front end implements the same five methods.
+The pipeline talks to the user only through the `UI` protocol (`pipeline/ui.py`); `RelayUI` turns each call into a `ui` line. `secret` is never called: passwords belong to the engine's prompts, which the wallet handles itself.
 
-| Moment | Call | Front end shows |
+| Moment | `ui` line | Wallet shows |
 |---|---|---|
-| a page is being read | `say("Reading acme.org as $web1 …")` (a look-alike host adds "(its real address is xn--…)") | a progress line |
-| a paste is being checked | `say("Checking the pasted text (12 lines) as $paste1 …")` | a progress line |
-| first page: browser download | `say("Downloading the browser used to check web pages …")` | a progress line |
-| band report / ask / block | `show("<Document \| Web page \| Pasted text> safety report", report_text)` | the report text as is (it is code-written; it quotes the withheld lines) |
-| band ask | `confirm("This <document \| web page \| pasted text> shows signs of prompt injection or hidden text. … Still proceed …?", [])` | yes / no |
-| a page can't be used | `say("I couldn't read acme.org: <reason>. Nothing from it was used.")` or the blocked message | an error line; the conversation goes on |
-| values read from a source | `confirm(question, ["payees[0] = 0x… (read from acme.org, line 8, verified)", …])` | the lines, then yes / no |
-| several records, one needed | `choose(question, options)` | a picker |
-| engine prompts (password, approval card) | `secret`, `confirm` from `engine/client.py` | as the engine asks |
+| a model call starts | `say` "Understanding your request…" / "Running the plan…" | a progress line |
+| a page is being read | `say` "Reading acme.org as $web1 …" (a look-alike host adds "(its real address is xn--…)") | a progress line |
+| a paste is being checked | `say` "Checking the pasted text (12 lines) as $paste1 …" | a progress line |
+| band report / ask / block | `show{title: "<Document \| Web page \| Pasted text> safety report", text}` | the text verbatim (it is code-written; it quotes the withheld lines) |
+| band ask | `confirm{question: "This … shows signs of prompt injection or hidden text. … Still proceed …?", lines: []}` | yes / no → `answer` |
+| a page can't be used | `say` "I couldn't read acme.org: <reason>. Nothing from it was used." | an error line; the turn goes on |
+| values read from a source | `confirm{question, lines: ["payees[0] = 0x… (read from acme.org, line 8, verified)", …]}` | the lines, then yes / no |
+| several records, one needed | `choose{question, options}` | a picker → index or `null` |
+| the primary model failed (`on_fail: ask`) | `fallback{role, failed, error, fallback}` | once / always / never |
 
-Bands (DOCUMENT-SAFETY.md): proceed (nothing shown), report (shown, used), ask (shown, yes keeps the rest, no drops it), block (shown, not used). Easy never asks. For a **paste** or a **document**, block or "no" stops the request; for a **web page** the request goes on without it (the user may only have mentioned the site).
-
-## 5. Data a front end can read
-
-- `session.documents[handle]`: the prepared JSON (`kind`: `document` / `web` / `paste`, `file` (name or host), `host`, `url`, `band`, `signals` (N, Ic, WT, I, r, U, T, u, M, W, R, S), `report_text`, `read` (the readable lines with numbers and tags), `suspects`, `homoglyphs`). Never send it to a model.
-- `session.unusable[handle]`: `{code, name, detail}` for web pages that couldn't be used.
-- `session.doc_types()`: exactly what the P-LLM is told about each handle.
+Bands (DOCUMENT-SAFETY.md): proceed (nothing shown), report (shown, used), ask (shown, yes keeps the rest, no drops it), block (shown, not used). Easy never asks. For a **paste** or a **document**, block or "no" stops the request; for a **web page** the request goes on without it.
 
 ## 6. Running the readers on their own
 
-Each reader is a child process with one JSON line in and out, so a front end in another language can call it directly:
+Each reader is a child process with one JSON line in and out:
 
 ```sh
-echo '{"path": "/abs/invoice.pdf", "level": "medium"}' | uv run python -m pipeline.readers.document
-echo '{"url": "https://acme.org/payouts", "level": "medium"}' | uv run python -m pipeline.readers.web
-echo '{"text": "…", "level": "medium", "handle": "$paste1"}' | uv run python -m pipeline.readers.paste
+echo '{"path": "/abs/invoice.pdf", "level": "medium"}' | .venv/bin/python -I -m pipeline.readers.document
+echo '{"url": "https://acme.org/payouts", "level": "medium"}' | .venv/bin/python -I -m pipeline.readers.web
+echo '{"text": "…", "level": "medium", "handle": "$paste1"}' | .venv/bin/python -I -m pipeline.readers.paste
 ```
 
-`{"ok": true, …}` is the prepared JSON above; `{"ok": false, "code", "message", "memory"}` is a refusal whose `message` may be shown and whose `memory` is the only text that may go back into the conversation.
+`{"ok": true, …}` is the prepared JSON (`kind`, `file`, `host`, `url`, `band`, `signals`, `report_text`, `read`, `suspects`, `homoglyphs`); `{"ok": false, "code", "message", "memory"}` is a refusal whose `message` may be shown and whose `memory` is the only text that may go back into the conversation.
 
-## 7. Reproducing the CLI behaviour (checklist)
+## 7. Checklist for a front end
 
-1. Detect pastes (paste events in a browser, bracketed paste in a terminal) and send segments, not one string.
+1. Detect pastes (bracketed paste in a terminal, paste events in a browser) and send `paste` segments, not one string.
 2. Don't parse URLs yourself: send the text; the pipeline finds them.
-3. Implement the five `UI` methods; show `report_text` verbatim; ask exactly the questions the pipeline asks.
-4. Install once: `uv sync`, `uv run python -m pipeline.injection.download` (classifier model), Tesseract; Chromium downloads itself on first use (Linux may need `sudo $(uv run which python) -m playwright install-deps chromium`).
-5. Tests to copy: `pipeline/tests/flows/test_web_and_paste.py` drives every moment above with `ScriptedUI`.
-
-The extension's own protocol (`docs/extension/PROTOCOL.md`: `chat.send`, `chat.url`, `chat.attach`) is not wired to this yet (ISSUES I37).
+3. Copy attached files into the session dir (`TMPDIR`) and send `attach` with the copy's path and the original name; keep `handle → file` from `attached` and add the bytes to the requests `reply.attach` names.
+4. Draw every `ui` line; show `show` text verbatim; answer every `confirm`, `choose` and `fallback`.
+5. Install once: `uv sync`, `uv run python -m pipeline.injection.download` (classifier model), Tesseract; `hello` says whether documents and web pages can be checked.
+6. Tests to copy: `pipeline/tests/serve/test_serve.py` drives the protocol with `tests/fixtures/fake_wallet.py`; `pipeline/tests/flows/test_web_and_paste.py` drives every UI moment with `ScriptedUI`.

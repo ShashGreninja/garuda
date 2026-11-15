@@ -8,11 +8,12 @@
 | `tests/interpreter/` | refused constructs, provenance, per-call validation, picks, comprehensions, branching rules, limits, web placeholder; the real child process | — |
 | `tests/qllm/` | grounding, unit conversion, suspects, optional fields, merge, bad schema specs | — |
 | `tests/gate/` | grounding of payees/amounts/wallets/hashes, confirmations, picks, flow policy, sequence vs parts, envelope and meta | — |
-| `tests/engine/test_client.py` | socket client against `fixtures/fake_daemon.py`: hello, context, reads off, approve with password, cancel, config confirm, sequence | — |
-| `tests/engine/test_real_engine.py` | every valid example sent to the **real** `policy-engine daemon` (empty store, no chain); `stale` check | `cd policy-engine && cargo build` (skipped otherwise) |
-| `tests/flows/` | whole turns through the LangGraph graph with a scripted model, the in-process interpreter and the fake daemon | — |
+| `tests/engine/test_real_engine.py` | every valid example sent to the **real** `policy-engine daemon` over its socket (empty store, no chain; prompts answered no/cancel); `stale` check | `cd policy-engine && cargo build` (skipped otherwise) |
+| `tests/flows/` | whole turns through the LangGraph graph with a scripted model, the in-process interpreter and `fixtures/fake_wallet.py` `FakeEngine` for engine reads; checks the `Released` handed back | — |
+| `tests/serve/test_serve.py` | `serve.Server` in-process against `fixtures/fake_wallet.py` `FakeWallet`: hello, strict parsing (`bad_message`), relayed queries, chat/request/steps/plan replies, attach (band, blocked, outside `TMPDIR`), confirm yes/no, only the answer read while waiting, EOF, `note` into memory, `hint`, `safety`, `config`, `ping`, `fallback` | — |
+| `tests/serve/test_subprocess.py` | `python -I -m pipeline.serve` from `/` with a cleared environment: hello, non-dumpable, ping, `bad_message`, a line over 1 MiB, EOF | — |
 | `tests/ingest/test_documents.py` | contract; extractor tags (txt invisible Unicode, csv, PDF text layer, PDF white text, image and scanned PDF = ocr_only); classifier (chunks, flags, whole chunk, fail closed, masking); every cell of the safety table; white text per level; unverified share; preparation (withheld lines, suspects, secrets); schema file in step; real model; subprocess | tesseract and the downloaded model for some |
-| `tests/core/` | secrets, vault, gateway, progress | — |
+| `tests/core/` | secrets, vault, gateway, progress events | — |
 | `tests/live/` | real models: chat, pay, two requests, typed address, mainnet refusal, invoice end to end, planner schema, Q-LLM | `PIPELINE_LIVE_TESTS=1`, Ollama or OpenRouter key in `pipeline/.env` |
 
 ```sh
@@ -25,6 +26,7 @@ PIPELINE_TEST_RESULTS=1 uv run pytest                              # also writes
 
 | Run | Result |
 |---|---|
+| Offline, 2026-11-16 (`MVP0201`, serve) | 335 passed, 12 failed (contract drift fixed on `MVP01`), 20 skipped; real engine built |
 | Offline, 2026-11-14 (document safety) | 272 passed, 8 skipped (live); tesseract 5.5 and the new model present, so the real-file and real-model tests ran |
 | Live, 2026-11-14 | 8 passed (one retry after an OpenRouter rate limit) |
 | Offline, 2026-11-13 | 298 passed, 18 skipped (8 live, 10 need tesseract or the downloaded injection model) |
