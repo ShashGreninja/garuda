@@ -73,7 +73,8 @@ def test_every_intent_passes_the_real_parser(engine, path):
     if done.code == "bad_request":
         assert done.message.startswith("no payee called"), done.message
     else:
-        assert done.code in ("unknown_payer", "refused", "unsupported", "declined"), done
+        # not_found: a `network` naming a provider the empty store doesn't have.
+        assert done.code in ("unknown_payer", "refused", "unsupported", "declined", "not_found"), done
 
 
 def test_stale_request_is_refused_by_the_engine(engine):

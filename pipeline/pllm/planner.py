@@ -3,7 +3,8 @@
 What it sees (all trusted or masked):
 - its system prompt and the catalog (catalog/spec.py render());
 - CONTEXT from the engine's `query context` (names only: wallets, payees with
-  their tag, tags, network, mandate labels, pending count) plus the default
+  their tag, tags, network and provider, the networks with their provider names,
+  mandate labels, pending count, payment request labels) plus the default
   wallet, today's date, attached document handles with their file type only
   (never the file name or content), and the engine's SQL schema for `insight`;
 - the masked conversation (user messages and its own earlier replies; never a
@@ -56,6 +57,9 @@ class PlannerContext:
     payees: list[dict] = field(default_factory=list)      # [{"name", "tag"}]
     tags: list[str] = field(default_factory=list)
     network: str = ""
+    rpc: str = ""                                          # the active network's provider name
+    networks: list[dict] = field(default_factory=list)    # [{"name", "rpcs": [provider names]}]
+    requests: list[str] = field(default_factory=list)     # "alice #3: 0.5 ETH into savings"
     mandates: list[str] = field(default_factory=list)
     pending: int | None = None
     default_payer: str | None = None
@@ -68,7 +72,10 @@ class PlannerContext:
         lines = ["CONTEXT"]
         if self.engine_note:
             lines.append(f"note: {self.engine_note}")
-        lines.append(f"network: {self.network or 'unknown'}")
+        lines.append(f"network: {self.network or 'unknown'}" + (f" (provider {self.rpc})" if self.rpc else ""))
+        if self.networks:
+            lines.append("networks and their providers: " + "; ".join(
+                f"{n['name']} [{', '.join(n['rpcs']) or 'none'}]" for n in self.networks))
         lines.append(f"wallets: {', '.join(self.wallets) or '(none known)'}")
         lines.append(f"default wallet: {self.default_payer or '(none: ask which wallet if several)'}")
         payees = ", ".join(f"{p['name']} [{p['tag']}]" if p.get("tag") else p["name"] for p in self.payees)
@@ -76,6 +83,8 @@ class PlannerContext:
         lines.append(f"tags: {', '.join(self.tags) or '(none)'}")
         if self.mandates:
             lines.append("recurring payments: " + "; ".join(self.mandates))
+        if self.requests:
+            lines.append("open payment requests (number after #): " + "; ".join(self.requests))
         if self.pending is not None:
             lines.append(f"pending payments: {self.pending}")
         docs = ", ".join(f"{h} ({t} file)" if t.startswith(".") else f"{h} ({t})" for h, t in self.documents.items())

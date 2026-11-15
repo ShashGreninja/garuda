@@ -7,8 +7,9 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
   first (all fields of a request then come from that record);
 - literal (written by the P-LLM): the value must come from the user:
     payer   a wallet the engine lists (or the default wallet)
-    payee   a name the user typed, or an <ADDR_n> token the user typed (a raw 0x address
-            in the program is always refused: the P-LLM never saw one)
+    payee   a name or an ENS name the user typed, or an <ADDR_n> token the user typed (a raw
+            0x address in the program is always refused: the P-LLM never saw one)
+    request_id  a number the user typed, or one of the engine's payment request labels
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
     free    the P-LLM's choice (enums, dates, tags, SQL)
@@ -16,8 +17,19 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
   request is validated one last time with the pipeline-output models.
 
 Several requests: a `config` followed by anything else is sent as one `sequence`
-(the payee must exist before the payment); otherwise each request is its own
-`submit`, sharing meta 200 (prompt id) with 201/202 (part, parts).
+(the payee must exist before the payment; a `network` request can't be in one, so
+that is refused); otherwise each request is its own `submit`, sharing meta 200
+(prompt id) with 201/202 (part, parts).
+
+Conditions (D50): when the program queued requests inside an `if` on a read handle,
+the mode is `plan` and `requests` holds plan items: requests, and
+{"if": {"read", <arg>, "op", "value"}, "then": [items], "else": [items]} for the
+wallet to evaluate (docs/PIPELINE-STDIO.md, `reply`). Every request in every branch
+goes through the same checks; a condition's arguments are checked like the field
+they name, and its number like an amount. 201/202 number every request written.
+
+Attachments are document handles ($docN) per top-level request index: the wallet
+holds the files and adds them to the `pay` they belong to.
 """
 from __future__ import annotations
 
@@ -25,12 +37,11 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 from eth_utils import to_checksum_address
 
 from ..catalog import intents as models
-from ..catalog.spec import CONFIG_CHANGE_FIELDS, INTENTS
+from ..catalog.spec import CONDITION_ARGS, CONFIG_CHANGE_FIELDS, INTENTS
 from ..core.errors import PipelineError
 from ..core.security.vault import TOKEN, Vault
 from ..core.doc_contract import Reliability, worst
@@ -38,10 +49,10 @@ from ..interpreter.values import is_leaf, project
 from ..ui import UI
 
 PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
-MAX_ATTACHMENT = 600_000          # bytes; base64 must fit the engine's 1 MiB line
 _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei)?\b", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
-_ATTACH_NAME = re.compile(r"[^a-zA-Z0-9 ._-]")
+_LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
+_COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
 
 
 @dataclass
@@ -56,13 +67,14 @@ class GateInput:
     script: str
     model: str
     sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
+    request_labels: list[str] = field(default_factory=list)  # `query context` requests ("alice #3: ...")
 
 
 @dataclass
 class Released:
-    requests: list[dict]
-    mode: str                       # "single" | "parts" | "sequence"
-    attachments: dict[int, list[tuple[str, bytes]]] = field(default_factory=dict)
+    requests: list[dict]   # final requests, or if-items (mode "plan")
+    mode: str              # "single" | "parts" | "sequence" | "plan"
+    attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -87,6 +99,13 @@ def typed_word(value: str, texts: list[str]) -> bool:
     return any(pat.search(t.lower()) for t in texts)
 
 
+def typed_ens(value: str, texts: list[str]) -> bool:
+    """An ENS name the user typed whole: `alice.eth` is not grounded by `bob.alice.eth`."""
+    v = value.strip().lower()
+    pat = re.compile(rf"(?<![a-z0-9_.-]){re.escape(v)}(?![a-z0-9_-]|\.[a-z0-9])")
+    return bool(v) and any(pat.search(t.lower()) for t in texts)
+
+
 class Gate:
     def __init__(self, ui: UI):
         self.ui = ui
@@ -96,6 +115,7 @@ class Gate:
         if not reqs:
             raise PipelineError("E_PLAN_REJECTED", detail="the program queued no request")
         docs = g.result.get("docs") or {}
+        conds = g.result.get("conds") or {}
         choose = self._picks(g.result.get("groups") or {}, reqs, docs)
         self._choose = choose
         amounts = typed_amounts(g.user_texts)
@@ -107,17 +127,24 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
+        ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)
             if not ok:
                 raise PipelineError("E_CANCELLED")
-        mode = "single" if len(plains) == 1 else (
-            "sequence" if any(p["intent"] == "config" for p in plains[:-1]) else "parts")
+        if any(r.get("path") for r in reqs):
+            mode = "plan"
+        else:
+            mode = "single" if len(plains) == 1 else (
+                "sequence" if any(p["intent"] == "config" for p in plains[:-1]) else "parts")
+        if mode == "sequence" and any(p["intent"] == "network" for p in plains):
+            raise PipelineError("E_PLAN_REJECTED", detail="a network change can't run in one sequence with a "
+                                                          "config change; ask for it on its own")
         prompt_id = f"p-{uuid.uuid4().hex[:8]}"
         out = []
         for i, (plain, req) in enumerate(zip(plains, reqs), start=1):
             meta = self._meta(plain["intent"], req, g, docs, self._choose)
-            if len(plains) > 1:
+            if len(plains) > 1 or mode == "plan":
                 meta.update({"200": prompt_id, "201": i, "202": len(plains)})
             plain["requested_at"] = g.requested_at
             plain["meta"] = meta
@@ -125,13 +152,38 @@ class Gate:
                 out.append(models.dump(models.parse_output(plain)))
             except ValueError as exc:
                 raise PipelineError("E_PAYLOAD_INVALID", detail=str(exc)) from None
+        top = _tree(reqs, ifs) if mode == "plan" else list(range(len(out)))
         attachments = {}
-        for i, (plain, req) in enumerate(zip(out, reqs)):
-            if plain["intent"] == "pay" and req.get("docs"):
-                files = [f for h in req["docs"] if (f := _attachment(docs.get(h, {}))) is not None]
+        for pos, item in enumerate(top):
+            if isinstance(item, int) and out[item]["intent"] == "pay":
+                files = [h for h in reqs[item].get("docs") or []
+                         if docs.get(h, {}).get("kind", "document") == "document"]   # pages, pastes: no file
                 if files:
-                    attachments[i] = files
-        return Released(out, mode, attachments)
+                    attachments[pos] = files
+        return Released(_items(top, out), mode, attachments)
+
+    # ---- conditions ----------------------------------------------------------------------------
+    def _condition(self, c: dict, g: GateInput, amounts, docs, confirm) -> dict:
+        """One `if` of the plan: its argument checked like the field it names, its number like an amount."""
+        read = c.get("read")
+        if read not in _COND_KIND or not isinstance(c.get("args"), dict) or len(c["args"]) != 1:
+            raise PipelineError("E_PAYLOAD_INVALID", detail="a condition has the wrong shape")
+        (arg, wire), = c["args"].items()
+        where = f"the condition on line {c.get('line', 0)}"
+        self._check_leafs(f"{where} ({arg})", _COND_KIND[read], "never", wire, g, amounts, docs, confirm)
+        self._check_leafs(f"{where} (value)", "amount", "never", c.get("value"), g, amounts, docs, confirm)
+        value = _unmask(project(wire, {}), g.vault)
+        value = value.strip() if read == "sql" else _canon(value)
+        num = project(c["value"], {})
+        try:
+            {"balance": models.check_name, "weekly_left": models.check_payee,
+             "sql": lambda v: models.parse_output({"intent": "insight", "requested_at": 0, "sql": v})}[read](value)
+            if c.get("op") not in (">", ">=", "<", "<=", "==", "!=") or not re.fullmatch(
+                    r"-?[0-9]+(?:\.[0-9]{1,18})?", str(num)):
+                raise ValueError("a condition compares with an operator and a decimal")
+        except ValueError as exc:
+            raise PipelineError("E_PAYLOAD_INVALID", detail=f"{where}: {exc}") from None
+        return {"read": read, arg: value, "op": c["op"], "value": str(num)}
 
     # ---- picks --------------------------------------------------------------------------------
     def _picks(self, groups: dict, reqs: list[dict], docs: dict) -> dict[str, int]:
@@ -223,6 +275,10 @@ class Gate:
                 raise PipelineError("E_UNGROUNDED", what="an address")
             if text.startswith("#") and typed_word(text[1:], g.user_texts):
                 return
+            if "." in text:
+                if not typed_ens(text, g.user_texts):
+                    raise PipelineError("E_UNGROUNDED", what=f"an ENS name ('{text}')")
+                return
             if not typed_word(text, g.user_texts):
                 raise PipelineError("E_UNGROUNDED", what=f"a payee name ('{text}')")
             return
@@ -235,6 +291,11 @@ class Gate:
                 return  # the model check reports the bad shape
             if d not in amounts:
                 confirm.append(f"{where} = {text}   (worked out by the assistant, not typed by you)")
+            return
+        if kind == "request_id":
+            labelled = {m for lb in g.request_labels for m in _LABEL_ID.findall(lb)}
+            if not (text.isdigit() and (Decimal(text) in amounts or str(int(text)) in labelled)):
+                raise PipelineError("E_UNGROUNDED", what=f"a request number ({text})")
             return
         if kind == "typed":
             if text == "stuck":
@@ -254,7 +315,7 @@ class Gate:
                 out[f.name] = _canon(out[f.name])
         if intent == "config":
             for ch in out.get("changes", []):
-                for k in ("name", "payee", "address", "tag", "new_name"):
+                for k in ("name", "payee", "address", "ens", "tag", "new_name"):
                     if isinstance(ch.get(k), str):
                         ch[k] = _canon(ch[k])
         if intent in ("pay", "recurring"):
@@ -265,6 +326,8 @@ class Gate:
                 out["tags"] = [_canon(t) if isinstance(t, str) else t for t in out["tags"]]
             if out.get("assets"):
                 out["assets"] = [a.upper() if isinstance(a, str) else a for a in out["assets"]]
+        if intent == "request" and out.get("wallet") is not None and out.get("wallet") == out.get("counterparty"):
+            raise PipelineError("E_SAME_WALLET", name=out["wallet"])
         return out
 
     def _meta(self, intent: str, req: dict, g: GateInput, docs: dict, choose: dict | None = None) -> dict:
@@ -317,6 +380,24 @@ def _sources(wire, choose: dict, path: str = ""):
             yield from _sources(v, choose, f"{path}.{k}" if path else k)
 
 
+def _tree(reqs: list[dict], ifs: dict[str, dict]) -> list:
+    """Request indexes nested under the conditions they sit in (Emitted.path), in program order."""
+    root: list = []
+    for i, req in enumerate(reqs):
+        level = root
+        for cid, branch in req.get("path") or []:
+            if not (level and isinstance(level[-1], dict) and level[-1]["_id"] == cid):
+                level.append({"_id": cid, "if": ifs[cid], "then": [], "else": []})
+            level = level[-1][branch]
+        level.append(i)
+    return root
+
+
+def _items(tree: list, out: list[dict]) -> list:
+    return [out[x] if isinstance(x, int) else {"if": x["if"], "then": _items(x["then"], out),
+                                                "else": _items(x["else"], out)} for x in tree]
+
+
 def _groups(wire):
     if isinstance(wire, dict) and "pick" in wire:
         yield wire["pick"]
@@ -359,19 +440,4 @@ def _taint_note(doc: dict) -> str:
     return " (Parts of this document couldn't be verified.)" if doc.get("tainted") else ""
 
 
-def _attachment(doc: dict) -> tuple[str, bytes] | None:
-    path = doc.get("path")
-    if not path or doc.get("kind", "document") != "document":   # web pages and pastes have no file
-        return None
-    p = Path(path)
-    try:
-        if not p.is_file() or p.stat().st_size > MAX_ATTACHMENT or p.stat().st_size == 0:
-            return None
-        data = p.read_bytes()
-    except OSError:
-        return None
-    name = _ATTACH_NAME.sub("_", p.name).lstrip(".")[:64] or "document"
-    return name, data
-
-
-__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_word"]
+__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_ens", "typed_word"]

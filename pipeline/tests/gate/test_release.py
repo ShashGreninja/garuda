@@ -24,7 +24,7 @@ def interp(script, schemas=None, records=()):
         wallets=("savings", "daily")))
 
 
-def release(script, text, ui=None, schemas=None, records=(), vault=None):
+def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=()):
     vault = vault or Vault()
     masked = vault.mask(text)
     result = interp(script, schemas, records)
@@ -32,7 +32,7 @@ def release(script, text, ui=None, schemas=None, records=(), vault=None):
     ui = ui or ScriptedUI()
     rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=[masked], wallets=["savings", "daily"],
                                      default_payer="savings", requested_at=int(time.time()), prompt=masked,
-                                     script=script, model="cloud:test"))
+                                     script=script, model="cloud:test", request_labels=list(labels)))
     return rel, ui
 
 
@@ -158,3 +158,58 @@ def test_tx_hash_must_be_typed():
         release(f'tx_control(action="cancel", target="{h}")', "cancel my stuck payment")
     rel, _ = release('tx_control(action="speed_up", target="stuck")', "speed up the stuck payment")
     assert rel.requests[0]["target"] == "stuck"
+
+
+def test_ens_payee_must_be_typed_whole():
+    rel, _ = release('pay(payees=["alice.eth"], amounts=["0.01"])', "pay Alice.ETH 0.01")
+    assert rel.requests[0]["payees"] == ["alice.eth"]
+    for text in ("pay alice 0.01", "pay bob.alice.eth 0.01", "pay alice.eth.xyz 0.01"):
+        with pytest.raises(PipelineError) as e:
+            release('pay(payees=["alice.eth"], amounts=["0.01"])', text)
+        assert e.value.code == "E_UNGROUNDED"
+
+
+def test_payee_add_by_ens_name():
+    rel, _ = release('config(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save Vitalik.eth as a payee")
+    assert rel.requests[0]["changes"] == [{"change": "payee_add", "ens": "vitalik.eth"}]
+    with pytest.raises(PipelineError):
+        release('config(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save vitalik as a payee")
+
+
+def test_request_create_fills_the_default_wallet():
+    rel, ui = release('request(counterparty="alice", amount="0.5")', "ask alice for 0.5 eth")
+    r = rel.requests[0]
+    assert (r["intent"], r["wallet"], r["counterparty"], r["amount"]) == ("request", "savings", "alice", "0.5")
+    assert "action" not in r and "id" not in r and not ui.asked
+    with pytest.raises(PipelineError) as e:
+        release('request(wallet="savings", counterparty="savings", amount="1")', "ask savings for 1 into savings")
+    assert e.value.code == "E_SAME_WALLET"
+
+
+def test_request_id_comes_from_the_user_or_a_label():
+    rel, _ = release('request(action="mark_paid", id=3)', "mark request 3 paid")
+    assert rel.requests[0] == {**rel.requests[0], "action": "mark_paid", "id": 3} and "wallet" not in rel.requests[0]
+    rel, _ = release('request(action="cancel", id=7)', "cancel my request to alice",
+                     labels=["alice #7: 0.5 ETH into savings"])
+    assert rel.requests[0]["id"] == 7
+    for text in ("alice paid me", "alice paid me 0.7"):
+        with pytest.raises(PipelineError) as e:
+            release('request(action="mark_paid", id=7)', text, labels=["bob #3: 1 ETH into savings"])
+        assert e.value.code == "E_UNGROUNDED"
+
+
+def test_wallet_add_name_must_be_typed():
+    rel, _ = release('wallet(action="add", name="travel")', "add my travel wallet")
+    assert rel.requests[0]["name"] == "travel"
+    with pytest.raises(PipelineError):
+        release('wallet(action="add", name="travel")', "add a wallet")
+
+
+def test_network_is_never_a_sequence_step():
+    script = ('config(changes=[{"change": "tag_add", "name": "rent"}])\n'
+              'network(action="use", network="sepolia")')
+    with pytest.raises(PipelineError) as e:
+        release(script, "add tag rent and switch to sepolia")
+    assert e.value.code == "E_PLAN_REJECTED" and "network" in e.value.message
+    rel, _ = release('network(action="use", network="sepolia")\nstatus()', "switch to sepolia and show status")
+    assert rel.mode == "parts"

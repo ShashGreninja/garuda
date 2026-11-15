@@ -86,7 +86,8 @@
               "pending",
               "settings",
               "tags",
-              "payees"
+              "payees",
+              "requests"
             ],
             "type": "string"
           },
