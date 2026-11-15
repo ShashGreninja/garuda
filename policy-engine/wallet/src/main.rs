@@ -3,6 +3,8 @@
 //! it and asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+mod editor;
+mod fmt;
 mod llm;
 mod panel;
 mod pipeline;
@@ -17,7 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, TagEdit, ToEngine};
 use ratatui::Frame;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -69,13 +74,26 @@ fn main() -> Result<()> {
     app.say(
         Who::Note,
         format!(
-            "Connected to {}. Type `help` for examples.",
+            "Connected to {}. Type `help` for examples, ↑ for earlier prompts.",
             socket.display()
         ),
     );
     app.hello();
     let mut terminal = ratatui::init();
+    // Where the terminal can tell Shift+Enter from Enter, Shift+Enter adds a line.
+    // Alt+Enter and Ctrl+J do everywhere.
+    let enhanced = matches!(
+        ratatui::crossterm::terminal::supports_keyboard_enhancement(),
+        Ok(true)
+    ) && ratatui::crossterm::execute!(
+        std::io::stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+    .is_ok();
     let result = app.run(&mut terminal, &rx);
+    if enhanced {
+        let _ = ratatui::crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    }
     ratatui::restore();
     result
 }
@@ -175,7 +193,11 @@ struct App {
     w: UnixStream,
     n: u32,
     log: Vec<(Who, String)>,
-    input: String,
+    editor: editor::Editor,
+    /// How many lines the chat is scrolled up from the bottom (PgUp/PgDn).
+    chat_back: u16,
+    /// A short note for the footer that is never written to the chat, and when it was set.
+    flash: Option<(Instant, String)>,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -213,6 +235,15 @@ const REFRESH: Duration = Duration::from_secs(30);
 /// Turns of history kept for the model.
 const HISTORY: usize = 12;
 
+/// Lines PgUp/PgDn move the chat by.
+const PAGE: u16 = 10;
+
+/// How long a footer note stays.
+const FLASH: Duration = Duration::from_secs(5);
+
+/// The prompt box grows to this many rows, then scrolls.
+const INPUT_ROWS: usize = 6;
+
 impl App {
     fn new(
         w: UnixStream,
@@ -224,7 +255,9 @@ impl App {
             w,
             n: 0,
             log: Vec::new(),
-            input: String::new(),
+            editor: editor::Editor::default(),
+            chat_back: 0,
+            flash: None,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -340,13 +373,17 @@ impl App {
 
     /// False to quit.
     fn key(&mut self, k: KeyEvent) -> Result<bool> {
-        if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        if ctrl && k.code == KeyCode::Char('c') {
             return Ok(false);
         }
         if self.modal.is_some() {
             self.modal_key(k);
             return Ok(true);
         }
+        let e = &mut self.editor;
         match k.code {
             KeyCode::F(2) => self.panel = !self.panel,
             KeyCode::F(3) | KeyCode::Tab => {
@@ -356,65 +393,89 @@ impl App {
                     panel::View::History => panel::View::Card,
                 };
             }
-            KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
-            KeyCode::Down => {
+            KeyCode::Up if shift => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::Down if shift => {
                 let n = self.rows.as_array().map_or(0, Vec::len);
                 self.scroll = (self.scroll + 1).min(n.saturating_sub(1) as u16);
             }
-            KeyCode::Char(c) => self.input.push(c),
-            KeyCode::Backspace => {
-                self.input.pop();
-            }
-            KeyCode::Esc => return Ok(false),
-            KeyCode::Enter => {
-                let text = std::mem::take(&mut self.input);
-                if matches!(text.trim(), "quit" | "exit") {
-                    return Ok(false);
-                }
-                let text = text.trim();
-                if self.thinking {
-                    self.input = text.to_string();
-                    self.say(Who::Note, "Still waiting for the model…");
-                } else if !text.is_empty() {
-                    self.say(Who::You, hide_urls(text));
-                    self.asked = Some((now(), text.to_string()));
-                    if let Some(path) = text.strip_prefix("attach ") {
-                        match read_attachment(path) {
-                            Ok(a) if total(&self.files) + a.content.len() > MAX_ATTACH => {
-                                self.say(Who::Error, too_big())
-                            }
-                            Ok(a) => {
-                                self.say(Who::Note, format!("attached {}", file_label(&a)));
-                                self.files.push(a);
-                            }
-                            Err(e) => self.say(Who::Error, format!("{e:#}")),
-                        }
-                        return Ok(true);
-                    }
-                    if let Some(what) = text.strip_prefix("panel ") {
-                        match what.trim() {
-                            "on" => self.panel = true,
-                            "off" => self.panel = false,
-                            "card" => (self.panel, self.view) = (true, panel::View::Card),
-                            "history" => (self.panel, self.view) = (true, panel::View::History),
-                            _ => self.say(Who::Error, "panel on, off, card or history"),
-                        }
-                        return Ok(true);
-                    }
-                    if text == "detach" {
-                        self.files.clear();
-                        self.say(Who::Note, "no files attached");
-                        return Ok(true);
-                    }
-                    match &self.groq {
-                        Some(_) if !pipeline::is_command(text) => self.ask_model(text),
-                        _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
-                    }
-                }
-            }
+            KeyCode::PageUp => self.chat_back = self.chat_back.saturating_add(PAGE),
+            KeyCode::PageDown => self.chat_back = self.chat_back.saturating_sub(PAGE),
+            KeyCode::Up => e.up(),
+            KeyCode::Down => e.down(),
+            KeyCode::Left if ctrl || alt => e.word_left(),
+            KeyCode::Right if ctrl || alt => e.word_right(),
+            KeyCode::Left => e.left(),
+            KeyCode::Right => e.right(),
+            KeyCode::Home => e.home(),
+            KeyCode::End => e.end(),
+            KeyCode::Delete => e.delete(),
+            KeyCode::Backspace => e.backspace(),
+            KeyCode::Enter if alt || shift => e.newline(),
+            KeyCode::Char('j') if ctrl => e.newline(),
+            KeyCode::Char(c) if !ctrl => e.insert(c),
+            KeyCode::Esc => e.clear(),
+            KeyCode::Enter => return Ok(self.enter()),
             _ => {}
         }
         Ok(true)
+    }
+
+    /// Shows `text` in the footer for a few seconds, without adding it to the chat.
+    fn flash(&mut self, text: impl Into<String>) {
+        self.flash = Some((Instant::now(), text.into()));
+    }
+
+    /// Enter in the prompt box. False to quit.
+    fn enter(&mut self) -> bool {
+        if self.thinking {
+            // The draft stays in the box; it can be sent once the answer is in.
+            self.flash("Still working on your last message. This one is kept: press Enter again when it's done.");
+            return true;
+        }
+        let text = self.editor.take();
+        let text = text.trim();
+        if matches!(text, "quit" | "exit") {
+            return false;
+        }
+        if text.is_empty() {
+            return true;
+        }
+        self.chat_back = 0;
+        self.say(Who::You, hide_urls(text));
+        self.asked = Some((now(), text.to_string()));
+        if let Some(path) = text.strip_prefix("attach ") {
+            match read_attachment(path) {
+                Ok(a) if total(&self.files) + a.content.len() > MAX_ATTACH => {
+                    self.say(Who::Error, too_big())
+                }
+                Ok(a) => {
+                    self.say(Who::Note, format!("attached {}", file_label(&a)));
+                    self.files.push(a);
+                }
+                Err(e) => self.say(Who::Error, format!("{e:#}")),
+            }
+            return true;
+        }
+        if let Some(what) = text.strip_prefix("panel ") {
+            match what.trim() {
+                "on" => self.panel = true,
+                "off" => self.panel = false,
+                "card" => (self.panel, self.view) = (true, panel::View::Card),
+                "history" => (self.panel, self.view) = (true, panel::View::History),
+                _ => self.say(Who::Error, "panel on, off, card or history"),
+            }
+            return true;
+        }
+        if text == "detach" {
+            self.files.clear();
+            self.say(Who::Note, "no files attached");
+            return true;
+        }
+        match &self.groq {
+            Some(_) if !pipeline::is_command(text) => self.ask_model(text),
+            _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
+        }
+        true
     }
 
     /// Sends `text` to the model on a worker thread; the answer arrives as `Ev::Model`.
@@ -961,10 +1022,15 @@ impl App {
     }
 
     fn draw(&self, f: &mut Frame) {
-        let [head, body, input] = Layout::vertical([
+        // The prompt box grows with what is typed, up to INPUT_ROWS rows.
+        let text_width = f.area().width.saturating_sub(4).max(1) as usize;
+        let (rows, (row, col)) = self.editor.layout(text_width);
+        let shown = rows.len().min(INPUT_ROWS);
+        let [head, body, input, foot] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
-            Constraint::Length(3),
+            Constraint::Length(shown as u16 + 2),
+            Constraint::Length(1),
         ])
         .areas(f.area());
         let status = match &self.ready {
@@ -1032,36 +1098,86 @@ impl App {
             }
         }
         let height = body.height.saturating_sub(2) as usize;
-        let scroll = lines.len().saturating_sub(height) as u16;
+        let bottom = lines.len().saturating_sub(height);
+        // PgUp scrolls back; it stops at the top.
+        let back = (self.chat_back as usize).min(bottom);
+        let title = if back > 0 {
+            format!(" ↑ {back} lines up · PgDn to return ")
+        } else {
+            String::new()
+        };
         f.render_widget(
             Paragraph::new(lines)
-                .block(Block::default().borders(Borders::ALL))
-                .scroll((scroll, 0)),
+                .block(Block::default().borders(Borders::ALL).title(title))
+                .scroll(((bottom - back) as u16, 0)),
             body,
         );
+
+        // While a popup is open the prompt box is locked: dimmed, with no cursor.
+        let locked = self.modal.is_some();
+        let top = row.saturating_sub(INPUT_ROWS - 1);
+        let typed: Vec<Line> = if self.editor.is_empty() {
+            vec![Line::styled(
+                "Ask anything, or try: caps · payees · history 7d · help",
+                Style::new().fg(Color::DarkGray),
+            )]
+        } else {
+            rows.into_iter()
+                .skip(top)
+                .take(INPUT_ROWS)
+                .map(Line::raw)
+                .collect()
+        };
+        let title = match (locked, self.files.is_empty()) {
+            (true, _) => " Ask · waiting for the popup ".to_string(),
+            (false, true) => " Ask ".to_string(),
+            (false, false) => {
+                let names: Vec<String> = self.files.iter().map(file_label).collect();
+                format!(" Ask · 📎 {} ", names.join(", "))
+            }
+        };
+        let style = if locked {
+            Style::new().fg(Color::DarkGray)
+        } else {
+            Style::new()
+        };
         f.render_widget(
-            Paragraph::new(format!("> {}", self.input)).block(
+            Paragraph::new(typed).style(style).block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .title(if self.files.is_empty() {
-                        " Ask (Esc quits · F2 panel · F3 card/history) ".to_string()
-                    } else {
-                        let names: Vec<String> = self.files.iter().map(file_label).collect();
-                        format!(" Ask (Esc quits) · 📎 {} ", names.join(", "))
-                    }),
+                    .title(title)
+                    .border_style(style),
             ),
             input,
         );
-        if self.modal.is_none() {
-            f.set_cursor_position((input.x + 3 + self.input.chars().count() as u16, input.y + 1));
+        if !locked {
+            f.set_cursor_position((input.x + 1 + col as u16, input.y + 1 + (row - top) as u16));
         }
+
+        // The footer: what the keys do right now, or a short note.
+        let note = (self.flash.as_ref())
+            .filter(|(at, _)| at.elapsed() < FLASH)
+            .map(|(_, t)| t.as_str());
+        let keys = match (&self.modal, note) {
+            (Some(m), _) => Line::styled(
+                format!(" {}", modal_keys(m)),
+                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ),
+            (None, Some(t)) => Line::styled(format!(" {t}"), Style::new().fg(Color::Yellow)),
+            (None, None) => Line::styled(
+                " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn scroll · \
+                 F2 panel · F3 card/history · Ctrl+C quit",
+                Style::new().fg(Color::DarkGray),
+            ),
+        };
+        f.render_widget(Paragraph::new(keys), foot);
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
         }
     }
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
-        let (title, mut lines, ask, keys) = match &m.prompt {
+        let (title, mut lines, ask) = match &m.prompt {
             Prompt::Approve { card, .. } => {
                 let mut l = card_lines(card, &m.edits, Some(m.sel));
                 if let Some(t) = &m.tag_input {
@@ -1077,13 +1193,6 @@ impl App {
                     " Approve payment ",
                     l,
                     format!("Keystore password for {}: ", card.payer_name),
-                    if m.tag_input.is_some() {
-                        "Enter keep this tag · Esc leave it as it was"
-                    } else if card.payments.is_empty() {
-                        "Enter approve and sign · Esc decline"
-                    } else {
-                        "Enter approve and sign · Esc decline · ↑/↓ payment · F4 change tag · F5 link payee to its tag"
-                    },
                 )
             }
             Prompt::Password {
@@ -1093,12 +1202,7 @@ impl App {
                     "The policy password is needed: {reason}."
                 ))];
                 l.extend(details.iter().map(|d| Line::raw(format!("  {d}"))));
-                (
-                    " Password ",
-                    l,
-                    "Password: ".into(),
-                    "Enter send · Esc cancel",
-                )
+                (" Password ", l, "Password: ".into())
             }
             Prompt::KeystorePassword { wallet, .. } => (
                 " Add wallet ",
@@ -1106,7 +1210,6 @@ impl App {
                     "Type the keystore password of \"{wallet}\" to show which address it holds."
                 ))],
                 "Keystore password: ".into(),
-                "Enter send · Esc cancel",
             ),
             Prompt::KeystoreFile { wallet } => {
                 let mut l = vec![Line::raw(format!(
@@ -1118,12 +1221,7 @@ impl App {
                 for (i, p) in m.files.iter().enumerate() {
                     l.push(Line::raw(format!("  {}. {}", i + 1, p.display())));
                 }
-                (
-                    " Add wallet ",
-                    l,
-                    "File: ".into(),
-                    "Enter send · Esc cancel",
-                )
+                (" Add wallet ", l, "File: ".into())
             }
             Prompt::NewPassword => (
                 " Choose the policy password ",
@@ -1140,7 +1238,6 @@ impl App {
                     "New password: "
                 }
                 .into(),
-                "Enter next · Esc cancel",
             ),
             Prompt::Confirm { lines } => (
                 " Confirm ",
@@ -1156,13 +1253,11 @@ impl App {
                     })
                     .collect(),
                 String::new(),
-                "y yes · n no · Esc stop",
             ),
             Prompt::Stuck { lines, .. } => (
                 " Payment stuck ",
                 lines.iter().map(|l| Line::raw(format!("• {l}"))).collect(),
                 String::new(),
-                "w wait 3 more blocks · s speed up · c cancel · x stop watching",
             ),
         };
         lines.push(Line::raw(""));
@@ -1180,7 +1275,10 @@ impl App {
         if let Some(note) = &m.note {
             lines.push(Line::styled(note.clone(), Style::new().fg(Color::Red)));
         }
-        lines.push(Line::styled(keys, Style::new().fg(Color::DarkGray)));
+        lines.push(Line::styled(
+            modal_keys(m),
+            Style::new().fg(Color::DarkGray),
+        ));
         // Rows after wrapping, so the key hint at the bottom is never cut off.
         let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
         let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
@@ -1198,7 +1296,30 @@ impl App {
     }
 }
 
-/// Unix seconds now.
+/// What the keys do in the open popup: shown in it and in the footer.
+fn modal_keys(m: &Modal) -> &'static str {
+    match &m.prompt {
+        Prompt::Approve { .. } if m.tag_input.is_some() => {
+            "Type the tag · Enter keep it · Esc leave it as it was"
+        }
+        Prompt::Approve { card, .. } if card.payments.is_empty() => {
+            "Type the keystore password · Enter approve and sign · Esc decline"
+        }
+        Prompt::Approve { .. } => {
+            "Type the keystore password · Enter approve and sign · Esc decline · ↑/↓ payment · \
+             F4 change tag · F5 link payee to its tag"
+        }
+        Prompt::Password { .. } | Prompt::KeystorePassword { .. } => {
+            "Type the password · Enter confirm · Esc cancel"
+        }
+        Prompt::KeystoreFile { .. } => "Type a number or a path · Enter confirm · Esc cancel",
+        Prompt::NewPassword if m.first.is_some() => "Type it again · Enter confirm · Esc cancel",
+        Prompt::NewPassword => "Type a new password · Enter next · Esc cancel",
+        Prompt::Confirm { .. } => "y yes · n no · Esc stop",
+        Prompt::Stuck { .. } => "w wait 3 more blocks · s speed up · c cancel · x stop watching",
+    }
+}
+
 /// The requests a plan holds, in every branch.
 fn count(items: &[Item]) -> usize {
     items
@@ -1210,6 +1331,7 @@ fn count(items: &[Item]) -> usize {
         .sum()
 }
 
+/// Unix seconds now.
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1529,7 +1651,10 @@ fn show_rows(data: &Value) -> String {
         table.push(
             r.iter()
                 .enumerate()
-                .map(|(i, v)| cell(v, gwei.get(i) == Some(&true)))
+                .map(|(i, v)| match gwei.get(i) == Some(&true) {
+                    true => fmt::eth(&cell(v, true)),
+                    false => cell(v, false),
+                })
                 .collect(),
         );
     }
@@ -1567,7 +1692,8 @@ fn show_caps(data: &Value) -> String {
         .into_iter()
         .flatten()
         .map(|p| {
-            let s = |k: &str| p[k].as_str().map_or("none".into(), |v| format!("{v} ETH"));
+            let s =
+                |k: &str| (p[k].as_str()).map_or("none".into(), |v| format!("{} ETH", fmt::eth(v)));
             format!(
                 "{}: per payment {}, weekly {}, paid this week {}, left {}",
                 p["name"].as_str().unwrap_or("?"),
@@ -1595,7 +1721,7 @@ fn show_directory(data: &Value) -> String {
                 format!(
                     "  {}  {}",
                     p["name"].as_str().unwrap_or("?"),
-                    p["address"].as_str().unwrap_or("?")
+                    fmt::short_addr(p["address"].as_str().unwrap_or("?"))
                 )
             })
             .collect()
@@ -1615,7 +1741,9 @@ fn show_log(rows: &Value) -> String {
             let gas = (r["gasCostWei"].as_str())
                 .and_then(|w| w.parse::<u128>().ok())
                 .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
-                .map_or(String::new(), |g| format!("  gas {} ETH", gwei_to_eth(g)));
+                .map_or(String::new(), |g| {
+                    format!("  gas {} ETH", fmt::eth(&gwei_to_eth(g)))
+                });
             format!(
                 "{}  {}{gas}{}",
                 r["occurredUtc"].as_str().unwrap_or("-"),
@@ -1750,13 +1878,13 @@ fn show_mandates(data: &Value) -> String {
                 s("payer"),
                 m["payee"]
                     .as_str()
-                    .map_or(s("payee_address"), str::to_string),
-                s("amount_eth"),
+                    .map_or(fmt::short_addr(&s("payee_address")), str::to_string),
+                fmt::eth(&s("amount_eth")),
                 s("every"),
                 m["count"],
                 s("status"),
                 s("next_due"),
-                s("collectable_eth"),
+                fmt::eth(&s("collectable_eth")),
             )
         })
         .collect();
@@ -1801,8 +1929,8 @@ fn show_status(data: &Value) -> String {
                         format!(
                             "{}  {}  {} ETH",
                             w["name"].as_str().unwrap_or("?"),
-                            w["address"].as_str().unwrap_or("?"),
-                            w["balance_eth"].as_str().unwrap_or("?")
+                            fmt::short_addr(w["address"].as_str().unwrap_or("?")),
+                            fmt::eth(w["balance_eth"].as_str().unwrap_or("?"))
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1820,9 +1948,10 @@ fn show_requests(data: &Value) -> String {
     let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("?").to_string();
     let lines: Vec<String> = (data.as_array().into_iter().flatten())
         .map(|r| {
-            let who = r["counterparty_name"]
-                .as_str()
-                .map_or_else(|| s(r, "counterparty_address"), str::to_string);
+            let who = r["counterparty_name"].as_str().map_or_else(
+                || fmt::short_addr(&s(r, "counterparty_address")),
+                str::to_string,
+            );
             let tail = match r["status"].as_str() {
                 Some("pending") => format!("waiting  {}", s(r, "uri")),
                 other => other.unwrap_or("?").to_string(),
@@ -1830,7 +1959,7 @@ fn show_requests(data: &Value) -> String {
             format!(
                 "#{}  {who}  {} ETH into {}  {tail}",
                 r["id"],
-                s(r, "amount_eth"),
+                fmt::eth(&s(r, "amount_eth")),
                 s(r, "wallet")
             )
         })
@@ -1897,7 +2026,7 @@ fn show_txs(txs: &Value) -> String {
                     || format!(
                         "{} to {}",
                         t["status"].as_str().unwrap_or("?"),
-                        t["payee_address"].as_str().unwrap_or("?")
+                        fmt::short_addr(t["payee_address"].as_str().unwrap_or("?"))
                     ),
                     str::to_string
                 ),
@@ -2041,7 +2170,9 @@ mod tests {
         );
 
         // Toggles: typed and keys.
-        app.input = "panel history".into();
+        for c in "panel history".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!((app.panel, app.view), (true, panel::View::History));
         app.key(KeyEvent::from(KeyCode::F(2))).unwrap();
@@ -2064,6 +2195,37 @@ mod tests {
         assert!(!screen(&app, 80).contains("Last card"));
         app.view = panel::View::History;
         assert!(screen(&app, 120).contains("vinay 0.01 ETH"));
+
+        // Sending while the model works keeps the draft and writes nothing to the chat.
+        app.thinking = true;
+        let said = app.log.len();
+        for c in "caps".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!((app.log.len(), app.editor.text()), (said, "caps".into()));
+        assert!(screen(&app, 120).contains("Still working"));
+        app.thinking = false;
+
+        // A popup takes over the footer and locks the prompt box.
+        app.engine(FromEngine::Prompt {
+            id: "p2".into(),
+            re: "w9".into(),
+            prompt: Prompt::Password {
+                reason: "a payment is over its cap".into(),
+                details: vec![],
+                wrong_tries: 0,
+            },
+        });
+        let s = screen(&app, 120);
+        assert!(
+            s.contains("Type the password · Enter confirm · Esc cancel"),
+            "{s}"
+        );
+        assert!(
+            s.contains("waiting for the popup") && !s.contains("Enter send"),
+            "{s}"
+        );
     }
 
     #[test]

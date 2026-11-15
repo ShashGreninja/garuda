@@ -113,28 +113,21 @@ pub fn history_lines(rows: &Value) -> Vec<Line<'static>> {
             let hash = r["txHash"].as_str();
             let same = hash.is_some() && hash == prev;
             prev = hash;
-            let who = r["payeeName"]
-                .as_str()
-                .map_or_else(|| short(&s(r, "payeeAddress")), str::to_string);
+            let who = r["payeeName"].as_str().map_or_else(
+                || crate::fmt::short_addr(&s(r, "payeeAddress")),
+                str::to_string,
+            );
             let date = s(r, "occurredUtc").chars().take(10).collect::<String>();
             Line::from(vec![
                 Span::styled(format!("{status:<9}"), Style::new().fg(color)),
                 Span::raw(format!(
                     "{}{who} {}  {date}",
                     if same { "└ " } else { "" },
-                    s(r, "amountDisplay")
+                    crate::fmt::eth_text(&s(r, "amountDisplay"))
                 )),
             ])
         })
         .collect()
-}
-
-fn short(addr: &str) -> String {
-    if addr.len() > 12 {
-        format!("{}…{}", &addr[..6], &addr[addr.len() - 4..])
-    } else {
-        addr.to_string()
-    }
 }
 
 #[cfg(test)]

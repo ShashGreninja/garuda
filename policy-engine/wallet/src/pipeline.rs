@@ -181,7 +181,8 @@ pub const HELP: &str = "Try:
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
-  F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
+  F2 side panel on/off   F3 or Tab card/history   Shift+↑/↓ scroll it   panel on|off|card|history
+  ↑/↓ earlier prompts   Alt+Enter new line   PgUp/PgDn scroll the chat   Esc clear   Ctrl+C quit";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
 /// set a password, add a wallet or clear pending payments: the user types these themselves.

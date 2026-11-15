@@ -1,0 +1,112 @@
+//! How amounts and addresses are drawn. Values stay exact everywhere else (the model's
+//! context, the engine's data); these only shorten what the chat and the panel show. The
+//! approval card never uses them: it shows exact amounts and full addresses.
+
+/// Decimals shown for an ETH amount outside the approval card.
+pub const DECIMALS: u32 = 6;
+
+/// An exact decimal ETH string, rounded half-up to `DECIMALS` places with trailing zeros
+/// trimmed. A value that isn't zero but rounds to zero shows as `<0.000001`. Anything that is
+/// not a plain decimal comes back unchanged. No floating point: `0.1 + 0.2` stays exact.
+pub fn eth(exact: &str) -> String {
+    let s = exact.trim();
+    let (neg, digits) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s),
+    };
+    let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    let numeric = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+    if (int.is_empty() && frac.is_empty()) || !numeric(int) || !numeric(frac) {
+        return exact.to_string();
+    }
+    let Ok(whole) = (if int.is_empty() {
+        Ok(0)
+    } else {
+        int.parse::<u128>()
+    }) else {
+        return exact.to_string();
+    };
+    let places = DECIMALS as usize;
+    let kept = format!("{frac:0<places$}");
+    let (head, rest) = kept.split_at(places);
+    let up = rest.as_bytes().first().is_some_and(|d| *d >= b'5');
+    let scale = 10u128.pow(DECIMALS);
+    let Some(scaled) = whole
+        .checked_mul(scale)
+        .and_then(|w| w.checked_add(head.parse::<u128>().unwrap_or(0) + u128::from(up)))
+    else {
+        return exact.to_string();
+    };
+    let sign = if neg { "-" } else { "" };
+    if scaled == 0 {
+        let nonzero = frac.bytes().any(|b| b != b'0');
+        return match (nonzero, neg) {
+            (false, _) => "0".into(),
+            (true, false) => format!("<0.{:0>places$}", 1),
+            (true, true) => format!(">-0.{:0>places$}", 1),
+        };
+    }
+    let f = format!("{:0places$}", scaled % scale);
+    let f = f.trim_end_matches('0');
+    if f.is_empty() {
+        format!("{sign}{}", scaled / scale)
+    } else {
+        format!("{sign}{}.{f}", scaled / scale)
+    }
+}
+
+/// `"<amount> ETH"` text (the engine's `amountDisplay`) with the amount rounded by `eth`.
+pub fn eth_text(text: &str) -> String {
+    match text.strip_suffix(" ETH") {
+        Some(n) => format!("{} ETH", eth(n)),
+        None => text.to_string(),
+    }
+}
+
+/// `0xC511…37f7`: the first 6 and last 4 characters of anything longer than 12.
+pub fn short_addr(addr: &str) -> String {
+    if addr.len() > 12 && addr.is_ascii() {
+        format!("{}…{}", &addr[..6], &addr[addr.len() - 4..])
+    } else {
+        addr.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eth_rounds_for_display_only() {
+        for (exact, shown) in [
+            ("1", "1"),
+            ("0.01", "0.01"),
+            ("0.0100004", "0.01"),
+            ("0.0100005", "0.010001"),
+            ("1.9999996", "2"),
+            ("0.123456789123456789", "0.123457"),
+            ("0.000000000000000001", "<0.000001"),
+            ("0.0000000", "0"),
+            ("-0.5000004", "-0.5"),
+            ("-0.0000001", ">-0.000001"),
+            ("12345678.000000", "12345678"),
+            (".5", "0.5"),
+            ("none", "none"),
+            ("", ""),
+            ("1e18", "1e18"),
+        ] {
+            assert_eq!(eth(exact), shown, "{exact}");
+        }
+        assert_eq!(eth_text("0.0100004 ETH"), "0.01 ETH");
+        assert_eq!(eth_text("pending"), "pending");
+    }
+
+    #[test]
+    fn addresses_are_shortened() {
+        assert_eq!(
+            short_addr("0xC51133c1b3fB0B2c2a1e6d5e3E6f2B6C1A2B37f7"),
+            "0xC511…37f7"
+        );
+        assert_eq!(short_addr("vinay.eth"), "vinay.eth");
+    }
+}
