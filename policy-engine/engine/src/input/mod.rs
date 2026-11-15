@@ -9,6 +9,8 @@ mod read;
 mod recurring;
 mod request;
 
+pub use recurring::MAX_ALIGN_DAYS;
+
 use std::path::Path;
 
 use alloy_primitives::{Address, U256};

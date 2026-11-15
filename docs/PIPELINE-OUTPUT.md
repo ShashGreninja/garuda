@@ -170,7 +170,7 @@ Optional, once per request (not lists; policy engine D87, pipeline D4):
 |---|---|---|
 | `method` | string | How the daemon pays it: `"7702"` (default: the payer's wallet holds the mandates and each payee collects, D85) or `"batch_payer"` (the payer's RecurringPayer holds a deposit and the engine's executor key pays each cycle as it falls due). Nothing else. |
 | `deposit_cycles` | integer | `batch_payer` only. Deposit this many cycles per payee now (at least 1; a payee with fewer cycles gets all of them deposited); absent = the whole schedule. |
-| `align_days` | integer | `batch_payer` only. Pay a cycle up to this many days early so nearby cycles share a run: 0 to 31, default 0. |
+| `align_days` | integer | `batch_payer` only. Pay a cycle up to this many days early so nearby cycles share a run: 0 to 31, default 0. The weekly cap counts every cycle one run can pay, so a larger value may need the policy password (policy engine D107). |
 | `skip_missed` | boolean | `batch_payer` only. Of the cycles overdue at a run, pay only the latest and skip the rest for good. Default false. |
 
 With `method` absent or `"7702"`, any of the other three makes the file invalid.
@@ -410,7 +410,7 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 | `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
 | `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending, requests: [label]}`, on the active network |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
-| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta`, `payee_tags`, `payment_requests`, `receipts`, `node_errors` and `responses` (D86, D91, D102, policy engine D103) |
+| `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` (`user` ids only), `payee_tags`, `payment_requests`, `receipts`, `node_errors` and `responses` (D86, D91, D102, policy engine D103, D107) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. `truncated` when over 1000 rows or 256 KiB. A value over 16 KiB is refused. `insight` with an empty `sql` is rejected at parse |
 
 **Analytics flow (the pipeline's side):**
@@ -435,7 +435,7 @@ Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.
 - **IDs** are the strings `"100"` to `"999"`, at most 32 per request.
 - **A value** is a string (at most 8 KiB), a number, a bool, or a list of at most 16 of those. Null and objects are refused, so meta stays plain to query. The whole object is at most 32 KiB.
 - **An unknown ID in range is accepted and stored**, never acted on. The pipeline can add an ID with no engine change.
-- **Stored** in `request_meta(run_id, meta_id, value)`, one row per ID, beside `requests(run_id, requested_at, received_at, decided_at, intent, request_sha256, approver, code)`. Both are readable through `insight` and join to `transactions.run_id`.
+- **Stored** once the request ends `ok` (a refused or failed request keeps only its `requests` row, policy engine D107), one row per ID: `user` IDs in `request_meta(run_id, meta_id, value)`, every other ID in `request_meta_derived`, beside `requests(run_id, requested_at, received_at, decided_at, intent, request_sha256, approver, code)`. `requests` and `request_meta` are readable through `insight` and join to `transactions.run_id`; `request_meta_derived` is not.
 - **Never reused.** A retired or promoted ID keeps its row here with its status.
 - **Trust.** `user`: from the user's typed prompt, or written by the P-LLM, which sees only that prompt (CaMeL). It may go back to the model (`query recent`). `derived`: extracted by the Q-LLM from documents or the web, or fetched from outside; it never goes back to the model. An ID not listed here counts as `derived`.
 
