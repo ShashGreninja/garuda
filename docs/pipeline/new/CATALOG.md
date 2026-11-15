@@ -8,12 +8,14 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 |---|---|---|---|
 | `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` |
 | `recurring` | action | Live | `payer?`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`, `method?`, `deposit_cycles?`, `align_days?`, `skip_missed?` |
-| `config` | action | Live | `changes[]`: `payee_add`, `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `payee_rename`, `tag_remove`, `tag_rename`, `wallet_set_cap` |
+| `config` | action | Live | `changes[]`: `payee_add` (`address` or `ens`), `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `payee_rename`, `tag_remove`, `tag_rename`, `wallet_set_cap` |
 | `swap` | action | Parsed | `payer?`, `sell`, `buy`, `exact`, `amount` |
 | `mandate` | action | Parsed | `payer?`, `action`, `mandates[]?`, `pay_missed?` |
 | `deposit` | action | Parsed | `payer?`, `action`, `deposit?`, `gas?`, `amount?`, `sweep_gas?` |
 | `tx_control` | action | Parsed | `action`, `target` |
-| `network` | action | Parsed | `action`, `network` (sepolia, anvil, ephemery, hoodi), `rpc?`, `url?` |
+| `network` | action | Live | `action`, `network` (sepolia, anvil, ephemery, hoodi), `rpc?`, `url?`; never a `sequence` step |
+| `request` | action | Live | `action?` (`create`, `mark_paid`, `cancel`); create: `wallet?` (default wallet), `counterparty`, `amount`, `asset?`; mark_paid / cancel: `id` only |
+| `wallet` | action | Live | `action` (`add`), `name` |
 | `status` | read | Live | `sections[]?`, `payees[]?` |
 | `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?` |
 | `insight` | read | Live | `sql` (one SELECT) |
@@ -26,12 +28,15 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 ### `intents.py` rules (mirroring `policy-engine/engine/src/input/`)
 
 - Names: `^[a-z0-9 _-]{1,32}$`, trimmed, lowercase (stricter than the engine on purpose).
-- Payees: `0x` + 40 hex (EIP-55 if mixed case) or a name.
+- Payees: `0x` + 40 hex (EIP-55 if mixed case), an ENS name (lowercase `.eth`, labels of `[a-z0-9-]`, 1-63 chars, no `-` at either end, ≤ 255 bytes) or a name. Anything else with a dot is refused.
 - Amounts: decimal strings, > 0, ≤ 18 decimals, never numbers, no exponent.
 - Assets: `^[A-Z0-9]{1,11}$`.
 - Parallel lists the same length, 1-100, no repeated payee (case-insensitive).
 - `recurring`: real dates, counts 1-1000, `amounts[i] <= caps[i]`, batch_payer-only options refused with 7702.
-- `config`: 1-20 changes; caps `"none"` or an amount; at least one cap for `*_set_cap`.
+- `config`: 1-20 changes; caps `"none"` or an amount; at least one cap for `*_set_cap`; `payee_add` takes `address` or `ens`, exactly one, and `name` may be left out only with `ens`.
+- `request`: create needs `wallet`, `counterparty`, `amount` and refuses `id`; `mark_paid`/`cancel` take only `id` (integer ≥ 1); no `memo`.
+- `wallet`: `action` `add` and a `name` with no spaces; nothing else (no file, path or password).
+- `status.sections` includes `requests`.
 - `mandate`: `revoke` takes no mandates, others need some; `pay_missed` only with `resume`; refs are payees or `#<digits>`.
 - `deposit`, `tx_control`, `network`, `history`, `insight`, `rate`: as the engine's parsers.
 - `meta`: ids `100`-`999`, ≤ 32 entries, scalars or lists of ≤ 16 scalars, strings ≤ 8 KiB, ≤ 32 KiB total.
@@ -44,7 +49,8 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | Kind | A literal from the P-LLM must be |
 |---|---|
 | `payer` | a wallet the engine lists |
-| `payee` | a name the user typed, `#<id>` the user typed, or an `<ADDR_n>` token the user typed |
+| `payee` | a name the user typed, an ENS name the user typed whole (`alice.eth` is not grounded by `bob.alice.eth`), `#<id>` the user typed, or an `<ADDR_n>` token the user typed |
+| `request_id` | a number the user typed, or one in a `query context` request label (`alice #3: ...`) |
 | `amount` | a number the user typed (unit conversion allowed), else confirmed by the user |
 | `typed` | text that appears in the user's messages (tx hashes, URLs, RPC names, new payee names); `"stuck"` allowed |
 | `free` | anything the model shape allows (enums, dates, tags, SQL, sections) |
@@ -56,11 +62,13 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | `confirm` | shown with its source and taint, used only after the user says yes |
 | `free` | allowed (only `pay.tags`, a suggestion the engine labels as such) |
 
-`confirm` fields: `pay.payees`, `pay.amounts`, `recurring.payees`, `recurring.amounts`, `recurring.starts`, `recurring.caps`. Everything else is `never`, including every `config` field, so a document can never become a saved payee.
+`confirm` fields: `pay.payees`, `pay.amounts`, `recurring.payees`, `recurring.amounts`, `recurring.starts`, `recurring.caps`, `request.counterparty`, `request.amount`. Everything else is `never`, including every `config` field, so a document can never become a saved payee.
 
 ## Tools
 
 See INTERPRETER.md. `fetch_web("$web1")` is available and takes a handle only (D44); `parse_document` also takes `$pasteN`.
+
+Condition handles (`ToolSpec.condition`, D50): `read_balance(wallet)` (kind `payer`, default wallet when left out), `weekly_left(payee)` (kind `payee`) and `insight_value(sql)` (kind `free`, one SELECT). `CONDITION_ARGS` maps each to its read and argument kind; `render()` lists them under CONDITIONS, not TOOLS.
 
 ## Schema field types (for `qllm_extract`)
 

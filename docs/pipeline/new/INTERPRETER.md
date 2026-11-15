@@ -12,6 +12,7 @@ A checker and evaluator for a small subset of Python, written over Python's `ast
 | Expression statement (a call) | `status(sections=["caps"])` |
 | `for name in list:` (no `else`) | `for p in ["alice", "bob"]:` |
 | `if` / `else` | `if n != "bob":` |
+| `if <handle> <op> <number>:` / `else` (conditions, D50) | `if read_balance("savings") > 1:` |
 | `pass` | |
 | Literals: text, int, float, bool, None | `"0.01"`, `12`, `True` |
 | Lists, dicts with text keys | `{"change": "tag_add", "name": "rent"}` |
@@ -59,6 +60,7 @@ Containers:
 1. **No branching on documents.** An `if` test, a comprehension filter or an index whose value is `untrusted` (or a `Pick`, `Record`, `DocRef`) stops the program. Document content can therefore never decide *which* requests are made, only fill values the user then confirms.
 2. **Every intent call is validated at its line** (`_emit`): unknown arguments are refused; the default wallet fills a missing `payer` (`config` provenance); numbers in amount fields become exact decimal strings (`0.01` → `"0.01"`, no exponent forms); then the call is checked against the intent's pydantic model, once for every pick option. `<ADDR_n>` tokens get distinct stand-in addresses for this shape check only. A failure is `E_SCRIPT_FAILED` naming the line; nothing has been sent.
 3. **Errors are code-written.** Messages name the line and the rule, never document text.
+4. **Conditions are planned, not evaluated.** `read_balance(wallet)`, `weekly_left(payee)` and `insight_value(sql)` return a `ReadHandle`, never a value. `check()` refuses a handle anywhere but one side of an `if` test comparing it (`>`, `>=`, `<`, `<=`, `==`, `!=`) with a number literal; the number becomes an exact decimal string (`-1`, `0.5`; no exponent). The interpreter runs **both** branches, records the condition in `conds` (`c1`, `c2`, … per `if` executed) and each request's place in `Emitted.path` (`[["c1", "then"], ["c2", "else"]]`, outermost first). Names assigned inside a branch are dropped after it, so nothing outside the `if` depends on which branch runs. A handle's argument may not come from a document. Every request in every branch counts toward `MAX_REQUESTS`. The gate releases mode `plan` (GATE.md) and the wallet reads the value; it never comes back to the program or a model.
 
 ## Tools
 
@@ -68,6 +70,7 @@ Containers:
 | `qllm_extract(doc, "schema")` | `qllm/extractor.py` with the named P-LLM schema | `Record`, `RecordChoice`, or a list of `Record` (`many: true`) |
 | `fetch_web("$webN")` | the page as prepared when the message came in (WEB.md); a URL argument is refused; an unusable page stops with its reason (`E_WEB_UNAVAILABLE`, `E_DOCUMENT_BLOCKED`, `E_CANCELLED`) | `DocRef` (cached per handle) |
 | `today()` | UTC date | `"YYYY-MM-DD"` (`tool`) |
+| `read_balance(wallet?)`, `weekly_left(payee)`, `insight_value(sql)` | nothing at run time: a handle for an `if` test (rule 4) | `ReadHandle` |
 
 ## The separate process (`job.py`, `__main__.py`)
 
@@ -87,10 +90,12 @@ parent: run_subprocess(job) ──stdin──► python -m pipeline.interpreter 
 ```json
 {"ok": true,
  "requests": [{"intent": "pay", "line": 3, "docs": ["$doc1"],
+               "path": [],
                "args": {"payer": {"v": "savings", "p": "config", "s": "your default wallet", "t": false},
                         "payees": [{"pick": "g1", "options": [{"v": "0x...", "p": "untrusted", "s": "invoice.pdf", "t": true}, ...]}],
                         "amounts": [...]}}],
  "groups": {"g1": {"doc": "$doc1", "candidates": [{"payee": "0x...", "amount": "0.5"}, ...]}},
+ "conds": {"c1": {"read": "balance", "args": {"wallet": {"v": "savings", ...}}, "op": ">", "value": {"v": "1", ...}, "line": 1}},
  "docs": {"$doc1": {"name": "invoice.pdf", "tainted": true, "taint_reasons": ["..."],
                     "injection_score": 0.02, "sha256": "...", "path": "/abs/path/invoice.pdf"}}}
 ```
