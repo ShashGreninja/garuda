@@ -546,6 +546,9 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     ("/pending", "pending", "payments not mined yet"),
     ("/requests", "requests", "payment requests you sent"),
     ("/status", "status", "everything at once"),
+    ("/home", "", "balance, today and this week, charts (F1)"),
+    ("/chat", "", "back to the conversation"),
+    ("/chart", "", "spending per day and per tag, in the chat"),
     (
         "/debug",
         "",

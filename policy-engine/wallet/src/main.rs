@@ -5,6 +5,7 @@
 
 mod editor;
 mod fmt;
+mod home;
 mod llm;
 mod panel;
 mod pipeline;
@@ -124,6 +125,8 @@ enum Who {
     Table,
     /// What the pipeline produced (its JSON, the SQL): shown only after `/debug on`.
     Debug,
+    /// Text bars (`home::chart_text`): each section's title line is drawn bold.
+    Chart,
 }
 
 /// What a request was, so its result is shown the right way.
@@ -160,6 +163,63 @@ enum Ctx {
     Tags,
     /// The side panel's latest payments.
     History,
+    /// `status wallets`, for the balance in the header.
+    Balance,
+    /// The Home screen's queries (`home::stats_sql`, `days_sql`, `tags_sql`).
+    Stats,
+    Days,
+    TagSpend,
+}
+
+/// The two screens: Home (balance, activity, charts) and the chat.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Screen {
+    Home,
+    Chat,
+}
+
+impl Screen {
+    fn name(self) -> &'static str {
+        match self {
+            Screen::Home => "Home",
+            Screen::Chat => "Chat",
+        }
+    }
+}
+
+/// Back and forward between screens, like a browser: going somewhere new clears forward.
+struct Nav {
+    now: Screen,
+    back: Vec<Screen>,
+    fwd: Vec<Screen>,
+}
+
+impl Nav {
+    fn go(&mut self, to: Screen) {
+        if to != self.now {
+            self.back.push(self.now);
+            self.now = to;
+            self.fwd.clear();
+        }
+    }
+
+    fn back(&mut self) -> bool {
+        let Some(to) = self.back.pop() else {
+            return false;
+        };
+        self.fwd.push(self.now);
+        self.now = to;
+        true
+    }
+
+    fn forward(&mut self) -> bool {
+        let Some(to) = self.fwd.pop() else {
+            return false;
+        };
+        self.back.push(self.now);
+        self.now = to;
+        true
+    }
 }
 
 /// What reaches the event loop: engine messages and the model's answers.
@@ -205,6 +265,18 @@ struct App {
     flash: Option<(Instant, String)>,
     /// `/debug on`: the pipeline's JSON and SQL are shown in the chat.
     debug: bool,
+    nav: Nav,
+    /// `status wallets`: each wallet's balance, and when it was last asked for.
+    wallets: Value,
+    balance_at: Option<Instant>,
+    /// The Home screen's numbers.
+    stats: Value,
+    days: Value,
+    tag_spend: Value,
+    /// When the user last sent something: the activity strip counts from it.
+    busy_since: Option<Instant>,
+    /// The model is writing the short answer to query rows (not reading the request).
+    answering: bool,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -242,6 +314,10 @@ const REFRESH: Duration = Duration::from_secs(30);
 /// Turns of history kept for the model.
 const HISTORY: usize = 12;
 
+/// How often the balance is read again while idle. It is a `status` submit, which the engine
+/// records among its responses, so less often than the history.
+const BALANCE_EVERY: Duration = Duration::from_secs(120);
+
 /// Lines PgUp/PgDn move the chat by.
 const PAGE: u16 = 10;
 
@@ -266,6 +342,18 @@ impl App {
             chat_back: 0,
             flash: None,
             debug: false,
+            nav: Nav {
+                now: Screen::Home,
+                back: Vec::new(),
+                fwd: Vec::new(),
+            },
+            wallets: Value::Null,
+            balance_at: None,
+            stats: Value::Null,
+            days: Value::Null,
+            tag_spend: Value::Null,
+            busy_since: None,
+            answering: false,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -317,6 +405,7 @@ impl App {
                     Ev::Model(text, answer) => self.model_answer(text, answer),
                     Ev::Answer(answer) => {
                         self.thinking = false;
+                        self.answering = false;
                         match answer {
                             Ok(a) => self.say(Who::Wallet, a),
                             Err(e) => self.say(Who::Error, e),
@@ -349,6 +438,8 @@ impl App {
         let reads = self.ready.as_ref().is_some_and(|r| r.pipeline_reads);
         if !reads {
             self.rows = Value::Null;
+            self.wallets = Value::Null;
+            (self.stats, self.days, self.tag_spend) = (Value::Null, Value::Null, Value::Null);
             return;
         }
         if self
@@ -370,6 +461,67 @@ impl App {
                 limit: panel::ROWS,
             },
         });
+        let chain = self.ready.as_ref().map_or(0, |r| r.chain_id);
+        for (ctx, sql) in [
+            (Ctx::Stats, home::stats_sql(chain)),
+            (Ctx::Days, home::days_sql(chain)),
+            (Ctx::TagSpend, home::tags_sql(chain)),
+        ] {
+            self.send(Kind::Context(ctx), |id| ToEngine::Query {
+                id,
+                query: Query::Sql { sql },
+            });
+        }
+        if self
+            .balance_at
+            .is_none_or(|at| at.elapsed() >= BALANCE_EVERY)
+        {
+            self.refresh_balance();
+        }
+    }
+
+    /// Asks for every wallet's balance, quietly, for the header and Home.
+    fn refresh_balance(&mut self) {
+        self.balance_at = Some(Instant::now());
+        let request = json!({"intent": "status", "sections": ["wallets"], "requested_at": now()});
+        self.send(Kind::Context(Ctx::Balance), |id| ToEngine::Submit {
+            id,
+            request,
+            attachments: vec![],
+        });
+    }
+
+    /// The paying wallet's exact balance, if it has been read.
+    fn balance(&self) -> Option<&str> {
+        let payer = self.payer.as_deref()?;
+        (self.wallets.as_array().into_iter().flatten())
+            .find(|w| w["name"] == payer)
+            .and_then(|w| w["balance_eth"].as_str())
+    }
+
+    /// What is happening right now, for the strip above the prompt box. None when idle or
+    /// when a popup is waiting (the footer says what to do then).
+    fn activity(&self) -> Option<&'static str> {
+        if self.modal.is_some() {
+            return None;
+        }
+        if self.thinking {
+            return Some(if self.answering {
+                "Preparing the answer…"
+            } else {
+                "Understanding your request…"
+            });
+        }
+        let open = |f: fn(&Kind) -> bool| self.pending.values().any(f);
+        if open(|k| matches!(k, Kind::Submit | Kind::Admin)) {
+            Some("Checking it against your security rules…")
+        } else if open(|k| matches!(k, Kind::Cond(_))) {
+            Some("Checking a condition…")
+        } else if open(|k| !matches!(k, Kind::Context(_) | Kind::Hello)) {
+            Some("Fetching wallet data…")
+        } else {
+            None
+        }
     }
 
     fn hello(&mut self) {
@@ -416,8 +568,15 @@ impl App {
             KeyCode::PageDown => self.chat_back = self.chat_back.saturating_sub(PAGE),
             KeyCode::Up => e.up(),
             KeyCode::Down => e.down(),
-            KeyCode::Left if ctrl || alt => e.word_left(),
-            KeyCode::Right if ctrl || alt => e.word_right(),
+            KeyCode::Left if alt => {
+                self.nav.back();
+            }
+            KeyCode::Right if alt => {
+                self.nav.forward();
+            }
+            KeyCode::F(1) => self.nav.go(Screen::Home),
+            KeyCode::Left if ctrl => e.word_left(),
+            KeyCode::Right if ctrl => e.word_right(),
             KeyCode::Left => e.left(),
             KeyCode::Right => e.right(),
             KeyCode::Home => e.home(),
@@ -427,7 +586,12 @@ impl App {
             KeyCode::Enter if alt || shift => e.newline(),
             KeyCode::Char('j') if ctrl => e.newline(),
             KeyCode::Char(c) if !ctrl => e.insert(c),
-            KeyCode::Esc => e.clear(),
+            KeyCode::Esc if !e.is_empty() => e.clear(),
+            KeyCode::Esc => {
+                if !self.nav.back() && self.nav.now != Screen::Chat {
+                    self.nav.go(Screen::Chat);
+                }
+            }
             KeyCode::Enter => return Ok(self.enter()),
             _ => {}
         }
@@ -452,8 +616,23 @@ impl App {
             return false;
         }
         if text.is_empty() {
+            // Enter on an empty box at Home opens the chat.
+            self.nav.go(Screen::Chat);
             return true;
         }
+        match text.to_lowercase().as_str() {
+            "/home" => {
+                self.nav.go(Screen::Home);
+                return true;
+            }
+            "/chat" => {
+                self.nav.go(Screen::Chat);
+                return true;
+            }
+            _ => {}
+        }
+        self.nav.go(Screen::Chat);
+        self.busy_since = Some(Instant::now());
         self.chat_back = 0;
         self.say(Who::You, hide_urls(text));
         self.asked = Some((now(), text.to_string()));
@@ -488,6 +667,19 @@ impl App {
         let lower = text.to_lowercase();
         match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["/quit"] => return false,
+            ["/chart" | "/charts"] => {
+                let reads = self.ready.as_ref().is_some_and(|r| r.pipeline_reads);
+                if reads {
+                    let text = home::chart_text(&self.days, &self.tag_spend, now());
+                    self.say(Who::Chart, text);
+                } else {
+                    self.say(
+                        Who::Wallet,
+                        "Charts need pipeline reads: type `allow reads`.",
+                    );
+                }
+                return true;
+            }
             ["/debug", rest @ ..] => {
                 self.debug = match rest {
                     ["on"] => true,
@@ -890,12 +1082,16 @@ impl App {
                     self.next();
                 }
                 if let Some(Kind::Context(which)) = kind {
-                    let data = if ok { data } else { Value::Null };
+                    let mut data = if ok { data } else { Value::Null };
                     match which {
                         Ctx::Directory => self.directory = data,
                         Ctx::Schema => self.schema = data,
                         Ctx::Tags => self.tags = data,
                         Ctx::History => self.rows = data,
+                        Ctx::Balance => self.wallets = data["wallets"].take(),
+                        Ctx::Stats => self.stats = data,
+                        Ctx::Days => self.days = data,
+                        Ctx::TagSpend => self.tag_spend = data,
                     }
                     return;
                 }
@@ -931,6 +1127,7 @@ impl App {
                     let messages = llm::answer_messages(question, sql, &in_eth(&data));
                     let (groq, tx) = (groq.clone(), self.tx.clone());
                     self.thinking = true;
+                    self.answering = true;
                     std::thread::spawn(move || {
                         let answer = groq.chat(&messages, false).map_err(|e| format!("{e:#}"));
                         let _ = tx.send(Ev::Answer(answer));
@@ -1089,33 +1286,136 @@ impl App {
         let text_width = f.area().width.saturating_sub(4).max(1) as usize;
         let (rows, (row, col)) = self.editor.layout(text_width);
         let shown = rows.len().min(INPUT_ROWS);
-        let [head, body, input, foot] = Layout::vertical([
+        let activity = self.activity();
+        let [head, body, strip, input, foot] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
+            Constraint::Length(u16::from(activity.is_some())),
             Constraint::Length(shown as u16 + 2),
             Constraint::Length(1),
         ])
         .areas(f.area());
-        let status = match &self.ready {
-            Some(r) => format!(
-                " wallet · {} ({}) via {} · paying from {} · pipeline reads {} · {}{}",
-                r.network,
-                r.chain_id,
-                r.rpc,
-                self.payer.as_deref().unwrap_or("(no wallet)"),
-                if r.pipeline_reads { "on" } else { "off" },
+        if let Some(what) = activity {
+            const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let frame = (SystemTime::now().duration_since(UNIX_EPOCH))
+                .map_or(0, |d| d.as_millis() / 100) as usize;
+            let secs = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
+            let mut spans = vec![
+                Span::styled(
+                    format!(" {} ", SPIN[frame % SPIN.len()]),
+                    Style::new().fg(Color::Cyan),
+                ),
+                Span::raw(what),
+            ];
+            if secs >= 3 {
+                spans.push(Span::styled(
+                    format!("  {secs}s"),
+                    Style::new().fg(Color::DarkGray),
+                ));
+            }
+            f.render_widget(Paragraph::new(Line::from(spans)), strip);
+        }
+        f.render_widget(Paragraph::new(self.header()), head);
+
+        if self.nav.now == Screen::Home {
+            let chat: Vec<Line> = (self.log.iter().rev())
+                .filter(|(who, _)| !matches!(who, Who::Debug | Who::Table | Who::Chart))
+                .take(3)
+                .map(|(who, text)| {
+                    let first = text.lines().next().unwrap_or_default().to_string();
+                    match who {
+                        Who::You => {
+                            Line::styled(format!("you  {first}"), Style::new().fg(Color::Cyan))
+                        }
+                        Who::Error => {
+                            Line::styled(format!("  !  {first}"), Style::new().fg(Color::Red))
+                        }
+                        _ => Line::raw(format!("     {first}")),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let h = home::Home {
+                payer: self.payer.as_deref(),
+                balance: self.balance(),
+                reads: self.ready.as_ref().is_some_and(|r| r.pipeline_reads),
+                stats: &self.stats,
+                days: &self.days,
+                tags: &self.tag_spend,
+                rows: &self.rows,
+                chat,
+                now: now(),
+            };
+            home::draw(f, body, &h);
+        } else {
+            self.draw_chat(f, body);
+        }
+        self.draw_input(f, input, foot, rows, row, col);
+    }
+
+    /// The top bar: the wallet and its balance, the network as a coloured badge, the screen
+    /// and the model.
+    fn header(&self) -> Line<'static> {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let Some(r) = &self.ready else {
+            return Line::styled(" ◆ wallet · connecting…", bold);
+        };
+        let mut spans = vec![Span::styled(" ◆ ", Style::new().fg(Color::Cyan))];
+        match (self.payer.as_deref(), self.balance(), r.pipeline_reads) {
+            (None, _, _) => spans.push(Span::styled("no wallet yet", bold)),
+            (Some(p), Some(b), _) => {
+                spans.push(Span::styled(p.to_string(), bold));
+                spans.push(Span::styled(
+                    format!("  {} ETH", fmt::eth(b)),
+                    bold.fg(Color::Cyan),
+                ));
+            }
+            (Some(p), None, true) => spans.push(Span::styled(format!("{p}  … ETH"), bold)),
+            (Some(p), None, false) => {
+                spans.push(Span::styled(p.to_string(), bold));
+                spans.push(Span::styled(
+                    "  balance: type `allow reads`",
+                    Style::new().fg(Color::DarkGray),
+                ));
+            }
+        }
+        let (badge, colour) = home::badge(&r.network);
+        spans.push(Span::raw("   "));
+        spans.push(Span::styled(
+            format!(" {badge} "),
+            Style::new()
+                .fg(Color::Black)
+                .bg(colour)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled(
+            format!(" chain {} · {}", r.chain_id, r.rpc),
+            Style::new().fg(Color::DarkGray),
+        ));
+        let mut screens = String::new();
+        if !self.nav.back.is_empty() {
+            screens += "‹ ";
+        }
+        screens += self.nav.now.name();
+        if !self.nav.fwd.is_empty() {
+            screens += " ›";
+        }
+        spans.push(Span::styled(format!("   {screens}"), bold));
+        spans.push(Span::styled(
+            format!(
+                "   {}",
                 self.groq
                     .as_ref()
-                    .map_or("mock pipeline".into(), |g| format!("groq {}", g.model)),
-                if self.thinking { " · thinking…" } else { "" }
+                    .map_or("mock pipeline".into(), |g| g.model.clone())
             ),
-            None => " wallet · connecting…".into(),
-        };
-        f.render_widget(
-            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
-            head,
-        );
+            Style::new().fg(Color::DarkGray),
+        ));
+        Line::from(spans)
+    }
 
+    fn draw_chat(&self, f: &mut Frame, body: Rect) {
         let body = if self.panel && f.area().width >= panel::MIN_WIDTH {
             let side = (body.width * 2 / 5).max(panel::MIN_PANEL);
             let [chat, side] =
@@ -1148,7 +1448,7 @@ impl App {
                     "you  ",
                     Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
                 ),
-                Who::Wallet | Who::Table => ("     ", Style::new()),
+                Who::Wallet | Who::Table | Who::Chart => ("     ", Style::new()),
                 Who::Error => ("  !  ", Style::new().fg(Color::Red)),
                 Who::Note => ("  ·  ", Style::new().fg(Color::DarkGray)),
                 Who::Debug if self.debug => ("  ⚙  ", Style::new().fg(Color::DarkGray)),
@@ -1161,6 +1461,9 @@ impl App {
                     (Who::Table, 1) => Style::new()
                         .add_modifier(Modifier::BOLD)
                         .add_modifier(Modifier::UNDERLINED),
+                    (Who::Chart, _) if line.starts_with("Spent") => {
+                        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                    }
                     _ => style,
                 };
                 for (i, chunk) in wrap(line, width.saturating_sub(5)).into_iter().enumerate() {
@@ -1171,7 +1474,7 @@ impl App {
                     ]));
                 }
             }
-            if *who == Who::Table {
+            if matches!(who, Who::Table | Who::Chart) {
                 lines.push(Line::raw(""));
             }
         }
@@ -1190,7 +1493,17 @@ impl App {
                 .scroll(((bottom - back) as u16, 0)),
             body,
         );
+    }
 
+    fn draw_input(
+        &self,
+        f: &mut Frame,
+        input: Rect,
+        foot: Rect,
+        rows: Vec<String>,
+        row: usize,
+        col: usize,
+    ) {
         // While a popup is open the prompt box is locked: dimmed, with no cursor.
         let locked = self.modal.is_some();
         let top = row.saturating_sub(INPUT_ROWS - 1);
@@ -1272,7 +1585,7 @@ impl App {
             }
             (None, None) => Line::styled(
                 " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn scroll · \
-                 F2 panel · F3 card/history · Ctrl+C quit",
+                 F1 Home · Alt+←/→ back/forward · F2 panel · F3 card/history · Ctrl+C quit",
                 Style::new().fg(Color::DarkGray),
             ),
         };
@@ -2337,6 +2650,29 @@ mod tests {
             panic!("expected the history query");
         };
         assert_eq!(limit, panel::ROWS);
+        // Then Home's three queries and the balance, all quiet.
+        for _ in 0..3 {
+            assert!(matches!(
+                next(),
+                ToEngine::Query {
+                    query: Query::Sql { .. },
+                    ..
+                }
+            ));
+        }
+        let ToEngine::Submit { request, .. } = next() else {
+            panic!("expected the balance read")
+        };
+        assert_eq!(request["sections"], json!(["wallets"]));
+        // Ready again soon after (a change): the balance isn't asked for twice in a row.
+        app.engine(ready(true));
+        for _ in 0..4 {
+            assert!(matches!(next(), ToEngine::Query { .. }));
+        }
+        app.nav.go(Screen::Chat);
+        // Only the first history query is answered here; the rest stay unanswered.
+        app.pending
+            .retain(|re, k| *re == id || !matches!(k, Kind::Context(_)));
         let rows = json!([{"status": "sent", "payeeName": "vinay", "amountDisplay": "0.01 ETH",
             "occurredUtc": "2026-11-12T10:00:00Z", "txHash": "0xa"}]);
         app.engine(FromEngine::Done {
@@ -2524,6 +2860,64 @@ mod tests {
     }
 
     #[test]
+    fn screens_header_and_activity() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        let key = |app: &mut App, code: KeyCode, m: KeyModifiers| {
+            app.key(KeyEvent::new(code, m)).unwrap();
+        };
+        // Starts at Home; Enter on an empty box opens the chat; Alt+← and Alt+→ move.
+        assert_eq!(app.nav.now, Screen::Home);
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(app.nav.now, Screen::Chat);
+        key(&mut app, KeyCode::Left, KeyModifiers::ALT);
+        assert_eq!(app.nav.now, Screen::Home);
+        key(&mut app, KeyCode::Right, KeyModifiers::ALT);
+        assert_eq!(app.nav.now, Screen::Chat);
+        key(&mut app, KeyCode::F(1), KeyModifiers::NONE);
+        assert_eq!((app.nav.now, app.nav.fwd.len()), (Screen::Home, 0));
+        // Esc with an empty box goes back.
+        key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(app.nav.now, Screen::Chat);
+
+        app.ready = Some(Ready {
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            rpc: "publicnode".into(),
+            pipeline_reads: true,
+        });
+        app.wallets = json!([{"name": "savings", "balance_eth": "1.23456789"}]);
+        let head: String = app
+            .header()
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            head.contains("savings  1.234568 ETH") && head.contains("TESTNET · sepolia"),
+            "{head}"
+        );
+        assert!(head.contains("‹ Chat"), "{head}");
+
+        // What the strip says follows what is open.
+        assert_eq!(app.activity(), None);
+        app.thinking = true;
+        assert_eq!(app.activity(), Some("Understanding your request…"));
+        app.thinking = false;
+        app.pending.insert("w1".into(), Kind::Caps);
+        assert_eq!(app.activity(), Some("Fetching wallet data…"));
+        app.pending.insert("w2".into(), Kind::Submit);
+        assert_eq!(
+            app.activity(),
+            Some("Checking it against your security rules…")
+        );
+        app.pending.clear();
+        app.pending.insert("w3".into(), Kind::Context(Ctx::Balance));
+        assert_eq!(app.activity(), None, "quiet reads show nothing");
+    }
+
+    #[test]
     fn simple_reads_skip_the_model() {
         for (typed, command) in [
             ("/balance", "status wallets"),
@@ -2557,7 +2951,7 @@ mod tests {
             Reply::Query(Query::Log { limit: 5, since: Some(s), .. }) if s == "7d"
         ));
         let names: Vec<&str> = pipeline::complete("/h").iter().map(|c| c.0).collect();
-        assert_eq!(names, ["/history", "/help"]);
+        assert_eq!(names, ["/history", "/home", "/help"]);
         assert_eq!(slash_prefix("/ba"), Some("/ba"));
         assert_eq!(slash_prefix("/history 5"), None);
     }
