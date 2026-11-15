@@ -384,7 +384,7 @@ fn parse_when(reader: &Reader, raw: &str, upper: bool, now: i64) -> Result<i64> 
     reader.epoch(&date, modifier)
 }
 
-fn relative_secs(s: &str) -> Option<u64> {
+pub(crate) fn relative_secs(s: &str) -> Option<u64> {
     // The unit is one ASCII letter; slicing a multi-byte last char would panic (BUG-11).
     let (num, unit) = s.split_at_checked(s.len().checked_sub(1)?)?;
     let n: u64 = num.trim().parse().ok()?;
@@ -602,6 +602,6 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
     }
 }

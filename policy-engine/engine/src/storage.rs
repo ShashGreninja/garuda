@@ -33,12 +33,13 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 /// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
+const V7_VERSION: i64 = 7;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -289,6 +290,213 @@ CREATE TABLE IF NOT EXISTS payment_requests (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS ix_payment_requests_open ON payment_requests (chain_id, status);
 "#;
+
+/// v8: transfers into and out of the user's wallets as the chain indexer reported them
+/// (D105), including ones the engine never sent. Nothing here counts toward a cap or is
+/// settled: `transactions` stays the engine's own record. Addresses and hashes are lowercase
+/// `0x` hex; `token_address` and `to_address` are '' for ETH and for a contract creation.
+/// One row per wallet: a transfer between two of the user's wallets is stored for both.
+const V8: &str = r#"
+CREATE TABLE IF NOT EXISTS chain_transfers (
+  chain_id             INTEGER NOT NULL,
+  wallet_name          TEXT NOT NULL,
+  wallet_address       TEXT NOT NULL,
+  direction            TEXT NOT NULL CHECK (direction IN ('in','out','self')),
+  tx_hash              TEXT NOT NULL,
+  from_address         TEXT NOT NULL,
+  to_address           TEXT NOT NULL DEFAULT '',
+  counterparty_address TEXT NOT NULL DEFAULT '',
+  counterparty_name    TEXT,
+  asset                TEXT NOT NULL,
+  token_address        TEXT NOT NULL DEFAULT '',
+  token_decimals       INTEGER,
+  amount_atomic        TEXT NOT NULL,
+  amount_gwei          INTEGER,
+  block_number         INTEGER,
+  block_time           INTEGER,
+  failed               INTEGER NOT NULL DEFAULT 0,
+  source               TEXT NOT NULL DEFAULT 'indexer',
+  fetched_at           INTEGER NOT NULL,
+  UNIQUE (chain_id, wallet_address, tx_hash, token_address, from_address, to_address, amount_atomic)
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_chain_wallet ON chain_transfers (chain_id, wallet_address, block_number);
+CREATE INDEX IF NOT EXISTS ix_chain_time   ON chain_transfers (chain_id, block_time);
+CREATE INDEX IF NOT EXISTS ix_chain_hash   ON chain_transfers (tx_hash);
+"#;
+
+/// Every transfer of the user's addresses once (D105): the engine's own payments, and the
+/// chain's transfers the engine didn't send (received, or sent from another app with the
+/// same address). What "how much did I spend" and "how many transactions" read. Created again
+/// on open whenever the stored definition differs, so an older database gets this one.
+const ALL_TRANSFERS: &str = r#"CREATE VIEW all_transfers AS
+SELECT 'engine' AS source, t.chain_id AS chain_id, t.payer_wallet_name AS wallet_name,
+       lower(t.payer_address) AS wallet_address, 'out' AS direction,
+       lower(t.tx_hash) AS tx_hash, lower(t.payee_address) AS counterparty_address,
+       t.payee_name AS counterparty_name,
+       coalesce(t.payee_name, lower(t.payee_address)) AS counterparty,
+       CASE WHEN t.asset_type = 'native' THEN 'ETH' ELSE t.token_symbol END AS asset,
+       t.amount_atomic AS amount_atomic, t.amount_gwei AS amount_gwei,
+       t.occurred_at AS at, t.status AS status,
+       (SELECT g.tag_id FROM transaction_tags g WHERE g.tx_id = t.tx_id
+         ORDER BY g.is_primary DESC, g.tag_id LIMIT 1) AS tag
+  FROM transactions t
+UNION ALL
+SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_hash,
+       c.counterparty_address, c.counterparty_name,
+       coalesce(c.counterparty_name, nullif(c.counterparty_address, ''), 'a new contract'),
+       c.asset, c.amount_atomic, c.amount_gwei,
+       coalesce(c.block_time, c.fetched_at),
+       CASE WHEN c.failed THEN 'reverted' ELSE 'confirmed' END,
+       NULL
+  FROM chain_transfers c
+ WHERE NOT EXISTS (SELECT 1 FROM transactions t2 WHERE lower(t2.tx_hash) = c.tx_hash);
+"#;
+
+/// An earlier sync stored each ETH transfer twice: once from the transaction and once from
+/// its EIP-7708 `Transfer` log (emitted by `0xff…fe`), as an unknown token. The log row
+/// becomes ETH where it is the only copy (a transfer made inside a contract call) and is
+/// dropped where the ETH row exists. Idempotent; runs on every open.
+const NATIVE_REPAIR: &str = r#"
+UPDATE OR IGNORE chain_transfers
+   SET token_address = '', asset = 'ETH', token_decimals = NULL,
+       amount_gwei = CASE
+         WHEN length(amount_atomic) <= 9 THEN 0
+         WHEN length(amount_atomic) <= 27
+           THEN CAST(substr(amount_atomic, 1, length(amount_atomic) - 9) AS INTEGER)
+       END
+ WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+DELETE FROM chain_transfers WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+"#;
+
+/// One transfer to store in `chain_transfers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainTransfer {
+    pub wallet_name: String,
+    pub wallet_address: Address,
+    pub direction: &'static str,
+    pub tx_hash: String,
+    pub from: Address,
+    pub to: Option<Address>,
+    /// The other side's saved name (a payee or one of the user's wallets) when stored.
+    pub counterparty_name: Option<String>,
+    /// `None`: ETH.
+    pub token: Option<Address>,
+    pub asset: String,
+    pub token_decimals: Option<u8>,
+    pub amount: U256,
+    pub block: Option<u64>,
+    pub time: Option<u64>,
+    pub failed: bool,
+}
+
+/// A stored chain transfer, with whether the engine's own history has its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChainRow {
+    pub chain_id: u64,
+    pub wallet_name: String,
+    pub wallet_address: String,
+    pub direction: String,
+    pub tx_hash: String,
+    pub from_address: String,
+    pub to_address: String,
+    pub counterparty_address: String,
+    pub asset: String,
+    pub token_address: String,
+    pub token_decimals: Option<i64>,
+    pub amount_atomic: String,
+    pub block_number: Option<i64>,
+    pub block_time: Option<i64>,
+    pub failed: bool,
+    pub fetched_at: i64,
+    pub in_history: bool,
+}
+
+/// What `chain_transfers` returns: one chain, some wallets (empty = all), a direction
+/// (`in`, `out` or None), one counterparty, a time range, only rows the history lacks.
+#[derive(Debug, Clone, Default)]
+pub struct ChainFilter {
+    pub chain_id: u64,
+    pub wallets: Vec<Address>,
+    pub direction: Option<String>,
+    pub counterparty: Option<Address>,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub unsynced: bool,
+    pub limit: u32,
+}
+
+fn hex(a: Address) -> String {
+    format!("{a:#x}")
+}
+
+fn chain_rows(conn: &Connection, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+    let mut sql = String::from(
+        "SELECT c.*, EXISTS (SELECT 1 FROM transactions t WHERE lower(t.tx_hash) = c.tx_hash)
+           AS in_history
+         FROM chain_transfers c WHERE c.chain_id = ?",
+    );
+    let mut args = vec![Value::Integer(f.chain_id as i64)];
+    if !f.wallets.is_empty() {
+        sql.push_str(&format!(
+            " AND c.wallet_address IN ({})",
+            vec!["?"; f.wallets.len()].join(",")
+        ));
+        args.extend(f.wallets.iter().map(|w| Value::Text(hex(*w))));
+    }
+    match f.direction.as_deref() {
+        Some("in") => sql.push_str(" AND c.direction = 'in'"),
+        Some("out") => sql.push_str(" AND c.direction = 'out'"),
+        _ => {}
+    }
+    if let Some(c) = f.counterparty {
+        sql.push_str(" AND c.counterparty_address = ?");
+        args.push(Value::Text(hex(c)));
+    }
+    // A row without a block time is kept by a time filter: when it happened isn't known.
+    if let Some(s) = f.since {
+        sql.push_str(" AND (c.block_time IS NULL OR c.block_time >= ?)");
+        args.push(Value::Integer(s));
+    }
+    if let Some(u) = f.until {
+        sql.push_str(" AND (c.block_time IS NULL OR c.block_time < ?)");
+        args.push(Value::Integer(u));
+    }
+    if f.unsynced {
+        sql.push_str(" AND NOT in_history");
+    }
+    sql.push_str(
+        " ORDER BY COALESCE(c.block_number, 0) DESC, COALESCE(c.block_time, c.fetched_at) DESC,
+                   c.tx_hash LIMIT ?",
+    );
+    args.push(Value::Integer(i64::from(if f.limit == 0 {
+        50
+    } else {
+        f.limit
+    })));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(args), |r| {
+        Ok(ChainRow {
+            chain_id: r.get::<_, i64>("chain_id")? as u64,
+            wallet_name: clean(r.get("wallet_name")?),
+            wallet_address: clean(r.get("wallet_address")?),
+            direction: clean(r.get("direction")?),
+            tx_hash: clean(r.get("tx_hash")?),
+            from_address: clean(r.get("from_address")?),
+            to_address: clean(r.get("to_address")?),
+            counterparty_address: clean(r.get("counterparty_address")?),
+            asset: clean(r.get("asset")?),
+            token_address: clean(r.get("token_address")?),
+            token_decimals: r.get("token_decimals")?,
+            amount_atomic: clean(r.get("amount_atomic")?),
+            block_number: r.get("block_number")?,
+            block_time: r.get("block_time")?,
+            failed: r.get::<_, i64>("failed")? != 0,
+            fetched_at: r.get("fetched_at")?,
+            in_history: r.get::<_, i64>("in_history")? != 0,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
 
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -650,7 +858,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -679,17 +887,124 @@ impl Writer {
             ))
             .context("migrating the history to schema v6")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V7_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V7} PRAGMA user_version = {V7_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v7")?;
         }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v8")?;
+        }
+        let view: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'all_transfers'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if view.as_deref() != Some(ALL_TRANSFERS.trim().trim_end_matches(';')) {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; DROP VIEW IF EXISTS all_transfers; {ALL_TRANSFERS} COMMIT;"
+            ))
+            .context("creating the all_transfers view")?;
+        }
+        conn.execute_batch(NATIVE_REPAIR)
+            .context("merging stored EIP-7708 log rows into ETH")?;
         lock_down(path)?;
         Ok(Writer {
             conn,
             path: path.to_path_buf(),
         })
+    }
+
+    /// Replaces `wallet`'s stored chain transfers from block `from` on (through `to`, when the
+    /// fetch stopped before the head) with `rows`, in one transaction: a reorg that dropped or
+    /// moved a transfer above `from` leaves nothing stale behind.
+    pub fn replace_chain_transfers(
+        &mut self,
+        chain_id: u64,
+        wallet: Address,
+        from: u64,
+        to: Option<u64>,
+        rows: &[ChainTransfer],
+    ) -> Result<usize> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM chain_transfers WHERE chain_id = ?1 AND wallet_address = ?2
+               AND block_number >= ?3 AND (?4 IS NULL OR block_number <= ?4)",
+            params![
+                chain_id as i64,
+                hex(wallet),
+                from as i64,
+                to.map(|t| t as i64)
+            ],
+        )?;
+        let now = crate::store::now() as i64;
+        let mut n = 0;
+        {
+            let mut ins = tx.prepare(
+                "INSERT OR REPLACE INTO chain_transfers (chain_id, wallet_name, wallet_address,
+                   direction, tx_hash, from_address, to_address, counterparty_address, asset,
+                   token_address, token_decimals, amount_atomic, amount_gwei, block_number,
+                   block_time, failed, fetched_at, counterparty_name)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+            )?;
+            for r in rows {
+                let other = if r.direction == "in" {
+                    Some(r.from)
+                } else {
+                    r.to
+                };
+                let gwei = (r.token.is_none())
+                    .then(|| i64::try_from(r.amount / U256::from(1_000_000_000u64)).ok())
+                    .flatten();
+                n += ins.execute(params![
+                    chain_id as i64,
+                    r.wallet_name,
+                    hex(r.wallet_address),
+                    r.direction,
+                    r.tx_hash.to_ascii_lowercase(),
+                    hex(r.from),
+                    r.to.map(hex).unwrap_or_default(),
+                    other.map(hex).unwrap_or_default(),
+                    r.asset,
+                    r.token.map(hex).unwrap_or_default(),
+                    r.token_decimals.map(i64::from),
+                    r.amount.to_string(),
+                    gwei,
+                    r.block.map(|b| b as i64),
+                    r.time.map(|t| t as i64),
+                    r.failed as i64,
+                    now,
+                    r.counterparty_name,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// The highest block stored for `wallet` on `chain_id`: where the next sync resumes.
+    pub fn chain_max_block(&self, chain_id: u64, wallet: Address) -> Result<Option<u64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT MAX(block_number) FROM chain_transfers
+                 WHERE chain_id = ?1 AND wallet_address = ?2",
+                params![chain_id as i64, hex(wallet)],
+                |r| r.get::<_, Option<i64>>(0),
+            )?
+            .map(|b| b as u64))
+    }
+
+    pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+        chain_rows(&self.conn, f)
     }
 
     /// Records a pending row before broadcast. Returns the internal tx id.
@@ -1666,6 +1981,10 @@ impl Reader {
         reserved(&self.conn, chain_id, payee, now)
     }
 
+    pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+        chain_rows(&self.conn, f)
+    }
+
     pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
         Ok(self
             .query(&Filter {
@@ -1903,6 +2222,60 @@ mod tests {
             approver: Some("tester"),
             tags,
         }
+    }
+
+    /// Rows an older sync stored for EIP-7708 logs (token 0xff…fe) are merged on open: the
+    /// copy of an ETH row goes, a lone log becomes the ETH row, and the view counts each once.
+    #[test]
+    fn stored_eip7708_copies_are_merged_on_open() {
+        let path = temp_path("7708");
+        let log = "0xfffffffffffffffffffffffffffffffffffffffe";
+        Writer::open(&path).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            let row = |hash: &str, token: &str, asset: &str, wei: &str, gwei: Option<i64>| {
+                conn.execute(
+                    "INSERT INTO chain_transfers (chain_id, wallet_name, wallet_address, direction,
+                       tx_hash, from_address, to_address, counterparty_address, asset,
+                       token_address, amount_atomic, amount_gwei, block_number, block_time,
+                       fetched_at)
+                     VALUES (1, 'savings', '0x01', 'in', ?1, '0x02', '0x01', '0x02', ?2, ?3, ?4,
+                       ?5, 7, 7, 7)",
+                    params![hash, asset, token, wei, gwei],
+                )
+                .unwrap();
+            };
+            // An ETH transfer and its log copy; a log alone (500 ETH: over i64 wei).
+            row("0xaa", "", "ETH", "100000000000000", Some(100_000));
+            row("0xaa", log, "token", "100000000000000", None);
+            row("0xbb", log, "token", "500000000000000000000", None);
+        }
+        let w = Writer::open(&path).unwrap();
+        let rows = w
+            .chain_transfers(&ChainFilter {
+                chain_id: 1,
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 2, "{rows:#?}");
+        assert!(
+            rows.iter()
+                .all(|r| r.asset == "ETH" && r.token_address.is_empty())
+        );
+        let gwei: i64 = w
+            .conn
+            .query_row(
+                "SELECT sum(amount_gwei) FROM all_transfers WHERE direction = 'in'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gwei, 100_000 + 500_000_000_000);
+        drop(w);
+        // Opening again changes nothing.
+        Writer::open(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

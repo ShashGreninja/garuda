@@ -5,6 +5,8 @@
 //! handles one request at a time; while it waits on a prompt, other requests are refused
 //! with `busy`.
 
+pub mod sql;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -102,6 +104,8 @@ pub enum Query {
     Directory,
     /// History rows matching every filter given, newest first (`policy-engine log`'s filters:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
+    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
+    /// (absent).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -117,6 +121,8 @@ pub enum Query {
         status: Option<String>,
         #[serde(default)]
         limit: u32,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },

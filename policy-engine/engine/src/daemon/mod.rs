@@ -7,9 +7,11 @@
 //! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
 //! signing key exists only while the approval card's keystore password is being used.
 
+pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod indexer;
 pub mod net;
 pub mod pay;
 pub mod recurring;
@@ -51,7 +53,7 @@ const STALE_AFTER: u64 = 600;
 /// How far ahead of the engine's clock `requested_at` may be (clock skew).
 const FUTURE_SLACK: u64 = 60;
 /// Intents answered without a card or the busy lock.
-const READS: &[&str] = &["status", "history", "insight", "rate"];
+const READS: &[&str] = &["status", "history", "insight", "rate", "activity"];
 /// Open connections at once; more are closed at accept. Each is a thread (BUG-03).
 const MAX_CONNECTIONS: usize = 32;
 /// The wallets the engine keeps, and the largest keystore it copies in (BUG-09). Foundry's
@@ -258,6 +260,12 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
         ),
         ToEngine::Query { id, query } => {
             let r = ctx.request().and_then(|ctx| {
+                if matches!(
+                    query,
+                    engine_proto::Query::Log { .. } | engine_proto::Query::Sql { .. }
+                ) {
+                    refresh_chain(&ctx);
+                }
                 query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
                     .map(|data| (String::new(), data))
                     .map_err(|e| stop("refused", format!("{e:#}")))
@@ -381,6 +389,32 @@ fn run_parsed(
     }
 }
 
+/// On Ephemery, with the indexer's token set and reads allowed, stores the wallets' new chain
+/// transfers before a history or SQL read answers (D105), so "my last 5 transactions" includes
+/// money received and payments made outside the wallet. Best effort: a wallet synced in the
+/// last 30 s is skipped, and a failure is logged and the read answers from what is stored.
+fn refresh_chain(ctx: &Ctx) {
+    if ctx.net.name != "ephemery" {
+        return;
+    }
+    let Ok(data) = store::load(&ctx.store_path) else {
+        return;
+    };
+    if !data.reads_open() || data.payers.is_empty() {
+        return;
+    }
+    let ix = match indexer::Indexer::from_env() {
+        Ok(ix) => ix,
+        Err(e) => return eprintln!("chain sync skipped: {e:#}"),
+    };
+    let wallets: Vec<_> = (data.payers.iter())
+        .map(|p| (p.name.clone(), p.address))
+        .collect();
+    if let Err(e) = activity::sync(&ix, &ctx.net, &data, &wallets, &ctx.db_path, true) {
+        eprintln!("chain sync: {e:#}");
+    }
+}
+
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
@@ -399,15 +433,45 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             query::status(ctx, &data, &sections, &payees).map_err(refused)?
         }
         ReadRequest::History(q) => {
+            refresh_chain(ctx);
             query::answer(&q, &ctx.store_path, &ctx.db_path, ctx.net.chain_id).map_err(refused)?
         }
-        ReadRequest::Insight { sql } => query::answer(
-            &engine_proto::Query::Sql { sql },
-            &ctx.store_path,
-            &ctx.db_path,
-            ctx.net.chain_id,
-        )
-        .map_err(refused)?,
+        ReadRequest::Activity {
+            wallets,
+            direction,
+            counterparty,
+            unsynced,
+            since,
+            limit,
+        } => {
+            let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            let ix = indexer::Indexer::from_env()
+                .map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
+            activity::answer(
+                &ix,
+                &ctx.net,
+                &data,
+                &ctx.db_path,
+                &activity::Ask {
+                    wallets,
+                    direction,
+                    counterparty,
+                    unsynced,
+                    since,
+                    limit,
+                },
+            )?
+        }
+        ReadRequest::Insight { sql } => {
+            refresh_chain(ctx);
+            query::answer(
+                &engine_proto::Query::Sql { sql },
+                &ctx.store_path,
+                &ctx.db_path,
+                ctx.net.chain_id,
+            )
+            .map_err(refused)?
+        }
     };
     Ok((String::new(), data))
 }

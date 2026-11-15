@@ -136,6 +136,17 @@ pub enum ReadRequest {
         quote: String,
         amount: Option<String>,
     },
+    /// Transfers into and out of the user's wallets from the Ephemery indexer, including ones
+    /// the history lacks (D103). `direction`: `in`, `out` or `all`; empty `wallets`: all.
+    Activity {
+        wallets: Vec<String>,
+        direction: String,
+        counterparty: Option<PayeeRef>,
+        unsynced: bool,
+        /// `7d`, `24h`, `30m`, `2w` or `YYYY-MM-DD`: transfers from then on.
+        since: Option<String>,
+        limit: u32,
+    },
 }
 
 /// `intent: "config"`: changes the pipeline proposes to saved payees and tags. Nothing is

@@ -22,6 +22,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
+| See transfers on chain, including ones not in history | Live (Ephemery) | `activity` intent; `history` and `insight` include them; `daemon/activity.rs`, `daemon/indexer.rs`, `chain_transfers` (schema v8) | Fetched from the Ephemery chain indexer and stored; history lists them with the wallet's own payments; marks which open request an incoming transfer fits (D103, D105) |
 | See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
 | Payment summaries in a sentence | Live | `summary` on `txs[]` and history rows; `log::summary` | Fixed templates, no model (D95); with the weekly cap left after a payment |

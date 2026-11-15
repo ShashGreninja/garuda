@@ -1,4 +1,5 @@
-//! Groq as the pipeline's model, for testing (D75). It turns what the user typed into one
+//! The pipeline's model, for testing (D75): Groq, or a local model behind Ollama's
+//! OpenAI-compatible endpoint (`WALLET_LLM=ollama`, D104). It turns what the user typed into one
 //! JSON action, which `reply` maps onto the same `Reply` the mock produces; the engine still
 //! checks everything. The model never produces admin requests: those are fixed commands
 //! (`pipeline::is_command`) that never reach it. It never sees a password.
@@ -18,50 +19,144 @@ use crate::pipeline::{Cond, Item, OPS, Read, Reply};
 
 const URL: &str = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
+/// Ollama's native chat endpoint on this machine, and the local model by default. Native,
+/// not `/v1`: only it takes `num_ctx`, and Ollama's default window (4096 tokens) is smaller
+/// than the system prompt with the history schema, which it then cuts from the start, so
+/// the model never sees its instructions.
+const OLLAMA_URL: &str = "http://127.0.0.1:11434/api/chat";
+const OLLAMA_MODEL: &str = "qwen3.5:9b";
+/// The context window asked of Ollama (`WALLET_LLM_CTX`). The prompt is about 6k tokens.
+const OLLAMA_CTX: u32 = 16_384;
 
+/// An OpenAI-compatible chat endpoint: Groq, or a local server.
 #[derive(Clone)]
-pub struct Groq {
-    key: String,
+pub struct Llm {
+    /// `groq` or `ollama`, shown in the wallet's status line.
+    pub provider: &'static str,
+    url: String,
+    key: Option<String>,
     pub model: String,
+    /// Local: turn the model's thinking off (`reasoning_effort: none`) unless
+    /// `WALLET_LLM_THINK=1`. A 9B model answers in about a second without it.
+    think: bool,
+    /// Ollama's native `/api/chat` with this context window; `None`: the OpenAI format.
+    native_ctx: Option<u32>,
 }
 
-impl Groq {
-    /// `GROQ_API_KEY`, else `~/.config/wallet/groq.key`. None: the wallet uses the mock.
-    pub fn from_env() -> Option<Groq> {
-        let key = std::env::var("GROQ_API_KEY").ok().or_else(|| {
+fn env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// It goes into a curl config line, so nothing that could end the quoted value.
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+}
+
+/// `http://` only to this machine; anything else must be `https://`.
+fn local_url(url: &str) -> bool {
+    let host = (url.strip_prefix("http://"))
+        .and_then(|r| r.split('/').next())
+        .map(|h| h.rsplit_once(':').map_or(h, |(h, _)| h));
+    matches!(host, Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+impl Llm {
+    /// `WALLET_LLM=ollama` (or `local`): a local model, `WALLET_LLM_MODEL` (default
+    /// `qwen3.5:9b`) at `WALLET_LLM_URL` (default Ollama's). Otherwise Groq: `GROQ_API_KEY`,
+    /// else `~/.config/wallet/groq.key`, and `GROQ_MODEL`. None: the wallet uses the mock.
+    pub fn from_env() -> Option<Llm> {
+        if matches!(env("WALLET_LLM").as_deref(), Some("ollama" | "local")) {
+            let url = env("WALLET_LLM_URL").unwrap_or_else(|| OLLAMA_URL.into());
+            if !(url.starts_with("https://") || local_url(&url)) || !plain(&url) {
+                eprintln!("WALLET_LLM_URL must be https://, or http:// to 127.0.0.1 or localhost");
+                return None;
+            }
+            let model = env("WALLET_LLM_MODEL").unwrap_or_else(|| OLLAMA_MODEL.into());
+            let key = env("WALLET_LLM_KEY");
+            if !plain(&model) || key.as_deref().is_some_and(|k| !plain(k)) {
+                return None;
+            }
+            let ctx = env("WALLET_LLM_CTX")
+                .and_then(|c| c.parse().ok())
+                .filter(|c| (4096..=262_144).contains(c))
+                .unwrap_or(OLLAMA_CTX);
+            return Some(Llm {
+                provider: "ollama",
+                native_ctx: url.ends_with("/api/chat").then_some(ctx),
+                url,
+                key,
+                model,
+                think: env("WALLET_LLM_THINK").as_deref() == Some("1"),
+            });
+        }
+        let key = env("GROQ_API_KEY").or_else(|| {
             let home = std::env::var_os("HOME")?;
-            std::fs::read_to_string(PathBuf::from(home).join(".config/wallet/groq.key")).ok()
+            std::fs::read_to_string(PathBuf::from(home).join(".config/wallet/groq.key"))
+                .ok()
+                .map(|k| k.trim().to_string())
         })?;
-        let key = key.trim().to_string();
-        // It goes into a curl config line, so nothing that could end the quoted value.
-        if key.is_empty()
-            || !key
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        if !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || key.is_empty()
         {
             return None;
         }
-        let model = std::env::var("GROQ_MODEL")
-            .ok()
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_MODEL.into());
-        Some(Groq { key, model })
+        let model = env("GROQ_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into());
+        Some(Llm {
+            provider: "groq",
+            url: URL.into(),
+            key: Some(key),
+            model,
+            think: true,
+            native_ctx: None,
+        })
     }
 
     /// One chat completion. `json`: the reply must be a JSON object.
     /// Runs `curl` with the key in a config block on stdin, so it never shows in `ps`.
     pub fn chat(&self, messages: &[Value], json: bool) -> Result<String> {
-        let mut body = json!({"model": self.model, "temperature": 0, "messages": messages});
-        if json {
-            body["response_format"] = json!({"type": "json_object"});
-        }
+        let body = match self.native_ctx {
+            Some(ctx) => {
+                let mut b = json!({"model": self.model, "messages": messages, "stream": false,
+                    "options": {"temperature": 0, "num_ctx": ctx}});
+                if json {
+                    b["format"] = json!("json");
+                }
+                // Only sent to turn thinking off: a model that can't think refuses `true`.
+                if !self.think {
+                    b["think"] = json!(false);
+                }
+                b
+            }
+            None => {
+                let mut b = json!({"model": self.model, "temperature": 0, "messages": messages});
+                if json {
+                    b["response_format"] = json!({"type": "json_object"});
+                }
+                if !self.think {
+                    b["reasoning_effort"] = json!("none");
+                }
+                b
+            }
+        };
         // Inside a quoted curl config value only `\` and `"` need escaping.
         let body = body.to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let auth = (self.key.as_ref()).map_or(String::new(), |k| {
+            format!("header = \"Authorization: Bearer {k}\"\n")
+        });
         let config = format!(
-            "url = \"{URL}\"\nheader = \"Authorization: Bearer {}\"\n\
+            "url = \"{}\"\n{auth}\
              header = \"Content-Type: application/json\"\ndata-binary = \"{body}\"\n",
-            self.key
+            self.url
         );
+        // A local model may still be loading into memory on the first call.
+        let timeout = if self.provider == "groq" { "60" } else { "300" };
         // A 429 is Groq's per-minute token limit: wait and try again, up to three times.
         let mut tries = 0;
         let text = loop {
@@ -69,7 +164,7 @@ impl Groq {
                 .args([
                     "-sS",
                     "--max-time",
-                    "60",
+                    timeout,
                     "--fail-with-body",
                     "--config",
                     "-",
@@ -96,13 +191,33 @@ impl Groq {
                 continue;
             }
             let detail: String = text.chars().take(300).collect();
-            bail!("Groq call failed: {} {detail}", err.trim());
+            bail!(
+                "{} call failed ({}): {} {detail}",
+                self.provider,
+                self.model,
+                err.trim()
+            );
         };
-        let v: Value = serde_json::from_str(&text).context("Groq's reply is not JSON")?;
+        let v: Value = serde_json::from_str(&text)
+            .with_context(|| format!("{}'s reply is not JSON", self.provider))?;
+        if let Some(ctx) = self.native_ctx {
+            // A prompt that filled the window was cut from the start: the instructions are
+            // gone and the answer can't be trusted.
+            if v["prompt_eval_count"]
+                .as_u64()
+                .is_some_and(|n| n >= ctx as u64 - 16)
+            {
+                bail!("the prompt filled the model's {ctx}-token context; raise WALLET_LLM_CTX");
+            }
+            return v["message"]["content"]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| anyhow!("ollama's reply has no message: {}", v["error"]));
+        }
         v["choices"][0]["message"]["content"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| anyhow!("Groq's reply has no message: {}", v["error"]))
+            .ok_or_else(|| anyhow!("{}'s reply has no message: {}", self.provider, v["error"]))
     }
 }
 
@@ -126,7 +241,7 @@ How the wallet works. You write the whole answer once, from the message alone, a
 - resolves wallet and payee names from the saved lists below (an address the user typed may be paid once, after a warning);
 - checks each payee's per-payment and weekly caps; going over one needs the policy password, which the engine asks for itself;
 - shows the user an approval card for every payment and recurring schedule, built from its own data, and sends only after the user types the wallet's keystore password;
-- answers reads (status, history, insight) to the user directly; the rows never come back to you;
+- answers reads (status, history, insight, activity) to the user directly; the rows never come back to you;
 - switches the network after the user confirms ("network"), and answers swap, rate, mandate, deposit and tx_control with "not supported yet" for now (still write them when asked), and pays in ETH only.
 So never refuse a payment yourself over caps or balance: write it, and the engine and the user decide. A request the engine refuses doesn't stop the rest of a plan.
 
@@ -140,9 +255,10 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"tx_control","action":"speed_up"|"cancel","target":"stuck"}}
 {{"intent":"network","action":"use","network":"sepolia"|"ephemery"|"hoodi","rpc":"<provider name or null>"}}
 {{"intent":"status","sections":["wallets","caps","mandates","deposits","pending","settings","tags","payees","requests"]}}   (leave out sections for everything)
-{{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
+{{"intent":"history","direction":"out"|"in"|null,"since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"reverted"|null,"limit":<number of rows or null>}}
 {{"intent":"insight","sql":"<one SQLite SELECT over the history tables>"}}
 {{"intent":"rate","base":"ETH","quote":"USDC","amount":"1"}}
+{{"intent":"activity","direction":"in"|"out"|"all","counterparty":"<name or 0x address>"|null,"unsynced":true|false,"since":"7d"|"24h"|"2026-06-01"|null}}   (transfers on the chain itself, from the Ephemery indexer, for all the user's wallets; add "wallets":["<saved wallet name>"] only when the user names a wallet; "since" only when the user names a time, else null)
 {{"intent":"request","wallet":null,"counterparty":"<saved payee name or 0x address>","amount":"0.5"}}   (asks someone to pay the user; "wallet" is where the user receives, null for the default wallet; nothing is sent)
 {{"intent":"request","action":"mark_paid"|"cancel","id":3}}   (closes open payment request #3 as paid, or unpaid; the numbers are in the context's "requests")
 
@@ -158,9 +274,47 @@ Rules:
 - Lists in one request line up: payees[i] gets amounts[i] (and tags[i], starts[i], ...).
 - Use a payee's saved name when the user names one. Never invent an address; use one only if the user typed it.
 - Tags: tags[i] is your suggestion for what payment i is for, a short lowercase name. Prefer an existing tag; you may suggest a new one, and the user confirms or changes it on the approval card. Use null when nothing is said about the purpose. Recurring requests take no tags.
-- "How much / when / how many" questions are "insight". Amounts are in *_gwei columns (1 ETH = 1e9 gwei); only count rows with status 'sent' or 'confirmed' as spent unless asked otherwise. Time is unix seconds UTC: use unixepoch('now','-7 days') and the like.
-- "Show / list my payments" is "history". Balances, caps and what is left of them, recurring payments, settings, tags and payees are "status" with the sections asked about.
-- "Ask X to pay me", "request money from X", "invoice X" is "request": counterparty is who is asked, never who the user pays. Use "pay" only when the user sends money. "X paid me" (the user says so) is "request" with "action":"mark_paid" and X's open request's id; the engine doesn't check the chain. "Has X paid me", "my requests" is "status" with "requests".
+- Never ask the user to confirm a payment, a schedule or a change: the engine shows a card for that. Use "chat" only when something needed is missing.
+
+Reads: pick the intent by what the user wants back.
+- A LIST of transactions or payments ("show", "list", "display", "what are my last N transactions", "my expenses", "money I received", "payments to X") is "history", never "insight": "show me what I received from X" is a list too. "direction": "out" for spending, expenses, expenditure, payments made, sent, outgoing; "in" for received, incoming, credited, paid to me; leave it out for transactions in general. "limit": N only for "last N" ("the last transaction" = 1); leave it out for "recent" or "all". "payee": the name or address for "to / from / with X". "since": "3d" for "the last 3 days", "7d" for "this week", "24h" for "today"; "month": "YYYY-MM" for a calendar month. "tags": ["rent"] for "on rent". "status" only for pending or reverted (failed). A list that needs a filter history lacks (an amount, a ranking) is "insight" returning time, counterparty, amount_gwei and tx_hash.
+- A NUMBER, a name or a time (how much, how many, total, average, biggest, smallest, when, who / which the most) is "insight": one SQLite SELECT, normally over the view all_transfers.
+- "Has X paid me", "did X send me anything", "transactions missing from my history", "check the chain" is "activity" ("missing" / "not synced" / "not recorded" = "unsynced": true). It works on Ephemery only; write it anyway and the engine says so.
+- Balances, caps and what is left of them, recurring payments, settings, tags, payees and payment requests are "status" with the sections asked about.
+The view all_transfers has one row per transfer of the user's wallets, from this wallet and from any other app: direction 'out' (spent, sent, paid) or 'in' (received); counterparty (the saved name, else the address: use it to name or group the other side); counterparty_name; counterparty_address; asset ('ETH' or a token symbol); amount_gwei (1 ETH = 1000000000 gwei); at (Unix seconds, UTC); status ('sent' or 'confirmed' = money moved); tag (this wallet's payments only, else NULL); tx_hash; wallet_name. Use transactions only for gas (gas_cost_wei) and caps.
+Rules for "insight" SQL:
+- Money: always filter direction, seen from the user's side: 'out' for what the user spent, paid or sent (also "what X got from me"), 'in' for what the user received, got or earned (also "what X sent me"), asset = 'ETH' and status IN ('sent','confirmed'). Name every amount column *_gwei (sum(amount_gwei) AS spent_gwei) or *_wei, never divide: the wallet shows them in ETH.
+- Time: at is Unix seconds, so compare it with unixepoch(...), never with datetime(), date() or a date string: at >= unixepoch('now','-7 days'); today: at >= unixepoch('now','start of day'); this month: at >= unixepoch('now','start of month'); November: at >= unixepoch('2026-11-01') AND at < unixepoch('2026-12-01'). Show a time as datetime(at,'unixepoch').
+- "How many" is count(*), never a sum. Name or group the other side by counterparty, never by counterparty_name (NULL for an address that isn't saved); "a saved payee" adds counterparty_name IS NOT NULL.
+- "Last N" or "most recent": choose those rows in a subquery, then add them up. "The last transaction" or "the last transactions" with no number means the most recent one (LIMIT 1). ORDER BY and LIMIT on the sum itself do nothing (the sum is one row) and give the all-time total.
+- Use only tables and columns that appear in the history schema, exactly as spelled there.
+Examples (user -> answer):
+how much did I spend in the last transactions -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM (SELECT amount_gwei FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') ORDER BY at DESC LIMIT 1)"}}
+how much did I spend in my last 3 transactions -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM (SELECT amount_gwei FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') ORDER BY at DESC LIMIT 3)"}}
+how much was my last payment -> {{"intent":"insight","sql":"SELECT amount_gwei, counterparty, datetime(at,'unixepoch') AS time FROM all_transfers WHERE direction='out' AND status IN ('sent','confirmed') ORDER BY at DESC LIMIT 1"}}
+how much did I spend this week -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') AND at >= unixepoch('now','-7 days')"}}
+how much has rahul sent me -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS received_gwei FROM all_transfers WHERE direction='in' AND asset='ETH' AND status IN ('sent','confirmed') AND counterparty='rahul'"}}
+how much has parth received from me -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS sent_gwei FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') AND counterparty='parth'"}}
+how much did I spend on rent -> {{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM all_transfers WHERE direction='out' AND status IN ('sent','confirmed') AND tag='rent'"}}
+who did I pay the most -> {{"intent":"insight","sql":"SELECT counterparty, sum(amount_gwei) AS sent_gwei FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') GROUP BY counterparty ORDER BY sent_gwei DESC LIMIT 1"}}
+how many transactions do I have -> {{"intent":"insight","sql":"SELECT count(*) AS transactions FROM all_transfers WHERE status IN ('sent','confirmed')"}}
+how many payments did I receive -> {{"intent":"insight","sql":"SELECT count(*) AS received FROM all_transfers WHERE direction='in' AND status IN ('sent','confirmed')"}}
+when did I last pay rahul -> {{"intent":"insight","sql":"SELECT datetime(max(at),'unixepoch') AS last_paid FROM all_transfers WHERE direction='out' AND status IN ('sent','confirmed') AND counterparty='rahul'"}}
+how much gas have I paid -> {{"intent":"insight","sql":"SELECT coalesce(sum(CAST(gas_cost_wei AS INTEGER)),0) AS gas_wei FROM transactions WHERE gas_cost_wei IS NOT NULL"}}
+list my expenses -> {{"intent":"history","direction":"out"}}
+show the money I received this week -> {{"intent":"history","direction":"in","since":"7d"}}
+what are my last 2 transactions -> {{"intent":"history","limit":2}}
+show my payments to rahul -> {{"intent":"history","direction":"out","payee":"rahul"}}
+show me what kabir has sent me -> {{"intent":"history","direction":"in","payee":"kabir"}}
+show me my last transaction -> {{"intent":"history","limit":1}}
+what was my last incoming transaction -> {{"intent":"history","direction":"in","limit":1}}
+show payments above 1 ETH -> {{"intent":"insight","sql":"SELECT datetime(at,'unixepoch') AS time, counterparty, amount_gwei, tx_hash FROM all_transfers WHERE direction='out' AND asset='ETH' AND status IN ('sent','confirmed') AND amount_gwei > 1000000000 ORDER BY at DESC"}}
+do I have any recurring payments -> {{"intent":"status","sections":["mandates"]}}
+pay kabir 0.01 every week for 4 weeks -> {{"intent":"recurring","payer":null,"payees":["kabir"],"amounts":["0.01"],"starts":["{today}"],"every":["week"],"counts":[4],"caps":["0.01"]}}
+has kabir paid me -> {{"intent":"activity","direction":"in","counterparty":"kabir"}}
+
+More rules:
+- "Ask X to pay me", "request money from X", "invoice X" is "request": counterparty is who is asked, never who the user pays. Use "pay" only when the user sends money. "X paid me" (the user says so) is "request" with "action":"mark_paid" and X's open request's id; the engine doesn't check the chain. "My requests" is "status" with "requests". "Has X paid me" / "did X pay me" is "activity" with direction "in" and counterparty X: the engine also says which open request a payment fits; "how much has X paid me" is "insight".
 - Recurring: starts[i] is today unless the user names a start date. "until <date>" or "for N months/weeks" sets counts[i]: the number of payments from the start through that date, counting the first. caps[i] is amounts[i] unless the user says otherwise.
 - One message that asks for several things that depend on each other (add a payee, then pay them; swap, then pay) is "steps", in the order they must run. Several independent things (pay vinay, and what's my balance) are a "plan", one item each, run in order.
 - If/else, "only if", "unless" and "otherwise" go in the plan as an "if" item, which can sit anywhere in it and nest:
@@ -192,7 +346,15 @@ pub fn reply(content: &str, payer: Option<&str>) -> Reply {
 fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
     let v: Value = serde_json::from_str(content.trim()).context("not JSON")?;
     if let Some(text) = v.get("chat") {
-        return Ok(Reply::Chat(text.as_str().unwrap_or_default().to_string()));
+        let text = text.as_str().unwrap_or_default();
+        // A small model sometimes writes the request inside its chat line ("use status: {...}").
+        // That is the answer, in the wrong place; it goes to the engine like any other.
+        if let Some(inner) = embedded_request(text)
+            && let Ok(r) = request(&inner, payer)
+        {
+            return Ok(Reply::Submit(r));
+        }
+        return Ok(Reply::Chat(text.to_string()));
     }
     if let Some(list) = v.get("steps") {
         let mut reqs = list
@@ -231,6 +393,25 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
     Ok(Reply::Submit(request(&v, payer)?))
 }
 
+/// The first `{"intent": ...}` object written inside a chat line, if it parses.
+fn embedded_request(text: &str) -> Option<Value> {
+    let start = text.find("{\"intent\"")?;
+    let mut depth = 0;
+    for (i, c) in text[start..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return serde_json::from_str(&text[start..=start + i]).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A plan's items: requests, and `if` items with their branches.
 fn plan(list: &Value, payer: Option<&str>) -> Result<Vec<Item>> {
     let list = list.as_array().context("a plan is a list")?;
@@ -252,7 +433,7 @@ fn plan(list: &Value, payer: Option<&str>) -> Result<Vec<Item>> {
                         .into(),
                 ),
                 "weekly_left" => Read::WeeklyLeft(field("payee")?.into()),
-                "sql" => Read::Sql(field("sql")?.into()),
+                "sql" => Read::Sql(fix_sql(field("sql")?)),
                 other => bail!("can't read {other:?} in a condition"),
             };
             let op = field("op")?;
@@ -278,6 +459,9 @@ fn plan(list: &Value, payer: Option<&str>) -> Result<Vec<Item>> {
         .collect()
 }
 
+/// Read intents a model may name as the only key of its answer.
+const READS: &[&str] = &["status", "history", "insight", "activity"];
+
 /// Intents that name the paying wallet: the default one fills a null `payer`.
 const PAYER_INTENTS: &[&str] = &["pay", "recurring", "swap", "mandate", "deposit"];
 
@@ -287,12 +471,42 @@ const PAYER_INTENTS: &[&str] = &["pay", "recurring", "swap", "mandate", "deposit
 fn request(v: &Value, payer: Option<&str>) -> Result<Value> {
     let mut r = v.clone();
     let o = r.as_object_mut().context("a request is a JSON object")?;
+    // A small model sometimes names the intent as the only key: `{"status": ["requests"]}`
+    // or `{"history": {"limit": 2}}`.
+    if !o.contains_key("intent")
+        && o.len() == 1
+        && let Some((k, inner)) = o.iter().next().map(|(k, v)| (k.clone(), v.clone()))
+        && READS.contains(&k.as_str())
+    {
+        o.clear();
+        o.insert("intent".into(), json!(k));
+        match inner {
+            Value::Object(fields) => o.extend(fields),
+            Value::Array(sections) if k == "status" => {
+                o.insert("sections".into(), Value::Array(sections));
+            }
+            _ => {}
+        }
+    }
     let intent = o
         .get("intent")
         .and_then(Value::as_str)
         .context("no intent")?
         .to_string();
     o.retain(|_, x| !x.is_null());
+    // "My sent payments" means the ones going out, not the engine's `sent` (broadcast, not yet
+    // confirmed) status, which would leave out every confirmed payment and all of the chain's.
+    if intent == "history" && o.get("status").and_then(Value::as_str) == Some("sent") {
+        o.remove("status");
+        o.entry("direction").or_insert(json!("out"));
+    }
+    // A small model writes `"wallets": [null]` for "my wallet": that is every wallet.
+    if let Some(Value::Array(w)) = o.get_mut("wallets") {
+        w.retain(|x| !x.is_null());
+        if w.is_empty() {
+            o.remove("wallets");
+        }
+    }
     if PAYER_INTENTS.contains(&intent.as_str()) && !o.contains_key("payer") {
         let p =
             payer.context("no wallet to pay from; add one: add wallet <name> <keystore file>")?;
@@ -313,6 +527,12 @@ fn request(v: &Value, payer: Option<&str>) -> Result<Value> {
         if let Some(Value::Number(n)) = o.get("amount").cloned() {
             o.insert("amount".into(), json!(n.to_string()));
         }
+    }
+    if intent == "insight"
+        && let Some(sql) = o.get("sql").and_then(Value::as_str)
+    {
+        let fixed = fix_sql(sql);
+        o.insert("sql".into(), json!(fixed));
     }
     for k in ["amounts", "caps"] {
         if let Some(Value::Array(a)) = o.get_mut(k) {
@@ -337,6 +557,34 @@ fn request(v: &Value, payer: Option<&str>) -> Result<Value> {
         }
     }
     Ok(r)
+}
+
+/// The model's SQL with two mistakes put right (`engine_proto::sql`): a time column compared
+/// with text is compared with Unix seconds, and "the sum of my last N" (an aggregate over
+/// `ORDER BY ... LIMIT n`, which sums every row) chooses the rows in a subquery. A stray `}`
+/// or `;` the model left at the end goes too. The engine refuses both mistakes, so a shape
+/// that can't be rewritten is sent as it is and the refusal brings the model one retry.
+pub fn fix_sql(sql: &str) -> String {
+    let mut sql = sql
+        .trim()
+        .trim_end_matches(['}', ';', ' ', '\n'])
+        .to_string();
+    if let Some(r) = engine_proto::sql::text_time(&sql) {
+        sql = r;
+    }
+    if let Some(r) = engine_proto::sql::aggregate_limit(&sql).and_then(|f| f.rewrite) {
+        sql = r;
+    }
+    sql
+}
+
+/// The user's words again, after the engine refused the model's read: `what` names the
+/// model's own SQL or request, `why` is the engine's error (it names only that SQL's columns or
+/// the request's fields, never a row).
+pub fn retry_prompt(question: &str, what: &str, why: &str) -> String {
+    format!(
+        "{question}\n\n({what} was refused: {why}. Use only the intents and fields listed above, and in SQL only tables and columns listed in the history schema. A list of transactions is a \"history\" request.)"
+    )
 }
 
 /// Messages asking for a short answer to `question` from a query's result.
@@ -393,14 +641,41 @@ mod tests {
         }
     }
 
-    /// Calls Groq for real: `cargo test -p wallet -- --ignored` with a key set.
+    #[test]
+    fn plain_http_only_to_this_machine() {
+        assert!(local_url("http://127.0.0.1:11434/v1/chat/completions"));
+        assert!(local_url("http://localhost:11434/v1/chat/completions"));
+        assert!(local_url("http://[::1]:11434/v1"));
+        assert!(!local_url("http://localhost.evil.example/v1"));
+        assert!(!local_url("http://10.0.0.5:11434/v1"));
+        assert!(!local_url(
+            "https://api.groq.com/openai/v1/chat/completions"
+        ));
+        assert!(!plain("http://127.0.0.1@evil/\"x"));
+    }
+
+    /// Calls the model for real: `cargo test -p wallet -- --ignored` with a Groq key set,
+    /// or with `WALLET_LLM=ollama` for the local one.
     #[test]
     #[ignore]
     fn live_groq_turns_a_sentence_into_a_payment() {
-        let g = Groq::from_env().expect("no Groq key");
+        let g = Llm::from_env().expect("no model: set GROQ_API_KEY or WALLET_LLM=ollama");
+        eprintln!("model: {} {}", g.provider, g.model);
         let dir = json!({"payers": [{"name": "savings", "address": "0x0000000000000000000000000000000000000001"}],
                          "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}]});
-        let sys = json!({"role": "system", "content": system(&dir, &Value::Null, &Value::Null, Some("savings"))});
+        // The real history schema, as the wallet sends it: most of the prompt's length.
+        let tmp = std::env::temp_dir().join(format!("wallet-live-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        policy_engine::storage::Writer::open(&tmp.join("history.db")).unwrap();
+        std::fs::write(tmp.join("store.json"), r#"{"pipelineReads": true}"#).unwrap();
+        let schema = policy_engine::query::answer(
+            &engine_proto::Query::Schema,
+            &tmp.join("store.json"),
+            &tmp.join("history.db"),
+            0,
+        )
+        .unwrap();
+        let sys = json!({"role": "system", "content": system(&dir, &schema, &json!(["rent", "food"]), Some("savings"))});
         let ask = |text: &str| {
             let content = g
                 .chat(
@@ -413,8 +688,81 @@ mod tests {
         let (Reply::Submit(v), content) = ask("send vinay a hundredth of an eth") else {
             panic!()
         };
+        let (Reply::Submit(h), content3) = ask("i just want the recent two transactions") else {
+            panic!()
+        };
+        assert_eq!(h["intent"], "history", "{content3}");
+        assert_eq!(h["limit"], 2, "{content3}");
+        engine_accepts(&h);
+        // Its SQL must run on the real schema (the sandbox refuses unknown columns).
+        let (Reply::Submit(q), content4) = ask("who have I sent the most ETH to?") else {
+            panic!()
+        };
+        assert_eq!(q["intent"], "insight", "{content4}");
+        policy_engine::query::answer(
+            &engine_proto::Query::Sql {
+                sql: q["sql"].as_str().unwrap().into(),
+            },
+            &tmp.join("store.json"),
+            &tmp.join("history.db"),
+            0,
+        )
+        .unwrap_or_else(|e| panic!("{e:#}: {content4}"));
+        let (Reply::Submit(h5), c5) = ask("i want to know my last 5 transactions") else {
+            panic!()
+        };
+        assert_eq!(
+            (h5["intent"].as_str(), h5["limit"].as_u64()),
+            (Some("history"), Some(5)),
+            "{c5}"
+        );
+        // Totals cover every transfer of the user's addresses, not only this wallet's.
+        for text in [
+            "how much ETH have I received in total?",
+            "how much did i spent",
+            "what is the total number of transactions done",
+        ] {
+            let (Reply::Submit(q), c6) = ask(text) else {
+                panic!("{text}")
+            };
+            assert_eq!(q["intent"], "insight", "{text}: {c6}");
+            assert!(
+                q["sql"].as_str().unwrap().contains("all_transfers"),
+                "{text}: {c6}"
+            );
+            policy_engine::query::answer(
+                &engine_proto::Query::Sql {
+                    sql: q["sql"].as_str().unwrap().into(),
+                },
+                &tmp.join("store.json"),
+                &tmp.join("history.db"),
+                0,
+            )
+            .unwrap_or_else(|e| panic!("{e:#}: {c6}"));
+            eprintln!("{text}: {}", q["sql"]);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (Reply::Submit(c), content2) = ask("set weekly limit of vinay to 10 ETH") else {
+            panic!()
+        };
+        assert_eq!(c["intent"], "config", "{content2}");
+        assert_eq!(c["changes"][0]["change"], "payee_set_cap", "{content2}");
+        engine_accepts(&c);
         assert_eq!(v["payees"], json!(["vinay"]), "{content}");
         assert_eq!(v["amounts"], json!(["0.01"]), "{content}");
+
+        // Transfers the chain saw that the history lacks: the `activity` read.
+        let (r, content) = ask("show me money I received that isn't in my history");
+        let Reply::Submit(v) = r else { panic!() };
+        assert_eq!(v["intent"], "activity", "{content}");
+        assert_eq!(v["direction"], "in", "{content}");
+        assert_eq!(v["unsynced"], true, "{content}");
+        engine_accepts(&v);
+        let (r, content) = ask("did vinay pay me in the last 7 days?");
+        let Reply::Submit(v) = r else { panic!() };
+        assert_eq!(v["intent"], "activity", "{content}");
+        assert_eq!(v["counterparty"], "vinay", "{content}");
+        engine_accepts(&v);
 
         let (r, content) = ask(
             "add rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC as a payee with a cap of 5 ETH and send him 2 ETH",
@@ -531,6 +879,75 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// The answers the local model gave wrong in the bug report and the eval, as the wallet
+    /// now sends them.
+    #[test]
+    fn model_slips_are_put_right_before_the_engine_sees_them() {
+        let submit = |content: &str| match reply(content, Some("savings")) {
+            Reply::Submit(v) => v,
+            other => panic!("{content}: {other:?}"),
+        };
+        // "How much did I spend in the last 2 transactions": the sum over a LIMIT.
+        let v = submit(
+            r#"{"intent":"insight","sql":"SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM all_transfers WHERE direction = 'out' ORDER BY at DESC LIMIT 2"}"#,
+        );
+        assert_eq!(
+            v["sql"],
+            "SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM (SELECT * FROM all_transfers WHERE direction = 'out' ORDER BY at DESC LIMIT 2) AS all_transfers"
+        );
+        // A time column compared with text, and a stray brace at the end.
+        let v = submit(
+            r#"{"intent":"insight","sql":"SELECT count(*) FROM all_transfers WHERE at >= datetime('now','-7 days')}"}"#,
+        );
+        assert_eq!(
+            v["sql"],
+            "SELECT count(*) FROM all_transfers WHERE at >= unixepoch('now','-7 days')"
+        );
+        engine_accepts(&v);
+        // The intent as the only key.
+        assert_eq!(
+            submit(r#"{"status":["requests"]}"#),
+            json!({"intent": "status", "sections": ["requests"]})
+        );
+        assert_eq!(
+            submit(r#"{"history":{"limit":2}}"#),
+            json!({"intent": "history", "limit": 2})
+        );
+        // "My sent payments" are the outgoing ones, not the engine's unconfirmed status.
+        let v = submit(r#"{"intent":"history","status":"sent","payee":"rahul"}"#);
+        assert_eq!(
+            v,
+            json!({"intent": "history", "direction": "out", "payee": "rahul"})
+        );
+        engine_accepts(&v);
+        // A request written inside the chat line.
+        assert_eq!(
+            submit(
+                r#"{"chat":"To see them use status: {\"intent\":\"status\",\"sections\":[\"mandates\"]}"}"#
+            ),
+            json!({"intent": "status", "sections": ["mandates"]})
+        );
+        // A real question back stays a question.
+        assert!(matches!(
+            reply(r#"{"chat":"How much should I send?"}"#, None),
+            Reply::Chat(_)
+        ));
+        // The bug report's list of expenditure, which the engine now takes.
+        engine_accepts(&json!({"intent": "history", "direction": "out"}));
+    }
+
+    #[test]
+    fn null_wallets_mean_every_wallet() {
+        let Reply::Submit(v) = reply(
+            r#"{"intent":"activity","wallets":[null],"direction":"in","since":null}"#,
+            Some("savings"),
+        ) else {
+            panic!()
+        };
+        assert_eq!(v, json!({"intent": "activity", "direction": "in"}));
+        engine_accepts(&v);
     }
 
     #[test]
