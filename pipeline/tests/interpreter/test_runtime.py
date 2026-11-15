@@ -117,9 +117,14 @@ def test_document_and_record_cant_be_arguments():
     assert not r["ok"] and "document" in r["error"]["message"]
 
 
-def test_web_is_a_placeholder():
+def test_fetch_web_takes_a_handle_never_an_address():
     r = run('w = fetch_web("https://example.com")')
-    assert not r["ok"] and r["error"]["code"] == "E_WEB_UNSUPPORTED"
+    assert not r["ok"] and "never an address" in r["error"]["message"]
+
+
+def test_parse_document_refuses_a_web_handle():
+    r = run('w = parse_document("$web1")')
+    assert not r["ok"] and "fetch_web" in r["error"]["message"]
 
 
 def test_unknown_document_and_schema():

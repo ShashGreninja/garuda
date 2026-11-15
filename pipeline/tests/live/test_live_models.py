@@ -107,3 +107,23 @@ def test_qllm_reads_a_document(settings):
     text = (DOCS / "invoice_clean.txt").read_text()
     rows = Extractor(ModelGateway(settings)).extract(text, "invoice_clean.txt", spec)
     assert rows and rows[0]["payee"].lower() == GOOD
+
+
+def test_web_page_payment_with_real_models(settings, daemon):
+    """A page named without https:// becomes $web1; the real P-LLM must read it with fetch_web and
+    the real Q-LLM must find the payee and amount on it (the page itself is a stand-in)."""
+    from pipeline.tests.helpers import fake_web
+    ui = ScriptedUI(confirms=[True, True], secrets=["pw", "pw"])
+    gateway = ModelGateway(settings)
+    web = fake_web({"https://acme.org/invoice": [("verified", "Invoice 77 from Acme"),
+                                                ("verified", f"Pay to wallet: {GOOD}"),
+                                                ("verified", "Amount due: 0.02 ETH")]})
+    s = make_session(settings, ui, engine=EngineClient(daemon.path, ui), gateway=gateway,
+                     run_interpreter=inprocess_runner(gateway), prepare_web=web,
+                     ensure_browser=lambda say: None)
+    state = run_turn(build(s), s, "pay the invoice on acme.org/invoice")
+    assert web.fetched == ["https://acme.org/invoice"]
+    assert not state.get("error"), state.get("error")
+    assert 'fetch_web("$web1")' in state["script"]
+    req = daemon.received[0]["request"]
+    assert req["payees"] == [GOOD] and req["amounts"] == ["0.02"] and req["meta"]["603"] == "acme.org"

@@ -62,8 +62,8 @@ def test_insight_must_be_a_select():
         parse_output({"intent": "insight", "requested_at": 1, "sql": "DELETE FROM transactions"})
 
 
-def test_catalog_render_lists_every_intent_and_hides_web():
+def test_catalog_render_lists_every_intent_and_web_takes_a_handle():
     text = render()
     for name in INTENTS:
         assert f"- {name} (" in text
-    assert "fetch_web: not available yet" in text
+    assert 'fetch_web("$web1")' in text and "not available" not in text
