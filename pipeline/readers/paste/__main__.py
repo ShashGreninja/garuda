@@ -4,6 +4,10 @@
 """
 from __future__ import annotations
 
+from ...core.nodump import no_dump
+
+no_dump()
+
 import json
 import sys
 

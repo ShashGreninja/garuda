@@ -73,6 +73,8 @@ def run_job(job: dict, deps_factory: Callable[[dict], Deps]) -> dict:
         pe = getattr(exc, "pipeline_error", None)
         if pe is not None:
             err = {"code": pe.code, "message": pe.message, "memory": pe.memory, "line": exc.line}
+            if pe.code == "E_MODEL_ASK":
+                err["detail"] = str(pe.params.get("detail", ""))
         elif exc.code in ("E_SCRIPT_REJECTED", "E_PLAN_REJECTED"):
             e = PipelineError(exc.code, detail=exc.detail)
             err = {"code": exc.code, "message": e.message, "memory": e.memory, "line": exc.line}
@@ -81,7 +83,10 @@ def run_job(job: dict, deps_factory: Callable[[dict], Deps]) -> dict:
             err = {"code": "E_SCRIPT_FAILED", "message": e.message, "memory": e.memory, "line": exc.line}
         return {"ok": False, "error": err}
     except PipelineError as exc:
-        return {"ok": False, "error": {"code": exc.code, "message": exc.message, "memory": exc.memory, "line": 0}}
+        err = {"code": exc.code, "message": exc.message, "memory": exc.memory, "line": 0}
+        if exc.code == "E_MODEL_ASK":
+            err["detail"] = str(exc.params.get("detail", ""))
+        return {"ok": False, "error": err}
     except Exception as exc:  # noqa: BLE001 - a bug must not leak data or crash the parent
         log.exception("interpreter crashed")
         e = PipelineError("E_INTERPRETER", detail=type(exc).__name__)
@@ -95,7 +100,13 @@ def real_deps(job: dict) -> Deps:
     from ..core.models import ModelGateway
     from ..qllm.extractor import Extractor
 
-    extractor = Extractor(ModelGateway(Settings.from_env()))
+    settings = Settings.from_config(job["config"]) if job.get("config") else Settings.from_env()
+
+    def ask(role, failed, error, fallback):
+        # The child can't reach the wallet: the parent asks the user and reruns the job (graph.interpret).
+        raise PipelineError("E_MODEL_ASK", role=role, detail=error)
+
+    extractor = Extractor(ModelGateway(settings, ask_fallback=ask))
     return deps_for(job, lambda doc, spec: extractor.extract(doc.text, doc.name, spec, doc.suspect_addresses,
                                                              doc.lines))
 
@@ -125,7 +136,7 @@ def run_subprocess(job: dict, timeout: float) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("POLICY_ENGINE_SOCKET", "PYTHONSTARTUP", "PYTHONPATH")}
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pipeline.interpreter"], input=json.dumps(job), capture_output=True,
+            [sys.executable, "-I", "-m", "pipeline.interpreter"], input=json.dumps(job), capture_output=True,
             text=True, timeout=timeout, cwd=str(REPO_ROOT), env=env,
         )
     except subprocess.TimeoutExpired:

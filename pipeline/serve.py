@@ -14,7 +14,6 @@ child can't read it.
 """
 from __future__ import annotations
 
-import ctypes
 import itertools
 import json
 import logging
@@ -39,13 +38,7 @@ from .readers.paste.terminal import Segment
 from .ui import RelayUI
 
 
-def no_dump() -> None:
-    """prctl(PR_SET_DUMPABLE, 0): no other process of the user may attach to this one or read its memory."""
-    if not sys.platform.startswith("linux"):
-        return
-    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) != 0:
-        raise SystemExit("prctl(PR_SET_DUMPABLE, 0) failed")
-
+from .core.nodump import no_dump  # noqa: E402
 
 no_dump()
 

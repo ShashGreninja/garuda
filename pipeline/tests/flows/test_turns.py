@@ -230,3 +230,33 @@ def test_if_else_turn_releases_a_plan_for_the_wallet(daemon):
     assert item["if"] == {"read": "balance", "wallet": "savings", "op": ">", "value": "1"}
     assert item["then"][0]["payees"] == ["rahul"] and item["else"][0]["payees"] == ["parth"]
     assert "read_balance" in g.calls[0]["system"]
+
+
+def test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun(daemon):
+    """The interpreter child can't reach the wallet: it reports E_MODEL_ASK, the parent asks the
+    user (ui fallback) and reruns the job with the Q-LLM's fallback allowed."""
+    class AskingUI(ScriptedUI):
+        def fallback(self, role, failed, error, fallback):
+            self.fallbacks.append((role, error))
+            return "always"
+
+    ui = AskingUI()
+    ui.fallbacks = []
+    g, s, graph = setup(daemon, ui)
+    q = {"primary": {"backend": "local", "model": "small"},
+         "fallback": {"backend": "remote", "endpoint": "or", "model": "big"}, "on_fail": "ask"}
+    s.config = {"pllm": q, "qllm": q}
+    jobs, real = [], s.run_interpreter
+
+    def runner(job):
+        jobs.append(job)
+        if len(jobs) == 1:
+            return {"ok": False, "error": {"code": "E_MODEL_ASK", "message": "m", "memory": "m", "detail": "timed out"}}
+        return real(job)
+
+    s.run_interpreter = runner
+    g.push("pllm", program('pay(payees=["alice"], amounts=["0.01"])'))
+    state = run_turn(graph, s, "pay alice 0.01 eth")
+    assert not state.get("error"), state.get("error")
+    assert ui.fallbacks == [("qllm", "timed out")]
+    assert jobs[1]["config"]["qllm"]["on_fail"] == "auto" and s.config["qllm"]["on_fail"] == "auto"

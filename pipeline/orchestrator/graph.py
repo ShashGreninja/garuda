@@ -51,11 +51,8 @@ class TurnState(TypedDict, total=False):
 
 
 def labels(ctx) -> dict:
-    """The engine's payment-request labels (`query context` `requests`) for the gate's id grounding.
-    Passed only when GateInput has the field (MVP01); drop this guard once both are merged."""
-    if "request_labels" not in GateInput.__dataclass_fields__:
-        return {}
-    return {"request_labels": getattr(ctx, "requests", None) or []}
+    """The engine's payment-request labels (`query context` `requests`) for the gate's id grounding."""
+    return {"request_labels": ctx.requests or []}
 
 
 def build(session: Session):
@@ -103,6 +100,17 @@ def build(session: Session):
         try:
             with session.gateway.phase(Phase.RUNNING):
                 result = session.run_interpreter(job)
+                err = result.get("error") or {}
+                if not result.get("ok") and err.get("code") == "E_MODEL_ASK" and job.get("config"):
+                    q = job["config"]["qllm"]
+                    answer = session.ui.fallback("qllm", q["primary"], err.get("detail", ""), q.get("fallback"))
+                    if answer in ("once", "always"):
+                        cfg = {**job["config"], "qllm": {**q, "on_fail": "auto"}}
+                        if answer == "always":
+                            session.config = cfg
+                        result = session.run_interpreter({**job, "config": cfg})
+                    else:
+                        session.config = {**job["config"], "qllm": {**q, "on_fail": "off"}}
         except PipelineError as exc:
             return fail(exc)
         if not result.get("ok"):
