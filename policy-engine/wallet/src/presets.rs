@@ -30,6 +30,8 @@ pub struct Names {
     pub networks: Vec<String>,
     /// The active network's providers.
     pub rpcs: Vec<String>,
+    /// The active network: ENS names are offered on Sepolia only (D106).
+    pub network: String,
 }
 
 const PINNED: &[&str] = &["sepolia", "ephemery", "hoodi", "anvil"];
@@ -60,8 +62,32 @@ impl Names {
                 .find(|n| n["name"].as_str().is_some_and(|n| Some(n) == active))
                 .map(|n| strs(&n["rpcs"]))
                 .unwrap_or_default(),
+            network: active.unwrap_or_default().to_string(),
         }
     }
+
+    /// Whether a payee may be an ENS name: the engine looks them up on Sepolia only (D106).
+    pub fn ens(&self) -> bool {
+        self.network == "sepolia"
+    }
+}
+
+/// `s` as an ENS name, by the engine's rule (`ens::name`, D106): ASCII `.eth` names of
+/// lowercase `[a-z0-9-]` labels, 1 to 63 each and no `-` at either end, at most 255 bytes.
+fn ens_name(s: &str) -> Option<String> {
+    let n = s.trim().to_ascii_lowercase();
+    let stem = n.strip_suffix(".eth")?;
+    let ok = n.is_ascii()
+        && n.len() <= 255
+        && !stem.is_empty()
+        && stem.split('.').all(|l| {
+            (1..=63).contains(&l.len())
+                && l.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+        });
+    ok.then_some(n)
 }
 
 /// What a field holds, which decides how it is filled and checked.
@@ -91,7 +117,10 @@ enum F {
     Currency,
     /// A new payee or tag name.
     Name,
+    /// A 0x address.
     Address,
+    /// A 0x address or, on Sepolia, an ENS name.
+    Recipient,
     Id,
     Hash,
     Network,
@@ -360,7 +389,13 @@ static PRESETS: &[Preset] = &[
             ("per-payment cap (ETH, empty for none)", F::OptAmount),
         ],
         action: Action::Build(|v| {
-            let mut c = json!({"change": "payee_add", "name": v[0], "address": v[1]});
+            // An ENS name is looked up and its address fixed when saved (D106).
+            let key = if v[1].ends_with(".eth") {
+                "ens"
+            } else {
+                "address"
+            };
+            let mut c = json!({"change": "payee_add", "name": v[0], key: v[1]});
             if !v[2].is_empty() {
                 c["weekly_cap"] = json!(v[2]);
             }
@@ -668,7 +703,12 @@ fn options(kind: F, n: &Names, payer: Option<&str>) -> Option<Vec<Opt>> {
     Some(match kind {
         F::Payee => {
             let mut o = names(&n.payees);
-            o.push(opt("paste an address...", ADDRESS));
+            let label = if n.ens() {
+                "type an address or ENS name..."
+            } else {
+                "paste an address..."
+            };
+            o.push(opt(label, ADDRESS));
             o
         }
         F::SavedPayee => names(&n.payees),
@@ -739,7 +779,9 @@ fn accepts(kind: F, c: char) -> bool {
         F::Count | F::OptCount | F::Id => c.is_ascii_digit(),
         F::Date => c.is_ascii_digit() || c == '-',
         F::Name => c.is_ascii_alphanumeric() || c == '_' || c == '-',
-        F::Address | F::Hash => c.is_ascii_hexdigit() || c == 'x' || c == 'X',
+        // An ENS name's letters are taken everywhere, so off Sepolia it is told why it can't be used.
+        F::Address | F::Recipient => c.is_ascii_alphanumeric() || c == '-' || c == '.',
+        F::Hash => c.is_ascii_hexdigit() || c == 'x' || c == 'X',
         F::Path | F::Url => !c.is_control() && !c.is_whitespace(),
         _ => false,
     }
@@ -800,7 +842,12 @@ fn finish(kind: F, text: &str) -> Result<String, String> {
         F::Date => ok(date(t), "a date like 2026-12-01, or leave it empty"),
         F::Name if !t.is_empty() && t.len() <= 32 => Ok(t.to_lowercase()),
         F::Name => Err("1 to 32 letters, digits, _ or -".into()),
-        F::Address => ok(hex(&t.to_lowercase(), 40), "0x and 40 hex digits"),
+        F::Address | F::Recipient if hex(&t.to_lowercase(), 40) => Ok(t.to_string()),
+        F::Recipient => ens_name(t).ok_or("0x and 40 hex digits, or a .eth name".into()),
+        F::Address if ens_name(t).is_some() => {
+            Err("ENS names work on Sepolia only: switch network, or use the 0x address".into())
+        }
+        F::Address => Err("0x and 40 hex digits".into()),
         F::Hash => ok(hex(&t.to_lowercase(), 64), "0x and 64 hex digits"),
         F::Path => ok(!t.is_empty() && t.len() <= 512, "a file path"),
         F::Url => ok(
@@ -886,8 +933,11 @@ impl Presets {
     }
 
     /// The field's kind while typing: a pasted address is typed in a payee's place.
-    fn typed_kind(f: &Form, kind: F) -> F {
-        if f.address { F::Address } else { kind }
+    fn typed_kind(&self, f: &Form, kind: F) -> F {
+        match (if f.address { F::Address } else { kind }, self.names.ens()) {
+            (F::Address, true) => F::Recipient,
+            (k, _) => k,
+        }
     }
 
     fn opts(&self, kind: F) -> Option<Vec<Opt>> {
@@ -949,7 +999,11 @@ impl Presets {
                     }
                 }
                 None => {
-                    let label = if f.address { "address (0x...)" } else { label };
+                    let label = match (self.typed_kind(f, kind), f.address) {
+                        (F::Recipient, _) => "address (0x...) or ENS name (.eth)",
+                        (_, true) => "address (0x...)",
+                        _ => label,
+                    };
                     lines.push((format!("{label}: {}_", f.text), Look::Selected));
                     typing = Some((label.to_string(), f.text.clone()));
                 }
@@ -996,6 +1050,7 @@ impl Presets {
         } else {
             options(kind, &self.names, self.payer.as_deref())
         };
+        let typed = self.typed_kind(self.form.as_ref()?, kind);
         let f = self.form.as_mut()?;
         match (picker, k) {
             (_, Key::Esc) => {
@@ -1030,16 +1085,16 @@ impl Presets {
                 }
                 _ => {}
             },
-            (None, Key::Char(c)) if accepts(Self::typed_kind(f, kind), c) && f.text.len() < 512 => {
-                f.text.push(c)
-            }
+            (None, Key::Char(c)) if accepts(typed, c) && f.text.len() < 512 => f.text.push(c),
             (None, Key::Back) => {
                 f.text.pop();
             }
-            (None, Key::Enter) => match finish(Self::typed_kind(f, kind), &f.text) {
+            (None, Key::Enter) => match finish(typed, &f.text) {
                 Ok(v) => {
                     f.values.push(v);
                     f.text.clear();
+                    // The next picker starts at its first option.
+                    f.sel = 0;
                     f.address = false;
                     return self.advance();
                 }
@@ -1220,6 +1275,88 @@ mod tests {
         assert!(finish(F::Count, "0").is_err() && finish(F::Count, "4").is_ok());
         assert!(finish(F::Hash, &format!("0x{}", "a".repeat(64))).is_ok());
         assert!(finish(F::Url, "ftp://x").is_err());
+    }
+
+    #[test]
+    fn ens_names_follow_the_engine_and_only_on_sepolia() {
+        let long = format!("{}.eth", "a".repeat(64));
+        for n in [
+            "alice.eth",
+            "Pay.Alice.eth",
+            "a-b.eth",
+            "x1.eth",
+            "alice.xyz",
+            "-a.eth",
+            "a-.eth",
+            ".eth",
+            "alice..eth",
+            "ålice.eth",
+            "alice",
+            &long,
+        ] {
+            assert_eq!(ens_name(n), policy_engine::ens::name(n).ok(), "{n}");
+        }
+        // Pay someone on Sepolia, by ENS name.
+        let mut p = presets();
+        open(&mut p, "Pay someone");
+        press(&mut p, &[Key::Up, Key::Enter]);
+        assert!(
+            p.view()
+                .lines
+                .iter()
+                .any(|(l, _)| l.contains("ENS name (.eth)"))
+        );
+        press(&mut p, &typed("Alice.eth"));
+        press(&mut p, &typed("0.01"));
+        let out = press(&mut p, &[Key::Enter, Key::Enter, Key::Enter]);
+        let Some(Outcome::Run {
+            reply: Reply::Submit(v),
+            ..
+        }) = out
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!(v["payees"], json!(["alice.eth"]));
+        engine_accepts(&v);
+        // Add a payee by ENS name: the name is still asked for.
+        open(&mut p, "Add a payee");
+        press(&mut p, &typed("alice"));
+        press(&mut p, &typed("alice.eth"));
+        let out = press(&mut p, &[Key::Enter, Key::Enter]);
+        let Some(Outcome::Run {
+            reply: Reply::Submit(v),
+            ..
+        }) = out
+        else {
+            panic!("{out:?}")
+        };
+        assert_eq!(
+            v["changes"][0],
+            json!({"change": "payee_add", "name": "alice", "ens": "alice.eth"})
+        );
+        engine_accepts(&v);
+        // Elsewhere an ENS name is refused with the reason, and the option says address only.
+        let hoodi = Names {
+            network: "hoodi".into(),
+            ..names()
+        };
+        let mut q = Presets::new(hoodi, Some("savings".into()), true);
+        open(&mut q, "Pay someone");
+        assert!(
+            q.view()
+                .lines
+                .iter()
+                .any(|(l, _)| l.contains("paste an address..."))
+        );
+        press(&mut q, &[Key::Up, Key::Enter]);
+        press(&mut q, &typed("alice.eth"));
+        assert!(
+            q.view()
+                .lines
+                .iter()
+                .any(|(l, _)| l.contains("Sepolia only"))
+        );
+        assert!(q.form.as_ref().unwrap().values.is_empty());
     }
 
     /// Fills every preset with its first option or a valid typed value, and checks each one

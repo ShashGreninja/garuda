@@ -106,7 +106,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | zkAPI model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D107) | Access mode's only model: the local zkapi-clientd, loopback only; stands in for the real pipeline |
 | Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75, D107) | Dev mode only (`WALLET_MODE=dev`), not private; red status bar |
 | No fallback between models | Live | `llm::Backend::from_env` (D107) | A backend asked for but unusable stops the wallet; local inference is the planned fallback (I45) |
-| Preset commands without zkAPI | Live | `wallet/src/presets.rs` (D110) | 44 commands picked from a menu, fields from saved names or checked boxes; no free text. Back to typed requests when zkapi-clientd answers |
+| Preset commands without zkAPI | Live | `wallet/src/presets.rs` (D110) | 44 commands picked from a menu, fields from saved names or checked boxes (an address, or an ENS name on Sepolia, D111); no free text. Back to typed requests when zkapi-clientd answers |
 | Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Only the fixed commands typed beside a model; 15 of 50 test phrases became wrong requests, so never the no-model path (D110) |
 | Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. With a model only, not the rule-based mock |
