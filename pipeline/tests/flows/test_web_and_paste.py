@@ -2,10 +2,9 @@
 the Q-LLM only when the program asks, never visible to the P-LLM."""
 import pytest
 
-from pipeline.engine.client import EngineClient
 from pipeline.orchestrator.graph import build, run_turn
 from pipeline.readers.paste.terminal import Segment
-from pipeline.tests.fixtures.fake_daemon import FakeDaemon
+from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import ScriptedGateway, fake_web, make_session, program, records
 from pipeline.ui import ScriptedUI
 
@@ -19,16 +18,19 @@ SCRIPT = 'p = fetch_web("$web1")\ni = qllm_extract(p, "invoice")\npay(payees=[i.
 
 @pytest.fixture
 def daemon():
-    d = FakeDaemon()
-    yield d
-    d.close()
+    return FakeEngine()
+
+
+def sent(state) -> list[dict]:
+    rel = state.get("released")
+    return list(rel.requests) if rel else []
 
 
 def setup(daemon, pages, ui=None, level="medium"):
     g = ScriptedGateway()
     ui = ui or ScriptedUI(confirms=[True])
     web = fake_web(pages)
-    s = make_session(g, ui, engine=EngineClient(daemon.path, ui), web=web, level=level)
+    s = make_session(g, ui, engine=daemon, web=web, level=level)
     return g, s, build(s), web, ui
 
 
@@ -45,11 +47,11 @@ def test_web_page_payment_end_to_end(daemon):
     assert "$web1 (web page)" in pllm["system"] and "$web1" in str(pllm["messages"])
     assert "acme.org" not in pllm["system"] + str(pllm["messages"]) and "November payout" not in pllm["system"]
     assert "pay what" not in str(g.calls[1]["messages"]) and "November payout" in str(g.calls[1]["messages"])
-    req = daemon.received[0]["request"]
+    req = sent(state)[0]
     assert req["payees"] == [GOOD] and req["meta"]["603"] == "acme.org"
     assert "acme.org/payouts" in req["meta"]["105"] and "404" not in req["meta"]
     assert any("read from acme.org" in ln for _, lines in ui.asked for ln in lines)   # the gate names the site
-    assert not daemon.received[0].get("attachments")
+    assert not state["released"].attachments
 
 
 def test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message(daemon):
@@ -59,7 +61,7 @@ def test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message(daem
     g, s, graph, web, ui = setup(daemon, {PAGE: lines})
     g.push("pllm", program(SCRIPT, INVOICE))
     state = run_turn(graph, s, "pay what acme.org/payouts asks")
-    assert state["error"]["code"] == "E_DOCUMENT_BLOCKED" and not daemon.received
+    assert state["error"]["code"] == "E_DOCUMENT_BLOCKED" and not sent(state)
     assert "$web1 (web page, could not be read)" in g.calls[0]["system"]
     assert any("Web page safety report" == t for t, _ in ui.shown)
 
@@ -95,8 +97,8 @@ def test_long_paste_is_checked_and_read_through_its_handle(daemon):
     assert not state.get("error"), state.get("error")
     msgs = str(g.calls[0]["messages"])
     assert "[$paste1: pasted text, 12 lines]" in msgs and GOOD not in msgs and "e-mail thread" not in msgs
-    assert daemon.received[0]["request"]["payees"] == [GOOD]
-    assert "[$paste1" in daemon.received[0]["request"]["meta"]["105"]       # pasted text never in 105
+    assert sent(state)[0]["payees"] == [GOOD]
+    assert "[$paste1" in sent(state)[0]["meta"]["105"]       # pasted text never in 105
 
 
 def test_injected_paste_asks_and_no_stops_the_message(daemon):
