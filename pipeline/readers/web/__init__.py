@@ -1,24 +1,18 @@
-"""Web input: PLACEHOLDER. Not built yet; nothing here fetches anything.
+"""Web pages: a URL the user typed -> $webN -> fetched and checked when the message arrives ->
+read by the Q-LLM only when the program calls fetch_web("$webN").
 
-The plan (docs/pipeline/new/WEB-PLACEHOLDER.md): a URL the user typed becomes a
-handle ($web1); the interpreter's `fetch_web(handle)` tool fetches and renders the
-page, turns it into lines, runs the same prompt-injection scan as documents
-(pipeline/injection/), and returns a DocRef of verified lines only, which the
-Q-LLM reads with a P-LLM schema exactly like a document. The f0101_web_extract_and_detect_cpy_paste
-branch has the extraction code to start from.
+    urls.py       find web addresses in typed text (with or without https://)
+    fetch.py      locked-down HTTPS fetcher (SSRF rules, same site on redirects, caps)
+    browser.py    Playwright Chromium, page JS off: which text a person can see
+    page.py       the checked page -> tagged lines (verified / unverified / ocr_only / white_text)
+    normalize.py  NFKC, invisible characters, emoji; look-alike letters flagged and folded
+                  for the classifier only
+    prepare.py    the whole path, ending in the document safety decision (same formula)
 
-Until then `catalog.spec.TOOLS["fetch_web"].available` is False: the P-LLM is told
-it can't read web pages, and the interpreter refuses `fetch_web` with E_WEB_UNSUPPORTED.
+Docs: docs/pipeline/new/WEB.md.
 """
 from __future__ import annotations
 
-from ...core.errors import PipelineError
+AVAILABLE = True
 
-AVAILABLE = False
-
-
-def fetch_web(handle: str):  # pragma: no cover - placeholder
-    raise PipelineError("E_WEB_UNSUPPORTED")
-
-
-__all__ = ["AVAILABLE", "fetch_web"]
+__all__ = ["AVAILABLE"]

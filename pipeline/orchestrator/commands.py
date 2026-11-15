@@ -2,7 +2,7 @@
 
     attach <file>           prepare a document (report, maybe a question) and add it as $docN
     safety                  show the injection safety level
-    safety easy|medium|hard set it (applies to documents attached from now on)
+    safety easy|medium|hard set it (applies to documents, web pages and pastes from now on)
 
 Neither the P-LLM nor a document can run these: they are recognised here, on the raw
 text the user typed, and never reach the graph.
@@ -26,7 +26,7 @@ def handle(session: Session, text: str) -> str | None:
             level = session.set_level(low.split(None, 1)[1])
         except PipelineError as exc:
             return exc.message
-        return f"Injection safety level set to {level}. It applies to documents attached from now on."
+        return f"Injection safety level set to {level}. It applies to documents, web pages and pastes from now on."
     if low.startswith("attach "):
         try:
             return f"Attached as {session.attach(t[7:].strip())}."

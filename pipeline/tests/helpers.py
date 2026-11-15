@@ -11,7 +11,9 @@ from pipeline.core.progress import ROLE_PHASE, PhaseEmitter
 from pipeline.interpreter.job import deps_for, run_job
 from pipeline.orchestrator.session import make_session as _make_session
 from pipeline.qllm.extractor import Extractor
-from pipeline.readers.document.prepare import prepare
+from pipeline.core.doc_contract import DocLine, DocMessage, LineTag
+from pipeline.readers.document.prepare import prepare, prepare_message
+from pipeline.readers.paste.prepare import prepare_paste
 from pipeline.ui import ScriptedUI
 
 DOCS = Path(__file__).resolve().parent / "fixtures" / "documents"
@@ -67,6 +69,35 @@ def prepare_offline(path, level, scorer=keyword_scorer):
     return prepare(path, level, scorer=scorer)
 
 
+def prepare_paste_offline(text, level, handle, scorer=keyword_scorer):
+    """Paste preparation in-process, with the keyword scorer."""
+    return prepare_paste(text, level, handle, scorer=scorer)
+
+
+def fake_web(pages: dict[str, list[tuple[str, str]]], scorer=keyword_scorer):
+    """A prepare_web stand-in: url -> [(tag, text)] lines, run through the real decision
+    (classifier stand-in, same formula). An unknown url can't be fetched."""
+    from pipeline.readers.web.prepare import unavailable
+
+    def prep(url, level):
+        host = url.split("/")[2]
+        if url not in pages:
+            return unavailable(host, "the site answered HTTP 404")
+        lines = [DocLine(tag=LineTag(t), content=c, line=i + 1) for i, (t, c) in enumerate(pages[url])]
+        msg = DocMessage(file=host, lines=lines, delta=0.1 if any(t != "verified" for t, _ in pages[url]) else 0.0)
+        out = prepare_message(msg, level, host, scorer=scorer, label="Web page")
+        if out.get("ok"):
+            out.update(kind="web", host=host, url=url, path=url, sha256="ab" * 32)
+        return out
+
+    prep.fetched = []
+    def recording(url, level):
+        prep.fetched.append(url)
+        return prep(url, level)
+    recording.fetched = prep.fetched
+    return recording
+
+
 def inprocess_runner(gateway):
     """The interpreter in-process with a scripted Q-LLM, documents as prepared at attach time."""
     extractor = Extractor(gateway)
@@ -79,9 +110,11 @@ def inprocess_runner(gateway):
 
 
 def make_session(gateway=None, ui=None, engine=None, default_payer="savings", runner=None, level="medium",
-                 prepare_fn=prepare_offline):
+                 prepare_fn=prepare_offline, web=None, paste_fn=prepare_paste_offline):
     gateway = gateway or ScriptedGateway()
     ui = ui or ScriptedUI()
     settings = Settings(backends=("cloud",), default_payer=default_payer, injection_level=level)
     return _make_session(settings, ui, engine=engine, gateway=gateway,
-                         run_interpreter=runner or inprocess_runner(gateway), prepare=prepare_fn)
+                         run_interpreter=runner or inprocess_runner(gateway), prepare=prepare_fn,
+                         prepare_web=web or fake_web({}), prepare_paste=paste_fn,
+                         ensure_browser=lambda say: None)

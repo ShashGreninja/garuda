@@ -3,7 +3,8 @@
     parent ──job JSON on stdin──► python -m pipeline.interpreter ──result JSON on stdout──► parent
 
 The child is a separate process: it gets the program, the schemas, the attached
-documents as prepared at attach time (readable lines only, already checked) and the
+documents, web pages and pastes as prepared when they came in (readable lines only,
+already checked; `unusable` names the web pages that couldn't be used, and why) and the
 wallet names. It never gets the conversation, the address
 vault (user-typed addresses stay <ADDR_n> tokens) or the engine socket path. It
 parses documents (OCR + injection scan) and calls the Q-LLM; nothing else.
@@ -64,14 +65,14 @@ def run_job(job: dict, deps_factory: Callable[[dict], Deps]) -> dict:
             "groups": interp.groups,
             "docs": {h: {"name": d.name, "tainted": d.tainted, "taint_reasons": list(d.taint_reasons),
                          "injection_score": d.injection_score, "sha256": d.sha256, "path": d.path,
-                         "level": d.level, "risk": d.risk}
+                         "level": d.level, "risk": d.risk, "kind": d.kind, "host": d.host}
                      for h, d in interp.docs.items()},
         }
     except ScriptError as exc:
         pe = getattr(exc, "pipeline_error", None)
         if pe is not None:
             err = {"code": pe.code, "message": pe.message, "memory": pe.memory, "line": exc.line}
-        elif exc.code in ("E_SCRIPT_REJECTED", "E_WEB_UNSUPPORTED", "E_PLAN_REJECTED"):
+        elif exc.code in ("E_SCRIPT_REJECTED", "E_PLAN_REJECTED"):
             e = PipelineError(exc.code, detail=exc.detail)
             err = {"code": exc.code, "message": e.message, "memory": e.memory, "line": exc.line}
         else:
@@ -103,8 +104,13 @@ def deps_for(job: dict, extract) -> Deps:
     from ..readers.document.prepare import docref
 
     documents: dict[str, dict] = job.get("documents") or {}
+    unusable: dict[str, dict] = job.get("unusable") or {}
 
     def parse(handle: str):
+        if handle in unusable:       # a web page that couldn't be read, was blocked or declined
+            u = unusable[handle]
+            raise PipelineError(u.get("code", "E_WEB_UNAVAILABLE"), name=u.get("name", handle),
+                                detail=u.get("detail", "it could not be read"))
         if handle not in documents:
             raise PipelineError("E_DOCUMENT_UNKNOWN", handle=handle)
         return docref(handle, documents[handle])

@@ -9,7 +9,7 @@
 | P-LLM | output untrusted (an LLM), input trusted | masked text, names, handles | a program, nothing else |
 | Interpreter (code, child process) | yes | program, documents | requests queued in JSON |
 | Q-LLM | no | one chunk of verified document text | typed values marked untrusted |
-| Document / future web content | no | — | nothing directly |
+| Document, web page, pasted text | no | — | nothing directly (checked when it comes in: WEB.md, PASTE.md) |
 | Gate (code) | yes | interpreter JSON, vault | final payloads, user confirmations |
 | Engine | yes (separate user, own checks) | final payloads | signing and sending, after its own card |
 

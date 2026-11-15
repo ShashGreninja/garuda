@@ -74,6 +74,7 @@ class Settings:
     openrouter_data_collection: str = "deny"
     openrouter_api_key: str = field(default="", repr=False)
     local_timeout: float = 60.0
+    qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
     cloud_timeout: float = 90.0
     default_payer: str | None = None
     engine_socket: str = "/run/policy-engine/engine.sock"
@@ -135,6 +136,7 @@ class Settings:
             openrouter_data_collection=e("OPENROUTER_DATA_COLLECTION") or "deny",
             openrouter_api_key=(e("OPENROUTER_API_KEY") or "").strip(),
             local_timeout=_float("PIPELINE_LOCAL_TIMEOUT", 60.0),
+            qllm_num_ctx=int(_float("QLLM_NUM_CTX", 16384)),
             cloud_timeout=_float("PIPELINE_CLOUD_TIMEOUT", 90.0),
             default_payer=(e("PIPELINE_DEFAULT_PAYER") or "").strip().lower() or None,
             engine_socket=e("POLICY_ENGINE_SOCKET") or cls.engine_socket,

@@ -149,11 +149,11 @@ def test_memory_keeps_replies_not_results(daemon):
     assert "pay alice 0.01" in history and "pay: ok" in history and "tx_hash" not in history
 
 
-def test_web_request_is_refused_by_the_interpreter(daemon):
+def test_a_url_in_the_script_is_refused_by_the_interpreter(daemon):
     g, s, graph = setup(daemon)
     g.push("pllm", program('w = fetch_web("https://example.com")'))
     state = run_turn(graph, s, "pay what example.com says")
-    assert state["error"]["code"] == "E_WEB_UNSUPPORTED"
+    assert state["error"]["code"] == "E_SCRIPT_FAILED" and "never an address" in state["error"]["message"]
 
 
 def _bill(tmp_path, extra):

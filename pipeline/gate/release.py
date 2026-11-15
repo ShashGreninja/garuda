@@ -55,6 +55,7 @@ class GateInput:
     prompt: str                     # masked text of this message
     script: str
     model: str
+    sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
 
 
 @dataclass
@@ -268,13 +269,18 @@ class Gate:
 
     def _meta(self, intent: str, req: dict, g: GateInput, docs: dict, choose: dict | None = None) -> dict:
         prompt = g.vault.unmask(g.prompt)
+        for handle, typed in sorted(g.sources.items(), key=lambda kv: -len(kv[0])):   # $web10 before $web1
+            prompt = prompt.replace(handle, typed)
         meta: dict = {"100": PIPELINE_VERSION, "101": g.model[:200], "102": "typed",
                       "105": prompt[:8000], "106": g.script[:8000]}
         if INTENTS[intent].kind == "read":
             meta["700"] = prompt[:8000]
         used = [docs[h] for h in req.get("docs", []) if h in docs]
-        if len(used) == 1 and used[0].get("sha256"):
+        if len(used) == 1 and used[0].get("sha256") and used[0].get("kind", "document") == "document":
             meta["404"] = used[0]["sha256"]
+        hosts = sorted({d["host"] for d in used if d.get("kind") == "web" and d.get("host")})
+        if hosts:
+            meta["603"] = ",".join(hosts)          # web source host(s)
         if used:
             # PIPELINE-OUTPUT section 9: 600 injection score R, 604 safety level, 605 risk score S
             scores = [d["injection_score"] for d in used if d.get("injection_score") is not None]
@@ -355,7 +361,7 @@ def _taint_note(doc: dict) -> str:
 
 def _attachment(doc: dict) -> tuple[str, bytes] | None:
     path = doc.get("path")
-    if not path:
+    if not path or doc.get("kind", "document") != "document":   # web pages and pastes have no file
         return None
     p = Path(path)
     try:

@@ -15,11 +15,11 @@ Everything about tags, S, levels and the report: [DOCUMENT-SAFETY.md](DOCUMENT-S
 | | |
 |---|---|
 | Input | the readable lines of one document (with their numbers and tags), the `SchemaSpec` the P-LLM declared |
-| Chunks | LangChain `RecursiveCharacterTextSplitter`, 1500 chars, 200 overlap, ≤ 50 chunks, ≤ 200 000 chars |
+| Chunks | `chunk_lines`: whole lines, ~6000 chars, ~400 overlap, cut before a heading or after a table, a continued table's header repeated; ≤ 200 000 chars (D46). Local Q-LLM context `QLLM_NUM_CTX` (16384) |
 | Per chunk | one `qllm` call: `qllm/prompts/system.txt`, the field list (types, enum values, descriptions), the chunk inside a random `<document-…>` tag |
 | Reply | `{"records": [{field: value or null}]}` (JSON Schema from `schema_types.llm_schema`, every field nullable) |
 | Checks | `schema_types.coerce` per field (grounding for address, amounts, numbers); suspect addresses dropped |
-| Merge | identical records once; none left → `E_DOCUMENT` with code-written reasons |
+| Merge | partial records kept per chunk; joined after the last chunk when they agree and share an address or name (or one adds nothing); a single-record schema combines parts that don't disagree; `required` checked after the merge; none left → `E_DOCUMENT` with code-written reasons (`merge_records`) |
 | Source lines | each accepted value is traced to the readable line(s) it appears on (`source_lines`); the value carries those numbers and the worst reliability of their tags into the request (meta 405/601) |
 | Cloud | `CloudMasker(mask_addresses=True)`: document addresses become `<CADDR_n>` before OpenRouter, mapped back after |
 

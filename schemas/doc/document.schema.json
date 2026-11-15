@@ -50,6 +50,7 @@
         "unverified",
         "ocr_only",
         "white_text",
+        "hidden_ui",
         "injection"
       ],
       "title": "LineTag",

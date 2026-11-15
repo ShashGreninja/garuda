@@ -65,6 +65,7 @@ def default_factory(settings: Settings) -> ChatFactory:
                 base_url=settings.ollama_host,
                 temperature=0,
                 format=schema,
+                num_ctx=settings.qllm_num_ctx if role == "qllm" else None,
                 client_kwargs={"timeout": settings.local_timeout},
             )
         from langchain_openai import ChatOpenAI

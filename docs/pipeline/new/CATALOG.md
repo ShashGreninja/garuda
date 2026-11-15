@@ -60,7 +60,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 
 ## Tools
 
-See INTERPRETER.md. `fetch_web` is listed with `available: False`; `render()` tells the P-LLM it can't be used.
+See INTERPRETER.md. `fetch_web("$web1")` is available and takes a handle only (D44); `parse_document` also takes `$pasteN`.
 
 ## Schema field types (for `qllm_extract`)
 

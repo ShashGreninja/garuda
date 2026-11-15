@@ -17,7 +17,7 @@ The pipeline is CaMeL-style. The **P-LLM** (`pipeline/pllm/`) is called once per
 |---|---|---|
 | let the user ask the engine for something new | an **intent** (needs the engine contract first) | a new `PIPELINE-OUTPUT.md` row |
 | compute or fetch something inside a program | an interpreter **tool** | `today()`, a code-side comparison |
-| read a new kind of untrusted content | a **reader** + a tool that returns a `DocRef` | `web` (placeholder exists) |
+| read a new kind of untrusted content | a **reader** + a tool that returns a `DocRef` | `web`, `paste` (readers/web/, readers/paste/) |
 | let documents carry a new kind of value | a schema **field type** | a token amount |
 
 Prefer the smallest. A tool that reaches the network or the filesystem is the most sensitive change; get the user's agreement first.
@@ -39,7 +39,7 @@ Prefer the smallest. A tool that reaches the network or the filesystem is the mo
 
 ## 5. Adding a reader
 
-Follow `readers/document/`: produce verified lines through `pipeline/injection/` (same OCR-message shape, `core/doc_contract.py`), fail closed, then return a `DocRef` from a tool. The Q-LLM then reads it with a P-LLM schema. `readers/web/` and `docs/pipeline/new/WEB-PLACEHOLDER.md` describe the planned web reader.
+Follow `readers/document/`, `readers/web/` or `readers/paste/`: produce tagged lines in the document message shape (`core/doc_contract.py`), pass them to `readers/document/prepare.prepare_message` (injection classifier, the same safety decision), fail closed, keep the prepared JSON under a handle in `Session`, then return a `DocRef` from a tool. The Q-LLM then reads it with a P-LLM schema. `docs/pipeline/new/WEB.md` and `PASTE.md` describe the two newest readers.
 
 ## 6. Security invariants: never break these
 

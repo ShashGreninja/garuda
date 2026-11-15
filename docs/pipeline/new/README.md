@@ -15,5 +15,7 @@ Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from
 | [ENGINE-LAYER.md](ENGINE-LAYER.md) | The socket client for the policy-engine daemon and how prompts reach the user |
 | [SECURITY.md](SECURITY.md) | Trust model, what is protected and what is not |
 | [TESTING.md](TESTING.md) | Test suites, how to run them, results of this branch |
-| [WEB-PLACEHOLDER.md](WEB-PLACEHOLDER.md) | Web input: what exists (a placeholder) and the plan |
+| [WEB.md](WEB.md) | Web pages: finding addresses, fetch rules, the browser check, lines, the decision, measurements |
+| [PASTE.md](PASTE.md) | Pasted text: detection, routing, lines, the decision |
+| [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) | For whoever builds a front end: entry points, UI moments, data, a checklist |
 | [CHANGES.md](CHANGES.md) | What was added, removed and imported compared with `f0101_base_pipeline` |

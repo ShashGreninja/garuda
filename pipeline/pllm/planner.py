@@ -59,7 +59,7 @@ class PlannerContext:
     mandates: list[str] = field(default_factory=list)
     pending: int | None = None
     default_payer: str | None = None
-    documents: dict[str, str] = field(default_factory=dict)   # handle -> file type (".pdf")
+    documents: dict[str, str] = field(default_factory=dict)   # handle -> ".pdf" | "web page" | "pasted text" | ...
     sql_schema: str = ""
     engine_note: str = ""
 
@@ -78,8 +78,8 @@ class PlannerContext:
             lines.append("recurring payments: " + "; ".join(self.mandates))
         if self.pending is not None:
             lines.append(f"pending payments: {self.pending}")
-        docs = ", ".join(f"{h} ({t} file)" for h, t in self.documents.items())
-        lines.append(f"attached documents: {docs or '(none)'}")
+        docs = ", ".join(f"{h} ({t} file)" if t.startswith(".") else f"{h} ({t})" for h, t in self.documents.items())
+        lines.append(f"attached documents, web pages and pastes: {docs or '(none)'}")
         lines.append(f"TODAY: {now.date().isoformat()}")
         if self.sql_schema:
             lines.append("")
