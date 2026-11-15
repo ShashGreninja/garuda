@@ -276,3 +276,8 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
 - **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.
+
+### D55. The pipeline speaks `docs/PIPELINE-STDIO.md` to the wallet (2026-11-16)
+
+- **Choice:** the pipeline's own CLI, socket client and terminal UI give way to `python -I -m pipeline.serve`, the child the wallet starts (D49, policy engine D109). The five `UI` moments become `ui` lines the wallet draws; engine reads go out as `query` lines the wallet relays; the released requests come back as one `reply` in the Groq stub's shape (`chat`, a request, `steps`, or `plan` with `if` items the wallet evaluates, D50). Model settings arrive in `hello`/`config` instead of env and `.env`: per role a primary and an optional fallback, each `local` (Ollama) or `remote` (any OpenAI-compatible endpoint with the user's key, OpenRouter by default), and `on_fail` `auto`, `ask` or `off`. The child calls `prctl(PR_SET_DUMPABLE, 0)` first.
+- **Reason:** the user made the wallet TUI the only front end (2026-11-16), and asked for local and remote models to be switchable per role with a user-chosen fallback.

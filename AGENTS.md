@@ -4,33 +4,34 @@ Instructions for any coding agent (Claude Code, Codex, Cursor, Copilot, ...) and
 
 ## What this is
 
-Two parts, connected by one JSON file:
+A CLI-based, AI-assisted wallet in two parts, connected by a Unix socket:
 
-1. **Pipeline** (`pipeline/`, Python + LangGraph): turns a natural-language request into the engine's input JSON and hands it to `policy-engine run`. LLMs are involved, so its output is untrusted. See `docs/pipeline/ARCHITECTURE.md`.
-2. **Policy engine** (`policy-engine/`, Rust + Cedar):
+1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. The `wallet` front end runs it as a child process (policy-engine D94, pipeline D49); `policy-engine/wallet/` also has a rule-based mock.
+2. **Policy engine** (`policy-engine/`, Rust + Cedar), a daemon under its own OS user:
    - Resolves names to addresses from the user's payer and payee lists.
    - Enforces per-transaction and weekly caps, with an override through the policy password.
-   - Shows an approval screen, then sends with Foundry's `cast` on a testnet.
+   - Asks the user through its client: an approval card answered with the keystore password, then signs in its own process and sends with Foundry's `cast` on a testnet.
 
-The contract between the two is the pipeline output format in `docs/PIPELINE-OUTPUT.md` ("contract" here never means a smart contract).
+The contract between the parts is the pipeline output format in `docs/PIPELINE-OUTPUT.md`, the socket protocol in `docs/ENGINE-SOCKET.md` and the wallet ↔ pipeline protocol in `docs/PIPELINE-STDIO.md` ("contract" here never means a smart contract).
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `pipeline-outputs/` | Example pipeline outputs: `valid/` (`pay.json`, `recurring.json`) and `invalid/` (examples the engine must reject) |
+| `policy-engine/` | Cargo workspace: `engine/` (`policy-engine` binary and daemon), `proto/` (`engine-proto`, the socket messages), `wallet/` (`wallet` TUI with the mock pipeline), `scripts/` (systemd setup, anvil demo) |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
+| `docs/ENGINE-SOCKET.md` | The `engine.sock` protocol: messages, prompts, result codes |
+| `docs/PIPELINE-STDIO.md` | The wallet ↔ pipeline protocol: JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
-| `docs/pipeline/` | The same set for the pipeline, plus E2E-SETUP and a local TO_DELETE list |
-| `pipeline/` | Pipeline code: `core/`, `graph/`, `utilities/`, `readers/`, `sinks/`, `tests/` |
-| `schemas/` | JSON Schemas shared by every language (model outputs, manifests, engine request) |
+| `docs/pipeline/` | The same set for the pipeline, plus `new/` (per-module notes) |
+| `pipeline/` | Pipeline code: `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `tests/` |
+| `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
 | `docs/contracts/` | The same set for `contracts/` |
-| `extension/` | WinSol: the Chrome extension (chat, approvals, key vault), `bridge/` (`winsol-bridge`, Rust), `dev/` mock pipeline and engine clients |
-| `docs/extension/` | ARCHITECTURE, PROTOCOL, THREAT-MODEL, DECISIONS, ISSUES, INADEQUACIES for WinSol |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 
 ## Build and test (pipeline)
@@ -38,29 +39,20 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 ```sh
 uv sync
 uv run pytest                                                   # offline: fake models, fake engine
-PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # OpenRouter, key in pipeline/.env
-uv run python -m pipeline                                       # chat
+PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # real models (Ollama, or OpenRouter with a key)
 ```
 
-Always go through `uv` (never call `python` directly); add dependencies with `uv add`, then re-export `pipeline/requirements.txt`. Pipeline work never edits `policy-engine/`.
+Always go through `uv` (never call `python` directly); add dependencies with `uv add`, then re-export `pipeline/requirements.txt`.
 
 ## Build and test (policy engine)
 
 ```sh
-cd policy-engine/engine
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cargo run -- --help
+cd policy-engine
+cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+scripts/demo.sh        # the daemon and the wallet on a local anvil, no root
 ```
 
 You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry (`cast`, `anvil`). Integration tests use `anvil`, which needs no faucet.
-
-## Build and test (WinSol extension)
-
-```sh
-cd extension
-npm ci && npm run build && npm test          # test includes an end-to-end run through winsol-bridge (needs cargo)
-cd bridge && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-```
 
 ## Workflows: read the skill before acting
 
@@ -70,7 +62,7 @@ cd bridge && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 | Opening a PR (only to request a merge) | `.agents/skills/create-pr/SKILL.md` |
 | Reviewing or merging a PR | `.agents/skills/merge-pr/SKILL.md` |
 | Changing docs or a README | `.agents/skills/updating-docs/SKILL.md` |
-| Adding a pipeline capability (utility, reader or sink) | `.agents/skills/adding-a-utility/SKILL.md` |
+| Adding a pipeline capability (intent, interpreter tool or reader) | `.agents/skills/adding-a-utility/SKILL.md` |
 
 Claude Code loads these automatically as skills. Other agents must open and follow the file.
 
@@ -93,7 +85,8 @@ The skills require the **humanizer** (MIT, [blader/humanizer](https://github.com
 - **Testnets only:** pinned testnets: sepolia, ephemery, hoodi, local anvil. Never add mainnet or any network that isn't pinned.
 - **Never handle private keys:**
   - Never write, log or commit a private key or seed phrase.
-  - Never pass `--private-key` to `cast`. Use Foundry keystores (`--account`).
+  - Never pass `--private-key` to `cast`. Keys live only in Foundry keystores.
+  - The one place a key is decrypted is the daemon's signing call (`daemon/sign.rs`, D74), with the keystore password the user typed on the approval card; the key is wiped when the call returns and never leaves the process.
 - **Never commit** `store.json`, keystores, `.env` files or RPC URLs that contain an API key.
 - **Never trust LLM text on the approval screen:** it is built from resolved data only.
 - **Treat a Cedar evaluation error as a denial.** Never "fix" one by loosening the policy.
