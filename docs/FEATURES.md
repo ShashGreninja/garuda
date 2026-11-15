@@ -97,8 +97,10 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
-| Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
+| zkAPI model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D107) | Access mode's only model: the local zkapi-clientd, loopback only; stands in for the real pipeline |
+| Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75, D107) | Dev mode only (`WALLET_MODE=dev`), not private; red status bar |
+| No fallback between models | Live | `llm::Backend::from_env` (D107) | A backend asked for but unusable stops the wallet; local inference is the planned fallback (I45) |
+| Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no model is set |
 | Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
-| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
+| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. With a model only, not the rule-based mock |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Planned | `f01_pipeline` | Not merged (I1, I40; pipeline I5, I6) |

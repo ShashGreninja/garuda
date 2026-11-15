@@ -1,13 +1,12 @@
-//! Groq as the pipeline's model, for testing (D75). It turns what the user typed into one
+//! The pipeline's model: the local zkapi-clientd, which pays for each call anonymously
+//! through zkAPI, or in dev mode only Groq (D75, D107). It turns what the user typed into one
 //! JSON action, which `reply` maps onto the same `Reply` the mock produces; the engine still
 //! checks everything. The model never produces admin requests: those are fixed commands
 //! (`pipeline::is_command`) that never reach it. It never sees a password.
 //!
-//! Test build: it sees the directory, the history schema and query rows (D75). The real
-//! pipeline (I36) replaces this.
+//! The real pipeline (I36) replaces this.
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -20,62 +19,135 @@ const GROQ_URL: &str = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
 const ZKAPI_BASE: &str = "http://127.0.0.1:8787/v1";
 
-#[derive(Clone)]
-pub struct Groq {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// Dev mode only (`WALLET_MODE=dev`): it sees everything the prompt holds, under an API key.
+    Groq,
+    /// The local zkapi-clientd: no key, loopback only, never through a proxy.
+    Zkapi,
+}
+
+#[derive(Clone, Debug)]
+pub struct Backend {
+    pub kind: Kind,
     url: String,
     key: Option<String>,
     pub model: String,
 }
 
-impl Groq {
-    /// `LLM_BACKEND=zkapi`: the local zkapi-clientd (no key, needs `ZKAPI_MODEL`).
-    /// Otherwise `GROQ_API_KEY`, else `~/.config/wallet/groq.key`. None: the wallet uses the mock.
-    pub fn from_env() -> Option<Groq> {
-        if std::env::var("LLM_BACKEND").ok().as_deref() == Some("zkapi") {
-            return Self::zkapi_from_env();
+impl Backend {
+    /// Access mode (the default): `LLM_BACKEND=zkapi` is the only model, the local
+    /// zkapi-clientd (`ZKAPI_BASE_URL`, `ZKAPI_MODEL`); unset means no model. Dev mode
+    /// (`WALLET_MODE=dev`) also allows Groq: `LLM_BACKEND=groq`, or unset with a key in
+    /// `GROQ_API_KEY` or `~/.config/wallet/groq.key`. A backend that was asked for but can't be
+    /// used is an error, never a quiet switch to another one (D107).
+    pub fn from_env() -> Result<Option<Backend>> {
+        Self::from_vars(
+            |k| std::env::var(k).ok(),
+            || {
+                let home = std::env::var_os("HOME")?;
+                let path = std::path::PathBuf::from(home).join(".config/wallet/groq.key");
+                std::fs::read_to_string(path).ok()
+            },
+        )
+    }
+
+    fn from_vars(
+        var: impl Fn(&str) -> Option<String>,
+        key_file: impl Fn() -> Option<String>,
+    ) -> Result<Option<Backend>> {
+        let set = |k: &str| {
+            var(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let dev = match set("WALLET_MODE").as_deref() {
+            None | Some("access") => false,
+            Some("dev") => true,
+            Some(other) => bail!("WALLET_MODE={other:?} is not a mode; use access or dev"),
+        };
+        let groq_key = || set("GROQ_API_KEY").or_else(&key_file);
+        match set("LLM_BACKEND").as_deref() {
+            Some("zkapi") => Self::zkapi(set("ZKAPI_BASE_URL"), set("ZKAPI_MODEL")).map(Some),
+            Some("groq") if !dev => {
+                bail!("Groq is for dev mode only (WALLET_MODE=dev); use LLM_BACKEND=zkapi")
+            }
+            Some("groq") => Self::groq(groq_key(), set("GROQ_MODEL"))?
+                .map(Some)
+                .context("LLM_BACKEND=groq needs GROQ_API_KEY or ~/.config/wallet/groq.key"),
+            None if dev => Self::groq(groq_key(), set("GROQ_MODEL")),
+            None => Ok(None),
+            Some(other) => bail!("LLM_BACKEND={other:?} is not a backend; use zkapi"),
         }
-        let key = std::env::var("GROQ_API_KEY").ok().or_else(|| {
-            let home = std::env::var_os("HOME")?;
-            std::fs::read_to_string(PathBuf::from(home).join(".config/wallet/groq.key")).ok()
-        })?;
-        let key = key.trim().to_string();
-        if key.is_empty()
-            || !key
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    }
+
+    fn groq(key: Option<String>, model: Option<String>) -> Result<Option<Backend>> {
+        let Some(key) = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) else {
+            return Ok(None);
+        };
+        if !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         {
-            return None;
+            bail!("the Groq key has characters a key can't have");
         }
-        let model = std::env::var("GROQ_MODEL")
-            .ok()
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_MODEL.into());
-        Some(Groq {
+        Ok(Some(Backend {
+            kind: Kind::Groq,
             url: GROQ_URL.into(),
             key: Some(key),
-            model,
+            model: model.unwrap_or_else(|| DEFAULT_MODEL.into()),
+        }))
+    }
+
+    fn zkapi(base: Option<String>, model: Option<String>) -> Result<Backend> {
+        let base = base.unwrap_or_else(|| ZKAPI_BASE.into());
+        let base = base.trim();
+        // It goes into a quoted curl config value, so nothing that could end it.
+        if base.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
+            bail!("ZKAPI_BASE_URL has characters that can't go in a curl config");
+        }
+        if !is_loopback(base) {
+            bail!(
+                "ZKAPI_BASE_URL must be the local zkapi-clientd (http://127.0.0.1, localhost or [::1]), not {base}"
+            );
+        }
+        let model = model
+            .context("LLM_BACKEND=zkapi needs ZKAPI_MODEL (a model the zkapi-clientd serves)")?;
+        Ok(Backend {
+            kind: Kind::Zkapi,
+            url: format!("{}/chat/completions", base.trim_end_matches('/')),
+            key: None,
+            model: model.trim().to_string(),
         })
     }
 
-    fn zkapi_from_env() -> Option<Groq> {
-        let base = std::env::var("ZKAPI_BASE_URL").unwrap_or_else(|_| ZKAPI_BASE.into());
-        // It goes into a quoted curl config value, so nothing that could end it.
-        if base.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
-            eprintln!("ZKAPI_BASE_URL has characters that can't go in a curl config");
-            return None;
+    /// For the status bar: `zkapi <model> at <host:port>`, or the dev-mode Groq warning.
+    pub fn label(&self) -> String {
+        match self.kind {
+            Kind::Groq => format!("DEV MODE: groq {}, not private", self.model),
+            Kind::Zkapi => {
+                let host = self.url.split_once("://").map_or("", |(_, r)| r);
+                let host = host.split('/').next().unwrap_or(host);
+                format!("zkapi {} at {host}", self.model)
+            }
         }
-        let Some(model) = std::env::var("ZKAPI_MODEL")
-            .ok()
-            .filter(|m| !m.trim().is_empty())
-        else {
-            eprintln!("LLM_BACKEND=zkapi needs ZKAPI_MODEL (a model the zkapi-clientd serves)");
-            return None;
-        };
-        Some(Groq {
-            url: format!("{}/chat/completions", base.trim_end_matches('/')),
-            key: None,
-            model,
-        })
+    }
+
+    /// The curl config for one call (read from stdin, so the key is never in `argv`).
+    fn curl_config(&self, body: &str) -> String {
+        let body = body.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut config = format!("url = \"{}\"\n", self.url);
+        if let Some(k) = &self.key {
+            config.push_str(&format!("header = \"Authorization: Bearer {k}\"\n"));
+        }
+        if self.kind == Kind::Zkapi {
+            // A loopback call stays loopback: no HTTP(S)_PROXY may carry the prompt elsewhere.
+            config.push_str("noproxy = \"*\"\n");
+        }
+        config.push_str(&format!(
+            "header = \"Content-Type: application/json\"\ndata-binary = \"{body}\"\n"
+        ));
+        config
     }
 
     pub fn chat(&self, messages: &[Value], json: bool) -> Result<String> {
@@ -83,14 +155,7 @@ impl Groq {
         if json {
             body["response_format"] = json!({"type": "json_object"});
         }
-        let body = body.to_string().replace('\\', "\\\\").replace('"', "\\\"");
-        let mut config = format!("url = \"{}\"\n", self.url);
-        if let Some(k) = &self.key {
-            config.push_str(&format!("header = \"Authorization: Bearer {k}\"\n"));
-        }
-        config.push_str(&format!(
-            "header = \"Content-Type: application/json\"\ndata-binary = \"{body}\"\n"
-        ));
+        let config = self.curl_config(&body.to_string());
         let mut tries = 0;
         let text = loop {
             let mut child = Command::new("curl")
@@ -132,6 +197,41 @@ impl Groq {
             .map(str::to_string)
             .ok_or_else(|| anyhow!("the model's reply has no message: {}", v["error"]))
     }
+}
+
+/// Whether `url` is `http(s)://` on this machine: host `127.0.0.1`, `localhost` or `[::1]`,
+/// then an optional numeric port and a path. No user info, so `http://127.0.0.1@evil` fails.
+fn is_loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(p) => (h, Some(p)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 /// The instructions for turning a request into pipeline outputs (docs/PIPELINE-OUTPUT.md
@@ -398,11 +498,13 @@ mod tests {
         }
     }
 
-    /// Calls Groq for real: `cargo test -p wallet -- --ignored` with a key set.
+    /// Calls the model for real: `cargo test -p wallet -- --ignored` with a backend set.
     #[test]
     #[ignore]
     fn live_groq_turns_a_sentence_into_a_payment() {
-        let g = Groq::from_env().expect("no Groq key");
+        let g = Backend::from_env()
+            .unwrap()
+            .expect("no model: set WALLET_MODE=dev and a Groq key, or LLM_BACKEND=zkapi");
         let dir = json!({"payers": [{"name": "savings", "address": "0x0000000000000000000000000000000000000001"}],
                          "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}]});
         let sys = json!({"role": "system", "content": system(&dir, &Value::Null, &Value::Null, Some("savings"))});
@@ -549,5 +651,97 @@ mod tests {
         ] {
             assert!(matches!(reply(bad, None), Reply::Chat(_)), "{bad}");
         }
+    }
+
+    fn backend(vars: &[(&str, &str)], key_file: Option<&str>) -> Result<Option<Backend>> {
+        Backend::from_vars(
+            |k| {
+                vars.iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            },
+            || key_file.map(str::to_string),
+        )
+    }
+
+    #[test]
+    fn access_mode_allows_only_zkapi() {
+        let z = backend(&[("LLM_BACKEND", "zkapi"), ("ZKAPI_MODEL", "m")], None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(z.kind, Kind::Zkapi);
+        assert_eq!(z.url, "http://127.0.0.1:8787/v1/chat/completions");
+        assert_eq!(z.label(), "zkapi m at 127.0.0.1:8787");
+        // No model asked for: none, even with a Groq key around.
+        let none = backend(&[("GROQ_API_KEY", "gsk_x")], Some("gsk_y")).unwrap();
+        assert!(none.is_none());
+        for bad in [
+            vec![("LLM_BACKEND", "groq"), ("GROQ_API_KEY", "gsk_x")],
+            vec![("LLM_BACKEND", "zkapi")], // no model
+            vec![("LLM_BACKEND", "openai")],
+            vec![("WALLET_MODE", "prod")],
+        ] {
+            assert!(backend(&bad, Some("gsk_y")).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn dev_mode_also_allows_groq() {
+        let dev = [("WALLET_MODE", "dev")];
+        let g = backend(&dev, Some("gsk_y\n")).unwrap().unwrap();
+        assert_eq!((g.kind, g.key.as_deref()), (Kind::Groq, Some("gsk_y")));
+        assert!(g.label().starts_with("DEV MODE"));
+        assert!(backend(&dev, None).unwrap().is_none());
+        let explicit = [("WALLET_MODE", "dev"), ("LLM_BACKEND", "groq")];
+        assert!(backend(&explicit, None).is_err(), "asked for Groq, no key");
+        let zk = [
+            ("WALLET_MODE", "dev"),
+            ("LLM_BACKEND", "zkapi"),
+            ("ZKAPI_MODEL", "m"),
+        ];
+        assert_eq!(backend(&zk, Some("k")).unwrap().unwrap().kind, Kind::Zkapi);
+    }
+
+    #[test]
+    fn zkapi_stays_on_this_machine() {
+        for ok in [
+            "http://127.0.0.1:8787/v1",
+            "http://localhost:8787",
+            "https://LOCALHOST/v1/",
+            "http://[::1]:8787/v1",
+            "http://127.0.0.1",
+        ] {
+            assert!(is_loopback(ok), "{ok}");
+        }
+        for bad in [
+            "http://evil.example/v1",
+            "http://127.0.0.1.evil.example/v1",
+            "http://127.0.0.1@evil.example/v1",
+            "http://evil.example@127.0.0.1/v1",
+            "http://127.0.0.1:80x/v1",
+            "http://127.0.0.1:/v1",
+            "http://[::1]x/v1",
+            "ftp://127.0.0.1/v1",
+            "127.0.0.1:8787",
+            "http://10.0.0.1:8787",
+        ] {
+            assert!(!is_loopback(bad), "{bad}");
+        }
+        let far = [
+            ("LLM_BACKEND", "zkapi"),
+            ("ZKAPI_MODEL", "m"),
+            ("ZKAPI_BASE_URL", "https://zkapi.example/v1"),
+        ];
+        assert!(backend(&far, None).is_err());
+        // The local call never goes through a proxy; Groq's may.
+        let z = backend(&[("LLM_BACKEND", "zkapi"), ("ZKAPI_MODEL", "m")], None)
+            .unwrap()
+            .unwrap();
+        assert!(z.curl_config("{}").contains("noproxy = \"*\""));
+        let g = backend(&[("WALLET_MODE", "dev")], Some("k"))
+            .unwrap()
+            .unwrap();
+        assert!(!g.curl_config("{}").contains("noproxy"));
+        assert!(g.curl_config("{}").contains("Bearer k"));
     }
 }

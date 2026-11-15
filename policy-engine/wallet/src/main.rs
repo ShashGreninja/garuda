@@ -45,6 +45,8 @@ fn main() -> Result<()> {
             other => bail!("unknown argument {other:?}; see --help"),
         }
     }
+    // Before anything else: a model that was asked for but can't be used stops the wallet.
+    let model = llm::Backend::from_env()?;
     let stream = UnixStream::connect(&socket).with_context(|| {
         format!(
             "connecting to the policy engine at {} (is `policy-engine daemon` running, and are you in its group?)",
@@ -63,8 +65,7 @@ fn main() -> Result<()> {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
-    let groq = llm::Groq::from_env();
-    let mut app = App::new(stream, tx, payer, groq);
+    let mut app = App::new(stream, tx, payer, model);
     app.say(
         Who::Note,
         format!(
@@ -162,7 +163,7 @@ struct App {
     ready: Option<Ready>,
     tx: mpsc::Sender<Ev>,
     /// None: the rule-based mock interprets instead.
-    groq: Option<llm::Groq>,
+    model: Option<llm::Backend>,
     /// Recent turns sent to the model with each request.
     history: Vec<Value>,
     directory: Value,
@@ -198,7 +199,7 @@ impl App {
         w: UnixStream,
         tx: mpsc::Sender<Ev>,
         payer: Option<String>,
-        groq: Option<llm::Groq>,
+        model: Option<llm::Backend>,
     ) -> App {
         App {
             w,
@@ -210,7 +211,7 @@ impl App {
             payer,
             ready: None,
             tx,
-            groq,
+            model,
             history: Vec::new(),
             directory: Value::Null,
             schema: Value::Null,
@@ -386,7 +387,7 @@ impl App {
                         self.say(Who::Note, "no files attached");
                         return Ok(true);
                     }
-                    match &self.groq {
+                    match &self.model {
                         Some(_) if !pipeline::is_command(text) => self.ask_model(text),
                         _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
                     }
@@ -399,7 +400,7 @@ impl App {
 
     /// Sends `text` to the model on a worker thread; the answer arrives as `Ev::Model`.
     fn ask_model(&mut self, text: &str) {
-        let Some(groq) = self.groq.clone() else {
+        let Some(model) = self.model.clone() else {
             return;
         };
         let mut messages = vec![json!({
@@ -422,7 +423,7 @@ impl App {
         self.thinking = true;
         let (tx, text) = (self.tx.clone(), text.to_string());
         std::thread::spawn(move || {
-            let answer = groq.chat(&messages, true).map_err(|e| format!("{e:#}"));
+            let answer = model.chat(&messages, true).map_err(|e| format!("{e:#}"));
             let _ = tx.send(Ev::Model(text, answer));
         });
     }
@@ -657,7 +658,7 @@ impl App {
                     pipeline_reads,
                 });
                 // The model's context: refreshed on every `ready` (after each change).
-                if self.groq.is_some() && pipeline_reads {
+                if self.model.is_some() && pipeline_reads {
                     self.send(Kind::Context(Ctx::Directory), |id| ToEngine::Query {
                         id,
                         query: Query::Directory,
@@ -785,7 +786,7 @@ impl App {
                     }
                     return;
                 }
-                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.groq) {
+                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.model) {
                     let messages = llm::answer_messages(question, sql, &in_eth(&data));
                     let (groq, tx) = (groq.clone(), self.tx.clone());
                     self.thinking = true;
@@ -924,15 +925,20 @@ impl App {
                 r.rpc,
                 self.payer.as_deref().unwrap_or("(no wallet)"),
                 if r.pipeline_reads { "on" } else { "off" },
-                self.groq
+                self.model
                     .as_ref()
-                    .map_or("mock pipeline".into(), |g| format!("groq {}", g.model)),
+                    .map_or("rule-based phrases".into(), llm::Backend::label),
                 if self.thinking { " · thinking…" } else { "" }
             ),
             None => " wallet · connecting…".into(),
         };
+        // Dev mode's Groq is never private: the bar says so in red.
+        let bar = match &self.model {
+            Some(m) if m.kind == llm::Kind::Groq => Color::Red,
+            _ => Color::Cyan,
+        };
         f.render_widget(
-            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
+            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(bar)),
             head,
         );
 
