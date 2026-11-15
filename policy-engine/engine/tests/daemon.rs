@@ -455,40 +455,13 @@ fn daemon_end_to_end() {
     );
     assert!(home.0.join("state/pepper").exists());
 
-    // The `wallet` intent (D105). Create: a confirm, the policy password, then the new key's
-    // password; the engine makes and encrypts the key itself.
-    let p = c.submit(json!({"intent": "wallet", "action": "create", "name": "travel"}));
-    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password));
-    let p = c.answer(&p, Answer::Yes);
-    assert!(matches!(prompt(&p), Prompt::Password { .. }));
-    let p = c.answer(&p, secret(POLICY_PASSWORD));
-    assert!(matches!(prompt(&p), Prompt::NewKeystorePassword { wallet } if wallet == "travel"));
-    assert_eq!(done(c.answer(&p, secret("short"))).1, "weak_password");
-    let p = c.submit(json!({"intent": "wallet", "action": "create", "name": "travel"}));
-    let p = c.answer(&p, Answer::Yes);
-    let p = c.answer(&p, secret(POLICY_PASSWORD));
-    let (ok, code, data) = done(c.answer(&p, secret("travel-pass-1")));
-    assert!(ok, "{code} {data}");
-    assert_eq!(data["created"], true);
-    let created: Address = data["address"].as_str().unwrap().parse().unwrap();
-    let ks = home.0.join(".foundry/keystores/travel");
-    assert_eq!(
-        std::fs::metadata(&ks).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    // Foundry reads it: the key it holds is the address the engine reported.
-    let shown = cast(&[
-        "wallet",
-        "address",
-        "--keystore",
-        ks.to_str().unwrap(),
-        "--password",
-        "travel-pass-1",
-    ]);
-    assert_eq!(shown.trim().parse::<Address>().unwrap(), created);
-    // A taken name is refused before anything is asked.
+    // The `wallet` intent (D105): `add` only, the engine never creates a user's wallet.
     let (_, code, _) =
         done(c.submit(json!({"intent": "wallet", "action": "create", "name": "travel"})));
+    assert_eq!(code, "bad_request");
+    // A taken name is refused before anything is asked.
+    let (_, code, _) =
+        done(c.submit(json!({"intent": "wallet", "action": "add", "name": "savings"})));
     assert_eq!(code, "exists");
     // Add: the client picks the file (never the model); savings' keystore again is refused
     // once its password shows which address it holds.
@@ -860,7 +833,7 @@ fn daemon_end_to_end() {
     };
     assert_eq!(done(c.query(results)).1, "unsupported");
     let (_, _, ctx) = done(c.query(Query::Context));
-    assert_eq!(ctx["wallets"], json!(["savings", "travel"]));
+    assert_eq!(ctx["wallets"], json!(["savings"]));
     assert!(
         ctx["payees"]
             .as_array()

@@ -127,7 +127,7 @@ How the wallet works. You write the whole answer once, from the message alone, a
 - checks each payee's per-payment and weekly caps; going over one needs the policy password, which the engine asks for itself;
 - shows the user an approval card for every payment and recurring schedule, built from its own data, and sends only after the user types the wallet's keystore password;
 - answers reads (status, history, insight) to the user directly; the rows never come back to you;
-- adds a wallet from a keystore file the user picks on the engine's own prompt, or creates a new one, after the policy password ("wallet"; you give only the name, never a file or a password);
+- adds a wallet from a keystore file the user picks on the engine's own prompt, after the policy password ("wallet"; you give only the name, never a file or a password);
 - switches the network after the user confirms ("network"), and answers swap, rate, mandate, deposit and tx_control with "not supported yet" for now (still write them when asked), and pays in ETH only.
 So never refuse a payment yourself over caps or balance: write it, and the engine and the user decide. A request the engine refuses doesn't stop the rest of a plan.
 
@@ -140,7 +140,7 @@ A request is one of these intents. Amounts are ETH as decimal strings, never wei
 {{"intent":"deposit","payer":null,"action":"fund","deposit":"0.1","gas":"0.01"}}   or   {{"intent":"deposit","payer":null,"action":"withdraw","amount":"0.1"|"all"}}
 {{"intent":"tx_control","action":"speed_up"|"cancel","target":"stuck"}}
 {{"intent":"network","action":"use","network":"sepolia"|"ephemery"|"hoodi","rpc":"<provider name or null>"}}
-{{"intent":"wallet","action":"add"|"create","name":"<new wallet name, lowercase>"}}   ("add": an existing keystore the user picks; "create": a new key)
+{{"intent":"wallet","action":"add","name":"<new wallet name, lowercase>"}}   (an existing keystore the user picks; the engine never creates a wallet)
 {{"intent":"status","sections":["wallets","caps","mandates","deposits","pending","settings","tags","payees","requests"]}}   (leave out sections for everything)
 {{"intent":"history","since":"7d"|"24h"|"2026-06-01"|null,"month":"2026-06"|null,"tags":["<tag>"],"payee":"<name or 0x address>"|null,"status":"pending"|"sent"|"reverted"|null}}
 {{"intent":"insight","sql":"<one SQLite SELECT over the history tables>"}}

@@ -44,9 +44,9 @@
 - **Choice:** `query schema` now also lists `receipts`, `node_errors` and `responses` (policy engine D103, PIPELINE-OUTPUT section 8), so the model may write `insight` SQL over what the chain and the engine answered. No intent or field changed, so nothing on the pipeline side needs to change.
 - **Reason:** the engine now keeps receipts, node errors and its own answers; the user asked for them to be logged and readable.
 
-### D10. A `wallet` intent for adding or creating a wallet (2026-11-15)
+### D10. A `wallet` intent for adding a wallet (2026-11-15)
 
-- **Choice:** the pipeline may emit `{"intent":"wallet","action":"add"|"create","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D105) when the user asks to add or make a wallet. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
+- **Choice:** the pipeline may emit `{"intent":"wallet","action":"add","name":"<name>"}` (PIPELINE-OUTPUT section 3, policy engine D105) when the user asks to add a wallet. There is no `create`: a request to make a new wallet gets no intent, and the user makes the key with `cast wallet new`, then adds it. Only the name: the keystore file is picked and the passwords typed on the engine's prompts. A request with a file path is refused.
 - **Reason:** the user asked for wallets to be added from a prompt, without letting the model choose which file the engine reads.
 
 ### D11. ENS names as payees (2026-11-15)

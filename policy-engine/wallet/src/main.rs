@@ -153,7 +153,7 @@ struct Modal {
     id: String,
     prompt: Prompt,
     input: Zeroizing<String>,
-    /// `NewPassword`, `NewKeystorePassword`: the first entry, waiting for the repeat.
+    /// `NewPassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
     /// `KeystoreFile`: the keystores found in `~/.foundry/keystores`, picked by number.
     files: Vec<PathBuf>,
@@ -908,36 +908,29 @@ impl App {
                     }
                 }
             }
-            (Prompt::NewPassword | Prompt::NewKeystorePassword { .. }, KeyCode::Enter) => {
-                let min = if matches!(m.prompt, Prompt::NewPassword) {
-                    4
-                } else {
-                    8
-                };
-                match m.first.take() {
-                    None if m.input.chars().count() < min => {
-                        m.note = Some(format!("Use at least {min} characters."));
-                        m.input.zeroize();
-                        None
-                    }
-                    None => {
-                        m.first = Some(std::mem::replace(
-                            &mut m.input,
-                            Zeroizing::new(String::new()),
-                        ));
-                        m.note = None;
-                        None
-                    }
-                    Some(first) if *first == *m.input => Some(Answer::Secret {
-                        secret: first.to_string(),
-                    }),
-                    Some(_) => {
-                        m.note = Some("They didn't match; start again.".into());
-                        m.input.zeroize();
-                        None
-                    }
+            (Prompt::NewPassword, KeyCode::Enter) => match m.first.take() {
+                None if m.input.chars().count() < 4 => {
+                    m.note = Some("Use at least 4 characters.".into());
+                    m.input.zeroize();
+                    None
                 }
-            }
+                None => {
+                    m.first = Some(std::mem::replace(
+                        &mut m.input,
+                        Zeroizing::new(String::new()),
+                    ));
+                    m.note = None;
+                    None
+                }
+                Some(first) if *first == *m.input => Some(Answer::Secret {
+                    secret: first.to_string(),
+                }),
+                Some(_) => {
+                    m.note = Some("They didn't match; start again.".into());
+                    m.input.zeroize();
+                    None
+                }
+            },
             (Prompt::Approve { .. }, KeyCode::Enter) if !m.edits.is_empty() => {
                 Some(Answer::Approve {
                     secret: m.input.to_string(),
@@ -1129,22 +1122,6 @@ impl App {
                     "Enter send · Esc cancel",
                 )
             }
-            Prompt::NewKeystorePassword { wallet } => (
-                " New wallet ",
-                vec![
-                    Line::raw(format!(
-                        "Choose the keystore password for \"{wallet}\". It encrypts the new key."
-                    )),
-                    Line::raw("At least 8 characters. Nobody can recover it for you."),
-                ],
-                if m.first.is_some() {
-                    "Repeat it: "
-                } else {
-                    "New password: "
-                }
-                .into(),
-                "Enter next · Esc cancel",
-            ),
             Prompt::NewPassword => (
                 " Choose the policy password ",
                 vec![

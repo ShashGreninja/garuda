@@ -219,8 +219,8 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
         }
         "wallet" => {
             let r: Wallet = serde_json::from_str(json)?;
-            if !matches!(r.action.as_str(), "add" | "create") {
-                bail!("action: {:?} must be \"add\" or \"create\"", r.action);
+            if r.action != "add" {
+                bail!("action: {:?} must be \"add\"", r.action);
             }
             let name = super::name(&r.name).context("name")?;
             super::account(&name).context("name")?;

@@ -363,9 +363,6 @@ pub enum Prompt {
     /// The `wallet` intent's `add` (D105): the user picks the Foundry keystore file for
     /// `wallet` in the client. Answer `Keystore` with the file's JSON, still encrypted.
     KeystoreFile { wallet: String },
-    /// The `wallet` intent's `create` (D105): the user chooses the new wallet's keystore
-    /// password (`Secret`, at least 8 characters; the client asks twice).
-    NewKeystorePassword { wallet: String },
     /// No policy password is set yet: choose one (`Secret`, at least 4 characters).
     NewPassword,
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,

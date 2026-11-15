@@ -1067,18 +1067,6 @@ pub(crate) fn add_payer(
     }
     let address =
         address.ok_or_else(|| stop("wrong_password", "three wrong keystore passwords"))?;
-    install_payer(store, &name, &bytes, address)
-}
-
-/// Writes the keystore (encrypted, 0600, never over an existing file) into the engine's
-/// keystore directory and adds the wallet to `store.data`. The caller saves the store.
-pub(crate) fn install_payer(
-    store: &mut Store,
-    name: &str,
-    bytes: &[u8],
-    address: Address,
-) -> Result<Payer, Stop> {
-    let name = name.to_string();
     if let Some(p) = store.data.payers.iter().find(|p| p.address == address) {
         return Err(stop(
             "exists",
@@ -1098,7 +1086,7 @@ pub(crate) fn install_payer(
         .mode(0o600)
         .open(&path)
         .with_context(|| format!("writing {}", path.display()))?;
-    std::io::Write::write_all(&mut f, bytes).map_err(anyhow::Error::from)?;
+    std::io::Write::write_all(&mut f, &bytes).map_err(anyhow::Error::from)?;
     let payer = Payer {
         name: name.clone(),
         address,

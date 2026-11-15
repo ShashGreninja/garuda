@@ -1,6 +1,6 @@
 {
   "intent": "wallet",
   "requested_at": 1794571200,
-  "action": "create",
+  "action": "add",
   "name": "travel"
 }
