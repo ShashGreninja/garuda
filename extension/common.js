@@ -12,13 +12,24 @@ function el(tag, cls, text) {
 
 function icon(id, size) {
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("width", String(size || 14));
-    svg.setAttribute("height", String(size || 14));
+    svg.setAttribute("width", String(size || 16));
+    svg.setAttribute("height", String(size || 16));
     svg.setAttribute("aria-hidden", "true");
     const use = document.createElementNS(SVG_NS, "use");
     use.setAttribute("href", "#" + id);
     svg.append(use);
     return svg;
+}
+
+/** An icon-only button with an accessible name and a tooltip. */
+function iconBtn(id, label, fn, size) {
+    const b = el("button", "icon-btn");
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.dataset.tip = label;
+    b.append(icon(id, size || 16));
+    if (fn) b.onclick = fn;
+    return b;
 }
 
 const orDash = (v) => (v === null || v === undefined || v === "" ? "-" : String(v));
@@ -49,20 +60,31 @@ function statusChip(status) {
     return chip(st.replace(/_/g, " ") || "-", kind);
 }
 
-/** A card the engine built, with the corner brackets and the "Wallet engine" tab. */
+/** A card the engine built from resolved wallet data. The header says so; assistant text never uses this. */
 function engineCard(title, chipEl, refused) {
     const wrap = el("div", "msg engine");
     const card = el("div", "card" + (refused ? " refused" : ""));
     const head = el("div", "card-head");
-    head.append(el("span", "title", title));
+    const ico = el("span", "ico");
+    ico.append(icon(refused ? "close" : "shield", 14));
+    head.append(ico, el("span", "title", title));
     if (chipEl) head.append(chipEl);
     const body = el("div", "card-body");
     card.append(head, body);
     wrap.append(card);
-    const tab = el("span", "tag-engine");
-    tab.append(icon("lock", 10), document.createTextNode("Wallet engine"));
-    wrap.append(tab);
     return { wrap, card, body, head };
+}
+
+/** Copy text and show a brief confirmation on the button that asked. */
+async function copyText(text, btn) {
+    try { await navigator.clipboard.writeText(text); } catch { return false; }
+    if (btn) {
+        const old = btn.firstChild;
+        btn.replaceChildren(icon("check", 15));
+        btn.classList.add("done");
+        setTimeout(() => { btn.replaceChildren(old); btn.classList.remove("done"); }, 1400);
+    }
+    return true;
 }
 
 /** 0x + 40 hex: the ends are emphasised because those are the characters people check. */
@@ -78,6 +100,22 @@ function addressEl(addr) {
 }
 
 const short = (addr) => (/^0x[0-9a-fA-F]{40}$/.test(String(addr)) ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : orDash(addr));
+
+/** A short address with copy and show-full controls. Long values wrap instead of breaking the layout. */
+function addrChip(addr) {
+    const w = el("span", "addr-chip");
+    const t = String(addr || "");
+    const a = el("span", "a", short(t));
+    w.append(a);
+    if (/^0x[0-9a-fA-F]{40}$/.test(t)) {
+        let full = false;
+        w.append(
+            iconBtn("copy", "Copy address", function () { copyText(t, this); }, 14),
+            iconBtn("expand", "Show full address", () => { full = !full; a.textContent = full ? t : short(t); }, 14)
+        );
+    }
+    return w;
+}
 
 /** `done.code` in plain words. Unknown codes are shown as a refusal, never as success. */
 const CODE_WORDS = {
@@ -141,13 +179,7 @@ function txRow(hash, network) {
     } else {
         v.append(document.createTextNode(label));
     }
-    const b = el("button", "btn sm", "Copy");
-    b.type = "button";
-    b.onclick = async () => {
-        try { await navigator.clipboard.writeText(hash); b.textContent = "Copied"; } catch { b.textContent = "Copy failed"; }
-        setTimeout(() => { b.textContent = "Copy"; }, 1500);
-    };
-    v.append(b);
+    v.append(iconBtn("copy", "Copy transaction hash", function () { copyText(hash, this); }, 14));
     r.append(v);
     return r;
 }

@@ -64,6 +64,10 @@ struct Shared {
     text: String,
     /// The files the user attached to this turn; only a `pay` request takes them (ENGINE-SOCKET).
     attach: Vec<Value>,
+    /// Conversation context for the pipeline child, sent with the next `user_text` (a chat was opened).
+    reset: Option<Vec<Value>>,
+    /// The wallet the user picked in the panel: the default payer when a request names none.
+    wallet: Option<String>,
 }
 
 fn log(msg: &str) {
@@ -360,6 +364,42 @@ fn parse_attachments(m: &Value) -> Result<Vec<Value>, &'static str> {
     Ok(out)
 }
 
+/// The panel's chosen wallet, as a name under the engine's name rules. The engine still checks it exists.
+fn parse_wallet(m: &Value) -> Option<String> {
+    m["wallet"]
+        .as_str()
+        .map(str::trim)
+        .filter(|w| plain_name(w, true))
+        .map(str::to_string)
+}
+
+const MAX_HISTORY: usize = 10;
+const MAX_HISTORY_TEXT: usize = 2000;
+
+/// The last few turns of the chat the user opened, so the assistant continues that conversation and
+/// not another. Only roles and plain text; the pipeline treats it as it treats its own history.
+fn parse_history(m: &Value) -> Result<Vec<Value>, &'static str> {
+    let Some(list) = m.get("history") else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = list.as_array() else {
+        return Err("The history wasn't valid.");
+    };
+    if list.len() > MAX_HISTORY {
+        return Err("The history was too long.");
+    }
+    let mut out = Vec::new();
+    for h in list {
+        let role = h["role"].as_str().unwrap_or("");
+        let content = h["content"].as_str().unwrap_or("");
+        if !matches!(role, "user" | "assistant") || content.is_empty() {
+            return Err("The history wasn't valid.");
+        }
+        out.push(json!({"role": role, "content": clip(content, MAX_HISTORY_TEXT)}));
+    }
+    Ok(out)
+}
+
 /* ---------- engine side ---------- */
 
 fn send_engine(s: &mut Shared, v: &Value) -> Result<(), String> {
@@ -509,12 +549,17 @@ fn handle_child_line(line: &str, sh: &Sh) {
                 write_child(&mut s, &out);
                 return;
             }
+            to_chrome(&json!({"type":"stage","re":s.uid,"stage":"context"}));
             let q = json!({"type":"query","id":format!("p:{id}"),"query":v["query"].clone()});
             if let Err(e) = send_engine(&mut s, &q) {
                 log(&e);
             }
         }
         "llm" => {
+            {
+                let s = sh.lock().unwrap();
+                to_chrome(&json!({"type":"stage","re":s.uid,"stage":"model"}));
+            }
             let sh2 = sh.clone();
             let raw = line.as_bytes().to_vec();
             std::thread::spawn(move || {
@@ -624,6 +669,10 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             wipe(&mut m);
             r?;
         }
+        "reset" => match parse_history(&m) {
+            Ok(h) => s.reset = Some(h),
+            Err(e) => notice(&id, e),
+        },
         "action" => {
             if s.busy.is_some() {
                 notice(&id, "Finish what is open first.");
@@ -671,6 +720,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     return Ok(());
                 }
             };
+            let wallet = parse_wallet(&m);
             if let Err(e) = ensure_child(sh, &mut s) {
                 log(&e);
                 notice(&id, "The assistant is not available.");
@@ -679,7 +729,15 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             s.uid = id.clone();
             s.text = text.clone();
             s.attach = attach;
-            write_child(&mut s, &json!({"type":"user_text","id":id,"text":text}));
+            s.wallet = wallet;
+            if let Some(h) = s.reset.take() {
+                write_child(&mut s, &json!({"type":"reset","history":h}));
+            }
+            let mut turn = json!({"type":"user_text","id":id,"text":text});
+            if let Some(w) = s.wallet.clone() {
+                turn["wallet"] = json!(w);
+            }
+            write_child(&mut s, &turn);
         }
         other => {
             log(&format!("refused a browser message of type {other:?}"));
@@ -707,6 +765,8 @@ fn run() -> anyhow::Result<String> {
         uid: String::new(),
         text: String::new(),
         attach: Vec::new(),
+        reset: None,
+        wallet: None,
     }));
 
     let sh_engine = sh.clone();
@@ -890,6 +950,37 @@ mod tests {
         let two = json!({"attachments":[{"filename":"a","content":big.clone()},{"filename":"b","content":big}]});
         assert!(a(two).is_err());
         assert!(a(json!({"attachments":"x"})).is_err());
+    }
+
+    #[test]
+    fn history_is_a_few_plain_turns() {
+        let h = |v: Value| parse_history(&v);
+        assert!(h(json!({})).unwrap().is_empty());
+        let ok = h(json!({"history":[{"role":"user","content":"hi","x":1},{"role":"assistant","content":"hello"}]})).unwrap();
+        assert_eq!(ok[0], json!({"role":"user","content":"hi"}));
+        assert!(h(json!({"history":[{"role":"system","content":"x"}]})).is_err());
+        assert!(h(json!({"history":[{"role":"user","content":""}]})).is_err());
+        assert!(h(json!({"history":"x"})).is_err());
+        let many: Vec<Value> = (0..11)
+            .map(|_| json!({"role":"user","content":"a"}))
+            .collect();
+        assert!(h(json!({ "history": many })).is_err());
+        let long = "a".repeat(5000);
+        let c = h(json!({"history":[{"role":"user","content":long}]})).unwrap();
+        assert_eq!(c[0]["content"].as_str().unwrap().len(), 2000);
+    }
+
+    #[test]
+    fn the_chosen_wallet_follows_the_name_rules() {
+        let w = |v: Value| parse_wallet(&v);
+        assert_eq!(w(json!({"wallet":" savings "})), Some("savings".into()));
+        assert_eq!(w(json!({"wallet":"work 2"})), Some("work 2".into()));
+        assert_eq!(w(json!({"wallet":"Savings"})), None);
+        assert_eq!(w(json!({"wallet":"a.b"})), None);
+        assert_eq!(w(json!({"wallet":"../x"})), None);
+        assert_eq!(w(json!({"wallet":""})), None);
+        assert_eq!(w(json!({"wallet": 7})), None);
+        assert_eq!(w(json!({})), None);
     }
 
     #[test]
