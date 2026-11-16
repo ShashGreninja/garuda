@@ -122,6 +122,7 @@ Under the wallet, model settings, the default wallet and the safety level come f
 | `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same as P-LLM / `http://127.0.0.1:11434` | Local models |
 | `PIPELINE_LOCAL_TIMEOUT` / `PIPELINE_CLOUD_TIMEOUT` | `60` / `90` | Seconds per model call |
 | `QLLM_NUM_CTX` | `16384` | Ollama context size for the Q-LLM |
+| `PLLM_NUM_CTX` | `16384` | Ollama context size for the P-LLM; its system prompt and catalog alone are about 7100 tokens |
 | `PIPELINE_DEFAULT_PAYER` | none | Wallet used when the user names none (else the only wallet) |
 | `PIPELINE_INTERPRETER_TIMEOUT` | `600` | Seconds before the interpreter process is killed |
 | `PIPELINE_INJECTION_LEVEL` | `medium` | Document safety level: `easy`, `medium` or `hard` |

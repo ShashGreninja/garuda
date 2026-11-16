@@ -120,6 +120,7 @@ class Settings:
     local_timeout: float = 60.0
     remote: dict[str, Endpoint] = field(default_factory=dict)
     qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
+    pllm_num_ctx: int = 16384    # local P-LLM context (tokens): the system prompt and catalog alone are ~7000
     default_payer: str | None = None
     engine_socket: str = "/run/policy-engine/engine.sock"
     network: str = "sepolia"
@@ -234,6 +235,7 @@ class Settings:
             remote={"openrouter": Endpoint(OPENROUTER_BASE_URL, SecretStr(key),
                                            _float("PIPELINE_CLOUD_TIMEOUT", 90.0))} if cloud else {},
             qllm_num_ctx=int(_float("QLLM_NUM_CTX", 16384)),
+            pllm_num_ctx=int(_float("PLLM_NUM_CTX", 16384)),
             default_payer=(e("PIPELINE_DEFAULT_PAYER") or "").strip().lower() or None,
             engine_socket=e("POLICY_ENGINE_SOCKET") or cls.engine_socket,
             network=(e("PIPELINE_NETWORK") or "sepolia").strip().lower(),

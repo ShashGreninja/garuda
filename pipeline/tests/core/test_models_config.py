@@ -324,6 +324,22 @@ def test_default_factory_builds_both_kinds():
     assert type(groq).__name__ == "ChatOpenAI" and not groq.extra_body
 
 
+def test_local_pllm_gets_its_context_and_a_grammar_safe_schema():
+    """D60: llama.cpp refuses `char{0,6000}`, and the P-LLM's prompt doesn't fit Ollama's default 4096."""
+    bounded = {"type": "object", "properties": {
+        "script": {"type": "string", "maxLength": 6000, "minLength": 1},
+        "xs": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "string", "enum": ["a"]}}},
+        "required": ["script"], "additionalProperties": False}
+    s = Settings.from_config(_with(("remote", "groq"), {"base_url": "https://api.groq.com/openai/v1"}))
+    local = models.default_factory(s)(s.pllm.primary, "pllm", bounded, 5)
+    assert local.num_ctx == 16384
+    assert local.format == {"type": "object", "properties": {
+        "script": {"type": "string"},
+        "xs": {"type": "array", "items": {"type": "string", "enum": ["a"]}}},
+        "required": ["script"], "additionalProperties": False}
+    assert bounded["properties"]["script"]["maxLength"] == 6000      # the caller's schema is untouched
+
+
 # ---- misc ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text,obj", [
