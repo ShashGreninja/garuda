@@ -15,8 +15,16 @@ use crate::fmt;
 /// Payments that count as spent: the same rule the model is given for `insight`.
 const SPENT: &str = "status IN ('sent','confirmed')";
 
+/// `AND <col> = '<payer>'`: only the default wallet's payments, or every wallet's when there
+/// is none. The name is quoted SQL-style, so a quote in it can't end the string.
+fn of(payer: Option<&str>, col: &str) -> String {
+    payer.map_or_else(String::new, |p| {
+        format!(" AND {col} = '{}'", p.replace('\'', "''"))
+    })
+}
+
 /// One row: payments and ETH (in gwei) today, in the last 7 days, and in the 7 days before.
-pub fn stats_sql(chain_id: u64) -> String {
+pub fn stats_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT \
          COUNT(CASE WHEN occurred_at >= unixepoch('now','start of day') THEN 1 END) AS today_n, \
@@ -24,28 +32,31 @@ pub fn stats_sql(chain_id: u64) -> String {
          COUNT(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN 1 END) AS week_n, \
          COALESCE(SUM(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN amount_gwei END), 0) AS week_gwei, \
          COALESCE(SUM(CASE WHEN occurred_at < unixepoch('now','-7 days') THEN amount_gwei END), 0) AS prev_gwei \
-         FROM transactions WHERE {SPENT} AND chain_id = {chain_id} \
-         AND occurred_at >= unixepoch('now','-14 days')"
+         FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{} \
+         AND occurred_at >= unixepoch('now','-14 days')",
+        of(payer, "payer_wallet_name")
     )
 }
 
 /// ETH (gwei) and payments per UTC day, for today and the 6 days before.
-pub fn days_sql(chain_id: u64) -> String {
+pub fn days_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT date(occurred_at, 'unixepoch') AS day, COALESCE(SUM(amount_gwei), 0) AS sent_gwei, \
-         COUNT(*) AS n FROM transactions WHERE {SPENT} AND chain_id = {chain_id} \
-         AND occurred_at >= unixepoch('now','-6 days','start of day') GROUP BY day ORDER BY day"
+         COUNT(*) AS n FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{} \
+         AND occurred_at >= unixepoch('now','-6 days','start of day') GROUP BY day ORDER BY day",
+        of(payer, "payer_wallet_name")
     )
 }
 
 /// The tags spent on most in the last 7 days.
-pub fn tags_sql(chain_id: u64) -> String {
+pub fn tags_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT tt.tag_id AS tag, COALESCE(SUM(t.amount_gwei), 0) AS sent_gwei \
          FROM transactions t JOIN transaction_tags tt ON tt.tx_id = t.tx_id \
-         WHERE t.{SPENT} AND t.chain_id = {chain_id} \
+         WHERE t.{SPENT} AND t.chain_id = {chain_id}{} \
          AND t.occurred_at >= unixepoch('now','-7 days') \
-         GROUP BY tt.tag_id ORDER BY sent_gwei DESC LIMIT 6"
+         GROUP BY tt.tag_id ORDER BY sent_gwei DESC LIMIT 6",
+        of(payer, "t.payer_wallet_name")
     )
 }
 
@@ -346,11 +357,16 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
     };
     f.render_widget(tile("By tag, last 7 days", tag_lines), by_tag);
 
-    let mut latest = crate::panel::history_lines(h.rows);
+    // Only the default wallet's payments and mandates.
+    let mine = |v: &Value, k: &str| match (v.as_array(), h.payer) {
+        (Some(l), Some(p)) => Value::Array(l.iter().filter(|r| r[k] == p).cloned().collect()),
+        _ => v.clone(),
+    };
+    let mut latest = crate::panel::history_lines(&mine(h.rows, "payerWalletName"));
     latest.truncate(recent.height.saturating_sub(2) as usize);
     f.render_widget(tile("Latest payments", latest), recent);
     let list = if h.reads {
-        mandate_lines(h.mandates)
+        mandate_lines(&serde_json::json!({"mandates": mine(&h.mandates["mandates"], "payer")}))
     } else {
         no_reads()
     };
@@ -409,7 +425,8 @@ mod tests {
     fn home_draws_with_and_without_reads() {
         let stats = json!({"rows": [[1, 10_000_000, 3, 50_000_000, 20_000_000]]});
         let mandates = json!({"mandates": [{"id": 1000001, "payee": "vinay", "amount_eth": "0.01",
-            "every": "week", "count": 4, "paid": 1, "status": "active", "next_due": "2026-11-20"}]});
+            "every": "week", "count": 4, "paid": 1, "status": "active", "next_due": "2026-11-20",
+            "payer": "savings"}, {"id": 1000002, "payee": "rahul", "payer": "travel"}]});
         let screen = |reads: bool| {
             let mut t =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -442,6 +459,15 @@ mod tests {
             s.contains("● #1000001 vinay 0.01 ETH/week · 1/4 · next") && s.contains("2026-11-20"),
             "{s}"
         );
+        assert!(!s.contains("#1000002"), "another wallet's mandate: {s}");
         assert!(screen(false).contains("allow reads"));
+    }
+
+    #[test]
+    fn home_queries_only_the_default_wallet() {
+        let q = stats_sql(1, Some("travel"));
+        assert!(q.contains("AND payer_wallet_name = 'travel'"), "{q}");
+        assert!(tags_sql(1, Some("o'x")).contains("t.payer_wallet_name = 'o''x'"));
+        assert!(!days_sql(1, None).contains("payer_wallet_name"));
     }
 }

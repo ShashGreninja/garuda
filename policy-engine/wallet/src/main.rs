@@ -11,6 +11,7 @@ mod llm;
 mod look;
 mod panel;
 mod pipeline;
+mod prefs;
 mod strength;
 mod table;
 
@@ -77,8 +78,9 @@ fn main() -> Result<()> {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
-    let groq = llm::Groq::from_env();
-    let mut app = App::new(stream, tx, payer, groq);
+    let mut app = App::new(stream, tx, payer, None);
+    app.models = (app.config.as_deref()).map_or_else(llm::Models::default, llm::Models::load);
+    app.apply_models();
     app.say(
         Who::Note,
         format!(
@@ -189,6 +191,8 @@ enum Ctx {
     TagSpend,
     /// `mandates`, for the Home screen's list.
     Mandates,
+    /// `status settings`, for the Preferences card.
+    Settings,
 }
 
 /// The two screens: Home (balance, activity, charts) and the chat.
@@ -290,7 +294,28 @@ enum Click {
     View(panel::View),
     /// A payment on the approval card: select it.
     Payment(usize),
+    /// The network badge in the header: open or close the network list.
+    Chain,
+    /// The wallet's name in the header: open the list of wallets.
+    Payer,
+    /// A row in the open list.
+    Pick(usize),
+    /// The ⚙ tab in the header: the Preferences card.
+    Prefs,
+    /// A row of that card.
+    Pref(usize),
 }
+
+/// The lists that drop down from the header.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Menu {
+    Net,
+    Wallet,
+}
+
+/// The pinned networks the header's list offers; picking one runs `network <name>`, which
+/// the engine confirms before it switches.
+const NETWORKS: [&str; 4] = ["anvil", "sepolia", "ephemery", "hoodi"];
 
 /// Where things were drawn in the last frame, for the mouse.
 #[derive(Default)]
@@ -304,6 +329,9 @@ struct Hits {
     screen: ratatui::buffer::Buffer,
     /// The inside of each box (chat, side panel, Home's tiles): a drag selects within one.
     boxes: Vec<Rect>,
+    /// The network badge and the wallet's name, for the lists that drop down under them.
+    chain: Rect,
+    payer: Rect,
 }
 
 impl Hits {
@@ -320,6 +348,7 @@ struct Ready {
     chain_id: u64,
     rpc: String,
     pipeline_reads: bool,
+    watchdog: bool,
 }
 
 struct App {
@@ -366,13 +395,28 @@ struct App {
     mouse: Option<(u16, u16)>,
     /// A drag selection: the box it stays in, where it started and where it is now.
     sel: Option<(Rect, Pos, Pos)>,
+    /// A list open under the header (networks or wallets), with the highlighted row.
+    menu: Option<(Menu, usize)>,
+    /// The Preferences card, open.
+    prefs: Option<prefs::Prefs>,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
+    /// The engine's wallets, from the last `ready`.
+    payers: Vec<String>,
     ready: Option<Ready>,
     tx: mpsc::Sender<Ev>,
-    /// None: the rule-based mock interprets instead.
-    groq: Option<llm::Groq>,
+    /// The Planner (P-LLM), which turns a prompt into requests; None: the rule-based mock
+    /// interprets instead.
+    planner: Option<llm::Llm>,
+    /// The Extractor (Q-LLM), which answers a question from query rows; None: the rows are
+    /// shown as they are.
+    extractor: Option<llm::Llm>,
+    /// The saved choice of both (`models.json`), and why either can't run.
+    models: llm::Models,
+    model_errs: [Option<String>; 2],
+    /// `~/.config/wallet`, where they and the keys are saved.
+    config: Option<PathBuf>,
     /// Recent turns sent to the model with each request.
     history: Vec<Value>,
     directory: Value,
@@ -424,7 +468,7 @@ impl App {
         w: UnixStream,
         tx: mpsc::Sender<Ev>,
         payer: Option<String>,
-        groq: Option<llm::Groq>,
+        planner: Option<llm::Llm>,
     ) -> App {
         App {
             w,
@@ -456,12 +500,19 @@ impl App {
             mouse_on: std::env::var("WALLET_MOUSE").map_or(true, |v| v != "off"),
             mouse: None,
             sel: None,
+            menu: None,
+            prefs: None,
             modal: None,
             pending: HashMap::new(),
             payer,
+            payers: Vec::new(),
             ready: None,
             tx,
-            groq,
+            extractor: planner.clone(),
+            planner,
+            models: llm::Models::default(),
+            model_errs: [None, None],
+            config: llm::config_dir(),
             history: Vec::new(),
             directory: Value::Null,
             schema: Value::Null,
@@ -554,6 +605,15 @@ impl App {
         {
             return;
         }
+        if self.prefs.is_some() {
+            let request =
+                json!({"intent": "status", "sections": ["settings"], "requested_at": now()});
+            self.send(Kind::Context(Ctx::Settings), |id| ToEngine::Submit {
+                id,
+                request,
+                attachments: vec![],
+            });
+        }
         self.send(Kind::Context(Ctx::History), |id| ToEngine::Query {
             id,
             query: Query::Log {
@@ -567,10 +627,11 @@ impl App {
             },
         });
         let chain = self.ready.as_ref().map_or(0, |r| r.chain_id);
+        let payer = self.payer.as_deref();
         for (ctx, sql) in [
-            (Ctx::Stats, home::stats_sql(chain)),
-            (Ctx::Days, home::days_sql(chain)),
-            (Ctx::TagSpend, home::tags_sql(chain)),
+            (Ctx::Stats, home::stats_sql(chain, payer)),
+            (Ctx::Days, home::days_sql(chain, payer)),
+            (Ctx::TagSpend, home::tags_sql(chain, payer)),
         ] {
             self.send(Kind::Context(ctx), |id| ToEngine::Query {
                 id,
@@ -656,6 +717,19 @@ impl App {
         if std::mem::take(&mut self.keys_help) {
             return Ok(true);
         }
+        if let Some((m, i)) = self.menu {
+            let last = self.menu_rows(m).len().saturating_sub(1);
+            match k.code {
+                KeyCode::Up => self.menu = Some((m, i.saturating_sub(1))),
+                KeyCode::Down => self.menu = Some((m, (i + 1).min(last))),
+                KeyCode::Enter => return Ok(self.pick(m, i)),
+                _ => self.menu = None,
+            }
+            return Ok(true);
+        }
+        if self.prefs.is_some() {
+            return Ok(self.prefs_key(k));
+        }
         if self.attach.is_some() {
             self.attach_key(k);
             return Ok(true);
@@ -696,6 +770,7 @@ impl App {
                 self.nav.forward();
             }
             KeyCode::F(1) => self.nav.go(Screen::Home),
+            KeyCode::F(6) => self.open_prefs(0),
             KeyCode::Left if ctrl => e.word_left(),
             KeyCode::Right if ctrl => e.word_right(),
             KeyCode::Left => e.left(),
@@ -847,12 +922,28 @@ impl App {
         if std::mem::take(&mut self.keys_help) || self.attach.is_some() {
             return;
         }
+        // With a list open, a click picks from it or closes it.
+        if let Some((m, _)) = self.menu.take() {
+            if let Some(Click::Pick(i)) = hit {
+                self.pick(m, i);
+            }
+            return;
+        }
         if let Some(m) = &mut self.modal {
             if let (Some(Click::Payment(i)), Prompt::Approve { card, .. }) = (hit, &m.prompt)
                 && i < card.payments.len()
                 && m.tag_input.is_none()
             {
                 m.sel = i;
+            }
+            return;
+        }
+        // With the Preferences card open, a click picks a row or closes it.
+        if let Some(p) = &mut self.prefs {
+            match hit {
+                Some(Click::Pref(i)) if i != p.row => (p.row, p.staged) = (i, None),
+                Some(Click::Pref(_)) => {}
+                _ => self.prefs = None,
             }
             return;
         }
@@ -865,7 +956,17 @@ impl App {
                 self.nav.forward();
             }
             Some(Click::View(v)) => (self.panel, self.view) = (true, v),
-            Some(Click::Key(_) | Click::Payment(_)) => {}
+            Some(Click::Chain) if self.ready.is_some() => self.open_menu(Menu::Net),
+            Some(Click::Payer) if !self.payers.is_empty() => self.open_menu(Menu::Wallet),
+            Some(Click::Prefs) => self.open_prefs(0),
+            Some(
+                Click::Key(_)
+                | Click::Payment(_)
+                | Click::Chain
+                | Click::Payer
+                | Click::Pick(_)
+                | Click::Pref(_),
+            ) => {}
             None => self.click_text(x, y),
         }
     }
@@ -975,6 +1076,95 @@ impl App {
         );
     }
 
+    /// A list's rows (name, whether it is the current one), for drawing and picking.
+    fn menu_rows(&self, m: Menu) -> Vec<(String, bool)> {
+        match m {
+            Menu::Net => {
+                let now = self.ready.as_ref().map_or("", |r| r.network.as_str());
+                (NETWORKS.iter())
+                    .map(|n| (n.to_string(), *n == now))
+                    .collect()
+            }
+            Menu::Wallet => (self.payers.iter())
+                .map(|p| (p.clone(), self.payer.as_ref() == Some(p)))
+                .collect(),
+        }
+    }
+
+    /// Opens a list on its current row.
+    fn open_menu(&mut self, m: Menu) {
+        let rows = self.menu_rows(m);
+        if rows.is_empty() {
+            self.flash("No wallet yet. Add one: add wallet <name> <keystore file>");
+            return;
+        }
+        let at = rows.iter().position(|(_, now)| *now);
+        self.menu = Some((m, at.unwrap_or(0)));
+    }
+
+    /// A row picked from a header list. False to quit.
+    fn pick(&mut self, m: Menu, i: usize) -> bool {
+        self.menu = None;
+        let Some((name, now)) = self.menu_rows(m).into_iter().nth(i) else {
+            return true;
+        };
+        match m {
+            Menu::Net if now => self.flash(format!("Already on {name}.")),
+            // The same as typing `network <name>`, so the engine still confirms it.
+            Menu::Net => return self.run_command(&format!("network {name}")),
+            Menu::Wallet => self.set_payer(&name),
+        }
+        true
+    }
+
+    /// Runs `cmd` as if typed, keeping the draft in the prompt box. False to quit.
+    fn run_command(&mut self, cmd: &str) -> bool {
+        let draft = self.editor.take();
+        self.editor.set(cmd);
+        let go_on = self.enter();
+        self.editor.set(&draft);
+        go_on
+    }
+
+    /// Makes `name` the default wallet for this session: payments that name no wallet come
+    /// from it, and Home shows it. Each card still shows the paying wallet.
+    fn set_payer(&mut self, name: &str) {
+        let Some(p) = (self.payers.iter()).find(|p| p.eq_ignore_ascii_case(name.trim())) else {
+            let names = self.payers.join(", ");
+            self.flash(if names.is_empty() {
+                "No wallet yet. Add one: add wallet <name> <keystore file>".to_string()
+            } else {
+                format!("No wallet called {:?}. Yours: {names}.", name.trim())
+            });
+            return;
+        };
+        if self.payer.as_ref() == Some(p) {
+            self.flash(format!("{p} is already the default wallet."));
+            return;
+        }
+        let p = p.clone();
+        self.flash(format!("Default wallet: {p}, until the wallet closes."));
+        self.payer = Some(p);
+        (self.stats, self.days, self.tag_spend) = (Value::Null, Value::Null, Value::Null);
+        self.refresh();
+    }
+
+    /// Builds the Planner and the Extractor from `self.models`, keeping why either can't run
+    /// for the Preferences card. The model's context is fetched again for a new Planner.
+    fn apply_models(&mut self) {
+        let Some(dir) = &self.config else {
+            self.model_errs = [Some("no HOME".into()), Some("no HOME".into())];
+            return;
+        };
+        let (p, e) = self.models.clients(dir);
+        self.model_errs = [p.as_ref().err().cloned(), e.as_ref().err().cloned()];
+        let had = self.planner.is_some();
+        (self.planner, self.extractor) = (p.ok(), e.ok());
+        if self.planner.is_some() != had && self.ready.is_some() {
+            self.hello();
+        }
+    }
+
     /// Shows `text` in the footer for a few seconds, without adding it to the chat.
     fn flash(&mut self, text: impl Into<String>) {
         self.flash = Some((Instant::now(), text.into()));
@@ -1004,6 +1194,27 @@ impl App {
             }
             "/chat" => {
                 self.nav.go(Screen::Chat);
+                return true;
+            }
+            "/prefs" | "/preferences" | "/settings" => {
+                self.open_prefs(0);
+                return true;
+            }
+            "/wallet" | "use wallet" => {
+                self.open_menu(Menu::Wallet);
+                return true;
+            }
+            t if t.starts_with("use wallet ") => {
+                self.set_payer(text.get(11..).unwrap_or_default());
+                return true;
+            }
+            // The chat and the turns the model is sent; the engine keeps its own records.
+            "/clear" => {
+                self.log.clear();
+                self.history.clear();
+                (self.chat_back, self.sel) = (0, None);
+                self.nav.go(Screen::Chat);
+                self.flash("Chat cleared.");
                 return true;
             }
             _ => {}
@@ -1107,7 +1318,7 @@ impl App {
             self.strike(format!("This message {why}, so it was not sent."));
             return true;
         }
-        match &self.groq {
+        match &self.planner {
             Some(_) if !pipeline::is_command(text) => self.ask_model(text),
             _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
         }
@@ -1191,7 +1402,7 @@ impl App {
 
     /// Sends `text` to the model on a worker thread; the answer arrives as `Ev::Model`.
     fn ask_model(&mut self, text: &str) {
-        let Some(groq) = self.groq.clone() else {
+        let Some(groq) = self.planner.clone() else {
             return;
         };
         let mut messages = vec![json!({
@@ -1295,6 +1506,7 @@ impl App {
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
             Reply::Admin(op) => self.send(Kind::Admin, |id| ToEngine::Admin { id, op }),
+            Reply::Pref { name, value } => self.stage_pref(&name, &value),
             Reply::Networks => self.send(Kind::Networks, |id| ToEngine::Hello {
                 id,
                 version: engine_proto::VERSION,
@@ -1438,7 +1650,9 @@ impl App {
                     let text = show_networks(&network, &networks);
                     self.say(Who::Wallet, text);
                 }
-                if self.payer.is_none() {
+                // The default wallet: `--payer`, a `use wallet` pick, else the first one. One
+                // that was removed falls back to the first.
+                if self.payer.as_ref().is_none_or(|p| !payers.contains(p)) {
                     self.payer = payers.first().cloned();
                 }
                 if self.ready.is_none() {
@@ -1463,14 +1677,24 @@ impl App {
                         );
                     }
                 }
+                // Another chain: the old balances are wrong there, so drop them ("… ETH")
+                // and read the new ones now rather than at the next `BALANCE_EVERY`.
+                if (self.ready.as_ref())
+                    .is_some_and(|r| (&r.network, r.chain_id) != (&network, chain_id))
+                {
+                    self.wallets = Value::Null;
+                    self.balance_at = None;
+                }
+                self.payers = payers;
                 self.ready = Some(Ready {
                     network,
                     chain_id,
                     rpc,
                     pipeline_reads,
+                    watchdog,
                 });
                 // The model's context: refreshed on every `ready` (after each change).
-                if self.groq.is_some() && pipeline_reads {
+                if self.planner.is_some() && pipeline_reads {
                     self.send(Kind::Context(Ctx::Directory), |id| ToEngine::Query {
                         id,
                         query: Query::Directory,
@@ -1597,6 +1821,11 @@ impl App {
                         Ctx::Days => self.days = data,
                         Ctx::TagSpend => self.tag_spend = data,
                         Ctx::Mandates => self.mandates = data,
+                        Ctx::Settings => {
+                            if let Some(p) = &mut self.prefs {
+                                p.settings = data["settings"].take();
+                            }
+                        }
                     }
                     return;
                 }
@@ -1642,7 +1871,9 @@ impl App {
                     }
                     return;
                 }
-                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) = (&kind, &self.groq) {
+                if let (Some(Kind::Sql(Some((question, sql)))), Some(groq)) =
+                    (&kind, &self.extractor)
+                {
                     let messages = llm::answer_messages(question, sql, &in_eth(&data));
                     let (groq, tx) = (groq.clone(), self.tx.clone());
                     self.thinking = true;
@@ -1881,13 +2112,23 @@ impl App {
         let header = self.header();
         // The screen tabs and arrows in the header are clickable.
         let mut x = head.x;
-        for s in &header.spans {
+        for (i, s) in header.spans.iter().enumerate() {
             let w = s.width() as u16;
             let click = match s.content.as_ref() {
+                // The wallet's name, right after the diamond.
+                _ if i == 1 && self.ready.is_some() && self.payer.is_some() => {
+                    self.hits.borrow_mut().payer = Rect::new(x, head.y, w, 1);
+                    Some(Click::Payer)
+                }
                 " ‹ " => Some(Click::Back),
                 " › " => Some(Click::Forward),
                 " Home " => Some(Click::Screen(Screen::Home)),
                 " Chat " => Some(Click::Screen(Screen::Chat)),
+                " ⚙ " => Some(Click::Prefs),
+                c if c.starts_with(" ● ") || c.starts_with(" ▲ ") => {
+                    self.hits.borrow_mut().chain = Rect::new(x, head.y, w, 1);
+                    Some(Click::Chain)
+                }
                 _ => None,
             };
             if let Some(c) = click {
@@ -1999,15 +2240,26 @@ impl App {
             };
             spans.push(Span::styled(format!(" {} ", s.name()), style));
         }
+        spans.push(Span::styled(
+            " ⚙ ",
+            if self.prefs.is_some() {
+                bold.add_modifier(Modifier::REVERSED)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            },
+        ));
         if !self.nav.fwd.is_empty() {
             spans.push(Span::styled(" › ", bold));
         }
         spans.push(Span::styled(
             format!(
                 "   {}",
-                self.groq
-                    .as_ref()
-                    .map_or("mock pipeline".into(), |g| g.model.clone())
+                match (&self.planner, &self.extractor) {
+                    (None, _) => "mock pipeline".into(),
+                    (Some(p), Some(e)) if p.model != e.model =>
+                        format!("{} / {}", p.model, e.model),
+                    (Some(p), _) => p.model.clone(),
+                }
             ),
             Style::new().fg(Color::DarkGray),
         ));
@@ -2247,6 +2499,10 @@ impl App {
         f.render_widget(Paragraph::new(keys), foot);
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
+        } else if let Some((m, i)) = self.menu {
+            self.draw_menu(f, m, i);
+        } else if let Some(p) = &self.prefs {
+            self.draw_prefs(f, p);
         } else if let Some(b) = &self.attach {
             draw_attach(f, b, &self.files, &mut self.hits.borrow_mut());
         } else if self.keys_help {
@@ -2267,6 +2523,60 @@ impl App {
         self.draw_hover(f);
         look::finish(f.buffer_mut(), self.look);
         self.hits.borrow_mut().screen = f.buffer_mut().clone();
+    }
+
+    /// A list under the header: the networks, each in its badge's colour, under the badge;
+    /// or the wallets with their balances, under the wallet's name. The current row is ticked.
+    fn draw_menu(&self, f: &mut Frame, m: Menu, pick: usize) {
+        let lines: Vec<Line> = (self.menu_rows(m).into_iter().enumerate())
+            .map(|(i, (name, now))| {
+                let (text, mut style) = match m {
+                    Menu::Net => {
+                        let (badge, colour) = home::badge(&name);
+                        (format!(" {badge} "), Style::new().fg(colour))
+                    }
+                    Menu::Wallet => {
+                        let bal = (self.wallets.as_array().into_iter().flatten())
+                            .find(|w| w["name"] == name.as_str())
+                            .and_then(|w| w["balance_eth"].as_str())
+                            .map_or("…".into(), fmt::eth);
+                        (format!(" {name:<12} {bal:>12} ETH "), Style::new())
+                    }
+                };
+                if i == pick {
+                    style = style.add_modifier(Modifier::REVERSED | Modifier::BOLD);
+                }
+                let tick = if now { "  ✓ current" } else { "" };
+                Line::from(vec![
+                    Span::styled(text, style),
+                    Span::styled(tick, Style::new().fg(Color::DarkGray)),
+                ])
+            })
+            .collect();
+        let (title, at) = match m {
+            Menu::Net => (" Network · Enter or click ", self.hits.borrow().chain),
+            Menu::Wallet => (" Default wallet · this session ", self.hits.borrow().payer),
+        };
+        let width = (lines.iter().map(Line::width).max().unwrap_or(0) + 2).max(title.len()) as u16;
+        let area = Rect::new(at.x, at.y + 1, width, lines.len() as u16 + 2).intersection(f.area());
+        {
+            let mut h = self.hits.borrow_mut();
+            for i in 0..lines.len() as u16 {
+                let row = Rect::new(area.x + 1, area.y + 1 + i, width - 2, 1);
+                h.targets
+                    .push((row.intersection(area), Click::Pick(i as usize)));
+            }
+        }
+        f.render_widget(ratatui::widgets::Clear, area);
+        f.render_widget(
+            Paragraph::new(lines).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(title),
+            ),
+            area,
+        );
     }
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
@@ -3099,6 +3409,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Esc", "clear (empty box: go back)"),
     ("", "Screens"),
     ("F1", "Home"),
+    ("F6, /prefs", "preferences"),
     ("Alt+← / →", "back / forward"),
     ("PgUp / PgDn", "scroll the chat"),
     ("F2", "side panel on / off"),
@@ -3118,6 +3429,8 @@ const KEYS: &[(&str, &str)] = &[
     ("Hover address", "see it in full"),
     ("Wheel", "scroll the chat"),
     ("Drag", "select and copy, inside one box"),
+    ("Click network", "switch to another network"),
+    ("Click wallet", "default wallet, this session"),
     ("/mouse off", "select text again (/mouse on)"),
     ("", "Anywhere"),
     ("?", "this list (on an empty box)"),
@@ -4287,6 +4600,132 @@ mod tests {
     }
 
     #[test]
+    fn clear_and_the_network_list() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: false,
+            watchdog: true,
+        });
+        let type_in = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+        };
+        let draw = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            t.backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+
+        // /clear empties the chat and what the model is sent.
+        app.say(Who::Wallet, "an old answer");
+        app.history.push(json!({"role": "user", "content": "hi"}));
+        type_in(&mut app, "/clear");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(app.log.is_empty() && app.history.is_empty());
+
+        // A click on the badge lists the networks, the current one ticked; picking another
+        // asks the engine to switch, and the draft in the prompt box stays.
+        type_in(&mut app, "draft");
+        draw(&app);
+        let badge = app.hits.borrow().chain;
+        app.click(badge.x + 1, badge.y);
+        assert_eq!(app.menu, Some((Menu::Net, 0)));
+        let s = draw(&app);
+        assert!(
+            s.contains("✓ current") && s.contains("TESTNET · hoodi"),
+            "{s}"
+        );
+        app.key(KeyEvent::from(KeyCode::Down)).unwrap();
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.menu, None);
+        assert_eq!(app.editor.text(), "draft");
+        let mut line = String::new();
+        BufReader::new(&engine).read_line(&mut line).unwrap();
+        assert!(line.contains("\"sepolia\""), "{line}");
+
+        // A click elsewhere closes it; picking the current network sends nothing.
+        app.click(badge.x + 1, badge.y);
+        draw(&app);
+        app.click(0, 20);
+        assert_eq!(app.menu, None);
+        app.click(badge.x + 1, badge.y);
+        draw(&app);
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(
+            app.flash
+                .as_ref()
+                .is_some_and(|f| f.1 == "Already on anvil.")
+        );
+
+        // The wallet's name lists the wallets; picking one makes it the default for this
+        // session, and Home's numbers are asked for again for it alone.
+        app.payers = vec!["savings".into(), "travel".into()];
+        draw(&app);
+        let name = app.hits.borrow().payer;
+        app.click(name.x + 1, name.y);
+        assert_eq!(app.menu, Some((Menu::Wallet, 0)));
+        let s = draw(&app);
+        assert!(s.contains("Default wallet") && s.contains("travel"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Down)).unwrap();
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.payer.as_deref(), Some("travel"));
+        type_in(&mut app, "use wallet nope");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.payer.as_deref(), Some("travel"));
+        type_in(&mut app, "use wallet Savings");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.payer.as_deref(), Some("savings"));
+    }
+
+    #[test]
+    fn another_network_drops_the_old_balance() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None, None);
+        let ready = |network: &str, chain_id| FromEngine::Ready {
+            re: "w0".into(),
+            version: engine_proto::VERSION,
+            network: network.into(),
+            chain_id,
+            rpc: "local".into(),
+            networks: vec![],
+            payers: vec!["savings".into()],
+            password_set: true,
+            pipeline_reads: true,
+            watchdog: true,
+        };
+        app.engine(ready("anvil", 31337));
+        app.wallets = json!([{"name": "savings", "balance_eth": "9"}]);
+        app.balance_at = Some(Instant::now());
+        app.engine(ready("anvil", 31337));
+        assert_eq!(app.balance(), Some("9"), "same chain: kept");
+        app.engine(ready("sepolia", 11155111));
+        assert_eq!(
+            app.balance(),
+            None,
+            "another chain: \"… ETH\" until it is read"
+        );
+        assert!(
+            app.pending
+                .values()
+                .any(|k| matches!(k, Kind::Context(Ctx::Balance)))
+        );
+    }
+
+    #[test]
     fn the_mode_popup_marks_the_default_and_can_remember() {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = mpsc::channel();
@@ -4480,6 +4919,7 @@ mod tests {
             chain_id: 31337,
             rpc: "local".into(),
             pipeline_reads: false,
+            watchdog: true,
         });
         let head: String = app
             .header()
@@ -4729,6 +5169,7 @@ code: rpc_failed",
             chain_id: 31337,
             rpc: "local".into(),
             pipeline_reads: true,
+            watchdog: true,
         });
         let draw = |app: &App| {
             let mut t =
@@ -4956,6 +5397,7 @@ code: rpc_failed",
             chain_id: 11155111,
             rpc: "publicnode".into(),
             pipeline_reads: true,
+            watchdog: true,
         });
         app.wallets = json!([{"name": "savings", "balance_eth": "1.23456789"}]);
         let head: String = app

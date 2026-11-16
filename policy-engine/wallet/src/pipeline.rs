@@ -31,6 +31,12 @@ pub enum Reply {
     },
     /// List the pinned networks and their RPC providers (from a fresh `ready`).
     Networks,
+    /// The model asked to change a preference: the Preferences card opens with the value
+    /// picked, and the user applies it there (D129). Never sent to the engine.
+    Pref {
+        name: String,
+        value: String,
+    },
     /// The model refused: the request tried to get around the wallet's rules. Its reason
     /// is shown as a security warning and counts as a strike (`guard::Strikes`).
     Blocked(String),
@@ -240,8 +246,14 @@ pub const TOPICS: &[Topic] = &[
                 "add a wallet",
             ),
             ("network sepolia|ephemery|hoodi|anvil", "switch network"),
+            ("use wallet travel", "default wallet, this session"),
+            ("/prefs or F6", "every preference in one card"),
             ("rpcs / rpc add <network> <name> <url>", "RPC providers"),
-            ("batch mode B", "your saved batching mode (policy password)"),
+            ("batch mode B|ask", "saved batching mode (policy password)"),
+            (
+                "recurring method 7702|batch_payer|ask",
+                "saved recurring method (policy password)",
+            ),
             ("set password", "change the policy password"),
             ("allow reads / deny reads", "let the pipeline read balances"),
             ("watchdog on|off", "ask about stuck payments"),
@@ -303,6 +315,7 @@ pub fn is_command(text: &str) -> bool {
             | ["add", "wallet", _, _]
             | ["clear", "pending"]
             | ["batch", "mode", _]
+            | ["recurring", "method", _]
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
@@ -463,6 +476,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["clear", "pending"] => Reply::Admin(Admin::ClearPending),
         ["batch", "mode", m] => Reply::Admin(Admin::BatchMode {
             mode: m.to_uppercase(),
+        }),
+        ["recurring", "method", m] => Reply::Admin(Admin::RecurringMethod {
+            method: m.to_string(),
         }),
         ["speed", "up", _] => Reply::Admin(Admin::SpeedUp {
             hash: orig[2].to_string(),
@@ -652,6 +668,9 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     ("/home", "", "balance, today and this week, charts (F1)"),
     ("/chat", "", "back to the conversation"),
     ("/chart", "", "spending per day and per tag, in the chat"),
+    ("/clear", "", "clear the chat (the model forgets it too)"),
+    ("/wallet", "", "pick the default wallet for this session"),
+    ("/prefs", "", "your preferences in one card (F6)"),
     (
         "/mouse",
         "",
@@ -1161,6 +1180,13 @@ mod tests {
         assert_eq!(
             interpret("batch mode b.2", None),
             Reply::Admin(Admin::BatchMode { mode: "B.2".into() })
+        );
+        assert!(is_command("recurring method ask"));
+        assert_eq!(
+            interpret("recurring method 7702", None),
+            Reply::Admin(Admin::RecurringMethod {
+                method: "7702".into()
+            })
         );
     }
 
