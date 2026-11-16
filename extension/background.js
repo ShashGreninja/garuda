@@ -180,12 +180,17 @@ function onView(role, m) {
     if (role === "panel") {
         if (m.t === "user_text" && typeof m.text === "string" && m.text.trim()) {
             const text = m.text.trim().slice(0, 4000);
-            if (!toHost({ type: "user_text", id: nid("u"), text })) {
+            const files = Array.isArray(m.files)
+                ? m.files.slice(0, 8).filter((f) => f && typeof f.filename === "string" && typeof f.content === "string")
+                : [];
+            const msg = { type: "user_text", id: nid("u"), text };
+            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
+            if (!toHost(msg)) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;
             }
             thinking(true);
-            pushEvent({ t: "user", text });
+            pushEvent({ t: "user", text, files: files.map((f) => f.filename) });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {
             const id = nid("r");
             if (toHost({ type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit })) {

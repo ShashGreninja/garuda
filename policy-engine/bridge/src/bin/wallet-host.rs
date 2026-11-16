@@ -62,6 +62,8 @@ struct Shared {
     /// The browser's id of the latest `user_text`, and its text (meta 105).
     uid: String,
     text: String,
+    /// The files the user attached to this turn; only a `pay` request takes them (ENGINE-SOCKET).
+    attach: Vec<Value>,
 }
 
 fn log(msg: &str) {
@@ -315,6 +317,49 @@ fn action_request(m: &Value) -> Result<Value, &'static str> {
     }
 }
 
+const MAX_ATTACH_FILES: usize = 8;
+/// Base64 characters across all files, so the whole `submit` stays well inside the engine's 1 MiB line.
+const MAX_ATTACH_B64: usize = 820_000;
+
+/// ENGINE-SOCKET "Attachments": a name is 1-64 of `a-z A-Z 0-9 space . _ -` and can't start with `.`;
+/// the content is base64 and can't be empty. The host checks it here so the engine never gets less.
+fn parse_attachments(m: &Value) -> Result<Vec<Value>, &'static str> {
+    let Some(list) = m.get("attachments") else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = list.as_array() else {
+        return Err("The attachments weren't valid.");
+    };
+    if list.len() > MAX_ATTACH_FILES {
+        return Err("Attach at most 8 files.");
+    }
+    let mut total = 0usize;
+    let mut out = Vec::new();
+    for f in list {
+        let name = f["filename"].as_str().unwrap_or("");
+        let content = f["content"].as_str().unwrap_or("");
+        let name_ok = (1..=64).contains(&name.len())
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'));
+        let body_ok = !content.is_empty()
+            && content.len() % 4 == 0
+            && content
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        if !name_ok || !body_ok {
+            return Err("One of the files has a name or content I can't send.");
+        }
+        total += content.len();
+        if total > MAX_ATTACH_B64 {
+            return Err("The files are too large to send together.");
+        }
+        out.push(json!({"filename": name, "content": content}));
+    }
+    Ok(out)
+}
+
 /* ---------- engine side ---------- */
 
 fn send_engine(s: &mut Shared, v: &Value) -> Result<(), String> {
@@ -507,7 +552,18 @@ fn handle_child_line(line: &str, sh: &Sh) {
                 "intent": intent,
                 "show": show,
             }));
-            let submit = json!({"type":"submit","id":id,"request":request});
+            let files = std::mem::take(&mut s.attach);
+            let mut submit = json!({"type":"submit","id":id,"request":request});
+            if !files.is_empty() {
+                if intent == "pay" {
+                    submit["attachments"] = Value::Array(files);
+                } else {
+                    notice(
+                        &uid,
+                        "Your files weren't attached: only a payment takes them.",
+                    );
+                }
+            }
             if let Err(e) = send_engine(&mut s, &submit) {
                 log(&e);
                 s.busy = None;
@@ -515,7 +571,8 @@ fn handle_child_line(line: &str, sh: &Sh) {
             }
         }
         "end" => {
-            let s = sh.lock().unwrap();
+            let mut s = sh.lock().unwrap();
+            s.attach.clear();
             to_chrome(&json!({"type":"idle","re":s.uid}));
         }
         other => log(&format!("ignored a pipeline message of type {other:?}")),
@@ -607,6 +664,13 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 notice(&id, "Finish what is open first.");
                 return Ok(());
             }
+            let attach = match parse_attachments(&m) {
+                Ok(a) => a,
+                Err(e) => {
+                    notice(&id, e);
+                    return Ok(());
+                }
+            };
             if let Err(e) = ensure_child(sh, &mut s) {
                 log(&e);
                 notice(&id, "The assistant is not available.");
@@ -614,6 +678,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             }
             s.uid = id.clone();
             s.text = text.clone();
+            s.attach = attach;
             write_child(&mut s, &json!({"type":"user_text","id":id,"text":text}));
         }
         other => {
@@ -641,6 +706,7 @@ fn run() -> anyhow::Result<String> {
         n: 0,
         uid: String::new(),
         text: String::new(),
+        attach: Vec::new(),
     }));
 
     let sh_engine = sh.clone();
@@ -797,6 +863,33 @@ mod tests {
             json!({"change":"payee_remove","name":"old payee"})
         );
         assert!(a(json!({"action":"admin"})).is_err());
+    }
+
+    #[test]
+    fn attachments_follow_the_engine_rules() {
+        let a = |v: Value| parse_attachments(&v);
+        assert!(a(json!({})).unwrap().is_empty());
+        let ok = a(json!({"attachments":[{"filename":"invoice 1.pdf","content":"QUJD","x":1}]}))
+            .unwrap();
+        assert_eq!(
+            ok,
+            vec![json!({"filename":"invoice 1.pdf","content":"QUJD"})]
+        );
+        assert!(a(json!({"attachments":[{"filename":".hidden","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a/b.pdf","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a".repeat(65),"content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":""}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":"QU JD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":"QUJ"}]})).is_err());
+        let nine: Vec<Value> = (0..9)
+            .map(|i| json!({"filename":format!("f{i}"),"content":"QUJD"}))
+            .collect();
+        assert!(a(json!({ "attachments": nine })).is_err());
+        let big = "A".repeat(500_000);
+        let two = json!({"attachments":[{"filename":"a","content":big.clone()},{"filename":"b","content":big}]});
+        assert!(a(two).is_err());
+        assert!(a(json!({"attachments":"x"})).is_err());
     }
 
     #[test]

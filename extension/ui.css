@@ -334,3 +334,11 @@ select, input[type=password], input[type=file], .field-input {
 .menu-top .icon-btn { flex: none; font-size: 20px; line-height: 1; }
 
 .tabs { flex-wrap: wrap; overflow: visible; }
+
+.files { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 8px; }
+.file-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 11px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--glass-line); font-size: 12.5px; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.file-size { color: var(--muted); }
+.file-x { border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px; border-radius: 50%; font-size: 16px; line-height: 1; }
+.file-x:hover { background: var(--solid-2); color: var(--ink); }
+.user-files { margin-top: 4px; font-size: 12px; color: var(--muted); }

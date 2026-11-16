@@ -69,10 +69,74 @@ function connectWorker() {
     });
 }
 
-function say(text) {
+function say(text, files) {
     if (!link) return;
-    link.postMessage({ t: "user_text", text });
+    const m = { t: "user_text", text };
+    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
+    link.postMessage(m);
 }
+
+/* ---------- attached documents: kept in memory until you send, then held by the host for that one request ---------- */
+
+const MAX_FILES = 8;
+const MAX_TOTAL = 600 * 1024;
+let attached = [];
+
+function cleanName(n) {
+    let s = String(n).replace(/[^A-Za-z0-9 ._-]/g, "_").replace(/^\.+/, "");
+    if (!s) s = "document";
+    if (s.length > 64) {
+        const dot = s.lastIndexOf(".");
+        const ext = dot > 0 ? s.slice(dot, dot + 12) : "";
+        s = s.slice(0, 64 - ext.length) + ext;
+    }
+    return s;
+}
+
+async function toBase64(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+}
+
+function fileNote(text) {
+    thread.append(el("div", "msg note", text));
+    scrollDown();
+}
+
+function renderFiles() {
+    const box = $("files");
+    box.replaceChildren();
+    box.hidden = !attached.length;
+    attached.forEach((f, i) => {
+        const c = el("span", "file-chip");
+        c.append(el("span", "file-name", f.filename), el("span", "file-size", `${Math.max(1, Math.round(f.size / 1024))} KB`));
+        const x = el("button", "file-x", "×");
+        x.type = "button";
+        x.setAttribute("aria-label", `Remove ${f.filename}`);
+        x.onclick = () => { attached.splice(i, 1); renderFiles(); };
+        c.append(x);
+        box.append(c);
+    });
+}
+
+async function addFiles(list) {
+    for (const file of list) {
+        const total = attached.reduce((n, f) => n + f.size, 0);
+        if (attached.length >= MAX_FILES) { fileNote("You can attach up to 8 documents."); break; }
+        if (!file.size) { fileNote(`${file.name} is empty, so I left it out.`); continue; }
+        if (total + file.size > MAX_TOTAL) { fileNote(`${file.name} would take the documents over 600 KB, so I left it out.`); continue; }
+        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size });
+    }
+    renderFiles();
+}
+
+$("attachBtn").onclick = () => $("file").click();
+$("file").addEventListener("change", async () => {
+    await addFiles([...$("file").files]);
+    $("file").value = "";
+});
 
 /* ---------- header, banner, strip ---------- */
 
@@ -106,6 +170,7 @@ function renderState() {
     }
     const busy = !up || !r || !!state.thinking || !!state.open || !!state.prompt;
     $("send").disabled = busy;
+    $("attachBtn").disabled = busy;
     for (const c of $("chips").children) c.disabled = busy;
     $("ask").placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay rahul 0.01 for rent";
     syncTyping();
@@ -140,7 +205,9 @@ function apply(ev, replay) {
     typingEl.remove();
     if (ev.t === "user") {
         const w = el("div", "msg user-wrap");
-        w.append(el("div", "name", "You"), el("div", "user", ev.text));
+        const u = el("div", "user", ev.text);
+        if (ev.files && ev.files.length) u.append(el("div", "user-files", "Attached: " + ev.files.join(", ")));
+        w.append(el("div", "name", "You"), u);
         thread.append(w);
     } else if (ev.t === "host") {
         host(ev.m, replay);
@@ -381,9 +448,16 @@ for (const [label, act] of CHIPS) {
 $("form").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("ask").value.trim();
-    if (!text || $("send").disabled) return;
+    if ($("send").disabled) return;
+    if (!text && attached.length) {
+        fileNote('Say what the document is for, for example "pay rahul 0.01 for this invoice".');
+        return;
+    }
+    if (!text) return;
     $("ask").value = "";
-    say(text);
+    say(text, attached);
+    attached = [];
+    renderFiles();
 });
 
 $("review").onclick = () => link && link.postMessage({ t: "review" });

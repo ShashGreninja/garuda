@@ -100,7 +100,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Pipeline behind the front end, queries relayed | Planned | D94, pipeline I7 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
-| Chrome side panel and approval window | Branch | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs` | Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the pipeline as a child with no socket, network or key. A stand-in pipeline (`mock_pipeline.py`) until `f01_pipeline` lands |
+| Chrome side panel and approval window | Branch | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs` | Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the pipeline as a child with no socket, network or key. Attach-a-document button (up to 8 files, 600 KB) sends the files on the `pay` the assistant makes (D109). A stand-in pipeline (`mock_pipeline.py`) until `f01_pipeline` lands |
 | Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 

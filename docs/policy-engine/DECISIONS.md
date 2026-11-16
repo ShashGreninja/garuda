@@ -702,3 +702,8 @@ The pipeline writes either a name or an address into `payee`:
 - **Approval:** a separate popup window (`approve.html`) holds the only password fields; the service worker accepts an `answer` only from that page and only for the open prompt. Closing the window declines. Tag edits go back as `approve` with `tags[]` (D91).
 - **Why:** the page that draws model text must not also build requests or hold passwords, and a compromised page must not be able to forge time, provenance or an admin op.
 - **Not done:** the child is not sandboxed (INADEQUACIES #65); mandate, deposit and `tx_control` buttons wait for the engine to run those intents.
+
+### D109. The extension attaches documents to the payment the assistant makes (`extension-wallet`) (2026-11-17)
+- **Choice:** the panel's attach button reads up to 8 files (600 KB in all) into memory and sends them with the user's text. `wallet-host` checks them against ENGINE-SOCKET's attachment rules, holds them for that one turn and adds them to the `submit` only when the assistant's request is a `pay`; any other request goes without them and the user is told. They are dropped when the turn ends.
+- **Why:** the engine takes attachments only on `pay` (D79), and the pipeline produces the `pay`, so the host is where the two meet. The files never go to the assistant, so a document can't carry instructions to it.
+- **Not done:** nothing reads the document yet (no OCR, no meta 4xx); the engine stores it after approval and shows its name, size and hash on the card (INADEQUACIES #68).
