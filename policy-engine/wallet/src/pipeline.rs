@@ -175,7 +175,7 @@ Try:
   revoke mandates [from savings]
   fund [deposit 0.1] [gas 0.01] [from savings]   withdraw [0.1|all] [and gas] [from savings]
   rotate executor [from savings]   calibrate
-  attach ~/invoice.csv      (stored with the next payment)   detach
+  attach ~/invoice.csv      (stored with the next payment)   detach   (or Ctrl+O, Ctrl+D)
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
@@ -185,9 +185,8 @@ Try:
   add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
-  set password (change it)   allow reads   deny reads   quit
-  F2 side panel on/off   F3 or Tab card/history   Shift+↑/↓ scroll it   panel on|off|card|history
-  ↑/↓ earlier prompts   Alt+Enter new line   PgUp/PgDn scroll the chat   Esc clear   Ctrl+C quit";
+  set password (change it)   allow reads   deny reads   panel on|off|card|history   quit
+  ? on an empty prompt box: every keyboard shortcut";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
 /// set a password, add a wallet or clear pending payments: the user types these themselves.

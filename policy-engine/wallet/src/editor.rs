@@ -185,6 +185,24 @@ impl Editor {
         }
     }
 
+    /// A click at (`row`, `col`) of the text laid out at `width`: the cursor goes to the
+    /// nearest spot on that row, or to the end below the text.
+    // ponytail: lays the text out once per spot, O(n²); a prompt box is short.
+    pub fn click(&mut self, width: usize, row: usize, col: usize) {
+        let mut best = self.buf.len();
+        for i in 0..=self.buf.len() {
+            self.cur = i;
+            let (_, (r, c)) = self.layout(width);
+            if r > row {
+                break;
+            }
+            if r == row && c <= col {
+                best = i;
+            }
+        }
+        self.cur = best;
+    }
+
     /// The text cut into rows of at most `width` characters, and the cursor's (row, column).
     pub fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
         let width = width.max(1);
@@ -230,6 +248,20 @@ mod tests {
             e.insert(c);
         }
         e
+    }
+
+    #[test]
+    fn a_click_puts_the_cursor_there() {
+        let mut e = typed("ab\ncdef");
+        e.click(10, 0, 1);
+        e.insert('X');
+        assert_eq!(e.text(), "aXb\ncdef");
+        e.click(10, 1, 99);
+        e.insert('!');
+        assert_eq!(e.text(), "aXb\ncdef!", "past the end of a row: its end");
+        e.click(2, 2, 1);
+        e.insert('?');
+        assert_eq!(e.text(), "aXb\nc?def!", "a wrapped row: aX|b|cd|ef!");
     }
 
     #[test]

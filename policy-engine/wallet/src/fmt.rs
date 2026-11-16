@@ -91,9 +91,50 @@ pub fn short_addr(addr: &str) -> String {
     }
 }
 
+/// The full addresses (`0x` and 40 hex digits, on their own: not part of a longer hex run
+/// such as a tx hash) in `text`, as slices of it.
+pub fn addresses(text: &str) -> impl Iterator<Item = &str> {
+    let b = text.as_bytes();
+    let hex = |i: usize| b.get(i).is_some_and(u8::is_ascii_hexdigit);
+    let word = |i: usize| b.get(i).is_some_and(u8::is_ascii_alphanumeric);
+    text.match_indices("0x").filter_map(move |(i, _)| {
+        let whole = (i == 0 || !word(i - 1)) && (2..42).all(|k| hex(i + k)) && !word(i + 42);
+        whole.then(|| &text[i..i + 42])
+    })
+}
+
+/// `text` with every full address in it shortened by `short_addr`. Popups never use it: the
+/// approval card and the confirms show addresses in full.
+pub fn shorten_all(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for a in addresses(text) {
+        let i = a.as_ptr() as usize - text.as_ptr() as usize;
+        out.push_str(&text[at..i]);
+        out.push_str(&short_addr(a));
+        at = i + a.len();
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_address_in_a_text_is_shortened() {
+        let a = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        let hash = format!("0x{}", "ab".repeat(32));
+        let text = format!("{a} is already saved as \"vinay\"; tx {hash} (to {a}).");
+        assert_eq!(addresses(&text).collect::<Vec<_>>(), [a, a]);
+        assert_eq!(
+            shorten_all(&text),
+            format!("0x7099…79C8 is already saved as \"vinay\"; tx {hash} (to 0x7099…79C8).")
+        );
+        assert_eq!(shorten_all("pay vinay 0.01"), "pay vinay 0.01");
+        assert_eq!(shorten_all(&format!("{a}1")), format!("{a}1"), "too long");
+    }
 
     #[test]
     fn eth_rounds_for_display_only() {

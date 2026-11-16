@@ -65,7 +65,7 @@ pub fn run(
         })
         .collect::<Result<_, _>>()?;
     // After preflight, so the password popup can show the fee and a payment that can't go
-    // never asks for it; before batching, so nothing is deployed without the password (D115).
+    // never asks for it; before batching, so nothing is deployed without the password (D117).
     let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the saved batching mode (D81); a first batch deploys the

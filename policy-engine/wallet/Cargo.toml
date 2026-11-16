@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.104"
+base64 = "0.22.1"
 engine-proto = { path = "../proto" }
 libc = "0.2.191"
 ratatui = "=0.30.2"

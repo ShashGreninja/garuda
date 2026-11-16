@@ -383,7 +383,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             .saturating_add(history.reserved(net.chain_id, tx.payee_address, now)?)
             .saturating_add(tx.amount_wei.saturating_mul(worst - U256::from(1)));
     }
-    // No summary: a schedule's fee and balance are read after this (D115).
+    // No summary: a schedule's fee and balance are read after this (D117).
     pay::override_caps(c, re, &mut store, &mut txs, None)?;
 
     // What both methods register and show: resolved data only.

@@ -546,7 +546,7 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
 }
 
 /// A `payee_add` whose address or name is already saved, refused before anything is shown,
-/// with the saved payee in `data` so the client can say who it is (D116). A payee removed
+/// with the saved payee in `data` so the client can say who it is (D118). A payee removed
 /// earlier in the same request doesn't count. `config::preview` refuses the same cases; this
 /// only gives them their own code.
 fn duplicate_payees(data: &store::Data, req: &ConfigRequest) -> Result<(), Stop> {
@@ -557,9 +557,11 @@ fn duplicate_payees(data: &store::Data, req: &ConfigRequest) -> Result<(), Stop>
                 removed.insert(name.clone());
             }
             crate::types::ConfigChange::PayeeAdd { name, address, .. } => {
-                let clash = (data.payee_by_address(*address))
-                    .or_else(|| data.payee_by_name(name))
-                    .filter(|p| !removed.contains(&p.name));
+                // Each lookup on its own: a removed payee at this address mustn't hide
+                // another saved under this name.
+                let kept = |p: &&store::Payee| !removed.contains(&p.name);
+                let clash = (data.payee_by_address(*address).filter(kept))
+                    .or_else(|| data.payee_by_name(name).filter(kept));
                 if let Some(p) = clash {
                     let what = if p.address == *address {
                         format!("{} is already saved as \"{}\"", p.address, p.name)
@@ -674,7 +676,7 @@ pub fn policy_password(
     policy_password_with(c, re, store, reason, details, None)
 }
 
-/// `policy_password`, with the payment the password unlocks shown beside it (D115).
+/// `policy_password`, with the payment the password unlocks shown beside it (D117).
 pub fn policy_password_with(
     c: &mut Conn,
     re: &str,
@@ -1221,5 +1223,20 @@ mod duplicate_tests {
             add("bob", 2),
         ];
         assert!(check(again).is_ok());
+        // bob's address freed, but the name belongs to carol: still her clash.
+        d.add_payee(Payee {
+            name: "carol".into(),
+            address: Address::repeat_byte(4),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+        })
+        .unwrap();
+        let changes = vec![
+            ConfigChange::PayeeRemove { name: "bob".into() },
+            add("carol", 2),
+        ];
+        let e = duplicate_payees(&d, &ConfigRequest { changes }).unwrap_err();
+        assert_eq!(e.data["name"], "carol");
     }
 }

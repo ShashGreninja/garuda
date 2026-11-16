@@ -26,7 +26,7 @@ use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, T
 use ratatui::Frame;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, KeyboardEnhancementFlags, MouseEvent, MouseEventKind,
+    KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEvent, MouseEventKind,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -265,6 +265,48 @@ struct Modal {
     pick: usize,
 }
 
+/// Ctrl+O: the attach popup's typed path, the names Tab found, and a problem to show.
+#[derive(Default)]
+struct AttachBox {
+    path: String,
+    found: Vec<String>,
+    note: Option<String>,
+}
+
+/// What a mouse click on a spot does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Click {
+    /// A popup button: the key it stands for.
+    Key(KeyCode),
+    Screen(Screen),
+    Back,
+    Forward,
+    View(panel::View),
+    /// A payment on the approval card: select it.
+    Payment(usize),
+}
+
+/// Where things were drawn in the last frame, for the mouse.
+#[derive(Default)]
+struct Hits {
+    targets: Vec<(Rect, Click)>,
+    /// The prompt box, the width its text wraps at, and its first visible row.
+    input: Rect,
+    input_width: usize,
+    input_top: usize,
+    /// The last frame, to find the word under a click.
+    screen: ratatui::buffer::Buffer,
+}
+
+impl Hits {
+    fn at(&self, x: u16, y: u16) -> Option<Click> {
+        let p = ratatui::layout::Position { x, y };
+        (self.targets.iter().rev())
+            .find(|(r, _)| r.contains(p))
+            .map(|(_, c)| *c)
+    }
+}
+
 struct Ready {
     network: String,
     chain_id: u64,
@@ -281,6 +323,12 @@ struct App {
     chat_back: u16,
     /// A short note for the footer that is never written to the chat, and when it was set.
     flash: Option<(Instant, String)>,
+    /// `?` on an empty prompt box: the keyboard-shortcut popup is open.
+    keys_help: bool,
+    /// Ctrl+O: the attach popup is open.
+    attach: Option<AttachBox>,
+    /// Filled by `draw`, read by the mouse.
+    hits: std::cell::RefCell<Hits>,
     /// `/debug on`: the pipeline's JSON and SQL are shown in the chat.
     debug: bool,
     nav: Nav,
@@ -370,6 +418,9 @@ impl App {
             editor: editor::Editor::default(),
             chat_back: 0,
             flash: None,
+            keys_help: false,
+            attach: None,
+            hits: Default::default(),
             debug: false,
             nav: Nav {
                 now: Screen::Home,
@@ -578,8 +629,20 @@ impl App {
             self.modal_key(k);
             return Ok(true);
         }
+        // Any key closes the shortcut list; it does nothing else.
+        if std::mem::take(&mut self.keys_help) {
+            return Ok(true);
+        }
+        if self.attach.is_some() {
+            self.attach_key(k);
+            return Ok(true);
+        }
         let e = &mut self.editor;
         match k.code {
+            KeyCode::Char('o') if ctrl => self.attach = Some(AttachBox::default()),
+            KeyCode::Char('d') if ctrl => self.detach(),
+            // Only on an empty box, so "what's my balance?" still types its `?`.
+            KeyCode::Char('?') if e.is_empty() => self.keys_help = true,
             KeyCode::F(2) => self.panel = !self.panel,
             KeyCode::Tab if slash_prefix(&e.text()).is_some() => {
                 let typed = e.text();
@@ -633,13 +696,124 @@ impl App {
         Ok(true)
     }
 
+    /// A key in the attach popup: a path is typed, pasted or dragged in; Tab completes it.
+    fn attach_key(&mut self, k: KeyEvent) {
+        let Some(b) = self.attach.as_mut() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => self.attach = None,
+            KeyCode::Enter => {
+                let path = b.path.trim().to_string();
+                match self.attach_file(&path) {
+                    Ok(()) => self.attach = None,
+                    Err(e) => {
+                        if let Some(b) = self.attach.as_mut() {
+                            b.note = Some(e);
+                        }
+                    }
+                }
+            }
+            KeyCode::Tab => {
+                (b.path, b.found) = complete_path(&b.path);
+                b.note = b.found.is_empty().then(|| "nothing matches".into());
+            }
+            KeyCode::Backspace => {
+                b.path.pop();
+            }
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => b.path.push(c),
+            _ => {}
+        }
+    }
+
+    /// Reads `path` and keeps it for the next payment, or says why not.
+    fn attach_file(&mut self, path: &str) -> std::result::Result<(), String> {
+        let a = read_attachment(path).map_err(|e| format!("{e:#}"))?;
+        if total(&self.files) + a.content.len() > MAX_ATTACH {
+            return Err(too_big());
+        }
+        self.say(Who::Note, format!("attached {}", file_label(&a)));
+        self.files.push(a);
+        Ok(())
+    }
+
+    /// Ctrl+D or `detach`: every attached file is dropped.
+    fn detach(&mut self) {
+        if self.files.is_empty() {
+            return self.flash("No files are attached.");
+        }
+        self.files.clear();
+        self.say(Who::Note, "no files attached");
+    }
+
     /// The mouse: moving shows the full address under it, the wheel scrolls the chat.
     fn mouse_event(&mut self, m: MouseEvent) {
         match m.kind {
             MouseEventKind::Moved => self.mouse = Some((m.column, m.row)),
             MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
             MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
+            MouseEventKind::Down(MouseButton::Left) => self.click(m.column, m.row),
             _ => {}
+        }
+    }
+
+    /// A left click, against where the last frame drew things.
+    fn click(&mut self, x: u16, y: u16) {
+        let hit = self.hits.borrow().at(x, y);
+        // A popup button does what its key does.
+        if let Some(Click::Key(code)) = hit {
+            let _ = self.key(KeyEvent::from(code));
+            return;
+        }
+        // Elsewhere, a click closes the shortcut list, and does nothing behind a popup.
+        if std::mem::take(&mut self.keys_help) || self.attach.is_some() {
+            return;
+        }
+        if let Some(m) = &mut self.modal {
+            if let (Some(Click::Payment(i)), Prompt::Approve { card, .. }) = (hit, &m.prompt)
+                && i < card.payments.len()
+                && m.tag_input.is_none()
+            {
+                m.sel = i;
+            }
+            return;
+        }
+        match hit {
+            Some(Click::Screen(s)) => self.nav.go(s),
+            Some(Click::Back) => {
+                self.nav.back();
+            }
+            Some(Click::Forward) => {
+                self.nav.forward();
+            }
+            Some(Click::View(v)) => (self.panel, self.view) = (true, v),
+            Some(Click::Key(_) | Click::Payment(_)) => {}
+            None => self.click_text(x, y),
+        }
+    }
+
+    /// A click on text: in the prompt box it moves the cursor there; on an address it copies
+    /// the address in full.
+    fn click_text(&mut self, x: u16, y: u16) {
+        let h = self.hits.borrow();
+        let r = h.input;
+        if x > r.left() && x + 1 < r.right() && y > r.top() && y + 1 < r.bottom() {
+            let row = (y - r.y - 1) as usize + h.input_top;
+            let (col, width) = ((x - r.x - 1) as usize, h.input_width);
+            drop(h);
+            return self.editor.click(width, row, col);
+        }
+        let word = look::word_at(&h.screen, x, y);
+        drop(h);
+        let whole = fmt::addresses(&word).next() == Some(word.as_str());
+        let full = if whole {
+            Some(word)
+        } else {
+            self.full_address(&word)
+        };
+        if let Some(a) = full {
+            copy(&a);
+            self.flash(format!("Copied {a}"));
         }
     }
 
@@ -664,16 +838,24 @@ impl App {
             known.push(&card.payer_address);
             known.extend(card.payments.iter().map(|p| p.payee_address.as_str()));
         }
-        known
+        // And every address the chat holds, since it shows them all shortened.
+        for (_, text) in &self.log {
+            known.extend(fmt::addresses(text));
+        }
+        // Two addresses that share a short form (an address-poisoning lookalike) show nothing:
+        // the hover must never name one of them for the other.
+        let mut hits = known
             .into_iter()
-            .find(|a| a.len() > 12 && fmt::short_addr(a) == short)
-            .map(str::to_string)
+            .filter(|a| a.len() > 12 && fmt::short_addr(a) == short);
+        let first = hits.next()?;
+        hits.all(|a| a.eq_ignore_ascii_case(first))
+            .then(|| first.to_string())
     }
 
     /// A one-line box with the full address under the mouse, next to it.
     fn draw_hover(&self, f: &mut Frame) {
         let Some((x, y)) = self.mouse else { return };
-        if self.modal.is_some() {
+        if self.modal.is_some() || self.attach.is_some() || self.keys_help {
             return;
         }
         let word = look::word_at(f.buffer_mut(), x, y);
@@ -740,15 +922,8 @@ impl App {
         self.say(Who::You, hide_urls(text));
         self.asked = Some((now(), text.to_string()));
         if let Some(path) = text.strip_prefix("attach ") {
-            match read_attachment(path) {
-                Ok(a) if total(&self.files) + a.content.len() > MAX_ATTACH => {
-                    self.say(Who::Error, too_big())
-                }
-                Ok(a) => {
-                    self.say(Who::Note, format!("attached {}", file_label(&a)));
-                    self.files.push(a);
-                }
-                Err(e) => self.say(Who::Error, format!("{e:#}")),
+            if let Err(e) = self.attach_file(path) {
+                self.say(Who::Error, e);
             }
             return true;
         }
@@ -763,8 +938,7 @@ impl App {
             return true;
         }
         if text == "detach" {
-            self.files.clear();
-            self.say(Who::Note, "no files attached");
+            self.detach();
             return true;
         }
         let lower = text.to_lowercase();
@@ -902,13 +1076,13 @@ impl App {
                         let addr = p["address"].as_str().unwrap_or_default();
                         address.is_some_and(|a| a.eq_ignore_ascii_case(addr))
                     };
-                    let clash = (saved.iter().find(same))
-                        .or_else(|| {
-                            saved
-                                .iter()
-                                .find(|p| name.is_some() && p["name"].as_str() == name)
-                        })
-                        .filter(|p| !removed.contains(&p["name"].as_str().unwrap_or_default()));
+                    // Each lookup on its own, as the engine does (D118).
+                    let kept =
+                        |p: &&Value| !removed.contains(&p["name"].as_str().unwrap_or_default());
+                    let clash = (saved.iter().filter(kept).find(same)).or_else(|| {
+                        (saved.iter().filter(kept))
+                            .find(|p| name.is_some() && p["name"].as_str() == name)
+                    });
                     if let Some(p) = clash {
                         return Some(duplicate_text(
                             p["name"].as_str().unwrap_or("?"),
@@ -1534,6 +1708,7 @@ impl App {
     }
 
     fn draw(&self, f: &mut Frame) {
+        self.hits.borrow_mut().targets.clear();
         // The prompt box grows with what is typed, up to INPUT_ROWS rows.
         let text_width = f.area().width.saturating_sub(4).max(1) as usize;
         let (rows, (row, col)) = self.editor.layout(text_width);
@@ -1567,14 +1742,31 @@ impl App {
             }
             f.render_widget(Paragraph::new(Line::from(spans)), strip);
         }
-        f.render_widget(Paragraph::new(self.header()), head);
+        let header = self.header();
+        // The screen tabs and arrows in the header are clickable.
+        let mut x = head.x;
+        for s in &header.spans {
+            let w = s.width() as u16;
+            let click = match s.content.as_ref() {
+                " ‹ " => Some(Click::Back),
+                " › " => Some(Click::Forward),
+                " Home " => Some(Click::Screen(Screen::Home)),
+                " Chat " => Some(Click::Screen(Screen::Chat)),
+                _ => None,
+            };
+            if let Some(c) = click {
+                (self.hits.borrow_mut().targets).push((Rect::new(x, head.y, w, 1), c));
+            }
+            x += w;
+        }
+        f.render_widget(Paragraph::new(header), head);
 
         if self.nav.now == Screen::Home {
             let chat: Vec<Line> = (self.log.iter().rev())
                 .filter(|(who, _)| !matches!(who, Who::Debug | Who::Table | Who::Chart))
                 .take(3)
                 .map(|(who, text)| {
-                    let first = text.lines().next().unwrap_or_default().to_string();
+                    let first = fmt::shorten_all(text.lines().next().unwrap_or_default());
                     match who {
                         Who::You => {
                             Line::styled(format!("You     {first}"), Style::new().fg(Color::Cyan))
@@ -1656,15 +1848,22 @@ impl App {
                     .add_modifier(Modifier::BOLD),
             ));
         }
-        let mut screens = String::new();
+        // Tabs for the screens, the current one highlighted; `draw` makes them clickable.
+        spans.push(Span::raw("  "));
         if !self.nav.back.is_empty() {
-            screens += "‹ ";
+            spans.push(Span::styled(" ‹ ", bold));
         }
-        screens += self.nav.now.name();
+        for s in [Screen::Home, Screen::Chat] {
+            let style = if s == self.nav.now {
+                bold.add_modifier(Modifier::REVERSED)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            };
+            spans.push(Span::styled(format!(" {} ", s.name()), style));
+        }
         if !self.nav.fwd.is_empty() {
-            screens += " ›";
+            spans.push(Span::styled(" › ", bold));
         }
-        spans.push(Span::styled(format!("   {screens}"), bold));
         spans.push(Span::styled(
             format!(
                 "   {}",
@@ -1697,7 +1896,8 @@ impl App {
                     outcome: outcome.as_deref(),
                 }),
             };
-            panel::draw(f, side, self.view, card, &self.rows, self.scroll);
+            let tabs = panel::draw(f, side, self.view, card, &self.rows, self.scroll);
+            (self.hits.borrow_mut().targets).extend(tabs.map(|(r, v)| (r, Click::View(v))));
             chat
         } else {
             body
@@ -1752,7 +1952,8 @@ impl App {
                     (Who::Error, r) if r > 0 => Style::new().fg(Color::DarkGray),
                     _ => style,
                 };
-                for (i, chunk) in wrap(line, width.saturating_sub(LABEL))
+                let line = fmt::shorten_all(line);
+                for (i, chunk) in wrap(&line, width.saturating_sub(LABEL))
                     .into_iter()
                     .enumerate()
                 {
@@ -1809,8 +2010,13 @@ impl App {
         col: usize,
     ) {
         // While a popup is open the prompt box is locked: dimmed, with no cursor.
-        let locked = self.modal.is_some();
+        let locked = self.modal.is_some() || self.attach.is_some() || self.keys_help;
         let top = row.saturating_sub(INPUT_ROWS - 1);
+        {
+            let mut h = self.hits.borrow_mut();
+            (h.input, h.input_top) = (input, top);
+            h.input_width = input.width.saturating_sub(4).max(1) as usize;
+        }
         let typed: Vec<Line> = if self.editor.is_empty() {
             vec![Line::styled(
                 "Ask anything, or try /balance · /caps · /contacts · /history 5",
@@ -1855,6 +2061,10 @@ impl App {
             .filter(|(at, _)| at.elapsed() < FLASH)
             .map(|(_, t)| t.as_str());
         let keys = match (&self.modal, note) {
+            (None, _) if self.attach.is_some() => Line::styled(
+                " Type a path · Tab completes · Enter attach · Esc cancel",
+                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ),
             (Some(m), _) => Line::styled(
                 format!(" {}", modal_keys(m)),
                 Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
@@ -1889,17 +2099,21 @@ impl App {
                 }
             }
             (None, None) => Line::styled(
-                " Enter send · Alt+Enter new line · ↑/↓ earlier prompts · PgUp/PgDn or wheel scroll · \
-                 F1 Home · Alt+←/→ back/forward · F2 panel · F3 card/history · Ctrl+C quit",
+                " ? keyboard shortcuts · /help commands · Enter send",
                 Style::new().fg(Color::DarkGray),
             ),
         };
         f.render_widget(Paragraph::new(keys), foot);
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
+        } else if let Some(b) = &self.attach {
+            draw_attach(f, b, &self.files, &mut self.hits.borrow_mut());
+        } else if self.keys_help {
+            draw_keys_help(f, &mut self.hits.borrow_mut());
         }
         self.draw_hover(f);
         look::finish(f.buffer_mut(), self.look);
+        self.hits.borrow_mut().screen = f.buffer_mut().clone();
     }
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
@@ -2122,27 +2336,46 @@ impl App {
             modal_keys(m),
             Style::new().fg(Color::DarkGray),
         ));
+        let (row, at) = buttons(&modal_buttons(m));
+        lines.push(row);
         // Rows after wrapping, so the key hint at the bottom is never cut off.
         let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
-        let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
+        let tall = |l: &Line| l.width().max(1).div_ceil(inner);
+        let rows: usize = lines.iter().map(tall).sum();
         let area = centered(f.area(), rows as u16 + 2);
-        // Everything behind the popup fades, so only the popup reads.
-        let back = f.area();
-        let buf = f.buffer_mut();
-        for y in back.top()..back.bottom() {
-            for x in back.left()..back.right() {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_style(
-                        Style::new()
-                            .fg(Color::DarkGray)
-                            .bg(Color::Reset)
-                            .add_modifier(Modifier::DIM)
-                            .remove_modifier(Modifier::BOLD | Modifier::REVERSED),
-                    );
-                }
+        dim_behind(f, area);
+        // The mouse: the buttons, and on an approval card each payment's rows (its `To`
+        // line to the blank line after it) select that payment.
+        let mut hits = self.hits.borrow_mut();
+        let inside = |y: usize| (area.y as usize + 1 + y) < area.bottom() as usize - 1;
+        if inside(rows - 1) {
+            let y = area.y + rows as u16;
+            for (x, w, key) in at {
+                hits.targets
+                    .push((Rect::new(area.x + 1 + x, y, w, 1), Click::Key(key)));
             }
         }
-        f.render_widget(Clear, area);
+        if matches!(m.prompt, Prompt::Approve { .. }) && m.tag_input.is_none() {
+            let (mut y, mut open, mut n) = (0usize, None, 0usize);
+            for l in &lines {
+                let label = l.spans.first().map_or("", |s| s.content.trim());
+                if label == "To" {
+                    open = Some(y);
+                } else if let (0, Some(from)) = (l.width(), open) {
+                    open = None;
+                    if inside(from) {
+                        let last = area.bottom() as usize - 1;
+                        let top = area.y as usize + 1 + from;
+                        let h = (y - from).min(last - top) as u16;
+                        let r = Rect::new(area.x + 1, top as u16, area.width - 2, h);
+                        hits.targets.push((r, Click::Payment(n)));
+                    }
+                    n += 1;
+                }
+                y += tall(l);
+            }
+        }
+        drop(hits);
         let warn =
             matches!(&m.prompt, Prompt::Password { reason, .. } if reason.contains("over its cap"));
         f.render_widget(
@@ -2347,7 +2580,7 @@ fn duplicate_text(name: &str, address: &str, same_address: bool) -> String {
     }
 }
 
-/// The engine codes shown as a policy block (D116).
+/// The engine codes shown as a policy block (D118).
 const POLICY_CODES: &[&str] = &[
     "policy_denied",
     "no_password",
@@ -2470,6 +2703,254 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     l
 }
 
+/// A row of popup buttons, each standing for a key: the line, and each button's column
+/// offset, width and key.
+fn buttons(list: &[(&str, KeyCode)]) -> (Line<'static>, Vec<(u16, u16, KeyCode)>) {
+    let (mut spans, mut at, mut x) = (Vec::new(), Vec::new(), 0u16);
+    for (label, key) in list {
+        let text = format!("[ {label} ]");
+        let w = text.chars().count() as u16;
+        at.push((x, w, *key));
+        spans.push(Span::styled(
+            text,
+            Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
+        ));
+        spans.push(Span::raw("  "));
+        x += w + 2;
+    }
+    (Line::from(spans), at)
+}
+
+/// The buttons a popup offers: each clicks the key the footer names for it.
+fn modal_buttons(m: &Modal) -> Vec<(&'static str, KeyCode)> {
+    match &m.prompt {
+        Prompt::Approve { .. } if m.tag_input.is_some() => {
+            vec![("Pick", KeyCode::Enter), ("Back", KeyCode::Esc)]
+        }
+        Prompt::Approve { .. } => vec![
+            ("Approve and sign", KeyCode::Enter),
+            ("Decline", KeyCode::Esc),
+        ],
+        Prompt::Confirm { .. } => vec![("Yes", KeyCode::Char('y')), ("No", KeyCode::Char('n'))],
+        Prompt::Stuck { .. } => vec![
+            ("Wait", KeyCode::Char('w')),
+            ("Speed up", KeyCode::Char('s')),
+            ("Cancel it", KeyCode::Char('c')),
+            ("Stop watching", KeyCode::Char('x')),
+        ],
+        _ => vec![("Confirm", KeyCode::Enter), ("Cancel", KeyCode::Esc)],
+    }
+}
+
+/// Puts `text` on the clipboard through the terminal (OSC 52; most terminals honour it,
+/// tmux with `set-clipboard on`).
+fn copy(text: &str) {
+    use base64::Engine;
+    if cfg!(test) {
+        return;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(text);
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{b64}\x07");
+    let _ = out.flush();
+}
+
+/// Everything behind a popup fades, so only the popup reads; `area` is cleared for it.
+fn dim_behind(f: &mut Frame, area: Rect) {
+    let back = f.area();
+    let buf = f.buffer_mut();
+    for y in back.top()..back.bottom() {
+        for x in back.left()..back.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_style(
+                    Style::new()
+                        .fg(Color::DarkGray)
+                        .bg(Color::Reset)
+                        .add_modifier(Modifier::DIM)
+                        .remove_modifier(Modifier::BOLD | Modifier::REVERSED),
+                );
+            }
+        }
+    }
+    f.render_widget(Clear, area);
+}
+
+/// Every keyboard shortcut, with its heading rows (an empty key). The `?` popup lists them;
+/// popups also show their own keys in the footer.
+const KEYS: &[(&str, &str)] = &[
+    ("", "Prompt box"),
+    ("Enter", "send"),
+    ("Alt+Enter", "new line (or Ctrl+J)"),
+    ("↑ / ↓", "earlier prompts"),
+    ("Ctrl+← / →", "a word left or right"),
+    ("Tab", "complete a /command"),
+    ("Esc", "clear (empty box: go back)"),
+    ("", "Screens"),
+    ("F1", "Home"),
+    ("Alt+← / →", "back / forward"),
+    ("PgUp / PgDn", "scroll the chat"),
+    ("F2", "side panel on / off"),
+    ("F3, Tab", "panel: card / history"),
+    ("Shift+↑ / ↓", "scroll the panel"),
+    ("", "Approval card"),
+    ("↑ / ↓", "choose a payment"),
+    ("F4", "pick its tag"),
+    ("F5", "link the payee to its tag"),
+    ("Enter / Esc", "approve and sign / decline"),
+    ("", "Files"),
+    ("Ctrl+O", "attach one to the next payment"),
+    ("Ctrl+D", "detach them all"),
+    ("", "Mouse"),
+    ("Click", "buttons, tabs, a card's payment"),
+    ("Click address", "copy it in full"),
+    ("Hover address", "see it in full"),
+    ("Wheel", "scroll the chat"),
+    ("/mouse off", "select text again (/mouse on)"),
+    ("", "Anywhere"),
+    ("?", "this list (on an empty box)"),
+    ("Ctrl+C", "quit"),
+];
+
+/// Lines for a part of `KEYS`: a heading, or a key and what it does.
+fn key_lines(part: &[(&'static str, &'static str)]) -> Vec<Line<'static>> {
+    part.iter()
+        .map(|(k, what)| match *k {
+            "" => Line::styled(
+                format!(" {what}"),
+                Style::new().add_modifier(Modifier::BOLD).fg(Color::Cyan),
+            ),
+            k => Line::from(vec![
+                Span::styled(format!("   {k:<14}"), Style::new().fg(Color::Yellow)),
+                Span::raw(*what),
+            ]),
+        })
+        .collect()
+}
+
+fn draw_keys_help(f: &mut Frame, hits: &mut Hits) {
+    // Two columns when the popup is wide enough, so it fits a 24-row terminal.
+    const LEFT: usize = 48;
+    let split = (KEYS.iter())
+        .position(|(k, what)| k.is_empty() && *what == "Files")
+        .unwrap_or(KEYS.len());
+    let mut lines = if f.area().width >= 104 {
+        let (l, r) = (key_lines(&KEYS[..split]), key_lines(&KEYS[split..]));
+        (0..l.len().max(r.len()))
+            .map(|i| {
+                let mut left = l.get(i).cloned().unwrap_or_default();
+                let pad = LEFT.saturating_sub(left.width());
+                left.spans.push(Span::raw(" ".repeat(pad)));
+                left.spans
+                    .extend(r.get(i).cloned().unwrap_or_default().spans);
+                left
+            })
+            .collect()
+    } else {
+        key_lines(KEYS)
+    };
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(
+        " /help lists the commands · any key or click closes this",
+        Style::new().fg(Color::DarkGray),
+    ));
+    let (row, at) = buttons(&[("Close", KeyCode::Esc)]);
+    lines.push(Line::from([vec![Span::raw(" ")], row.spans].concat()));
+    let area = centered(f.area(), lines.len() as u16 + 2);
+    dim_behind(f, area);
+    let y = area.y + lines.len() as u16;
+    if y + 1 < area.bottom() {
+        for (x, w, key) in at {
+            hits.targets
+                .push((Rect::new(area.x + 2 + x, y, w, 1), Click::Key(key)));
+        }
+    }
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(Span::styled(
+                    " Keyboard shortcuts ",
+                    Style::new().add_modifier(Modifier::BOLD),
+                )),
+        ),
+        area,
+    );
+}
+
+/// The Ctrl+O popup: the path being typed, what Tab found, and the files already attached.
+fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[Attachment], hits: &mut Hits) {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let dim = Style::new().fg(Color::DarkGray);
+    let width = f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize;
+    // A long path shows its end, where the typing is.
+    let room = width.saturating_sub(7).max(1);
+    let chars: Vec<char> = b.path.chars().collect();
+    let shown: String = if chars.len() > room {
+        std::iter::once('…')
+            .chain(chars[chars.len() + 1 - room..].iter().copied())
+            .collect()
+    } else {
+        b.path.clone()
+    };
+    let mut lines = vec![
+        Line::raw("Type, paste or drag in a file's path. Tab completes it."),
+        Line::styled(
+            "It goes with your next payment; small text files are shown to the model.",
+            dim,
+        ),
+        Line::raw(""),
+        Line::from(vec![Span::styled("Path  ", bold), Span::raw(shown.clone())]),
+    ];
+    for n in b.found.iter().take(8) {
+        lines.push(Line::styled(format!("      {n}"), dim));
+    }
+    if b.found.len() > 8 {
+        lines.push(Line::styled(
+            format!("      … and {} more", b.found.len() - 8),
+            dim,
+        ));
+    }
+    if let Some(n) = &b.note {
+        lines.push(Line::styled(n.clone(), Style::new().fg(Color::Red)));
+    }
+    if !attached.is_empty() {
+        let names: Vec<String> = attached.iter().map(file_label).collect();
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::styled("Attached  ", bold),
+            Span::raw(format!("📎 {} (Ctrl+D detaches)", names.join(", "))),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    let (row, at) = buttons(&[("Attach", KeyCode::Enter), ("Cancel", KeyCode::Esc)]);
+    lines.push(row);
+    let area = centered(f.area(), lines.len() as u16 + 2);
+    dim_behind(f, area);
+    f.render_widget(
+        Paragraph::new(lines.clone()).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(Span::styled(" Attach a file ", bold))
+                .border_style(Style::new().fg(Color::Cyan)),
+        ),
+        area,
+    );
+    let y = area.y + lines.len() as u16;
+    if y + 1 < area.bottom() {
+        for (x, w, key) in at {
+            hits.targets
+                .push((Rect::new(area.x + 1 + x, y, w, 1), Click::Key(key)));
+        }
+    }
+    let col = (6 + shown.chars().count()) as u16;
+    f.set_cursor_position((
+        (area.x + 1 + col).min(area.right().saturating_sub(2)),
+        area.y + 4,
+    ));
+}
+
 fn centered(r: Rect, height: u16) -> Rect {
     let w = r.width.saturating_sub(4).min(100);
     let h = height.min(r.height);
@@ -2533,6 +3014,42 @@ fn read_attachment(path: &str) -> Result<Attachment> {
     }
     let content = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     Ok(Attachment { filename, content })
+}
+
+/// Tab in the attach popup: `typed` completed as far as the names it can mean agree, and
+/// those names (a folder ends in `/`). Hidden files only when `.` is typed.
+fn complete_path(typed: &str) -> (String, Vec<String>) {
+    let typed = typed.trim_start_matches(['\'', '"']);
+    let (dir, prefix) = typed.rsplit_once('/').map_or(("", typed), |(d, p)| (d, p));
+    let dir = if typed.contains('/') {
+        format!("{dir}/")
+    } else {
+        String::new()
+    };
+    let on_disk = match dir.as_str() {
+        "" => PathBuf::from("."),
+        d => expand(d).unwrap_or_default(),
+    };
+    let mut found: Vec<String> = (std::fs::read_dir(on_disk).into_iter().flatten().flatten())
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let shown = !name.starts_with('.') || prefix.starts_with('.');
+            (shown && name.starts_with(prefix))
+                .then(|| if e.path().is_dir() { name + "/" } else { name })
+        })
+        .collect();
+    found.sort();
+    let Some(first) = found.first() else {
+        return (typed.to_string(), found);
+    };
+    let common = found.iter().fold(first.clone(), |acc, n| {
+        acc.chars()
+            .zip(n.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect()
+    });
+    (format!("{dir}{common}"), found)
 }
 
 fn expand(path: &str) -> Result<PathBuf> {
@@ -3333,7 +3850,7 @@ mod tests {
         };
         let wide = screen(&app, 120);
         assert!(
-            wide.contains("Last card") && wide.contains("Outcome  the user declined"),
+            wide.contains("History  last ") && wide.contains("Outcome  the user declined"),
             "{wide}"
         );
         assert!(!screen(&app, 80).contains("Last card"));
@@ -3619,6 +4136,14 @@ mod tests {
         let rename = json!({"intent": "config", "changes": [{"change": "payee_remove", "name": "vinay"},
             {"change": "payee_add", "name": "v2", "address": addr}]});
         assert_eq!(app.duplicate(&rename), None);
+        // vinay's address freed, but the name belongs to rahul: still a clash.
+        app.directory = json!({"payees": [{"name": "vinay", "address": addr},
+            {"name": "rahul", "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}]});
+        let taken = json!({"intent": "config", "changes": [{"change": "payee_remove", "name": "vinay"},
+            {"change": "payee_add", "name": "rahul", "address": addr}]});
+        let warning = app.duplicate(&taken).unwrap();
+        assert!(warning.contains("rahul"), "{warning}");
+        app.directory = json!({"payees": [{"name": "vinay", "address": addr}]});
         assert!(
             app.duplicate(&add("0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"))
                 .is_none()
@@ -3751,6 +4276,210 @@ code: rpc_failed",
                 .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
         );
         assert!(text(&b).is_ascii(), "{}", text(&b));
+
+        // The same address in another case is still one; a lookalike sharing the short form
+        // makes the hover show nothing rather than either of them.
+        let short = fmt::short_addr(addr);
+        app.wallets = json!([{"address": addr.to_lowercase()}]);
+        assert_eq!(app.full_address(&short).as_deref(), Some(addr));
+        let lookalike = "0x7099000000000000000000000000000000d079C8";
+        assert_eq!(fmt::short_addr(lookalike), short);
+        app.rows = json!([{"payeeAddress": lookalike}]);
+        assert_eq!(app.full_address(&short), None);
+    }
+
+    #[test]
+    fn the_mouse_and_the_attach_popup() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: true,
+        });
+        let draw = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            t.backend().buffer().clone()
+        };
+        // Where `s` starts on screen (its first match, top to bottom).
+        let find = |b: &ratatui::buffer::Buffer, s: &str| {
+            (0..b.area.height)
+                .find_map(|y| {
+                    let row: Vec<&str> = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+                    let text = row.concat();
+                    let i = text.find(s)?;
+                    Some((text[..i].chars().count() as u16, y))
+                })
+                .unwrap_or_else(|| panic!("{s} not on screen"))
+        };
+        let typed = |app: &mut App, s: &str| {
+            for c in s.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+        };
+
+        // The header's screen tabs.
+        let (x, y) = find(&draw(&app), " Home ");
+        app.click(x + 1, y);
+        assert_eq!(app.nav.now, Screen::Home);
+        let (x, y) = find(&draw(&app), " Chat ");
+        app.click(x + 1, y);
+        assert_eq!(app.nav.now, Screen::Chat);
+
+        // A click in the prompt box moves the cursor there.
+        typed(&mut app, "pay vinay 0.01");
+        let (x, y) = find(&draw(&app), "pay vinay");
+        app.click(x + 4, y);
+        typed(&mut app, "X");
+        assert_eq!(app.editor.text(), "pay Xvinay 0.01");
+        app.editor.clear();
+
+        // Every address in the chat is short; a click copies it in full.
+        let addr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        app.say(Who::Wallet, format!("{addr} is already saved as \"vinay\""));
+        let b = draw(&app);
+        let s: String = b.content().iter().map(|c| c.symbol()).collect();
+        assert!(
+            !s.contains(addr) && s.contains("0x7099…79C8 is already"),
+            "{s}"
+        );
+        let (x, y) = find(&b, "0x7099…79C8");
+        app.click(x + 3, y);
+        assert_eq!(app.flash.as_ref().unwrap().1, format!("Copied {addr}"));
+
+        // Ctrl+O: a path, Tab completes it, the Attach button attaches; Ctrl+D detaches.
+        let dir = std::env::temp_dir().join(format!("wallet-click-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("invoice.csv"), "payee,amount\n").unwrap();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        app.key(ctrl('o')).unwrap();
+        typed(&mut app, &format!("{}/inv", dir.display()));
+        app.key(KeyEvent::from(KeyCode::Tab)).unwrap();
+        let want = format!("{}/invoice.csv", dir.display());
+        assert_eq!(app.attach.as_ref().unwrap().path, want);
+        let (x, y) = find(&draw(&app), "[ Attach ]");
+        app.click(x + 2, y);
+        assert!(app.attach.is_none() && app.files.len() == 1);
+        app.key(ctrl('d')).unwrap();
+        assert!(app.files.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A popup's buttons answer for their keys; Home behind it doesn't react.
+        app.engine(FromEngine::Prompt {
+            id: "p2".into(),
+            re: "w2".into(),
+            prompt: Prompt::Confirm {
+                lines: vec![engine_proto::ConfigLine {
+                    text: "add payee x".into(),
+                    needs_password: false,
+                }],
+            },
+        });
+        let b = draw(&app);
+        let (x, y) = find(&b, " Home ");
+        app.click(x + 1, y);
+        assert_eq!(app.nav.now, Screen::Chat);
+        let (x, y) = find(&b, "[ Yes ]");
+        app.click(x + 2, y);
+        assert!(app.modal.is_none());
+        engine
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let sent = BufReader::new(engine)
+            .lines()
+            .map_while(Result::ok)
+            .find(|l| l.contains("\"p2\""))
+            .unwrap();
+        assert!(sent.contains("\"kind\":\"yes\""), "{sent}");
+
+        // On an approval card, a click on a payment selects it.
+        let pay = |name: &str, byte: &str| engine_proto::CardPayment {
+            payee_name: Some(name.into()),
+            payee_address: format!("0x{}", byte.repeat(40)),
+            saved: true,
+            amount_eth: "0.01".into(),
+            tx_cap_eth: None,
+            weekly_cap_eth: None,
+            week_total_eth: "0".into(),
+            over_cap: false,
+            tag: "rent".into(),
+            tag_source: "linked".into(),
+            suggested_tag: None,
+            tag_is_new: false,
+        };
+        app.engine(FromEngine::Prompt {
+            id: "p3".into(),
+            re: "w3".into(),
+            prompt: Prompt::Approve {
+                card: Card {
+                    network: "anvil".into(),
+                    chain_id: 31337,
+                    payer_name: "savings".into(),
+                    payer_address: "0xabc".into(),
+                    balance_eth: "1".into(),
+                    payments: vec![pay("vinay", "1"), pay("rahul", "2")],
+                    total_eth: "0.02".into(),
+                    max_fee_eth: "0.0001".into(),
+                    tags: vec![],
+                    files: vec![],
+                    notes: vec![],
+                },
+                wrong_tries: 0,
+            },
+        });
+        // The side panel shows the card too; off, so the names found are the popup's.
+        app.panel = false;
+        let b = draw(&app);
+        let s: String = b.content().iter().map(|c| c.symbol()).collect();
+        assert!(
+            s.contains(&"2".repeat(40)),
+            "the card keeps addresses whole"
+        );
+        let (x, y) = find(&b, "rahul (saved)");
+        app.click(x, y + 2);
+        assert_eq!(app.modal.as_ref().unwrap().sel, 1);
+        let (x, y) = find(&b, "vinay (saved)");
+        app.click(x, y);
+        assert_eq!(app.modal.as_ref().unwrap().sel, 0);
+    }
+
+    #[test]
+    fn question_mark_lists_the_keys() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        let screen = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            let b = t.backend().buffer().clone();
+            b.content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        let s = screen(&app);
+        assert!(
+            s.contains("? keyboard shortcuts") && !s.contains("F2 panel"),
+            "{s}"
+        );
+        app.key(KeyEvent::from(KeyCode::Char('?'))).unwrap();
+        let s = screen(&app);
+        assert!(
+            s.contains("Keyboard shortcuts") && s.contains("link the payee"),
+            "{s}"
+        );
+        // Any key closes it and types nothing.
+        app.key(KeyEvent::from(KeyCode::Char('x'))).unwrap();
+        assert!(!app.keys_help && app.editor.is_empty());
+        // With text in the box, `?` is just a character.
+        for c in "balance?".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        assert!(!app.keys_help && app.editor.text() == "balance?");
     }
 
     #[test]
@@ -3792,7 +4521,7 @@ code: rpc_failed",
             head.contains("savings  1.234568 ETH") && head.contains("TESTNET · sepolia"),
             "{head}"
         );
-        assert!(head.contains("‹ Chat"), "{head}");
+        assert!(head.contains(" ‹  Home  Chat "), "{head}");
 
         // What the strip says follows what is open.
         assert_eq!(app.activity(), None);

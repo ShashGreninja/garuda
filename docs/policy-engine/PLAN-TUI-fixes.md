@@ -11,12 +11,12 @@ Background: [ARCHITECTURE.md](ARCHITECTURE.md) · [DECISIONS.md](DECISIONS.md) �
 
 | Phase | Items | Status |
 |---|---|---|
-| 1. Foundations: rounded amounts, short addresses, prompt editor and history, chat scroll, footer, no stale waiting line | 1, 2 (part), 4 (cursor), 15 (placeholder), 18, 21, 25, 26 | Done (D112) |
-| 2. Structure: tables for contacts, caps, status and rows; history `limit`; slash commands that skip the model; developer notes behind `/debug` | 9, 14, 15, 16, 24 | Done (D113) |
-| 3. Header and dashboard: balance, network badge, activity strip, daily and weekly tiles, charts, screen Back/Forward | 4 (screens), 6, 7, 11, 12, 23 | Done (D114) |
-| 4. Popups: dimmed background, `⚠ Cap Override Required` with the payment summary, password checklist and strength floor (Fair) | 3, 8, 19, 20, 22 | Done (D115) |
-| 5. Security and contacts: `POLICY BLOCK` entries, repeated-bypass flag, duplicate payee checks, tag picker and chips | 5, 13, 17, 27 | Done (D116) |
-| 6. Polish: rounded look, address hover, ASCII and `NO_COLOR` modes | 2 (hover), 10 | Done (D117) |
+| 1. Foundations: rounded amounts, short addresses, prompt editor and history, chat scroll, footer, no stale waiting line | 1, 2 (part), 4 (cursor), 15 (placeholder), 18, 21, 25, 26 | Done (D114) |
+| 2. Structure: tables for contacts, caps, status and rows; history `limit`; slash commands that skip the model; developer notes behind `/debug` | 9, 14, 15, 16, 24 | Done (D115) |
+| 3. Header and dashboard: balance, network badge, activity strip, daily and weekly tiles, charts, screen Back/Forward | 4 (screens), 6, 7, 11, 12, 23 | Done (D116) |
+| 4. Popups: dimmed background, `⚠ Cap Override Required` with the payment summary, password checklist and strength floor (Fair) | 3, 8, 19, 20, 22 | Done (D117) |
+| 5. Security and contacts: `POLICY BLOCK` entries, repeated-bypass flag, duplicate payee checks, tag picker and chips | 5, 13, 17, 27 | Done (D118) |
+| 6. Polish: rounded look, address hover, ASCII and `NO_COLOR` modes | 2 (hover), 10 | Done (D119) |
 
 ## Interfaces touched
 
