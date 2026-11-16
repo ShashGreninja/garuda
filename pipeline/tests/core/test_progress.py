@@ -41,7 +41,7 @@ class Replies:
 
 def gateway(*replies, progress=None):
     model = Replies(*replies)
-    g = ModelGateway(Settings(backends=("local",), local_probe=False), factory=lambda backend, role, schema: model)
+    g = ModelGateway(Settings(local_probe=False), factory=lambda ref, role, schema, timeout: model)
     if progress is not None:
         g.progress = progress
     return g

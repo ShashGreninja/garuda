@@ -30,7 +30,7 @@ class ScriptedGateway(PhaseEmitter):
     def __init__(self):
         self.queue: dict[str, list[dict]] = {}
         self.calls: list[dict] = []
-        self.settings = Settings(backends=("cloud",))
+        self.settings = Settings()
 
     def push(self, role: str, data: dict) -> "ScriptedGateway":
         self.queue.setdefault(role, []).append(data)
@@ -113,7 +113,7 @@ def make_session(gateway=None, ui=None, engine=None, default_payer="savings", ru
                  prepare_fn=prepare_offline, web=None, paste_fn=prepare_paste_offline):
     gateway = gateway or ScriptedGateway()
     ui = ui or ScriptedUI()
-    settings = Settings(backends=("cloud",), default_payer=default_payer, injection_level=level)
+    settings = Settings(default_payer=default_payer, injection_level=level)
     return _make_session(settings, ui, engine=engine, gateway=gateway,
                          run_interpreter=runner or inprocess_runner(gateway), prepare=prepare_fn,
                          prepare_web=web or fake_web({}), prepare_paste=paste_fn,
