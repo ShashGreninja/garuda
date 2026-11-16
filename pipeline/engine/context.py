@@ -1,7 +1,8 @@
 """Reading what the P-LLM may know from the engine, and handing released requests to it.
 
-`load_context` asks `query context` (names only) and `query schema` (the SQL tables
-for `insight`). If the engine is unreachable or reads are off, the planner gets
+`load_context` asks `query context` (names only: wallets, payees, tags, the network
+and its provider, every network's provider names, mandate and payment-request labels)
+and `query schema` (the SQL tables for `insight`). If the engine is unreachable or reads are off, the planner gets
 an empty context and a note, and the engine still checks every name when the
 request arrives.
 
@@ -39,6 +40,10 @@ def load_context(client: EngineClient | None, default_payer: str | None, documen
             ctx.network = str(d.get("network") or ctx.network)
             ctx.mandates = [str(m) for m in d.get("mandates") or []][:30]
             ctx.pending = d.get("pending") if isinstance(d.get("pending"), int) else None
+            ctx.rpc = str(d.get("rpc") or "")
+            ctx.networks = [{"name": str(n["name"]), "rpcs": [str(r) for r in n.get("rpcs") or []][:8]}
+                            for n in d.get("networks") or [] if isinstance(n, dict) and n.get("name")][:8]
+            ctx.requests = [str(r) for r in d.get("requests") or []][:30]
         else:
             ctx.engine_note = "pipeline reads are off in the engine: saved payees and tags aren't listed"
         schema = client.query("schema")

@@ -47,3 +47,5 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 ## Running behind the front end
 
 31. **The pipeline is not sandboxed (policy engine D94).** It runs as the user, a child of the front end, so a prompt injection that reaches code execution can read the user's files and use the network, though it can't reach the engine socket or see a keystore password. The root-owned install (policy engine D93) only stops it rewriting itself. **Fix:** start it under bubblewrap or landlock with read access to its own code, no home directory except files the user attached (passed through the front end), and network only to the model backend; pentest it for injection reaching the host (I6).
+32. **An attached file travels only with a top-level `pay`.** A payment inside an if/else branch (D56) is sent without its document, so the engine doesn't store its provenance (meta 405, 601-605). **Fix:** index the `attach` map by the item's path in the plan, and have the wallet add the file when it runs that branch.
+

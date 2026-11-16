@@ -21,6 +21,30 @@ def daemon():
     d.close()
 
 
+ATTACHED: list[dict] = []
+PLANS: list = []
+
+
+@pytest.fixture(autouse=True)
+def handles_not_files(monkeypatch):
+    """The gate now releases document handles ($docN), not file bytes; the wallet adds the files.
+    Until the stdio relay replaces `deliver`, record the handles and send without attachments."""
+    from pipeline.engine import context
+    from pipeline.gate.release import Released
+
+    ATTACHED.clear()
+    PLANS.clear()
+
+    def deliver(client, rel, ui):
+        ATTACHED.append(rel.attachments)
+        if rel.mode == "plan":          # the wallet evaluates a plan; the socket layer never sees one
+            PLANS.append(rel.requests)
+            raise PipelineError("E_CANCELLED")   # stop here: graph.send can't summarise if-items yet
+        return context.deliver(client, Released(rel.requests, rel.mode), ui)
+
+    monkeypatch.setattr("pipeline.orchestrator.graph.deliver", deliver)
+
+
 def setup(daemon, ui=None):
     g = ScriptedGateway()
     ui = ui or ScriptedUI()
@@ -87,7 +111,7 @@ def test_invoice_document_flow(daemon):
     assert "pay the invoice" not in str(g.calls[1]["messages"])
     req = daemon.received[0]
     assert req["request"]["payees"] == [GOOD] and req["request"]["amounts"] == ["0.5"]
-    assert req["request"]["meta"]["404"] and req["attachments"][0]["filename"] == "invoice_clean.txt"
+    assert req["request"]["meta"]["404"] and ATTACHED == [{0: ["$doc1"]}]
     assert any(GOOD in ln for ln in ui.asked[0][1])
 
 
@@ -205,3 +229,14 @@ def test_safety_command_is_handled_before_any_model(daemon):
     assert "hard" in handle(s, "safety hard") and s.level == "hard"
     assert "must be one of" in handle(s, "safety extreme") and s.level == "hard"
     assert handle(s, "pay alice 1") is None and not g.calls
+
+
+def test_if_else_turn_releases_a_plan_for_the_wallet(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('if read_balance() > 1:\n    pay(payees=["rahul"], amounts=["0.5"])\n'
+                           'else:\n    pay(payees=["parth"], amounts=["0.01"])'))
+    run_turn(graph, s, "if my balance is above 1 eth pay rahul 0.5, else pay parth 0.01")
+    [[item]] = PLANS
+    assert item["if"] == {"read": "balance", "wallet": "savings", "op": ">", "value": "1"}
+    assert item["then"][0]["payees"] == ["rahul"] and item["else"][0]["payees"] == ["parth"]
+    assert not daemon.received and "read_balance" in g.calls[0]["system"]

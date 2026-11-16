@@ -44,9 +44,13 @@ MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[dh]|[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?)$")
 TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 MANDATE_ID_RE = re.compile(r"^#[0-9]{1,12}$")
+ENS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+MAX_ENS = 255
+MAX_URL = 512
 META_ID_RE = re.compile(r"^[1-9][0-9]{2}$")
 
-STATUS_SECTIONS = ("wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees")
+STATUS_SECTIONS = ("wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees",
+                   "requests")
 # Pinned testnets (policy-engine cast.rs, D92). Never a mainnet.
 NETWORKS = ("sepolia", "anvil", "ephemery", "hoodi")
 
@@ -67,9 +71,20 @@ def check_address(v: str) -> str:
     return v
 
 
+def check_ens(v: str) -> str:
+    """An ASCII .eth name in canonical form (PIPELINE-OUTPUT section 1, policy engine D106)."""
+    labels = v.split(".") if isinstance(v, str) else []
+    if (len(labels) < 2 or labels[-1] != "eth" or len(v.encode()) > MAX_ENS
+            or not all(ENS_LABEL_RE.fullmatch(lb) for lb in labels)):
+        raise ValueError("an ENS name is lowercase labels of a-z 0-9 - ending in .eth, like alice.eth")
+    return v
+
+
 def check_payee(v: str) -> str:
     if isinstance(v, str) and v[:2].lower() == "0x":
         return check_address(v)
+    if isinstance(v, str) and "." in v:
+        return check_ens(v)
     return check_name(v)
 
 
@@ -237,15 +252,24 @@ class _Change(_Strict):
 
 class PayeeAdd(_Change):
     change: Literal["payee_add"]
-    name: StrictStr
-    address: StrictStr
+    name: StrictStr | None = None         # may be left out with ens: the name's first label
+    address: StrictStr | None = None
+    ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
 
     @model_validator(mode="after")
     def _check(self):
-        check_name(self.name)
-        check_address(self.address)
+        if (self.address is None) == (self.ens is None):
+            raise ValueError("payee_add takes address or ens, exactly one")
+        if self.address is not None:
+            _at("address", check_address, self.address)
+            if self.name is None:
+                raise ValueError("payee_add with an address needs name")
+        else:
+            _at("ens", check_ens, self.ens)
+        if self.name is not None:
+            _at("name", check_name, self.name)
         for f in ("tx_cap", "weekly_cap"):
             if getattr(self, f) is not None:
                 _at(f, check_amount, getattr(self, f))
@@ -434,6 +458,51 @@ class TxControlOutput(_Envelope):
         return self
 
 
+class RequestOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.6: ask someone to pay the user, or close such a request."""
+    intent: Literal["request"]
+    action: Literal["create", "mark_paid", "cancel"] | None = None   # absent = create
+    wallet: StrictStr | None = None
+    counterparty: StrictStr | None = None
+    amount: StrictStr | None = None
+    asset: StrictStr | None = None
+    id: StrictInt | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.action in (None, "create"):
+            if self.id is not None:
+                raise ValueError("id goes with action \"mark_paid\" or \"cancel\"")
+            for f in ("wallet", "counterparty", "amount"):
+                if getattr(self, f) is None:
+                    raise ValueError(f"create needs {f}")
+            _at("wallet", check_name, self.wallet)
+            _at("counterparty", check_payee, self.counterparty)
+            _at("amount", check_amount, self.amount)
+            if self.asset is not None:
+                _at("asset", check_asset, self.asset)
+        else:
+            if any(getattr(self, f) is not None for f in ("wallet", "counterparty", "amount", "asset")):
+                raise ValueError(f"{self.action} takes only id")
+            if self.id is None:
+                raise ValueError(f"{self.action} needs id (the request's number)")
+        return self
+
+
+class WalletOutput(_Envelope):
+    """Add an existing Foundry keystore the user picks on the engine's prompt (D53)."""
+    intent: Literal["wallet"]
+    action: Literal["add"]
+    name: StrictStr
+
+    @model_validator(mode="after")
+    def _check(self):
+        _at("name", check_name, self.name)
+        if " " in self.name:
+            raise ValueError("name: a wallet name has no spaces")
+        return self
+
+
 class NetworkOutput(_Envelope):
     intent: Literal["network"]
     action: Literal["use", "add_rpc", "remove_rpc"]
@@ -450,6 +519,8 @@ class NetworkOutput(_Envelope):
         if self.action == "add_rpc":
             if self.rpc is None or self.url is None or not self.url.startswith(("https://", "http://")):
                 raise ValueError("add_rpc needs rpc (a name) and an http(s) url")
+            if len(self.url.encode()) > MAX_URL or any(c.isspace() for c in self.url):
+                raise ValueError(f"url is at most {MAX_URL} bytes, with no spaces")
         if self.action == "remove_rpc" and (self.rpc is None or self.url is not None):
             raise ValueError("remove_rpc needs rpc and no url")
         return self
@@ -524,13 +595,14 @@ class RateOutput(_Envelope):
 
 PipelineOutput = Annotated[
     Union[PayOutput, RecurringOutput, ConfigOutput, SwapOutput, MandateOutput, DepositOutput,
-          TxControlOutput, NetworkOutput, StatusOutput, HistoryOutput, InsightOutput, RateOutput],
+          TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, StatusOutput, HistoryOutput,
+          InsightOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
     "pay": PayOutput, "recurring": RecurringOutput, "config": ConfigOutput, "swap": SwapOutput,
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
-    "network": NetworkOutput, "status": StatusOutput, "history": HistoryOutput,
+    "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput, "status": StatusOutput, "history": HistoryOutput,
     "insight": InsightOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)
@@ -571,4 +643,4 @@ def json_schemas() -> dict[str, dict]:
 
 
 __all__ = ["MODELS", "NETWORKS", "PipelineOutput", "STATUS_SECTIONS", "check_address", "check_amount",
-           "check_name", "check_payee", "dump", "json_schemas", "parse_output", "wei"]
+           "check_ens", "check_name", "check_payee", "dump", "json_schemas", "parse_output", "wei"]

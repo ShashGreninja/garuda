@@ -1,0 +1,80 @@
+{
+  "additionalProperties": false,
+  "description": "Add an existing Foundry keystore the user picks on the engine's prompt (D53).",
+  "properties": {
+    "action": {
+      "const": "add",
+      "title": "Action",
+      "type": "string"
+    },
+    "intent": {
+      "const": "wallet",
+      "title": "Intent",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent",
+    "action",
+    "name"
+  ],
+  "title": "WalletOutput",
+  "type": "object"
+}

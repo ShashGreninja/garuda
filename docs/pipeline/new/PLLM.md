@@ -32,9 +32,10 @@ The system prompt is `pllm/prompts/system.txt` + `catalog.spec.render()` + `Plan
 
 | Part | Source | Notes |
 |---|---|---|
-| Rules and language | `prompts/system.txt` | Decide chat/program; the program subset; amounts as ETH strings; copy `<ADDR_n>` tokens; never invent values; examples |
-| Catalog | `catalog/spec.py` `render()` | Every intent with fields, list markers, optional markers and an example; config change objects; tools (web marked unavailable); schema field types |
-| `network`, `wallets` | daemon `ready` and `query context` | names only |
+| Rules and language | `prompts/system.txt` | Decide chat/program; the program subset; amounts as ETH strings; copy `<ADDR_n>` tokens; never invent values; payment requests (D51), ENS names (D54), adding a wallet (D53), `network` on its own; if/else on condition handles (D50); examples |
+| Catalog | `catalog/spec.py` `render()` | Every intent with fields, list markers, optional markers and an example; config change objects; tools; CONDITIONS (the read handles and how to use them); schema field types |
+| `network` (and its provider), `wallets`, `networks and their providers` | daemon `ready` and `query context` | names only |
+| `open payment requests` | `query context` `requests` | labels (`alice #3: 0.5 ETH into savings`); the number is the `id` for `mark_paid` / `cancel` |
 | `default wallet` | `PIPELINE_DEFAULT_PAYER`, else the only wallet | |
 | `saved payees` (with linked tag), `tags`, `recurring payments` (labels), `pending` | `query context` | names only; refused while engine reads are off → a note instead |
 | `attached documents` | `Session.documents` | handle and file extension only (`$doc1 (.pdf file)`), never the file name or content |

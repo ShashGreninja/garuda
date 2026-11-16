@@ -12,6 +12,13 @@ anything but a plain name.
 
 Limits: script size, statement count, evaluation steps, loop iterations, requests.
 
+Conditions (D50): `if read_balance("savings") > 1: ... else: ...` (also weekly_left(payee) and
+insight_value(sql)). A read handle may appear only as one side of the comparison that is an
+`if` test, against a number literal. The interpreter never learns the value: it runs BOTH
+branches, records each request with the branch it sits in (`Emitted.path`) and the condition
+in `conds`, and the gate releases a `plan` the wallet evaluates. Variables set inside a branch
+end with it, so nothing outside the `if` depends on which branch runs.
+
 Information-flow rules (CaMeL):
 - every value carries provenance (values.py); untrusted values come only from qllm_extract;
 - an `if` or comprehension filter may not branch on an untrusted value, so document
@@ -29,7 +36,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from ..catalog import intents as intent_models
-from ..catalog.spec import INTENTS, TOOLS
+from ..catalog.spec import CONDITION_ARGS, INTENTS, TOOLS
 from ..core.doc_contract import RELIABILITY, LineTag, worst
 from ..core.errors import PipelineError
 from .schema_types import SchemaSpec
@@ -53,6 +60,25 @@ _ALLOWED = (
 )
 _BUILTINS = {"len"}
 _TOKEN = re.compile(r"<ADDR_([0-9]{1,3})>")
+_COND_OPS = {ast.Gt: ">", ast.GtE: ">=", ast.Lt: "<", ast.LtE: "<=", ast.Eq: "==", ast.NotEq: "!="}
+_FLIP = {">": "<", ">=": "<=", "<": ">", "<=": ">=", "==": "==", "!=": "!="}
+_DECIMAL = re.compile(r"^-?[0-9]+(?:\.[0-9]{1,18})?$")
+
+
+@dataclass(frozen=True)
+class ReadHandle:
+    """A value only the wallet will read (a balance, a cap left, a query's first cell). Not data:
+    the program can only compare it with a literal in an `if` test."""
+    read: str             # "balance" | "weekly_left" | "sql"
+    arg: str              # "wallet" | "payee" | "sql"
+    value: Tracked
+
+
+@dataclass(frozen=True)
+class Condition:
+    handle: ReadHandle
+    op: str
+    value: Tracked        # a decimal string
 
 
 @dataclass
@@ -71,6 +97,7 @@ class Emitted:
     args: dict            # wire JSON (values.to_wire)
     line: int
     docs: list[str] = field(default_factory=list)
+    path: list[list[str]] = field(default_factory=list)   # [[condition id, "then" | "else"], ...], outermost first
 
 
 @dataclass
@@ -91,6 +118,8 @@ def check(script: str) -> ast.Module:
         raise ScriptError("it isn't valid program syntax", exc.lineno or 0, "E_SCRIPT_REJECTED") from None
     count = 0
     known = set(TOOLS) | set(INTENTS) | _BUILTINS
+    handles = {n for n, t in TOOLS.items() if t.condition}
+    allowed = _condition_calls(tree, handles)
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         if not isinstance(node, _ALLOWED):
@@ -114,6 +143,9 @@ def check(script: str) -> ast.Module:
                 raise ScriptError("only catalog tools and intents can be called", line, "E_SCRIPT_REJECTED")
             if any(k.arg is None for k in node.keywords) or any(isinstance(a, ast.Starred) for a in node.args):
                 raise ScriptError("*args and **kwargs aren't allowed", line, "E_SCRIPT_REJECTED")
+            if node.func.id in handles and id(node) not in allowed:
+                raise ScriptError(f"{node.func.id}() is used only as 'if {node.func.id}(...) > <number>:'", line,
+                                  "E_SCRIPT_REJECTED")
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in known:
             raise ScriptError(f"'{node.id}' is a tool name and can't be assigned", line, "E_SCRIPT_REJECTED")
         if isinstance(node, ast.Constant) and not (node.value is None or isinstance(node.value, (str, int, float, bool))):
@@ -123,6 +155,30 @@ def check(script: str) -> ast.Module:
     if count > MAX_STATEMENTS:
         raise ScriptError(f"the program has more than {MAX_STATEMENTS} statements", code="E_SCRIPT_REJECTED")
     return tree
+
+
+def _condition_calls(tree: ast.Module, handles: set[str]) -> set[int]:
+    """The read-handle calls that sit where they may: one side of an `if` test comparing it with a
+    number literal (>, >=, <, <=, ==, !=)."""
+    def is_handle(n):
+        return isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in handles
+
+    def is_number(n):
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+            n = n.operand
+        return isinstance(n, ast.Constant) and isinstance(n.value, (int, float, str)) and not isinstance(n.value, bool)
+
+    out = set()
+    for node in ast.walk(tree):
+        t = node.test if isinstance(node, ast.If) else None
+        if not (isinstance(t, ast.Compare) and len(t.ops) == 1 and type(t.ops[0]) in _COND_OPS):
+            continue
+        left, right = t.left, t.comparators[0]
+        if is_handle(left) and is_number(right):
+            out.add(id(left))
+        elif is_handle(right) and is_number(left):
+            out.add(id(right))
+    return out
 
 
 class Interpreter:
@@ -135,6 +191,8 @@ class Interpreter:
         self.emitted: list[Emitted] = []
         self.docs: dict[str, DocRef] = {}
         self.groups: dict[str, dict] = {}
+        self.conds: dict[str, dict] = {}
+        self.path: list[list[str]] = []
 
     # ---- entry -----------------------------------------------------------------------------
     def run(self) -> list[Emitted]:
@@ -167,11 +225,28 @@ class Interpreter:
                     self._stmt(s)
             return
         if isinstance(node, ast.If):
-            branch = node.body if self._truth(self._expr(node.test), node.lineno) else node.orelse
+            test = self._expr(node.test)
+            if isinstance(test, Condition):
+                self._branches(test, node)
+                return
+            branch = node.body if self._truth(test, node.lineno) else node.orelse
             for s in branch:
                 self._stmt(s)
             return
         raise ScriptError("unsupported statement", node.lineno)  # pragma: no cover - check() refuses it
+
+    def _branches(self, cond: Condition, node: ast.If) -> None:
+        """Plan both branches; the wallet runs one. Names set in a branch don't outlive it."""
+        cid = f"c{len(self.conds) + 1}"
+        self.conds[cid] = {"read": cond.handle.read, "args": {cond.handle.arg: to_wire(cond.handle.value)},
+                           "op": cond.op, "value": to_wire(cond.value), "line": node.lineno}
+        saved = dict(self.vars)
+        for branch, body in (("then", node.body), ("else", node.orelse)):
+            self.path.append([cid, branch])
+            for s in body:
+                self._stmt(s)
+            self.path.pop()
+            self.vars = dict(saved)
 
     # ---- expressions ---------------------------------------------------------------------
     def _expr(self, node: ast.expr):
@@ -237,6 +312,8 @@ class Interpreter:
         if len(node.ops) != 1:
             raise ScriptError("compare two values at a time", line)
         left, right = self._expr(node.left), self._expr(node.comparators[0])
+        if isinstance(left, ReadHandle) or isinstance(right, ReadHandle):
+            return _condition(left, right, node.ops[0], line)
         tainted = any(_is_untrusted(v) for v in (left, right))
         lv, rv = _plain(left, line), _plain(right, line)
         op = node.ops[0]
@@ -294,7 +371,34 @@ class Interpreter:
         tool = TOOLS[name]
         if not tool.available:
             raise ScriptError(f"{name}() isn't available", line, "E_SCRIPT_REJECTED")
+        if tool.condition:
+            return self._read_handle(name, args, kwargs, line)
         return getattr(self, f"_tool_{name}")(args, kwargs, line)
+
+    def _read_handle(self, name: str, args, kwargs, line: int) -> ReadHandle:
+        read, arg, _kind = CONDITION_ARGS[name]
+        vals = list(args) + [v for k, v in kwargs.items() if k == arg]
+        if len(vals) > 1 or set(kwargs) - {arg}:
+            raise ScriptError(f"{name}() takes one argument, {arg}", line)
+        value = vals[0] if vals else None
+        if _is_untrusted(value):
+            raise ScriptError("a condition may not read a value from a document", line)
+        if read == "balance" and (value is None or (isinstance(value, Tracked) and value.value is None)):
+            payer = self.deps.default_payer or (self.deps.wallets[0] if len(self.deps.wallets) == 1 else None)
+            if payer is None:
+                raise ScriptError("no wallet was named and there is no default wallet", line, "E_PLAN_REJECTED")
+            value = Tracked(payer, CONFIG, "your default wallet")
+        if not isinstance(value, Tracked) or not isinstance(value.value, str) or not value.value.strip():
+            raise ScriptError(f"{name}() takes one text argument, {arg}", line)
+        verify = {"balance": intent_models.check_name,
+                  "weekly_left": lambda v: intent_models.check_payee(_stand_in(v)),
+                  "sql": lambda v: intent_models.parse_output({"intent": "insight", "requested_at": 0, "sql": v}),
+                  }[read]
+        try:
+            verify(value.value)
+        except ValueError as exc:
+            raise ScriptError(f"{name}(): {exc}", line) from None
+        return ReadHandle(read, arg, value)
 
     def _tool_today(self, args, kwargs, line):
         if args or kwargs:
@@ -369,11 +473,13 @@ class Interpreter:
         extra = set(kwargs) - allowed
         if extra:
             raise ScriptError(f"{intent}() has no argument '{sorted(extra)[0]}'", line)
-        if spec.payer and (kwargs.get("payer") is None or _plain_or_none(kwargs.get("payer")) is None):
+        pf = spec.payer_field
+        closes = intent == "request" and _plain_or_none(kwargs.get("action")) not in (None, "create")
+        if spec.payer and not closes and _plain_or_none(kwargs.get(pf)) is None:
             payer = self.deps.default_payer or (self.deps.wallets[0] if len(self.deps.wallets) == 1 else None)
             if payer is None:
                 raise ScriptError("no wallet was named and there is no default wallet", line, "E_PLAN_REJECTED")
-            kwargs["payer"] = Tracked(payer, CONFIG, "your default wallet")
+            kwargs[pf] = Tracked(payer, CONFIG, "your default wallet")
         kwargs = {k: v for k, v in kwargs.items() if not (isinstance(v, Tracked) and v.value is None)}
         for k in AMOUNT_FIELDS & set(kwargs):
             kwargs[k] = _amount_text(kwargs[k])
@@ -386,8 +492,25 @@ class Interpreter:
         _validate(intent, wire, self.groups, line)
         if len(self.emitted) >= MAX_REQUESTS:
             raise ScriptError(f"a program may make at most {MAX_REQUESTS} requests", line)
-        self.emitted.append(Emitted(intent, wire, line, docs))
+        self.emitted.append(Emitted(intent, wire, line, docs, [list(p) for p in self.path]))
         return Tracked(None)
+
+
+def _condition(left, right, op: ast.cmpop, line: int) -> Condition:
+    """`handle <op> literal` (either way round) -> a Condition with a decimal string."""
+    if isinstance(left, ReadHandle) and isinstance(right, ReadHandle):
+        raise ScriptError("compare a read with a number, not with another read", line)
+    sym = _COND_OPS.get(type(op))
+    if sym is None:
+        raise ScriptError("a condition compares with >, >=, <, <=, == or !=", line)
+    handle, lit = (left, right) if isinstance(left, ReadHandle) else (right, left)
+    if handle is right:
+        sym = _FLIP[sym]
+    v = lit.value if isinstance(lit, Tracked) and not lit.untrusted else None
+    text = repr(v) if isinstance(v, float) else str(v) if isinstance(v, (int, str)) and not isinstance(v, bool) else ""
+    if not _DECIMAL.fullmatch(text):
+        raise ScriptError("a condition compares with a plain decimal number like 1 or 0.5", line)
+    return Condition(handle, sym, Tracked(text, lit.prov, lit.source))
 
 
 def _validate(intent: str, wire: dict, groups: dict, line: int) -> None:

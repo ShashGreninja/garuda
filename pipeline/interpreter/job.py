@@ -63,6 +63,7 @@ def run_job(job: dict, deps_factory: Callable[[dict], Deps]) -> dict:
             "ok": True,
             "requests": [asdict(e) for e in emitted],
             "groups": interp.groups,
+            "conds": interp.conds,
             "docs": {h: {"name": d.name, "tainted": d.tainted, "taint_reasons": list(d.taint_reasons),
                          "injection_score": d.injection_score, "sha256": d.sha256, "path": d.path,
                          "level": d.level, "risk": d.risk, "kind": d.kind, "host": d.host}
