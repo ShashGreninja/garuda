@@ -307,3 +307,8 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** `models.grammar_schema` drops `maxLength`, `minLength`, `maxItems` and `minItems` from the schema passed to Ollama as `format`; the reply is still validated against the full schema in `ModelGateway._call` (and repaired once), so the bounds still hold. The local P-LLM is called with `num_ctx` `Settings.pllm_num_ctx` (16384, `PLLM_NUM_CTX`), as the Q-LLM already was.
 - **Reason:** with Ollama 0.33 the P-LLM output schema's `script` `maxLength` 6000 became the grammar rule `char{0,6000}`, which llama.cpp refuses ("number of repetitions exceeds sane defaults"), so every local P-LLM call failed with `HTTP -1` (`E_MODEL_UNAVAILABLE`). Once that was fixed, the P-LLM ran on Ollama's default 4096-token context; its ~7100-token system prompt was cut from the front, and the model saw only the ENGINE SCHEMA tail and answered every message as a SQL helper. Found on `qwen3.5:9b` (2026-11-16).
+
+### D61. CPU PyTorch is the default; CUDA is opt-in (2026-11-17)
+
+- **Choice:** `torch` is an optional `cpu` or `cuda` extra. Setup and demo install the CPU wheel by default; `setup-engine-user.sh` asks whether to use the CUDA wheel. The classifier continues to choose CUDA only when `torch.cuda.is_available()`.
+- **Reason:** most users do not have an NVIDIA GPU, and CUDA packages add a large download; CPU inference remains supported.

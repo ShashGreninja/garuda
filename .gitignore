@@ -15,8 +15,6 @@ TO_DELETE.md
 docs/pipeline/TO_DELETE.md
 flow.md
 
-uv.lock
-
 contracts/out/
 contracts/cache/
 contracts/broadcast/

@@ -726,3 +726,8 @@ The pipeline writes either a name or an address into `payee`:
 ### D113. The remaining branch plans are removed (`MVP`) (2026-11-16)
 
 `PLAN-f03_engine_refactor.md`, `PLAN-f030201.md`, `PLAN-daemon-recurring.md` and `PLAN-policy-engine-daemon-intents-request.md` are deleted, as D58 did for the older ones. Their branches are merged, and what they decided is in D61-D65, D72-D74, D85, D86 and D102, with the current state in ARCHITECTURE. Links to them in older decisions are left as they were (this file is append-only).
+
+### D114. Setup offers optional CUDA for the injection classifier (2026-11-17)
+
+- **Choice:** `setup-engine-user.sh` asks whether to install CUDA-enabled PyTorch for the injection classifier. Declining selects CPU-only PyTorch. In `dev` mode it syncs the checkout's `.venv`; in `setgid` mode it installs the selected extra in `/opt/ef-pipeline`. The Anvil demo uses CPU-only PyTorch.
+- **Reason:** CUDA dependencies are large and unnecessary on machines without a supported NVIDIA GPU; keep that download opt-in.

@@ -22,7 +22,7 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 | A C compiler (`gcc`) | Rust links with it | Yes |
 | uv | Installs the Python pipeline and Python 3.14 | For the AI part. Without it the wallet answers with its rule-based mock only. |
 | Ollama | Runs a local model | Only if you want local models. A remote OpenAI-compatible endpoint (OpenRouter by default) works too. |
-| `tesseract`, LibreOffice | Read attached PDFs, images, docx and xlsx | Only for attachments other than `.txt`, `.md` and `.csv` |
+| `tesseract`, LibreOffice Writer and Calc | Read attached PDFs, images, docx and xlsx | Only for attachments other than `.txt`, `.md` and `.csv` |
 | `acl` (`setfacl`) | Restricts the wallet binary to you | Only for the service in `setgid` mode |
 
 ### System packages
@@ -30,13 +30,13 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 Fedora:
 
 ```sh
-sudo dnf install -y gcc git curl acl tesseract libreoffice
+sudo dnf install -y gcc git curl acl tesseract libreoffice-writer libreoffice-calc
 ```
 
 Debian or Ubuntu:
 
 ```sh
-sudo apt install -y build-essential git curl acl tesseract-ocr libreoffice
+sudo apt install -y build-essential git curl acl tesseract-ocr libreoffice-writer libreoffice-calc
 ```
 
 ### Rust
@@ -104,10 +104,10 @@ The binaries are `policy-engine/target/release/policy-engine` and `policy-engine
 ### The pipeline
 
 ```sh
-uv sync
+uv sync --extra cpu
 ```
 
-This downloads Python 3.14 if you don't have it and creates `.venv/`. It is large, about 6 GB, mostly PyTorch for the prompt-injection classifier. The wallet runs `.venv/bin/python` from this checkout (dev mode).
+This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-only PyTorch for the injection classifier. `setup-engine-user.sh` asks whether to use the optional CUDA build instead. The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
 Two downloads are needed once for attachments and web pages:
 
@@ -133,7 +133,7 @@ policy-engine/scripts/demo.sh
 
 What it does:
 
-1. Builds the binaries and runs `uv sync`.
+1. Builds the binaries and runs `uv sync --extra cpu`.
 2. Starts anvil on `127.0.0.1:8545`. Stop anything else on that port first.
 3. Makes a new keystore. You choose its password; you type it on the card to approve each payment.
 4. Asks you to choose the policy password (at least 4 characters). It guards caps and settings.
@@ -171,7 +171,7 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script:
+The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then:
 
 1. Creates the `policy-engine` user and the `pe-clients` group.
 2. Creates `/var/lib/policy-engine` (the engine's home: store, history, keystores), readable only by that user.
@@ -234,7 +234,7 @@ It asks for the policy password, then the keystore password, and copies the keys
 | What changed | Run |
 |---|---|
 | Rust code | `(cd policy-engine && cargo build --release)`, then `sudo policy-engine/scripts/setup-engine-user.sh` |
-| Pipeline code, `dev` mode | `uv sync` (the wallet runs this checkout directly) |
+| Pipeline code, `dev` mode | `uv sync --extra cpu` (the wallet runs this checkout directly) |
 | Pipeline code, `setgid` mode | `sudo policy-engine/scripts/setup-engine-user.sh` (reinstalls `/opt/ef-pipeline`) |
 
 ## 6. First run in the wallet
@@ -269,8 +269,8 @@ Later: `model` shows the settings, `model ping` tests them, `setup models` rerun
 |---|---|---|
 | `connecting to the policy engine at /run/policy-engine/engine.sock` | The service is down, or your session doesn't have `pe-clients` yet | `systemctl status policy-engine`; `journalctl -u policy-engine -n 50`; in `dev` mode, `id -nG` must list `pe-clients` (log out and in) |
 | `Something already answers on 127.0.0.1:8545` (demo) | An old anvil is still running | `pkill anvil`, or find it with `ss -ltnp \| grep 8545` |
-| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync` in the checkout |
-| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync` worked |
+| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync --extra cpu` in the checkout |
+| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync --extra cpu` worked |
 | `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
 | Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
@@ -316,7 +316,7 @@ pkill anvil; pkill -f 'daemon --socket /tmp/wallet-demo'   # leftover demo proce
 rm -rf /tmp/wallet-demo.*                                     # demo folders kept with KEEP=1
 (cd policy-engine && cargo clean && cargo build --release)
 rm -rf .venv pipeline/injection/models
-uv sync
+uv sync --extra cpu
 uv run python -m pipeline.injection.download
 uv run playwright install chromium
 ```

@@ -48,13 +48,25 @@ if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
   exit 1
 fi
 UV=
-if [[ $MODE == setgid ]]; then
-  for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
-    if [[ -n $c && -x $c ]]; then UV=$c; break; fi
-  done
-  [[ -n $UV ]] || { echo "uv not found: setgid mode installs the pipeline with it (https://docs.astral.sh/uv/)" >&2; exit 1; }
-  [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
-    { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
+  if [[ -n $c && -x $c ]]; then UV=$c; break; fi
+done
+[[ -n $UV ]] || { echo "uv not found: install it from https://docs.astral.sh/uv/" >&2; exit 1; }
+[[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
+  { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+
+read -r -p "Install CUDA-enabled PyTorch for the injection classifier? [y/N] " CUDA_ANSWER
+if [[ $CUDA_ANSWER =~ ^[Yy]$ ]]; then
+  TORCH_EXTRA=cuda
+  echo "CUDA-enabled PyTorch selected. A compatible NVIDIA driver and GPU are required for GPU inference."
+else
+  TORCH_EXTRA=cpu
+  echo "CPU-only PyTorch selected."
+fi
+
+if [[ $MODE != setgid ]]; then
+  sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
+    "$UV" sync --project "$REPO" --extra "$TORCH_EXTRA"
 fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
@@ -77,7 +89,8 @@ install_pipeline() {
   export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
   [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
   if [[ -f $REPO/uv.lock ]]; then
-    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes) >"$app/requirements.lock"
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url \
+      --extra "$TORCH_EXTRA") >"$app/requirements.lock"
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi
   "$UV" pip install --python "$py" -e "$app"

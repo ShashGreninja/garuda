@@ -37,7 +37,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 ## Build and test (pipeline)
 
 ```sh
-uv sync
+uv sync --extra cpu
 uv run pytest                                                   # offline: fake models, fake engine
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # real models (Ollama, or OpenRouter with a key)
 ```
