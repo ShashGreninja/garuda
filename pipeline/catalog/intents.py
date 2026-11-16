@@ -541,7 +541,7 @@ class NetworkOutput(_Envelope):
 class SettingsOutput(_Envelope):
     """PIPELINE-OUTPUT 3.7: one sensitive switch. Never a password: the engine asks for it."""
     intent: Literal["settings"]
-    action: Literal["change_password", "allow_reads", "deny_reads"]
+    action: Literal["change_password", "allow_reads", "deny_reads", "unflag"]
 
 
 class PreferencesOutput(_Envelope):

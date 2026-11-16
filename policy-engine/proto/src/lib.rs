@@ -75,6 +75,15 @@ pub enum ToEngine {
         re: String,
         answer: Answer,
     },
+    /// The client's prompt guard refused a prompt, or the model called it an attempt on the
+    /// rules (D138). Not a change the user asks for, so not an intent: the pipeline can never
+    /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
+    /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
+    /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
+    Strike {
+        id: String,
+        why: String,
+    },
 }
 
 /// One step of a `Sequence`: what a `submit` carries.
@@ -251,6 +260,9 @@ pub enum FromEngine {
         /// the client offers each one's cancel card.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         cancel_due: Vec<DueCancel>,
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D138).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flagged: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {

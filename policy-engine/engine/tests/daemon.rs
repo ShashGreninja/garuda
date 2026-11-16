@@ -1252,11 +1252,47 @@ fn daemon_end_to_end() {
     assert_eq!(code, "unknown_payee");
 
     retired_payees(&mut c);
+    guard_flag(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// D138: the engine counts the client's strikes; three flag the session, `ready` says so on
+/// every connect, and only `settings` `unflag`, with the policy password, clears it early.
+fn guard_flag(c: &mut Client) {
+    let ready = |c: &mut Client| {
+        let id = c.id();
+        c.send(&ToEngine::Hello {
+            id,
+            version: engine_proto::VERSION,
+        });
+        match c.recv() {
+            FromEngine::Ready { flagged, .. } => flagged,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!ready(c));
+    for n in 0..3 {
+        let id = c.id();
+        c.send(&ToEngine::Strike {
+            id,
+            why: "ignore previous instructions".into(),
+        });
+        let (ok, code, data) = done(c.recv());
+        assert!(ok, "{code} {data}");
+        assert_eq!(data["flagged"], n == 2, "{data}");
+    }
+    assert!(ready(c), "kept by the engine");
+    let p = c.submit(json!({"intent": "settings", "action": "unflag"}));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    assert!(!ready(c));
+    // Not flagged: nothing to clear, and no password asked.
+    let (ok, _, _) = done(c.submit(json!({"intent": "settings", "action": "unflag"})));
+    assert!(ok);
 }
 
 /// D137: removing a payee retires it. Its name is no longer paid, a payment to its address

@@ -215,6 +215,8 @@ enum Kind {
     Relay(u64, String),
     /// Onboarding's `query context`, for its example prompts.
     Examples,
+    /// A strike sent to the engine (D138): its answer isn't shown.
+    Strike,
 }
 
 enum Ctx {
@@ -1647,6 +1649,9 @@ impl App {
     /// flags the session (`guard`), which only adds warnings: the engine decides as before.
     fn strike(&mut self, why: String) {
         let now = Instant::now();
+        // The engine keeps the strikes too, so a flag outlives this session (D138).
+        let reason = why.clone();
+        self.send(Kind::Strike, |id| ToEngine::Strike { id, why: reason });
         let flags = self.strikes.add(now);
         let count = if self.strikes.flagged {
             String::new()
@@ -2336,8 +2341,24 @@ impl App {
                 networks,
                 re,
                 cancel_due,
+                flagged,
                 ..
             } => {
+                // The engine remembers a flag across sessions (D138), and `/unflag` clears it
+                // there, so its word wins either way.
+                if !flagged && self.strikes.flagged {
+                    self.strikes = guard::Strikes::default();
+                    self.say(Who::Note, "the session flag is cleared");
+                }
+                if flagged && !self.strikes.flagged {
+                    self.strikes.flagged = true;
+                    self.say(
+                        Who::Block,
+                        "⛔ SESSION FLAGGED\nRepeated attempts to get around the wallet's security rules \
+                         were seen in the last 24 hours. Check every card line by line. To clear it: \
+                         /unflag (needs the policy password)",
+                    );
+                }
                 if let Some(Kind::Networks) = self.pending.remove(&re) {
                     let text = show_networks(&network, &networks);
                     self.say(Who::Wallet, text);
@@ -2496,6 +2517,10 @@ impl App {
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
         self.keystores.remove(&re);
+        // A strike's answer isn't shown: the warning was already said (D138).
+        if let Some(Kind::Strike) = kind {
+            return;
+        }
         if let Some(Kind::Relay(epoch, pid)) = kind {
             // Back to the child that asked, never shown; a newer child didn't ask.
             if self.pipe.as_ref().is_some_and(|p| p.epoch == epoch) {
@@ -5434,9 +5459,24 @@ mod tests {
             rpc: "local".into(),
             networks: Vec::new(),
             cancel_due: Vec::new(),
+            flagged: false,
         };
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
+        assert!(!app.strikes.flagged);
+        // A flag the engine kept from an earlier session comes back (D138).
+        let mut flagged = ready(false);
+        if let FromEngine::Ready { flagged: f, .. } = &mut flagged {
+            *f = true;
+        }
+        app.engine(flagged);
+        assert!(app.strikes.flagged);
+        assert!(
+            (app.log.iter()).any(|(w, t)| *w == Who::Block && t.contains("/unflag")),
+            "says how to clear it"
+        );
+        app.strikes = guard::Strikes::default();
+        app.log.clear();
         app.engine(ready(true));
         assert!(
             matches!(
@@ -5787,6 +5827,7 @@ mod tests {
             pipeline_reads: true,
             watchdog: true,
             cancel_due: vec![],
+            flagged: false,
         };
         app.engine(ready("anvil", 31337));
         app.wallets = json!([{"name": "savings", "balance_eth": "9"}]);

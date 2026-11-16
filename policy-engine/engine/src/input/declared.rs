@@ -276,10 +276,10 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
             let r: Settings = serde_json::from_str(json)?;
             if !matches!(
                 r.action.as_str(),
-                "change_password" | "allow_reads" | "deny_reads"
+                "change_password" | "allow_reads" | "deny_reads" | "unflag"
             ) {
                 bail!(
-                    "action: {:?} must be \"change_password\", \"allow_reads\" or \"deny_reads\"",
+                    "action: {:?} must be \"change_password\", \"allow_reads\", \"deny_reads\" or \"unflag\"",
                     r.action
                 );
             }

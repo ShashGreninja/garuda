@@ -14,7 +14,7 @@ use super::{Ctx, new_password, policy_password};
 use crate::multi::settings::{self as saved, Mode, Settings};
 use crate::store::Store;
 
-/// `change_password`, `allow_reads` or `deny_reads`.
+/// `change_password`, `allow_reads`, `deny_reads` or `unflag`.
 pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let message = match action {
@@ -47,6 +47,16 @@ pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
             }
             store.data.pipeline_reads = false;
             "pipeline reads are off"
+        }
+        // Clears the prompt guard's flag before its 24 hours are up (D138).
+        "unflag" => {
+            if !super::guard::flagged(&ctx.db_path, crate::store::now()) {
+                return Ok(("the session isn't flagged".into(), Value::Null));
+            }
+            policy_password(c, re, &mut store, "clear the session flag", vec![])?;
+            store.save()?;
+            super::guard::unflag(&mut crate::storage::Writer::open(&ctx.db_path)?)?;
+            return Ok(("the session flag is cleared".into(), Value::Null));
         }
         other => {
             return Err(stop(

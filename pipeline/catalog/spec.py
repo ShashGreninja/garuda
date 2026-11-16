@@ -137,10 +137,10 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("action", "free", "\"add\" (the only one)"),
         FieldSpec("name", "typed", "the new wallet's name the user typed (no spaces); never a file or path"),
     ), 'wallet(action="add", name="travel")'),
-    IntentSpec("settings", "action", "live", "Change the policy password or turn pipeline reads on or off. The "
-               "engine asks for any password itself. Must be the ONLY request in the program: never with "
+    IntentSpec("settings", "action", "live", "Change the policy password, turn pipeline reads on or off, or "
+               "clear the session flag (unflag). The engine asks for any password itself. Must be the ONLY request in the program: never with "
                "another call, in a sequence or in an if.", (
-        FieldSpec("action", "free", "\"change_password\", \"allow_reads\" or \"deny_reads\""),
+        FieldSpec("action", "free", "\"change_password\", \"allow_reads\", \"deny_reads\" or \"unflag\""),
     ), 'settings(action="allow_reads")'),
     IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog "
                "(at least one). May share a program with other requests.", (

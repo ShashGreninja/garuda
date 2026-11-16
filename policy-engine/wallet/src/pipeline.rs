@@ -379,6 +379,7 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["unflag"]
             | ["network", _]
             | ["rpcs" | "networks"]
             // Anything about providers stays local: a URL may hold an API key.
@@ -670,6 +671,8 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["set", "password"] => settings("change_password"),
         ["allow", "reads"] => settings("allow_reads"),
         ["deny", "reads"] => settings("deny_reads"),
+        // Clears the prompt guard's flag early (D138).
+        ["unflag"] => settings("unflag"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
     }
@@ -828,6 +831,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/mouse",
         "",
         "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
+        "/unflag",
+        "unflag",
+        "clear the session flag (needs the policy password)",
     ),
     (
         "/debug",
