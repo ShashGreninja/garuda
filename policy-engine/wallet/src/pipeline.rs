@@ -157,7 +157,7 @@ pub const HELP: &str = "Try:
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
   request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
   requests                  mark request 3 paid       cancel request 3
-  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]
+  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]   add payee alice alice.eth   pay alice.eth 0.01 (ENS, Sepolia)
   set vinay weekly cap 0.5  set vinay tx cap none
   remove payee vinay        add tag rent    remove tag rent    tags
   caps   payees   how much did I spend this week [to vinay] [on rent]
@@ -174,10 +174,10 @@ pub const HELP: &str = "Try:
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
-  link rahul to rent   unlink rahul   recent   context
+  link rahul to rent   unlink rahul   recent   context   responses [50]
   swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
   {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
-  add wallet savings ~/.foundry/keystores/savings
+  add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
   set password (change it)   allow reads   deny reads   quit
@@ -216,6 +216,7 @@ pub fn is_command(text: &str) -> bool {
             // Anything about providers stays local: a URL may hold an API key.
             | ["rpc", ..]
             | ["recent" | "context"]
+            | ["responses", ..]
     ) || lower.starts_with('{')
 }
 
@@ -285,6 +286,11 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             results: false,
         }),
         ["context"] => Reply::Query(Query::Context),
+        ["responses"] => Reply::Query(Query::Responses { limit: 0 }),
+        ["responses", n] => match n.parse() {
+            Ok(limit) => Reply::Query(Query::Responses { limit }),
+            Err(_) => Reply::Chat("Say: responses, or responses 50".into()),
+        },
         ["swap", amount, sell, "to" | "for", buy, rest @ ..] => {
             match after(&w, &["from"]).or(default_payer) {
                 Some(payer) if rest.is_empty() || rest[0] == "from" => Reply::Submit(json!({
@@ -316,8 +322,14 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         }
         ["request", ..] => request(&w[1..], default_payer),
         ["ask", who, "for", ..] => request_from(who, &w[3..], default_payer),
-        ["add", "payee", name, _addr, ..] => {
-            let mut change = json!({"change": "payee_add", "name": name, "address": orig[3]});
+        ["add", "payee", name, addr, ..] => {
+            // An ENS name is looked up by the engine, on Sepolia (D106).
+            let field = if addr.ends_with(".eth") {
+                "ens"
+            } else {
+                "address"
+            };
+            let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
             if let Some(c) = after(&w, &["weekly", "cap"]) {
                 change["weekly_cap"] = json!(c);
             }
@@ -446,6 +458,10 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             name: name.to_string(),
             path: orig[3].to_string(),
         },
+        // The `wallet` intent (D105): only the name; the file is picked on the engine's prompt.
+        ["add", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
+        }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
@@ -723,6 +739,19 @@ mod tests {
             (
                 "rate eth usdc",
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
+            ),
+            (
+                "add payee alice Alice.eth weekly cap 1",
+                json!({"intent":"config","changes":[{"change":"payee_add","name":"alice",
+                    "ens":"Alice.eth","weekly_cap":"1"}]}),
+            ),
+            (
+                "pay alice.eth 0.01",
+                json!({"intent":"pay","payer":"savings","payees":["alice.eth"],"amounts":["0.01"]}),
+            ),
+            (
+                "add wallet travel",
+                json!({"intent":"wallet","action":"add","name":"travel"}),
             ),
             (
                 r#"{"intent":"status","requested_at":1}"#,

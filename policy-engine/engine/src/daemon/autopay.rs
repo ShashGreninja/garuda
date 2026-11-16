@@ -518,6 +518,7 @@ fn settle_runs(
             .iter()
             .find_map(|h| cast::wait_receipt(net, h, 1).ok())
         {
+            history.save_receipt(net.chain_id, &rc);
             history.payer_event(
                 (net.chain_id, &wallet_hex),
                 0,
@@ -545,7 +546,7 @@ fn settle_runs(
                 &sign::repriced(&raw, tip, fee)?,
             )?;
             let hash = cast::raw_tx_hash(&signed)?;
-            if let Err(e) = cast::publish(net, &signed) {
+            if let Err(e) = super::publish(net, history, &signed, None, "executor_run") {
                 eprintln!("re-sending run {hash}: {e:#}");
             }
             if let Some(a) = r["hashes"].as_array_mut() {
@@ -660,7 +661,7 @@ fn run_wallet(
             &run_key(net.chain_id, wallet),
             &Value::Array(runs.clone()).to_string(),
         )?;
-        cast::publish(net, &signed)?;
+        super::publish(net, history, &signed, None, "executor_run")?;
     }
     drop(key);
     if let Some(last) = runs.last().and_then(|r| r["hashes"][0].as_str()) {

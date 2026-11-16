@@ -468,6 +468,7 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
             .or_else(|| v.get("gasPrice"))
             .and_then(|p| json_u256(p).ok()),
         success: json_u64(status)? != 0,
+        raw: Some(text.trim().to_string()),
     })
 }
 
@@ -475,6 +476,23 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
 pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `cast resolve-name`: the address an ENS name points to on this network's ENS (D106). The
+/// name passed `ens::name`, so it is plain ASCII; it goes in argv like any other argument.
+pub fn resolve_name(net: &Network, name: &str) -> Result<Address> {
+    let out = cast(net, &["resolve-name", name]).context("looking up the ENS name")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .parse()
+        .with_context(|| format!("cast resolve-name returned {:?}", text.trim()))
+}
+
+/// `cast lookup-address`: the address's primary ENS name, `None` when it has none.
+pub fn lookup_address(net: &Network, who: Address) -> Result<Option<String>> {
+    Ok(non_empty(
+        &cast(net, &["lookup-address", &who.to_string()])?.stdout,
+    ))
 }
 
 /// The payer's next nonce, counting transactions still in the mempool (the daemon's pay flow).
