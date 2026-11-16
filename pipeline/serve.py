@@ -181,7 +181,7 @@ def documents_installed() -> bool:
     try:
         from .injection.model_dir import MODEL_DIR
         return (find_spec("torch") is not None and find_spec("transformers") is not None
-                and MODEL_DIR.is_dir() and any(MODEL_DIR.iterdir()))
+                and (MODEL_DIR / "config.json").is_file())
     except (OSError, ImportError, ValueError):
         return False
 

@@ -32,7 +32,7 @@
 | Injection lines never reach the Q-LLM, at any level; white text only at easy | `decide.py` | `test_injection_lines_are_never_read…`, `test_white_text_counts_on_medium_and_hard…`, `flows::test_attach_yes_proceeds_without_the_flagged_line` |
 | The user decides on suspicious documents (medium, hard) | `Session.attach` | `flows::test_attach_asks_on_medium_and_no_discards_the_document` |
 | Read results never go back to a model | memory keeps codes only | `flows::test_read_results_go_to_the_user_not_the_model` |
-| Engine prompts are answered only by the user | `engine/client.py` | `engine/test_client.py` |
+| Engine prompts are answered only by the user | the pipeline has no socket; the wallet answers prompts (PIPELINE-STDIO) | `serve/test_serve.py::test_the_pipeline_never_asks_for_a_secret` |
 | Payloads match the real engine's parser | pydantic models + real daemon | `catalog/test_contract.py`, `engine/test_real_engine.py` |
 | Testnets only | `network` intent pinned; engine pins chain ids | `test_network_is_pinned_to_testnets` |
 | A crashing interpreter leaks nothing | `run_job` catches all; parent reads one JSON line | `test_crash_is_contained` |

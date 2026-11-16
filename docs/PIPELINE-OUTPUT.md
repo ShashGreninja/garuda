@@ -358,8 +358,8 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 | `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
 | `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags`, `pay-document`, `pay-ens`, `config-tag-link`, `config-payee-ens` and `request-address` | Live (`cargo test`) | Both |
 | `pipeline-outputs/invalid/<case>.json` | Files that must be rejected, each for the reason its name gives (the test checks the error): list lengths that differ (`pay`, `recurring`, `tags`, `assets`), a duplicate payee, a recurring amount above its cap, an unknown config change, a meta ID out of range, a meta object value, a bad `swap.exact`, an unknown `status` section, `revoke` with mandates, a `wallet` request carrying a keystore path, an ENS name that isn't `.eth`, a `payee_add` with both `address` and `ens`, a `request` amount with more than 18 decimals, a `request` without `wallet`, a `request` with an unknown field, a `wallet` `create` action. The expected error substrings are in `input::tests::shared_examples` | Live (`cargo test`) | Both |
-| `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`) and committed | Not created yet | Pipeline |
-| `pipeline/.../schema.py` | pydantic models (source of the JSON Schemas) | Not on `main` | Pipeline |
+| `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`, `uv run python -m pipeline.catalog.export`) and committed | Live | Pipeline |
+| `pipeline/catalog/intents.py` | pydantic models (source of the JSON Schemas) | Live | Pipeline |
 | `policy-engine/engine/src/input/` | One Rust module per intent, plus the shared field parsers | Live | Engine |
 
 ### 5.1 Tests that keep the pieces in sync

@@ -2,7 +2,7 @@
 
 Status: **Built** on branch `MVP0301` (Python model layer). The wallet side (settings file, `model` commands, `ping` and `fallback` prompts) is MVP0302; the `serve.py` wiring is MVP0201.
 
-Code: `pipeline/core/config.py` (`Settings`, parsing), `pipeline/core/models.py` (`ModelGateway`). Input format: `docs/PIPELINE-STDIO.md` section 5. Decision: pipeline D55.
+Code: `pipeline/core/config.py` (`Settings`, parsing), `pipeline/core/models.py` (`ModelGateway`). Input format: `docs/PIPELINE-STDIO.md` section 5. Decisions: pipeline D55 (protocol), D58 (roles and fallback).
 
 ## Roles and backends
 
