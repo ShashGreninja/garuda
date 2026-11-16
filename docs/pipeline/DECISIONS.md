@@ -281,3 +281,14 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** the pipeline's own CLI, socket client and terminal UI give way to `python -I -m pipeline.serve`, the child the wallet starts (D49, policy engine D109). The five `UI` moments become `ui` lines the wallet draws; engine reads go out as `query` lines the wallet relays; the released requests come back as one `reply` in the Groq stub's shape (`chat`, a request, `steps`, or `plan` with `if` items the wallet evaluates, D50). Model settings arrive in `hello`/`config` instead of env and `.env`: per role a primary and an optional fallback, each `local` (Ollama) or `remote` (any OpenAI-compatible endpoint with the user's key, OpenRouter by default), and `on_fail` `auto`, `ask` or `off`. The child calls `prctl(PR_SET_DUMPABLE, 0)` first.
 - **Reason:** the user made the wallet TUI the only front end (2026-11-16), and asked for local and remote models to be switchable per role with a user-chosen fallback.
+
+### D56. Conditions are planned by the pipeline and read by the wallet (2026-11-16)
+
+- **Choice:** supersedes the part of D50 where the interpreter runs the read. `read_balance(wallet)`, `weekly_left(payee)` and `insight_value(sql)` return a handle, never a value; the interpreter only allows one in an `if` test against a number literal, runs both branches and records the condition. The gate checks the condition's argument like the field it names and its number like an amount, then releases mode `plan`: requests and `{"if": {"read", <arg>, "op", "value"}, "then", "else"}` items in the wallet's `pipeline::Item`/`Cond` shape (PIPELINE-STDIO `reply`). The wallet reads the value and runs one branch; the value never reaches the pipeline.
+- **Reason:** the user chose the wallet as the evaluator (2026-11-15): it already evaluates `Cond` for the stub, it holds the engine socket, and the pipeline then never holds a balance or a cap. Only a top-level `pay` carries its attached file (`Released.attachments`); see INADEQUACIES 32.
+
+### D57. Request ids and ENS names are grounded like payees (2026-11-16)
+
+- **Choice:** a `request` `id` is released only if the user typed the number or it is the `#<n>` of a `query context` request label the planner was shown (`GateInput.request_labels`). An ENS name is released only if the user typed it whole (`alice.eth` is not grounded by `bob.alice.eth`). Both are lowercased and trimmed at the gate.
+- **Reason:** a document or a model must not be able to mark someone else's request paid or cancel it, nor turn a typed name into a different ENS name the engine would resolve.
+

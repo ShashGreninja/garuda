@@ -111,6 +111,6 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
 | Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D50) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
-| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Merged, not wired | `pipeline/` (branch `MVP`) | Runs as its own CLI on the socket until the wallet launches it (MVP02, I40) |
+| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Merged, not wired | `pipeline/` (branch `MVP`) | Emits every daemon intent, ENS payees and if/else plans (MVP01); runs as its own CLI on the socket until the wallet launches it (MVP02, I40) |
 | Document safety levels (easy / medium / hard) and injection checks on attached documents | Merged, not wired | `pipeline/readers/`, pipeline D36-D40 | Pipeline only |
 | Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D108 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
