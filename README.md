@@ -1,13 +1,99 @@
 # EthereumFoundation
 
-A command-line wallet with an AI assistant, for Ethereum testnets. You say what you want in plain words. A pipeline turns that into a structured request. A policy engine checks the request against your payees and caps, shows you an approval card, and signs only after you type your keystore password.
+A terminal wallet with an AI assistant, for Ethereum testnets. You type what you want in plain words, like "send rahul half a thousandth of an eth from savings". The assistant turns that into a structured request. A separate policy engine checks the request against your saved payees and caps, shows you an approval card built only from data it resolved itself, and signs only after you type the keystore password on that card.
+
+It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
+
+## How it works
+
+```
+ you ──▶ wallet (TUI) ──▶ mock: simple commands
+             │
+             ├──stdin/stdout──▶ pipeline (Python, sandboxed child)
+             │                    P-LLM plans · Q-LLM reads files and pages
+             │                    interpreter runs the plan · release gate checks it
+             │
+             └──engine.sock──▶ policy engine daemon (Rust + Cedar, own OS user)
+                                  names → addresses · caps · approval card
+                                  signs in its own process · sends with cast
+```
+
+| Part | What it does |
+|---|---|
+| `wallet` | The only front end. A rule-based mock answers simple commands such as `pay rahul 0.01`. Everything else goes to the pipeline. |
+| The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. The wallet starts the pipeline as a child process under Landlock, so it can write only to a private session folder and connect only to port 443 and the local model's port. It never sees the engine socket, a prompt or a password. |
+| The policy engine | Runs as a daemon under its own OS user. It resolves names from your payer and payee lists, enforces per-payment and weekly caps (going over one needs the policy password), and asks you through the wallet. The key is decrypted only inside its signing call and wiped when the call returns. |
+
+The model output is untrusted from start to finish, and the approval card never shows model text.
+
+## Models
+
+The pipeline uses two models, and you choose each one the first time the wallet starts:
+
+- **Local:** an Ollama model on this machine.
+- **Remote:** any OpenAI-compatible endpoint, OpenRouter by default, with your own API key.
+
+Each can have a fallback for when it fails. Before a model goes remote, the wallet asks you to allow it, and names and addresses are masked before every remote call. The status line shows both models and turns red when either may go remote. After model setup, the wallet walks you through adding your wallets, payees, caps and network. `model` and `setup models` change the choice later.
+
+## Try it
+
+You need Linux, Rust, [Foundry](https://getfoundry.sh) and [uv](https://docs.astral.sh/uv/). For local models you also need [Ollama](https://ollama.com).
+
+```sh
+policy-engine/scripts/demo.sh
+```
+
+This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, the wallet still works with the mock alone.
+
+To send one real payment on Sepolia from a funded Foundry keystore:
+
+```sh
+KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
+```
+
+[policy-engine/README.md](policy-engine/README.md) covers the wallet's commands, the model and onboarding steps, and the demo in detail.
+
+## Install
+
+There are no prebuilt packages yet. You install from a checkout:
+
+```sh
+(cd policy-engine && cargo build --release)
+uv sync
+sudo policy-engine/scripts/setup-engine-user.sh --mode dev      # or --mode setgid
+```
+
+The script creates the `policy-engine` user, installs `policy-engine`, `wallet` and `cast` in `/usr/local/bin`, and starts the daemon as a systemd service. Set the network and RPC in `/etc/policy-engine/env`.
+
+| Mode | Who can reach the engine | Where the pipeline runs from |
+|---|---|---|
+| `dev` | You and anything you run (your login joins `pe-clients`) | This checkout's `.venv` |
+| `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline`; run the script again after pulling pipeline changes |
+
+The pipeline's Python environment is large (about 6 GB, mostly PyTorch for the prompt-injection classifier).
+
+## Tests
+
+```sh
+cd policy-engine && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+uv run pytest                                            # pipeline, offline with fake models
+PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live  # real models
+```
+
+## Layout
 
 | Path | What |
 |---|---|
-| [`policy-engine/`](policy-engine/README.md) | The policy engine daemon, the `wallet` terminal app with a mock pipeline, and the Solidity batch contracts. Start here. |
-| [`contracts/`](contracts/) | Foundry project: the `RecurringPayments` hub, its EIP-7702 delegate, and a keeper bot |
-| [`offchain/`](offchain/) | Exchange-rate helper for the pipeline (`rates.py`) |
+| [`policy-engine/`](policy-engine/README.md) | Cargo workspace: the engine and daemon, the socket messages, the `wallet` TUI, the Cedar policy, Solidity batch contracts and the setup scripts |
+| [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
+| [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
+| [`contracts/`](contracts/) | Foundry project: the `RecurringPayments` hub, its EIP-7702 delegate and a keeper bot |
+| [`offchain/`](offchain/) | Exchange-rate helper (`rates.py`) |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
-| [`docs/`](docs/) | The request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the socket protocol ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)), [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and limits |
+| [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
-It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain. To try it with no setup, run `policy-engine/scripts/demo.sh`.
+The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) and the skills in [`.agents/skills/`](.agents/skills/) first; they apply to people and coding agents alike. The main rules: never commit to `main`, branch names nest (`f01` → `f0102`), every PR names one merger (rirzoo, ShashGreninja or Klaidoscope14), every PR needs a real testnet transaction first, and private keys only ever live in Foundry keystores.
