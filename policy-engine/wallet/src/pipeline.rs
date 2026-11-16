@@ -162,6 +162,8 @@ pub const HELP: &str = "Try:
   remove payee vinay        add tag rent    remove tag rent    tags
   caps   payees   how much did I spend this week [to vinay] [on rent]
   history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
+  activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]   (Ephemery: transfers
+    the chain indexer saw, received ones and those missing from history; `new`: only those)
   pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
   speed up 0x…   cancel 0x…   watchdog on|off   (for a payment stuck unmined)
   every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]  (payees collect)
@@ -217,7 +219,23 @@ pub fn is_command(text: &str) -> bool {
             | ["rpc", ..]
             | ["recent" | "context"]
             | ["responses", ..]
-    ) || lower.starts_with('{')
+    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if activity_words(rest))
+        || lower.starts_with('{')
+}
+
+/// Every word is one [`activity`] reads. Anything else ("incoming payments this week") is a
+/// question for the model, which would otherwise lose the words the mock drops.
+fn activity_words(w: &[&str]) -> bool {
+    let mut i = 0;
+    while i < w.len() {
+        i += match (w[i], w.get(i + 1)) {
+            ("in" | "out" | "new" | "unsynced" | "missing", _) => 1,
+            ("wallet" | "with" | "from" | "since", Some(_)) => 2,
+            ("last", Some(n)) if n.parse::<u32>().is_ok() => 2,
+            _ => return false,
+        };
+    }
+    true
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
@@ -454,6 +472,8 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             hash: orig[1].to_string(),
         }),
         ["history", rest @ ..] => history(rest),
+        ["activity", rest @ ..] => activity(rest, None),
+        ["incoming" | "inbound", rest @ ..] => activity(rest, Some("in")),
         ["add", "wallet", name, _path] => Reply::AddWallet {
             name: name.to_string(),
             path: orig[3].to_string(),
@@ -508,7 +528,34 @@ fn history(w: &[&str]) -> Reply {
         payee: after(w, &["to"]).map(str::to_string),
         status: None,
         limit: 0,
+        direction: None,
     })
+}
+
+/// `activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]`: the `activity` intent.
+fn activity(w: &[&str], direction: Option<&str>) -> Reply {
+    let mut r = json!({"intent": "activity"});
+    if let Some(d) = direction.or_else(|| w.iter().copied().find(|t| matches!(*t, "in" | "out"))) {
+        r["direction"] = json!(d);
+    }
+    if w.iter()
+        .any(|t| matches!(*t, "new" | "unsynced" | "missing"))
+    {
+        r["unsynced"] = json!(true);
+    }
+    if let Some(wallet) = after(w, &["wallet"]) {
+        r["wallets"] = json!([wallet]);
+    }
+    if let Some(c) = after(w, &["with"]).or_else(|| after(w, &["from"])) {
+        r["counterparty"] = json!(c);
+    }
+    if let Some(s) = after(w, &["since"]) {
+        r["since"] = json!(s);
+    }
+    if let Some(n) = after(w, &["last"]).and_then(|n| n.parse::<u32>().ok()) {
+        r["limit"] = json!(n);
+    }
+    Reply::Submit(r)
 }
 
 /// The word after the sequence `seq`, if any.
@@ -652,6 +699,10 @@ pub fn today() -> String {
 /// "How much did I spend this week to vinay on rent": the model's job is to write this SQL
 /// from `query schema`; the mock fills a template. Names are checked before they go in.
 fn spent(w: &[&str]) -> Reply {
+    let safe = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
     let window = if w.contains(&"today") {
         "'start of day'"
     } else if w.contains(&"month") {
@@ -661,19 +712,30 @@ fn spent(w: &[&str]) -> Reply {
     } else {
         "'-7 days'"
     };
-    let mut sql = format!(
-        "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
-         FROM transactions t WHERE t.status IN ('sent','confirmed') \
-         AND t.occurred_at >= unixepoch('now', {window})"
-    );
-    let safe = |s: &str| {
-        s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    // Every payment from the user's addresses, this wallet's and other apps' (D114). A tag
+    // exists only on this wallet's payments, so `on <tag>` reads `transactions` alone.
+    let tag = after(w, &["on"]).filter(|n| safe(n));
+    let mut sql = if tag.is_some() {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM transactions t WHERE t.status IN ('sent','confirmed') \
+             AND t.occurred_at >= unixepoch('now', {window})"
+        )
+    } else {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM all_transfers t WHERE t.direction = 'out' AND t.asset = 'ETH' \
+             AND t.status IN ('sent','confirmed') AND t.at >= unixepoch('now', {window})"
+        )
     };
     if let Some(name) = after(w, &["to"]).filter(|n| safe(n)) {
-        sql += &format!(" AND t.payee_name = '{name}'");
+        sql += &if tag.is_some() {
+            format!(" AND t.payee_name = '{name}'")
+        } else {
+            format!(" AND t.counterparty_name = '{name}'")
+        };
     }
-    if let Some(tag) = after(w, &["on"]).filter(|n| safe(n)) {
+    if let Some(tag) = tag {
         sql +=
             &format!(" AND t.tx_id IN (SELECT tx_id FROM transaction_tags WHERE tag_id = '{tag}')");
     }
@@ -865,6 +927,35 @@ mod tests {
             interpret("pay vinay 1; caps", Some("savings")),
             Reply::Chat(_)
         ));
+    }
+
+    #[test]
+    fn activity_reads() {
+        assert!(is_command("activity in new"));
+        assert!(is_command("incoming since 7d last 5 with rahul"));
+        // Words the mock would drop go to the model.
+        assert!(!is_command("incoming payments this week"));
+        assert!(!is_command("activity last week"));
+        assert_eq!(
+            interpret(
+                "activity in new wallet savings with rahul since 7d last 5",
+                None
+            ),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "unsynced": true,
+                "wallets": ["savings"], "counterparty": "rahul", "since": "7d", "limit": 5})
+            )
+        );
+        assert_eq!(
+            interpret("incoming from rahul", None),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "counterparty": "rahul"})
+            )
+        );
+        assert_eq!(
+            interpret("activity", None),
+            Reply::Submit(json!({"intent": "activity"}))
+        );
     }
 
     #[test]

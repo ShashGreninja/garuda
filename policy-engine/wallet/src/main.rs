@@ -3,6 +3,8 @@
 //! it and asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+#[cfg(test)]
+mod eval;
 mod llm;
 mod panel;
 mod pipeline;
@@ -64,7 +66,7 @@ fn main() -> Result<()> {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
-    let groq = llm::Groq::from_env();
+    let groq = llm::Llm::from_env();
     let mut app = App::new(stream, tx, payer, groq);
     app.say(
         Who::Note,
@@ -121,6 +123,8 @@ enum Kind {
     Responses,
     /// A `status` read intent.
     Status,
+    /// An `activity` read intent: transfers the chain indexer saw.
+    Activity,
     /// Shown as indented JSON (`context`, `recent`).
     Json,
     Submit,
@@ -182,13 +186,18 @@ struct App {
     ready: Option<Ready>,
     tx: mpsc::Sender<Ev>,
     /// None: the rule-based mock interprets instead.
-    groq: Option<llm::Groq>,
+    groq: Option<llm::Llm>,
     /// Recent turns sent to the model with each request.
     history: Vec<Value>,
     directory: Value,
     schema: Value,
     tags: Value,
     thinking: bool,
+    /// The model already had its one retry for the current prompt's refused read.
+    sql_retried: bool,
+    /// The user's words and the model's read request last submitted for them: what a retry
+    /// after a `bad_request` refusal asks about.
+    last_read: Option<(String, String)>,
     /// Attached files: shown to the model (text ones) and sent with the next payment.
     files: Vec<Attachment>,
     /// The files went out with a request; cleared when it succeeds, kept if it doesn't.
@@ -218,7 +227,7 @@ impl App {
         w: UnixStream,
         tx: mpsc::Sender<Ev>,
         payer: Option<String>,
-        groq: Option<llm::Groq>,
+        groq: Option<llm::Llm>,
     ) -> App {
         App {
             w,
@@ -236,6 +245,8 @@ impl App {
             schema: Value::Null,
             tags: Value::Null,
             thinking: false,
+            sql_retried: false,
+            last_read: None,
             files: Vec::new(),
             files_sent: false,
             panel: true,
@@ -327,6 +338,7 @@ impl App {
                 payee: None,
                 status: None,
                 limit: panel::ROWS,
+                direction: None,
             },
         });
     }
@@ -407,7 +419,10 @@ impl App {
                         return Ok(true);
                     }
                     match &self.groq {
-                        Some(_) if !pipeline::is_command(text) => self.ask_model(text),
+                        Some(_) if !pipeline::is_command(text) => {
+                            self.sql_retried = false;
+                            self.ask_model(text)
+                        }
                         _ => self.act(pipeline::interpret(text, self.payer.as_deref()), None),
                     }
                 }
@@ -539,11 +554,18 @@ impl App {
             Some("insight") => {
                 let sql = request["sql"].as_str().unwrap_or_default().to_string();
                 self.say(Who::Note, format!("SQL: {sql}"));
-                Kind::Sql(question.map(|q| (q, sql)))
+                Kind::Sql(question.clone().map(|q| (q, sql)))
             }
             Some("history") => Kind::Log,
             Some("status") => Kind::Status,
+            Some("activity") => Kind::Activity,
             _ => Kind::Submit,
+        };
+        self.last_read = match (&question, &kind) {
+            (Some(q), Kind::Log | Kind::Status | Kind::Activity) => {
+                Some((q.clone(), shown(&request)))
+            }
+            _ => None,
         };
         self.say(Who::Note, format!("pipeline output: {}", shown(&request)));
         let attachments = self.files_for(&request);
@@ -792,6 +814,44 @@ impl App {
                     });
                 }
                 if !ok {
+                    // The engine refused the model's read: its SQL didn't run (a name the
+                    // schema doesn't have, a syntax error, an aggregate over a LIMIT) or the
+                    // request didn't parse (a field the intent doesn't take). Its turn comes
+                    // out of the history, so the next answer doesn't copy it, and the model
+                    // gets one retry with the engine's error, which names only the model's
+                    // own SQL or fields, never a row.
+                    let attempt = match &kind {
+                        Some(Kind::Sql(Some((question, sql))))
+                            if code == "refused" && message.contains("query refused") =>
+                        {
+                            Some((question.clone(), format!("Your SQL `{sql}`")))
+                        }
+                        Some(Kind::Log | Kind::Status | Kind::Activity)
+                            if code == "bad_request" =>
+                        {
+                            (self.last_read.take())
+                                .map(|(q, out)| (q, format!("Your request {out}")))
+                        }
+                        _ => None,
+                    };
+                    if let Some((question, what)) = attempt {
+                        let n = self.history.len();
+                        if n >= 2 && self.history[n - 1]["role"] == "assistant" {
+                            self.history.truncate(n - 2);
+                        }
+                        if !self.sql_retried && self.groq.is_some() {
+                            self.sql_retried = true;
+                            let why = message.split(" in SELECT").next().unwrap_or(&message);
+                            self.say(
+                                Who::Note,
+                                format!(
+                                    "the engine refused the model's answer ({why}); asking it again"
+                                ),
+                            );
+                            self.ask_model(&llm::retry_prompt(&question, &what, why));
+                            return;
+                        }
+                    }
                     let text = if message.is_empty() {
                         code
                     } else {
@@ -834,6 +894,7 @@ impl App {
                     Some(Kind::Mandates) => show_mandates(&data),
                     Some(Kind::Responses) => show_responses(&data),
                     Some(Kind::Status) => show_status(&data),
+                    Some(Kind::Activity) => show_activity(&data),
                     Some(Kind::Json) => serde_json::to_string_pretty(&data).unwrap_or(message),
                     Some(Kind::Submit) if data.get("txs").is_some() => show_txs(&data["txs"]),
                     Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
@@ -977,7 +1038,10 @@ impl App {
                 if r.pipeline_reads { "on" } else { "off" },
                 self.groq
                     .as_ref()
-                    .map_or("mock pipeline".into(), |g| format!("groq {}", g.model)),
+                    .map_or("mock pipeline".into(), |g| format!(
+                        "{} {}",
+                        g.provider, g.model
+                    )),
                 if self.thinking { " · thinking…" } else { "" }
             ),
             None => " wallet · connecting…".into(),
@@ -1480,27 +1544,74 @@ fn cell(v: &Value, gwei: bool) -> String {
     }
 }
 
-/// The rows with every `*_gwei` column turned into exact ETH strings (`*_eth`), the way the
-/// table shows them, so the model never does the division itself (it got 2 ETH as 0.002).
+/// Exact: whole wei (an integer, or its decimal text) to ETH with up to 18 decimals. A sum
+/// SQLite did in floating point is rounded to 18 decimals.
+fn wei_to_eth(v: &Value) -> Option<String> {
+    let text = match v {
+        Value::Number(n) if n.is_f64() => {
+            return n.as_f64().map(|f| {
+                let s = format!("{:.18}", f / 1e18);
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
+            });
+        }
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().to_string(),
+        _ => return None,
+    };
+    let (neg, digits) = match text.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, text.as_str()),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let padded = format!("{digits:0>19}");
+    let (whole, frac) = padded.split_at(padded.len() - 18);
+    let whole = whole.trim_start_matches('0');
+    let frac = frac.trim_end_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    let sign = if neg { "-" } else { "" };
+    Some(if frac.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{frac}")
+    })
+}
+
+/// The rows with every `*_gwei` and `*_wei` column turned into exact ETH strings (`*_eth`),
+/// the way the table shows them, so the model never does the division itself (it got 2 ETH
+/// as 0.002, and read a gas total in wei out as wei).
 fn in_eth(data: &Value) -> Value {
     let mut out = data.clone();
-    let gwei: Vec<bool> = data["columns"]
+    // 1 for gwei, 2 for wei, 0 for neither.
+    let unit: Vec<u8> = data["columns"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|c| c.as_str().is_some_and(|c| c.ends_with("_gwei")))
+        .map(|c| match c.as_str() {
+            Some(c) if c.ends_with("_gwei") => 1,
+            Some(c) if c.ends_with("_wei") => 2,
+            _ => 0,
+        })
         .collect();
     if let Some(cols) = out["columns"].as_array_mut() {
         for c in cols.iter_mut() {
-            if let Some(base) = c.as_str().and_then(|s| s.strip_suffix("_gwei")) {
+            let s = c.as_str().unwrap_or_default();
+            if let Some(base) = s.strip_suffix("_gwei").or_else(|| s.strip_suffix("_wei")) {
                 *c = json!(format!("{base}_eth"));
             }
         }
     }
     for row in out["rows"].as_array_mut().into_iter().flatten() {
         for (i, v) in row.as_array_mut().into_iter().flatten().enumerate() {
-            if gwei.get(i) == Some(&true) {
-                *v = json!(cell(v, true));
+            match unit.get(i) {
+                Some(1) => *v = json!(cell(v, true)),
+                Some(2) => {
+                    if let Some(e) = wei_to_eth(v) {
+                        *v = json!(e);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1509,29 +1620,17 @@ fn in_eth(data: &Value) -> Value {
 
 /// Query rows as a table. `*_gwei` columns are shown in ETH.
 fn show_rows(data: &Value) -> String {
+    let data = &in_eth(data);
     let cols: Vec<&str> = data["columns"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let gwei: Vec<bool> = cols.iter().map(|c| c.ends_with("_gwei")).collect();
-    let mut table: Vec<Vec<String>> = vec![
-        cols.iter()
-            .map(|c| {
-                c.strip_suffix("_gwei")
-                    .map_or(c.to_string(), |b| format!("{b}_eth"))
-            })
-            .collect(),
-    ];
+    let mut table: Vec<Vec<String>> = vec![cols.iter().map(|c| c.to_string()).collect()];
     for r in data["rows"].as_array().into_iter().flatten() {
         let r = r.as_array().cloned().unwrap_or_default();
-        table.push(
-            r.iter()
-                .enumerate()
-                .map(|(i, v)| cell(v, gwei.get(i) == Some(&true)))
-                .collect(),
-        );
+        table.push(r.iter().map(|v| cell(v, false)).collect());
     }
     if table.len() == 1 {
         return "No rows.".into();
@@ -1617,8 +1716,13 @@ fn show_log(rows: &Value) -> String {
                 .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
                 .map_or(String::new(), |g| format!("  gas {} ETH", gwei_to_eth(g)));
             format!(
-                "{}  {}{gas}{}",
+                "{}  {}{}{gas}{}",
                 r["occurredUtc"].as_str().unwrap_or("-"),
+                if r["source"] == "chain" {
+                    "[chain] "
+                } else {
+                    ""
+                },
                 r["summary"].as_str().unwrap_or("-"),
                 r["txHash"]
                     .as_str()
@@ -1816,6 +1920,51 @@ fn show_status(data: &Value) -> String {
 }
 
 /// The `requests` section: one line per payment request, its link while it is open.
+/// `activity` rows: the engine's fixed-template summary, when, and the hash. The rows come
+/// from the chain indexer; the summary says which ones the engine's history lacks.
+fn show_activity(data: &Value) -> String {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(w) = data["warning"].as_str() {
+        out.push(format!("Note: {w}"));
+    }
+    for r in data["rows"].as_array().into_iter().flatten() {
+        let mark = match r["direction"].as_str() {
+            Some("in") => "<-",
+            Some("out") => "->",
+            _ => "<>",
+        };
+        let block = r["block"]
+            .as_u64()
+            .map_or(String::new(), |b| format!("  block {b}"));
+        out.push(format!(
+            "{mark} {}{block}  tx {}",
+            r["summary"].as_str().unwrap_or("-"),
+            r["tx_hash"].as_str().unwrap_or("-")
+        ));
+    }
+    if out.iter().all(|l| l.starts_with("Note:")) {
+        out.push("No transfers match.".into());
+    }
+    let rows = data["rows"].as_array().map_or(0, Vec::len);
+    let mut tail = format!(
+        "{rows} shown from the Ephemery indexer (block {}); {} not in the engine's history",
+        data["indexer"]["indexed_block"], data["unsynced"]
+    );
+    if data["truncated"] == true {
+        tail.push_str("; more with `last <n>`");
+    }
+    out.push(tail);
+    for m in data["requests_matched"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "Payment request #{} looks paid by tx {}; if so: mark request {} paid",
+            m["id"],
+            m["tx_hash"].as_str().unwrap_or("?"),
+            m["id"]
+        ));
+    }
+    out.join("\n")
+}
+
 fn show_requests(data: &Value) -> String {
     let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("?").to_string();
     let lines: Vec<String> = (data.as_array().into_iter().flatten())
@@ -2071,6 +2220,27 @@ mod tests {
         assert_eq!(gwei_to_eth(10_000_000), "0.01");
         assert_eq!(gwei_to_eth(1_000_000_001), "1.000000001");
         assert_eq!(gwei_to_eth(0), "0");
+        assert_eq!(
+            wei_to_eth(&json!("84000000000000")).as_deref(),
+            Some("0.000084")
+        );
+        assert_eq!(
+            wei_to_eth(&json!(1_500_000_000_000_000_000u64)).as_deref(),
+            Some("1.5")
+        );
+        assert_eq!(
+            wei_to_eth(&json!("500000000000000000000")).as_deref(),
+            Some("500")
+        );
+        assert_eq!(
+            wei_to_eth(&json!("-7")).as_deref(),
+            Some("-0.000000000000000007")
+        );
+        assert_eq!(wei_to_eth(&json!("abc")), None);
+        let shown = in_eth(&json!({"columns": ["gas_wei", "spent_gwei", "n"],
+                                    "rows": [["21000000000000", 2_100_000, 3]]}));
+        assert_eq!(shown["columns"], json!(["gas_eth", "spent_eth", "n"]));
+        assert_eq!(shown["rows"][0], json!(["0.000021", "0.0021", 3]));
         let t = show_rows(
             &json!({"columns": ["total_gwei", "n"], "rows": [[10_000_000, 1]], "truncated": false}),
         );

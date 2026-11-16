@@ -13,3 +13,4 @@ zeroize = "1.9.1"
 
 [dev-dependencies]
 policy-engine = { path = "../engine" }
+alloy-primitives = "=1.7.3"

@@ -6,6 +6,8 @@ mod config;
 mod declared;
 mod pay;
 mod read;
+/// The most rows one `activity` answers; the daemon clamps to it too.
+pub use read::MAX_ACTIVITY;
 mod recurring;
 mod request;
 
@@ -73,7 +75,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
             Request::Declared(declared::parse(&intent, &rest)?)
         }
-        "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
+        "status" | "history" | "insight" | "rate" | "activity" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
     };
     Ok(Parsed {
@@ -336,6 +338,7 @@ mod tests {
             "meta-object-value.json" => "a value is a string",
             "swap-bad-exact.json" => "exact",
             "status-unknown-section.json" => "is not one of",
+            "activity-bad-direction.json" => "direction",
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
