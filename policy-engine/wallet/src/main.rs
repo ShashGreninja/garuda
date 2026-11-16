@@ -5,9 +5,11 @@
 //! Approval cards are drawn only from the engine's resolved fields.
 
 mod helper;
+mod models;
 mod panel;
 mod pipeline;
 mod reply;
+mod setup;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -87,6 +89,7 @@ fn main() -> Result<()> {
     });
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
+    app.models_start(models::path());
     app.say(
         Who::Note,
         format!(
@@ -251,6 +254,8 @@ struct App {
     /// The running child, dropped (stdin closed, then killed) before the session dir goes.
     pipe: Option<Helper>,
     epoch: u64,
+    /// The user's model settings (`models.json`) and the wallet's questions about them.
+    models: setup::ModelState,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
     /// Why it last couldn't start.
@@ -291,11 +296,15 @@ const PASTE: char = '\u{E000}';
 
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
-        let (config, warning) = helper::default_config(payer.as_deref());
+        let models = setup::ModelState::new();
+        let config = (models.settings.as_ref())
+            .map(|s| s.to_config("medium", &json!(payer)))
+            .unwrap_or_default();
         App {
             w,
             n: 0,
-            log: warning.map(|w| (Who::Error, w)).into_iter().collect(),
+            log: Vec::new(),
+            models,
             input: String::new(),
             pastes: Vec::new(),
             modal: None,
@@ -445,6 +454,10 @@ impl App {
             self.ask_key(k.code);
             return Ok(true);
         }
+        if self.models.open.is_some() {
+            self.setup_key(k.code);
+            return Ok(true);
+        }
         if let Some((_, _, scroll)) = &mut self.shown {
             match k.code {
                 KeyCode::Up => *scroll = scroll.saturating_sub(1),
@@ -506,6 +519,9 @@ impl App {
             if m.tag_input.is_none() {
                 m.input.push_str(text.trim_end_matches(['\r', '\n']));
             }
+            return;
+        }
+        if self.ask.is_none() && self.setup_paste(&text) {
             return;
         }
         if self.ask.is_none() && self.shown.is_none() {
@@ -584,6 +600,9 @@ impl App {
                 Who::Note,
                 format!("document checks: {level}, for files attached from now on"),
             );
+        }
+        if self.model_command(text) {
+            return;
         }
         // Fixed commands never reach a model (D75): passwords, reads, wallets, providers.
         if pipeline::is_command(text) {
@@ -671,6 +690,10 @@ impl App {
     fn pipe_ready(&mut self) -> bool {
         if self.pipe.is_some() {
             return true;
+        }
+        // Not before the model settings are set (the first-run wizard).
+        if self.models.settings.is_none() {
+            return false;
         }
         let Some(launch) = &self.launch else {
             return false;
@@ -894,6 +917,7 @@ impl App {
                 let who = if ok { Who::Note } else { Who::Error };
                 self.say(who, format!("{backend} {model}: {message}"));
                 self.pipe_answered(&re);
+                self.setup_pong(&re, ok);
             }
             FromPipe::Ok { re } => self.pipe_answered(&re),
             FromPipe::Error { re, code, message } => {
@@ -902,6 +926,7 @@ impl App {
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
                 self.pipe_answered(&re);
+                self.setup_pong(&re, false);
             }
         }
     }
@@ -943,15 +968,11 @@ impl App {
         };
         let Some(a) = self.ask.take() else { return };
         self.pipe_send(json!({"type": "answer", "re": a.id, "value": value}));
-        // always / never: kept for that role, and a new `config` goes after the turn.
+        // always / never: saved for that role, and a new `config` goes after the turn.
         if let AskKind::Fallback { role, .. } = &a.kind
             && value != "once"
-            && self.config.get(role.as_str()).is_some()
         {
-            let mut config = self.config.clone();
-            config[role.as_str()]["on_fail"] =
-                json!(if value == "always" { "auto" } else { "off" });
-            self.set_config(config);
+            self.persist_on_fail(role, value == "always");
         }
     }
 
@@ -1551,6 +1572,12 @@ impl App {
         }
     }
 
+    /// Runs once when the model wizard ends with its settings saved; `first_run` when it
+    /// started because there was no `models.json`. Onboarding (MVP04) starts here.
+    fn after_wizard(&mut self, first_run: bool) {
+        let _ = first_run;
+    }
+
     fn draw(&self, f: &mut Frame) {
         let [head, body, input] = Layout::vertical([
             Constraint::Length(1),
@@ -1575,8 +1602,10 @@ impl App {
             ),
             None => " wallet · connecting…".into(),
         };
+        let mut status = vec![Span::raw(status)];
+        status.extend(self.model_badge());
         f.render_widget(
-            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
+            Paragraph::new(Line::from(status)).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
             head,
         );
 
@@ -1664,9 +1693,10 @@ impl App {
             ),
             input,
         );
-        if self.modal.is_none() && self.ask.is_none() {
+        if self.modal.is_none() && self.ask.is_none() && self.models.open.is_none() {
             f.set_cursor_position((input.x + 3 + typed.chars().count() as u16, input.y + 1));
         }
+        self.draw_setup(f);
         if let Some(a) = &self.ask {
             draw_ask(f, a);
         }
