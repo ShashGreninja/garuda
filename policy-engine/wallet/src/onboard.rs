@@ -100,7 +100,8 @@ impl App {
     /// The automatic start: once, on a fresh install, while the pipeline runs. The first-run
     /// model wizard calls this when it finishes; until then the first `ready` does.
     pub(crate) fn maybe_start_onboarding(&mut self) {
-        if self.onboard.offered || self.onboard.step.is_some() {
+        // Not while the model wizard is open: it calls this again when it finishes.
+        if self.onboard.offered || self.onboard.step.is_some() || !self.wizard_done() {
             return;
         }
         let Some(ready) = &self.last_ready else {

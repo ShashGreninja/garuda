@@ -183,6 +183,9 @@ pub const HELP: &str = "Try these (anything else goes to the pipeline, a local m
   add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
+  model   (the model settings: model pllm|qllm local:<m>|remote[:<endpoint>]:<m>,
+    ... fallback none|<same>, ... on_fail auto|ask|off, model remote <name> url|key,
+    model local host <url>, model ping [pllm|qllm] [fallback])   setup models
   set password (change it)   allow reads   deny reads   onboard (guided setup)   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
@@ -221,6 +224,9 @@ pub fn is_command(text: &str) -> bool {
             | ["recent" | "context"]
             | ["responses", ..]
             | ["onboard", ..]
+            // Model settings: a key or URL never goes to a model.
+            | ["model", ..]
+            | ["setup", "models"]
     ) || lower.starts_with('{')
 }
 

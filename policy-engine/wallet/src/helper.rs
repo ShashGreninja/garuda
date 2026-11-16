@@ -329,42 +329,8 @@ impl Drop for Session {
 
 const OLLAMA: &str = "http://127.0.0.1:11434";
 
-/// The model settings sent in `hello` and `config` (section 5), seeded from the environment
-/// until the wallet keeps a settings file. Both roles stay local with no fallback. Also a
-/// warning when `OLLAMA_HOST` was set to a host off this machine, which the pipeline refuses.
-pub fn default_config(payer: Option<&str>) -> (Value, Option<String>) {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-    let model = |k: &str| env(k).unwrap_or_else(|| "qwen2.5:7b-instruct".into());
-    let mut host = env("OLLAMA_HOST").unwrap_or_else(|| OLLAMA.into());
-    if !host.contains("://") {
-        host = format!("http://{host}");
-    }
-    let mut warning = None;
-    if !loopback(&host) {
-        warning = Some(format!(
-            "OLLAMA_HOST {host} is not on this machine; the pipeline uses {OLLAMA}"
-        ));
-        host = OLLAMA.into();
-    }
-    let mut remote = json!({});
-    if let Some(key) = env("OPENROUTER_API_KEY") {
-        remote["openrouter"] =
-            json!({"base_url": "https://openrouter.ai/api/v1", "key": key.trim(), "timeout": 90});
-    }
-    let role = |m: String| json!({"primary": {"backend": "local", "model": m}, "fallback": null, "on_fail": "off"});
-    let config = json!({
-        "pllm": role(model("PLLM_MODEL")),
-        "qllm": role(model("QLLM_MODEL")),
-        "local": {"host": host, "timeout": 60},
-        "remote": remote,
-        "safety": "medium",
-        "default_payer": payer,
-    });
-    (config, warning)
-}
-
 /// The host of a URL, without user info or port.
-fn host_of(url: &str) -> &str {
+pub(crate) fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = auth.rsplit('@').next().unwrap_or(auth);
@@ -840,11 +806,6 @@ mod tests {
         assert_eq!(port_of("https://ollama.example/v1"), 443);
         assert_eq!(port_of("http://localhost"), 80);
         assert_eq!(port_of("http://u:p@[::1]:8787/v1"), 8787);
-        let (c, _) = default_config(Some("savings"));
-        assert_eq!(c["pllm"]["primary"]["backend"], "local");
-        assert_eq!(c["qllm"]["on_fail"], "off");
-        assert_eq!(c["default_payer"], "savings");
-        assert!(loopback(c["local"]["host"].as_str().unwrap()));
         for (url, yes) in [
             ("http://127.0.0.1:11434", true),
             ("http://localhost:8787/v1", true),

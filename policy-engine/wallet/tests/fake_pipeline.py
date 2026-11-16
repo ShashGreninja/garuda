@@ -34,16 +34,22 @@ def reply(re, r, **extra):
     out({"type": "reply", "re": re, "reply": r, **extra})
 
 
+cfg = {}
 while True:
     m = read()
     t = m["type"]
+    if t in ("hello", "config"):
+        cfg = m["config"]
     if t == "hello":
         say(f"hello mode {m['mode']} safety {m['config']['safety']} ready {m['ready'].get('type')}")
         out({"type": "hello", "re": m["id"], "version": 1, "documents": True, "web": False})
     elif t in ("safety", "config"):
         out({"type": "ok", "re": m["id"]})
     elif t == "ping":
-        out({"type": "pong", "re": m["id"], "ok": True, "backend": "local", "model": "m", "message": "fine"})
+        ref = cfg[m["role"]][m["which"]]
+        bad = ref["model"].startswith("bad")
+        out({"type": "pong", "re": m["id"], "ok": not bad, "backend": ref["backend"], "model": ref["model"],
+             "message": "unreachable" if bad else "fine"})
     elif t == "attach":
         with open(m["path"], "rb") as f:
             say(f"read {len(f.read())} bytes of {m['name']}")
