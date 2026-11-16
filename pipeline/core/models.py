@@ -68,6 +68,21 @@ class _Failed(Exception):
     """A model didn't give a usable answer; the message is safe to show (no URL, no key)."""
 
 
+# Size bounds that llama.cpp unrolls into grammar repetitions (`char{0,6000}`); large ones make it
+# refuse the grammar ("number of repetitions exceeds sane defaults") and Ollama fail the call.
+# Every reply is still validated against the full schema in `_call`, so the bounds still hold.
+_GRAMMAR_UNSAFE = frozenset({"maxLength", "minLength", "maxItems", "minItems"})
+
+
+def grammar_schema(node):
+    """`node` without the size bounds Ollama's grammar can't take; everything else is kept."""
+    if isinstance(node, dict):
+        return {k: grammar_schema(v) for k, v in node.items() if k not in _GRAMMAR_UNSAFE}
+    if isinstance(node, list):
+        return [grammar_schema(v) for v in node]
+    return node
+
+
 def _local(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
     from langchain_ollama import ChatOllama
 
@@ -75,8 +90,8 @@ def _local(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: 
         model=ref.model,
         base_url=settings.local_host,
         temperature=0,
-        format=schema,
-        num_ctx=settings.qllm_num_ctx if role == "qllm" else None,
+        format=grammar_schema(schema),
+        num_ctx=settings.qllm_num_ctx if role == "qllm" else settings.pllm_num_ctx,
         client_kwargs={"timeout": timeout},
     )
 
