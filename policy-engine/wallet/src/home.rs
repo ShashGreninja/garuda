@@ -171,6 +171,8 @@ pub struct Home<'a> {
     pub days: &'a Value,
     pub tags: &'a Value,
     pub rows: &'a Value,
+    /// The `mandates` answer.
+    pub mandates: &'a Value,
     /// The latest chat lines.
     pub chat: Vec<Line<'static>>,
     pub now: u64,
@@ -188,6 +190,44 @@ fn tile<'a>(title: &'a str, lines: Vec<Line<'a>>) -> Paragraph<'a> {
     )
 }
 
+/// One line per mandate: who, how much and how often, how far along, and when next.
+pub fn mandate_lines(v: &Value) -> Vec<Line<'static>> {
+    let list = v["mandates"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if list.is_empty() {
+        return vec![dim("No mandates. Try: every week pay vinay 0.01 4 times")];
+    }
+    list.iter()
+        .map(|m| {
+            let s = |k: &str| m[k].as_str().unwrap_or("-").to_string();
+            let who = m["payee"]
+                .as_str()
+                .map_or_else(|| fmt::short_addr(&s("payee_address")), str::to_string);
+            // The status in words only when it isn't the usual one; the dot's colour repeats it.
+            let status = s("status");
+            let (colour, word) = match status.as_str() {
+                "active" => (Color::Green, String::new()),
+                "paused" => (Color::Yellow, " paused".into()),
+                _ => (Color::DarkGray, format!(" {status}")),
+            };
+            Line::from(vec![
+                Span::styled("● ", Style::new().fg(colour)),
+                Span::raw(format!(
+                    "#{} {who} {} ETH/{} · {}/{} · next {}{word}",
+                    m["id"],
+                    fmt::eth(&s("amount_eth")),
+                    s("every"),
+                    m["paid"].as_u64().map_or("?".into(), |p| p.to_string()),
+                    m["count"],
+                    s("next_due"),
+                )),
+            ])
+        })
+        .collect()
+}
+
 fn big(text: String) -> Line<'static> {
     Line::styled(text, Style::new().add_modifier(Modifier::BOLD))
 }
@@ -196,14 +236,17 @@ fn dim(text: impl Into<String>) -> Line<'static> {
     Line::styled(text.into(), Style::new().fg(Color::DarkGray))
 }
 
-pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) {
-    let [tiles, charts, recent, chat] = Layout::vertical([
+/// Draws Home and returns the boxes it drew, for the mouse to select within.
+pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
+    let [tiles, charts, lists, chat] = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Min(9),
-        Constraint::Length(7),
+        Constraint::Length(8),
+        Constraint::Min(7),
         Constraint::Length(5),
     ])
     .areas(area);
+    let [recent, mandates] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(lists);
     let [t1, t2, t3] = Layout::horizontal([Constraint::Fill(1); 3]).areas(tiles);
     let no_reads = || vec![dim("Type `allow reads` to see this.")];
 
@@ -304,12 +347,19 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) {
     f.render_widget(tile("By tag, last 7 days", tag_lines), by_tag);
 
     let mut latest = crate::panel::history_lines(h.rows);
-    latest.truncate(5);
+    latest.truncate(recent.height.saturating_sub(2) as usize);
     f.render_widget(tile("Latest payments", latest), recent);
+    let list = if h.reads {
+        mandate_lines(h.mandates)
+    } else {
+        no_reads()
+    };
+    f.render_widget(tile("Mandates", list), mandates);
     f.render_widget(
         tile("Chat · Enter or Alt+→ to open it", h.chat.clone()),
         chat,
     );
+    [t1, t2, t3, by_day, by_tag, recent, mandates, chat]
 }
 
 #[cfg(test)]
@@ -358,6 +408,8 @@ mod tests {
     #[test]
     fn home_draws_with_and_without_reads() {
         let stats = json!({"rows": [[1, 10_000_000, 3, 50_000_000, 20_000_000]]});
+        let mandates = json!({"mandates": [{"id": 1000001, "payee": "vinay", "amount_eth": "0.01",
+            "every": "week", "count": 4, "paid": 1, "status": "active", "next_due": "2026-11-20"}]});
         let screen = |reads: bool| {
             let mut t =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -369,10 +421,14 @@ mod tests {
                 days: &Value::Null,
                 tags: &Value::Null,
                 rows: &Value::Null,
+                mandates: &mandates,
                 chat: vec![],
                 now: NOW,
             };
-            t.draw(|f| draw(f, f.area(), &h)).unwrap();
+            t.draw(|f| {
+                draw(f, f.area(), &h);
+            })
+            .unwrap();
             let b = t.backend().buffer().clone();
             b.content().iter().map(|c| c.symbol()).collect::<String>()
         };
@@ -382,6 +438,10 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("▲ +0.03 ETH on the week before"), "{s}");
+        assert!(
+            s.contains("● #1000001 vinay 0.01 ETH/week · 1/4 · next") && s.contains("2026-11-20"),
+            "{s}"
+        );
         assert!(screen(false).contains("allow reads"));
     }
 }

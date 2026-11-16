@@ -289,6 +289,11 @@ pub fn fmt_eth(wei: U256) -> String {
     fmt_units(wei, 18)
 }
 
+/// wei -> gwei, exact ("1.5" for 1.5 gwei).
+pub fn fmt_gwei(wei: U256) -> String {
+    fmt_units(wei, 9)
+}
+
 /// Exact fixed-point formatting of `wei` in units of 10^decimals (decimals <= 19).
 pub fn fmt_units(wei: U256, decimals: usize) -> String {
     let (whole, frac) = wei.div_rem(U256::from(10u64).pow(U256::from(decimals)));

@@ -676,6 +676,47 @@ pub fn policy_password(
     policy_password_with(c, re, store, reason, details, None)
 }
 
+/// Asks how to send, before the card (D123), and returns the `code` picked. A one-off pick
+/// needs no password; one to remember is saved by `save` once the policy password is right,
+/// like `batch mode` (D47).
+pub fn choose_mode(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    (title, options): (&str, Vec<engine_proto::ModeOption>),
+    saved: Option<String>,
+    save: impl FnOnce(&str) -> anyhow::Result<()>,
+) -> Result<String, Stop> {
+    let prompt = Prompt::Mode {
+        title: title.into(),
+        options: options.clone(),
+        saved: saved.clone(),
+    };
+    let (choice, remember) = match c.ask(re, prompt)? {
+        Answer::Choice { choice, remember } => (choice, remember),
+        _ => return Err(stop("declined", "the user cancelled")),
+    };
+    let Some(o) = options.iter().find(|o| o.code == choice) else {
+        return Err(stop(
+            "bad_request",
+            format!("{choice:?} is not one of the choices"),
+        ));
+    };
+    if remember && saved.as_deref() != Some(choice.as_str()) {
+        let reason = format!("save the default: {}", title.to_lowercase());
+        policy_password(
+            c,
+            re,
+            store,
+            &reason,
+            vec![o.label.clone(), o.example.clone()],
+        )?;
+        save(&choice)?;
+        store.save()?;
+    }
+    Ok(choice)
+}
+
 /// `policy_password`, with the payment the password unlocks shown beside it (D117).
 pub fn policy_password_with(
     c: &mut Conn,

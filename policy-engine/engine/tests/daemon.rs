@@ -88,6 +88,10 @@ struct Client {
     r: BufReader<UnixStream>,
     w: UnixStream,
     n: u32,
+    /// Answers the "how to send" popup (D123) on its own: the saved default, else the last
+    /// request's `method`, else B. Off where a test looks at the popup itself.
+    auto_mode: bool,
+    method: Option<String>,
 }
 
 impl Client {
@@ -107,6 +111,8 @@ impl Client {
             r: BufReader::new(s.try_clone().unwrap()),
             w: s,
             n: 0,
+            auto_mode: true,
+            method: None,
         }
     }
 
@@ -120,9 +126,29 @@ impl Client {
     }
 
     fn recv(&mut self) -> FromEngine {
-        let mut line = String::new();
-        self.r.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+        loop {
+            let mut line = String::new();
+            self.r.read_line(&mut line).unwrap();
+            let m: FromEngine =
+                serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            if let FromEngine::Prompt {
+                prompt: Prompt::Mode { options, saved, .. },
+                ..
+            } = &m
+                && self.auto_mode
+            {
+                let recurring = options.iter().any(|o| o.code == "7702");
+                let choice = saved.clone().unwrap_or_else(|| match &self.method {
+                    Some(m) if recurring => m.clone(),
+                    _ if recurring => "7702".into(),
+                    _ => "B".into(),
+                });
+                let remember = false;
+                self.answer_only(&m, Answer::Choice { choice, remember });
+                continue;
+            }
+            return m;
+        }
     }
 
     fn submit(&mut self, request: Value) -> FromEngine {
@@ -140,6 +166,7 @@ impl Client {
         attachments: Vec<Attachment>,
     ) -> FromEngine {
         let id = self.id();
+        self.method = request["method"].as_str().map(String::from);
         let request = stamp(request, tags);
         self.send(&ToEngine::Submit {
             id,
@@ -1029,7 +1056,41 @@ fn daemon_end_to_end() {
     let p = c.admin(Admin::BatchMode { mode: "a".into() });
     assert!(matches!(prompt(&p), Prompt::Password { .. }));
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // Before the card the user picks the mode, the saved one marked (D123). Remembering a new
+    // default asks for the policy password; keeping the saved one doesn't.
+    c.auto_mode = false;
+    let pick = |c: &mut Client, p: &FromEngine, choice: &str, remember: bool| {
+        let choice = choice.into();
+        c.answer(p, Answer::Choice { choice, remember })
+    };
+    let p = c.submit(two.clone());
+    let Prompt::Mode { options, saved, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(options.len(), 4);
+    assert_eq!(saved.as_deref(), Some("A"));
+    assert_eq!(done(pick(&mut c, &p, "C", false)).1, "bad_request");
+    let p = c.submit(two.clone());
+    let p = pick(&mut c, &p, "B.2", true);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    let p = c.submit(two.clone());
+    assert!(
+        matches!(prompt(&p), Prompt::Mode { saved: Some(s), .. } if s == "B.2"),
+        "{p:?}"
+    );
+    let p = pick(&mut c, &p, "B.2", true);
+    assert!(
+        matches!(prompt(&p), Prompt::Approve { .. }),
+        "saved already: {p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
     let p = c.submit(two);
+    let p = pick(&mut c, &p, "A", true);
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    c.auto_mode = true;
     let Prompt::Approve { card, .. } = prompt(&p) else {
         panic!("{p:?}")
     };
@@ -1423,7 +1484,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
         };
         assert_eq!(choices, &["wait", "speed_up", "cancel", "stop"]);
         assert!(
-            lines.iter().any(|l| l.contains("under the base fee")),
+            lines.iter().any(|l| l.contains("the network needs now")),
             "{lines:?}"
         );
         let hash = lines[0]
@@ -1440,6 +1501,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
             p,
             Answer::Choice {
                 choice: choice.into(),
+                remember: false,
             },
         )
     };
@@ -1877,8 +1939,24 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let before = left(c);
     let part = before / U256::from(4u64);
     let part_eth = policy_engine::input::fmt_eth(part);
+    c.auto_mode = false;
     let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
         "amounts": [part_eth], "starts": [start], "every": ["week"], "counts": [2], "caps": [part_eth]}));
+    // How the schedule is paid is asked too, nothing saved yet (D123).
+    let Prompt::Mode { options, saved, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    let codes: Vec<&str> = options.iter().map(|o| o.code.as_str()).collect();
+    assert_eq!((codes, saved), (vec!["7702", "batch_payer"], &None));
+    let choice = "7702".into();
+    let p = c.answer(
+        &p,
+        Answer::Choice {
+            choice,
+            remember: false,
+        },
+    );
+    c.auto_mode = true;
     let notes = card_notes(&p);
     assert!(!notes.iter().any(|n| n.contains("EIP-7702")), "{notes:?}");
     let (ok, code, data) = approve(c, &p);

@@ -68,11 +68,12 @@ pub fn run(
     // never asks for it; before batching, so nothing is deployed without the password (D117).
     let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
-    // Several payees go in the saved batching mode (D81); a first batch deploys the
-    // payer's BatchPayer on its own card before the payments' card.
+    // Several payees go in the batching mode the user picks now (D81, D123); a first batch
+    // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     if txs.len() > 1 {
-        let mut p = batch::plan(ctx, &payer, &txs)?;
+        let mode = batch::ask_mode(c, ctx, re, &mut store)?;
+        let mut p = batch::plan(ctx, &payer, &txs, mode)?;
         if !p.chunk.is_empty() && p.target.is_none() {
             p.target = Some(batch::deploy(c, ctx, re, &payer)?);
         }

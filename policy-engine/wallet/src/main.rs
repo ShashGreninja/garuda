@@ -22,7 +22,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, TagEdit, ToEngine};
+use engine_proto::{
+    Admin, Answer, Attachment, Card, FromEngine, ModeOption, Prompt, Query, TagEdit, ToEngine,
+};
 use ratatui::Frame;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -49,7 +51,7 @@ fn main() -> Result<()> {
             "-h" | "--help" => {
                 println!(
                     "wallet [--socket PATH] [--payer WALLET]\n\n{}",
-                    pipeline::HELP
+                    pipeline::help(None)
                 );
                 return Ok(());
             }
@@ -185,6 +187,8 @@ enum Ctx {
     Stats,
     Days,
     TagSpend,
+    /// `mandates`, for the Home screen's list.
+    Mandates,
 }
 
 /// The two screens: Home (balance, activity, charts) and the chat.
@@ -261,8 +265,10 @@ struct Modal {
     edits: Vec<TagEdit>,
     sel: usize,
     tag_input: Option<String>,
-    /// The tag picker's highlighted row.
+    /// The tag picker's highlighted row; on a `Mode` popup, the highlighted option.
     pick: usize,
+    /// `Mode`: save the pick as the default (the engine asks for the policy password).
+    remember: bool,
 }
 
 /// Ctrl+O: the attach popup's typed path, the names Tab found, and a problem to show.
@@ -296,6 +302,8 @@ struct Hits {
     input_top: usize,
     /// The last frame, to find the word under a click.
     screen: ratatui::buffer::Buffer,
+    /// The inside of each box (chat, side panel, Home's tiles): a drag selects within one.
+    boxes: Vec<Rect>,
 }
 
 impl Hits {
@@ -329,6 +337,11 @@ struct App {
     attach: Option<AttachBox>,
     /// Filled by `draw`, read by the mouse.
     hits: std::cell::RefCell<Hits>,
+    /// Every address and tx hash the engine has sent, so a short one in a table can be
+    /// shown and copied in full.
+    seen: std::collections::HashSet<String>,
+    /// The `mandates` answer, for Home; read with the balance, since it asks the chain.
+    mandates: Value,
     /// `/debug on`: the pipeline's JSON and SQL are shown in the chat.
     debug: bool,
     nav: Nav,
@@ -351,6 +364,8 @@ struct App {
     mouse_on: bool,
     /// Where the mouse last was, for the full-address hover.
     mouse: Option<(u16, u16)>,
+    /// A drag selection: the box it stays in, where it started and where it is now.
+    sel: Option<(Rect, Pos, Pos)>,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -421,6 +436,8 @@ impl App {
             keys_help: false,
             attach: None,
             hits: Default::default(),
+            seen: Default::default(),
+            mandates: Value::Null,
             debug: false,
             nav: Nav {
                 now: Screen::Home,
@@ -438,6 +455,7 @@ impl App {
             look: look::Look::from_env(),
             mouse_on: std::env::var("WALLET_MOUSE").map_or(true, |v| v != "off"),
             mouse: None,
+            sel: None,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -526,6 +544,7 @@ impl App {
             self.rows = Value::Null;
             self.wallets = Value::Null;
             (self.stats, self.days, self.tag_spend) = (Value::Null, Value::Null, Value::Null);
+            self.mandates = Value::Null;
             return;
         }
         if self
@@ -574,6 +593,10 @@ impl App {
             id,
             request,
             attachments: vec![],
+        });
+        self.send(Kind::Context(Ctx::Mandates), |id| ToEngine::Query {
+            id,
+            query: Query::Mandates,
         });
     }
 
@@ -752,9 +775,64 @@ impl App {
             MouseEventKind::Moved => self.mouse = Some((m.column, m.row)),
             MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
             MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
-            MouseEventKind::Down(MouseButton::Left) => self.click(m.column, m.row),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let (x, y) = (m.column, m.row);
+                let p = ratatui::layout::Position { x, y };
+                let popup = self.modal.is_some() || self.attach.is_some() || self.keys_help;
+                let b = (self.hits.borrow().boxes.iter())
+                    .find(|b| b.contains(p))
+                    .copied();
+                self.sel = b.filter(|_| !popup).map(|b| (b, (x, y), (x, y)));
+                self.click(x, y);
+            }
+            // The selection never leaves the box it started in.
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some((b, _, to)) = &mut self.sel {
+                    *to = (
+                        m.column.clamp(b.left(), b.right() - 1),
+                        m.row.clamp(b.top(), b.bottom() - 1),
+                    );
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => self.copy_selection(),
             _ => {}
         }
+    }
+
+    /// The dragged text is copied when the button is let go.
+    fn copy_selection(&mut self) {
+        let Some(text) = self.selection() else {
+            self.sel = None;
+            return;
+        };
+        self.flash(if copy(&text) {
+            format!("Copied {} characters", text.chars().count())
+        } else {
+            "Sent the selection to the terminal's clipboard; if it didn't arrive, install wl-copy or xsel".into()
+        });
+    }
+
+    /// The dragged text, with every shortened address or hash written in full; None for a
+    /// plain click.
+    fn selection(&self) -> Option<String> {
+        let (b, from, to) = self.sel.filter(|(_, from, to)| from != to)?;
+        let text = selected_text(&self.hits.borrow().screen, b, from, to);
+        let lines: Vec<String> = text
+            .lines()
+            .map(|l| {
+                (l.split(' '))
+                    .map(|w| {
+                        let core = w.trim_matches(|c: char| "()[]{}\"',.;:".contains(c));
+                        match self.full_address(core) {
+                            Some(full) if core.contains(['…', '~']) => w.replace(core, &full),
+                            _ => w.to_string(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        Some(lines.join("\n"))
     }
 
     /// A left click, against where the last frame drew things.
@@ -805,21 +883,30 @@ impl App {
         }
         let word = look::word_at(&h.screen, x, y);
         drop(h);
-        let whole = fmt::addresses(&word).next() == Some(word.as_str());
+        let whole = fmt::ids(&word).next() == Some(word.as_str());
         let full = if whole {
             Some(word)
         } else {
             self.full_address(&word)
         };
         if let Some(a) = full {
-            copy(&a);
-            self.flash(format!("Copied {a}"));
+            let what = if a.len() == 66 { "hash" } else { "address" };
+            self.flash(if copy(&a) {
+                format!("Copied the {what} {a}")
+            } else {
+                format!(
+                    "Sent the {what} to the terminal's clipboard; if it didn't arrive, install wl-copy or xsel"
+                )
+            });
         }
     }
 
-    /// The full address a shortened one (`0xC511…37f7`) stands for, from the addresses the
-    /// wallet holds: wallets, contacts, the latest payments and the last card.
+    /// The full address or tx hash a shortened one (`0xC511…37f7`) stands for, from what the
+    /// wallet holds: wallets, contacts, the latest payments, the last card, the chat, and
+    /// everything the engine has sent (`seen`).
     fn full_address(&self, short: &str) -> Option<String> {
+        // WALLET_ASCII draws `…` as `~`.
+        let short = short.replace('~', "…");
         let mut known: Vec<&str> = Vec::new();
         for k in ["payers", "payees"] {
             known.extend(
@@ -840,13 +927,14 @@ impl App {
         }
         // And every address the chat holds, since it shows them all shortened.
         for (_, text) in &self.log {
-            known.extend(fmt::addresses(text));
+            known.extend(fmt::ids(text));
         }
+        known.extend(self.seen.iter().map(String::as_str));
         // Two addresses that share a short form (an address-poisoning lookalike) show nothing:
         // the hover must never name one of them for the other.
         let mut hits = known
             .into_iter()
-            .filter(|a| a.len() > 12 && fmt::short_addr(a) == short);
+            .filter(|a| a.len() > 12 && fmt::short_addr(a).eq_ignore_ascii_case(&short));
         let first = hits.next()?;
         hits.all(|a| a.eq_ignore_ascii_case(first))
             .then(|| first.to_string())
@@ -873,11 +961,15 @@ impl App {
         let tip = Rect::new(left, top, w, 3);
         f.render_widget(Clear, tip);
         f.render_widget(
-            Paragraph::new(full).block(
+            Paragraph::new(full.clone()).block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
-                    .title(" Full address "),
+                    .title(if full.len() == 66 {
+                        " Full hash "
+                    } else {
+                        " Full address "
+                    }),
             ),
             tip,
         );
@@ -1150,6 +1242,7 @@ impl App {
         }
         match reply {
             Reply::Chat(text) => self.say(Who::Wallet, text),
+            Reply::Table(text) => self.say(Who::Table, text),
             Reply::Blocked(why) => {
                 self.strike(format!("The assistant refused this request: {why}"))
             }
@@ -1325,6 +1418,9 @@ impl App {
     }
 
     fn engine(&mut self, m: FromEngine) {
+        if let Ok(raw) = serde_json::to_string(&m) {
+            self.seen.extend(fmt::ids(&raw).map(str::to_string));
+        }
         match m {
             FromEngine::Ready {
                 network,
@@ -1423,6 +1519,15 @@ impl App {
                     Prompt::KeystoreFile { .. } => local_keystores(),
                     _ => Vec::new(),
                 };
+                // A mode popup opens on the saved default, if there is one.
+                let pick = match &prompt {
+                    Prompt::Mode {
+                        options,
+                        saved: Some(s),
+                        ..
+                    } => options.iter().position(|o| o.code == *s).unwrap_or(0),
+                    _ => 0,
+                };
                 self.modal = Some(Modal {
                     id,
                     prompt,
@@ -1433,7 +1538,8 @@ impl App {
                     edits: Vec::new(),
                     sel: 0,
                     tag_input: None,
-                    pick: 0,
+                    pick,
+                    remember: false,
                 });
             }
             FromEngine::Done {
@@ -1490,6 +1596,7 @@ impl App {
                         Ctx::Stats => self.stats = data,
                         Ctx::Days => self.days = data,
                         Ctx::TagSpend => self.tag_spend = data,
+                        Ctx::Mandates => self.mandates = data,
                     }
                     return;
                 }
@@ -1614,9 +1721,34 @@ impl App {
             }
             .map(|choice| Answer::Choice {
                 choice: choice.into(),
+                remember: false,
             }),
             (Prompt::Stuck { .. }, KeyCode::Esc) => Some(Answer::Cancel),
             (Prompt::Stuck { .. }, _) => None,
+            (Prompt::Mode { options, .. }, k) => match k {
+                KeyCode::Up => {
+                    m.pick = m.pick.saturating_sub(1);
+                    None
+                }
+                KeyCode::Down => {
+                    m.pick = (m.pick + 1).min(options.len().saturating_sub(1));
+                    None
+                }
+                KeyCode::Char(c @ '1'..='9') if (c as usize - '0' as usize) <= options.len() => {
+                    m.pick = c as usize - '1' as usize;
+                    None
+                }
+                KeyCode::Char('r' | 'R') => {
+                    m.remember = !m.remember;
+                    None
+                }
+                KeyCode::Enter => options.get(m.pick).map(|o| Answer::Choice {
+                    choice: o.code.clone(),
+                    remember: m.remember,
+                }),
+                KeyCode::Esc => Some(Answer::Cancel),
+                _ => None,
+            },
             (_, KeyCode::Esc) => Some(Answer::Cancel),
             (_, KeyCode::Backspace) => {
                 m.input.pop();
@@ -1708,7 +1840,11 @@ impl App {
     }
 
     fn draw(&self, f: &mut Frame) {
-        self.hits.borrow_mut().targets.clear();
+        {
+            let mut h = self.hits.borrow_mut();
+            h.targets.clear();
+            h.boxes.clear();
+        }
         // The prompt box grows with what is typed, up to INPUT_ROWS rows.
         let text_width = f.area().width.saturating_sub(4).max(1) as usize;
         let (rows, (row, col)) = self.editor.layout(text_width);
@@ -1789,10 +1925,12 @@ impl App {
                 days: &self.days,
                 tags: &self.tag_spend,
                 rows: &self.rows,
+                mandates: &self.mandates,
                 chat,
                 now: now(),
             };
-            home::draw(f, body, &h);
+            let tiles = home::draw(f, body, &h);
+            (self.hits.borrow_mut().boxes).extend(tiles.map(inside));
         } else {
             self.draw_chat(f, body);
         }
@@ -1897,7 +2035,9 @@ impl App {
                 }),
             };
             let tabs = panel::draw(f, side, self.view, card, &self.rows, self.scroll);
-            (self.hits.borrow_mut().targets).extend(tabs.map(|(r, v)| (r, Click::View(v))));
+            let mut h = self.hits.borrow_mut();
+            h.targets.extend(tabs.map(|(r, v)| (r, Click::View(v))));
+            h.boxes.push(inside(side));
             chat
         } else {
             body
@@ -1978,6 +2118,7 @@ impl App {
                 lines.push(Line::raw(""));
             }
         }
+        self.hits.borrow_mut().boxes.push(inside(body));
         let height = body.height.saturating_sub(2) as usize;
         let bottom = lines.len().saturating_sub(height);
         // PgUp scrolls back; it stops at the top.
@@ -2110,6 +2251,18 @@ impl App {
             draw_attach(f, b, &self.files, &mut self.hits.borrow_mut());
         } else if self.keys_help {
             draw_keys_help(f, &mut self.hits.borrow_mut());
+        }
+        if let Some((b, from, to)) = self.sel {
+            let buf = f.buffer_mut();
+            for y in b.top()..b.bottom() {
+                for x in b.left()..b.right() {
+                    if selected(b, from, to, x, y)
+                        && let Some(c) = buf.cell_mut((x, y))
+                    {
+                        c.set_style(Style::new().add_modifier(Modifier::REVERSED));
+                    }
+                }
+            }
         }
         self.draw_hover(f);
         look::finish(f.buffer_mut(), self.look);
@@ -2305,6 +2458,15 @@ impl App {
                 lines.iter().map(|l| Line::raw(format!("• {l}"))).collect(),
                 String::new(),
             ),
+            Prompt::Mode {
+                title,
+                options,
+                saved,
+            } => (
+                " Choose ",
+                mode_lines(title, options, saved.as_deref(), m),
+                String::new(),
+            ),
         };
         lines.push(Line::raw(""));
         if !ask.is_empty() {
@@ -2375,6 +2537,20 @@ impl App {
                 y += tall(l);
             }
         }
+        if let Prompt::Mode { .. } = m.prompt {
+            let mut y = 0usize;
+            for l in &lines {
+                let n = l.spans.get(1).map_or("", |s| s.content.as_ref());
+                if let Some(d) = n.strip_suffix(". ").and_then(|d| d.parse::<u32>().ok())
+                    && inside(y)
+                    && let Some(key) = char::from_digit(d, 10)
+                {
+                    let r = Rect::new(area.x + 1, area.y + 1 + y as u16, area.width - 2, 1);
+                    hits.targets.push((r, Click::Key(KeyCode::Char(key))));
+                }
+                y += tall(l);
+            }
+        }
         drop(hits);
         let warn =
             matches!(&m.prompt, Prompt::Password { reason, .. } if reason.contains("over its cap"));
@@ -2392,6 +2568,60 @@ impl App {
             area,
         );
     }
+}
+
+/// A `Mode` popup's body: each option and its example, the highlighted one marked, the
+/// saved default labelled, then the remember toggle.
+fn mode_lines(
+    title: &str,
+    options: &[ModeOption],
+    saved: Option<&str>,
+    m: &Modal,
+) -> Vec<Line<'static>> {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let dim = Style::new().fg(Color::DarkGray);
+    let mut l = vec![Line::styled(title.to_string(), bold), Line::raw("")];
+    for (i, o) in options.iter().enumerate() {
+        let on = i == m.pick;
+        let mut spans = vec![
+            Span::raw(if on { "▶ " } else { "  " }),
+            Span::raw(format!("{}. ", i + 1)),
+            Span::styled(
+                o.label.clone(),
+                if on {
+                    bold.add_modifier(Modifier::REVERSED)
+                } else {
+                    bold
+                },
+            ),
+        ];
+        if saved == Some(o.code.as_str()) {
+            spans.push(Span::styled(
+                "  ★ your default",
+                Style::new().fg(Color::Green),
+            ));
+        }
+        l.push(Line::from(spans));
+        l.push(Line::styled(format!("     {}", o.example), dim));
+    }
+    l.push(Line::raw(""));
+    let (mark, style) = if m.remember {
+        ("[x]", Style::new().fg(Color::Yellow))
+    } else {
+        ("[ ]", dim)
+    };
+    l.push(Line::from(vec![
+        Span::styled(format!("{mark} Remember this as my default"), style),
+        Span::styled(
+            if saved.is_none() {
+                "  (no default saved yet; saving needs the policy password)"
+            } else {
+                "  (saving needs the policy password)"
+            },
+            dim,
+        ),
+    ]));
+    l
 }
 
 /// What the keys do in the open popup: shown in it and in the footer.
@@ -2415,6 +2645,9 @@ fn modal_keys(m: &Modal) -> &'static str {
         Prompt::NewPassword => "Type a new password · Enter next · Esc cancel",
         Prompt::Confirm { .. } => "y yes · n no · Esc stop",
         Prompt::Stuck { .. } => "w wait 3 more blocks · s speed up · c cancel · x stop watching",
+        Prompt::Mode { .. } => {
+            "↑/↓ or a number choose · r remember as default · Enter use it · Esc cancel"
+        }
     }
 }
 
@@ -2688,7 +2921,15 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     l.push(row("Sending", format!("{} ETH", c.total_eth)));
     l.push(row(
         "Fee",
-        format!("up to {} ETH (network fee)", c.max_fee_eth),
+        // The whole fee in gwei (exact), with the ETH the Total line adds up.
+        match (pipeline::decimal(&c.max_fee_eth)).and_then(|w| w.checked_mul(1_000_000_000)) {
+            Some(g) => format!(
+                "up to {} gwei ({} ETH, network fee)",
+                fmt::wei_to_eth(g),
+                c.max_fee_eth
+            ),
+            None => format!("up to {} ETH (network fee)", c.max_fee_eth),
+        },
     ));
     l.push(Line::from(vec![
         Span::styled(format!("{:<9}", "Total"), bold),
@@ -2738,21 +2979,92 @@ fn modal_buttons(m: &Modal) -> Vec<(&'static str, KeyCode)> {
             ("Cancel it", KeyCode::Char('c')),
             ("Stop watching", KeyCode::Char('x')),
         ],
+        Prompt::Mode { .. } => vec![
+            ("Use this", KeyCode::Enter),
+            ("Remember", KeyCode::Char('r')),
+            ("Cancel", KeyCode::Esc),
+        ],
         _ => vec![("Confirm", KeyCode::Enter), ("Cancel", KeyCode::Esc)],
     }
 }
 
-/// Puts `text` on the clipboard through the terminal (OSC 52; most terminals honour it,
-/// tmux with `set-clipboard on`).
-fn copy(text: &str) {
+/// A cell on the screen: column, row.
+type Pos = (u16, u16);
+
+/// A box's inside, without its border.
+fn inside(r: Rect) -> Rect {
+    r.inner(ratatui::layout::Margin::new(1, 1))
+}
+
+/// Whether the cell is in the selection from `from` to `to` (either order) in box `b`: like a
+/// text editor, every full row between the two ends, and part of the end rows.
+fn selected(b: Rect, from: Pos, to: Pos, x: u16, y: u16) -> bool {
+    let ((x0, y0), (x1, y1)) = if (from.1, from.0) <= (to.1, to.0) {
+        (from, to)
+    } else {
+        (to, from)
+    };
+    b.contains(ratatui::layout::Position { x, y })
+        && (y0..=y1).contains(&y)
+        && (y != y0 || x >= x0)
+        && (y != y1 || x <= x1)
+}
+
+/// The selected text, row by row, trailing blanks trimmed.
+fn selected_text(
+    buf: &ratatui::buffer::Buffer,
+    b: Rect,
+    from: (u16, u16),
+    to: (u16, u16),
+) -> String {
+    (b.top()..b.bottom())
+        .filter_map(|y| {
+            let row: String = (b.left()..b.right())
+                .filter(|&x| selected(b, from, to, x, y))
+                .map(|x| buf[(x, y)].symbol())
+                .collect();
+            (from.1.min(to.1)..=from.1.max(to.1))
+                .contains(&y)
+                .then(|| row.trim_end().to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Puts `text` on the clipboard: through the terminal (OSC 52, for terminals that honour it,
+/// over ssh too), and through `wl-copy`, `xsel` or `xclip` when one is installed, since VTE
+/// terminals (GNOME Terminal, Ptyxis) ignore OSC 52. True when a clipboard tool took it.
+fn copy(text: &str) -> bool {
     use base64::Engine;
+    use std::process::{Command, Stdio};
     if cfg!(test) {
-        return;
+        return true;
     }
     let b64 = base64::engine::general_purpose::STANDARD.encode(text);
     let mut out = std::io::stdout();
     let _ = write!(out, "\x1b]52;c;{b64}\x07");
     let _ = out.flush();
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let x11 = std::env::var_os("DISPLAY").is_some();
+    let tools: [(&str, &[&str], bool); 3] = [
+        ("wl-copy", &[], wayland),
+        ("xsel", &["--clipboard", "--input"], x11),
+        ("xclip", &["-selection", "clipboard"], x11),
+    ];
+    tools.into_iter().filter(|t| t.2).any(|(tool, args, _)| {
+        let Ok(mut child) = Command::new(tool)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        // Each forks to keep the clipboard, so the first process returns at once.
+        let wrote = (child.stdin.take()).is_some_and(|mut i| i.write_all(text.as_bytes()).is_ok());
+        wrote && child.wait().is_ok_and(|s| s.success())
+    })
 }
 
 /// Everything behind a popup fades, so only the popup reads; `area` is cleared for it.
@@ -2805,6 +3117,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Click address", "copy it in full"),
     ("Hover address", "see it in full"),
     ("Wheel", "scroll the chat"),
+    ("Drag", "select and copy, inside one box"),
     ("/mouse off", "select text again (/mouse on)"),
     ("", "Anywhere"),
     ("?", "this list (on an empty box)"),
@@ -3270,18 +3583,19 @@ fn show_contacts(payees: &Value, caps: &Value) -> (Who, String) {
     tab("Contacts", header, rows, "No saved contacts.")
 }
 
-/// History rows from `log` / `pending`, newest first, at most `limit` of them.
+/// History rows from `log` / `pending` (newest first), at most `limit` of them, listed
+/// with the newest last: the chat shows its end, so the latest payment sits by the prompt.
 fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
     let all = rows.as_array().map(Vec::as_slice).unwrap_or_default();
     let shown = &all[..limit.map_or(all.len(), |n| n.min(all.len()))];
     let table_rows = shown
         .iter()
+        .rev()
         .map(|r| {
-            // Gas in ETH: wei / 1e9 is whole gwei, which reads exactly.
+            // The whole gas fee paid, in gwei.
             let gas = (r["gasCostWei"].as_str())
-                .and_then(|w| w.parse::<u128>().ok())
-                .and_then(|w| i64::try_from(w / 1_000_000_000).ok())
-                .map_or("-".into(), |g| format!("{} ETH", fmt::eth(&gwei_to_eth(g))));
+                .and_then(|w| w.parse::<i128>().ok())
+                .map_or("-".into(), |w| format!("{} gwei", fmt::gwei(w)));
             // What left the wallet: the amount plus the gas, from the engine's own sum.
             let total = (r["totalCostWei"].as_str())
                 .and_then(|w| w.parse::<i128>().ok())
@@ -3759,6 +4073,14 @@ mod tests {
             panic!("expected the balance read")
         };
         assert_eq!(request["sections"], json!(["wallets"]));
+        // With the balance, Home's mandates (they read the chain, so not every refresh).
+        assert!(matches!(
+            next(),
+            ToEngine::Query {
+                query: Query::Mandates,
+                ..
+            }
+        ));
         // Ready again soon after (a change): the balance isn't asked for twice in a row.
         app.engine(ready(true));
         for _ in 0..4 {
@@ -3953,6 +4275,79 @@ mod tests {
         assert_eq!(t.lines().count(), 2 + 5);
         assert!(t.contains("0.01 ETH") && t.contains("#rent"), "{t}");
         assert_eq!(show_log(&json!([]), None)[0].1, "No payments match.");
+        // The engine sends the newest first; the chat lists it last, by the prompt.
+        let two = json!([{"occurredUtc": "2026-11-12T10:00:00Z", "payeeName": "new"},
+                         {"occurredUtc": "2026-11-11T10:00:00Z", "payeeName": "old"}]);
+        let t = &show_log(&two, Some(2))[0].1;
+        assert!(t.find("old").unwrap() < t.find("new").unwrap(), "{t}");
+        // Gas shows the whole fee paid, in gwei.
+        let paid = json!([{"status": "sent", "gasCostWei": "31500000000000", "gasUsed": 21000}]);
+        let t = &show_log(&paid, None)[0].1;
+        assert!(t.contains("31500 gwei"), "{t}");
+    }
+
+    #[test]
+    fn the_mode_popup_marks_the_default_and_can_remember() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        app.nav.go(Screen::Chat);
+        let option = |code: &str, label: &str| ModeOption {
+            code: code.into(),
+            label: label.into(),
+            example: format!("what {code} does"),
+        };
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: "w1".into(),
+            prompt: Prompt::Mode {
+                title: "How to send these payments".into(),
+                options: vec![option("A", "no batching"), option("B", "all or nothing")],
+                saved: Some("B".into()),
+            },
+        });
+        assert_eq!(
+            app.modal.as_ref().unwrap().pick,
+            1,
+            "opens on the saved one"
+        );
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+        t.draw(|f| app.draw(f)).unwrap();
+        let s: String = t
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        for want in [
+            "How to send these payments",
+            "1. no batching",
+            "▶ 2. all or nothing  ★ your default",
+            "what A does",
+            "[ ] Remember this as my default",
+        ] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
+        for k in [KeyCode::Char('1'), KeyCode::Char('9'), KeyCode::Char('r')] {
+            app.key(KeyEvent::from(k)).unwrap();
+        }
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(app.modal.is_none());
+        let mut line = String::new();
+        BufReader::new(engine).read_line(&mut line).unwrap();
+        let ToEngine::Answer { re, answer, .. } = serde_json::from_str(&line).unwrap() else {
+            panic!("{line}")
+        };
+        assert_eq!(re, "p1");
+        let choice = "A".into();
+        assert_eq!(
+            answer,
+            Answer::Choice {
+                choice,
+                remember: true
+            }
+        );
     }
 
     #[test]
@@ -4011,7 +4406,7 @@ mod tests {
             "vinay (saved)",
             addr,
             "Sending  0.5 ETH",
-            "up to 0.000021 ETH (network fee)",
+            "up to 21000 gwei (0.000021 ETH, network fee)",
             "up to 0.500021 ETH leaves savings",
             "OVER CAP",
             "••••▌",
@@ -4264,6 +4659,41 @@ code: rpc_failed",
         let s = text(&frame(&app));
         assert!(s.contains("Full address") && s.contains(addr), "{s}");
 
+        // A drag selects inside the chat only, even when it runs over the side panel, and
+        // copies the address in full.
+        app.panel = true;
+        let b = frame(&app);
+        let chat = app.hits.borrow().boxes[1];
+        let drag = |app: &mut App, kind, column, row| {
+            app.mouse_event(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        drag(&mut app, MouseEventKind::Down(MouseButton::Left), chat.x, y);
+        drag(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            b.area.width - 2,
+            y,
+        );
+        assert_eq!(app.sel.map(|s| s.2), Some((chat.right() - 1, y)));
+        let got = app.selection().unwrap();
+        assert!(got.contains(addr) && !got.contains('│'), "{got}");
+        drag(
+            &mut app,
+            MouseEventKind::Up(MouseButton::Left),
+            b.area.width - 2,
+            y,
+        );
+        assert!(
+            app.flash
+                .as_ref()
+                .is_some_and(|f| f.1.starts_with("Copied"))
+        );
+
         // NO_COLOR and ASCII: no colour anywhere, no symbol outside ASCII.
         app.look = look::Look {
             color: false,
@@ -4350,7 +4780,24 @@ code: rpc_failed",
         );
         let (x, y) = find(&b, "0x7099…79C8");
         app.click(x + 3, y);
-        assert_eq!(app.flash.as_ref().unwrap().1, format!("Copied {addr}"));
+        assert_eq!(
+            app.flash.as_ref().unwrap().1,
+            format!("Copied the address {addr}")
+        );
+        // A tx hash is short too; an address the engine sent only in its data (a table
+        // shows it short) still resolves, in any case and in ASCII mode.
+        let hash = format!("0x{}", "ab".repeat(32));
+        app.say(Who::Wallet, format!("sent, tx {hash}"));
+        let (x, y) = find(&draw(&app), "0xabab…abab");
+        app.click(x + 3, y);
+        assert_eq!(
+            app.flash.as_ref().unwrap().1,
+            format!("Copied the hash {hash}")
+        );
+        let other = "0x1111111111111111111111111111111111aBc234";
+        app.seen.insert(other.to_lowercase());
+        assert_eq!(app.full_address("0x1111…C234"), Some(other.to_lowercase()));
+        assert!(app.full_address("0x1111~c234").is_some());
 
         // Ctrl+O: a path, Tab completes it, the Attach button attaches; Ctrl+D detaches.
         let dir = std::env::temp_dir().join(format!("wallet-click-{}", std::process::id()));

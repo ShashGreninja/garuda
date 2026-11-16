@@ -110,6 +110,9 @@ pub struct Settings {
     pub mode: Option<Mode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<PayerMethod>,
+    /// How a schedule is paid by default, `7702` or `batch_payer` (D123); None until saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurring: Option<String>,
 }
 
 pub fn path_for(store_path: &Path) -> PathBuf {
@@ -194,6 +197,7 @@ mod tests {
         let s = Settings {
             mode: Some(Mode::Separate),
             methods: vec![],
+            recurring: Some("batch_payer".into()),
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), s);

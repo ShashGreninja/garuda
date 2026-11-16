@@ -287,9 +287,12 @@ pub enum Answer {
         tags: Vec<TagEdit>,
     },
     Cancel,
-    /// One of a `Stuck` prompt's `choices`.
+    /// One of a `Stuck` prompt's `choices`, or a `Mode` option's `code`. `remember` (a `Mode`
+    /// answer only) saves it as the default, behind the policy password.
     Choice {
         choice: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
     /// The keystore file the user picked for a `KeystoreFile` prompt, still encrypted.
     Keystore {
@@ -347,6 +350,8 @@ pub enum FromEngine {
     },
 }
 
+// One prompt is in flight at a time, so the card's size costs nothing worth a Box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Prompt {
@@ -381,6 +386,25 @@ pub enum Prompt {
         lines: Vec<String>,
         choices: Vec<String>,
     },
+    /// Before the card, how to send it (D123): the batching mode for several payees, or how
+    /// a schedule is paid. Every option shows, the saved default marked; none is assumed.
+    /// Answer `Choice` with an option's `code`, or `Cancel`.
+    Mode {
+        title: String,
+        options: Vec<ModeOption>,
+        /// The saved default's `code`; absent until the user saves one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeOption {
+    pub code: String,
+    pub label: String,
+    /// One worked example, so the choice is about outcomes.
+    pub example: String,
 }
 
 /// Built by the engine from resolved data only; no pipeline or model text.
