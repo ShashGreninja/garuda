@@ -2,13 +2,13 @@
 
 The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
 
-Status: **Planned** (branch `MVP`: Python side MVP0201, wallet side MVP0202, model settings MVP03).
+Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The wallet's settings file and `model` commands are MVP0302; until then `config` is seeded from the environment (`helper::default_config`).
 
 ## 1. Process
 
 | Item | Rule |
 |---|---|
-| Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME`, `TMPDIR` (the session dir below), and the variables in section 6 |
+| Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME` and `TMPDIR` (both the session dir below), and the variables in section 6 |
 | Sandbox | Landlock applied by the wallet before `exec` (section 6). The child calls `prctl(PR_SET_DUMPABLE, 0)` as its first statement, so no other process of the user can attach to it |
 | Session dir | The wallet makes a private `0700` temp dir per run and passes it as `TMPDIR`. Attached files are copied into it before `attach` names them; it is the only place the child may write |
 | Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so, falls back to the mock, and restarts it on the next message that needs it |
@@ -68,7 +68,7 @@ Requests arrive as the release gate built them: `requested_at` and meta set, nam
 
 ## 5. `config`: model settings
 
-Written by the wallet from the user's model settings (`~/.config/wallet/models.toml`, `0600`), so the child reads no files from the user's home.
+Written by the wallet from the user's model settings (`~/.config/wallet/models.json`, `0600`, MVP0302), so the child reads no files from the user's home.
 
 ```json
 {
@@ -89,20 +89,22 @@ Written by the wallet from the user's model settings (`~/.config/wallet/models.t
 |---|---|
 | `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`) |
 | `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
+| `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |
+| defaults | `fallback` null, `on_fail` `off`, `local` `http://127.0.0.1:11434` / 60 s |
 | remote consent | The wallet sends a `remote` role only after the user confirmed it once (ENGINE-SOCKET section 4); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
 
 ## 6. Sandbox (wallet side)
 
-Applied with Landlock in the child between `fork` and `exec`. If the kernel has no Landlock, the wallet says so once and runs the child without it (dev mode) or refuses (setgid mode).
+Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet binary that drops `pe-clients`, restricts itself and then `exec`s the interpreter (policy engine D110). If the kernel has no Landlock, the wallet says so once and runs the child without it (dev mode) or refuses (setgid mode).
 
 | Access | Paths / ports |
 |---|---|
-| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc`, `/proc`, `/sys/devices/system/cpu`, `/dev/null`, `/dev/urandom`, the Playwright browsers dir and the injection model dir (both under the install in setgid mode) |
-| Read + write | The session dir, `/dev/shm` (Chromium) |
-| TCP connect | 443, and the port of `local.host` |
+| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the injection model dir (both under the install in setgid mode) |
+| Read + write | The session dir, `/dev/shm` (Chromium), `/dev/null` |
+| TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
 | Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
 
 Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`.

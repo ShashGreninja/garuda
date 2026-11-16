@@ -30,20 +30,21 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
 | Task | Command |
 |---|---|
-| Whole system on anvil | `pipeline/scripts/e2e.sh` (builds the engine, starts the daemon, sets up a demo wallet, opens the chat; [new/RUN-E2E.md](new/RUN-E2E.md)) |
-| Chat | `uv run python -m pipeline` (`--doc invoice.pdf`, `--socket <path>`, `--quiet`; `attach <file>` inside the chat) |
-| Offline tests | `uv run pytest` (scripted models, fake daemon, the real daemon if built) |
+| Whole system on anvil | `policy-engine/scripts/demo.sh` (daemon, `wallet` TUI, this pipeline as its child; [new/RUN-E2E.md](new/RUN-E2E.md)) |
+| Chat | the `wallet` TUI only; it starts `python -I -m pipeline.serve` ([../PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55). `attach <file>` and `safety <level>` are wallet commands |
+| Offline tests | `uv run pytest` (scripted models, fake wallet relay, the real daemon if built) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (Ollama if running, else OpenRouter with the key in `pipeline/.env`) |
 | Regenerate intent schemas | `uv run python -m pipeline.catalog.export` |
 | Add a dependency | `uv add <pkg>`, then `uv export --no-hashes --no-dev --format requirements-txt -o pipeline/requirements.txt` |
 
-Never call `python` directly. Python 3.14, uv project with `package = false`. Configuration: [new/ARCHITECTURE.md](new/ARCHITECTURE.md#configuration-pipelineenv-or-environment).
+Never call `python` directly. Python 3.14, uv project with `package = true` (so `python -I -m pipeline.serve` imports the installed package). Configuration: [new/ARCHITECTURE.md](new/ARCHITECTURE.md#configuration-pipelineenv-or-environment).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `pipeline/orchestrator/` | `session.py` (vault, documents, engine, UI; never checkpointed), `graph.py` (LangGraph: plan → interpret → release → deliver) |
+| `pipeline/orchestrator/` | `session.py` (vault, documents, engine, UI; never checkpointed), `graph.py` (LangGraph: plan → interpret → release; returns the `Released`) |
+| `pipeline/serve.py`, `pipeline/ui.py` | the stdio loop the wallet talks to (PIPELINE-STDIO), and `RelayUI` (the five UI moments as `ui` lines) |
 | `pipeline/pllm/` | the P-LLM call and its prompt |
 | `pipeline/catalog/` | intent models (the engine contract), catalog spec, schema export |
 | `pipeline/interpreter/` | program checker/evaluator, values and provenance, schema types, the child process |
@@ -54,12 +55,12 @@ Never call `python` directly. Python 3.14, uv project with `package = false`. Co
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36) |
 | `pipeline/gate/` | the release gate |
-| `pipeline/engine/` | daemon socket client; context and delivery |
+| `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the wallet relays), `context.py`; no socket |
 | `pipeline/core/` | config, model gateway, errors, progress, schemas, security |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 
-## Progress events (`core/progress.py`, `cli_progress.py`)
+## Progress events (`core/progress.py`)
 
 As D28, with the phases `understanding` (the P-LLM call), `running` (the interpreter process) and `reading_document` (Q-LLM calls; visible only when the interpreter runs in-process) plus the hidden `engine` marker while the engine holds the terminal.
 
@@ -84,7 +85,7 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 
 - Runs in its own short process (`python -m pipeline.readers.document`) when the file is attached, before any model sees anything. The interpreter later gets only the prepared readable lines.
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
-- Safety level easy / medium (default) / hard: `PIPELINE_INJECTION_LEVEL`, `--safety`, or `safety <level>` in the chat.
+- Safety level easy / medium (default) / hard: the wallet's `safety <level>` command (PIPELINE-STDIO `safety`), `config.safety`, or `PIPELINE_INJECTION_LEVEL` in tests.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
 - Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `icefireman/injection_classifier_eth`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`. System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
