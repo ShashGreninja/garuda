@@ -69,7 +69,7 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 
 | `prompt.kind` | Fields | Answer | When |
 |---|---|---|---|
-| `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs), or `approve` with the password and the user's tag changes; `cancel` declines | Every payment (D74); also a recurring setup, a mandate op, `recurring_*`, `speed_up` / `cancel`, and a BatchPayer deploy (a card with no payments) |
+| `approve` | `card`, `wrong_tries` | `secret` = the payer's **keystore password** (approves and signs), or `approve` with the password, the user's tag changes and, on a card with `speed`, the picked speed (`economy`, `normal`, `express`; D118); `cancel` declines | Every payment (D74); also a recurring setup, a mandate op, `recurring_*`, `speed_up` / `cancel`, and a BatchPayer deploy (a card with no payments) |
 | `password` | `reason`, `details[]`, `wrong_tries`, optional `summary` (a card, as `approve`'s, for an over-cap payment: the payments, over-cap ones marked, and the preflight fee; absent otherwise and for recurring schedules, D115) | `secret` = the **policy password**; `cancel` | Over a cap (after preflight, before any batch deploy); a config change that loosens policy; `pipeline_allow`; changing the password; adding a wallet (`payer_add`, the `wallet` intent); `batch_mode`; turning the watchdog off; `rpc_add` and the `network` intent's `add_rpc`; marking a payment not paid in `clear_pending` |
 | `new_password` | | `secret` (4+ characters, D104) | `password_set`, after the old password |
 | `keystore_password` | `wallet`, `wrong_tries` | `secret`; `cancel` | `payer_add` and the `wallet` intent's `add`: proves which address the keystore holds |

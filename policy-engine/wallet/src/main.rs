@@ -26,10 +26,10 @@ use engine_proto::{Admin, Answer, Attachment, Card, FromEngine, Prompt, Query, T
 use ratatui::Frame;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, KeyboardEnhancementFlags, MouseEvent, MouseEventKind,
+    KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEvent, MouseEventKind,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
@@ -263,6 +263,10 @@ struct Modal {
     tag_input: Option<String>,
     /// The tag picker's highlighted row.
     pick: usize,
+    /// `Approve` on a card that offers a speed (D118): the picked one, an index into
+    /// `engine_proto::SPEEDS`, and whether Tab moved the keyboard onto the speed chips.
+    speed: usize,
+    speed_focus: bool,
 }
 
 struct Ready {
@@ -328,6 +332,8 @@ struct App {
     refreshed: Instant,
     /// The last approval card and how its request ended (`None` while it runs).
     last_card: Option<(Card, Option<String>)>,
+    /// Where the open card's speed chips were drawn, for a click to pick one.
+    chips: std::cell::RefCell<Vec<(Rect, usize)>>,
     /// When the user sent the current prompt, and its text: `requested_at` and meta 105.
     asked: Option<(u64, String)>,
     /// The rest of the prompt's plan, sent one item after another.
@@ -406,6 +412,7 @@ impl App {
             scroll: 0,
             refreshed: Instant::now(),
             last_card: None,
+            chips: Default::default(),
             asked: None,
             queue: VecDeque::new(),
         }
@@ -637,6 +644,15 @@ impl App {
     fn mouse_event(&mut self, m: MouseEvent) {
         match m.kind {
             MouseEventKind::Moved => self.mouse = Some((m.column, m.row)),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let hit = (self.chips.borrow().iter())
+                    .find(|(r, _)| r.contains(Position::new(m.column, m.row)))
+                    .map(|(_, i)| *i);
+                if let (Some(i), Some(modal)) = (hit, self.modal.as_mut()) {
+                    modal.speed = i;
+                    modal.speed_focus = true;
+                }
+            }
             MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
             MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
             _ => {}
@@ -1249,6 +1265,10 @@ impl App {
                     Prompt::KeystoreFile { .. } => local_keystores(),
                     _ => Vec::new(),
                 };
+                let speed = match &prompt {
+                    Prompt::Approve { card, .. } => speed_index(card.speed.as_deref()),
+                    _ => 1,
+                };
                 self.modal = Some(Modal {
                     id,
                     prompt,
@@ -1256,6 +1276,8 @@ impl App {
                     first: None,
                     files,
                     note,
+                    speed,
+                    speed_focus: false,
                     edits: Vec::new(),
                     sel: 0,
                     tag_input: None,
@@ -1409,6 +1431,13 @@ impl App {
     fn modal_key(&mut self, k: KeyEvent) {
         let Some(m) = self.modal.as_mut() else { return };
         if let Prompt::Approve { card, .. } = &m.prompt
+            && card.speed.is_some()
+            && m.tag_input.is_none()
+            && speed_key(&mut m.speed, &mut m.speed_focus, k.code)
+        {
+            return;
+        }
+        if let Prompt::Approve { card, .. } = &m.prompt
             && tag_key(
                 m.sel,
                 (&mut m.tag_input, &mut m.pick),
@@ -1507,10 +1536,16 @@ impl App {
                     None
                 }
             },
-            (Prompt::Approve { .. }, KeyCode::Enter) if !m.edits.is_empty() => {
+            (Prompt::Approve { card, .. }, KeyCode::Enter)
+                if !m.edits.is_empty() || card.speed.is_some() =>
+            {
                 Some(Answer::Approve {
                     secret: m.input.to_string(),
                     tags: m.edits.clone(),
+                    speed: card
+                        .speed
+                        .as_ref()
+                        .map(|_| engine_proto::SPEEDS[m.speed].to_string()),
                 })
             }
             (_, KeyCode::Enter) => Some(Answer::Secret {
@@ -1906,6 +1941,10 @@ impl App {
         let (title, mut lines, ask) = match &m.prompt {
             Prompt::Approve { card, .. } => {
                 let mut l = card_lines(card, &m.edits, Some(m.sel));
+                if card.speed.is_some() {
+                    l.push(Line::raw(""));
+                    l.extend(speed_lines(m.speed, m.speed_focus));
+                }
                 if let (Some(t), Some(p)) = (&m.tag_input, card.payments.get(m.sel)) {
                     let current = (m.edits.iter().find(|e| e.payment == m.sel))
                         .map_or(p.tag.clone(), |e| e.tag.clone());
@@ -2158,6 +2197,15 @@ impl App {
             ),
             area,
         );
+        let mut chips = self.chips.borrow_mut();
+        chips.clear();
+        if matches!(&m.prompt, Prompt::Approve { card, .. } if card.speed.is_some()) {
+            for (i, label) in SPEED_LABELS.iter().enumerate() {
+                if let Some(r) = find_text(f.buffer_mut(), area, &chip_text(label)) {
+                    chips.push((r, i));
+                }
+            }
+        }
     }
 }
 
@@ -2166,6 +2214,14 @@ fn modal_keys(m: &Modal) -> &'static str {
     match &m.prompt {
         Prompt::Approve { .. } if m.tag_input.is_some() => {
             "Type to filter or name a new tag · ↑/↓ choose · Enter pick · Esc leave it as it was"
+        }
+        Prompt::Approve { .. } if m.speed_focus => {
+            "←/→ or click pick the speed · Tab back to the password · Enter approve and sign · \
+             Esc decline"
+        }
+        Prompt::Approve { card, .. } if card.speed.is_some() => {
+            "Type the keystore password · Enter approve and sign · Esc decline · Tab or click \
+             choose the speed"
         }
         Prompt::Approve { card, .. } if card.payments.is_empty() => {
             "Type the keystore password · Enter approve and sign · Esc decline"
@@ -2222,6 +2278,82 @@ fn shown(request: &Value) -> String {
         o.remove("requested_at");
     }
     r.to_string()
+}
+
+/// The speeds as the card shows them, in `engine_proto::SPEEDS` order, with what each does
+/// (D118; the engine's `autopay::Speed` holds the numbers).
+const SPEED_LABELS: [&str; 3] = ["Economy", "Normal", "Express"];
+const SPEED_HELP: [&str; 3] = [
+    "re-sends a stuck run every 30 min, up to 2x the first fee",
+    "re-sends a stuck run every 10 min, up to 4x the first fee",
+    "re-sends a stuck run every 5 min, up to 8x the first fee",
+];
+
+/// The card's speed, as an index into `SPEEDS`; Normal when absent or unknown.
+fn speed_index(speed: Option<&str>) -> usize {
+    (speed.and_then(|s| engine_proto::SPEEDS.iter().position(|x| *x == s))).unwrap_or(1)
+}
+
+fn chip_text(label: &str) -> String {
+    format!("[ {label} ]")
+}
+
+/// The speed keys on a card that offers one; true when the key was one of them. Tab moves
+/// between the password and the speed chips; on the chips Left/Right pick.
+fn speed_key(speed: &mut usize, focus: &mut bool, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Tab | KeyCode::BackTab => *focus = !*focus,
+        KeyCode::Left if *focus => *speed = speed.saturating_sub(1),
+        KeyCode::Right if *focus => *speed = (*speed + 1).min(SPEED_LABELS.len() - 1),
+        _ => return false,
+    }
+    true
+}
+
+/// The speed row: one chip per speed, the picked one reversed, and what it does.
+fn speed_lines(picked: usize, focus: bool) -> Vec<Line<'static>> {
+    let mut row = vec![Span::styled(
+        "Speed  ",
+        Style::new().add_modifier(if focus {
+            Modifier::BOLD | Modifier::UNDERLINED
+        } else {
+            Modifier::BOLD
+        }),
+    )];
+    for (i, label) in SPEED_LABELS.iter().enumerate() {
+        let style = if i == picked {
+            Style::new()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(Color::Gray)
+        };
+        row.push(Span::styled(chip_text(label), style));
+        row.push(Span::raw(" "));
+    }
+    vec![
+        Line::from(row),
+        Line::styled(
+            format!("       {}: {}", SPEED_LABELS[picked], SPEED_HELP[picked]),
+            Style::new().fg(Color::DarkGray),
+        ),
+    ]
+}
+
+/// Where `text` was drawn inside `area`, if it fits on one row.
+fn find_text(buf: &ratatui::buffer::Buffer, area: Rect, text: &str) -> Option<Rect> {
+    let w = text.chars().count() as u16;
+    for y in area.top()..area.bottom() {
+        let row: String = (area.left()..area.right())
+            .map(|x| buf[(x, y)].symbol())
+            .collect();
+        if let Some(at) = row.find(text) {
+            let x = area.left() + row[..at].chars().count() as u16;
+            return Some(Rect::new(x, y, w, 1));
+        }
+    }
+    None
 }
 
 /// The tag keys on an approval card; true when the key was one of them. F4 opens the tag
@@ -3282,6 +3414,7 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
+            speed: None,
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {
@@ -3471,6 +3604,7 @@ mod tests {
             tags: vec![],
             files: vec![],
             notes: vec![],
+            speed: None,
         };
         app.engine(FromEngine::Prompt {
             id: "p1".into(),
@@ -3657,6 +3791,7 @@ mod tests {
             tags: vec!["rent".into(), "food".into(), "fuel".into()],
             files: vec![],
             notes: vec![],
+            speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
             tag_options(&card, "uncategorized", Some("food"), typed)
@@ -3863,5 +3998,76 @@ code: rpc_failed",
             rpcs: vec!["local".into(), "mine".into()],
         }];
         assert!(show_networks("anvil", &nets).contains("*anvil     *local, mine"));
+    }
+
+    #[test]
+    fn the_speed_is_picked_on_the_card_by_key_or_click() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()), None);
+        let card = Card {
+            network: "anvil".into(),
+            chain_id: 31337,
+            payer_name: "savings".into(),
+            payer_address: "0xabc".into(),
+            balance_eth: "1".into(),
+            payments: vec![],
+            total_eth: "0.3".into(),
+            max_fee_eth: "0.0001".into(),
+            tags: vec![],
+            files: vec![],
+            notes: vec![],
+            speed: Some("normal".into()),
+        };
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: "w1".into(),
+            prompt: Prompt::Approve {
+                card,
+                wrong_tries: 0,
+            },
+        });
+        let draw = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            let buf = t.backend().buffer().clone();
+            buf.content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        let s = draw(&app);
+        assert!(
+            s.contains("[ Economy ]") && s.contains("[ Express ]"),
+            "{s}"
+        );
+        assert!(
+            s.contains("Normal: re-sends a stuck run every 10 min"),
+            "{s}"
+        );
+        // A click on a chip picks it; the chips were found where they were drawn.
+        let (r, i) = app.chips.borrow()[0];
+        assert_eq!(i, 0);
+        app.mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: r.x + 1,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.modal.as_ref().unwrap().speed, 0);
+        assert!(draw(&app).contains("Economy: re-sends a stuck run every 30 min"));
+        // The keyboard: Right moves while the chips have focus; Tab goes back to typing.
+        for k in [KeyCode::Right, KeyCode::Right, KeyCode::Right, KeyCode::Tab] {
+            app.key(KeyEvent::from(k)).unwrap();
+        }
+        assert_eq!(app.modal.as_ref().unwrap().speed, 2);
+        for c in "pw".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        let mut line = String::new();
+        BufReader::new(engine).read_line(&mut line).unwrap();
+        let sent: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(sent["answer"]["kind"], "approve", "{line}");
+        assert_eq!(sent["answer"]["speed"], "express", "{line}");
+        assert_eq!(sent["answer"]["secret"], "pw");
     }
 }

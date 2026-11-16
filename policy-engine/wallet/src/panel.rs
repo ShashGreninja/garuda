@@ -190,6 +190,7 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
+            speed: None,
         };
         let waiting = Shown {
             card: &card,

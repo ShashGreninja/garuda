@@ -328,6 +328,7 @@ pub(super) fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        speed: None,
     }
 }
 
