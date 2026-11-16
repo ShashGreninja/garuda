@@ -698,6 +698,7 @@ fn daemon_end_to_end() {
             tag: "new1".into(),
             link: true,
         }],
+        speed: None,
     };
     let (ok, code, data) = done(c.answer(&p, edit));
     assert!(ok, "{code} {data}");
@@ -2336,11 +2337,31 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
         "executor key",
         "Deposit: 0.006 ETH now, 4 of the 6",
         "deploys your RecurringPayer",
+        "Speed (pick on this card)",
     ] {
         assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
     }
-    let (ok, code, data) = approve(c, &p);
+    // The card offers a speed (D136); the user picks Express on it.
+    assert!(
+        matches!(prompt(&p), Prompt::Approve { card, .. } if card.speed.as_deref() == Some("normal"))
+    );
+    let (ok, code, data) = done(c.answer(
+        &p,
+        Answer::Approve {
+            secret: KEYSTORE_PASSWORD.into(),
+            tags: vec![],
+            speed: Some("express".into()),
+        },
+    ));
     assert!(ok, "{code} {data}");
+    assert_eq!(data["speed"], "express");
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM meta WHERE key LIKE 'rp_speed:%' AND value = 'express'"
+        ),
+        2
+    );
     let contract = data["contract"].as_str().unwrap().to_string();
     let exec = data["executor"].as_str().unwrap().to_string();
     let ids: Vec<u64> = data["mandates"]

@@ -443,6 +443,7 @@ fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        speed: None,
     }
 }
 
@@ -486,6 +487,19 @@ pub fn approve_tagged<T>(
     card: Card,
     then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
 ) -> Result<(T, Vec<TagEdit>), Stop> {
+    approve_choices(c, (re, store), payer, card, then).map(|(t, tags, _)| (t, tags))
+}
+
+/// `approve_tagged`, also returning the speed the user picked on a card that offers one
+/// (D136): one of `engine_proto::SPEEDS`, or the card's own when the answer names none.
+pub fn approve_choices<T>(
+    c: &mut Conn,
+    (re, store): (&str, &Path),
+    payer: &Payer,
+    card: Card,
+    then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
+) -> Result<(T, Vec<TagEdit>, Option<String>), Stop> {
+    let offered = card.speed.clone();
     let path = keystore_dir()?.join(&payer.account);
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
@@ -493,9 +507,13 @@ pub fn approve_tagged<T>(
             card: card.clone(),
             wrong_tries,
         };
-        let (password, edits) = match c.ask(re, prompt)? {
-            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new()),
-            Answer::Approve { secret, tags } => (Zeroizing::new(secret), tags),
+        let (password, edits, speed) = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new(), None),
+            Answer::Approve {
+                secret,
+                tags,
+                speed,
+            } => (Zeroizing::new(secret), tags, speed),
             _ => return Err(stop("declined", "the user declined the payment")),
         };
         let Some(key) = sign::unlock_file(&path, &password)? else {
@@ -513,7 +531,13 @@ pub fn approve_tagged<T>(
                 ),
             ));
         }
-        return then(&key).map(|t| (t, edits));
+        // A speed only counts on a card that offered one, and only a known one.
+        let speed = match (&offered, speed) {
+            (Some(_), Some(s)) if engine_proto::SPEEDS.contains(&s.as_str()) => Some(s),
+            (Some(o), _) => Some(o.clone()),
+            (None, _) => None,
+        };
+        return then(&key).map(|t| (t, edits, speed));
     }
     Err(stop(
         "wrong_password",

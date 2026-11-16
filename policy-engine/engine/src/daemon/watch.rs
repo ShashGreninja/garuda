@@ -392,6 +392,7 @@ fn replace(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        speed: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let signed = &signed[0];

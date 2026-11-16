@@ -196,6 +196,10 @@ pub enum Answer {
         secret: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<TagEdit>,
+        /// The speed the user picked on a card that offers one (`Card::speed`), one of
+        /// `SPEEDS`. Absent: the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<String>,
     },
     Cancel,
     /// One of a `Stuck` prompt's `choices`, or a `Mode` option's `code`. `remember` (a `Mode`
@@ -365,7 +369,14 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
+    /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
+
+/// The speeds a card can offer, slowest first (D136).
+pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
