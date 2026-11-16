@@ -55,7 +55,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 ## Install
 
-There are no prebuilt packages yet. You install from a checkout:
+[SETUP.md](SETUP.md) covers every prerequisite, both install paths, what to do when something breaks, and how to wipe everything and start again. Since there are no prebuilt packages yet, install from a checkout:
 
 ```sh
 (cd policy-engine && cargo build --release)
