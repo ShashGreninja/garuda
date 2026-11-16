@@ -722,3 +722,7 @@ The pipeline writes either a name or an address into `payee`:
 
 - **Choice:** after the model wizard, on a fresh install (no policy password or no wallet) and only while the pipeline runs, the wallet walks the user through password, wallets, payees, caps, network and RPC, then shows example prompts built from `query context` names. The questions are fixed strings in code; each answer is a normal message (the mock first, then the pipeline) sent with the question as the turn's `hint`, context only, never the user's words. Whatever is planned goes through the engine's usual cards and prompts. The password step never forwards what is typed (the wallet can't set the first password, D90): it shows the command and waits for `done` or `skip`. An RPC URL is accepted only as `rpc add`, never sent to a model. Every step can be skipped; `onboard` restarts it.
 - **Reason:** the user asked for setup to be guided by the wallet, answered in natural language, covering payees, caps, wallets, RPCs and starting prompts (2026-11-15). Indexers are left for later (pipeline I45).
+
+### D113. The remaining branch plans are removed (`MVP`) (2026-11-16)
+
+`PLAN-f03_engine_refactor.md`, `PLAN-f030201.md`, `PLAN-daemon-recurring.md` and `PLAN-policy-engine-daemon-intents-request.md` are deleted, as D58 did for the older ones. Their branches are merged, and what they decided is in D61-D65, D72-D74, D85, D86 and D102, with the current state in ARCHITECTURE. Links to them in older decisions are left as they were (this file is append-only).

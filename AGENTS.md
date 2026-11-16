@@ -26,8 +26,8 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/ENGINE-SOCKET.md` | The `engine.sock` protocol: messages, prompts, result codes |
 | `docs/PIPELINE-STDIO.md` | The wallet ↔ pipeline protocol: JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
-| `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
-| `docs/pipeline/` | The same set for the pipeline, plus `new/` (per-module notes) |
+| `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES |
+| `docs/pipeline/` | The same set for the pipeline, plus PLAN-<branch> and `new/` (per-module notes) |
 | `pipeline/` | Pipeline code: `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `tests/` |
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |

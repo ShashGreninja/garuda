@@ -73,7 +73,7 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
 | `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
 
-Plans: [PLAN-f03_engine_refactor.md](PLAN-f03_engine_refactor.md) (the daemon, D72-D74); history, tags and `reconcile` in [PLAN-f030201.md](PLAN-f030201.md) (D61-D65); recurring on the daemon in [PLAN-daemon-recurring.md](PLAN-daemon-recurring.md) (D85, D86); payment requests in [PLAN-policy-engine-daemon-intents-request.md](PLAN-policy-engine-daemon-intents-request.md) (D102). D58 removed the older branch plans; D73 removed the spool (D59, D60) and its HANDOFF-PLAN.
+Branch plans were removed (D58, D113); the decisions they led to are in [DECISIONS.md](DECISIONS.md). D73 removed the spool (D59, D60) and its HANDOFF-PLAN.
 
 ## Input contract
 
