@@ -5,6 +5,7 @@
 //! Approval cards are drawn only from the engine's resolved fields.
 
 mod helper;
+mod onboard;
 mod panel;
 mod pipeline;
 mod reply;
@@ -158,6 +159,8 @@ enum Kind {
     Cond(Box<Cond>),
     /// A pipeline child's `query` (its generation and id): the `done` goes back to it only.
     Relay(u64, String),
+    /// Onboarding's `query context`, for its example prompts.
+    Examples,
 }
 
 /// What reaches the event loop.
@@ -281,6 +284,8 @@ struct App {
     intents: HashMap<String, Vec<String>>,
     /// What the engine answered for the current message, for the pipeline's `note`.
     results: Vec<Value>,
+    /// Guided onboarding (`onboard.rs`).
+    onboard: onboard::Onboarding,
 }
 
 /// How often the panel's history is fetched again while idle.
@@ -330,6 +335,7 @@ impl App {
             carried: Vec::new(),
             intents: HashMap::new(),
             results: Vec::new(),
+            onboard: Default::default(),
         }
     }
 
@@ -372,6 +378,7 @@ impl App {
             }
             Ev::PipeExit(_) => {}
         }
+        self.onboard_tick();
     }
 
     fn say(&mut self, who: Who, text: impl Into<String>) {
@@ -476,6 +483,7 @@ impl App {
                     self.pastes.pop();
                 }
             }
+            KeyCode::Esc if self.onboard.step.is_some() => self.onboard_stop(),
             KeyCode::Esc => return Ok(false),
             KeyCode::Enter => {
                 if matches!(self.input.trim(), "quit" | "exit") {
@@ -492,6 +500,7 @@ impl App {
                     self.say(Who::You, hide_urls(shown.trim()));
                     self.asked = Some((now(), text.to_string()));
                     self.message(text, segments);
+                    self.onboard_tick();
                 }
             }
             _ => {}
@@ -552,6 +561,9 @@ impl App {
     /// pipeline for what the mock doesn't understand.
     fn message(&mut self, text: &str, segments: Vec<Value>) {
         self.results.clear();
+        if self.onboard_input(text) {
+            return;
+        }
         if let Some(path) = text.strip_prefix("attach ") {
             return self.attach(path);
         }
@@ -607,7 +619,11 @@ impl App {
         let id = self.id();
         self.turn = Some(text.to_string());
         self.thinking = true;
-        self.pipe_send(json!({"type": "turn", "id": id, "segments": segments}));
+        let mut turn = json!({"type": "turn", "id": id, "segments": segments});
+        if let Some(hint) = self.onboard_hint() {
+            turn["hint"] = json!(hint);
+        }
+        self.pipe_send(turn);
     }
 
     fn mode(&self) -> helper::Mode {
@@ -1279,6 +1295,7 @@ impl App {
                     pipeline_reads,
                 });
                 self.refresh();
+                self.maybe_start_onboarding();
             }
             FromEngine::Prompt { id, prompt, .. } => {
                 if let Prompt::Approve { card, .. } = &prompt {
@@ -1334,6 +1351,9 @@ impl App {
                             "code": code, "message": message, "data": data}));
             }
             return;
+        }
+        if let Some(Kind::Examples) = kind {
+            return self.onboard_examples(ok, &data);
         }
         if let Some(intents) = self.intents.remove(&re) {
             let steps = data["steps"].as_array();
@@ -2749,13 +2769,13 @@ mod tests {
     }
 
     /// The engine's end of the socket, as a fake engine: what the wallet sent.
-    fn sent(engine: &mut BufReader<UnixStream>) -> ToEngine {
+    pub(crate) fn sent(engine: &mut BufReader<UnixStream>) -> ToEngine {
         let mut line = String::new();
         engine.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
-    fn done_ok(re: String, data: Value) -> FromEngine {
+    pub(crate) fn done_ok(re: String, data: Value) -> FromEngine {
         FromEngine::Done {
             re,
             ok: true,
@@ -2766,7 +2786,7 @@ mod tests {
     }
 
     /// A wallet with the fake pipeline (tests/fake_pipeline.py) as its child.
-    fn with_fake() -> (App, mpsc::Receiver<Ev>, BufReader<UnixStream>) {
+    pub(crate) fn with_fake() -> (App, mpsc::Receiver<Ev>, BufReader<UnixStream>) {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
@@ -2785,7 +2805,7 @@ mod tests {
     }
 
     /// Handles events until `done` holds.
-    fn pump(app: &mut App, rx: &mpsc::Receiver<Ev>, done: impl Fn(&App) -> bool) {
+    pub(crate) fn pump(app: &mut App, rx: &mpsc::Receiver<Ev>, done: impl Fn(&App) -> bool) {
         while !done(app) {
             let ev = rx
                 .recv_timeout(Duration::from_secs(20))
@@ -2794,11 +2814,11 @@ mod tests {
         }
     }
 
-    fn logged(app: &App, who: Who, text: &str) -> bool {
+    pub(crate) fn logged(app: &App, who: Who, text: &str) -> bool {
         app.log.iter().any(|(w, t)| *w == who && t.contains(text))
     }
 
-    fn type_in(app: &mut App, text: &str) {
+    pub(crate) fn type_in(app: &mut App, text: &str) {
         app.input = text.into();
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
     }

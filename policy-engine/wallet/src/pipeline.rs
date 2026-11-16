@@ -183,7 +183,7 @@ pub const HELP: &str = "Try these (anything else goes to the pipeline, a local m
   add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
-  set password (change it)   allow reads   deny reads   quit
+  set password (change it)   allow reads   deny reads   onboard (guided setup)   quit
   F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
@@ -220,6 +220,7 @@ pub fn is_command(text: &str) -> bool {
             | ["rpc", ..]
             | ["recent" | "context"]
             | ["responses", ..]
+            | ["onboard", ..]
     ) || lower.starts_with('{')
 }
 
