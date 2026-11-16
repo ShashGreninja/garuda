@@ -1,6 +1,6 @@
 # Models: per-role backends and the fallback policy
 
-Status: **Built** on branch `MVP0301` (Python model layer). The wallet side (settings file, `model` commands, `ping` and `fallback` prompts) is MVP0302; the `serve.py` wiring is MVP0201.
+Status: **Built.** Python model layer: `MVP03`. `serve.py` wiring: `MVP02`. Wallet side (settings file, wizard, `model` commands, `ping` and `fallback` prompts): `MVP04`, policy engine D111.
 
 Code: `pipeline/core/config.py` (`Settings`, parsing), `pipeline/core/models.py` (`ModelGateway`). Input format: `docs/PIPELINE-STDIO.md` section 5. Decisions: pipeline D55 (protocol), D58 (roles and fallback).
 

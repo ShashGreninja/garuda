@@ -2,7 +2,7 @@
 
 The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
 
-Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The wallet's settings file and `model` commands are MVP0302; until then `config` is seeded from the environment (`helper::default_config`).
+Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The wallet's settings file, model wizard and `model` commands (policy engine D111) and the onboarding `hint` (D112) are built on `MVP04`.
 
 ## 1. Process
 
@@ -68,7 +68,7 @@ Requests arrive as the release gate built them: `requested_at` and meta set, nam
 
 ## 5. `config`: model settings
 
-Written by the wallet from the user's model settings (`~/.config/wallet/models.json`, `0600`, MVP0302), so the child reads no files from the user's home.
+Written by the wallet from the user's model settings (`~/.config/wallet/models.json`, `0600`, policy engine D111), so the child reads no files from the user's home. Only the endpoints a role uses are sent. The file's `remote_ok` (the roles the user allowed to go remote) is not part of `config`.
 
 ```json
 {
