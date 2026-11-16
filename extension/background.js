@@ -1,43 +1,175 @@
-/* Service worker: owns the one native port and routes by who is asking.
+/* Service worker: owns the one native port, the conversations, and who may say what.
  *
- * - The side panel (role "panel") may send plain text, ask to see the open approval, and clear the thread.
+ * - The side panel (role "panel") may send plain text and files, ask for fixed reads and menu actions, ask to see
+ *   the open approval, and manage conversations (new, open, rename, pin, delete).
  * - The approval window (role "approve") is the only sender of `answer`, and only for the prompt that is open.
  * - Views are identified by their extension page URL, not by anything in the message.
- * - Passwords pass through here once, are never stored, and are never in the thread.
+ * - Conversations hold what the user already saw (messages, cards). Passwords, file contents and raw
+ *   engine data are never stored here.
  */
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
 const HOST = "com.ef.wallet";
 const EVENTS_MAX = 300;
+const HISTORY_TURNS = 10;
+const S_KEY = "sessions_v1";
 const ROLE_PAGES = { panel: "panel.html", approve: "approve.html" };
 
 let port = null;
 let n = 0;
-let events = [];
-let state = { conn: "connecting", why: "", ready: null, prompt: null, thinking: false, open: false };
+let events = []; // the open conversation's display records
+let sessions = { active: null, items: {} };
+let state = { conn: "connecting", why: "", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let thinkTimer = null;
 let approveWin = null;
 const views = new Set();
 const reads = new Set();
 
 const nid = (p) => `${p}${++n}`;
+const busy = () => !!(state.thinking || state.open || state.prompt);
 
-/* ---------- display log (no secrets: only what the user already saw) ---------- */
+/* ---------- conversations (saved in this browser profile) ---------- */
 
-const loaded = chrome.storage.session
-    .get("events")
-    .then((r) => { if (Array.isArray(r.events)) events = r.events; })
-    .catch(() => { });
-
-function saveEvents() {
-    chrome.storage.session.set({ events }).catch(() => { });
+function newId() {
+    return (crypto.randomUUID && crypto.randomUUID()) || `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
+
+function makeSession() {
+    const id = newId();
+    const now = Date.now();
+    sessions.items[id] = { id, title: "New chat", pinned: false, pinnedAt: 0, createdAt: now, updatedAt: now, preview: "" };
+    sessions.active = id;
+    events = [];
+    return id;
+}
+
+const loaded = (async () => {
+    try {
+        const r = await chrome.storage.local.get(S_KEY);
+        if (r[S_KEY] && r[S_KEY].items) sessions = r[S_KEY];
+    } catch { /* storage unavailable: start fresh */ }
+    if (!sessions.active || !sessions.items[sessions.active]) makeSession();
+    else events = await loadEvents(sessions.active);
+})();
+
+async function loadEvents(id) {
+    try {
+        const r = await chrome.storage.local.get("ev_" + id);
+        return Array.isArray(r["ev_" + id]) ? r["ev_" + id] : [];
+    } catch { return []; }
+}
+
+let saveT = null;
+function saveSoon() {
+    clearTimeout(saveT);
+    saveT = setTimeout(flush, 250);
+}
+async function flush() {
+    clearTimeout(saveT);
+    try {
+        await chrome.storage.local.set({ [S_KEY]: sessions, ["ev_" + sessions.active]: events });
+    } catch (e) { console.error(e); }
+}
+
+function sessionList() {
+    return Object.values(sessions.items).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+function sendSessions() {
+    broadcast({ k: "sessions", active: sessions.active, list: sessionList() }, "panel");
+}
+function snapshot() {
+    return { k: "snap", state, events, sessions: { active: sessions.active, list: sessionList() } };
+}
+
+function history() {
+    const out = [];
+    for (const ev of events) {
+        if (ev.t === "user") out.push({ role: "user", content: ev.text });
+        else if (ev.t === "host" && ev.m.type === "assistant" && !ev.m.error) out.push({ role: "assistant", content: ev.m.text });
+    }
+    return out.slice(-HISTORY_TURNS);
+}
+
+function resetAssistant() {
+    toHost({ type: "reset", id: nid("g"), history: history() });
+}
+
+async function openSession(id) {
+    if (!sessions.items[id] || id === sessions.active) return;
+    if (busy()) return toast("Finish the open request first.");
+    await flush();
+    sessions.active = id;
+    events = await loadEvents(id);
+    resetAssistant();
+    await flush();
+    broadcast(snapshot(), "panel");
+}
+
+async function newSession() {
+    if (busy()) return toast("Finish the open request first.");
+    const cur = sessions.items[sessions.active];
+    if (cur && events.length === 0) return broadcast(snapshot(), "panel"); // already a blank chat
+    await flush();
+    makeSession();
+    resetAssistant();
+    await flush();
+    broadcast(snapshot(), "panel");
+}
+
+async function deleteSession(id) {
+    if (!sessions.items[id]) return;
+    if (id === sessions.active && busy()) return toast("Finish the open request first.");
+    delete sessions.items[id];
+    try { await chrome.storage.local.remove("ev_" + id); } catch { /* ignore */ }
+    if (id === sessions.active) {
+        const next = sessionList()[0];
+        if (next) {
+            sessions.active = next.id;
+            events = await loadEvents(next.id);
+        } else {
+            makeSession();
+        }
+        resetAssistant();
+    }
+    await flush();
+    broadcast(snapshot(), "panel");
+}
+
+async function clearAll() {
+    if (busy()) return toast("Finish the open request first.");
+    try {
+        const all = await chrome.storage.local.get(null);
+        await chrome.storage.local.remove(Object.keys(all).filter((k) => k === S_KEY || k.startsWith("ev_")));
+    } catch { /* ignore */ }
+    sessions = { active: null, items: {} };
+    makeSession();
+    resetAssistant();
+    await flush();
+    broadcast(snapshot(), "panel");
+}
+
+function toast(text) {
+    broadcast({ k: "toast", text }, "panel");
+}
+
+/* ---------- display log ---------- */
 
 function pushEvent(ev) {
     events.push(ev);
     if (events.length > EVENTS_MAX) events.splice(0, events.length - EVENTS_MAX);
-    saveEvents();
-    broadcast({ k: "event", ev });
+    const s = sessions.items[sessions.active];
+    if (s) {
+        s.updatedAt = Date.now();
+        if (ev.t === "user") {
+            if (s.title === "New chat") s.title = ev.text.replace(/\s+/g, " ").slice(0, 48);
+            s.preview = ev.text.slice(0, 120);
+        } else if (ev.t === "host" && ev.m.type === "assistant") {
+            s.preview = ev.m.text.slice(0, 120);
+        }
+    }
+    saveSoon();
+    broadcast({ k: "event", ev }, "panel");
+    sendSessions();
 }
 
 function broadcast(msg, role) {
@@ -49,8 +181,12 @@ function broadcast(msg, role) {
 
 function thinking(on) {
     clearTimeout(thinkTimer);
-    if (on) thinkTimer = setTimeout(() => setState({ thinking: false }), 90000);
+    if (on) thinkTimer = setTimeout(() => setState({ thinking: false, steps: [] }), 90000);
     setState({ thinking: on });
+}
+
+function addStep(key) {
+    if (!state.steps.includes(key)) setState({ steps: [...state.steps, key] });
 }
 
 function setState(patch) {
@@ -82,7 +218,7 @@ function connect() {
         port = null;
         const hadPrompt = !!state.prompt;
         reads.clear();
-        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false });
+        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
         closeApprove();
         if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
         setTimeout(connect, 3000);
@@ -101,19 +237,25 @@ function onHost(m) {
     }
     if (m.type === "ready") {
         setState({ ready: m });
+    } else if (m.type === "stage") {
+        if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
         setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, at: Date.now() } });
         pushEvent({ t: "host", m });
         openApprove();
     } else if (m.type === "done") {
         const closing = state.prompt && state.prompt.re === m.re;
-        setState({ prompt: closing || state.prompt ? null : state.prompt, open: false });
+        setState({ prompt: closing || state.prompt ? null : state.prompt, open: false, steps: [] });
         pushEvent({ t: "host", m });
         closeApprove();
     } else if (m.type === "idle") {
         thinking(false);
+        if (!state.open) setState({ steps: [] });
     } else if (m.type === "assistant" || m.type === "notice" || m.type === "submitted") {
-        if (m.type === "submitted") setState({ open: true });
+        if (m.type === "submitted") {
+            setState({ open: true });
+            addStep("sub:" + (m.intent || "request"));
+        }
         if (m.type === "notice") thinking(false);
         pushEvent({ t: "host", m });
     }
@@ -171,21 +313,32 @@ chrome.runtime.onConnect.addListener(async (p) => {
     views.add(view);
     p.onDisconnect.addListener(() => views.delete(view));
     p.onMessage.addListener((m) => onView(role, m));
-    p.postMessage({ k: "snap", state, events: role === "panel" ? events : [] });
+    p.postMessage(role === "panel" ? snapshot() : { k: "snap", state, events: [], sessions: null });
     connect();
 });
+
+function cleanTitle(t) {
+    return typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+}
 
 function onView(role, m) {
     if (!m || typeof m.t !== "string") return;
     if (role === "panel") {
         if (m.t === "user_text" && typeof m.text === "string" && m.text.trim()) {
             const text = m.text.trim().slice(0, 4000);
-            if (!toHost({ type: "user_text", id: nid("u"), text })) {
+            const files = Array.isArray(m.files)
+                ? m.files.slice(0, 8).filter((f) => f && typeof f.filename === "string" && typeof f.content === "string")
+                : [];
+            const msg = { type: "user_text", id: nid("u"), text };
+            if (typeof m.wallet === "string" && m.wallet.length <= 32) msg.wallet = m.wallet;
+            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
+            if (!toHost(msg)) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;
             }
+            setState({ steps: [] });
             thinking(true);
-            pushEvent({ t: "user", text });
+            pushEvent({ t: "user", text, files: files.map((f) => f.filename) });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {
             const id = nid("r");
             if (toHost({ type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit })) {
@@ -193,22 +346,37 @@ function onView(role, m) {
                 broadcast({ k: "readid", tag: m.id, re: id }, "panel");
             }
         } else if (m.t === "action" && typeof m.action === "string" && m.args && typeof m.args === "object") {
+            setState({ steps: [] });
             if (!toHost({ type: "action", id: nid("x"), action: m.action, args: m.args })) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
             }
         } else if (m.t === "review") {
             if (state.prompt) openApprove();
-        } else if (m.t === "clear") {
-            events = [];
-            saveEvents();
-            broadcast({ k: "snap", state, events }, "panel");
+        } else if (m.t === "s_new") {
+            newSession();
+        } else if (m.t === "s_open" && typeof m.id === "string") {
+            openSession(m.id);
+        } else if (m.t === "s_rename" && typeof m.id === "string") {
+            const s = sessions.items[m.id];
+            const title = cleanTitle(m.title);
+            if (s && title) { s.title = title; saveSoon(); sendSessions(); }
+        } else if (m.t === "s_pin" && typeof m.id === "string") {
+            const s = sessions.items[m.id];
+            if (s) { s.pinned = !!m.pinned; s.pinnedAt = s.pinned ? Date.now() : 0; saveSoon(); sendSessions(); }
+        } else if (m.t === "s_delete" && typeof m.id === "string") {
+            deleteSession(m.id);
+        } else if (m.t === "s_clear_all") {
+            clearAll();
         }
     } else if (role === "approve") {
         if (m.t === "answer") {
             const p = state.prompt;
             if (!p || m.re !== p.id || !m.answer || typeof m.answer.kind !== "string") return;
             toHost({ type: "answer", id: nid("a"), re: p.id, answer: m.answer });
-            setState({ prompt: null });
+            const approving = p.prompt.kind === "approve" && (m.answer.kind === "secret" || m.answer.kind === "approve");
+            const declining = m.answer.kind === "cancel" || m.answer.kind === "no";
+            const extra = approving ? "send" : declining ? "close" : null;
+            setState({ prompt: null, steps: extra && !state.steps.includes(extra) ? [...state.steps, extra] : state.steps });
         }
     }
 }

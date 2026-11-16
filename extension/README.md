@@ -27,11 +27,12 @@ Chrome side panel for the policy-engine wallet. It talks to `engine.sock` throug
 
 ## How it is built
 
-- `panel.html`, `panel.js`: the chat. It shows what the engine sent and sends plain text. It builds no requests and never sees a password.
+- `panel.html`, `panel.js`: the chat. It shows what the engine sent and sends plain text and files. It builds no requests and never sees a password.
+- `sessions.js`, `menu.js`, `cards.js`: the history sidebar, the wallet and settings pages, and the cards for what the engine answered.
 - `approve.html`, `approve.js`: the approval window. It opens when the engine asks something and holds the only password fields. Closing it declines.
-- `background.js`: owns the one connection to the host and passes answers on only from the approval window.
+- `background.js`: owns the one connection to the host, keeps the saved conversations, and passes answers on only from the approval window.
 - `native-host/mock_pipeline.py`: a stand-in for the real pipeline, started by the host. It has no network, key or socket; the host makes the model call and stamps `requested_at` itself.
-- `design/`: static mocks of the look. `ui.css` is the real stylesheet. `fonts/` holds Inter (SIL OFL, licence beside it) and `icons/` the toolbar icons.
+- `ui.css`, `icons.js`, `theme.js`: the design system (lavender and emerald, light and dark), the icon set, and the early theme script that stops a flash of the wrong theme. `fonts/` holds Inter (SIL OFL, licence beside it) and `icons/` the toolbar icons. `design/` holds older static mocks.
 
 The host (`wallet-host`) only accepts `hello`, `user_text`, a short list of reads and answers to questions the engine has open. It never forwards `submit`, `sequence` or `admin` from the browser.
 

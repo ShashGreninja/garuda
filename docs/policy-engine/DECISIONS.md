@@ -743,3 +743,20 @@ The pipeline writes either a name or an address into `payee`:
 - **Approval:** a separate popup window (`approve.html`) holds the only password fields; the service worker accepts an `answer` only from that page and only for the open prompt. Closing the window declines. Tag edits go back as `approve` with `tags[]` (D91).
 - **Why:** the page that draws model text must not also build requests or hold passwords, and a compromised page must not be able to forge time, provenance or an admin op.
 - **Not done:** the child is not sandboxed (INADEQUACIES #69); mandate, deposit and `tx_control` buttons wait for the engine to run those intents.
+
+### D120. The extension attaches documents to the payment the assistant makes (`extension-wallet`) (2026-11-17)
+- **Choice:** the panel's attach button reads up to 8 files (600 KB in all) into memory and sends them with the user's text. `wallet-host` checks them against ENGINE-SOCKET's attachment rules, holds them for that one turn and adds them to the `submit` only when the assistant's request is a `pay`; any other request goes without them and the user is told. They are dropped when the turn ends.
+- **Why:** the engine takes attachments only on `pay` (D79), and the pipeline produces the `pay`, so the host is where the two meet. The files never go to the assistant, so a document can't carry instructions to it.
+- **Not done:** nothing reads the document yet (no OCR, no meta 4xx); the engine stores it after approval and shows its name, size and hash on the card (INADEQUACIES #72).
+
+### D121. The extension keeps conversations in the service worker and reports real stages (`extension-wallet`) (2026-11-17)
+- **Choice:** the worker owns the conversations (`chrome.storage.local`, key `sessions_v1`, one `ev_<id>` record per chat). A record is what the user saw (messages, cards, file names), never a password, file content or raw engine data. New, open, rename, pin, delete and clear-all are worker messages from the panel only. A chat can't be switched or started while a request or approval is open.
+- **Assistant context per chat:** the host takes a `reset` with up to 10 `{role, content}` turns of the chat just opened and sends it to the pipeline child before the next `user_text`, so the assistant continues that chat and not another. The real pipeline may ignore it.
+- **Working indicator:** the host sends `stage` (`context` when the child asks for names, `model` when it calls the model); the worker adds a step for each `submitted` intent, for the approval, and for signing after an approve. The panel names only steps that happened and never says a check passed.
+- **Why:** history across reopening and several independent chats were asked for; the page must not hold state it can lose, and the progress shown must be what the backend actually did.
+- **Not done:** analytics charts and document extraction need the pipeline (`insight`, OCR); the panel offers only what the engine and the stand-in pipeline support.
+
+### D122. The extension's chosen wallet is the default payer (`extension-wallet`) (2026-11-17)
+- **Choice:** the panel shows the chosen wallet (and its balance) in the wallet bar and lists the others in a dropdown. The choice is kept in the panel's `localStorage` and sent with each `user_text` as `wallet`; the host accepts it only under the engine's name rules and passes it to the pipeline child, which uses it when a request names no payer.
+- **Why:** "pay parth 0.01" used the first wallet before; with several wallets the user needs to say which one without typing it each time.
+- **Safety:** it is a default the pipeline may use, never a payer the host sets: the engine resolves the name, shows it on the card as `payer_name`, and refuses an unknown one. A name the user types in the prompt still wins.

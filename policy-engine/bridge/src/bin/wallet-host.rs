@@ -62,6 +62,12 @@ struct Shared {
     /// The browser's id of the latest `user_text`, and its text (meta 105).
     uid: String,
     text: String,
+    /// The files the user attached to this turn; only a `pay` request takes them (ENGINE-SOCKET).
+    attach: Vec<Value>,
+    /// Conversation context for the pipeline child, sent with the next `user_text` (a chat was opened).
+    reset: Option<Vec<Value>>,
+    /// The wallet the user picked in the panel: the default payer when a request names none.
+    wallet: Option<String>,
 }
 
 fn log(msg: &str) {
@@ -315,6 +321,85 @@ fn action_request(m: &Value) -> Result<Value, &'static str> {
     }
 }
 
+const MAX_ATTACH_FILES: usize = 8;
+/// Base64 characters across all files, so the whole `submit` stays well inside the engine's 1 MiB line.
+const MAX_ATTACH_B64: usize = 820_000;
+
+/// ENGINE-SOCKET "Attachments": a name is 1-64 of `a-z A-Z 0-9 space . _ -` and can't start with `.`;
+/// the content is base64 and can't be empty. The host checks it here so the engine never gets less.
+fn parse_attachments(m: &Value) -> Result<Vec<Value>, &'static str> {
+    let Some(list) = m.get("attachments") else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = list.as_array() else {
+        return Err("The attachments weren't valid.");
+    };
+    if list.len() > MAX_ATTACH_FILES {
+        return Err("Attach at most 8 files.");
+    }
+    let mut total = 0usize;
+    let mut out = Vec::new();
+    for f in list {
+        let name = f["filename"].as_str().unwrap_or("");
+        let content = f["content"].as_str().unwrap_or("");
+        let name_ok = (1..=64).contains(&name.len())
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'.' | b'_' | b'-'));
+        let body_ok = !content.is_empty()
+            && content.len() % 4 == 0
+            && content
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        if !name_ok || !body_ok {
+            return Err("One of the files has a name or content I can't send.");
+        }
+        total += content.len();
+        if total > MAX_ATTACH_B64 {
+            return Err("The files are too large to send together.");
+        }
+        out.push(json!({"filename": name, "content": content}));
+    }
+    Ok(out)
+}
+
+/// The panel's chosen wallet, as a name under the engine's name rules. The engine still checks it exists.
+fn parse_wallet(m: &Value) -> Option<String> {
+    m["wallet"]
+        .as_str()
+        .map(str::trim)
+        .filter(|w| plain_name(w, true))
+        .map(str::to_string)
+}
+
+const MAX_HISTORY: usize = 10;
+const MAX_HISTORY_TEXT: usize = 2000;
+
+/// The last few turns of the chat the user opened, so the assistant continues that conversation and
+/// not another. Only roles and plain text; the pipeline treats it as it treats its own history.
+fn parse_history(m: &Value) -> Result<Vec<Value>, &'static str> {
+    let Some(list) = m.get("history") else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = list.as_array() else {
+        return Err("The history wasn't valid.");
+    };
+    if list.len() > MAX_HISTORY {
+        return Err("The history was too long.");
+    }
+    let mut out = Vec::new();
+    for h in list {
+        let role = h["role"].as_str().unwrap_or("");
+        let content = h["content"].as_str().unwrap_or("");
+        if !matches!(role, "user" | "assistant") || content.is_empty() {
+            return Err("The history wasn't valid.");
+        }
+        out.push(json!({"role": role, "content": clip(content, MAX_HISTORY_TEXT)}));
+    }
+    Ok(out)
+}
+
 /* ---------- engine side ---------- */
 
 fn send_engine(s: &mut Shared, v: &Value) -> Result<(), String> {
@@ -464,12 +549,17 @@ fn handle_child_line(line: &str, sh: &Sh) {
                 write_child(&mut s, &out);
                 return;
             }
+            to_chrome(&json!({"type":"stage","re":s.uid,"stage":"context"}));
             let q = json!({"type":"query","id":format!("p:{id}"),"query":v["query"].clone()});
             if let Err(e) = send_engine(&mut s, &q) {
                 log(&e);
             }
         }
         "llm" => {
+            {
+                let s = sh.lock().unwrap();
+                to_chrome(&json!({"type":"stage","re":s.uid,"stage":"model"}));
+            }
             let sh2 = sh.clone();
             let raw = line.as_bytes().to_vec();
             std::thread::spawn(move || {
@@ -507,7 +597,18 @@ fn handle_child_line(line: &str, sh: &Sh) {
                 "intent": intent,
                 "show": show,
             }));
-            let submit = json!({"type":"submit","id":id,"request":request});
+            let files = std::mem::take(&mut s.attach);
+            let mut submit = json!({"type":"submit","id":id,"request":request});
+            if !files.is_empty() {
+                if intent == "pay" {
+                    submit["attachments"] = Value::Array(files);
+                } else {
+                    notice(
+                        &uid,
+                        "Your files weren't attached: only a payment takes them.",
+                    );
+                }
+            }
             if let Err(e) = send_engine(&mut s, &submit) {
                 log(&e);
                 s.busy = None;
@@ -515,7 +616,8 @@ fn handle_child_line(line: &str, sh: &Sh) {
             }
         }
         "end" => {
-            let s = sh.lock().unwrap();
+            let mut s = sh.lock().unwrap();
+            s.attach.clear();
             to_chrome(&json!({"type":"idle","re":s.uid}));
         }
         other => log(&format!("ignored a pipeline message of type {other:?}")),
@@ -567,6 +669,10 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             wipe(&mut m);
             r?;
         }
+        "reset" => match parse_history(&m) {
+            Ok(h) => s.reset = Some(h),
+            Err(e) => notice(&id, e),
+        },
         "action" => {
             if s.busy.is_some() {
                 notice(&id, "Finish what is open first.");
@@ -607,6 +713,14 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 notice(&id, "Finish what is open first.");
                 return Ok(());
             }
+            let attach = match parse_attachments(&m) {
+                Ok(a) => a,
+                Err(e) => {
+                    notice(&id, e);
+                    return Ok(());
+                }
+            };
+            let wallet = parse_wallet(&m);
             if let Err(e) = ensure_child(sh, &mut s) {
                 log(&e);
                 notice(&id, "The assistant is not available.");
@@ -614,7 +728,16 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             }
             s.uid = id.clone();
             s.text = text.clone();
-            write_child(&mut s, &json!({"type":"user_text","id":id,"text":text}));
+            s.attach = attach;
+            s.wallet = wallet;
+            if let Some(h) = s.reset.take() {
+                write_child(&mut s, &json!({"type":"reset","history":h}));
+            }
+            let mut turn = json!({"type":"user_text","id":id,"text":text});
+            if let Some(w) = s.wallet.clone() {
+                turn["wallet"] = json!(w);
+            }
+            write_child(&mut s, &turn);
         }
         other => {
             log(&format!("refused a browser message of type {other:?}"));
@@ -641,6 +764,9 @@ fn run() -> anyhow::Result<String> {
         n: 0,
         uid: String::new(),
         text: String::new(),
+        attach: Vec::new(),
+        reset: None,
+        wallet: None,
     }));
 
     let sh_engine = sh.clone();
@@ -797,6 +923,64 @@ mod tests {
             json!({"change":"payee_remove","name":"old payee"})
         );
         assert!(a(json!({"action":"admin"})).is_err());
+    }
+
+    #[test]
+    fn attachments_follow_the_engine_rules() {
+        let a = |v: Value| parse_attachments(&v);
+        assert!(a(json!({})).unwrap().is_empty());
+        let ok = a(json!({"attachments":[{"filename":"invoice 1.pdf","content":"QUJD","x":1}]}))
+            .unwrap();
+        assert_eq!(
+            ok,
+            vec![json!({"filename":"invoice 1.pdf","content":"QUJD"})]
+        );
+        assert!(a(json!({"attachments":[{"filename":".hidden","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a/b.pdf","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"","content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a".repeat(65),"content":"QUJD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":""}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":"QU JD"}]})).is_err());
+        assert!(a(json!({"attachments":[{"filename":"a.pdf","content":"QUJ"}]})).is_err());
+        let nine: Vec<Value> = (0..9)
+            .map(|i| json!({"filename":format!("f{i}"),"content":"QUJD"}))
+            .collect();
+        assert!(a(json!({ "attachments": nine })).is_err());
+        let big = "A".repeat(500_000);
+        let two = json!({"attachments":[{"filename":"a","content":big.clone()},{"filename":"b","content":big}]});
+        assert!(a(two).is_err());
+        assert!(a(json!({"attachments":"x"})).is_err());
+    }
+
+    #[test]
+    fn history_is_a_few_plain_turns() {
+        let h = |v: Value| parse_history(&v);
+        assert!(h(json!({})).unwrap().is_empty());
+        let ok = h(json!({"history":[{"role":"user","content":"hi","x":1},{"role":"assistant","content":"hello"}]})).unwrap();
+        assert_eq!(ok[0], json!({"role":"user","content":"hi"}));
+        assert!(h(json!({"history":[{"role":"system","content":"x"}]})).is_err());
+        assert!(h(json!({"history":[{"role":"user","content":""}]})).is_err());
+        assert!(h(json!({"history":"x"})).is_err());
+        let many: Vec<Value> = (0..11)
+            .map(|_| json!({"role":"user","content":"a"}))
+            .collect();
+        assert!(h(json!({ "history": many })).is_err());
+        let long = "a".repeat(5000);
+        let c = h(json!({"history":[{"role":"user","content":long}]})).unwrap();
+        assert_eq!(c[0]["content"].as_str().unwrap().len(), 2000);
+    }
+
+    #[test]
+    fn the_chosen_wallet_follows_the_name_rules() {
+        let w = |v: Value| parse_wallet(&v);
+        assert_eq!(w(json!({"wallet":" savings "})), Some("savings".into()));
+        assert_eq!(w(json!({"wallet":"work 2"})), Some("work 2".into()));
+        assert_eq!(w(json!({"wallet":"Savings"})), None);
+        assert_eq!(w(json!({"wallet":"a.b"})), None);
+        assert_eq!(w(json!({"wallet":"../x"})), None);
+        assert_eq!(w(json!({"wallet":""})), None);
+        assert_eq!(w(json!({"wallet": 7})), None);
+        assert_eq!(w(json!({})), None);
     }
 
     #[test]

@@ -1,27 +1,20 @@
-/* Side panel: draws the thread from events the service worker sends. It never builds an engine request,
-   never sees a password and never calls a model. It sends plain text, and asks to see an open approval. */
+/* The chat. It draws what the worker sends and sends plain text, files, fixed reads and menu actions.
+   It never builds an engine request, never sees a password and never calls a model. */
 
-const $ = (id) => document.getElementById(id);
 const thread = $("thread");
+const scroller = $("scroller");
+const ta = $("ask");
 let link = null;
-let state = { conn: "connecting", ready: null, prompt: null };
+let state = { conn: "connecting", ready: null, prompt: null, thinking: false, open: false, steps: [] };
+let eventCount = 0;
+let lastUser = "";
+let pendingText = null;
+let workingOpen = true;
+let balances = [];
 const shows = new Map();
 const promptCards = new Map();
-const readWait = new Map();
-let readN = 0;
 
-/** Ask the host for a fixed read. Resolves with the engine's `done`, or a notice if it was refused. */
-function read(req) {
-    return new Promise((resolve) => {
-        if (!link) return resolve(null);
-        const tag = "t" + ++readN;
-        readWait.set(tag, resolve);
-        link.postMessage({ t: "read", id: tag, ...req });
-        setTimeout(() => {
-            if (readWait.delete(tag)) resolve({ type: "notice", text: "The panel's request never reached the wallet host (no acknowledgement in 15 s)." });
-        }, 15000);
-    });
-}
+const chatBusy = () => !!(state.thinking || state.open || state.prompt);
 
 /* ---------- connection to the worker ---------- */
 
@@ -30,35 +23,23 @@ function connectWorker() {
     link.onMessage.addListener((m) => {
         if (m.k === "snap") {
             state = m.state;
-            thread.replaceChildren();
-            shows.clear();
-            promptCards.clear();
-            for (const ev of m.events) apply(ev, true);
-            // A card whose request is no longer open (the connection ended) must not offer Review.
-            for (const re of [...promptCards.keys()]) {
-                if (!state.prompt || state.prompt.re !== re) settlePromptCard(re, "ended");
-            }
-            renderState();
-            scrollDown();
+            sess = m.sessions;
+            renderAll(m.events);
         } else if (m.k === "state") {
             state = m.state;
             renderState();
-        } else if (m.k === "readid") {
-            const f = readWait.get(m.tag);
-            if (f) {
-                readWait.delete(m.tag);
-                readWait.set(m.re, f);
-                setTimeout(() => {
-                    if (readWait.delete(m.re)) f({ type: "notice", text: "The wallet host got the request but the engine didn't answer in 20 s." });
-                }, 20000);
-            }
-        } else if (m.k === "read") {
-            const f = readWait.get(m.re);
-            readWait.delete(m.re);
-            if (f) f(m.m);
+        } else if (m.k === "sessions") {
+            sess = { active: m.active, list: m.list };
+            renderTitle();
+            if (appEl.dataset.sidebar === "open") renderSidebar();
         } else if (m.k === "event") {
             apply(m.ev, false);
-            scrollDown();
+        } else if (m.k === "readid") {
+            onReadId(m);
+        } else if (m.k === "read") {
+            onReadDone(m);
+        } else if (m.k === "toast") {
+            toastMsg(m.text);
         }
     });
     link.onDisconnect.addListener(() => {
@@ -69,33 +50,64 @@ function connectWorker() {
     });
 }
 
-function say(text) {
+function say(text, files) {
     if (!link) return;
-    link.postMessage({ t: "user_text", text });
+    const m = { t: "user_text", text };
+    const w = currentWallet();
+    if (w) m.wallet = w;
+    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
+    link.postMessage(m);
 }
 
-/* ---------- header, banner, strip ---------- */
+function newChat() {
+    if (!link) return;
+    if (chatBusy()) return toastMsg("Finish the open request first.");
+    link.postMessage({ t: "s_new" });
+}
+
+/* ---------- rendering the whole conversation ---------- */
+
+function renderAll(events) {
+    thread.replaceChildren();
+    shows.clear();
+    promptCards.clear();
+    eventCount = 0;
+    lastUser = "";
+    for (const ev of events) apply(ev, true);
+    for (const re of [...promptCards.keys()]) {
+        if (!state.prompt || state.prompt.re !== re) settlePromptCard(re, "ended");
+    }
+    renderTitle();
+    renderState();
+    if (!eventCount) showWelcome();
+    scrollToBottom(false);
+    if (appEl.dataset.sidebar === "open") renderSidebar();
+}
+
+function renderTitle() {
+    const s = sess && sess.list.find((x) => x.id === sess.active);
+    $("title").textContent = s ? s.title : "New chat";
+}
+
+/* ---------- header, wallet bar, banners, composer state ---------- */
 
 function renderState() {
     const up = state.conn === "up";
-    $("connText").textContent = up ? (state.ready ? "Connected" : "Connecting") : state.conn === "down" ? "Disconnected" : "Connecting";
-    $("conn").classList.toggle("ok", up && !!state.ready);
-    $("conn").title = state.why || "";
     const r = state.ready;
-    const net = $("net");
-    net.hidden = !r;
+    const ctx = $("ctx");
+    ctx.replaceChildren();
     if (r) {
-        net.textContent = `${r.network} · testnet`;
+        const net = el("span", "tag testnet");
         net.title = `chain ${r.chain_id}, provider ${r.rpc}`;
+        net.textContent = `${r.network} · testnet`;
+        ctx.append(net);
+        ctx.append(walletPicker());
     }
-    const strip = $("strip");
-    strip.replaceChildren();
-    if (r) {
-        strip.append(el("span", "pill", `wallets: ${(r.payers || []).join(", ") || "none"}`));
-        strip.append(el("span", "pill", r.password_set ? "policy password set" : "no policy password"));
-        strip.append(el("span", "pill", `reads ${r.pipeline_reads ? "on" : "off"}`));
-    }
-    if (r && !state.prompt) loadBalance();
+    const conn = el("span", "tag " + (up && r ? "ok" : state.conn === "connecting" ? "" : "bad"));
+    conn.append(el("span", "dot"), document.createTextNode(up && r ? "Connected" : state.conn === "connecting" ? "Connecting" : "Disconnected"));
+    conn.title = state.why || "";
+    ctx.append(conn);
+
     const down = $("down");
     down.hidden = up && !!r;
     if (!down.hidden) {
@@ -104,64 +116,201 @@ function renderState() {
             ? "Connecting to your wallet…"
             : `Can't reach your wallet${why}. Start the engine (bash scripts/demo.sh in WSL), then reload the extension. The host's log is /tmp/wallet-host.log in WSL.`;
     }
-    const busy = !up || !r || !!state.thinking || !!state.open || !!state.prompt;
-    $("send").disabled = busy;
-    for (const c of $("chips").children) c.disabled = busy;
-    $("ask").placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay rahul 0.01 for rent";
-    syncTyping();
-    const needs = $("needs");
-    needs.hidden = !state.prompt;
-    document.body.dataset.state = state.prompt ? "approval" : "idle";
+    $("needs").hidden = !state.prompt;
     if (state.prompt) $("needsText").textContent = "Something is waiting for you";
+
+    const blocked = !up || !r || chatBusy() || pendingText !== null;
+    $("send").disabled = blocked;
+    $("attachBtn").disabled = blocked;
+    for (const c of $("chips").children) c.disabled = blocked;
+    ta.placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
+    $("send").dataset.tip = blocked ? "Wait for the current request" : "Send";
+    $("chips").hidden = !eventCount;
+    renderWorking();
+    if (r && !state.prompt) loadBalance();
 }
 
-const typingEl = (() => {
-    const w = el("div", "msg assistant-wrap");
-    const b = el("div", "assistant typing");
-    b.setAttribute("aria-label", "The assistant is working");
-    b.append(el("i"), el("i"), el("i"));
-    w.append(b);
-    return w;
-})();
+/* ---------- what the assistant is doing, from the real stages of the request ---------- */
 
-function syncTyping() {
-    if (state.thinking) thread.append(typingEl);
-    else typingEl.remove();
+const STEP_LABEL = {
+    start: "Working on your request",
+    context: "Reading your saved wallets, payees and tags",
+    model: "Understanding your request",
+    "sub:pay": "Your wallet is checking the payment: payee, caps and policy",
+    "sub:recurring": "Your wallet is checking the recurring payment",
+    "sub:status": "Reading your wallet data",
+    "sub:history": "Reading your payment history",
+    "sub:insight": "Reading your payment history",
+    "sub:config": "Your wallet is checking the change",
+    "sub:request": "Your wallet is checking the payment request",
+    "sub:wallet": "Preparing to add the wallet",
+    "sub:network": "Your wallet is checking the network change",
+    prompt: "Waiting for your approval",
+    send: "Signing and sending your approved payment",
+    close: "Closing the request",
+};
+
+function stepLabel(k) {
+    return STEP_LABEL[k] || (k.startsWith("sub:") ? "Your wallet is checking the request" : "Working");
 }
 
-function scrollDown() {
-    window.scrollTo({ top: document.body.scrollHeight });
+function renderWorking() {
+    let w = document.getElementById("working");
+    if (!chatBusy()) { if (w) w.remove(); return; }
+    const keys = state.steps.length ? [...state.steps] : ["start"];
+    if (state.prompt) keys.push("prompt");
+    if (!w) {
+        w = el("div", "msg working");
+        w.id = "working";
+    }
+    w.dataset.open = String(workingOpen);
+    w.replaceChildren();
+    const head = el("button", "working-head");
+    head.type = "button";
+    head.setAttribute("aria-expanded", String(workingOpen));
+    head.append(state.prompt ? el("span", "pause") : el("span", "spin"), el("span", "grow", workingOpen ? "Working on this" : stepLabel(keys[keys.length - 1])));
+    const chev = icon("down", 16);
+    chev.classList.add("chev");
+    head.append(chev);
+    head.onclick = () => { workingOpen = !workingOpen; renderWorking(); };
+    const ul = el("ul", "steps");
+    keys.forEach((k, i) => {
+        const last = i === keys.length - 1;
+        const li = el("li", last ? "now" : "");
+        const mark = el("span", "ring");
+        if (last) mark.append(state.prompt ? el("span", "pause") : el("span", "spin"));
+        else { const t = icon("check", 14); t.classList.add("tick"); mark.append(t); }
+        li.append(mark, document.createTextNode(stepLabel(k)));
+        ul.append(li);
+    });
+    w.append(head, ul);
+    thread.append(w);
+    if (nearBottom()) scrollToBottom(true);
 }
 
-/* ---------- thread ---------- */
+/* ---------- welcome ---------- */
+
+const GREETINGS = [
+    ["Welcome back.", "What would you like to explore today?"],
+    ["Good to have you back.", "Your wallet assistant is ready."],
+    ["What can I help you with today?", "Ask in plain words. Your wallet checks every payment."],
+];
+
+const SUGGESTIONS = [
+    ["wallet", "Check my balance", "Balances and what you can still pay", { send: "Show my wallet balances and how much I can still pay each payee this week" }],
+    ["history", "Recent payments", "Your last 10", { send: "Show my last 10 payments" }],
+    ["send2", "Prepare a payment", "Name, amount and a tag", { fill: "Pay ", at: 4 }],
+    ["down", "Request money", "Ask someone to pay you", { fill: "Ask  to pay me  ETH", at: 4 }],
+    ["plus", "Add a payee", "Save a name and address", { fill: "Add payee  with address ", at: 10 }],
+    ["clip", "Attach an invoice", "To a payment you make", { attach: true, fill: "Pay  for this invoice", at: 4 }],
+];
+
+function showWelcome() {
+    if (document.getElementById("welcome")) return;
+    const seed = sess && sess.active ? [...sess.active].reduce((a, c) => a + c.charCodeAt(0), 0) : 0;
+    const [h, p] = GREETINGS[seed % GREETINGS.length];
+    const w = el("div", "welcome");
+    w.id = "welcome";
+    const mark = icon("logo", 44);
+    mark.classList.add("welcome-mark");
+    w.append(mark, el("h2", "", h), el("p", "", p));
+    const grid = el("div", "suggest");
+    for (const [ico, label, sub, act] of SUGGESTIONS) {
+        const b = el("button");
+        b.type = "button";
+        b.append(icon(ico, 15), el("span", "", label));
+        b.title = sub;
+        b.onclick = () => runAction(act);
+        grid.append(b);
+    }
+    w.append(grid);
+    thread.prepend(w);
+}
+
+function runAction(act) {
+    if (act.send) {
+        if (chatBusy()) return toastMsg("Wait for the current request to finish.");
+        say(act.send);
+        return;
+    }
+    if (act.fill !== undefined) fill(act.fill, act.at);
+    if (act.attach && !$("attachBtn").disabled) $("file").click();
+}
+
+function fill(text, at) {
+    ta.value = text;
+    ta.focus();
+    const c = at === undefined ? text.length : at;
+    ta.setSelectionRange(c, c);
+    autosize();
+}
+
+/* ---------- messages ---------- */
 
 function apply(ev, replay) {
-    $("hero").classList.add("compact");
-    typingEl.remove();
     if (ev.t === "user") {
+        eventCount++;
+        document.getElementById("welcome")?.remove();
+        lastUser = ev.text;
         const w = el("div", "msg user-wrap");
-        w.append(el("div", "name", "You"), el("div", "user", ev.text));
+        const u = el("div", "user", ev.text);
+        if (ev.files && ev.files.length) u.append(el("div", "user-files", "Attached: " + ev.files.join(", ")));
+        w.append(u);
         thread.append(w);
+        if (!replay && pendingText === ev.text) {
+            pendingText = null;
+            ta.value = "";
+            attached = [];
+            renderFiles();
+            autosize();
+            renderState();
+        }
     } else if (ev.t === "host") {
         host(ev.m, replay);
     }
-    if (!replay) syncTyping();
+    if (!replay) {
+        $("chips").hidden = !eventCount;
+        renderWorking();
+        if (ev.t === "user" || nearBottom()) scrollToBottom(true);
+        else showToBottom();
+    }
 }
 
 function host(m, replay) {
     if (m.type === "assistant") {
-        const w = el("div", "msg assistant-wrap");
-        w.append(el("div", "name", "Assistant"), el("div", "assistant", m.text));
-        thread.append(w);
+        eventCount++;
+        document.getElementById("welcome")?.remove();
+        thread.append(assistantMsg(m.text, !!m.error));
     } else if (m.type === "notice") {
+        eventCount++;
+        document.getElementById("welcome")?.remove();
         thread.append(el("div", "msg note", m.text));
     } else if (m.type === "submitted") {
         shows.set(m.id, m.show || "");
     } else if (m.type === "prompt") {
+        eventCount++;
         addPromptCard(m);
     } else if (m.type === "done") {
+        eventCount++;
         addDone(m);
     }
+}
+
+function assistantMsg(text, isError) {
+    const w = el("div", "msg assistant-wrap");
+    const av = icon("logo", 24);
+    av.classList.add("avatar");
+    const body = el("div", "assistant-body");
+    body.append(el("div", "assistant" + (isError ? " is-error" : ""), text));
+    const acts = el("div", "msg-actions");
+    acts.append(iconBtn("copy", "Copy", function () { copyText(text, this); }, 15));
+    if (isError && lastUser) acts.append(iconBtn("retry", "Try again", () => {
+        if (chatBusy()) return toastMsg("Wait for the current request to finish.");
+        say(lastUser);
+    }, 15));
+    body.append(acts);
+    w.append(av, body);
+    return w;
 }
 
 function reviewButton() {
@@ -173,21 +322,19 @@ function reviewButton() {
 
 function addPromptCard(m) {
     const p = m.prompt;
-    let title = "Needs your answer";
     let c;
     if (p.kind === "approve") {
         const card = p.card;
-        title = "Payment to approve";
-        c = engineCard(title, chip("Waiting", "pending"));
+        c = engineCard("Payment to approve", chip("Waiting for you", "pending"));
         c.body.append(el("div", "big", `${card.total_eth} ETH`));
         for (const pay of card.payments || []) {
-            const who = pay.payee_name ? `${pay.payee_name}` : "a new address";
-            const v = el("span");
-            v.append(document.createTextNode(who + " "), chip(pay.saved ? "saved" : "NOT SAVED", pay.saved ? "ok" : "bad"));
-            c.body.append(row("To", v), row("Address", short(pay.payee_address), true), row("Amount", `${pay.amount_eth} ETH`));
+            const who = el("span");
+            who.append(document.createTextNode((pay.payee_name || "a new address") + " "), chip(pay.saved ? "saved" : "NOT SAVED", pay.saved ? "ok" : "bad"));
+            c.body.append(row("To", who), row("Address", addrChip(pay.payee_address)), row("Amount", `${pay.amount_eth} ETH`));
             if (pay.over_cap) c.body.append(el("div", "banner bad", "Over a cap: needs the policy password."));
         }
         c.body.append(row("From", card.payer_name), row("Gas up to", `${card.max_fee_eth} ETH`, true));
+        c.body.append(el("div", "note", "Nothing is sent until you approve and sign."));
     } else {
         const titles = {
             confirm: "Please confirm",
@@ -197,7 +344,7 @@ function addPromptCard(m) {
             new_password: "Choose a policy password",
             stuck: "A payment is stuck",
         };
-        c = engineCard(titles[p.kind] || title, chip("Waiting", "pending"));
+        c = engineCard(titles[p.kind] || "Needs your answer", chip("Waiting for you", "pending"));
         for (const l of p.lines || []) c.body.append(el("div", "line", typeof l === "string" ? l : l.text));
         if (p.kind === "password" && p.reason) c.body.append(el("div", "line", p.reason));
     }
@@ -219,8 +366,6 @@ function settlePromptCard(re, code) {
     promptCards.delete(re);
 }
 
-/* ---------- results ---------- */
-
 function addDone(m) {
     settlePromptCard(m.re, m.code);
     const show = shows.get(m.re) || "";
@@ -233,379 +378,264 @@ function addDone(m) {
     thread.append(c.wrap);
 }
 
-function resultCard(m) {
-    const txs = m.data && Array.isArray(m.data.txs) ? m.data.txs : null;
-    const c = engineCard(txs ? "Payment result" : "Done", chip("Done", "ok"));
-    if (txs && txs.length) {
-        for (const t of txs) {
-            const line = el("div", "line");
-            line.append(statusChip(t.status), document.createTextNode(" " + (t.summary || `Payment to ${short(t.payee_address)}`)));
-            c.body.append(line);
-            if (t.tx_hash) c.body.append(txRow(t.tx_hash, state.ready && state.ready.network));
-        }
-    } else {
-        c.body.append(el("div", "line", m.message || "Done."));
-        const d = m.data;
-        if (d && d.uri) c.body.append(row("Payment link", d.uri, true));
-        if (d && d.address && d.name) c.body.append(row(d.name, short(d.address), true));
-    }
-    return c;
-}
+/* ---------- scrolling ---------- */
 
-function errorCard(m) {
-    const c = engineCard("Not completed", chip("Refused", "bad"), true);
-    c.body.append(el("div", "line", codeWords(m)));
-    if (m.message && !(m.code in CODE_WORDS && m.message === m.code)) c.body.append(el("div", "note", m.message));
-    c.card.append(el("div", "card-foot", m.code));
-    return c;
+function nearBottom() {
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
 }
-
-function historyCard(rows) {
-    const c = engineCard("History");
-    if (!Array.isArray(rows) || !rows.length) {
-        c.body.append(el("div", "line", "No payments match."));
-        return c;
-    }
-    const ul = el("ul", "list");
-    for (const r of rows) {
-        const li = el("li");
-        li.append(document.createTextNode(r.summary || `${orDash(r.amountDisplay)} to ${orDash(r.payeeName || r.payeeAddress)}`));
-        const when = el("div", "when", fmtWhen(r.occurredUtc) + " · ");
-        when.append(statusChip(r.status));
-        li.append(when);
-        if (r.txHash) li.append(txRow(r.txHash, state.ready && state.ready.network));
-        ul.append(li);
-    }
-    c.body.append(ul);
-    return c;
+function scrollToBottom(smooth) {
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    $("toBottom").hidden = true;
 }
-
-function meter(left, cap, used) {
-    const m = el("div", "meter");
-    const i = el("i");
-    const total = Number(cap);
-    const u = Number(used);
-    const pct = total > 0 && Number.isFinite(u) ? Math.max(0, Math.min(100, (u / total) * 100)) : 0;
-    i.style.width = pct + "%";
-    if (pct > 85) m.classList.add("warn");
-    m.append(i);
-    return m;
+function showToBottom() {
+    $("toBottom").hidden = false;
 }
-
-function statusCard(data, title) {
-    const c = engineCard(title || "Wallet status");
-    if (!data || typeof data !== "object") {
-        c.body.append(el("div", "line", "Nothing to show."));
-        return c;
-    }
-    for (const [k, v] of Object.entries(data)) {
-        c.body.append(el("div", "sub", k));
-        section(c.body, k, v);
-    }
-    return c;
-}
-
-function section(body, k, v) {
-    const none = () => body.append(el("div", "line muted", "(none)"));
-    if (k === "wallets" && Array.isArray(v)) {
-        if (!v.length) return none();
-        for (const w of v) body.append(row(w.name, `${orDash(w.balance_eth)} ETH`), row("", short(w.address), true));
-    } else if (k === "caps") {
-        const list = Array.isArray(v) ? v : v && v.payees;
-        if (!Array.isArray(list) || !list.length) return none();
-        for (const p of list) {
-            body.append(row(p.name, p.weekly_cap_eth ? `${orDash(p.weekly_left_eth)} left of ${p.weekly_cap_eth} ETH` : "no weekly cap"));
-            if (p.weekly_cap_eth) body.append(meter(p.weekly_left_eth, p.weekly_cap_eth, p.week_total_eth));
-            if (p.tx_cap_eth) body.append(row("per payment", `${p.tx_cap_eth} ETH`));
-        }
-    } else if (k === "tags" && Array.isArray(v)) {
-        if (!v.length) return none();
-        for (const t of v) body.append(row(t.tagId, `${orDash(t.txCount)} ${t.txCount === 1 ? "payment" : "payments"}`));
-    } else if (k === "payees" && Array.isArray(v)) {
-        if (!v.length) return none();
-        for (const p of v) body.append(row(p.name, `${short(p.address)}${p.tag ? " · " + p.tag : ""}`, true));
-    } else if (k === "requests" && Array.isArray(v)) {
-        if (!v.length) return none();
-        for (const r of v) {
-            const line = el("div", "line");
-            line.append(document.createTextNode(`#${r.id} ${orDash(r.counterparty_name || short(r.counterparty_address))}: ${orDash(r.amount_eth)} ETH into ${orDash(r.wallet)} `), statusChip(r.status));
-            body.append(line);
-        }
-    } else if (k === "pending" && Array.isArray(v)) {
-        if (!v.length) return none();
-        for (const r of v) body.append(el("div", "line", r.summary || `${orDash(r.amountDisplay)} to ${orDash(r.payeeName)}`));
-    } else if ((k === "mandates" || k === "deposits") && v && typeof v === "object") {
-        const list = Array.isArray(v[k]) ? v[k] : Array.isArray(v) ? v : [];
-        if (!list.length) return none();
-        for (const x of list) {
-            body.append(
-                k === "mandates"
-                    ? row(`${orDash(x.payee)} #${orDash(x.id)}`, `${orDash(x.amount_eth)} ETH ${orDash(x.every)}, ${orDash(x.status)}`)
-                    : row(short(x.payer_address), `${orDash(x.deposit_eth)} ETH deposited, ${orDash(x.owed_eth)} owed`)
-            );
-            for (const w of x.warnings || []) body.append(el("div", "note", w));
-        }
-    } else if (v && typeof v === "object" && !Array.isArray(v)) {
-        for (const [a, b] of Object.entries(v)) body.append(row(a, typeof b === "object" ? "…" : b));
-    } else if (Array.isArray(v)) {
-        body.append(el("div", "line", `${v.length} entries`));
-    } else {
-        body.append(el("div", "line", orDash(v)));
-    }
-}
+scroller.addEventListener("scroll", () => { $("toBottom").hidden = nearBottom(); });
+$("toBottom").onclick = () => scrollToBottom(true);
 
 /* ---------- composer ---------- */
 
+function autosize() {
+    // Empty means one line: the placeholder must never decide the height (it wraps while the panel is still narrow).
+    if (!ta.value) { ta.style.height = ""; ta.style.overflowY = "hidden"; return; }
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 168) + "px";
+    ta.style.overflowY = ta.scrollHeight > 168 ? "auto" : "hidden";
+}
+ta.addEventListener("input", autosize);
+let taWidth = 0;
+new ResizeObserver(() => {
+    if (ta.clientWidth === taWidth) return;
+    taWidth = ta.clientWidth;
+    autosize();
+}).observe(ta);
+ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        submit();
+    }
+});
+$("form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+
+function submit() {
+    if ($("send").disabled) return;
+    const text = ta.value.trim();
+    if (!text && attached.length) return fileNote('Say what the document is for, for example "pay parth 0.01 for this invoice".');
+    if (!text) return;
+    if (!link || state.conn !== "up" || !state.ready) return toastMsg("Not connected to the wallet yet. Your message is kept.");
+    pendingText = text;
+    renderState();
+    say(text, attached);
+    // The text stays in the box until the worker confirms it was sent; if not, it is still there.
+    setTimeout(() => {
+        if (pendingText === text) {
+            pendingText = null;
+            renderState();
+            toastMsg("That didn't send. Your message is kept.");
+        }
+    }, 4000);
+}
+
+/* ---------- attached documents: kept in memory until you send, then held by the host for that one request ---------- */
+
+const MAX_FILES = 8;
+const MAX_TOTAL = 600 * 1024;
+let attached = [];
+
+function cleanName(n) {
+    let s = String(n).replace(/[^A-Za-z0-9 ._-]/g, "_").replace(/^\.+/, "");
+    if (!s) s = "document";
+    if (s.length > 64) {
+        const dot = s.lastIndexOf(".");
+        const ext = dot > 0 ? s.slice(dot, dot + 12) : "";
+        s = s.slice(0, 64 - ext.length) + ext;
+    }
+    return s;
+}
+
+async function toBase64(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+}
+
+function fileNote(text) {
+    toastMsg(text);
+}
+
+function renderFiles() {
+    const box = $("files");
+    box.replaceChildren();
+    box.hidden = !attached.length;
+    attached.forEach((f, i) => {
+        const c = el("span", "file-chip");
+        c.append(icon("doc", 14), el("span", "file-name", f.filename), el("span", "file-size", `${Math.max(1, Math.round(f.size / 1024))} KB`));
+        const x = el("button", "file-x");
+        x.type = "button";
+        x.setAttribute("aria-label", `Remove ${f.filename}`);
+        x.append(icon("close", 12));
+        x.onclick = () => { attached.splice(i, 1); renderFiles(); };
+        c.append(x);
+        box.append(c);
+    });
+}
+
+async function addFiles(list) {
+    for (const file of list) {
+        const total = attached.reduce((n, f) => n + f.size, 0);
+        if (attached.length >= MAX_FILES) { fileNote("You can attach up to 8 documents."); break; }
+        if (!file.size) { fileNote(`${file.name} is empty, so I left it out.`); continue; }
+        if (total + file.size > MAX_TOTAL) { fileNote(`${file.name} would take the documents over 600 KB, so I left it out.`); continue; }
+        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size });
+    }
+    renderFiles();
+}
+
+$("attachBtn").onclick = () => $("file").click();
+$("file").addEventListener("change", async () => {
+    await addFiles([...$("file").files]);
+    $("file").value = "";
+});
+
+/* quick actions under the composer */
 const CHIPS = [
-    ["Pay someone", { fill: "Pay " }],
+    ["Pay someone", { fill: "Pay ", at: 4 }],
     ["Balance and caps", { send: "Show my wallet balances and how much I can still pay each payee this week" }],
     ["History", { send: "Show my last 10 payments" }],
-    ["Request money", { fill: "Ask  to pay me  ETH" }],
-    ["Add payee", { fill: "Add payee  with address " }],
+    ["Request money", { fill: "Ask  to pay me  ETH", at: 4 }],
+    ["Add payee", { fill: "Add payee  with address ", at: 10 }],
 ];
-
 for (const [label, act] of CHIPS) {
     const b = el("button", "chip", label);
     b.type = "button";
-    b.onclick = () => {
-        if (act.send) {
-            say(act.send);
-        } else {
-            $("ask").value = act.fill;
-            $("ask").focus();
-        }
-    };
+    b.onclick = () => runAction(act);
     $("chips").append(b);
 }
 
-$("form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = $("ask").value.trim();
-    if (!text || $("send").disabled) return;
-    $("ask").value = "";
-    say(text);
-});
-
-$("review").onclick = () => link && link.postMessage({ t: "review" });
-
-connectWorker();
-
-
-/* ---------- balance strip ---------- */
+/* ---------- balances in the wallet bar ---------- */
 
 let balanceFor = null;
 async function loadBalance() {
-    const key = state.ready && `${state.ready.network}:${(state.ready.payers || []).join(",")}`;
+    // The engine sends a fresh `ready` after every request, so balances refresh after a payment too.
+    const key = state.ready;
     if (!key || balanceFor === key) return;
     balanceFor = key;
     const m = await read({ intent: "status", sections: ["wallets"] });
     if (!m || !m.ok || !m.data || !Array.isArray(m.data.wallets)) { balanceFor = null; return; }
-    for (const p of document.querySelectorAll(".bal-pill")) p.remove();
-    for (const w of m.data.wallets) {
-        const b = el("span", "pill bal-pill", `${w.name}: ${orDash(w.balance_eth)} ETH`);
-        $("strip").prepend(b);
-    }
+    balances = m.data.wallets;
+    renderState();
 }
 
-/* ---------- menu pages ---------- */
+/* ---------- the chosen wallet: shown on the front, the others in a dropdown ---------- */
 
-const PAGES = [
-    ["Wallets", { intent: "status", sections: ["wallets", "settings"] }],
-    ["Payees", { intent: "status", sections: ["payees", "caps", "tags"] }],
-    ["Activity", { intent: "history", limit: 20 }],
-    ["Requests", { intent: "status", sections: ["requests"] }],
-    ["Recurring", { intent: "status", sections: ["mandates", "deposits"] }],
-    ["Settings", null],
-];
-let page = null;
-
-function buildTabs() {
-    for (const [name, req] of PAGES) {
-        const t = el("button", "tab", name);
-        t.type = "button";
-        t.setAttribute("role", "tab");
-        t.onclick = () => openPage(name, req);
-        $("tabs").append(t);
-    }
+function walletNames() {
+    const fromBal = balances.map((b) => b.name);
+    return fromBal.length ? fromBal : (state.ready && state.ready.payers) || [];
 }
 
-async function openPage(name, req) {
-    page = name;
-    for (const t of $("tabs").children) t.setAttribute("aria-selected", String(t.textContent === name));
-    const body = $("menuBody");
-    if (!req) {
-        body.replaceChildren(settingsPage());
-        return;
-    }
-    body.replaceChildren(el("div", "note", "Loading…"));
-    const m = await read(req);
-    if (page !== name) return;
-    body.replaceChildren();
-    if (!m) { body.append(el("div", "note", "Not connected to the wallet. Reload the extension.")); return; }
-    if (!m.ok) {
-        body.append(m.type === "notice" ? el("div", "note", m.text) : errorCard(m).wrap);
-        return;
-    }
-    const c = name === "Activity" ? historyCard(m.data) : statusCard(m.data, name);
-    body.append(c.wrap);
-    const extras = pageExtras(name, m.data);
-    if (extras) body.append(extras);
+function currentWallet() {
+    const names = walletNames();
+    let pick = null;
+    try { pick = localStorage.getItem("wallet"); } catch { /* ignore */ }
+    return names.includes(pick) ? pick : names[0] || null;
 }
 
-function closeMenu() {
-    $("menuNav").hidden = true;
-    $("menuBtn").setAttribute("aria-expanded", "false");
-}
-$("menuClose").onclick = closeMenu;
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("menuNav").hidden) closeMenu(); });
-
-$("menuBtn").onclick = () => {
-    const open = $("menuNav").hidden;
-    if (!open) return closeMenu();
-    $("menuNav").hidden = false;
-    $("menuBtn").setAttribute("aria-expanded", String(open));
-    if (open && !page) openPage(...PAGES[0]);
-    else if (open) openPage(page, PAGES.find((x) => x[0] === page)[1]);
-};
-buildTabs();
-
-
-/* ---------- menu actions: the host fills a fixed template; the engine still asks you ---------- */
-
-const NETS = ["sepolia", "ephemery", "hoodi", "anvil"];
-
-function busyNow() {
-    return !state.ready || !!state.thinking || !!state.open || !!state.prompt;
+function chooseWallet(name) {
+    try { localStorage.setItem("wallet", name); } catch { /* private window */ }
+    closeWalletPop();
+    renderState();
+    toastMsg(`Payments will come from ${short(name)} unless you name another wallet.`);
 }
 
-function doAction(action, args) {
-    if (!link) return;
-    if (busyNow()) {
-        thread.append(el("div", "msg note", "Finish what is open first, then try again."));
-        scrollDown();
-        return;
-    }
-    link.postMessage({ t: "action", action, args });
-    $("menuNav").hidden = true;
-    $("menuBtn").setAttribute("aria-expanded", "false");
-}
-
-function smallBtn(label, fn, cls) {
-    const b = el("button", "btn sm" + (cls ? " " + cls : ""), label);
+function walletPicker() {
+    const name = currentWallet();
+    const b = el("button", "tag wallet-pick");
     b.type = "button";
-    b.onclick = fn;
+    b.setAttribute("aria-haspopup", "menu");
+    b.setAttribute("aria-expanded", String(!!walletPop));
+    b.title = name ? `Paying from ${name}. Click to choose another wallet.` : "No wallet yet";
+    const bal = balances.find((x) => x.name === name);
+    b.append(icon("wallet", 13), el("span", "wp-name", name ? short(name) : "No wallet"));
+    if (bal) b.append(el("span", "wp-bal", `${orDash(bal.balance_eth).slice(0, 8)} ETH`));
+    b.append(icon("down", 13));
+    b.onclick = () => (walletPop ? closeWalletPop() : openWalletPop(b));
     return b;
 }
 
-function actionBox(title) {
-    const box = el("div", "actions-box");
-    box.append(el("div", "sub", title));
-    return box;
+let walletPop = null;
+function closeWalletPop() {
+    if (!walletPop) return;
+    walletPop.remove();
+    walletPop = null;
+    document.removeEventListener("pointerdown", walletOutside, true);
+    document.removeEventListener("keydown", walletKey, true);
+    const t = document.querySelector(".wallet-pick");
+    if (t) t.setAttribute("aria-expanded", "false");
+}
+function walletOutside(e) { if (walletPop && !walletPop.contains(e.target) && !e.target.closest(".wallet-pick")) closeWalletPop(); }
+function walletKey(e) {
+    if (!walletPop) return;
+    const items = [...walletPop.querySelectorAll("button.wp-item")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeWalletPop(); document.querySelector(".wallet-pick")?.focus(); }
+    else if (e.key === "ArrowDown" && items.length) { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === "ArrowUp" && items.length) { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
 }
 
-function pageExtras(name, data) {
-    if (!data || typeof data !== "object") return null;
-    if (name === "Requests" && Array.isArray(data.requests)) {
-        const open = data.requests.filter((r) => r.status === "pending");
-        if (!open.length) return null;
-        const box = actionBox("Open requests");
-        for (const r of open) {
-            const line = el("div", "act-row");
-            line.append(el("span", "grow", `#${r.id} ${orDash(r.counterparty_name || short(r.counterparty_address))} · ${orDash(r.amount_eth)} ETH`));
-            line.append(smallBtn("Mark paid", () => doAction("request_mark_paid", { id: r.id })), smallBtn("Cancel", () => doAction("request_cancel", { id: r.id }), "danger"));
-            box.append(line);
-        }
-        return box;
+function openWalletPop(trigger) {
+    closeWalletPop();
+    const pop = el("div", "wallet-pop");
+    pop.setAttribute("role", "menu");
+    const cur = currentWallet();
+    const list = balances.length ? balances : walletNames().map((n) => ({ name: n }));
+    if (!list.length) pop.append(el("div", "s-empty", "No wallets yet."));
+    for (const w of list) {
+        const row = el("div", "wp-row");
+        const pick = el("button", "wp-item");
+        pick.type = "button";
+        pick.setAttribute("role", "menuitemradio");
+        pick.setAttribute("aria-checked", String(w.name === cur));
+        const check = el("span", "wp-check");
+        if (w.name === cur) check.append(icon("check", 14));
+        const txt = el("span", "wp-text");
+        txt.append(el("span", "wp-title", short(w.name)), el("span", "wp-sub", w.address ? short(w.address) : ""));
+        pick.append(check, txt, el("span", "wp-amount", w.balance_eth === undefined ? "" : `${orDash(w.balance_eth).slice(0, 8)} ETH`));
+        pick.onclick = () => chooseWallet(w.name);
+        row.append(pick);
+        if (w.address) row.append(iconBtn("copy", "Copy address", function () { copyText(w.address, this); }, 14));
+        pop.append(row);
     }
-    if (name === "Payees" && Array.isArray(data.payees) && data.payees.length) {
-        const box = actionBox("Remove a payee");
-        for (const pe of data.payees) {
-            const line = el("div", "act-row");
-            line.append(el("span", "grow", pe.name), smallBtn("Remove", () => doAction("payee_remove", { name: pe.name }), "danger"));
-            box.append(line);
-        }
-        box.append(el("div", "note", "Your wallet asks for the policy password if the payee has a cap."));
-        return box;
-    }
-    if (name === "Wallets") {
-        const box = actionBox("Network");
-        const row1 = el("div", "chips wrap");
-        const cur = state.ready && state.ready.network;
-        for (const n of NETS) {
-            const b = smallBtn(n, () => doAction("network_use", { network: n }));
-            if (n === cur) { b.disabled = true; b.textContent = n + " (current)"; }
-            row1.append(b);
-        }
-        box.append(row1, el("div", "sub", "Add a wallet"));
-        const f = el("div", "act-row");
-        const i = document.createElement("input");
-        i.type = "text";
-        i.className = "field-input grow";
-        i.placeholder = "wallet name, e.g. work";
-        i.maxLength = 32;
-        i.setAttribute("aria-label", "New wallet name");
-        const go = () => {
-            const name = i.value.trim().toLowerCase();
-            if (!/^[a-z0-9_-]{1,32}$/.test(name)) { err.textContent = "1 to 32 letters, digits, - or _ (no spaces)."; return; }
-            err.textContent = "";
-            doAction("wallet_add", { name });
-        };
-        i.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-        f.append(i, smallBtn("Add", go));
-        const err = el("div", "tries");
-        box.append(f, err, el("div", "note", "You pick the keystore file and type its password in the approval window. Only the name goes through the assistant side."));
-        return box;
-    }
-    return null;
+    const manage = el("button", "wp-manage");
+    manage.type = "button";
+    manage.append(icon("plus", 14), document.createTextNode("Add or manage wallets"));
+    manage.onclick = () => { closeWalletPop(); openOverlay("Wallets"); };
+    pop.append(manage);
+    document.body.append(pop);
+    const r = trigger.getBoundingClientRect();
+    const w = Math.min(pop.offsetWidth, window.innerWidth - 16);
+    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+    pop.style.top = r.bottom + 6 + "px";
+    walletPop = pop;
+    trigger.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", walletOutside, true);
+    document.addEventListener("keydown", walletKey, true);
+    (pop.querySelector(".wp-item[aria-checked=true]") || pop.querySelector("button"))?.focus();
 }
 
-/* ---------- settings: privacy, theme, what this panel can and can't do ---------- */
+/* ---------- header and global keys ---------- */
 
-function getTheme() {
-    try { return localStorage.getItem("theme") || "auto"; } catch { return "auto"; }
-}
+$("newBtn").onclick = newChat;
+$("walletBtn").onclick = () => openOverlay("Wallets");
+$("settingsBtn").onclick = () => openOverlay("Settings");
+$("menuClose").onclick = closeOverlay;
+$("themeBtn").onclick = () => applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
+$("review").onclick = () => link && link.postMessage({ t: "review" });
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && overlayOpen() && !$("dialog").childElementCount && appEl.dataset.sidebar !== "open") closeOverlay();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
 
-function applyTheme(t) {
-    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-    else delete document.documentElement.dataset.theme;
-    try { localStorage.setItem("theme", t); } catch { /* private window */ }
-}
 applyTheme(getTheme());
-
-function settingsPage() {
-    const wrap = el("div");
-    const theme = actionBox("Theme");
-    const tr = el("div", "chips wrap");
-    for (const t of ["auto", "light", "dark"]) {
-        const b = smallBtn(t, () => { applyTheme(t); for (const x of tr.children) x.disabled = x.dataset.t === t; });
-        b.dataset.t = t;
-        b.disabled = getTheme() === t;
-        tr.append(b);
-    }
-    theme.append(tr);
-
-    const priv = actionBox("Privacy");
-    priv.append(el("div", "line", "What you type, and your wallet and payee names, are sent to the language model so it can understand you. Balances, history and addresses are not."));
-    priv.append(el("div", "line", "Passwords are typed only in the approval window and go straight to your wallet engine. The assistant never sees them."));
-
-    const sec = actionBox("What this panel can and can't do");
-    for (const t of [
-        "It can ask your wallet to pay, read balances and history, ask people to pay you, and manage payees, tags and wallets.",
-        "Every payment still needs your keystore password in the approval window, and your wallet's caps and policy apply.",
-        "It can't change your policy password, caps policy, batching or access settings. Those stay in the command line.",
-        "Testnets only: " + NETS.join(", ") + ".",
-    ]) sec.append(el("div", "line", t));
-
-    wrap.append(theme, priv, sec);
-    return wrap;
-}
-
-/* keep the open menu page fresh after a result arrives */
-const _host = host;
-host = function (m, replay) {
-    _host(m, replay);
-    if (!replay && m.type === "done" && !$("menuNav").hidden && page && page !== "Settings") {
-        const pg = PAGES.find((x) => x[0] === page);
-        setTimeout(() => pg && openPage(pg[0], pg[1]), 300);
-    }
-};
+autosize();
+connectWorker();
