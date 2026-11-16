@@ -300,6 +300,9 @@ class Server:
             raise BadMessage("hello was already sent", rid)
         if msg["version"] != VERSION:
             raise BadMessage(f"protocol version {VERSION} only", rid)
+        if msg.get("mode") == "dev":                       # flowtrace is a dev-mode tool only (FLOWTRACE=1)
+            from .devtools import flowtrace
+            flowtrace.install()
         settings = settings_from(msg.get("config"))
         self.engine.ready = msg.get("ready")
         session = self.new_session(settings, self.ui, self.engine, self._gateway(settings))

@@ -41,6 +41,9 @@ while True:
     if t in ("hello", "config"):
         cfg = m["config"]
     if t == "hello":
+        # What the real pipeline does with FLOWTRACE=1: an event on stderr, which the wallet keeps in its trace.
+        sys.stderr.write('FT {"ts":1,"proc":"pipeline","stage":"meta","title":"fake stage event","kind":"json","data":{}}\n')
+        sys.stderr.flush()
         say(f"hello mode {m['mode']} safety {m['config']['safety']} ready {m['ready'].get('type')}")
         out({"type": "hello", "re": m["id"], "version": 1, "documents": True, "web": False})
     elif t in ("safety", "config"):
