@@ -1251,11 +1251,63 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    retired_payees(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// D137: removing a payee retires it. Its name is no longer paid, a payment to its address
+/// is flagged on the card, and saving its address again says whose it was.
+fn retired_payees(c: &mut Client) {
+    let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin", "address": erin}]}));
+    let p = c.answer(&p, Answer::Yes);
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // No cap and no mandate: retired at once, without the password.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_remove", "name": "erin"}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines }
+            if lines[0].text.starts_with("Retire payee \"erin\"") && !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let (ok, code, data) =
+        done(c.submit(json!({"intent": "status", "sections": ["payees", "retired"]})));
+    assert!(ok, "{code} {data}");
+    assert!(
+        data["payees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != "erin")
+    );
+    assert_eq!(data["retired"][0]["name"], "erin", "{data}");
+    assert_eq!(data["retired"][0]["status"], "retired");
+    // By name it is refused; by address the card says whose it was.
+    let pay_to = |to: &str| json!({"intent": "pay", "payer": "savings", "payees": [to], "amounts": ["0.001"]});
+    assert_eq!(done(c.submit(pay_to("erin"))).1, "unknown_payee");
+    let p = c.submit(pay_to(erin));
+    let notes = card_notes(&p);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("was \"erin\"'s address, retired on")),
+        "{notes:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // Saving the address again, under another name, says whose it was.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin2", "address": erin}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains("this address was \"erin\"")),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
 }
 
 /// The `request` intent: names it can't resolve and a request to the wallet itself are

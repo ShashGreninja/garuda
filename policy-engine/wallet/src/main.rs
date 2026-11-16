@@ -2335,6 +2335,7 @@ impl App {
                 rpc,
                 networks,
                 re,
+                cancel_due,
                 ..
             } => {
                 if let Some(Kind::Networks) = self.pending.remove(&re) {
@@ -2366,6 +2367,24 @@ impl App {
                             "The watchdog is off: you won't be asked about stuck payments. \
                              Turn it on: watchdog on",
                         );
+                    }
+                    // A retired payee's mandate that still pays: its cancel card, once (D137).
+                    for m in cancel_due {
+                        self.say(
+                            Who::Warn,
+                            format!(
+                                "⚠ RETIRED PAYEE\n\"{}\" is retired, but mandate #{} from {} still pays it. \
+                                 Approve the cancel card to stop it, or decline and cancel it later: \
+                                 cancel mandate {} from {}",
+                                m.payee, m.id, m.payer, m.id, m.payer
+                            ),
+                        );
+                        self.act(Reply::Submit(json!({
+                            "intent": "mandate",
+                            "payer": m.payer,
+                            "action": "cancel",
+                            "mandates": [format!("#{}", m.id)],
+                        })));
                     }
                 }
                 // Another chain: the old balances are wrong there, so drop them ("… ETH")
@@ -3429,15 +3448,39 @@ impl App {
                 ..
             } => {
                 let over = reason.contains("over its cap");
-                let mut l = vec![Line::styled(
-                    if over {
+                let retiring = reason == RETIRING_REASON;
+                let mut l = Vec::new();
+                if retiring {
+                    // A refusal first, in large type; the way through is the small line (D137).
+                    l.push(Line::styled(
+                        "  ⛔ PAYMENT NOT ACCEPTED  ",
+                        Style::new()
+                            .fg(Color::White)
+                            .bg(Color::Red)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                    l.push(Line::styled(
+                        "This payee is retiring, so payments to it by name are refused.",
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ));
+                    l.push(Line::raw(""));
+                }
+                l.push(Line::styled(
+                    if retiring {
+                        "To continue paying the retiring payee anyway, type the policy password. Esc keeps it refused."
+                            .to_string()
+                    } else if over {
                         "This payment goes over a spending cap. The policy password lets it through once."
                             .to_string()
                     } else {
                         format!("The policy password is needed: {reason}.")
                     },
-                    Style::new().add_modifier(Modifier::BOLD),
-                )];
+                    if retiring {
+                        Style::new().fg(Color::DarkGray)
+                    } else {
+                        Style::new().add_modifier(Modifier::BOLD)
+                    },
+                ));
                 l.extend(
                     details
                         .iter()
@@ -3448,13 +3491,19 @@ impl App {
                     l.extend(card_lines(card, &[], None));
                 }
                 (
-                    if over {
+                    if retiring {
+                        " Payment not accepted "
+                    } else if over {
                         " ⚠ Cap Override Required "
                     } else {
                         " Policy password required "
                     },
                     l,
-                    "Policy password ".into(),
+                    if retiring {
+                        "Continue paying the retiring payee: policy password ".into()
+                    } else {
+                        "Policy password ".into()
+                    },
                 )
             }
             Prompt::KeystorePassword { wallet, .. } => (
@@ -3970,6 +4019,10 @@ fn shown(request: &Value) -> String {
     }
     r.to_string()
 }
+
+/// The engine's password reason when a retiring payee is paid by name (D137;
+/// `daemon::pay::RETIRING_REASON`): drawn as a refusal with a way through.
+const RETIRING_REASON: &str = "a payee is retiring";
 
 /// The speeds as the card shows them, in `engine_proto::SPEEDS` order, with what each does
 /// (D136; the engine's `autopay::Speed` holds the numbers).
@@ -4883,8 +4936,12 @@ fn show_contacts(payees: &Value, caps: &Value) -> (Who, String) {
     let with_caps = !caps.is_null();
     let rows = (payees.as_array().into_iter().flatten())
         .map(|p| {
+            let name = match p["status"].as_str() {
+                Some("retiring") => format!("{} (retiring)", str_cell(&p["name"])),
+                _ => str_cell(&p["name"]),
+            };
             let mut r = vec![
-                str_cell(&p["name"]),
+                name,
                 fmt::short_addr(p["address"].as_str().unwrap_or("-")),
                 p["tag"].as_str().map_or("-".into(), |t| format!("#{t}")),
             ];
@@ -4901,6 +4958,25 @@ fn show_contacts(payees: &Value, caps: &Value) -> (Who, String) {
         &["Name", "Address", "Tag"]
     };
     tab("Contacts", header, rows, "No saved contacts.")
+}
+
+/// Retired contacts (D137): kept so a payment to their address is flagged, never paid by name.
+fn show_retired(retired: &Value) -> (Who, String) {
+    let rows = (retired.as_array().into_iter().flatten())
+        .map(|p| {
+            vec![
+                str_cell(&p["name"]),
+                fmt::short_addr(p["address"].as_str().unwrap_or("-")),
+                str_cell(&p["retired_on"]),
+            ]
+        })
+        .collect();
+    tab(
+        "Retired contacts",
+        &["Name", "Address", "Retired on"],
+        rows,
+        "No retired contacts.",
+    )
 }
 
 /// History rows from `log` / `pending` (newest first), at most `limit` of them, listed
@@ -5136,6 +5212,7 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
                 sections.get("caps").unwrap_or(&Value::Null),
             )),
             "tags" => out.push(show_tags(v)),
+            "retired" => out.push(show_retired(v)),
             "pending" => out.extend(show_log(v, None)),
             "mandates" => out.push((
                 Who::Wallet,
@@ -5356,6 +5433,7 @@ mod tests {
             watchdog: true,
             rpc: "local".into(),
             networks: Vec::new(),
+            cancel_due: Vec::new(),
         };
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
@@ -5708,6 +5786,7 @@ mod tests {
             password_set: true,
             pipeline_reads: true,
             watchdog: true,
+            cancel_due: vec![],
         };
         app.engine(ready("anvil", 31337));
         app.wallets = json!([{"name": "savings", "balance_eth": "9"}]);
@@ -7022,5 +7101,60 @@ code: rpc_failed",
         assert_eq!(sent["answer"]["kind"], "approve", "{line}");
         assert_eq!(sent["answer"]["speed"], "express", "{line}");
         assert_eq!(sent["answer"]["secret"], "pw");
+    }
+
+    #[test]
+    fn retired_contacts_and_a_retiring_payee() {
+        // `/contacts --a` asks for the retired ones too, and they get their own table.
+        let Reply::Submit(req) =
+            pipeline::interpret(&pipeline::quick("/contacts --a").unwrap(), None)
+        else {
+            panic!()
+        };
+        assert_eq!(req["sections"], json!(["payees", "caps", "retired"]));
+        let out = show_status(&json!({
+            "payees": [{"name": "vinay", "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+                "tag": null, "status": "retiring"}],
+            "retired": [{"name": "erin", "address": "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+                "status": "retired", "retired_on": "2026-11-16"}],
+        }));
+        let text: String = out.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(text.contains("vinay (retiring)"), "{text}");
+        assert!(
+            text.contains("Retired contacts") && text.contains("2026-11-16"),
+            "{text}"
+        );
+
+        // Paying a retiring payee by name: a refusal, with the password as the way through.
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: "w1".into(),
+            prompt: Prompt::Password {
+                reason: RETIRING_REASON.into(),
+                details: vec!["\"vinay\" is retiring: a mandate still pays it".into()],
+                wrong_tries: 0,
+                summary: None,
+            },
+        });
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        t.draw(|f| app.draw(f)).unwrap();
+        let s: String = t
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        for want in [
+            "Payment not accepted",
+            "PAYMENT NOT ACCEPTED",
+            "payments to it by name are refused",
+            "Continue paying the retiring payee",
+        ] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
     }
 }

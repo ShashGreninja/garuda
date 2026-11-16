@@ -341,3 +341,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Secrets in typed URLs (bug fixed):** intake replaced typed URLs with `$webN` before the secret scan, so an API key inside a URL was never scanned, was fetched, and was kept in meta 105. The scan now covers the typed URLs before anything is fetched, and when it drops a turn that holds a URL it suggests `/rpc add`, which the wallet handles without a model.
 - **Preference replies:** I47's `{"intent": "preference"}` reply stays for what lives in the wallet (the default wallet, a role's model); engine preferences and settings are now ordinary intents the engine asks about.
 - **Reason:** the user wants every change available from a prompt; the engine's prompts and this gate are the guards (policy engine D135).
+
+### Policy engine D137: removed payees are retired (2026-11-16)
+- **Contract change, from the engine side:** `payee_remove` now retires a payee instead of deleting it. `status` gains a `retired` section and a `status` on each `payees` entry (`active` or `retiring`); see `PIPELINE-OUTPUT.md` 3.5. A retired name no longer resolves (`unknown_payee`), and a recurring request for a retiring payee is refused (`payee_retiring`).
+- **For the pipeline:** nothing it sends changes shape. It should not offer a retired name as a payee, and may read `retired` to tell the user who an address used to be (ISSUES row for the pipeline).

@@ -247,6 +247,10 @@ pub enum FromEngine {
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
+        /// Mandates of retired payees on this network the user still has to cancel (D137):
+        /// the client offers each one's cancel card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cancel_due: Vec<DueCancel>,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -373,6 +377,16 @@ pub struct Card {
     /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
+}
+
+/// A mandate to cancel, from `Ready::cancel_due` (D137).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DueCancel {
+    /// The wallet's name, as the `mandate` intent's `payer` takes it.
+    pub payer: String,
+    pub id: u64,
+    pub payee: String,
 }
 
 /// The speeds a card can offer, slowest first (D136).

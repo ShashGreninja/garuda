@@ -56,6 +56,59 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
+    /// Being retired while a mandate still pays it (D137): its name can't be paid without the
+    /// policy password, and it moves to `Data::retired` once its mandates are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retiring: Option<Retiring>,
+}
+
+/// A live mandate needs no more than this many payments to finish: a payee retired with
+/// fewer left waits for them all; one with more retires after the next and the user is asked
+/// to cancel the mandate (D137).
+pub const RETIRE_WAIT_CYCLES: u32 = 4;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Retiring {
+    pub since: u64,
+    pub mandates: Vec<RetiringMandate>,
+}
+
+/// One live mandate a retiring payee waits for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetiringMandate {
+    pub chain_id: u64,
+    pub payer: Address,
+    pub id: u64,
+    /// Payments made when retiring began, and the mandate's total.
+    pub paid_at: u32,
+    pub count: u32,
+    /// More than `RETIRE_WAIT_CYCLES` were left: done after one more payment, then cancelled.
+    pub stop: bool,
+}
+
+/// A payee the user removed. Kept, never deleted, so a payment to its address is flagged on
+/// the card (D137). Its name can be saved again, for another address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetiredPayee {
+    pub name: String,
+    pub address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ens: Option<String>,
+    pub retired_at: u64,
+}
+
+/// A mandate of a retired payee the user still has to cancel: the wallet shows its cancel
+/// card when it next connects (D137). Dropped once the mandate is no longer live.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelDue {
+    pub chain_id: u64,
+    pub payer: Address,
+    pub id: u64,
+    pub payee: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +173,12 @@ pub struct Data {
     /// user (`setup-engine-user.sh`), never over the socket.
     #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
     pub access_mode: AccessMode,
+    /// Payees the user removed, oldest first (D137).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired: Vec<RetiredPayee>,
+    /// Mandates of retired payees waiting for the user's cancel (D137).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancel_due: Vec<CancelDue>,
 }
 
 /// A provider the user added. `url` may hold an API key: it is shown only through
@@ -191,6 +250,30 @@ impl Data {
         self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
     }
 
+    /// The latest retired payee with this address (D137).
+    pub fn retired_by_address(&self, address: Address) -> Option<&RetiredPayee> {
+        self.retired.iter().rev().find(|p| p.address == address)
+    }
+
+    /// The latest retired payee with this name (D137).
+    pub fn retired_by_name(&self, name: &str) -> Option<&RetiredPayee> {
+        self.retired.iter().rev().find(|p| p.name == name)
+    }
+
+    /// Moves the payee called `name` to `retired` (D137). None when there is none.
+    pub fn retire(&mut self, name: &str, now: u64) -> Option<RetiredPayee> {
+        let i = self.payees.iter().position(|p| p.name == name)?;
+        let p = self.payees.remove(i);
+        let r = RetiredPayee {
+            name: p.name,
+            address: p.address,
+            ens: p.ens,
+            retired_at: now,
+        };
+        self.retired.push(r.clone());
+        Some(r)
+    }
+
     /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
     pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
         self.ledger
@@ -224,6 +307,11 @@ impl Data {
             }
             if !names.insert(&p.name) || !addresses.insert(p.address) {
                 bail!("payee \"{}\" ({}) is saved twice", p.name, p.address);
+            }
+        }
+        for p in &self.retired {
+            if input::name(&p.name)? != p.name {
+                bail!("retired payee name {:?} isn't in normal form", p.name);
             }
         }
         let mut rpcs = std::collections::HashSet::new();
@@ -471,6 +559,46 @@ impl Store {
 pub(crate) mod tests {
     use super::*;
 
+    /// D137: a removed payee is kept as retired; its name can be saved again for another
+    /// address, a name lookup finds only the active one, and a store from before loads.
+    #[test]
+    fn retired_payees_are_kept_and_names_can_be_reused() {
+        let mut d: Data = serde_json::from_str(
+            r#"{"payees": [{"name": "vinay",
+            "address": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"}]}"#,
+        )
+        .unwrap();
+        assert!(d.retired.is_empty() && d.payees[0].retiring.is_none());
+        let old = d.payees[0].address;
+        let r = d.retire("vinay", 1_700_000_000).unwrap();
+        assert_eq!((r.address, r.retired_at), (old, 1_700_000_000));
+        assert!(d.payee_by_name("vinay").is_none());
+        assert!(d.retire("vinay", 1).is_none(), "nothing left to retire");
+        let new = Address::repeat_byte(0xb);
+        d.add_payee(Payee {
+            name: "vinay".into(),
+            address: new,
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+            retiring: None,
+        })
+        .unwrap();
+        assert_eq!(d.payee_by_name("vinay").unwrap().address, new);
+        assert_eq!(d.retired_by_address(old).unwrap().name, "vinay");
+        assert_eq!(d.retired_by_name("vinay").unwrap().address, old);
+        assert!(d.retired_by_address(new).is_none());
+        d.validate().unwrap();
+        // It round-trips, and an empty list isn't written.
+        let back: Data = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back, d);
+        assert!(
+            !serde_json::to_string(&Data::default())
+                .unwrap()
+                .contains("retired")
+        );
+    }
+
     pub fn temp_store_path(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pe-test-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -533,6 +661,7 @@ pub(crate) mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            retiring: None,
         };
         d.add_payee(p("alice", 1)).unwrap();
         assert!(d.add_payee(p("alice", 2)).is_err());
@@ -605,6 +734,7 @@ pub(crate) mod tests {
                 tx_cap_wei: Some(U256::from(1u64)),
                 weekly_cap_wei: None,
                 ens: None,
+                retiring: None,
             })
             .unwrap();
         let id = s
