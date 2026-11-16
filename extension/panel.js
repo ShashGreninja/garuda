@@ -114,7 +114,7 @@ function renderState() {
         const why = state.why ? ` (${state.why})` : "";
         down.textContent = state.conn === "connecting"
             ? "Connecting to your wallet…"
-            : `Can't reach your wallet${why}. Start the engine (bash scripts/demo.sh in WSL), then reload the extension. The host's log is /tmp/wallet-host.log in WSL.`;
+            : `Can't reach your wallet${why}. Start the engine (bash scripts/demo.sh in WSL), then reload the extension. The host's log is ~/.local/state/ef-wallet/wallet-host.log in WSL.`;
     }
     $("needs").hidden = !state.prompt;
     if (state.prompt) $("needsText").textContent = "Something is waiting for you";

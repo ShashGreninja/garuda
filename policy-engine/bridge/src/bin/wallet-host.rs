@@ -12,11 +12,13 @@
 //!   answers to its own whitelisted queries.
 
 use std::collections::HashSet;
-use std::fs::OpenOptions;
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -70,12 +72,39 @@ struct Shared {
     wallet: Option<String>,
 }
 
+/// `$XDG_STATE_HOME/ef-wallet/wallet-host.log`, else `~/.local/state/ef-wallet/wallet-host.log`:
+/// the user's own directory, never a shared one like `/tmp`.
+fn log_path() -> Option<&'static PathBuf> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+        let dir = base.join("ef-wallet");
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .ok()?;
+        Some(dir.join("wallet-host.log"))
+    })
+    .as_ref()
+}
+
+/// Appends one line to the log: only the user can read it (0600), and a symlink in its place
+/// is refused. Never pass a secret or the size of a message that carries one.
 fn log(msg: &str) {
+    let Some(path) = log_path() else { return };
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/wallet-host.log")
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
     {
+        // A file left by an older host may be wider than 0600.
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
         let t = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -218,6 +247,11 @@ fn ui_query_allowed(what: &str) -> bool {
 
 fn child_query_allowed(what: &str) -> bool {
     CHILD_QUERIES.contains(&what)
+}
+
+/// The engine may ask the user something only about the one `submit` this host has open.
+fn prompt_allowed(busy: Option<&str>, re: &str) -> bool {
+    busy.is_some_and(|b| !re.is_empty() && b == re)
 }
 
 /// Turn what the pipeline wrote into the request the engine gets: the host's clock and the
@@ -464,6 +498,14 @@ fn handle_engine_line(line: &str, sh: &Sh) {
     }
 
     if ty == "prompt" {
+        // A question is only ever opened for the request this host submitted. Anything else
+        // (a wrong socket, a confused engine) never reaches the password fields.
+        if !prompt_allowed(s.busy.as_deref(), re) {
+            log(&format!(
+                "dropped a prompt for {re:?}, which is not the open request"
+            ));
+            return;
+        }
         if let Some(id) = m["id"].as_str() {
             s.prompts.insert(id.to_string());
         }
@@ -636,6 +678,8 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
     };
     let ty = m["type"].as_str().unwrap_or("").to_string();
     let id = m["id"].as_str().unwrap_or("").to_string();
+    // The type only: a message's size gives away the length of a password in it.
+    log(&format!("from chrome: {:?}", clip(&ty, 32)));
     if !browser_id_ok(&id) {
         wipe(&mut m);
         notice("", "That message had a bad id.");
@@ -749,10 +793,12 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
 
 fn run() -> anyhow::Result<String> {
     let socket = std::env::var("WALLET_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET.into());
-    log(&format!("start, socket {socket}"));
-    let engine =
-        UnixStream::connect(&socket).map_err(|e| anyhow::anyhow!("connecting to {socket}: {e}"))?;
+    // The group is only for connecting: drop it before anything else, the log included, so no
+    // file is ever created with `pe-clients`.
+    let engine = UnixStream::connect(&socket);
     drop_group()?;
+    log(&format!("start, socket {socket}"));
+    let engine = engine.map_err(|e| anyhow::anyhow!("connecting to {socket}: {e}"))?;
     log("connected to the engine");
     let reader = engine.try_clone()?;
 
@@ -799,7 +845,6 @@ fn run() -> anyhow::Result<String> {
         if let Err(e) = stdin.read_exact(&mut buf) {
             break format!("stdin ended while reading a message: {e}");
         }
-        log(&format!("from chrome: {len} bytes"));
         let res = handle_chrome(&buf, &sh);
         buf.zeroize();
         if let Err(why) = res {
@@ -852,6 +897,15 @@ mod tests {
         assert!(!child_query_allowed("sql"));
         assert!(!child_query_allowed("caps"));
         assert!(!child_query_allowed("log"));
+    }
+
+    #[test]
+    fn prompts_only_for_the_open_submit() {
+        assert!(prompt_allowed(Some("s3"), "s3"));
+        assert!(!prompt_allowed(None, "s3"));
+        assert!(!prompt_allowed(Some("s3"), "s99"));
+        assert!(!prompt_allowed(Some("s3"), ""));
+        assert!(!prompt_allowed(None, ""));
     }
 
     #[test]
