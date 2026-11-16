@@ -55,6 +55,7 @@ fn create(
             format!("no wallet called \"{wallet}\"; add one first"),
         )
     })?;
+    let mut ens_line = None;
     let (address, name) = match resolve::lookup(counterparty, &store.data) {
         resolve::Lookup::Saved(p) => (p.address, Some(p.name)),
         resolve::Lookup::UnknownName(name) => {
@@ -64,6 +65,16 @@ fn create(
             ));
         }
         resolve::Lookup::UnknownAddress(a) => (a, None),
+        // As for a payment (D106): looked up on Sepolia only, and the confirm says how.
+        resolve::Lookup::UnknownEns(n) => {
+            let r = super::resolve_ens(&ctx.net, &n, "unknown_payee")?;
+            ens_line = Some(r.line());
+            let saved = store
+                .data
+                .payee_by_address(r.address)
+                .map(|p| p.name.clone());
+            (r.address, saved)
+        }
     };
     if address == wallet.address {
         return Err(stop(
@@ -77,12 +88,15 @@ fn create(
         Some(n) => format!("{n} ({address})"),
         None => format!("{address} (not a saved payee)"),
     };
-    let lines = vec![
+    let mut lines = vec![
         line(format!("Request {amount} ETH on {}", ctx.net.name)),
         line(format!("From: {from}")),
         line(format!("Into: {} ({})", wallet.name, wallet.address)),
         line("Nothing leaves your wallet; this only creates a payment link.".into()),
     ];
+    if let Some(l) = ens_line {
+        lines.insert(2, line(l));
+    }
     if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
         return Err(stop("declined", "the user declined the request"));
     }

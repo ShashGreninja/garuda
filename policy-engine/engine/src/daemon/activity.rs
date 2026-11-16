@@ -1,4 +1,4 @@
-//! Transfers from the Ephemery chain indexer (D103, D105). `sync` stores the transfers into
+//! Transfers from the Ephemery chain indexer (D112, D114). `sync` stores the transfers into
 //! and out of the user's wallets in the history's `chain_transfers` table, including ones the
 //! engine never sent (payments the user received, or sent from another client); `history`,
 //! `insight` and `activity` read them from there. `activity` answers from the stored rows:
@@ -553,6 +553,12 @@ pub fn answer(
                 .or_else(|| (data.payers.iter().find(|p| &p.name == n)).map(|p| p.address))
                 .ok_or_else(|| stop("unknown_payee", format!("no payee called \"{n}\"")))?,
         ),
+        // Ephemery has no ENS: only a payee saved from that name (on Sepolia) matches.
+        Some(PayeeRef::Ens(n)) => Some(
+            data.payee_by_ens(n)
+                .map(|p| p.address)
+                .ok_or_else(|| stop("unknown_payee", format!("no payee was saved from {n}")))?,
+        ),
     };
 
     let synced = sync(ix, net, data, &wallets, db_path, false)
@@ -789,6 +795,7 @@ mod tests {
             address: RAHUL.parse().unwrap(),
             tx_cap_wei: None,
             weekly_cap_wei: None,
+            ens: None,
         });
         d
     }
@@ -1061,7 +1068,6 @@ mod tests {
             intent: "request",
             sha256: "x",
             approver: None,
-            meta: &[],
         })
         .unwrap();
         // Rahul was asked for 0.1 ETH into savings: h(1) pays it.

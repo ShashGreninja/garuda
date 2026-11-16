@@ -71,7 +71,7 @@ rm -f /etc/sudoers.d/policy-engine /usr/local/bin/pe
 STORE=$HOME_DIR/.config/policy-engine/store.json
 engine() { sudo -u "$E" env HOME="$HOME_DIR" /usr/local/bin/policy-engine "$@"; }
 if ! grep -q '"passwordHash"' "$STORE" 2>/dev/null; then
-  echo "Choose the policy password (it guards caps and settings; at least 8 characters)."
+  echo "Choose the policy password (it guards caps and settings; at least 4 characters)."
   engine password set
 fi
 
@@ -120,6 +120,8 @@ Done ($MODE mode). The engine runs as $ENGINE_USER; its socket is /run/policy-en
        wallet
        > add wallet savings ~/.foundry/keystores/<account>
      The keystore is copied to the engine still encrypted; you can delete your copy after.$STEP4
-  An existing store moves in with (then run this script again, to set its access mode):
+  An existing store moves in with its pepper, which the policy password can't be checked
+  without (then run this script again, to set its access mode):
        sudo install -o $ENGINE_USER -g $ENGINE_USER -m 0600 <store.json> $HOME_DIR/.config/policy-engine/store.json
+       sudo install -o $ENGINE_USER -g $ENGINE_USER -m 0600 <pepper> $HOME_DIR/.config/policy-engine/pepper
 DONE

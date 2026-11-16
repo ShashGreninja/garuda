@@ -181,6 +181,7 @@ fn fixture() -> Fixture {
             w.settle(
                 &id,
                 &policy_engine::types::Receipt {
+                    raw: None,
                     tx_hash: hash(n),
                     block,
                     gas_used: 21_000,

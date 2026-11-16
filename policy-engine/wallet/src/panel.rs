@@ -113,7 +113,7 @@ pub fn history_lines(rows: &Value) -> Vec<Line<'static>> {
             let hash = r["txHash"].as_str();
             let same = hash.is_some() && hash == prev;
             prev = hash;
-            // A transfer from the chain indexer (D105): which way, and the other side.
+            // A transfer from the chain indexer (D114): which way, and the other side.
             let who = if r["source"] == "chain" {
                 let other = r["counterpartyName"]
                     .as_str()

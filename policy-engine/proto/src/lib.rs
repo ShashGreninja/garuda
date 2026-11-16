@@ -14,6 +14,8 @@ pub const VERSION: u32 = 1;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// The shortest policy password the engine accepts (D104), shared so the client checks the same.
+pub const MIN_POLICY_PASSWORD: usize = 4;
 
 /// Client → engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,6 +145,12 @@ pub enum Query {
         limit: u32,
         #[serde(default)]
         results: bool,
+    },
+    /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
+    /// first: who asked, the code and the message, not `data` (D103). `limit` 0 = 20, at most 200.
+    Responses {
+        #[serde(default)]
+        limit: u32,
     },
 }
 
@@ -289,6 +297,10 @@ pub enum Answer {
     Choice {
         choice: String,
     },
+    /// The keystore file the user picked for a `KeystoreFile` prompt, still encrypted.
+    Keystore {
+        keystore: serde_json::Value,
+    },
 }
 
 /// Engine → client.
@@ -356,7 +368,10 @@ pub enum Prompt {
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },
-    /// No policy password is set yet: choose one (`Secret`, at least 8 characters).
+    /// The `wallet` intent's `add` (D105): the user picks the Foundry keystore file for
+    /// `wallet` in the client. Answer `Keystore` with the file's JSON, still encrypted.
+    KeystoreFile { wallet: String },
+    /// No policy password is set yet: choose one (`Secret`, at least `MIN_POLICY_PASSWORD` characters).
     NewPassword,
     /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
     /// `No` drops it.

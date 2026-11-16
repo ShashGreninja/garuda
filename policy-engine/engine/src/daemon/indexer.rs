@@ -1,4 +1,4 @@
-//! The Ephemery chain indexer (D103): JSON-RPC 2.0 over HTTPS behind Cloudflare Access.
+//! The Ephemery chain indexer (D112): JSON-RPC 2.0 over HTTPS behind Cloudflare Access.
 //! `idx_*` methods are answered from the indexer's database; anything else (`eth_chainId`)
 //! is passed through to its Geth node.
 //!

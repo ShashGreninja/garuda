@@ -33,13 +33,19 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 8;
-/// The version `SCHEMA` itself creates; `V4`, `V5`, `V6` then `V7` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 10;
+/// The version `SCHEMA` itself creates; `V4` to `V10` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
 const V7_VERSION: i64 = 7;
+const V8_VERSION: i64 = 8;
+/// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
+pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
+/// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
+pub const MAX_LOGGED_DATA: usize = 64 * 1024;
+const V9_VERSION: i64 = 9;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
@@ -291,12 +297,132 @@ CREATE TABLE IF NOT EXISTS payment_requests (
 CREATE INDEX IF NOT EXISTS ix_payment_requests_open ON payment_requests (chain_id, status);
 "#;
 
-/// v8: transfers into and out of the user's wallets as the chain indexer reported them
-/// (D105), including ones the engine never sent. Nothing here counts toward a cap or is
+/// v8 (D103): what the chain and the engine answered. `receipts` keeps each receipt's JSON as
+/// the node or cast printed it, by hash; `node_errors` what the node said when it refused a
+/// broadcast (RPC URL scrubbed); `responses` every `done` the daemon sent for a `submit`,
+/// `sequence` or `admin` message (not the pipeline's `query` reads).
+const V8: &str = r#"
+CREATE TABLE IF NOT EXISTS receipts (
+  tx_hash  TEXT PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  raw      TEXT NOT NULL,
+  saved_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS node_errors (
+  error_id INTEGER PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  tx_hash  TEXT,
+  run_id   TEXT,
+  stage    TEXT NOT NULL,
+  message  TEXT NOT NULL,
+  at       INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_node_errors_hash ON node_errors (tx_hash);
+
+CREATE TABLE IF NOT EXISTS responses (
+  response_id INTEGER PRIMARY KEY,
+  re          TEXT NOT NULL,
+  kind        TEXT NOT NULL CHECK (kind IN ('submit','sequence','admin')),
+  run_ids     TEXT NOT NULL,
+  peer        TEXT,
+  ok          INTEGER NOT NULL,
+  code        TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  data        TEXT,
+  truncated   INTEGER NOT NULL DEFAULT 0,
+  at          INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_responses_time ON responses (at);
+"#;
+
+/// A broadcast the node refused, or a `cast publish` that failed (D103).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NodeError {
+    pub at: i64,
+    /// `at` as `YYYY-MM-DD HH:MM:SS`, UTC.
+    pub at_utc: String,
+    pub tx_hash: Option<String>,
+    pub stage: String,
+    pub message: String,
+}
+
+/// One `done` the daemon sent, as `query responses` lists it (D103).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResponseRow {
+    pub at: i64,
+    /// `at` as `YYYY-MM-DD HH:MM:SS`, UTC.
+    pub at_utc: String,
+    pub re: String,
+    pub kind: String,
+    pub run_ids: Vec<String>,
+    pub peer: Option<String>,
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    /// The `done.data` was over [`MAX_LOGGED_DATA`] and was not kept.
+    pub truncated: bool,
+}
+
+/// A response to log: what `Conn::done` sent, who asked, and for which requests.
+pub struct NewResponse<'a> {
+    pub re: &'a str,
+    pub kind: &'a str,
+    pub run_ids: &'a [String],
+    pub peer: Option<&'a str>,
+    pub ok: bool,
+    pub code: &'a str,
+    pub message: &'a str,
+    pub data: &'a serde_json::Value,
+}
+
+/// At most `max` bytes of `s`, cut on a character boundary.
+fn bounded(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// v9 (BUG-01 of the second pentest): the days early a RecurringPayer may pay each mandate's
+/// cycles (`Terms.alignDays`), so `reserved` counts every cycle one run can reach. A
+/// batch_payer mandate logged before v9 has unknown terms and gets the contract's maximum
+/// (31), which only errs toward refusing; an EIP-7702 mandate has no terms (0).
+/// v9 also moves `derived` metadata (every id not in `query::USER_META`) out of
+/// `request_meta` into `request_meta_derived`, which the SQL sandbox can't read (BUG-04). A
+/// view or an authorizer rule on `request_meta` isn't enough: a CTE named like the view
+/// reads the table under the view's name.
+const V9: &str = r#"
+ALTER TABLE mandates ADD COLUMN align_days INTEGER NOT NULL DEFAULT 0;
+UPDATE mandates SET align_days = 31 WHERE contract_address IS NOT NULL;
+CREATE TABLE IF NOT EXISTS request_meta_derived (
+  run_id  TEXT NOT NULL REFERENCES requests(run_id),
+  meta_id INTEGER NOT NULL,
+  value   TEXT NOT NULL,
+  PRIMARY KEY (run_id, meta_id)
+) STRICT;
+"#;
+
+/// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
+fn split_meta() -> String {
+    let ids: Vec<String> = crate::query::USER_META.iter().map(u16::to_string).collect();
+    let ids = ids.join(", ");
+    format!(
+        "INSERT INTO request_meta_derived SELECT * FROM request_meta WHERE meta_id NOT IN ({ids});
+         DELETE FROM request_meta WHERE meta_id NOT IN ({ids});"
+    )
+}
+
+/// v10: transfers into and out of the user's wallets as the chain indexer reported them
+/// (D114), including ones the engine never sent. Nothing here counts toward a cap or is
 /// settled: `transactions` stays the engine's own record. Addresses and hashes are lowercase
 /// `0x` hex; `token_address` and `to_address` are '' for ETH and for a contract creation.
 /// One row per wallet: a transfer between two of the user's wallets is stored for both.
-const V8: &str = r#"
+const V10: &str = r#"
 CREATE TABLE IF NOT EXISTS chain_transfers (
   chain_id             INTEGER NOT NULL,
   wallet_name          TEXT NOT NULL,
@@ -322,9 +448,10 @@ CREATE TABLE IF NOT EXISTS chain_transfers (
 CREATE INDEX IF NOT EXISTS ix_chain_wallet ON chain_transfers (chain_id, wallet_address, block_number);
 CREATE INDEX IF NOT EXISTS ix_chain_time   ON chain_transfers (chain_id, block_time);
 CREATE INDEX IF NOT EXISTS ix_chain_hash   ON chain_transfers (tx_hash);
+CREATE INDEX IF NOT EXISTS ix_tx_hash_lower ON transactions (lower(tx_hash));
 "#;
 
-/// Every transfer of the user's addresses once (D105): the engine's own payments, and the
+/// Every transfer of the user's addresses once (D114): the engine's own payments, and the
 /// chain's transfers the engine didn't send (received, or sent from another app with the
 /// same address). What "how much did I spend" and "how many transactions" read. Created again
 /// on open whenever the stored definition differs, so an older database gets this one.
@@ -355,7 +482,8 @@ SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_h
 /// An earlier sync stored each ETH transfer twice: once from the transaction and once from
 /// its EIP-7708 `Transfer` log (emitted by `0xff…fe`), as an unknown token. The log row
 /// becomes ETH where it is the only copy (a transfer made inside a contract call) and is
-/// dropped where the ETH row exists. Idempotent; runs on every open.
+/// dropped where the ETH row exists. Part of the v10 migration, so it runs once: only a
+/// history that synced before the merge (pre-merge v8) can hold such rows.
 const NATIVE_REPAIR: &str = r#"
 UPDATE OR IGNORE chain_transfers
    SET token_address = '', asset = 'ETH', token_decimals = NULL,
@@ -522,6 +650,8 @@ pub struct MandateRow {
     pub created_tx_hash: Option<String>,
     /// The RecurringPayer holding it; `None` for an EIP-7702 mandate (the wallet holds it).
     pub contract_address: Option<String>,
+    /// Days early a run may pay a cycle (the RecurringPayer's `Terms.alignDays`); 0 for 7702.
+    pub align_days: u32,
 }
 
 impl MandateRow {
@@ -558,14 +688,14 @@ pub struct Cycle<'a> {
     pub block_time: u64,
 }
 
-/// A parsed request as the daemon received it.
+/// A parsed request as the daemon received it. Its metadata is written by
+/// [`Writer::finish_request`], and only for a request that ran (BUG-03).
 pub struct NewRequest<'a> {
     pub run_id: &'a str,
     pub requested_at: u64,
     pub intent: &'a str,
     pub sha256: &'a str,
     pub approver: Option<&'a str>,
-    pub meta: &'a [(u16, String)],
 }
 
 pub struct NewPaymentRequest<'a> {
@@ -764,6 +894,17 @@ fn lock_down(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)
         .with_context(|| format!("opening {}", path.display()))?;
@@ -858,7 +999,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -893,11 +1034,27 @@ impl Writer {
             ))
             .context("migrating the history to schema v7")?;
         }
-        if v < SCHEMA_VERSION {
+        // A history from `policy-engine-daemon-inbound` before it merged its base is v8 with
+        // `chain_transfers` (now v10) and without the base's v8 tables. V8 only creates tables
+        // and indexes IF NOT EXISTS, so running it again on such a history is safe.
+        if v < V8_VERSION || (v == V8_VERSION && !has_table(&conn, "receipts")?) {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {V8_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v8")?;
+        }
+        if v < V9_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V9} {} PRAGMA user_version = {V9_VERSION}; COMMIT;",
+                split_meta()
+            ))
+            .context("migrating the history to schema v9")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V10} {NATIVE_REPAIR} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v10")?;
         }
         let view: Option<String> = conn
             .query_row(
@@ -912,8 +1069,6 @@ impl Writer {
             ))
             .context("creating the all_transfers view")?;
         }
-        conn.execute_batch(NATIVE_REPAIR)
-            .context("merging stored EIP-7708 log rows into ETH")?;
         lock_down(path)?;
         Ok(Writer {
             conn,
@@ -1183,7 +1338,89 @@ impl Writer {
             bail!("history row {tx_id} is no longer pending; refusing to overwrite it");
         }
         lock_down(&self.path)?;
+        match self.conn.query_row(
+            "SELECT chain_id FROM transactions WHERE tx_id = ?1",
+            params![tx_id],
+            |r| r.get::<_, i64>(0),
+        ) {
+            Ok(chain_id) => self.save_receipt(chain_id as u64, receipt),
+            Err(e) => eprintln!("could not save the receipt of {tx_id}: {e}"),
+        }
         Ok(())
+    }
+
+    /// Keeps the receipt's JSON by hash, when it has one (D103). Saving it again (the
+    /// payments of one batch share a receipt) replaces it with the same text. It is a log: a
+    /// failure is printed and never fails the payment, deploy or run that produced it.
+    pub fn save_receipt(&mut self, chain_id: u64, receipt: &Receipt) {
+        let Some(raw) = &receipt.raw else {
+            return;
+        };
+        let saved = self.conn.execute(
+            "INSERT OR REPLACE INTO receipts (tx_hash, chain_id, raw, saved_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                receipt.tx_hash,
+                chain_id as i64,
+                raw,
+                crate::store::now() as i64
+            ],
+        );
+        if let Err(e) = saved
+            .map_err(anyhow::Error::from)
+            .and_then(|_| lock_down(&self.path))
+        {
+            eprintln!("could not save the receipt of {}: {e:#}", receipt.tx_hash);
+        }
+    }
+
+    /// Records what the node said when a broadcast failed (D103). `message` is already
+    /// scrubbed of the RPC URL's secrets (`cast::scrub`).
+    pub fn node_error(
+        &mut self,
+        chain_id: u64,
+        tx_hash: Option<&str>,
+        run_id: Option<&str>,
+        stage: &str,
+        message: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO node_errors (chain_id, tx_hash, run_id, stage, message, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                chain_id as i64,
+                tx_hash,
+                run_id,
+                stage,
+                bounded(message, MAX_LOGGED_MESSAGE),
+                crate::store::now() as i64
+            ],
+        )?;
+        lock_down(&self.path)
+    }
+
+    /// Records one `done` the daemon sent (D103). `data` over [`MAX_LOGGED_DATA`] is left out
+    /// and marked `truncated`.
+    pub fn add_response(&mut self, r: &NewResponse<'_>) -> Result<()> {
+        let data = (!r.data.is_null()).then(|| r.data.to_string());
+        let truncated = data.as_ref().is_some_and(|d| d.len() > MAX_LOGGED_DATA);
+        self.conn.execute(
+            "INSERT INTO responses (re, kind, run_ids, peer, ok, code, message, data, truncated, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                r.re,
+                r.kind,
+                serde_json::to_string(r.run_ids)?,
+                r.peer,
+                r.ok,
+                r.code,
+                bounded(r.message, MAX_LOGGED_MESSAGE),
+                if truncated { None } else { data },
+                truncated,
+                crate::store::now() as i64
+            ],
+        )?;
+        lock_down(&self.path)
     }
 
     /// Removes the hash from a pending row whose transaction the node refused: the hash was
@@ -1332,10 +1569,7 @@ impl Writer {
 
     /// Records a parsed request and its metadata as it arrives.
     pub fn add_request(&mut self, r: &NewRequest<'_>) -> Result<()> {
-        let dbtx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        dbtx.execute(
+        self.conn.execute(
             "INSERT INTO requests (run_id, requested_at, received_at, intent, request_sha256, approver)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -1347,27 +1581,36 @@ impl Writer {
                 r.approver
             ],
         )?;
-        for (id, value) in r.meta {
-            dbtx.execute(
-                "INSERT INTO request_meta (run_id, meta_id, value) VALUES (?1, ?2, ?3)",
-                params![r.run_id, *id as i64, value],
-            )?;
-        }
-        dbtx.commit()?;
         lock_down(&self.path)
     }
 
-    /// How a request ended, and when the user last answered one of its prompts.
+    /// How a request ended, when the user last answered one of its prompts, and its
+    /// metadata. The daemon passes metadata only for a request that ended `ok`: one the
+    /// engine refused keeps just its row, so refusals can't fill the disk (BUG-03).
     pub fn finish_request(
         &mut self,
         run_id: &str,
         code: &str,
         decided_at: Option<u64>,
+        meta: &[(u16, String)],
     ) -> Result<()> {
-        self.conn.execute(
+        let dbtx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        dbtx.execute(
             "UPDATE requests SET code = ?2, decided_at = ?3 WHERE run_id = ?1",
             params![run_id, code, decided_at.map(|t| t as i64)],
         )?;
+        for (id, value) in meta {
+            // `derived` ids go where the SQL sandbox can't read them (BUG-04).
+            let sql = if crate::query::USER_META.contains(id) {
+                "INSERT INTO request_meta (run_id, meta_id, value) VALUES (?1, ?2, ?3)"
+            } else {
+                "INSERT INTO request_meta_derived (run_id, meta_id, value) VALUES (?1, ?2, ?3)"
+            };
+            dbtx.execute(sql, params![run_id, *id as i64, value])?;
+        }
+        dbtx.commit()?;
         lock_down(&self.path)
     }
 
@@ -1575,8 +1818,8 @@ impl Writer {
             "INSERT OR IGNORE INTO mandates (
                chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-               request_sha256, approver, created_at, created_tx_hash, contract_address
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+               request_sha256, approver, created_at, created_tx_hash, contract_address, align_days
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
             params![
                 m.chain_id as i64,
                 m.payer_address,
@@ -1596,6 +1839,7 @@ impl Writer {
                 m.created_at,
                 m.created_tx_hash,
                 m.contract_address,
+                m.align_days,
             ],
         )?;
         lock_down(&self.path)
@@ -1869,7 +2113,14 @@ impl Reader {
             args.push(Value::Text(tag.clone()));
         }
         if let Some(hash) = &f.tx_hash {
-            clauses.push("lower(t.tx_hash) = lower(?)".into());
+            // A payment the node refused lost its hash (`forget_hash`): it is found through
+            // the node error recorded under that hash for its run (D103).
+            clauses.push(
+                "(lower(t.tx_hash) = lower(?) OR (t.tx_hash IS NULL AND t.status = 'abandoned' \
+                 AND t.run_id IN (SELECT run_id FROM node_errors WHERE lower(tx_hash) = lower(?))))"
+                    .into(),
+            );
+            args.push(Value::Text(hash.clone()));
             args.push(Value::Text(hash.clone()));
         }
 
@@ -2014,6 +2265,66 @@ impl Reader {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// The saved receipt JSON of `hash`, if any (D103).
+    pub fn receipt_json(&self, hash: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT raw FROM receipts WHERE tx_hash = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Node errors for `hash` and for every hash the same payment went out under (its
+    /// speed-ups and cancels), oldest first (D103).
+    pub fn node_errors(&self, hash: &str) -> Result<Vec<NodeError>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at, tx_hash, stage, message, datetime(at, 'unixepoch') FROM node_errors
+             WHERE tx_hash = ?1 OR tx_hash IN (
+               SELECT tx_hash FROM broadcasts WHERE first_hash =
+                 (SELECT first_hash FROM broadcasts WHERE tx_hash = ?1))
+             ORDER BY at, error_id",
+        )?;
+        let rows = stmt.query_map(params![hash], |r| {
+            Ok(NodeError {
+                at: r.get(0)?,
+                tx_hash: r.get::<_, Option<String>>(1)?.map(clean),
+                stage: clean(r.get(2)?),
+                message: clean(r.get(3)?),
+                at_utc: clean(r.get(4)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The latest responses, newest first (D103). `limit` 0 = 20, at most 200.
+    pub fn responses(&self, limit: u32) -> Result<Vec<ResponseRow>> {
+        let limit = if limit == 0 { 20 } else { limit.min(200) };
+        let mut stmt = self.conn.prepare(
+            "SELECT at, re, kind, run_ids, peer, ok, code, message, truncated,
+                    datetime(at, 'unixepoch') FROM responses
+             ORDER BY at DESC, response_id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |r| {
+            let runs: String = r.get(3)?;
+            Ok(ResponseRow {
+                at: r.get(0)?,
+                re: clean(r.get(1)?),
+                kind: clean(r.get(2)?),
+                run_ids: serde_json::from_str(&runs).unwrap_or_default(),
+                peer: r.get::<_, Option<String>>(4)?.map(clean),
+                ok: r.get::<_, i64>(5)? != 0,
+                code: clean(r.get(6)?),
+                message: clean(r.get(7)?),
+                truncated: r.get::<_, i64>(8)? != 0,
+                at_utc: clean(r.get(9)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn list_tags(&self) -> Result<Vec<TagRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT g.tag_id, g.display_name, g.is_active,
@@ -2093,7 +2404,7 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
     let mut stmt = conn.prepare(
         "SELECT chain_id, payer_address, mandate_id, payer_wallet_name, payee_address, payee_name,
                 amount_atomic, cap_atomic, every_days, start_day, count, status, overridden,
-                request_sha256, approver, created_at, created_tx_hash, contract_address
+                request_sha256, approver, created_at, created_tx_hash, contract_address, align_days
          FROM mandates WHERE chain_id = ?1 AND (?2 IS NULL OR payer_address = ?2)
          ORDER BY payer_address, mandate_id",
     )?;
@@ -2118,6 +2429,7 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
                 created_at: r.get(15)?,
                 created_tx_hash: r.get(16)?,
                 contract_address: r.get(17)?,
+                align_days: r.get(18)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2125,8 +2437,9 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
 }
 
 /// What `payee`'s live (active or paused) mandates still owe in cycles due less than a week
-/// either side of `now`: money the payee can collect, without asking, inside any weekly
-/// window that also holds a payment made now. Added to the payee's week total for caps.
+/// either side of `now` (plus, ahead, the mandate's `align_days`, since one run can pay that
+/// early): money the payee can collect, without asking, inside any weekly window that also
+/// holds a payment made now. Added to the payee's week total for caps.
 /// ponytail: counts the 14 days around `now`, more than any one window holds, and a cycle
 /// skipped on resume until it is a week old; both only err toward refusing.
 fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
@@ -2147,9 +2460,10 @@ fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Resul
             )?
             .collect::<rusqlite::Result<_>>()?;
         let amount = U256::from_str_radix(&m.amount_atomic, 10)?;
+        let ahead = week + i64::from(m.align_days) * 86_400;
         for n in 0..m.count {
             let due = m.due_day(n) * 86_400;
-            if due >= now + week {
+            if due >= now + ahead {
                 break;
             }
             if due > now - week && !paid.contains(&n) {
@@ -2224,15 +2538,25 @@ mod tests {
         }
     }
 
-    /// Rows an older sync stored for EIP-7708 logs (token 0xff…fe) are merged on open: the
-    /// copy of an ETH row goes, a lone log becomes the ETH row, and the view counts each once.
+    /// A history this branch wrote before merging its base (v8 = `chain_transfers`) gets the
+    /// base's v8 and v9 tables, and the v10 step merges the rows an older sync stored for
+    /// EIP-7708 logs (token 0xff…fe): the copy of an ETH row goes, a lone log becomes the ETH
+    /// row, and the view counts each once.
     #[test]
-    fn stored_eip7708_copies_are_merged_on_open() {
+    fn a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged() {
         let path = temp_path("7708");
         let log = "0xfffffffffffffffffffffffffffffffffffffffe";
         Writer::open(&path).unwrap();
         {
             let conn = Connection::open(&path).unwrap();
+            // What this branch wrote before it merged its base: v8 meant `chain_transfers`,
+            // without the base's v8 tables (receipts...) and v9 changes.
+            conn.execute_batch(
+                "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
+                 DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
             let row = |hash: &str, token: &str, asset: &str, wei: &str, gwei: Option<i64>| {
                 conn.execute(
                     "INSERT INTO chain_transfers (chain_id, wallet_name, wallet_address, direction,
@@ -2272,6 +2596,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(gwei, 100_000 + 500_000_000_000);
+        for t in [
+            "receipts",
+            "node_errors",
+            "responses",
+            "request_meta_derived",
+        ] {
+            assert!(has_table(&w.conn, t).unwrap(), "{t}");
+        }
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
         drop(w);
         // Opening again changes nothing.
         Writer::open(&path).unwrap();
@@ -2363,6 +2696,7 @@ mod tests {
                 gas_used: 21_000,
                 gas_price_wei: Some(U256::from(2u64)),
                 success: true,
+                raw: None,
             },
             Some(21_000),
             Some(U256::from(3u64)),
@@ -2383,6 +2717,7 @@ mod tests {
                     gas_used: 21_000,
                     gas_price_wei: None,
                     success: false,
+                    raw: None,
                 },
                 None,
                 None,
@@ -2485,6 +2820,7 @@ mod tests {
             gas_used: 1,
             gas_price_wei: None,
             success: true,
+            raw: None,
         };
         w.settle(&id, &receipt, None, None).unwrap();
         assert!(
@@ -2649,6 +2985,7 @@ mod tests {
             created_at: 1,
             created_tx_hash: Some("0xc0".into()),
             contract_address: None,
+            align_days: 0,
         }
     }
 
@@ -2729,7 +3066,6 @@ mod tests {
             intent: "request",
             sha256: "00",
             approver: None,
-            meta: &[],
         })
         .unwrap();
         let new = NewPaymentRequest {
@@ -2987,6 +3323,121 @@ mod tests {
                 .reserved(31337, alice, at(20_008))
                 .unwrap(),
             U256::from(100u64)
+        );
+    }
+    #[test]
+    fn receipts_node_errors_and_responses_are_kept() {
+        let path = temp_path("v7-logs");
+        let mut w = Writer::open(&path).unwrap();
+        let tags = vec![DEFAULT_TAG.to_string()];
+        let id = w.reserve(&tx(&tags, U256::from(3u64))).unwrap();
+        let hash = format!("0x{}", "d".repeat(64));
+        let raw = format!(r#"{{"transactionHash":"{hash}","status":"0x1","blockNumber":"0x7"}}"#);
+        let receipt = Receipt {
+            tx_hash: hash.clone(),
+            block: 7,
+            gas_used: 21_000,
+            gas_price_wei: None,
+            success: true,
+            raw: Some(raw.clone()),
+        };
+        w.settle(&id, &receipt, None, None).unwrap();
+
+        // A refused speed-up of the same payment is found through its first hash.
+        let bumped = format!("0x{}", "e".repeat(64));
+        w.add_broadcast(&hash, &hash, "original", "0x01").unwrap();
+        w.add_broadcast(&hash, &bumped, "speed_up", "0x02").unwrap();
+        let long = "x".repeat(MAX_LOGGED_MESSAGE + 100);
+        w.node_error(11_155_111, Some(&bumped), None, "speed_up", &long)
+            .unwrap();
+        w.node_error(
+            11_155_111,
+            None,
+            Some("run-test"),
+            "payment",
+            "nonce too low",
+        )
+        .unwrap();
+
+        let runs = vec!["run-test".to_string()];
+        let base = NewResponse {
+            re: "c2",
+            kind: "submit",
+            run_ids: &runs,
+            peer: Some("tester"),
+            ok: true,
+            code: "ok",
+            message: "sent 1 payment(s)",
+            data: &serde_json::json!({"txs": []}),
+        };
+        w.add_response(&base).unwrap();
+        let big = serde_json::json!({"blob": "y".repeat(MAX_LOGGED_DATA)});
+        w.add_response(&NewResponse {
+            re: "c3",
+            ok: false,
+            code: "refused",
+            message: "no",
+            data: &big,
+            ..base
+        })
+        .unwrap();
+
+        let r = Reader::open(&path).unwrap();
+        assert_eq!(
+            r.receipt_json(&hash).unwrap().as_deref(),
+            Some(raw.as_str())
+        );
+        assert_eq!(r.receipt_json(&bumped).unwrap(), None);
+        let errors = r.node_errors(&hash).unwrap();
+        assert_eq!(errors.len(), 1, "only the errors of this payment's hashes");
+        assert_eq!(errors[0].stage, "speed_up");
+        assert_eq!(errors[0].message.len(), MAX_LOGGED_MESSAGE, "bounded");
+        assert!(errors[0].at_utc.contains('-'));
+
+        let responses = r.responses(0).unwrap();
+        assert_eq!(responses.len(), 2);
+        assert_eq!(
+            (
+                responses[0].re.as_str(),
+                responses[0].code.as_str(),
+                responses[0].truncated
+            ),
+            ("c3", "refused", true),
+            "newest first; an oversized data is dropped, not cut"
+        );
+        assert_eq!(responses[1].run_ids, runs);
+        assert!(responses[1].ok && !responses[1].truncated);
+        let kept: Option<String> = r
+            .conn
+            .query_row("SELECT data FROM responses WHERE re = 'c3'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, None);
+    }
+
+    #[test]
+    fn a_v7_history_gains_the_v8_and_v9_tables() {
+        let path = temp_path("v7-to-v9");
+        drop(Writer::open(&path).unwrap());
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
+                 DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        }
+        let w = Writer::open(&path).unwrap();
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
+        drop(w);
+        assert!(
+            Reader::open(&path)
+                .unwrap()
+                .responses(5)
+                .unwrap()
+                .is_empty()
         );
     }
 }

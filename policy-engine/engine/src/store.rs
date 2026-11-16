@@ -52,6 +52,10 @@ pub struct Payee {
     pub tx_cap_wei: Option<U256>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly_cap_wei: Option<U256>,
+    /// The ENS name the address was looked up from when the payee was saved (D106). The
+    /// address is never looked up again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ens: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +186,11 @@ impl Data {
         self.payees.iter().find(|p| p.address == address)
     }
 
+    /// The payee saved from this ENS name (D106).
+    pub fn payee_by_ens(&self, ens: &str) -> Option<&Payee> {
+        self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
+    }
+
     pub fn never_ask(&self, key: &str) -> bool {
         self.never_ask.iter().any(|k| k == key)
     }
@@ -259,6 +268,13 @@ impl Data {
         }
         if let Some(p) = self.payee_by_address(payee.address) {
             bail!("{} is already saved as \"{}\"", p.address, p.name);
+        }
+        if let Some(p) = payee.ens.as_deref().and_then(|e| self.payee_by_ens(e)) {
+            bail!(
+                "{} is already saved as \"{}\"",
+                payee.ens.as_deref().unwrap_or_default(),
+                p.name
+            );
         }
         self.payees.push(payee);
         Ok(())
@@ -449,6 +465,7 @@ impl Store {
                 gas_used: 0,
                 gas_price_wei: None,
                 success: false,
+                raw: None,
             },
         )
     }
@@ -519,10 +536,22 @@ pub(crate) mod tests {
             address: Address::repeat_byte(b),
             tx_cap_wei: None,
             weekly_cap_wei: None,
+            ens: None,
         };
         d.add_payee(p("alice", 1)).unwrap();
         assert!(d.add_payee(p("alice", 2)).is_err());
         assert!(d.add_payee(p("bob", 1)).is_err());
+        // One ENS name, one payee: it is how a payment finds it (D106).
+        let mut carol = p("carol", 3);
+        carol.ens = Some("carol.eth".into());
+        d.add_payee(carol.clone()).unwrap();
+        assert_eq!(
+            d.payee_by_ens("carol.eth").map(|p| p.name.as_str()),
+            Some("carol")
+        );
+        let mut again = p("carol2", 4);
+        again.ens = carol.ens;
+        assert!(d.add_payee(again).is_err());
     }
 
     #[test]
@@ -579,6 +608,7 @@ pub(crate) mod tests {
                 address: Address::repeat_byte(0xa),
                 tx_cap_wei: Some(U256::from(1u64)),
                 weekly_cap_wei: None,
+                ens: None,
             })
             .unwrap();
         let id = s

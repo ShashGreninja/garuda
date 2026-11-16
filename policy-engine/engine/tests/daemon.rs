@@ -404,7 +404,14 @@ fn daemon_end_to_end() {
     {
         let mut store =
             policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
-        store.data.password_hash = Some(policy_engine::password::hash(POLICY_PASSWORD).unwrap());
+        // A hash from before the pepper (D104): it still works, and the daemon re-hashes it
+        // with the pepper the first time it is typed right.
+        use argon2::password_hash::PasswordHasher;
+        let legacy = argon2::Argon2::default()
+            .hash_password(POLICY_PASSWORD.as_bytes())
+            .unwrap()
+            .to_string();
+        store.data.password_hash = Some(legacy);
         store.save().unwrap();
     }
 
@@ -442,6 +449,39 @@ fn daemon_end_to_end() {
     assert!(ok);
     assert_eq!(data["address"], json!(payer));
     assert!(home.0.join(".foundry/keystores/savings").exists());
+    let saved = std::fs::read_to_string(home.0.join("state/store.json")).unwrap();
+    assert!(
+        saved.contains("pepper1:$argon2id$"),
+        "upgraded to a peppered hash"
+    );
+    assert!(home.0.join("state/pepper").exists());
+
+    // The `wallet` intent (D105): `add` only, the engine never creates a user's wallet.
+    let (_, code, _) =
+        done(c.submit(json!({"intent": "wallet", "action": "create", "name": "travel"})));
+    assert_eq!(code, "bad_request");
+    // A taken name is refused before anything is asked.
+    let (_, code, _) =
+        done(c.submit(json!({"intent": "wallet", "action": "add", "name": "savings"})));
+    assert_eq!(code, "exists");
+    // Add: the client picks the file (never the model); savings' keystore again is refused
+    // once its password shows which address it holds.
+    let again: Value =
+        serde_json::from_slice(&std::fs::read(home.0.join(".foundry/keystores/savings")).unwrap())
+            .unwrap();
+    let p = c.submit(json!({"intent": "wallet", "action": "add", "name": "copy"}));
+    let p = c.answer(&p, Answer::Yes);
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    assert!(matches!(prompt(&p), Prompt::KeystoreFile { wallet } if wallet == "copy"));
+    let p = c.answer(&p, Answer::Keystore { keystore: again });
+    assert!(matches!(prompt(&p), Prompt::KeystorePassword { .. }));
+    let (_, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    assert_eq!(code, "exists", "{data}");
+    // The model can't hand the engine a file: a path in the request is refused.
+    let (_, code, _) = done(c.submit(json!({
+        "intent": "wallet", "action": "add", "name": "copy", "keystore": "/etc/passwd"
+    })));
+    assert_eq!(code, "bad_request");
 
     // Reads are refused until allowed, and allowing needs the policy password.
     for q in [
@@ -603,6 +643,75 @@ fn daemon_end_to_end() {
         }),
     );
     assert_eq!(t["rows"][0], json!(["pay", "ok", 1, 1, 1]), "{t}");
+    // What the chain and the engine answered is kept (D103): the receipt, readable on `tx`
+    // and raw in `receipts`, and the `done` with the request it ran.
+    let lines = tx["receipt"].as_array().expect("receipt lines");
+    assert!(
+        lines[0].as_str().unwrap().starts_with("Mined in block ")
+            && lines[0].as_str().unwrap().ends_with(", succeeded."),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.as_str().unwrap().starts_with("Gas: 21,000 used"))
+    );
+    assert_eq!(tx["node_errors"], json!([]));
+    let (_, _, t) = done(c.query(Query::Sql {
+        sql: format!(
+            "SELECT count(*) FROM receipts WHERE tx_hash = '{hash}' AND length(raw) > 100"
+        ),
+    }));
+    assert_eq!(t["rows"][0], json!([1]), "{t}");
+    let (_, _, responses) = done(c.query(Query::Responses { limit: 1 }));
+    assert_eq!(responses[0]["kind"], "submit", "{responses}");
+    assert_eq!(responses[0]["code"], "ok");
+    assert_eq!(responses[0]["message"], "sent 1 payment(s)");
+    let (_, _, t) = done(
+        c.query(Query::Sql {
+            sql: "SELECT count(*) FROM responses s JOIN requests r \
+              ON s.run_ids = '[\"' || r.run_id || '\"]' \
+              WHERE r.intent = 'pay' AND s.data LIKE '%tx_hash%'"
+                .into(),
+        }),
+    );
+    assert_eq!(t["rows"][0], json!([1]), "{t}");
+
+    // ENS (D106). Anvil has no ENS, and a name is only looked up on Sepolia: an unsaved one
+    // is refused here, and so is saving one. A payee saved from a name pays from its kept
+    // address on any network, and the card says so.
+    let ens_pay = |who: &str| json!({"intent": "pay", "payer": "savings", "payees": [who], "amounts": ["0.001"]});
+    let (_, code, _) = done(c.submit(ens_pay("nobody.eth")));
+    assert_eq!(code, "unsupported");
+    let (_, code, _) = done(c.submit(json!({"intent": "config", "changes": [
+        {"change": "payee_add", "ens": "nobody.eth"}
+    ]})));
+    assert_eq!(code, "unsupported");
+    {
+        let mut store =
+            policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
+        let v = store
+            .data
+            .payees
+            .iter_mut()
+            .find(|p| p.name == "vinay")
+            .unwrap();
+        v.ens = Some("vinay.eth".into());
+        store.save().unwrap();
+    }
+    let p = c.submit(ens_pay("Vinay.eth"));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("expected a card, got {p:?}")
+    };
+    assert_eq!(card.payments[0].payee_name.as_deref(), Some("vinay"));
+    assert!(card.payments[0].saved, "the saved payee's caps apply");
+    assert!(
+        card.notes[0].starts_with("vinay.eth is the saved payee \"vinay\"")
+            && card.notes[0].contains("isn't looked up again"),
+        "{:?}",
+        card.notes
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
     // Stored once by content, readable only by the engine; the socket never gives the path.
     let sha = tx["attachments"][0]["sha256"].as_str().unwrap();
     assert_eq!(
@@ -696,29 +805,36 @@ fn daemon_end_to_end() {
         assert!(status.get(k).is_some(), "status lacks {k}: {status}");
     }
     assert_eq!(status["wallets"][0]["name"], "savings");
+    // Metadata is kept only for a request that ran (BUG-03), and SQL reads only its `user`
+    // ids (BUG-04): the refused swap left none; this status keeps 105 but not derived 604.
+    let (ok, _, _) = done(c.submit(json!({"intent": "status",
+        "meta": {"105": "what do i have", "604": "y"}})));
+    assert!(ok);
     let (ok, _, rows) = done(c.submit(json!({"intent": "insight",
         "sql": "SELECT meta_id, value FROM request_meta ORDER BY meta_id"})));
     assert!(ok, "{rows}");
-    assert_eq!(
-        rows["rows"],
-        json!([[105, "swap 0.1 eth to usdc"], [604, "x"]])
-    );
+    assert_eq!(rows["rows"], json!([[105, "what do i have"]]));
+    let (_, code, _) = done(c.submit(json!({"intent": "insight",
+        "sql": "SELECT meta_id, value FROM request_meta_derived"})));
+    assert_eq!(code, "refused");
     // `recent` gives back the prompt but never derived meta or results.
     let (_, _, recent) = done(c.query(Query::Recent {
         limit: 0,
         results: false,
     }));
-    let swap = recent
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["intent"] == "swap")
-        .unwrap();
-    assert_eq!(
-        swap["meta"],
-        json!({"105": "swap 0.1 eth to usdc"}),
-        "{swap}"
-    );
+    let find = |intent: &str| {
+        recent
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["intent"] == intent)
+            .cloned()
+            .unwrap()
+    };
+    let swap = find("swap");
+    assert_eq!(swap["meta"], json!({}), "{swap}");
+    let status = find("status");
+    assert_eq!(status["meta"], json!({"105": "what do i have"}), "{status}");
     let results = Query::Recent {
         limit: 1,
         results: true,
@@ -1128,6 +1244,16 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     assert!(!ok && code_ == "not_sent", "{code_} {data}");
     assert_eq!(data["txs"][0]["status"], "failed");
     assert_eq!(data["txs"][1]["status"], "not_sent");
+    // The answer says what the node said, and the hash it refused finds the payment and the
+    // node's error (D103), although the payment's row no longer holds that hash.
+    let (_, _, responses) = done(c.query(Query::Responses { limit: 1 }));
+    let message = responses[0]["message"].as_str().unwrap().to_string();
+    assert!(message.contains("the node refused 0x"), "{message}");
+    let refused = message.split("the node refused ").nth(1).unwrap()[..66].to_string();
+    let (ok, _, tx) = done(c.query(Query::Tx { hash: refused }));
+    assert!(ok, "{tx}");
+    assert_eq!(tx["transaction"]["status"], "abandoned", "{tx}");
+    assert_eq!(tx["node_errors"][0]["stage"], "payment", "{tx}");
     rpc(&[
         "anvil_setBalance",
         &payer.to_string(),

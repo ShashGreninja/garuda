@@ -1,4 +1,4 @@
-//! D105 end to end below the daemon: a JSON-RPC indexer on loopback (the real `curl` client
+//! D114 end to end below the daemon: a JSON-RPC indexer on loopback (the real `curl` client
 //! talks to it through `POLICY_INDEXER_URL`, no token, as on the indexer's own host), a real
 //! history database, and the answers `activity`, `history` (`query log`) and `insight`
 //! (`query sql`) give from it. The daemon calls the same `activity::sync` before a read.
@@ -126,6 +126,7 @@ fn engine_payment(db: &Path, n: u8, at: u64) {
     w.settle(
         &id,
         &policy_engine::types::Receipt {
+            raw: None,
             tx_hash: h(n),
             block: 120,
             gas_used: 21_000,
