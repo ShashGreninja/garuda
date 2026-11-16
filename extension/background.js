@@ -350,6 +350,12 @@ function onView(role, m) {
             if (!toHost({ type: "action", id: nid("x"), action: m.action, args: m.args })) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
             }
+        } else if (m.t === "admin" && m.op && typeof m.op === "object" && typeof m.op.op === "string") {
+            // Admin ops go to the engine as they are (D123); its prompts open the approval window.
+            setState({ steps: [] });
+            if (!toHost({ type: "admin", id: nid("x"), op: m.op })) {
+                pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
+            }
         } else if (m.t === "review") {
             if (state.prompt) openApprove();
         } else if (m.t === "s_new") {

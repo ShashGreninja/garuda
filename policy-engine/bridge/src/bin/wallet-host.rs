@@ -2,8 +2,10 @@
 //!
 //! This is the trust boundary of the extension (policy-engine D94, pipeline D6):
 //!
-//! - The browser side may only send `hello`, `user_text`, a short list of read `query`s and `answer`s
-//!   to prompts the engine has actually opened. It can never send `submit`, `sequence` or `admin`.
+//! - The browser side may send `hello`, `user_text`, a short list of read `query`s, `answer`s to
+//!   prompts the engine has actually opened, and `admin` ops, which go to the engine as they are
+//!   (D123): the engine asks for the policy password or an approval card where it does for the CLI.
+//!   It can never send `submit` or `sequence`; requests come from the pipeline, stamped here.
 //! - The pipeline (a child process: JSON lines on stdin and stdout, no socket, no network, no key)
 //!   turns `user_text` into requests. The host stamps `requested_at` and the channel meta itself
 //!   and submits them; nothing the page or the child wrote can set either.
@@ -473,6 +475,38 @@ fn submit_open(s: &mut Shared, re: &str, request: Value, intent: String, show: O
     }
 }
 
+/// The page's `admin` op, checked only for shape: an object whose `op` is a plain name. The engine
+/// validates the op and its fields and asks for the policy password or an approval card where it
+/// does for the CLI (D123).
+fn admin_op(m: &Value) -> Result<Value, &'static str> {
+    let op = m
+        .get("op")
+        .filter(|o| o.is_object())
+        .ok_or("an admin message needs an op object")?;
+    let name = op["op"].as_str().unwrap_or("");
+    if !(1..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    {
+        return Err("that admin op isn't valid");
+    }
+    Ok(op.clone())
+}
+
+/// Forward one admin op as the connection's single open request, so its prompts reach the page.
+fn admin_open(s: &mut Shared, re: &str, op: Value) {
+    s.n += 1;
+    let id = format!("s{}", s.n);
+    s.busy = Some(id.clone());
+    let name = op["op"].as_str().unwrap_or("").to_string();
+    to_chrome(
+        &json!({"type":"submitted","re":re,"id":id,"intent":format!("admin:{name}"),"show":null}),
+    );
+    if let Err(e) = send_engine(s, &json!({"type":"admin","id":id,"op":op})) {
+        log(&e);
+        s.busy = None;
+        notice(re, "Could not reach the wallet engine.");
+    }
+}
+
 fn handle_engine_line(line: &str, sh: &Sh) {
     let Ok(m) = serde_json::from_str::<Value>(line) else {
         log("dropped an engine line that is not JSON");
@@ -735,6 +769,23 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             };
             submit_open(&mut s, &id, request, intent, None);
         }
+        // Admin ops from the page go to the engine as they are (D123, superseding D119's ban).
+        "admin" => {
+            if s.busy.is_some() {
+                notice(&id, "Finish what is open first.");
+                return Ok(());
+            }
+            match admin_op(&m) {
+                Ok(op) => {
+                    log(&format!(
+                        "admin {} -> engine",
+                        clip(op["op"].as_str().unwrap_or(""), 32)
+                    ));
+                    admin_open(&mut s, &id, op);
+                }
+                Err(e) => notice(&id, e),
+            }
+        }
         "read" => {
             let req = match read_request(&m) {
                 Ok(r) => r,
@@ -869,6 +920,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_ops_are_checked_for_shape_only() {
+        let ok = admin_op(&json!({"type":"admin","op":{"op":"batch_mode","mode":"B"}})).unwrap();
+        assert_eq!(ok, json!({"op":"batch_mode","mode":"B"}));
+        assert!(admin_op(&json!({"op":{"op":"mandate_pause","payer":"savings","id":3}})).is_ok());
+        assert!(admin_op(&json!({"type":"admin"})).is_err());
+        assert!(admin_op(&json!({"op":"batch_mode"})).is_err());
+        assert!(admin_op(&json!({"op":{"op":""}})).is_err());
+        assert!(admin_op(&json!({"op":{"op":"Batch-Mode"}})).is_err());
+        assert!(admin_op(&json!({"op":{"op":"a".repeat(33)}})).is_err());
+    }
 
     #[test]
     fn ids() {

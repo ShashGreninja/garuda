@@ -34,7 +34,7 @@ Chrome side panel for the policy-engine wallet. It talks to `engine.sock` throug
 - `native-host/mock_pipeline.py`: a stand-in for the real pipeline, started by the host. It has no network, key or socket; the host makes the model call and stamps `requested_at` itself.
 - `ui.css`, `icons.js`, `theme.js`: the design system (lavender and emerald, light and dark), the icon set, and the early theme script that stops a flash of the wrong theme. `fonts/` holds Inter (SIL OFL, licence beside it) and `icons/` the toolbar icons. `design/` holds older static mocks.
 
-The host (`wallet-host`) only accepts `hello`, `user_text`, a short list of reads and answers to questions the engine has open. It never forwards `submit`, `sequence` or `admin` from the browser.
+The host (`wallet-host`) accepts `hello`, `user_text`, a short list of reads, answers to questions the engine has open, and `admin` ops. It passes admin ops to the engine unchanged (D123), and the engine asks for the policy password or an approval card where it would for the CLI. It never forwards `submit` or `sequence` from the browser.
 
 The WebSocket bridge no longer works with this panel; it is kept for other dev tools.
 
