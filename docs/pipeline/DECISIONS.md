@@ -53,3 +53,7 @@
 
 - **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
 - **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.
+
+### Policy engine D119: removed payees are retired (2026-11-16)
+- **Contract change, from the engine side:** `payee_remove` now retires a payee instead of deleting it. `status` gains a `retired` section and a `status` on each `payees` entry (`active` or `retiring`); see `PIPELINE-OUTPUT.md` 3.5. A retired name no longer resolves (`unknown_payee`), and a recurring request for a retiring payee is refused (`payee_retiring`).
+- **For the pipeline:** nothing it sends changes shape. It should not offer a retired name as a payee, and may read `retired` to tell the user who an address used to be (ISSUES row for the pipeline).

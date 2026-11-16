@@ -211,6 +211,17 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        cancel_due: (d.cancel_due.iter())
+                            .filter(|m| m.chain_id == chain_id)
+                            .filter_map(|m| {
+                                let payer = d.payers.iter().find(|p| p.address == m.payer)?;
+                                Some(engine_proto::DueCancel {
+                                    payer: payer.name.clone(),
+                                    id: m.id,
+                                    payee: m.payee.clone(),
+                                })
+                            })
+                            .collect(),
                     }
                 }
                 Err(e) => return c.done(&id, Err(e.into())),
@@ -581,6 +592,112 @@ fn duplicate_payees(data: &store::Data, req: &ConfigRequest) -> Result<(), Stop>
     Ok(())
 }
 
+/// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
+/// as a retiring payee waits for them (D119).
+pub fn retiring_mandates(
+    history: &storage::Writer,
+    chain_id: u64,
+    payee: Address,
+) -> Result<Vec<store::RetiringMandate>> {
+    let payee = format!("{payee:#x}");
+    let mut out = Vec::new();
+    for m in history.mandates(chain_id, None)? {
+        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+            continue;
+        }
+        let paid = history.cycles_paid(chain_id, &m.payer_address, m.mandate_id)?;
+        if paid >= m.count {
+            continue;
+        }
+        out.push(store::RetiringMandate {
+            chain_id,
+            payer: m.payer_address.parse()?,
+            id: m.mandate_id,
+            paid_at: paid,
+            count: m.count,
+            stop: m.count - paid > store::RETIRE_WAIT_CYCLES,
+        });
+    }
+    Ok(out)
+}
+
+/// The confirm line for a payee that retires once its mandates are done (D119).
+fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
+    let each: Vec<String> = live
+        .iter()
+        .map(|m| {
+            let left = m.count - m.paid_at;
+            if m.stop {
+                format!(
+                    "mandate #{} has {left} payments left, so it pays once more and the wallet then asks you to cancel it",
+                    m.id
+                )
+            } else {
+                format!("mandate #{} pays its last {left} payment(s) first", m.id)
+            }
+        })
+        .collect();
+    format!(
+        "Retire payee \"{name}\": {}. Until then it is retiring, and paying it by name needs the policy password.",
+        each.join("; ")
+    )
+}
+
+/// Retires each retiring payee whose mandates are done: ended, cancelled, paid in full, or,
+/// for one with more than `RETIRE_WAIT_CYCLES` left, paid once more since retiring began (that
+/// one is then due for the user's cancel). Drops due cancels whose mandate is no longer live.
+/// True when the store changed.
+pub fn settle_retiring(
+    data: &mut store::Data,
+    history: &storage::Writer,
+    now: u64,
+) -> Result<bool> {
+    let live = |chain_id: u64, payer: Address, id: u64| -> Result<Option<u32>> {
+        let payer = format!("{payer:#x}");
+        let row = (history.mandates(chain_id, Some(&payer))?.into_iter())
+            .find(|m| m.mandate_id == id)
+            .filter(|m| matches!(m.status.as_str(), "active" | "paused"));
+        let Some(m) = row else { return Ok(None) };
+        let paid = history.cycles_paid(chain_id, &payer, id)?;
+        Ok((paid < m.count).then_some(paid))
+    };
+    let mut done = Vec::new();
+    for p in &data.payees {
+        let Some(r) = &p.retiring else { continue };
+        let (mut waiting, mut cancels) = (false, Vec::new());
+        for m in &r.mandates {
+            match live(m.chain_id, m.payer, m.id)? {
+                None => {}
+                Some(paid) if m.stop && paid > m.paid_at => cancels.push(store::CancelDue {
+                    chain_id: m.chain_id,
+                    payer: m.payer,
+                    id: m.id,
+                    payee: p.name.clone(),
+                }),
+                Some(_) => waiting = true,
+            }
+        }
+        if !waiting {
+            done.push((p.name.clone(), cancels));
+        }
+    }
+    let mut changed = !done.is_empty();
+    for (name, cancels) in done {
+        data.retire(&name, now);
+        data.cancel_due.extend(cancels);
+    }
+    let mut keep = Vec::new();
+    for m in std::mem::take(&mut data.cancel_due) {
+        if live(m.chain_id, m.payer, m.id)?.is_some() {
+            keep.push(m);
+        } else {
+            changed = true;
+        }
+    }
+    data.cancel_due = keep;
+    Ok(changed)
+}
+
 /// Shows the proposed changes, asks yes/no, then the policy password when a change loosens
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
@@ -624,6 +741,34 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
                 "unknown_tag",
                 format!("there is no tag \"{t}\"; add it in the same request (tag_add)"),
             ));
+        }
+    }
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D119).
+    for change in &req.changes {
+        let crate::types::ConfigChange::PayeeRemove { name } = change else {
+            continue;
+        };
+        let Some(old) = store.data.payee_by_name(name) else {
+            continue;
+        };
+        let live = retiring_mandates(&history, ctx.net.chain_id, old.address)?;
+        if live.is_empty() {
+            continue;
+        }
+        if let Some(i) = new.retired.iter().rposition(|r| &r.name == name) {
+            new.retired.remove(i);
+        }
+        let mut kept = old.clone();
+        kept.retiring = Some(store::Retiring {
+            since: store::now(),
+            mandates: live.clone(),
+        });
+        new.payees.push(kept);
+        let text = retiring_line(name, &live);
+        if let Some(l) =
+            (lines.iter_mut()).find(|l| l.0.starts_with(&format!("Retire payee \"{name}\"")))
+        {
+            l.0 = text;
         }
     }
     let lines: Vec<ConfigLine> = lines
@@ -1016,6 +1161,11 @@ pub fn reconcile(
     if let Err(e) = recurring::scan(net, store, history) {
         eprintln!("recurring scan: {e:#}");
     }
+    match settle_retiring(&mut store.data, history, store::now()) {
+        Ok(true) => store.save()?,
+        Ok(false) => {}
+        Err(e) => eprintln!("retiring payees: {e:#}"),
+    }
     Ok(settled)
 }
 
@@ -1197,6 +1347,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            retiring: None,
         })
         .unwrap();
         let check = |changes| duplicate_payees(&d, &ConfigRequest { changes });

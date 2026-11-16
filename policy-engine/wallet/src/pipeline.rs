@@ -472,6 +472,10 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
+        // `--a` adds the retired ones (D119).
+        ["contacts", "--a" | "-a" | "--all"] => {
+            Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps", "retired"]}))
+        }
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
@@ -538,7 +542,7 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     (
         "/contacts",
         "contacts",
-        "saved contacts with their tags and caps",
+        "saved contacts with their tags and caps (--a adds retired ones)",
     ),
     (
         "/history",

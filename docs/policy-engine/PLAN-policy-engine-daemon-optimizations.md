@@ -1,11 +1,11 @@
-# Plan: `policy-engine-daemon-limits`
+# Plan: `policy-engine-daemon-optimizations`
 
-Three INADEQUACIES no other branch works on, picked by the user (2026-11-16). Branched from `TUI-fixes` (PR #49) because items 1 and 3 change the reworked wallet; its PR targets `policy-engine-daemon` once PR #49 is merged, so only this branch's commits are in it.
+Three INADEQUACIES no other branch works on, picked by the user (2026-11-16). `TUI-fixes` (PR #49) is merged into this branch because items 1 and 3 change the reworked wallet; once PR #49 is merged into `policy-engine-daemon`, this branch's PR shows only its own commits. Item 1 was first committed on `policy-engine-daemon-limits` and reverted there.
 
 | # | Item | Status |
 |---|---|---|
 | 1 | INADEQUACIES #53: executor re-sends get a speed (Economy / Normal / Express, picked on the setup card by click or Tab + arrows) and a ceiling (2x / 4x / 8x the first fee, never above 0.5% of the run's value); runs pending 30 min warn in `query mandates` (D118) | Done |
-| 2 | INADEQUACIES #13: payees are retired, never deleted; paying by name uses the active one; a payment to a retired address is flagged on the card; a retiring payee (live mandate) can be paid by name only with the policy password; an open-ended mandate retires after its next cycle, then a cancel card on the next connect (D119) | Planned |
+| 2 | INADEQUACIES #13: payees are retired, never deleted; paying by name uses the active one; a payment to a retired address is flagged on the card; a retiring payee (live mandate) can be paid by name only with the policy password; a mandate with more than 4 payments left pays once more, then its cancel card opens on the next connect (D119) | Done |
 | 3 | INADEQUACIES #68: the prompt-guard flag is kept by the engine (`strike` op, `ready.flagged`) for 24 h, cleared early with `/unflag` and the policy password (D120) | Planned |
 
 Left out on purpose: #61 (a 4-character policy password is intended for now), #20 and #48 (low impact).

@@ -150,6 +150,7 @@ fn offer_add(store: &mut Store, addr: Address, name: Option<&str>) -> Result<Opt
                 tx_cap_wei: prompt::ask_cap("Per-transaction cap")?,
                 weekly_cap_wei: prompt::ask_cap("Weekly cap (rolling 7 days)")?,
                 ens: None,
+                retiring: None,
             };
             admin::save_new_payee(store, payee.clone())?;
             Ok(Some(payee))
@@ -170,6 +171,7 @@ mod tests {
             tx_cap_wei: Some(U256::from(5u64)),
             weekly_cap_wei: Some(U256::from(9u64)),
             ens: None,
+            retiring: None,
         });
         d
     }

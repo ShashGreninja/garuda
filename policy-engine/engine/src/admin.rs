@@ -156,6 +156,7 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
                 tx_cap_wei: optional_eth(tx_cap)?,
                 weekly_cap_wei: optional_eth(weekly_cap)?,
                 ens: None,
+                retiring: None,
             };
             let saved = format!("Saved payee \"{}\" = {}", payee.name, payee.address);
             save_new_payee(&mut store, payee)?;
@@ -227,9 +228,11 @@ pub fn payee(cmd: PayeeCmd, path: &Path) -> Result<()> {
                 eprintln!("\"{name}\" has a cap, so removing it needs the policy password.");
                 password::check(&store)?;
             }
-            store.data.payees.remove(i);
+            // Kept as retired, never deleted (D119). The CLI doesn't read the mandates, so it
+            // retires at once; the daemon waits for a live mandate.
+            store.data.retire(&name, crate::store::now());
             store.save()?;
-            println!("Removed \"{name}\".");
+            println!("Retired \"{name}\": a payment to its address is flagged on the card.");
         }
     }
     Ok(())

@@ -61,11 +61,19 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                     tx_cap_wei: *tx_cap_wei,
                     weekly_cap_wei: *weekly_cap_wei,
                     ens: ens.clone(),
+                    retiring: None,
                 })?;
-                let from = ens
+                let mut from = ens
                     .as_deref()
                     .map(|e| format!(" (from {e}, kept as this address)"))
                     .unwrap_or_default();
+                if let Some(r) = data.retired_by_address(*address) {
+                    from.push_str(&format!(
+                        " (this address was \"{}\", retired {})",
+                        r.name,
+                        crate::batch::mandate::fmt_day((r.retired_at / 86_400) as i64)
+                    ));
+                }
                 (
                     format!(
                         "Add payee \"{name}\" = {address}{from}, per-tx cap {}, weekly cap {}",
@@ -100,13 +108,22 @@ pub fn preview(data: &Data, req: &ConfigRequest) -> Result<(Data, Lines, Vec<Str
                     loosens(old_tx, p.tx_cap_wei) || loosens(old_weekly, p.weekly_cap_wei),
                 )
             }
+            // A removed payee is retired, never deleted (D119). The daemon turns this into
+            // "retiring" when a live mandate still pays it.
             ConfigChange::PayeeRemove { name } => {
-                let i = (new.payees.iter())
-                    .position(|p| &p.name == name)
+                let p = (new.payees.iter())
+                    .find(|p| &p.name == name)
+                    .cloned()
                     .ok_or_else(|| anyhow!("no payee called \"{name}\""))?;
-                let p = new.payees.remove(i);
+                new.retire(name, crate::store::now());
                 let capped = p.tx_cap_wei.is_some() || p.weekly_cap_wei.is_some();
-                (format!("Remove payee \"{name}\" ({})", p.address), capped)
+                (
+                    format!(
+                        "Retire payee \"{name}\" ({}): kept as retired, and a payment to this address is flagged",
+                        p.address
+                    ),
+                    capped,
+                )
             }
             ConfigChange::TagAdd { name } => {
                 tags.push(name.clone());
@@ -147,6 +164,7 @@ mod tests {
             tx_cap_wei: Some(U256::from(10u64)),
             weekly_cap_wei: None,
             ens: None,
+            retiring: None,
         })
         .unwrap();
         d

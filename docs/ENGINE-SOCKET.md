@@ -63,7 +63,9 @@ The daemon also runs that settling pass by itself at start and every 5 minutes, 
 {"type":"done","re":"c2","ok":true,"code":"ok","message":"sent 1 payment(s)","data":{"txs":[{"payee_address":"0x...","status":"sent","tx_hash":"0x...","tag":"rent","tag_source":"suggested","summary":"Sent 0.01 ETH to vinay from savings on sepolia, for rent."}]}}
 ```
 
-`ready`: `network` and `chain_id` are the active network's (`chain_id` 0 when Ephemery's provider can't be reached: its ID is read from the provider), `rpc` its provider, `networks[]` every pinned network as `{name, rpc, rpcs[]}` (D92).
+`ready`: `network` and `chain_id` are the active network's (`chain_id` 0 when Ephemery's provider can't be reached: its ID is read from the provider), `rpc` its provider, `networks[]` every pinned network as `{name, rpc, rpcs[]}` (D92). `cancel_due[]`, absent when empty: mandates of retired payees on this network still to be cancelled, as `{payer, id, payee}`; the client offers each one's cancel card (D119).
+
+A `password` prompt with `reason` `a payee is retiring` asks for the policy password to pay, by name, a payee being retired while a mandate still pays it; `details` name the payees and `summary` is the payment's card. Clients show it as a refusal with a way through (D119).
 
 ### Prompts
 
@@ -101,7 +103,8 @@ Wrong policy passwords and wrong keystore passwords on an `approve` card count a
 | `declined` | The user said no or cancelled |
 | `wrong_password`, `weak_password`, `no_password`, `locked` | Password problems; nothing changed or was sent. `no_password`: none is set, and it is set only outside the socket (`policy-engine password set` as the engine user). `locked`: too many wrong guesses; the message says how long to wait |
 | `bad_request`, `bad_message`, `bad_version` | The request or line is invalid |
-| `duplicate_payee` | A `payee_add` names an address or a name that is already saved (and not removed earlier in the same request); refused before the confirm. `data`: the saved payee's `name` and `address` (D116) |
+| `duplicate_payee` | A `payee_add` names an address or a name that is already saved (and not removed earlier in the same request); refused before the confirm. `data`: the saved payee's `name` and `address` (D116). A retired payee's name or address doesn't count (D119) |
+| `payee_retiring` | A `recurring` request names a payee that is being retired while a mandate still pays it (D119) |
 | `unknown_payer`, `unknown_payee`, `unknown_tag`, `duplicate_payee`, `exists` | Name problems. A payee name must be saved first (a `config` request). `unknown_tag`: a `tag_link` to a tag that doesn't exist and isn't added in the same request (`history` filters never return it). `exists`: a wallet name or address already added (`payer_add`, `wallet`), a provider name taken (`rpc_add`) |
 | `stale` | `requested_at` is over 600 s old or over 60 s ahead of the engine's clock (D91); nothing ran |
 | `policy_denied` | Cedar said no, even with the password |

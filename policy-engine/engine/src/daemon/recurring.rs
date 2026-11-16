@@ -368,7 +368,11 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             .collect(),
         tags: Vec::new(),
     };
-    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    let (mut txs, ens_lines, retiring) = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    // A retiring payee gets no new mandate (D119).
+    if let Some(why) = retiring.first() {
+        return Err(stop("payee_retiring", why.clone()));
+    }
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {

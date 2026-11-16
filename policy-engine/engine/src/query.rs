@@ -415,10 +415,26 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "tag": r.linked_tag(p.address)?,
+                    "status": if p.retiring.is_some() { "retiring" } else { "active" },
                 }))
             })
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
+    }
+    // Retired payees are kept (D119); the client shows them on request.
+    if want("retired") {
+        let retired: Vec<Value> = (data.retired.iter())
+            .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "status": "retired",
+                    "retired_on": crate::batch::mandate::fmt_day((p.retired_at / 86_400) as i64),
+                })
+            })
+            .collect();
+        out.insert("retired".into(), Value::Array(retired));
     }
     Ok(Value::Object(out))
 }
@@ -775,6 +791,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            retiring: None,
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {
