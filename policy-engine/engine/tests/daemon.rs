@@ -1053,6 +1053,25 @@ fn daemon_end_to_end() {
         done(c.admin(Admin::BatchMode { mode: "C".into() })).1,
         "bad_request"
     );
+    // `ask` clears a saved mode, and the recurring method saves and clears the same way,
+    // both behind the policy password (D127).
+    for op in [
+        Admin::BatchMode { mode: "ask".into() },
+        Admin::RecurringMethod {
+            method: "batch_payer".into(),
+        },
+        Admin::RecurringMethod {
+            method: "ask".into(),
+        },
+    ] {
+        let p = c.admin(op);
+        assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+        assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    }
+    assert_eq!(
+        done(c.admin(Admin::RecurringMethod { method: "x".into() })).1,
+        "bad_request"
+    );
     let p = c.admin(Admin::BatchMode { mode: "a".into() });
     assert!(matches!(prompt(&p), Prompt::Password { .. }));
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);

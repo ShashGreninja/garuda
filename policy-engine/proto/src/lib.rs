@@ -168,10 +168,15 @@ pub enum Admin {
     /// Settles what the chain can answer, then asks about each payment still pending:
     /// `Yes` marks it not paid (the policy password), `No` leaves it.
     ClearPending,
-    /// Sets the saved batching mode for multi-payee payments: `A`, `B`, `B.1` or `B.2`.
-    /// Needs the policy password (D47).
+    /// Sets the saved batching mode for multi-payee payments: `A`, `B`, `B.1` or `B.2`, or
+    /// `ask` to clear it (the mode is asked before each card). Needs the policy password (D47).
     BatchMode {
         mode: String,
+    },
+    /// Sets how a recurring schedule is paid by default: `7702`, `batch_payer`, or `ask` to
+    /// clear it. Needs the policy password (D127).
+    RecurringMethod {
+        method: String,
     },
     /// Re-signs a pending transaction at its nonce with higher fees (keystore password on a
     /// card). `hash` is any hash the payment was sent under.
