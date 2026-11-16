@@ -103,7 +103,14 @@ fn u64_of(v: &Value) -> Option<u64> {
 /// Wei from a hex or decimal integer, or ETH when it has a decimal point.
 fn wei_of(v: &Value) -> Option<U256> {
     match v {
-        Value::Number(n) => n.as_u64().map(U256::from),
+        // serde_json reads an integer over u64 (about 18.4 ETH in wei) as f64. Its 53-bit
+        // mantissa keeps the amount to 1 part in 10^16 (a few thousand wei on 25 ETH), far
+        // better than dropping it; the indexer's documented form is a string, which is exact.
+        Value::Number(n) => n.as_u64().map(U256::from).or_else(|| {
+            n.as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0 && f.fract() == 0.0)
+                .map(|f| U256::from(f as u128))
+        }),
         Value::String(s) => {
             let s = s.trim();
             if let Some(h) = s.strip_prefix("0x") {
@@ -144,6 +151,12 @@ fn transfer(o: &serde_json::Map<String, Value>, token_list: bool) -> Option<Tran
     let from = field(o, &["from", "from_address", "fromAddress", "sender"]).and_then(addr_of)?;
     let to = field(o, &["to", "to_address", "toAddress", "recipient"]).and_then(addr_of);
     let token = field(o, &["token", "token_address", "tokenAddress"]).and_then(addr_of);
+    // An item that says it is a token transfer (`"kind": "token"` in `idx_addressActivity`'s
+    // mixed list) is one wherever it sits.
+    let token_list = token_list
+        || field(o, &["kind", "type"])
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.to_ascii_lowercase().contains("token"));
     let token = token.or_else(|| {
         // In a list of token transfers, the contract is the token.
         token_list
@@ -255,6 +268,13 @@ pub fn name_of(data: &Data, a: Address) -> Option<String> {
             (data.payers.iter().find(|p| p.address == a))
                 .map(|p| format!("{} (your wallet)", p.name))
         })
+}
+
+/// Every name the store gives an address, saved payees first: what `counterparty_name` holds.
+pub fn known_names(data: &Data) -> Vec<(Address, String)> {
+    (data.payees.iter().map(|p| (p.address, p.name.clone())))
+        .chain(data.payers.iter().map(|p| (p.address, p.name.clone())))
+        .collect()
 }
 
 /// A stored amount for a sentence: ETH, a token with known decimals, or raw units.
@@ -431,6 +451,7 @@ pub fn sync(
         None => anyhow::bail!("the indexer sent no chain id"),
     }
     let mut w = storage::Writer::open(db_path)?;
+    let names = known_names(data);
     let mut done = Vec::new();
     let mut more_anywhere = false;
     for (name, addr) in wallets {
@@ -439,13 +460,22 @@ pub fn sync(
             done.push(json!({"name": name, "address": addr, "skipped": true}));
             continue;
         }
-        let from = (w.chain_max_block(net.chain_id, *addr)?).map_or(0, |b| b.saturating_sub(REORG));
+        // Resume below the highest block a contiguous walk reached, not the highest stored:
+        // a fallback page stores the newest transfers and leaves a gap below them.
+        let through_key = format!("indexer_through:{}:{addr:#x}", net.chain_id);
+        let from = (w.meta(&through_key)?)
+            .and_then(|b| b.parse::<u64>().ok())
+            .map_or(0, |b| b.saturating_sub(REORG));
         let Fetched {
             transfers: found,
             more,
             contiguous,
         } = fetch_from(ix, &format!("{addr:#x}"), from)?;
         more_anywhere |= more;
+        let through = (found.iter())
+            .filter_map(|t| t.block)
+            .max()
+            .filter(|_| contiguous);
         let mut seen = BTreeSet::new();
         let rows: Vec<ChainTransfer> = found
             .into_iter()
@@ -460,14 +490,9 @@ pub fn sync(
                             None => "ETH".into(),
                             Some(_) => t.symbol.clone().unwrap_or_else(|| "token".into()),
                         },
-                        counterparty_name: {
-                            storage::counterparty_of(direction, t.from, t.to).and_then(|a| {
-                                (data.payees.iter().map(|p| (&p.name, p.address)))
-                                    .chain(data.payers.iter().map(|p| (&p.name, p.address)))
-                                    .find(|(_, x)| *x == a)
-                                    .map(|(n, _)| n.clone())
-                            })
-                        },
+                        counterparty_name: storage::counterparty_of(direction, t.from, t.to)
+                            .and_then(|a| names.iter().find(|(x, _)| *x == a))
+                            .map(|(_, n)| n.clone()),
                         tx_hash: t.hash,
                         from: t.from,
                         to: t.to,
@@ -495,6 +520,9 @@ pub fn sync(
                 .map(|to| (from, Some(to)))
         };
         w.replace_chain_transfers(net.chain_id, *addr, range, &rows)?;
+        if let Some(b) = through {
+            w.set_meta(&through_key, &b.to_string())?;
+        }
         w.set_meta(&key, &now.to_string())?;
         done.push(json!({"name": name, "address": addr, "from_block": from,
             "stored": rows.len(), "more": more}));
@@ -1089,6 +1117,56 @@ mod tests {
         assert!(s.more);
         assert_eq!(s.wallets[0]["more"], true);
         assert_eq!(stored(&db).len(), 4);
+    }
+
+    /// A fallback page holds the newest transfers only: once the indexer takes options
+    /// again, the next sync starts from where the last contiguous walk got (here, nowhere),
+    /// not from the fallback's highest block, so the older transfers are fetched.
+    #[test]
+    fn a_fallback_page_leaves_the_resume_point_alone() {
+        let db = Db::new("fallback-gap");
+        let mut ix = fake(items());
+        ix.old = true;
+        ix.items.borrow_mut().retain(|i| i["block"] == 96);
+        sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored(&db).len(), 1);
+        ix.old = false;
+        *ix.items.borrow_mut() = items();
+        sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        let last = ix.calls.borrow().last().unwrap().clone();
+        assert_eq!(last[1]["from_block"], 0);
+        assert_eq!(stored(&db).len(), 4);
+    }
+
+    /// `"kind": "token"` marks a token transfer in a mixed list, and an amount over u64 that
+    /// came as a JSON number is kept, not stored as 0.
+    #[test]
+    fn a_token_kind_and_a_big_number_are_read() {
+        let t = &transfers(&json!({"items": [
+            {"kind": "token", "contract": "0x4444444444444444444444444444444444444444",
+             "hash": h(1), "from": RAHUL, "to": SAVINGS, "value": "5", "block": 1},
+            {"kind": "tx", "hash": h(2), "from": RAHUL, "to": SAVINGS,
+             "value": 25_000_000_000_000_000_000f64, "block": 2},
+        ]}))[..];
+        assert_eq!(t[0].token, Some(Address::repeat_byte(0x44)));
+        assert_eq!(t[1].token, None);
+        assert_eq!(t[1].value, U256::from(25_000_000_000_000_000_000u128));
     }
 
     #[test]

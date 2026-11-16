@@ -455,7 +455,10 @@ CREATE INDEX IF NOT EXISTS ix_tx_hash_lower ON transactions (lower(tx_hash));
 /// chain's transfers the engine didn't send (received, or sent from another app with the
 /// same address). A chain row is the engine's own only on the sending wallet's side: when
 /// the engine pays one of the user's wallets, the receiving wallet's `in` row stays (D117).
-/// A chain row without a block time has `at` NULL, so no time range counts it (D117). What "how much did I spend" and "how many transactions" read. Created again
+/// A chain row without a block time has `at` NULL, so no time range counts it (D117). An
+/// engine row that never got past `pending` (or was marked `dropped` or `abandoned`) while the
+/// chain has the payment gives way to the chain row, so a payment the engine lost track of
+/// still counts once. What "how much did I spend" and "how many transactions" read. Created again
 /// on open whenever the stored definition differs, so an older database gets this one.
 const ALL_TRANSFERS: &str = r#"CREATE VIEW all_transfers AS
 SELECT 'engine' AS source, t.chain_id AS chain_id, t.payer_wallet_name AS wallet_name,
@@ -469,6 +472,9 @@ SELECT 'engine' AS source, t.chain_id AS chain_id, t.payer_wallet_name AS wallet
        (SELECT g.tag_id FROM transaction_tags g WHERE g.tx_id = t.tx_id
          ORDER BY g.is_primary DESC, g.tag_id LIMIT 1) AS tag
   FROM transactions t
+ WHERE t.status IN ('sent','confirmed','reverted')
+    OR NOT EXISTS (SELECT 1 FROM chain_transfers c2 WHERE c2.tx_hash = lower(t.tx_hash)
+                     AND c2.direction <> 'in' AND c2.wallet_address = lower(t.payer_address))
 UNION ALL
 SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_hash,
        c.counterparty_address, c.counterparty_name,
@@ -479,7 +485,8 @@ SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_h
        NULL
   FROM chain_transfers c
  WHERE NOT EXISTS (SELECT 1 FROM transactions t2 WHERE lower(t2.tx_hash) = c.tx_hash
-                     AND c.direction <> 'in' AND lower(t2.payer_address) = c.wallet_address);
+                     AND c.direction <> 'in' AND lower(t2.payer_address) = c.wallet_address
+                     AND t2.status IN ('sent','confirmed','reverted'));
 "#;
 
 /// An earlier sync stored each ETH transfer twice: once from the transaction and once from
@@ -1197,17 +1204,36 @@ impl Writer {
         Ok(n)
     }
 
-    /// The highest block stored for `wallet` on `chain_id`: where the next sync resumes.
-    pub fn chain_max_block(&self, chain_id: u64, wallet: Address) -> Result<Option<u64>> {
-        Ok(self
+    /// Sets every stored chain transfer's `counterparty_name` from `names` (the first name
+    /// for an address wins), and clears it where the address has none any more, so a payee
+    /// saved, renamed or removed after the transfer was synced reads right in `all_transfers`.
+    /// Only rows that differ are written.
+    pub fn name_chain_counterparties(&mut self, names: &[(Address, String)]) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let names: Vec<(String, &str)> = (names.iter())
+            .filter(|(a, _)| seen.insert(*a))
+            .map(|(a, n)| (hex(*a), n.as_str()))
+            .collect();
+        let tx = self
             .conn
-            .query_row(
-                "SELECT MAX(block_number) FROM chain_transfers
-                 WHERE chain_id = ?1 AND wallet_address = ?2",
-                params![chain_id as i64, hex(wallet)],
-                |r| r.get::<_, Option<i64>>(0),
-            )?
-            .map(|b| b as u64))
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (a, n) in &names {
+            tx.execute(
+                "UPDATE chain_transfers SET counterparty_name = ?1
+                  WHERE counterparty_address = ?2 AND counterparty_name IS NOT ?1",
+                params![n, a],
+            )?;
+        }
+        let known = vec!["?"; names.len()].join(",");
+        tx.execute(
+            &format!(
+                "UPDATE chain_transfers SET counterparty_name = NULL
+                  WHERE counterparty_name IS NOT NULL AND counterparty_address NOT IN ({known})"
+            ),
+            rusqlite::params_from_iter(names.iter().map(|(a, _)| a)),
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
@@ -2839,6 +2865,42 @@ mod tests {
             )
             .unwrap();
         assert_eq!(outs, 1, "the payment is counted once on the sending side");
+        // The engine's row is still pending: the mined chain row stands in for it, and gives
+        // way once the engine records the payment as sent.
+        let source = |w: &Writer| -> String {
+            w.conn
+                .query_row(
+                    "SELECT source FROM all_transfers WHERE direction = 'out' AND lower(tx_hash) = ?1",
+                    params![hash.to_lowercase()],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(source(&w), "chain");
+        w.conn
+            .execute(
+                "UPDATE transactions SET status = 'sent' WHERE tx_id = ?1",
+                params![id],
+            )
+            .unwrap();
+        assert_eq!(source(&w), "engine");
+
+        // Names follow the store: saved after the sync, then removed.
+        let name_of_out = |w: &Writer| -> Option<String> {
+            w.conn
+                .query_row(
+                    "SELECT counterparty_name FROM chain_transfers WHERE tx_hash = ?1",
+                    params![format!("0x{}", "01".repeat(32))],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(name_of_out(&w), None);
+        w.name_chain_counterparties(&[(travel, "trips".into()), (travel, "travel".into())])
+            .unwrap();
+        assert_eq!(name_of_out(&w).as_deref(), Some("trips"));
+        w.name_chain_counterparties(&[]).unwrap();
+        assert_eq!(name_of_out(&w), None);
 
         // Item 10: confirmed and reverted.
         let failed = w

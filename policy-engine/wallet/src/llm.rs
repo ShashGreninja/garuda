@@ -57,14 +57,6 @@ fn plain(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
 }
 
-/// `http://` only to this machine; anything else must be `https://`.
-fn local_url(url: &str) -> bool {
-    let host = (url.strip_prefix("http://"))
-        .and_then(|r| r.split('/').next())
-        .map(|h| h.rsplit_once(':').map_or(h, |(h, _)| h));
-    matches!(host, Some("127.0.0.1" | "localhost" | "[::1]"))
-}
-
 impl Llm {
     /// `WALLET_LLM=ollama` (or `local`): a local model, `WALLET_LLM_MODEL` (default
     /// `qwen3.5:9b`) at `WALLET_LLM_URL` (default Ollama's). Otherwise Groq: `GROQ_API_KEY`,
@@ -72,7 +64,7 @@ impl Llm {
     pub fn from_env() -> Option<Llm> {
         if matches!(env("WALLET_LLM").as_deref(), Some("ollama" | "local")) {
             let url = env("WALLET_LLM_URL").unwrap_or_else(|| OLLAMA_URL.into());
-            if !(url.starts_with("https://") || local_url(&url)) || !plain(&url) {
+            if !(url.starts_with("https://") || engine_proto::loopback(&url)) || !plain(&url) {
                 eprintln!("WALLET_LLM_URL must be https://, or http:// to 127.0.0.1 or localhost");
                 return None;
             }
@@ -351,8 +343,14 @@ fn parse(content: &str, payer: Option<&str>) -> Result<Reply> {
     if let Some(text) = v.get("chat") {
         let text = text.as_str().unwrap_or_default();
         // A small model sometimes writes the request inside its chat line ("use status: {...}").
-        // That is the answer, in the wrong place; it goes to the engine like any other.
+        // That is the answer, in the wrong place; it goes to the engine like any other. Only a
+        // read: a pay, recurring or config there may be a question ("did you mean {...}?"),
+        // and the user must see it rather than get an approval card they didn't ask for.
         if let Some(inner) = embedded_request(text)
+            && matches!(
+                inner["intent"].as_str(),
+                Some("status" | "history" | "insight" | "rate" | "activity")
+            )
             && let Ok(r) = request(&inner, payer)
         {
             return Ok(Reply::Submit(r));
@@ -646,12 +644,19 @@ mod tests {
 
     #[test]
     fn plain_http_only_to_this_machine() {
-        assert!(local_url("http://127.0.0.1:11434/v1/chat/completions"));
-        assert!(local_url("http://localhost:11434/v1/chat/completions"));
-        assert!(local_url("http://[::1]:11434/v1"));
-        assert!(!local_url("http://localhost.evil.example/v1"));
-        assert!(!local_url("http://10.0.0.5:11434/v1"));
-        assert!(!local_url(
+        assert!(engine_proto::loopback(
+            "http://127.0.0.1:11434/v1/chat/completions"
+        ));
+        assert!(engine_proto::loopback(
+            "http://localhost:11434/v1/chat/completions"
+        ));
+        assert!(engine_proto::loopback("http://[::1]:11434/v1"));
+        assert!(!engine_proto::loopback("http://localhost.evil.example/v1"));
+        assert!(!engine_proto::loopback("http://10.0.0.5:11434/v1"));
+        assert!(!engine_proto::loopback(
+            "http://127.0.0.1:11434.evil.example/"
+        ));
+        assert!(!engine_proto::loopback(
             "https://api.groq.com/openai/v1/chat/completions"
         ));
         assert!(!plain("http://127.0.0.1@evil/\"x"));
@@ -935,6 +940,14 @@ mod tests {
         // A real question back stays a question.
         assert!(matches!(
             reply(r#"{"chat":"How much should I send?"}"#, None),
+            Reply::Chat(_)
+        ));
+        // A payment inside a chat line may be a question: it stays one.
+        assert!(matches!(
+            reply(
+                r#"{"chat":"Did you mean {\"intent\":\"pay\",\"payees\":[\"vinay\"],\"amounts\":[\"5\"]}?"}"#,
+                None
+            ),
             Reply::Chat(_)
         ));
         // The bug report's list of expenditure, which the engine now takes.

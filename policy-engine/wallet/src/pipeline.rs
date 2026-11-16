@@ -206,7 +206,6 @@ pub fn is_command(text: &str) -> bool {
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
-            | ["activity" | "incoming" | "inbound", ..]
             | ["mandates"]
             | ["pause" | "resume" | "cancel", "mandate", ..]
             | ["revoke", "mandates", ..]
@@ -220,7 +219,23 @@ pub fn is_command(text: &str) -> bool {
             | ["rpc", ..]
             | ["recent" | "context"]
             | ["responses", ..]
-    ) || lower.starts_with('{')
+    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if activity_words(rest))
+        || lower.starts_with('{')
+}
+
+/// Every word is one [`activity`] reads. Anything else ("incoming payments this week") is a
+/// question for the model, which would otherwise lose the words the mock drops.
+fn activity_words(w: &[&str]) -> bool {
+    let mut i = 0;
+    while i < w.len() {
+        i += match (w[i], w.get(i + 1)) {
+            ("in" | "out" | "new" | "unsynced" | "missing", _) => 1,
+            ("wallet" | "with" | "from" | "since", Some(_)) => 2,
+            ("last", Some(n)) if n.parse::<u32>().is_ok() => 2,
+            _ => return false,
+        };
+    }
+    true
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
@@ -917,6 +932,10 @@ mod tests {
     #[test]
     fn activity_reads() {
         assert!(is_command("activity in new"));
+        assert!(is_command("incoming since 7d last 5 with rahul"));
+        // Words the mock would drop go to the model.
+        assert!(!is_command("incoming payments this week"));
+        assert!(!is_command("activity last week"));
         assert_eq!(
             interpret(
                 "activity in new wallet savings with rahul since 7d last 5",

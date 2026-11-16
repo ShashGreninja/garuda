@@ -152,17 +152,23 @@ pub fn aggregate_limit(sql: &str) -> Option<AggregateLimit> {
     if (1..from).any(|i| word(&toks[i]) == "select") {
         return None;
     }
+    // Only an ORDER BY says the LIMIT was meant to choose rows; without one, any LIMIT keeps
+    // the one row there is.
+    order?;
     let aggregate = (1..from).any(|i| {
-        AGGREGATES.contains(&word(&toks[i]).as_str())
+        let w = word(&toks[i]);
+        AGGREGATES.contains(&w.as_str())
             && toks.get(i + 1).is_some_and(|n| &sql[n.start..n.end] == "(")
+            // min(a, b) and max(a, b), with two or more arguments, are scalar functions.
+            && !(matches!(w.as_str(), "min" | "max") && {
+                let inner = toks[i + 1].depth + 1;
+                toks[i + 2..]
+                    .iter()
+                    .take_while(|t| t.depth >= inner)
+                    .any(|t| t.depth == inner && &sql[t.start..t.end] == ",")
+            })
     });
     if !aggregate {
-        return None;
-    }
-    // `LIMIT 1` alone keeps the one row there is: harmless. Any other limit, or one after an
-    // ORDER BY, was meant to choose rows.
-    let limit_text = sql[toks[limit].end..].trim().to_ascii_lowercase();
-    if order.is_none() && limit_text == "1" {
         return None;
     }
     Some(AggregateLimit {
@@ -425,15 +431,13 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_with_no_order_is_found_but_not_rewritten() {
-        let f = aggregate_limit("SELECT sum(amount_gwei) FROM all_transfers LIMIT 2").unwrap();
-        assert_eq!(f.rewrite, None);
-        assert!(f.message().contains("subquery"));
-    }
-
-    #[test]
     fn correct_queries_are_left_alone() {
         for q in [
+            // No ORDER BY: any LIMIT keeps the one row there is.
+            "SELECT count(*) FROM all_transfers LIMIT 10",
+            // Two-argument max is scalar.
+            "SELECT max(amount_gwei, 0) FROM all_transfers ORDER BY at DESC LIMIT 5",
+            "SELECT min(coalesce(amount_gwei, 0), 5) FROM all_transfers ORDER BY at LIMIT 2",
             // Already a subquery.
             "SELECT sum(amount_gwei) FROM (SELECT amount_gwei FROM all_transfers ORDER BY at DESC LIMIT 2)",
             // Grouped: LIMIT picks groups, as meant.

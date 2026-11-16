@@ -54,43 +54,6 @@ pub struct Indexer {
     next: AtomicU64,
 }
 
-/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: the indexer's own host. The
-/// same check as the wallet's `is_loopback` (PR #43): the host is the whole authority, so a
-/// URL with userinfo (`http://127.0.0.1:9301@evil.example/`, whose real host is
-/// `evil.example`) or a port that isn't digits is not loopback.
-fn loopback(url: &str) -> bool {
-    let Some(rest) = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.contains('@') {
-        return false;
-    }
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(inner) => match inner.split_once(']') {
-            Some((h, "")) => (h, None),
-            Some((h, tail)) => match tail.strip_prefix(':') {
-                Some(p) => (h, Some(p)),
-                None => return false,
-            },
-            None => return false,
-        },
-        None => match authority.split_once(':') {
-            Some((h, p)) => (h, Some(p)),
-            None => (authority, None),
-        },
-    };
-    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-    port_ok
-        && matches!(
-            host.to_ascii_lowercase().as_str(),
-            "127.0.0.1" | "localhost" | "::1"
-        )
-}
-
 /// The first of `names` that is set, checked as a token.
 fn token_any(names: &[&str]) -> Result<Option<Zeroizing<String>>> {
     for n in names {
@@ -131,7 +94,7 @@ impl Indexer {
             }
             _ => DEFAULT_URL.to_string(),
         };
-        let local = loopback(&url);
+        let local = engine_proto::loopback(&url);
         if !url.starts_with("https://") && !local {
             bail!(
                 "POLICY_INDEXER_URL must be https (plain http only to 127.0.0.1 or localhost): the request carries the access token"
@@ -189,7 +152,7 @@ impl Source for Indexer {
                 "--max-filesize",
                 &MAX_BODY.to_string(),
                 "--proto",
-                if loopback(&self.url) {
+                if engine_proto::loopback(&self.url) {
                     "=http,https"
                 } else {
                     "=https"
@@ -292,19 +255,25 @@ mod tests {
 
     #[test]
     fn only_a_loopback_url_may_be_plain_http() {
-        assert!(loopback("http://127.0.0.1:9301"));
-        assert!(loopback("http://localhost/"));
-        assert!(loopback("http://[::1]:9301/x"));
-        assert!(!loopback("http://127.0.0.1.evil.example/"));
-        assert!(!loopback("http://localhost.evil.example:9301"));
-        assert!(!loopback(DEFAULT_URL));
+        assert!(engine_proto::loopback("http://127.0.0.1:9301"));
+        assert!(engine_proto::loopback("http://localhost/"));
+        assert!(engine_proto::loopback("http://[::1]:9301/x"));
+        assert!(!engine_proto::loopback("http://127.0.0.1.evil.example/"));
+        assert!(!engine_proto::loopback(
+            "http://localhost.evil.example:9301"
+        ));
+        assert!(!engine_proto::loopback(DEFAULT_URL));
         // Userinfo: the host is evil.example, and the access headers would go there in clear.
-        assert!(!loopback("http://127.0.0.1:9301@evil.example/"));
-        assert!(!loopback("http://localhost@evil.example"));
-        assert!(!loopback("http://127.0.0.1:x@evil.example:80/"));
-        assert!(!loopback("http://127.0.0.1:/"));
-        assert!(!loopback("http://[::1]x/"));
-        assert!(loopback("http://LOCALHOST:9301/?q=1"));
+        assert!(!engine_proto::loopback(
+            "http://127.0.0.1:9301@evil.example/"
+        ));
+        assert!(!engine_proto::loopback("http://localhost@evil.example"));
+        assert!(!engine_proto::loopback(
+            "http://127.0.0.1:x@evil.example:80/"
+        ));
+        assert!(!engine_proto::loopback("http://127.0.0.1:/"));
+        assert!(!engine_proto::loopback("http://[::1]x/"));
+        assert!(engine_proto::loopback("http://LOCALHOST:9301/?q=1"));
     }
 
     #[test]

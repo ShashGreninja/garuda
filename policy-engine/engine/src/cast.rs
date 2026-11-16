@@ -181,13 +181,11 @@ pub fn check_payment_gas(
 
 /// Whether `who` has code on `net` (a contract, or an EOA delegated with EIP-7702).
 fn has_code(net: &Network, who: alloy_primitives::Address) -> Result<bool> {
-    let out = cast(net, &["code", &who.to_string()])?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let hex = text.trim().trim_start_matches("0x");
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("cast code returned {:?}", text.trim());
-    }
-    Ok(!hex.is_empty())
+    let chain = crate::batch::chain::Chain {
+        net,
+        keys: crate::batch::chain::Keys::User,
+    };
+    Ok(!chain.code(who)?.is_empty())
 }
 
 /// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
