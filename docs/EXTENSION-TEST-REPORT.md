@@ -141,6 +141,11 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 - The system daemon's `/etc/policy-engine/env` is empty, so the real daemon has no indexer token (`CF_ID`, `CF_SECRET`); `activity` there answers `indexer_unavailable`. The token is in `~/.config/ef-wallet/indexer.env` (mode 600).
 - The Groq key and the indexer token were pasted in chat; rotate them if that matters.
 
+### E18. The chain indexer fails now and then with HTTP 520 or 530 (Low)
+- **Seen (2026-11-17, after the last commit):** 1 of 3 `activity` reads through the host got `indexer_unavailable: the indexer answered HTTP 520`, and the engine's background sync logged `HTTP 530`. The same requests sent with `curl` a minute later, and the other 2 reads, answered 200 with the wallet's transfers.
+- **Cause:** Cloudflare in front of `https://rpc.tanishq.fyi/apps/indexer/` (520: the origin gave a bad answer; 530: the origin couldn't be reached). Not the engine or the host.
+- **Fix:** retry an `activity` read once on 52x before answering `indexer_unavailable`; the background sync already waits 60 s (D118).
+
 ## 4. Not tested
 - Speed up and cancel on a payment that is really stuck (Ephemery mines within a block).
 - Going over a **weekly** cap with the policy password on Ephemery (the test amounts stayed under it; the per-payment cap override was tested, B21).
