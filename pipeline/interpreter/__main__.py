@@ -6,6 +6,10 @@ Logs go to stderr through the redacting logger. stdout carries only the result.
 """
 from __future__ import annotations
 
+from ..core.nodump import no_dump
+
+no_dump()
+
 import json
 import sys
 

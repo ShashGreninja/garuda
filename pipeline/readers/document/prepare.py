@@ -117,7 +117,7 @@ def run_reader(module: str, job: dict, name: str, timeout: float, what: str) -> 
     """Run a reader child process (`python -m <module>`, `job` as JSON on stdin) and trust only
     its last JSON line. Any failure becomes a blocked result for `name`."""
     try:
-        proc = subprocess.run([sys.executable, "-m", module], input=json.dumps(job), text=True,
+        proc = subprocess.run([sys.executable, "-I", "-m", module], input=json.dumps(job), text=True,
                               capture_output=True, timeout=timeout, cwd=str(REPO_ROOT))
     except subprocess.TimeoutExpired:
         return _blocked(name, f"reading it took longer than {int(timeout)} s")

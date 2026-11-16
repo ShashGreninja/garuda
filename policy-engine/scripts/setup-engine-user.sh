@@ -9,7 +9,9 @@
 #   dev     your login is in pe-clients, so anything you run can open the socket; reads wait
 #           for `allow reads`. The default on a first install, and what `cargo build` needs.
 #   setgid  wallet is setgid pe-clients and only you may run it; your login leaves the group;
-#           the pipeline is root-owned under /opt/ef-pipeline; reads are open.
+#           the pipeline is installed root-owned under /opt/ef-pipeline (needs uv and network
+#           access: Python 3.14, the pipeline's packages, Chromium and the injection model);
+#           reads are open.
 # Without --mode it keeps the installed mode, so a re-run never switches by accident.
 set -euo pipefail
 
@@ -29,6 +31,7 @@ PIPELINE=/opt/ef-pipeline
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN=$HERE/../target/release
 HUMAN_HOME=$(getent passwd "$HUMAN" | cut -d: -f6)
+REPO=$(cd "$HERE/../.." && pwd)
 CAST_BIN=${1:-$HUMAN_HOME/.foundry/bin/cast}
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }
@@ -44,6 +47,44 @@ if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
   echo "setfacl not found: install the acl package (setgid mode limits wallet to $HUMAN with an ACL)" >&2
   exit 1
 fi
+UV=
+if [[ $MODE == setgid ]]; then
+  for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
+    if [[ -n $c && -x $c ]]; then UV=$c; break; fi
+  done
+  [[ -n $UV ]] || { echo "uv not found: setgid mode installs the pipeline with it (https://docs.astral.sh/uv/)" >&2; exit 1; }
+  [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
+    { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+fi
+
+# The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
+# checkout in $PIPELINE/app, installed editable (it reads schemas/ beside its code) into
+# $PIPELINE/venv, with an interpreter, Chromium and the injection model under $PIPELINE too.
+# The wallet starts only $PIPELINE/venv/bin/python, and only if every path up to / is
+# root-owned and not group- or other-writable.
+install_pipeline() {
+  local app=$PIPELINE/app py=$PIPELINE/venv/bin/python
+  install -d -o root -g root -m 0755 "$PIPELINE" "$app"
+  rm -rf "$app/pipeline" "$app/schemas" "$app/pipeline-outputs"
+  cp -r "$REPO/pipeline" "$REPO/schemas" "$app/"
+  if [[ -d $REPO/pipeline-outputs ]]; then cp -r "$REPO/pipeline-outputs" "$app/"; fi
+  rm -rf "$app/pipeline/injection/models"
+  find "$app" -name __pycache__ -prune -exec rm -rf {} +
+  for f in pyproject.toml README.md; do
+    if [[ -f $REPO/$f ]]; then install -o root -g root -m 0644 "$REPO/$f" "$app/$f"; fi
+  done
+  # Python itself under $PIPELINE, not in root's home, so the user can run it.
+  export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
+  [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
+  if [[ -f $REPO/uv.lock ]]; then
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes) >"$app/requirements.lock"
+    "$UV" pip install --python "$py" -r "$app/requirements.lock"
+  fi
+  "$UV" pip install --python "$py" -e "$app"
+  PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
+  INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
+  rm -rf "$PIPELINE/.uv-cache"
+}
 
 # 1. The engine user, and the group allowed to open its socket.
 getent group "$GROUP" >/dev/null || groupadd --system "$GROUP"
@@ -82,11 +123,12 @@ if [[ $MODE == setgid ]]; then
   # The ACL lets only you run it; others on this machine can't, so they can't connect.
   install -o root -g "$GROUP" -m 2750 "$BIN/wallet" "$WALLET"
   setfacl -m "u:$HUMAN:rx" "$WALLET"
-  # The pipeline runs as you with the pe-clients group. Root owning every file is what stops
-  # anything you run, the pipeline included, from rewriting it.
-  install -d -o root -g root -m 0755 "$PIPELINE"
+  # The pipeline runs as you, without pe-clients (the wallet drops the group before it starts
+  # it) and inside Landlock. Root owning every file is what stops anything you run, the
+  # pipeline included, from rewriting it.
+  install_pipeline
   chown -hR root:root "$PIPELINE"
-  chmod -R go-w "$PIPELINE"
+  chmod -R go-w,a+rX "$PIPELINE"
   engine access-mode setgid
 else
   engine access-mode dev
@@ -101,8 +143,9 @@ if [[ $MODE == setgid ]]; then
   STEP1="Log out of every session, or reboot. Sessions started before this keep the $GROUP
      group and can still open the socket directly, now with reads open."
   STEP4="
-  4. Install the pipeline (not in the repo yet) as root under $PIPELINE, code and venv, then
-     run this script again so every file there is root-owned and writable by root only.
+  4. The pipeline is installed under $PIPELINE from this checkout. After pulling pipeline
+     changes, run this script again to reinstall it. The wallet talks to a local Ollama
+     (PLLM_MODEL / QLLM_MODEL, default qwen2.5:7b-instruct) at OLLAMA_HOST.
   Back to dev mode: sudo $0 --mode dev"
 else
   STEP1="Log out and back in, so $HUMAN is in the $GROUP group."

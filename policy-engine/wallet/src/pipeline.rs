@@ -1,7 +1,7 @@
-//! The pipeline seam. `interpret` turns what the user typed into one thing to do. This is a
-//! rule-based **mock**: the real pipeline (an LLM reading text and documents) replaces it
-//! and must produce the same replies: pipeline outputs (docs/PIPELINE-OUTPUT.md) to submit,
-//! SQL written from `query schema` for analytics, and admin requests.
+//! The mock pipeline. `interpret` turns what the user typed into one thing to do with fixed
+//! rules. It answers first; what it doesn't understand (`Unknown`, or a `Chat` hint) goes to
+//! the real pipeline child when one runs (`helper.rs`, docs/PIPELINE-STDIO.md), whose
+//! replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
 pub enum Reply {
-    /// Something to tell the user.
+    /// Something to tell the user: from the mock, a hint on what to say instead.
     Chat(String),
+    /// The mock didn't understand it at all.
+    Unknown,
     /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
     Submit(Value),
     /// Several pipeline outputs from one prompt that depend on each other, run in order by
@@ -152,7 +154,7 @@ fn decimal(s: &str) -> Option<i128> {
     Some(if neg { -v } else { v })
 }
 
-pub const HELP: &str = "Try:
+pub const HELP: &str = "Try these (anything else goes to the pipeline, a local model, when it runs):
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
   request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
@@ -170,7 +172,8 @@ pub const HELP: &str = "Try:
   revoke mandates [from savings]
   fund [deposit 0.1] [gas 0.01] [from savings]   withdraw [0.1|all] [and gas] [from savings]
   rotate executor [from savings]   calibrate
-  attach ~/invoice.csv      (stored with the next payment)   detach
+  attach ~/invoice.pdf      (the pipeline checks and reads it; a payment it names stores it)
+  detach (forget attached files)   safety easy|medium|hard   (how strict the document checks are)
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
@@ -227,6 +230,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
             match one(p, default_payer) {
                 Reply::Submit(request) => parts.push(Item::Request(request)),
+                Reply::Unknown => return Reply::Unknown,
                 Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
                 _ => return Reply::Chat(format!("\"{p}\": only requests can be parts")),
             }
@@ -249,6 +253,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
                 request,
                 attachments: vec![],
             }),
+            Reply::Unknown => return Reply::Unknown,
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
             _ => {
                 return Reply::Chat(format!(
@@ -468,7 +473,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
-        _ => Reply::Chat(format!("I didn't get that.\n{HELP}")),
+        _ => Reply::Unknown,
     }
 }
 
@@ -964,10 +969,11 @@ mod tests {
         for text in ["please allow reads for me", "pay vinay 0.01"] {
             assert!(!is_command(text), "{text}");
         }
-        assert!(matches!(
-            interpret("what's the weather", None),
-            Reply::Chat(_)
-        ));
+        assert_eq!(interpret("what's the weather", None), Reply::Unknown);
+        assert_eq!(
+            interpret("pay vinay 0.01 & what's the weather", Some("savings")),
+            Reply::Unknown
+        );
         assert_eq!(
             interpret("add wallet savings /tmp/Key", None),
             Reply::AddWallet {

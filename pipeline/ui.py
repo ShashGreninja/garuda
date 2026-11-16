@@ -1,12 +1,12 @@
-"""How the pipeline talks to the person, for the gate and the engine client.
+"""How the pipeline talks to the person, for the session and the gate.
 
-`UI` is the interface; `TerminalUI` is the CLI; tests use `ScriptedUI`. Everything
-shown comes from code or from the engine's own fields, never from a model, except
-the P-LLM's chat reply, which `say()` prints labelled as the assistant.
+`UI` is the interface; `RelayUI` sends it to the wallet over stdout (docs/PIPELINE-STDIO.md
+section 4); tests use `ScriptedUI`. Everything shown comes from code, never from a model,
+except the P-LLM's chat reply, which goes back as `reply{chat}` and the wallet labels it.
+The pipeline never asks for a password: `secret` exists only so the protocol stays one shape.
 """
 from __future__ import annotations
 
-import getpass
 import json
 from typing import Protocol
 
@@ -19,44 +19,44 @@ class UI(Protocol):
     def show(self, title: str, data: object) -> None: ...
 
 
-class TerminalUI:
+def as_text(data: object) -> str:
+    return data if isinstance(data, str) else json.dumps(data, indent=2, ensure_ascii=False)
+
+
+class RelayUI:
+    """The `UI` over the wallet pipe. `channel` is serve.Channel: `send(msg)` and
+    `ask(msg) -> value` (sends the line with a fresh `p` id and waits for its `answer`)."""
+
+    def __init__(self, channel):
+        self.channel = channel
+
     def say(self, text: str) -> None:
-        print(text)
-
-    def confirm(self, question: str, lines: list[str]) -> bool:
-        print(question)
-        for ln in lines:
-            print(f"  - {ln}")
-        try:
-            return input("Continue? [y/N] ").strip().lower() in ("y", "yes")
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return False
-
-    def choose(self, question: str, options: list[str]) -> int | None:
-        print(question)
-        for i, opt in enumerate(options, start=1):
-            print(f"  {i}. {opt}")
-        try:
-            raw = input(f"Pick 1-{len(options)} (or 'cancel'): ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return None
-        if raw.isdigit() and 1 <= int(raw) <= len(options):
-            return int(raw) - 1
-        return None
-
-    def secret(self, prompt: str) -> str | None:
-        try:
-            value = getpass.getpass(prompt + " (empty to cancel): ")
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return None
-        return value or None
+        self.channel.send({"type": "ui", "kind": "say", "text": str(text)})
 
     def show(self, title: str, data: object) -> None:
-        print(f"== {title} ==")
-        print(data if isinstance(data, str) else json.dumps(data, indent=2, ensure_ascii=False))
+        self.channel.send({"type": "ui", "kind": "show", "title": str(title), "text": as_text(data)})
+
+    def confirm(self, question: str, lines: list[str]) -> bool:
+        value = self.channel.ask({"type": "ui", "kind": "confirm", "question": str(question),
+                                  "lines": [str(ln) for ln in lines]})
+        return value is True
+
+    def choose(self, question: str, options: list[str]) -> int | None:
+        value = self.channel.ask({"type": "ui", "kind": "choose", "question": str(question),
+                                  "options": [str(o) for o in options]})
+        ok = isinstance(value, int) and not isinstance(value, bool) and 0 <= value < len(options)
+        return value if ok else None
+
+    def secret(self, prompt: str) -> str | None:
+        raise RuntimeError("the pipeline never asks for a secret: passwords stay in the wallet")
+
+    def fallback(self, role: str, failed: dict, error: str, fallback: dict) -> str:
+        """`ModelGateway`'s ask_fallback: the user picks once / always / never."""
+        def pick(b):
+            return {"backend": str((b or {}).get("backend", "")), "model": str((b or {}).get("model", ""))}
+        value = self.channel.ask({"type": "ui", "kind": "fallback", "role": str(role), "failed": pick(failed),
+                                  "error": str(error)[:300], "fallback": pick(fallback)})
+        return value if value in ("once", "always", "never") else "never"
 
 
 class ScriptedUI:
@@ -89,4 +89,4 @@ class ScriptedUI:
         self.shown.append((title, data))
 
 
-__all__ = ["ScriptedUI", "TerminalUI", "UI"]
+__all__ = ["RelayUI", "ScriptedUI", "UI", "as_text"]

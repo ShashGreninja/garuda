@@ -4,7 +4,7 @@ Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from
 
 | File | What |
 |---|---|
-| [RUN-E2E.md](RUN-E2E.md) | Run the whole system yourself: anvil + policy-engine daemon + pipeline (`pipeline/scripts/e2e.sh`) |
+| [RUN-E2E.md](RUN-E2E.md) | Run the whole system yourself: anvil + policy-engine daemon + the wallet, with the pipeline as its child (`policy-engine/scripts/demo.sh`) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The whole system: flow of one message, layout, configuration, how to run it |
 | [PLLM.md](PLLM.md) | The planner model: what it sees, what it returns, its prompt |
 | [INTERPRETER.md](INTERPRETER.md) | The program language, values and provenance, limits, the separate process and its JSON protocol |
@@ -12,10 +12,10 @@ Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from
 | [DOCUMENT-SAFETY.md](DOCUMENT-SAFETY.md) | Line tags, the risk score S, the easy/medium/hard levels, the report, meta 405/601/604/605 |
 | [QLLM-AND-DOCUMENTS.md](QLLM-AND-DOCUMENTS.md) | Document parsing (OCR + prompt-injection scan) and the quarantined extractor |
 | [GATE.md](GATE.md) | The release gate: trust rules per field, picks, grounding, envelope and meta |
-| [ENGINE-LAYER.md](ENGINE-LAYER.md) | The socket client for the policy-engine daemon and how prompts reach the user |
+| [ENGINE-LAYER.md](ENGINE-LAYER.md) | Engine reads relayed by the wallet, and how released requests go back to it |
 | [SECURITY.md](SECURITY.md) | Trust model, what is protected and what is not |
 | [TESTING.md](TESTING.md) | Test suites, how to run them, results of this branch |
 | [WEB.md](WEB.md) | Web pages: finding addresses, fetch rules, the browser check, lines, the decision, measurements |
 | [PASTE.md](PASTE.md) | Pasted text: detection, routing, lines, the decision |
-| [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) | For whoever builds a front end: entry points, UI moments, data, a checklist |
+| [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) | For whoever builds a front end: `pipeline.serve` and its messages, UI moments, a checklist |
 | [CHANGES.md](CHANGES.md) | What was added, removed and imported compared with `f0101_base_pipeline` |

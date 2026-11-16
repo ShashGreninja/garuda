@@ -2,7 +2,7 @@
 
 Goal: type `pay 2 eth to alice` in the pipeline CLI and see a real transaction on a local anvil chain (then Sepolia), going through the policy engine's caps, approval screen and keystore signing.
 
-**Reference only.** Branch `f0101_pllm` doesn't do an end-to-end run and doesn't touch `policy-engine/`; it tests the pipeline against a fake engine ([PLAN-f0101_pllm.md](PLAN-f0101_pllm.md) section 10.1). This file records what a full run would need, for whoever does it later.
+**Superseded:** the pipeline now runs only as the `wallet`'s child; see [new/RUN-E2E.md](new/RUN-E2E.md). **Reference only.** Branch `f0101_pllm` doesn't do an end-to-end run and doesn't touch `policy-engine/`; it tests the pipeline against a fake engine ([PLAN-f0101_pllm.md](PLAN-f0101_pllm.md) section 10.1). This file records what a full run would need, for whoever does it later.
 
 Nothing here changes `policy-engine/` code. Section 5 lists engine changes that would help later; each needs the engine owners' agreement.
 

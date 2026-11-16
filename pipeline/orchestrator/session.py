@@ -1,7 +1,7 @@
 """Per-session objects that never enter the LangGraph state or a model prompt.
 
 The vault (token -> address), the attached files, web pages and pastes, the engine
-connection and the UI live here. The graph state holds only masked text and small outcomes.
+reads (through the wallet) and the UI live here. The graph state holds only masked text and small outcomes.
 
 Documents, web pages and pastes are all checked as soon as they come in (a document when
 it is attached; a web page or paste when the message holding it is sent): extract ->
@@ -23,6 +23,7 @@ from ..core.models import ModelGateway
 from ..core.security import secrets
 from ..core.security.vault import Vault
 from ..engine.client import EngineClient
+from ..gate.release import Released
 from ..interpreter.job import run_subprocess
 from ..pllm.planner import Planner, PlannerContext
 from ..readers.document.decide import LEVELS
@@ -76,6 +77,9 @@ class Session:
     user_texts: list[str] = field(default_factory=list)       # masked, for the gate's grounding checks
     requested_at: int = 0
     context: PlannerContext | None = None                     # this turn's engine context (names only)
+    released: Released | None = None                          # this turn's gate result, for serve.py's reply
+    notes: list[str] = field(default_factory=list)            # engine answers (`note`) for the next turn's memory
+    config: dict | None = None                                # the wallet's model settings (PIPELINE-STDIO section 5)
     _browser_ready: bool = False
     _pastes: int = 0
 
@@ -156,20 +160,22 @@ class Session:
             raise PipelineError("E_CANCELLED")
         self.documents[handle] = prepared
 
-    def attach(self, path: str | Path) -> str:
+    def attach(self, path: str | Path, name: str | None = None) -> str:
         """Prepare a file now (extract, injection check, safety decision), show the report,
         ask when the decision says so, and keep only what may be read. Raises when the
-        document is blocked or the user says no; then nothing from it is ever used."""
+        document is blocked or the user says no; then nothing from it is ever used.
+        `name`: the file's original name for messages (the wallet copies it into TMPDIR first)."""
         p = Path(path).expanduser()
+        name = name or p.name
         if not p.is_file():
-            raise PipelineError("E_DOCUMENT_BLOCKED", name=p.name, detail="the file doesn't exist")
+            raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail="the file doesn't exist")
         if p.suffix.lower() not in SUPPORTED_DOCS:
-            raise PipelineError("E_DOCUMENT_BLOCKED", name=p.name, detail="this file type isn't supported")
+            raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail="this file type isn't supported")
         prepared = self.prepare(p.resolve(), self.level)
         if not prepared.get("ok"):
-            raise PipelineError("E_DOCUMENT_BLOCKED", name=p.name, detail=_detail(prepared))
+            raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail=_detail(prepared))
         handle = f"$doc{sum(1 for h in self.documents if h.startswith('$doc')) + 1}"
-        self._admit(handle, prepared, "document", "Document safety report", p.name)
+        self._admit(handle, prepared, "document", "Document safety report", name)
         return handle
 
     def set_level(self, level: str) -> str:
@@ -213,7 +219,7 @@ def make_session(settings: Settings, ui: UI, progress=None, engine: EngineClient
         gateway.progress = progress
     return Session(
         settings=settings, gateway=gateway, planner=Planner(gateway), ui=ui,
-        engine=engine if engine is not None else EngineClient(settings.engine_socket, ui),
+        engine=engine,
         run_interpreter=run_interpreter or (lambda job: run_subprocess(job, settings.interpreter_timeout)),
         prepare=prepare or prepare_subprocess, prepare_web=prepare_web or prepare_web_subprocess,
         prepare_paste=prepare_paste or prepare_paste_subprocess, ensure_browser=ensure_browser or _ensure_browser,

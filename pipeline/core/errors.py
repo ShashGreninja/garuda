@@ -12,6 +12,7 @@ TEMPLATES: dict[str, str] = {
     "E_BAD_ADDRESS": "'{value}' isn't a valid address. An address is 0x followed by 40 hex characters.",
     "E_BAD_CHECKSUM": "That address fails its EIP-55 checksum, so it probably has a typo. Please check it and type it again.",
     "E_MODEL_UNAVAILABLE": "I couldn't get an answer from a model ({detail}). Nothing was sent.",
+    "E_MODEL_ASK": "The {role} model failed ({detail}); its fallback needs your go-ahead.",
     "E_PLAN_REJECTED": "I couldn't turn that into a safe request ({detail}). Please rephrase it.",
     "E_SCRIPT_REJECTED": "The program I wrote for this didn't pass the interpreter's checks ({detail}). Nothing was sent; please rephrase.",
     "E_SCRIPT_FAILED": "The program stopped at line {line}: {detail}. Nothing was sent.",

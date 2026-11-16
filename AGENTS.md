@@ -6,7 +6,7 @@ Instructions for any coding agent (Claude Code, Codex, Cursor, Copilot, ...) and
 
 A CLI-based, AI-assisted wallet in two parts, connected by a Unix socket:
 
-1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. The `wallet` front end runs it as a child process (policy-engine D94, pipeline D49); `policy-engine/wallet/` also has a rule-based mock.
+1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. The `wallet` front end runs it as a sandboxed child process, `python -I -m pipeline.serve` (policy-engine D94, D110; pipeline D49, D59); `policy-engine/wallet/` also has a rule-based mock.
 2. **Policy engine** (`policy-engine/`, Rust + Cedar), a daemon under its own OS user:
    - Resolves names to addresses from the user's payer and payee lists.
    - Enforces per-transaction and weekly caps, with an override through the policy password.

@@ -8,6 +8,7 @@ payload broke the contract.
 """
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import time
@@ -16,8 +17,7 @@ from pathlib import Path
 import pytest
 
 from pipeline.catalog.intents import dump, parse_output
-from pipeline.engine.client import EngineClient
-from pipeline.ui import ScriptedUI
+from pipeline.engine.client import Done
 
 ROOT = Path(__file__).resolve().parents[3]
 BIN = next((p for p in (ROOT / "policy-engine/target/debug/policy-engine",
@@ -40,12 +40,35 @@ def engine():
     proc.wait(timeout=10)
 
 
+def submit(sock_path: str, request: dict) -> Done:
+    """hello, then one submit; every engine prompt is answered no / cancel (the pipeline no
+    longer talks to the engine: the wallet does, and this checks only our payloads)."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(30)
+        s.connect(sock_path)
+        f = s.makefile("rwb")
+
+        def send(msg):
+            f.write(json.dumps(msg).encode() + b"\n")
+            f.flush()
+
+        send({"type": "hello", "id": "t0", "version": 1})
+        assert json.loads(f.readline())["type"] == "ready"
+        send({"type": "submit", "id": "t1", "request": request})
+        while True:
+            msg = json.loads(f.readline())
+            if msg["type"] == "done":
+                return Done.from_msg(msg)
+            kind = "no" if msg["prompt"].get("kind") == "confirm" else "cancel"
+            send({"type": "answer", "id": "t2", "re": msg["id"], "answer": {"kind": kind}})
+
+
 @pytest.mark.parametrize("path", sorted((ROOT / "pipeline-outputs/valid").glob("*.json")), ids=lambda p: p.name)
 def test_every_intent_passes_the_real_parser(engine, path):
     data = json.loads(path.read_text())
     data["requested_at"] = int(time.time())
     req = dump(parse_output(data))
-    done = EngineClient(engine, ScriptedUI()).submit(req)
+    done = submit(engine, req)
     # bad_request after parsing: the store is empty, so a change naming a saved payee can't apply.
     if done.code == "bad_request":
         assert done.message.startswith("no payee called"), done.message
@@ -55,6 +78,5 @@ def test_every_intent_passes_the_real_parser(engine, path):
 
 
 def test_stale_request_is_refused_by_the_engine(engine):
-    done = EngineClient(engine, ScriptedUI()).submit(
-        {"intent": "status", "requested_at": int(time.time()) - 4000})
+    done = submit(engine, {"intent": "status", "requested_at": int(time.time()) - 4000})
     assert done.code == "stale"

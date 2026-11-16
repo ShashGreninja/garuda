@@ -2,23 +2,24 @@
 
 ## In one paragraph
 
-A user message is checked and masked in code, then sent to **one** model call, the **P-LLM**. The P-LLM either answers in chat (and the turn ends) or writes a short **program** plus the **schemas** its document reads need. The P-LLM is not called again for that message. The program runs in a **separate interpreter process**. There it may parse attached documents (OCR, then the prompt-injection scan) and ask the quarantined **Q-LLM** to fill a schema from the verified lines. Each intent call in the program queues one request for the policy engine and is validated at its line. The interpreter returns JSON only. Plain code (the **release gate**) applies the trust rules, asks the user to confirm document-derived values, swaps masked addresses back and builds the final [PIPELINE-OUTPUT](../../PIPELINE-OUTPUT.md) payloads. The **engine layer** sends them over the daemon socket ([ENGINE-SOCKET](../../ENGINE-SOCKET.md)), and the engine takes it from there: name resolution, caps, Cedar, the approval card, signing.
+A user message is checked and masked in code, then sent to **one** model call, the **P-LLM**. The P-LLM either answers in chat (and the turn ends) or writes a short **program** plus the **schemas** its document reads need. The P-LLM is not called again for that message. The program runs in a **separate interpreter process**. There it may parse attached documents (OCR, then the prompt-injection scan) and ask the quarantined **Q-LLM** to fill a schema from the verified lines. Each intent call in the program queues one request for the policy engine and is validated at its line. The interpreter returns JSON only. Plain code (the **release gate**) applies the trust rules, asks the user to confirm document-derived values, swaps masked addresses back and builds the final [PIPELINE-OUTPUT](../../PIPELINE-OUTPUT.md) payloads. They go back to the `wallet` TUI as one `reply` ([PIPELINE-STDIO](../../PIPELINE-STDIO.md)): the pipeline runs as the wallet's child (`python -I -m pipeline.serve`), the wallet is the only client of the daemon socket ([ENGINE-SOCKET](../../ENGINE-SOCKET.md)), and the engine takes it from there: name resolution, caps, Cedar, the approval card, signing.
 
 This follows CaMeL: the privileged model sees only trusted, masked input and decides *what* to do; the quarantined model reads untrusted content and can only return typed values; code checks every value and is the only thing that causes effects.
 
 ## Flow of one message
 
 ```
-user text
+wallet: turn{segments, hint}  (serve.py: one line per message, stdin/stdout)
   │  Session.ingest (orchestrator/session.py)
   │    length check · secret scan → reject (E_SENSITIVE_INPUT) · addresses → <ADDR_n> (vault)
   ▼
 LangGraph turn (orchestrator/graph.py)
   plan ──────► P-LLM (pllm/planner.py), once
-  │              sees: system prompt + catalog + CONTEXT (engine `query context`, names only;
-  │                    default wallet; doc handles + file type; SQL schema) + masked conversation
+  │              sees: system prompt + catalog + CONTEXT (engine `query context`, names only, read
+  │                    through the wallet; default wallet; doc handles + file type; SQL schema;
+  │                    the wallet's hint) + masked conversation
   │              returns {"kind": "chat"|"program", "reply", "script", "schemas"}
-  ├── chat ───► reply shown, END
+  ├── chat ───► reply{chat}, END
   └── program
        interpret ─► interpreter process (python -m pipeline.interpreter; interpreter/job.py)
        │              job: script, schemas, document paths, default wallet, wallet names
@@ -29,12 +30,10 @@ LangGraph turn (orchestrator/graph.py)
        │              intents: pay(...), recurring(...), config(...), status(...), ... each validated
        │              result: requests with every value labelled (literal/config/tool/untrusted), picks, docs
        release ──► gate (gate/release.py)
-       │              picks · trust rules per field · grounding · user confirmations ·
-       │              <ADDR_n> → address · envelope (requested_at, meta) · final pydantic check
-       deliver ──► engine layer (engine/client.py, engine/context.py)
-                      one submit / several submits (parts) / one sequence
-                      engine prompts (card, passwords, confirms) answered by the user only
-                      done → shown to the user; memory keeps intents and codes only
+                      picks · trust rules per field · grounding · user confirmations (ui lines) ·
+                      <ADDR_n> → address · envelope (requested_at, meta) · final pydantic check
+                      → Released → reply{request | steps | plan, attach} to the wallet, END
+wallet: runs the reply on the engine (cards, passwords, done), then note{results} → next turn's memory
 ```
 
 | Step | Module | Model? | Sees |
@@ -44,15 +43,14 @@ LangGraph turn (orchestrator/graph.py)
 | Interpret | `interpreter/` (child process) | Q-LLM per `qllm_extract` | program; document text only inside, only to the Q-LLM |
 | Parse document | `readers/document/load.py` → `ingest.py` → `ocr/`, `injection/` | injection classifier (local) | the file |
 | Release | `gate/release.py` | no | the interpreter's JSON, the vault |
-| Deliver | `engine/` | no | final payloads; prompts from the engine |
+| Hand back | `serve.py` | no | the `Released`; the wallet delivers it |
 
 ## Repository layout
 
 ```
 pipeline/
-  __main__.py            CLI (uv run python -m pipeline)
-  cli_progress.py        spinner + phase timings (stderr)
-  ui.py                  UI protocol, TerminalUI, ScriptedUI (tests)
+  serve.py               the wallet's child: PIPELINE-STDIO loop, strict parsing, reply_of, non-dumpable
+  ui.py                  UI protocol, RelayUI (ui lines to the wallet), ScriptedUI (tests)
   core/                  config (roles pllm/qllm, Ollama probe), models (gateway), errors, progress,
                          schemas loader, jsonparse, provenance, doc_contract, security/{secrets,vault,logging}
   catalog/
@@ -78,11 +76,11 @@ pipeline/
   ocr/  injection/       unchanged from f0101_base_pipeline
   gate/release.py        the release gate
   engine/
-    client.py            socket client, prompt handling, card rendering
-    context.py           query context/schema → PlannerContext; deliver() released requests
+    client.py            RelayEngine: engine reads as query lines the wallet relays; Done
+    context.py           query context/schema → PlannerContext
   orchestrator/
-    session.py           Session (vault, documents, engine, UI), make_session
-    graph.py             LangGraph StateGraph: plan → interpret → release → deliver
+    session.py           Session (vault, documents, engine reads, UI, notes), make_session
+    graph.py             LangGraph StateGraph: plan → interpret → release; run_turn returns the Released
   tests/                 catalog, core, engine, flows, gate, ingest, interpreter, qllm, live, fixtures
 schemas/pllm/output.llm.json      the P-LLM's output schema
 schemas/doc/*.schema.json         OCR and scan messages (unchanged)
@@ -101,7 +99,7 @@ policy-engine/                    imported from policy-engine-daemon-intents (no
 | Web pages | httpx (fetch), Playwright Chromium (visibility check), BeautifulSoup + lxml (lines), tldextract (sites), confusable_homoglyphs |
 | Payload and schema validation | pydantic v2 (intents, P-LLM output, schema specs), jsonschema (model replies) |
 | Program parsing | Python `ast` (parse only; the evaluator is ours, nothing is executed) |
-| Engine transport | `socket` (AF_UNIX), JSON lines |
+| Wallet transport | stdin/stdout JSON lines (PIPELINE-STDIO) |
 
 ## Models: local first, then OpenRouter
 
@@ -114,6 +112,8 @@ The schema is put in the system prompt, the first JSON object of the reply is va
 
 ## Configuration (`pipeline/.env` or environment)
 
+Under the wallet, model settings, the default wallet and the safety level come from `hello`/`config` ([PIPELINE-STDIO](../../PIPELINE-STDIO.md) section 5). The variables below are the dev and test seed (`Settings.from_env`), used when `config` is null.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `PIPELINE_BACKENDS` | `local,cloud` | Order of backends; local is probed |
@@ -124,33 +124,22 @@ The schema is put in the system prompt, the first JSON object of the reply is va
 | `OPENROUTER_DATA_COLLECTION` | `deny` | `provider.data_collection` |
 | `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same / `http://localhost:11434` | Local models |
 | `PIPELINE_DEFAULT_PAYER` | — | Wallet used when the user names none (else the only wallet) |
-| `POLICY_ENGINE_SOCKET` | `/run/policy-engine/engine.sock` | Daemon socket (`--socket` on the CLI) |
 | `PIPELINE_INTERPRETER_TIMEOUT` | `600` | Seconds before the interpreter process is killed |
 | `PIPELINE_NETWORK` | `sepolia` | `sepolia` or `anvil`; the engine's own network setting is what counts |
 
 ## Run
 
 ```sh
-uv sync
-uv run python -m pipeline                                   # chat; needs the engine daemon's socket
-uv run python -m pipeline --doc invoice.pdf "pay the invoice in \$doc1"
-uv run python -m pipeline --socket /tmp/pe/e.sock           # a dev daemon
+uv sync                                                     # installs `pipeline` into .venv (editable)
+policy-engine/scripts/demo.sh                               # the wallet on anvil, with the pipeline as its child
+.venv/bin/python -I -m pipeline.serve                       # the child by hand (JSON lines, RUN-E2E.md)
 uv run python -m pipeline.catalog.export                    # regenerate pipeline-outputs/schema/
 uv run pytest                                               # offline
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live     # real models (Ollama or OpenRouter)
 ```
 
-A dev daemon without a chain (it parses and answers; payments need wallets and a node):
-
-```sh
-cd policy-engine && cargo build
-./target/debug/policy-engine --store /tmp/pe/store.json --db /tmp/pe/pe.db daemon --socket /tmp/pe/e.sock --network anvil
-```
-
-Keep socket paths short: a Unix socket path must be under about 108 bytes.
-
 ## Conversation memory
 
-LangGraph state `messages` with `add_messages`, checkpointed by `InMemorySaver` (RAM only, per thread id). It holds the masked user messages and, for each turn, only the P-LLM's own reply plus `[sent: <intents>; engine: <intent>: <code>]`. Read results, rows, transaction hashes and document values never enter it. Before each P-LLM call it is trimmed to the last `memory_messages` (12) messages with `trim_messages`.
+LangGraph state `messages` with `add_messages`, checkpointed by `InMemorySaver` (RAM only, per thread id). It holds the masked user messages and, for each turn, only the P-LLM's own reply plus `[handed to the wallet: <intents>]`, and the wallet's `note` as `[engine answered: <intent>: <code>]`. Read results, rows, transaction hashes and document values never enter it. Before each P-LLM call it is trimmed to the last `memory_messages` (12) messages with `trim_messages`.
 
 The gate grounds literals against the masked user messages kept in `Session.user_texts` (the same window), so "pay alice" in one message and "0.5" in the next both count as typed.

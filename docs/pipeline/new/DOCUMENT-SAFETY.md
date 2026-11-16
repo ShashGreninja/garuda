@@ -118,8 +118,7 @@ Built by `decide.report_text` from the decision only; shown by `Session.attach` 
 | Where | How |
 |---|---|
 | `pipeline/.env` | `PIPELINE_INJECTION_LEVEL=easy|medium|hard` (default medium) |
-| command line | `uv run python -m pipeline --safety hard` (also `flowtrace --safety`) |
-| chat | `safety` shows it, `safety easy|medium|hard` sets it; handled in code before any model (`orchestrator/commands.py`), no extra confirmation; applies to documents attached from then on |
+| wallet | `safety` shows it, `safety easy|medium|hard` sets it; handled in the wallet's code before any model, sent as a `safety` line (PIPELINE-STDIO), no extra confirmation; applies to documents attached from then on |
 
 ## What reaches the engine
 
