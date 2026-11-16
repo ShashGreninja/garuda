@@ -373,6 +373,7 @@ function addDone(m) {
     let c;
     if (m.ok && show === "status") c = statusCard(m.data);
     else if (m.ok && show === "history") c = historyCard(m.data);
+    else if (m.ok && show === "activity") c = activityCard(m.data);
     else if (m.ok) c = resultCard(m);
     else c = errorCard(m);
     thread.append(c.wrap);

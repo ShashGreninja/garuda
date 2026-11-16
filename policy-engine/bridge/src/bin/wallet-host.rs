@@ -51,7 +51,7 @@ const UI_QUERIES: &[&str] = &[
 /// What the pipeline may ask the engine for while planning: names only (PIPELINE-OUTPUT section 8).
 const CHILD_QUERIES: &[&str] = &["directory", "tags", "context", "schema", "recent"];
 /// How the browser should present a read's answer.
-const SHOWS: &[&str] = &["status", "history"];
+const SHOWS: &[&str] = &["status", "history", "activity"];
 
 type Sh = Arc<Mutex<Shared>>;
 
