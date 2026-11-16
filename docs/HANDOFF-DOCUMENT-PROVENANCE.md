@@ -66,7 +66,7 @@ Full example: [`pipeline-outputs/valid/pay-document.json`](../pipeline-outputs/v
 cd policy-engine && cargo test shared_examples          # pay-document.json must parse (it does today)
 ```
 
-On a daemon with a wallet `savings` and reads on (e.g. `pipeline/scripts/e2e.sh`), submit `pipeline-outputs/valid/pay-document.json` with a fresh `requested_at`: the card should carry the notes above. A pipeline run that produces 405/601 for real: attach a scanned invoice (image or image-only PDF) and ask the pipeline to pay it; `uv run python -m flowtrace --socket <engine.sock> --doc <scan.png> "pay the invoice in \$doc1"` shows the exact meta it sends (stage 8, "Final payloads").
+On a daemon with a wallet `savings` and reads on (e.g. `policy-engine/scripts/demo.sh`), submit `pipeline-outputs/valid/pay-document.json` with a fresh `requested_at`: the card should carry the notes above. A pipeline run that produces 405/601 for real: attach a scanned invoice (image or image-only PDF) and ask the pipeline to pay it; `uv run python -m flowtrace --socket <engine.sock> --doc <scan.png> "pay the invoice in \$doc1"` shows the exact meta it sends (stage 8, "Final payloads").
 
 ## Queries you can already run
 

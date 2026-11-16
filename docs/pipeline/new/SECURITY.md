@@ -18,7 +18,7 @@
 | Property | Where | Test |
 |---|---|---|
 | Secrets in the message never reach a model, memory or log | `Session.ingest` → `secrets.scan` | `flows/test_turns.py::test_secret_input_is_dropped_before_any_model`, `core/test_security.py` |
-| A secret inside a document blocks it | `readers/document/load.py` | `ingest/test_files.py::test_loader_refuses_a_document_holding_a_key` |
+| A secret inside a document blocks it | `readers/document/prepare.py` | `ingest/test_documents.py::test_prepare_withholds_injected_lines_and_blocks_a_secret` |
 | User-typed addresses never reach a model or the interpreter | vault tokens; child gets no vault | `test_typed_address_never_reaches_a_model`, `test_subprocess.py` |
 | The P-LLM never sees document content or file names | handles + extension only | `test_invoice_document_flow` |
 | The Q-LLM never sees the request | extractor builds its own message | `test_invoice_document_flow` |
@@ -31,7 +31,7 @@
 | An injected document is blocked, or its flagged lines withheld, before any model reads it | risk score S per safety level, at attach time | `ingest/test_documents.py::test_level_table`, `flows::test_blocked_document_is_refused_at_attach` |
 | Injection lines never reach the Q-LLM, at any level; white text only at easy | `decide.py` | `test_injection_lines_are_never_read…`, `test_white_text_counts_on_medium_and_hard…`, `flows::test_attach_yes_proceeds_without_the_flagged_line` |
 | The user decides on suspicious documents (medium, hard) | `Session.attach` | `flows::test_attach_asks_on_medium_and_no_discards_the_document` |
-| Read results never go back to a model | memory keeps codes only | `flows::test_read_results_go_to_the_user_not_the_model` |
+| Read results never go back to a model | memory keeps codes only | `flows::test_memory_keeps_replies_not_results`, `serve/test_serve.py::test_note_goes_into_the_next_turns_memory` |
 | Engine prompts are answered only by the user | the pipeline has no socket; the wallet answers prompts (PIPELINE-STDIO) | `serve/test_serve.py::test_the_pipeline_never_asks_for_a_secret` |
 | Payloads match the real engine's parser | pydantic models + real daemon | `catalog/test_contract.py`, `engine/test_real_engine.py` |
 | Testnets only | `network` intent pinned; engine pins chain ids | `test_network_is_pinned_to_testnets` |

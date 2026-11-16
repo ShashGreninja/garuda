@@ -2,7 +2,7 @@
 
 | # | Issue | Owner | Status |
 |---|---|---|---|
-| I1 | The pipeline must emit the new contract `{payer, payee, amount}` in place of `payerAddress` / `payeeAddress` (see [PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)). | f01_pipeline | Open: the target is now `intent: "pay"` with lists (D30, PIPELINE-OUTPUT 4.1) |
+| I1 | The pipeline must emit the new contract `{payer, payee, amount}` in place of `payerAddress` / `payeeAddress` (see [PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md)). | f01_pipeline | Resolved in ee41061 (`pipeline/catalog/intents.py` emits `intent: "pay"` with lists; contract tests on every example) |
 | I2 | Sepolia's lifecycle is unconfirmed. The EF's 2025 post gave an end of life of 30 Sep 2026, a secondary source claims an extension through 2027, and the [eth-clients README](https://github.com/eth-clients/sepolia) shows no end date. The chain was live on 2026-11-14 (chain id 11155111, block 12132715, `cast chain-id` against `ethereum-sepolia-rpc.publicnode.com`). Fallback: Hoodi. | f010202 | Open |
 | I3 | `cast send` refuses a `--from` that does not match the `--account` keystore (verified on cast 1.9.0; asserted in `tests/anvil.rs`), so no extra check is needed. | f010202 | Resolved in tests/anvil.rs |
 | I4 | Should unlisted payees (one-off or never-ask) get a default cap? Today they have none, and the approval screen only warns. | Romir | Resolved in d624975 (D52): no, caps are only for saved payees; the approval screen warns |

@@ -144,8 +144,8 @@ if [[ $MODE == setgid ]]; then
      group and can still open the socket directly, now with reads open."
   STEP4="
   4. The pipeline is installed under $PIPELINE from this checkout. After pulling pipeline
-     changes, run this script again to reinstall it. The wallet talks to a local Ollama
-     (PLLM_MODEL / QLLM_MODEL, default qwen2.5:7b-instruct) at OLLAMA_HOST.
+     changes, run this script again to reinstall it. The first time the wallet starts,
+     it asks which models to use (local Ollama or a remote endpoint); `setup models` reruns it.
   Back to dev mode: sudo $0 --mode dev"
 else
   STEP1="Log out and back in, so $HUMAN is in the $GROUP group."

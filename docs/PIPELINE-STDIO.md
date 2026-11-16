@@ -47,7 +47,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | `ui` | `id`, `kind: "choose"`, `question`, `options[]` | Shows a picker, sends `answer` with the index or `null` |
 | `ui` | `id`, `kind: "fallback"`, `role`, `failed` (`{backend, model}`), `error` (short text), `fallback` (`{backend, model}`) | Asks "use the fallback once / always / never"; `always`/`never` also saves `on_fail` (`auto`/`off`) for that role in the wallet's model settings and sends a new `config` after the turn |
 | `query` | `id`, `query` (an `engine_proto::Query` object, e.g. `{"what": "context"}`) | Forwards it on `engine.sock` as `{"type": "query", "id": <own id>, "query": ...}` and sends the engine's `done` back as `done{re}`. Allowed: `context`, `schema`, `recent` (with `results: false`). Anything else is answered `refused` without reaching the engine |
-| `reply` | `re`, `reply` (below), `attach` (optional: `{"<index>": ["$doc1"]}`, which requests of the reply carry which attached file) | Runs it exactly as it ran the Groq stub's answer: `pipeline::Reply` through `act()`, so cards, `Plan`/`If` and `Sequence` work unchanged |
+| `reply` | `re`, `reply` (below), `attach` (optional: `{"<index>": ["$doc1"]}`, which requests of the reply carry which attached file) | Runs it as a `pipeline::Reply` through `act()`, the same path as the mock's answers, so cards, `Plan`/`If` and `Sequence` work unchanged |
 | `attached` | `re`, `handle` (`$docN`), `band` (`proceed`, `report`, `ask`, `block`) | Shows "attached as $doc1" |
 | `pong` | `re`, `ok`, `backend`, `model`, `message` | Shows the result of the test call |
 | `ok` | `re` | |
@@ -55,7 +55,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 
 ### The `reply` object
 
-The same JSON the wallet's Groq stub accepted (`wallet/src/llm.rs` `parse`, kept when the Groq call is removed):
+Parsed by the wallet's `reply.rs` (`parse`), the same shapes the removed Groq stub used:
 
 | Shape | Becomes |
 |---|---|

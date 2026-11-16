@@ -2,7 +2,7 @@
 
 ## Attaching and preparing
 
-`--doc <path>` or `attach <path>` in the chat prepares the file right away, in its own process: extraction into tagged lines, the injection classifier on every line, the safety decision (risk score S and the level's band). The report is shown, a question asked or the document blocked **at that moment**, before any model sees anything. What is kept as `$docN` is the readable lines only, each with its line number and tag. The P-LLM learns only the handle and the extension. Supported: pdf, docx, xlsx, png, jpg/jpeg, tif/tiff, webp, txt, md, csv, tsv.
+`attach <path>` in the wallet copies the file into the session dir and sends `attach` (PIPELINE-STDIO); the pipeline prepares it right away, in its own process: extraction into tagged lines, the injection classifier on every line, the safety decision (risk score S and the level's band). The report is shown, a question asked or the document blocked **at that moment**, before any model sees anything. What is kept as `$docN` is the readable lines only, each with its line number and tag. The P-LLM learns only the handle and the extension. Supported: pdf, docx, xlsx, png, jpg/jpeg, tif/tiff, webp, txt, md, csv, tsv.
 
 Everything about tags, S, levels and the report: [DOCUMENT-SAFETY.md](DOCUMENT-SAFETY.md).
 

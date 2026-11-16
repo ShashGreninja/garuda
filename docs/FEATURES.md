@@ -80,7 +80,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Exchange rate | Declared | `rate` intent | Planned: Uniswap v3 QuoterV2 on Sepolia through `cast call` |
-| Exchange rate (pipeline side) | Branch | f04 `offchain/rates.py` | Uniswap Trading API; pipeline-only, may travel as meta 5xx |
+| Exchange rate (pipeline side) | Planned | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing in the pipeline calls it yet. May travel as meta 5xx |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC
@@ -100,7 +100,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
-| Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
+| Pipeline-reads gate | Live | `admin pipeline_allow`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 
 ## Natural language (the pipeline)
@@ -114,4 +114,6 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Local or remote P-LLM and Q-LLM, each with a fallback (auto / ask / off) | Live | `models.json`; `model …`, `setup models`; pipeline D58, D111 | Any OpenAI-compatible remote, OpenRouter by default; confirmed per role, badge on the status line |
 | First-run model wizard and guided onboarding | Live | `wallet/src/setup.rs`, `onboard.rs` (D111, D112) | Fixed questions, natural-language answers; indexers not yet (pipeline I45) |
 | Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, pipeline D36-D40; the wallet's `attach` and `safety` | Needs the injection classifier and Tesseract installed |
-| Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D108 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
+| Document provenance in meta (405, 601, 604, 605) | Live (stored) / Planned (card) | `pipeline/gate/release.py`; pipeline D40, policy-engine D108 | The pipeline sends them and the engine stores them; showing them on the card is I41 ([handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
+| Web pages named in a message | Live | `pipeline/readers/web/` (`$webN`, WEB.md); pipeline D47, D48 | HTTPS only; checked like a document (hidden text, injection scan) before any model reads it. Needs Playwright's Chromium |
+| Pasted text kept apart from typed text | Live | bracketed paste in the wallet → `paste` segment; `pipeline/readers/paste/` (PASTE.md) | Pasted text is data, never the user's instruction, and is checked like a document |

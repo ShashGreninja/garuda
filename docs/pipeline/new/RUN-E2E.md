@@ -46,7 +46,7 @@ With `config: null` the model settings come from the environment and `pipeline/.
 
 | Symptom | Cause |
 |---|---|
-| `pipeline reads are off` in the P-LLM's context | `admin pipeline_allow` in the wallet (dev access mode; setgid mode always answers) |
-| `I couldn't get an answer from a model` | the role's backend isn't reachable; check the wallet's model settings (`ping`) |
+| `pipeline reads are off` in the P-LLM's context | type `allow reads` in the wallet (dev access mode; setgid mode always answers) |
+| `I couldn't get an answer from a model` | the role's backend isn't reachable; check the wallet's model settings (`model`, `model ping`) |
 | `bad_message` errors in `$TMPDIR/pipeline.log` | the wallet and the pipeline disagree on PIPELINE-STDIO |
 | `stale` | more than 10 minutes between your message and the engine receiving it |

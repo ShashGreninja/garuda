@@ -36,14 +36,15 @@ The system prompt is `pllm/prompts/system.txt` + `catalog.spec.render()` + `Plan
 | Catalog | `catalog/spec.py` `render()` | Every intent with fields, list markers, optional markers and an example; config change objects; tools; CONDITIONS (the read handles and how to use them); schema field types |
 | `network` (and its provider), `wallets`, `networks and their providers` | daemon `ready` and `query context` | names only |
 | `open payment requests` | `query context` `requests` | labels (`alice #3: 0.5 ETH into savings`); the number is the `id` for `mark_paid` / `cancel` |
-| `default wallet` | `PIPELINE_DEFAULT_PAYER`, else the only wallet | |
+| `default wallet` | the wallet's `--payer` (`config.default_payer`; `PIPELINE_DEFAULT_PAYER` in tests), else the only wallet | |
+| `the wallet asked the user: …` | the turn's `hint` (an onboarding question the wallet wrote, policy engine D112) | code-written, never the user's words; how the prompt should use it is I46 |
 | `saved payees` (with linked tag), `tags`, `recurring payments` (labels), `pending` | `query context` | names only; refused while engine reads are off → a note instead |
 | `attached documents` | `Session.documents` | handle and file extension only (`$doc1 (.pdf file)`), never the file name or content |
 | `TODAY` | clock (UTC) | for relative dates |
 | `ENGINE SCHEMA` | `query schema` | tables and notes, for `insight` SQL |
 | conversation | LangGraph memory | masked; see ARCHITECTURE "Conversation memory" |
 
-With the cloud backend, wallet and payee names in all of this are replaced by `<WALLET_n>` / `<PAYEE_n>` and mapped back in the reply, including inside the script text.
+With a remote model, wallet and payee names in all of this are replaced by `<WALLET_n>` / `<PAYEE_n>` and mapped back in the reply, including inside the script text.
 
 ## Why one call
 

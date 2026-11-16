@@ -66,7 +66,7 @@ Containers:
 
 | Tool | Does | Returns |
 |---|---|---|
-| `parse_document("$docN" or "$pasteN")` | `readers/document/load.py`: OCR → injection scan → secret scan → sanitise; fail closed (`E_DOCUMENT_BLOCKED`) | `DocRef` (cached per handle) |
+| `parse_document("$docN" or "$pasteN")` | `readers/document/prepare.py` (its own process): OCR → injection scan → safety decision → secret scan → sanitise; fail closed (`E_DOCUMENT_BLOCKED`) | `DocRef` (cached per handle) |
 | `qllm_extract(doc, "schema")` | `qllm/extractor.py` with the named P-LLM schema | `Record`, `RecordChoice`, or a list of `Record` (`many: true`) |
 | `fetch_web("$webN")` | the page as prepared when the message came in (WEB.md); a URL argument is refused; an unusable page stops with its reason (`E_WEB_UNAVAILABLE`, `E_DOCUMENT_BLOCKED`, `E_CANCELLED`) | `DocRef` (cached per handle) |
 | `today()` | UTC date | `"YYYY-MM-DD"` (`tool`) |

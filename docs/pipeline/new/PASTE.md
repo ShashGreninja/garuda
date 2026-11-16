@@ -2,15 +2,11 @@
 
 Branch `f010104_web_copy_pipeline_integration`, 2026-11-15. The terminal paste reader and the table detection come from branch `f0101_web_extract_and_detect_cpy_paste` (`ingest/paste.py`), copied into `pipeline/readers/paste/`. Decisions D41, D45.
 
-## Telling pasted from typed text (`readers/paste/terminal.py`)
+## Telling pasted from typed text
 
-The CLI reads the prompt with `read_prompt("you> ")` when stdin is a terminal (piped input keeps `input()` and has no paste detection).
+The `wallet` TUI switches on bracketed paste (crossterm `EnableBracketedPaste`) and sends each paste as a `paste` segment of the `turn` ([PIPELINE-STDIO](../../PIPELINE-STDIO.md) section 3); what was typed goes as `typed` segments. Terminals that support it (xterm, GNOME Terminal, iTerm2, kitty, Alacritty, Windows Terminal, tmux, VS Code) wrap every paste in `ESC[200~ … ESC[201~`.
 
-1. **Bracketed paste**: the reader switches it on (`ESC[?2004h`); xterm, GNOME Terminal, iTerm2, kitty, Alacritty, Windows Terminal, tmux and VS Code wrap every paste in `ESC[200~ … ESC[201~`.
-2. **Burst timing** where that isn't supported: one read holding a newline plus more text, or 24+ characters, is a paste.
-3. A frontend passes the markers in the text (`parse_markers`) or builds `Segment("paste", text, "frontend")` itself (FRONTEND-INTEGRATION.md).
-
-The prompt shows `[Pasted text #1 +5 lines]`; Backspace right after a paste removes it; Enter submits; a line ending in `\` continues. Nothing is written to disk (the source branch wrote `pastes/*.md`).
+`readers/paste/terminal.py` keeps `Segment` and `parse_markers` (the markers in a string → segments, used by tests). Its `read_prompt` (bracketed paste plus burst timing, `[Pasted text #1 +5 lines]`) was the removed CLI's reader (D55) and has no caller now. Nothing is written to disk.
 
 ## Routing (`orchestrator/intake.py`)
 

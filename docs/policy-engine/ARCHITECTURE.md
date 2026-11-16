@@ -148,7 +148,7 @@ Legacy CLI (runs only as the engine user; no sudo rule exists since D72):
 ## The daemon and `engine.sock` (`f03_engine_refactor`, D72-D74)
 
 ```
-wallet (TUI) ── mock pipeline (pipeline.rs; the real pipeline later, same replies)
+wallet (TUI) ── mock (pipeline.rs) first, else the pipeline child (helper.rs, stdin/stdout, PIPELINE-STDIO)
    │
    └── /run/policy-engine/engine.sock   0660, group pe-clients, JSON lines (engine-proto)
           │
@@ -189,7 +189,7 @@ wallet (TUI) ── mock pipeline (pipeline.rs; the real pipeline later, same re
 - **Onboarding (D112):** `onboard.rs`, started by `after_wizard` (or the first `ready` when the settings already exist) once per run on a fresh install (no policy password or no wallet) while the pipeline runs; `onboard` restarts it. Steps: password, wallets, payees, caps, network, examples. Each answer is a normal message, sent with the step's question as the turn's `hint`.
 - **Mock pipeline:** `wallet/src/pipeline.rs` maps what the user typed to a `Reply` (`Chat`, `Submit`, `Sequence`, `Plan`, `Query`, `Admin`, `AddWallet`, `Networks`). A `Plan` holds `Item`s with `If`/`Cond` branches the wallet evaluates against engine reads; the plan is written once from the prompt alone (pipeline D50). `is_command` keeps admin commands away from the model.
 - **Attachments:** `attach <file>`, at most 512 KiB in all, copied `0600` into the session dir and named to the pipeline (`attach`), which checks it and answers with a `$docN` handle; the wallet adds the file to the `submit` the reply's `attach` map names. No file text goes into a prompt.
-- **Flags:** `--socket <path>`, `--payer <wallet>`.
+- **Flags:** `--socket <path>`, `--payer <wallet>`, `--pipeline <repo>` (dev mode only; else `EF_PIPELINE_DIR`, else the checkout the binary was built in). `--sandbox-exec` is internal: the wallet runs itself with it to start the child.
 
 ### Pipeline queries
 

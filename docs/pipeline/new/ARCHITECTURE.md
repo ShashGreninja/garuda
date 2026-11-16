@@ -41,7 +41,7 @@ wallet: runs the reply on the engine (cards, passwords, done), then note{results
 | Ingest | `orchestrator/session.py`, `core/security/` | no | raw text (stops here) |
 | Plan | `pllm/planner.py` | P-LLM, once | masked text, names, handles |
 | Interpret | `interpreter/` (child process) | Q-LLM per `qllm_extract` | program; document text only inside, only to the Q-LLM |
-| Parse document | `readers/document/load.py` → `ingest.py` → `ocr/`, `injection/` | injection classifier (local) | the file |
+| Parse document | `readers/document/prepare.py` (in its own process) → `ocr/`, `injection/`, `readers/document/decide.py` | injection classifier (local) | the file |
 | Release | `gate/release.py` | no | the interpreter's JSON, the vault |
 | Hand back | `serve.py` | no | the `Released`; the wallet delivers it |
 
@@ -51,7 +51,7 @@ wallet: runs the reply on the engine (cards, passwords, done), then note{results
 pipeline/
   serve.py               the wallet's child: PIPELINE-STDIO loop, strict parsing, reply_of, non-dumpable
   ui.py                  UI protocol, RelayUI (ui lines to the wallet), ScriptedUI (tests)
-  core/                  config (roles pllm/qllm, Ollama probe), models (gateway), errors, progress,
+  core/                  config (roles pllm/qllm, primary/fallback, Ollama probe), models (gateway), nodump, errors, progress,
                          schemas loader, jsonparse, provenance, doc_contract, security/{secrets,vault,logging}
   catalog/
     intents.py           pydantic model per intent = the engine contract (PIPELINE-OUTPUT §4.1)
@@ -70,22 +70,25 @@ pipeline/
     extractor.py         chunking (whole lines, table headers repeated), Q-LLM calls, grounding, merge of partial records (D46)
     prompts/system.txt
   readers/
-    document/            ingest.py (OCR → injection scan), load.py (→ DocRef), sanitize.py
+    document/            prepare.py (OCR → injection scan → decision → secret scan + sanitise → DocRef), decide.py
+                         (the safety table, DOCUMENT-SAFETY.md), sanitize.py, __main__.py (child-process entry)
     web/                 urls.py, fetch.py, browser.py (Playwright Chromium), page.py, normalize.py, prepare.py (WEB.md)
     paste/               terminal.py (bracketed paste, burst timing), prepare.py (PASTE.md)
-  ocr/  injection/       unchanged from f0101_base_pipeline
+  ocr/extract.py         text and lines from PDFs, images, Office files
+  injection/             classifier.py (prompt-injection scan), model_dir.py, download.py (fetches the pinned model)
   gate/release.py        the release gate
   engine/
     client.py            RelayEngine: engine reads as query lines the wallet relays; Done
     context.py           query context/schema → PlannerContext
   orchestrator/
+    intake.py            splits a message into typed text, pastes and web pages, before any model
     session.py           Session (vault, documents, engine reads, UI, notes), make_session
     graph.py             LangGraph StateGraph: plan → interpret → release; run_turn returns the Released
-  tests/                 catalog, core, engine, flows, gate, ingest, interpreter, qllm, live, fixtures
+  tests/                 catalog, core, engine, flows, gate, ingest, interpreter, paste, qllm, results, serve, web, live, fixtures
 schemas/pllm/output.llm.json      the P-LLM's output schema
 schemas/doc/*.schema.json         OCR and scan messages (unchanged)
 pipeline-outputs/                 imported from policy-engine-daemon-intents; schema/ generated here
-policy-engine/                    imported from policy-engine-daemon-intents (not edited)
+policy-engine/                    the engine, the daemon and the wallet (docs/policy-engine/)
 ```
 
 ## Libraries
@@ -101,30 +104,27 @@ policy-engine/                    imported from policy-engine-daemon-intents (no
 | Program parsing | Python `ast` (parse only; the evaluator is ours, nothing is executed) |
 | Wallet transport | stdin/stdout JSON lines (PIPELINE-STDIO) |
 
-## Models: local first, then OpenRouter
+## Models: per role, local or remote, with a chosen fallback
 
-Roles are `pllm` and `qllm` (`core/config.py`). For each call the gateway (`core/models.py`) tries the backends in `PIPELINE_BACKENDS` order:
-
-1. **local**: used only when Ollama answers at `OLLAMA_HOST` (`GET /api/tags`, 1.5 s timeout, cached 60 s) **and** `PLLM_MODEL` / `QLLM_MODEL` are pulled (`ollama_has`). Otherwise skipped silently.
-2. **cloud**: OpenRouter (`OPENROUTER_MODEL`, default `openrouter/free`) when `PIPELINE_ALLOW_CLOUD=1`, `OPENROUTER_API_KEY` is set and the role is in `PIPELINE_CLOUD_ROLES`. Cloud input is masked by `CloudMasker` (wallet and payee names → `<WALLET_n>`/`<PAYEE_n>`, emails/phones → `<PII_n>`, for the Q-LLM document addresses → `<CADDR_n>`) and the reply is mapped back.
-
-The schema is put in the system prompt, the first JSON object of the reply is validated, one repair attempt is made per backend, then the next backend; then `E_MODEL_UNAVAILABLE`.
+Roles are `pllm` and `qllm` (`core/config.py`). Each has a `primary`, an optional `fallback` and an `on_fail` policy (`auto`, `ask`, `off`), set by the user in the wallet (policy engine D111) and sent in `hello`/`config` (pipeline D58). A model is `local` (Ollama at `local.host`, loopback only) or `remote` (any OpenAI-compatible endpoint, OpenRouter by default; an `openrouter.ai` endpoint is always sent `provider.data_collection: deny`). The gateway (`core/models.py`) tries the primary, validates the first JSON object of the reply against the schema, makes one repair attempt, then applies `on_fail`; with no usable model it raises `E_MODEL_UNAVAILABLE`. Remote input is masked by `CloudMasker` (wallet and payee names → `<WALLET_n>`/`<PAYEE_n>`, emails/phones → `<PII_n>`, for the Q-LLM document addresses → `<CADDR_n>`) and the reply is mapped back. Detail: [MODELS.md](MODELS.md).
 
 ## Configuration (`pipeline/.env` or environment)
 
-Under the wallet, model settings, the default wallet and the safety level come from `hello`/`config` ([PIPELINE-STDIO](../../PIPELINE-STDIO.md) section 5). The variables below are the dev and test seed (`Settings.from_env`), used when `config` is null.
+Under the wallet, model settings, the default wallet and the safety level come from `hello`/`config` ([PIPELINE-STDIO](../../PIPELINE-STDIO.md) section 5), and the wallet clears the environment. The variables below are only the dev and test seed (`Settings.from_env`), used when `config` is null.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PIPELINE_BACKENDS` | `local,cloud` | Order of backends; local is probed |
-| `PIPELINE_ALLOW_CLOUD` | `0` | Must be `1` for any OpenRouter call |
-| `PIPELINE_CLOUD_ROLES` | `pllm,qllm` | Roles allowed on the cloud (drop `qllm` to keep documents local) |
-| `OPENROUTER_API_KEY` | — | Never logged or printed |
-| `OPENROUTER_MODEL` / `OPENROUTER_MODEL_PLLM` / `OPENROUTER_MODEL_QLLM` | `openrouter/free` | Cloud model, per role if set |
-| `OPENROUTER_DATA_COLLECTION` | `deny` | `provider.data_collection` |
-| `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same / `http://localhost:11434` | Local models |
-| `PIPELINE_DEFAULT_PAYER` | — | Wallet used when the user names none (else the only wallet) |
+| `PIPELINE_BACKENDS` | `local,cloud` | The first is the primary, the second the fallback (`on_fail` `auto`) |
+| `PIPELINE_ALLOW_CLOUD` | `0` | Must be `1`, with `OPENROUTER_API_KEY`, for an OpenRouter model |
+| `PIPELINE_CLOUD_ROLES` | `pllm,qllm` | Roles allowed on OpenRouter (drop `qllm` to keep documents local) |
+| `OPENROUTER_API_KEY` | none | Never logged or printed |
+| `OPENROUTER_MODEL` / `OPENROUTER_MODEL_PLLM` / `OPENROUTER_MODEL_QLLM` | `openrouter/free` | Remote model, per role if set |
+| `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same as P-LLM / `http://127.0.0.1:11434` | Local models |
+| `PIPELINE_LOCAL_TIMEOUT` / `PIPELINE_CLOUD_TIMEOUT` | `60` / `90` | Seconds per model call |
+| `QLLM_NUM_CTX` | `16384` | Ollama context size for the Q-LLM |
+| `PIPELINE_DEFAULT_PAYER` | none | Wallet used when the user names none (else the only wallet) |
 | `PIPELINE_INTERPRETER_TIMEOUT` | `600` | Seconds before the interpreter process is killed |
+| `PIPELINE_INJECTION_LEVEL` | `medium` | Document safety level: `easy`, `medium` or `hard` |
 | `PIPELINE_NETWORK` | `sepolia` | `sepolia` or `anvil`; the engine's own network setting is what counts |
 
 ## Run

@@ -1,12 +1,12 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
+The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to the `wallet`, which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
 
 ```
 user text → ingest (secret rejection, address masking) → P-LLM, once: chat reply | program + schemas
           → interpreter process (documents: OCR → injection scan → Q-LLM with the P-LLM's schema)
           → release gate (trust rules, user confirmations, unmasking, envelope, final check)
-          → policy engine daemon (card, passwords, caps, Cedar, sending)
+          → reply to the wallet → policy engine daemon (card, passwords, caps, Cedar, sending)
 ```
 
 It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decides what to do; the quarantined Q-LLM reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. **The detailed description is [new/](new/README.md)**: architecture, P-LLM, interpreter, catalog, documents and Q-LLM, gate, engine layer, security, testing, the web placeholder and the change list. This file is the summary.
@@ -22,7 +22,7 @@ It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decid
 | `INADEQUACIES.md` | Known limits and what would fix them |
 | `PLAN-f0101_pllm.md` | Design of the previous rebuild (router/planner); superseded by D29 |
 | `PLAN-f04_exchangeratefetch.md` | Off-chain quote provider |
-| `E2E-SETUP.md` | Reference for the old `policy-engine run` hand-off (superseded by D33) |
+| `E2E-SETUP.md` | Reference for the old `policy-engine run` hand-off (superseded by D33; the run today is `new/RUN-E2E.md`) |
 
 Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
@@ -51,12 +51,12 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/qllm/` | the Q-LLM extractor and its prompt |
 | `pipeline/readers/document/` | attach-time preparation: `prepare.py` (extract, classify, decide), `decide.py` (risk score, levels), `sanitize.py` |
 | `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines, then the document decision (WEB.md, D41-D44) |
-| `pipeline/readers/paste/` | pasted text: terminal paste detection, lines, then the document decision (PASTE.md, D45) |
+| `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines, then the document decision (PASTE.md, D45) |
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the wallet relays), `context.py`; no socket |
-| `pipeline/core/` | config, model gateway, errors, progress, schemas, security |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway, errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 
@@ -64,10 +64,12 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 
 As D28, with the phases `understanding` (the P-LLM call), `running` (the interpreter process) and `reading_document` (Q-LLM calls; visible only when the interpreter runs in-process) plus the hidden `engine` marker while the engine holds the terminal.
 
-## Tests (2026-11-13)
+## Tests
 
 | Suite | Result |
 |---|---|
+| Offline (`uv run pytest`), 2026-11-16, `MVP` | 461 passed, 20 skipped |
+| Sepolia through the wallet, 2026-11-16 | one payment planned by the pipeline (OpenRouter), sent in block 12145580 |
 | Offline (`uv run pytest`), 2026-11-14 | 272 passed, 8 skipped (live) |
 | Real engine daemon (debug build) | every `pipeline-outputs/valid` example accepted by its parser |
 | Live, OpenRouter `openrouter/free` | 8 passed, twice |

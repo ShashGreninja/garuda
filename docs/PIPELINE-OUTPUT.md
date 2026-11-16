@@ -52,9 +52,9 @@ The rules for `payer`, a payee and an amount, used by every intent (section 2). 
 
 `input::parse_full` turns the file into a `types::Parsed` (`request`, `requested_at`, `meta`). `request` is one of `Pay`, `Recurring`, `Config`, `PaymentRequest`, `Declared` and `Read`, each payee classified as a `PayeeRef` (`Name`, `Address` or `Ens`) and each amount in wei. Resolution, caps and the approval screen follow (see [policy-engine/ARCHITECTURE.md](policy-engine/ARCHITECTURE.md#flow)).
 
-### Known mismatch
+### Pipeline side
 
-The planner on `f0101_pllm` (`pipeline/pllm/schema.py`, `TransferOutput`) and the `f0101_ocr` and `cli_input` branches still emit the old shape `{payerAddress, payeeAddress, amount}`. The engine rejects it. Tracked as [I1](policy-engine/ISSUES.md). The target pydantic model is `PayOutput` in section 4.1.
+The pipeline emits this shape: `PayOutput` and the other intent models in `pipeline/catalog/intents.py`, checked against every file in `pipeline-outputs/valid` and `invalid` by `pipeline/tests/catalog/test_contract.py`. The old shape `{payerAddress, payeeAddress, amount}` from the early pipeline branches is gone ([I1](policy-engine/ISSUES.md), resolved in ee41061).
 
 ---
 
