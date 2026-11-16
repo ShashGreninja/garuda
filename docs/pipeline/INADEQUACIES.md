@@ -47,3 +47,5 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 ## Running behind the front end
 
 31. **The pipeline's sandbox has gaps (policy engine D110).** Landlock allows connections by port, not host; dev mode runs without a sandbox on a kernel without Landlock (with a warning); in dev mode the whole repo is readable. A prompt injection that reaches code execution can't read the user's home or reach the engine socket, but can send what the pipeline holds to any HTTPS host. **Fix:** a network namespace with a proxy limited to the model hosts; pentest it for injection reaching the host (I6).
+32. **An attached file travels only with a top-level `pay`.** A payment inside an if/else branch (D56) is sent without its document, so the engine doesn't store its provenance (meta 405, 601-605). **Fix:** index the `attach` map by the item's path in the plan, and have the wallet add the file when it runs that branch.
+
