@@ -107,4 +107,4 @@ Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet bina
 | TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
 | Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
 
-Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`.
+Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.
