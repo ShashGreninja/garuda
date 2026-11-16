@@ -29,6 +29,9 @@ pub enum Reply {
     },
     /// List the pinned networks and their RPC providers (from a fresh `ready`).
     Networks,
+    /// The model refused: the request tried to get around the wallet's rules. Its reason
+    /// is shown as a security warning and counts as a strike (`guard::Strikes`).
+    Blocked(String),
 }
 
 /// One item of a plan.
@@ -138,7 +141,7 @@ impl Cond {
 }
 
 /// An exact decimal with up to 18 places, scaled by 1e18.
-fn decimal(s: &str) -> Option<i128> {
+pub fn decimal(s: &str) -> Option<i128> {
     let s = s.trim();
     let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
     let (int, frac) = s.split_once('.').unwrap_or((s, ""));
@@ -152,7 +155,9 @@ fn decimal(s: &str) -> Option<i128> {
     Some(if neg { -v } else { v })
 }
 
-pub const HELP: &str = "Try:
+pub const HELP: &str = "Answered at once, with no model: /balance /caps /contacts /history [5] /tags /pending
+  /requests /status /debug on|off /quit   (type / to see them; Tab completes)
+Try:
   pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
   pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
   request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
@@ -170,7 +175,7 @@ pub const HELP: &str = "Try:
   revoke mandates [from savings]
   fund [deposit 0.1] [gas 0.01] [from savings]   withdraw [0.1|all] [and gas] [from savings]
   rotate executor [from savings]   calibrate
-  attach ~/invoice.csv      (stored with the next payment)   detach
+  attach ~/invoice.csv      (stored with the next payment)   detach   (or Ctrl+O, Ctrl+D)
   several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
   independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
   status [wallets caps mandates deposits pending settings tags payees]
@@ -180,8 +185,8 @@ pub const HELP: &str = "Try:
   add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
   network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
   rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
-  set password (change it)   allow reads   deny reads   quit
-  F2 side panel on/off   F3 or Tab card/history   ↑/↓ scroll   panel on|off|card|history";
+  set password (change it)   allow reads   deny reads   panel on|off|card|history   quit
+  ? on an empty prompt box: every keyboard shortcut";
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
 /// set a password, add a wallet or clear pending payments: the user types these themselves.
@@ -463,7 +468,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
         }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
-        ["payees" | "wallets" | "contacts" | "directory"] => Reply::Query(Query::Directory),
+        ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
+        // Contacts with their linked tags and caps, in one table.
+        ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
         ["set", "password"] => Reply::Admin(Admin::PasswordSet),
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
@@ -494,11 +501,18 @@ fn tags(w: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// `history [7d|2026-06|2026-06-01] [tag rent] [to vinay]`.
+/// `history [5] [7d|2026-06|2026-06-01] [tag rent] [to vinay]`: a bare number of up to three
+/// digits is how many of the latest payments to show.
 fn history(w: &[&str]) -> Reply {
+    let count = |t: &&&str| t.len() <= 3 && t.bytes().all(|b| b.is_ascii_digit());
+    let limit = w
+        .iter()
+        .find(count)
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0);
     let when = w
-        .first()
-        .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()));
+        .iter()
+        .find(|t| t.starts_with(|c: char| c.is_ascii_digit()) && !count(t));
     let month = when.filter(|t| t.len() == 7 && t.as_bytes()[4] == b'-');
     Reply::Query(Query::Log {
         since: when.filter(|_| month.is_none()).map(|t| t.to_string()),
@@ -507,8 +521,103 @@ fn history(w: &[&str]) -> Reply {
         tags: tags(w),
         payee: after(w, &["to"]).map(str::to_string),
         status: None,
-        limit: 0,
+        limit,
     })
+}
+
+/// The slash commands: the name, what it stands for, and what it shows. They are answered
+/// by the engine at once and never reach a model. An empty second field is the wallet's own.
+pub const SLASH: &[(&str, &str, &str)] = &[
+    (
+        "/balance",
+        "status wallets",
+        "your wallets and their balances",
+    ),
+    ("/caps", "caps", "spending caps and what is left this week"),
+    (
+        "/contacts",
+        "contacts",
+        "saved contacts with their tags and caps",
+    ),
+    (
+        "/history",
+        "history",
+        "latest payments (/history 5 for the last five)",
+    ),
+    ("/tags", "tags", "your tags and how often each is used"),
+    ("/pending", "pending", "payments not mined yet"),
+    ("/requests", "requests", "payment requests you sent"),
+    ("/status", "status", "everything at once"),
+    ("/home", "", "balance, today and this week, charts (F1)"),
+    ("/chat", "", "back to the conversation"),
+    ("/chart", "", "spending per day and per tag, in the chat"),
+    (
+        "/mouse",
+        "",
+        "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
+        "/debug",
+        "",
+        "show the pipeline's JSON and SQL (/debug on or off)",
+    ),
+    ("/help", "help", "every command"),
+    ("/quit", "", "leave the wallet"),
+];
+
+/// The slash commands starting with what was typed (`/` lists them all).
+pub fn complete(typed: &str) -> Vec<&'static (&'static str, &'static str, &'static str)> {
+    let typed = typed.to_lowercase();
+    SLASH
+        .iter()
+        .filter(|(n, _, _)| n.starts_with(&typed))
+        .collect()
+}
+
+/// What the wallet answers without the model: a slash command, or a plain phrase such as
+/// "balance", "my contacts" or "last 5 transactions". The command to interpret, or None.
+pub fn quick(text: &str) -> Option<String> {
+    let lower = text.trim().to_lowercase();
+    let lower = lower.trim_end_matches(['?', '.', '!']);
+    if let Some(rest) = lower.strip_prefix('/') {
+        let mut w = rest.split_whitespace();
+        let name = format!("/{}", w.next()?);
+        let args: Vec<&str> = w.collect();
+        let (_, typed, _) = SLASH.iter().find(|(n, t, _)| *n == name && !t.is_empty())?;
+        return Some(if args.is_empty() {
+            typed.to_string()
+        } else {
+            format!("{typed} {}", args.join(" "))
+        });
+    }
+    let filler = [
+        "show", "me", "my", "what's", "whats", "what", "is", "are", "list", "the", "all", "check",
+        "see", "view", "get",
+    ];
+    let w: Vec<&str> = (lower.split_whitespace())
+        .filter(|w| !filler.contains(w))
+        .collect();
+    let nouns = [
+        "transactions",
+        "transaction",
+        "payments",
+        "payment",
+        "txs",
+        "tx",
+    ];
+    match w.as_slice() {
+        ["balance" | "balances"] => Some("status wallets".into()),
+        ["contacts" | "contact"] => Some("contacts".into()),
+        ["caps" | "limits"] => Some("caps".into()),
+        ["last" | "latest", n, rest @ ..]
+            if n.len() <= 3
+                && n.parse::<u32>().is_ok()
+                && rest.iter().all(|r| nouns.contains(r)) =>
+        {
+            Some(format!("history {n}"))
+        }
+        _ => None,
+    }
 }
 
 /// The word after the sequence `seq`, if any.

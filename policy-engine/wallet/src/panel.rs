@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use serde_json::Value;
 
 /// Narrower than this, the panel is hidden and the chat gets the whole width.
@@ -37,31 +37,66 @@ pub fn draw(
     card: Option<Shown<'_>>,
     rows: &Value,
     scroll: u16,
-) {
-    let (title, lines) = match view {
+) -> [(Rect, View); 2] {
+    let (note, lines) = match view {
         View::Card => card_view(card),
-        View::History => (" History (F3: card) ".to_string(), history_lines(rows)),
+        View::History => (String::new(), history_lines(rows)),
     };
+    // Two tabs, the shown one highlighted; the caller makes them clickable (F3 also flips).
+    let tab = |v: View, name: &'static str| {
+        let style = if v == view {
+            Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::new().fg(Color::DarkGray)
+        };
+        Span::styled(name, style)
+    };
+    let title = Line::from(vec![
+        tab(View::Card, " Card "),
+        Span::raw(" "),
+        tab(View::History, " History "),
+        Span::styled(note, Style::new().fg(Color::DarkGray)),
+    ]);
+    let tabs = [
+        (Rect::new(area.x + 1, area.y, 6, 1), View::Card),
+        (Rect::new(area.x + 8, area.y, 9, 1), View::History),
+    ];
     f.render_widget(
         Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(title))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(title),
+            )
             .wrap(Wrap { trim: false })
             .scroll((if view == View::History { scroll } else { 0 }, 0)),
         area,
     );
+    tabs
 }
 
 fn card_view(card: Option<Shown<'_>>) -> (String, Vec<Line<'static>>) {
     let Some(s) = card else {
         return (
-            " Card (F3: history) ".into(),
+            String::new(),
             vec![Line::styled(
                 "No card yet. A payment's card shows here.",
                 Style::new().fg(Color::DarkGray),
             )],
         );
     };
-    let mut lines = crate::card_lines(s.card, &[], None);
+    // Shortened here like the chat (hover shows them in full); the approval popup keeps
+    // every address whole.
+    let mut lines: Vec<Line<'static>> = crate::card_lines(s.card, &[], None)
+        .into_iter()
+        .map(|mut l| {
+            for s in &mut l.spans {
+                s.content = crate::fmt::shorten_all(&s.content).into();
+            }
+            l
+        })
+        .collect();
     lines.push(Line::raw(""));
     let status = if s.waiting {
         Line::styled(
@@ -77,9 +112,9 @@ fn card_view(card: Option<Shown<'_>>) -> (String, Vec<Line<'static>>) {
     lines.push(status);
     (
         if s.waiting {
-            " Card · waiting (F3: history) ".into()
+            " waiting ".into()
         } else {
-            " Last card (F3: history) ".into()
+            " last ".into()
         },
         lines,
     )
@@ -113,28 +148,21 @@ pub fn history_lines(rows: &Value) -> Vec<Line<'static>> {
             let hash = r["txHash"].as_str();
             let same = hash.is_some() && hash == prev;
             prev = hash;
-            let who = r["payeeName"]
-                .as_str()
-                .map_or_else(|| short(&s(r, "payeeAddress")), str::to_string);
+            let who = r["payeeName"].as_str().map_or_else(
+                || crate::fmt::short_addr(&s(r, "payeeAddress")),
+                str::to_string,
+            );
             let date = s(r, "occurredUtc").chars().take(10).collect::<String>();
             Line::from(vec![
                 Span::styled(format!("{status:<9}"), Style::new().fg(color)),
                 Span::raw(format!(
                     "{}{who} {}  {date}",
                     if same { "└ " } else { "" },
-                    s(r, "amountDisplay")
+                    crate::fmt::eth_text(&s(r, "amountDisplay"))
                 )),
             ])
         })
         .collect()
-}
-
-fn short(addr: &str) -> String {
-    if addr.len() > 12 {
-        format!("{}…{}", &addr[..6], &addr[addr.len() - 4..])
-    } else {
-        addr.to_string()
-    }
 }
 
 #[cfg(test)]
@@ -146,7 +174,10 @@ mod tests {
 
     fn text(rows: &Value, view: View, card: Option<Shown<'_>>) -> String {
         let mut t = Terminal::new(TestBackend::new(60, 14)).unwrap();
-        t.draw(|f| draw(f, f.area(), view, card, rows, 0)).unwrap();
+        t.draw(|f| {
+            draw(f, f.area(), view, card, rows, 0);
+        })
+        .unwrap();
         let buf = t.backend().buffer().clone();
         buf.content().iter().map(|c| c.symbol()).collect()
     }

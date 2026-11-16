@@ -743,11 +743,20 @@ fn daemon_end_to_end() {
         U256::from(10_000_000_000_000_000u64)
     );
 
-    // Over the weekly cap: the policy password is asked; cancelling sends nothing.
+    // Over the weekly cap: the policy password is asked, with the payment it unlocks (its
+    // fee from preflight, the over-cap payment marked); cancelling sends nothing.
     let p = c.submit(pay("0.2"));
-    assert!(
-        matches!(prompt(&p), Prompt::Password { details, .. } if details[0].contains("weekly"))
-    );
+    let Prompt::Password {
+        details, summary, ..
+    } = prompt(&p)
+    else {
+        panic!("{p:?}")
+    };
+    assert!(details[0].contains("weekly"), "{details:?}");
+    let summary = summary.as_ref().expect("a summary with the password");
+    assert_eq!(summary.payments[0].amount_eth, "0.2");
+    assert!(summary.payments[0].over_cap);
+    assert!(summary.max_fee_eth != "0", "{summary:?}");
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
     // A linked payee keeps its tag by default and the suggestion is shown beside it; a declined
