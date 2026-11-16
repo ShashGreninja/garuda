@@ -34,16 +34,22 @@ def reply(re, r, **extra):
     out({"type": "reply", "re": re, "reply": r, **extra})
 
 
+cfg = {}
 while True:
     m = read()
     t = m["type"]
+    if t in ("hello", "config"):
+        cfg = m["config"]
     if t == "hello":
         say(f"hello mode {m['mode']} safety {m['config']['safety']} ready {m['ready'].get('type')}")
         out({"type": "hello", "re": m["id"], "version": 1, "documents": True, "web": False})
     elif t in ("safety", "config"):
         out({"type": "ok", "re": m["id"]})
     elif t == "ping":
-        out({"type": "pong", "re": m["id"], "ok": True, "backend": "local", "model": "m", "message": "fine"})
+        ref = cfg[m["role"]][m["which"]]
+        bad = ref["model"].startswith("bad")
+        out({"type": "pong", "re": m["id"], "ok": not bad, "backend": ref["backend"], "model": ref["model"],
+             "message": "unreachable" if bad else "fine"})
     elif t == "attach":
         with open(m["path"], "rb") as f:
             say(f"read {len(f.read())} bytes of {m['name']}")
@@ -51,7 +57,11 @@ while True:
     elif t == "turn":
         text = "".join(s["text"] for s in m["segments"])
         re = m["id"]
-        if text == "confirm it":
+        say("hint " + (m.get("hint") or "none"))
+        if text.startswith("my friend alice lives at "):
+            reply(re, {"intent": "config", "changes": [
+                {"change": "payee_add", "name": "alice", "address": text.split()[-1]}]})
+        elif text == "confirm it":
             out({"type": "ui", "kind": "confirm", "id": "p1", "question": "Sure?", "lines": ["one"]})
             reply(re, {"chat": f"confirmed {json.dumps(wait('p1')['value'])}"})
         elif text == "please choose":

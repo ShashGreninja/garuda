@@ -111,6 +111,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The wallet reads a balance, cap left or SQL value; the model never sees it. Real pipeline only, not the rule-based mock |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the `wallet`'s child (pipeline D59) | Sandboxed by Landlock (D110); no CLI of its own |
-| Local or remote P-LLM and Q-LLM, each with a fallback (auto / ask / off) | Live | `pipeline/core/config.py`, `models.py` (pipeline D58) | Any OpenAI-compatible remote, OpenRouter by default; seeded from the environment until the wallet's `model` commands and setup wizard (MVP04) |
+| Local or remote P-LLM and Q-LLM, each with a fallback (auto / ask / off) | Live | `models.json`; `model …`, `setup models`; pipeline D58, D111 | Any OpenAI-compatible remote, OpenRouter by default; confirmed per role, badge on the status line |
+| First-run model wizard and guided onboarding | Live | `wallet/src/setup.rs`, `onboard.rs` (D111, D112) | Fixed questions, natural-language answers; indexers not yet (pipeline I45) |
 | Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, pipeline D36-D40; the wallet's `attach` and `safety` | Needs the injection classifier and Tesseract installed |
 | Document provenance in meta (405, 601, 604, 605) | Branch | pipeline D40, policy-engine D108 | Stored today; shown on the card: Planned (I41, [handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |

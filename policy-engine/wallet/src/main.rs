@@ -5,9 +5,12 @@
 //! Approval cards are drawn only from the engine's resolved fields.
 
 mod helper;
+mod models;
+mod onboard;
 mod panel;
 mod pipeline;
 mod reply;
+mod setup;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -87,6 +90,7 @@ fn main() -> Result<()> {
     });
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
+    app.models_start(models::path());
     app.say(
         Who::Note,
         format!(
@@ -158,6 +162,8 @@ enum Kind {
     Cond(Box<Cond>),
     /// A pipeline child's `query` (its generation and id): the `done` goes back to it only.
     Relay(u64, String),
+    /// Onboarding's `query context`, for its example prompts.
+    Examples,
 }
 
 /// What reaches the event loop.
@@ -251,6 +257,8 @@ struct App {
     /// The running child, dropped (stdin closed, then killed) before the session dir goes.
     pipe: Option<Helper>,
     epoch: u64,
+    /// The user's model settings (`models.json`) and the wallet's questions about them.
+    models: setup::ModelState,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
     /// Why it last couldn't start.
@@ -281,6 +289,8 @@ struct App {
     intents: HashMap<String, Vec<String>>,
     /// What the engine answered for the current message, for the pipeline's `note`.
     results: Vec<Value>,
+    /// Guided onboarding (`onboard.rs`).
+    onboard: onboard::Onboarding,
 }
 
 /// How often the panel's history is fetched again while idle.
@@ -291,11 +301,15 @@ const PASTE: char = '\u{E000}';
 
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
-        let (config, warning) = helper::default_config(payer.as_deref());
+        let models = setup::ModelState::new();
+        let config = (models.settings.as_ref())
+            .map(|s| s.to_config("medium", &json!(payer)))
+            .unwrap_or_default();
         App {
             w,
             n: 0,
-            log: warning.map(|w| (Who::Error, w)).into_iter().collect(),
+            log: Vec::new(),
+            models,
             input: String::new(),
             pastes: Vec::new(),
             modal: None,
@@ -330,6 +344,7 @@ impl App {
             carried: Vec::new(),
             intents: HashMap::new(),
             results: Vec::new(),
+            onboard: Default::default(),
         }
     }
 
@@ -372,6 +387,7 @@ impl App {
             }
             Ev::PipeExit(_) => {}
         }
+        self.onboard_tick();
     }
 
     fn say(&mut self, who: Who, text: impl Into<String>) {
@@ -445,6 +461,10 @@ impl App {
             self.ask_key(k.code);
             return Ok(true);
         }
+        if self.models.open.is_some() {
+            self.setup_key(k.code);
+            return Ok(true);
+        }
         if let Some((_, _, scroll)) = &mut self.shown {
             match k.code {
                 KeyCode::Up => *scroll = scroll.saturating_sub(1),
@@ -476,6 +496,7 @@ impl App {
                     self.pastes.pop();
                 }
             }
+            KeyCode::Esc if self.onboard.step.is_some() => self.onboard_stop(),
             KeyCode::Esc => return Ok(false),
             KeyCode::Enter => {
                 if matches!(self.input.trim(), "quit" | "exit") {
@@ -492,6 +513,7 @@ impl App {
                     self.say(Who::You, hide_urls(shown.trim()));
                     self.asked = Some((now(), text.to_string()));
                     self.message(text, segments);
+                    self.onboard_tick();
                 }
             }
             _ => {}
@@ -506,6 +528,9 @@ impl App {
             if m.tag_input.is_none() {
                 m.input.push_str(text.trim_end_matches(['\r', '\n']));
             }
+            return;
+        }
+        if self.ask.is_none() && self.setup_paste(&text) {
             return;
         }
         if self.ask.is_none() && self.shown.is_none() {
@@ -552,6 +577,9 @@ impl App {
     /// pipeline for what the mock doesn't understand.
     fn message(&mut self, text: &str, segments: Vec<Value>) {
         self.results.clear();
+        if self.onboard_input(text) {
+            return;
+        }
         if let Some(path) = text.strip_prefix("attach ") {
             return self.attach(path);
         }
@@ -585,6 +613,9 @@ impl App {
                 format!("document checks: {level}, for files attached from now on"),
             );
         }
+        if self.model_command(text) {
+            return;
+        }
         // Fixed commands never reach a model (D75): passwords, reads, wallets, providers.
         if pipeline::is_command(text) {
             return self.act(pipeline::interpret(text, self.payer.as_deref()));
@@ -607,7 +638,11 @@ impl App {
         let id = self.id();
         self.turn = Some(text.to_string());
         self.thinking = true;
-        self.pipe_send(json!({"type": "turn", "id": id, "segments": segments}));
+        let mut turn = json!({"type": "turn", "id": id, "segments": segments});
+        if let Some(hint) = self.onboard_hint() {
+            turn["hint"] = json!(hint);
+        }
+        self.pipe_send(turn);
     }
 
     fn mode(&self) -> helper::Mode {
@@ -671,6 +706,10 @@ impl App {
     fn pipe_ready(&mut self) -> bool {
         if self.pipe.is_some() {
             return true;
+        }
+        // Not before the model settings are set (the first-run wizard).
+        if self.models.settings.is_none() {
+            return false;
         }
         let Some(launch) = &self.launch else {
             return false;
@@ -894,6 +933,7 @@ impl App {
                 let who = if ok { Who::Note } else { Who::Error };
                 self.say(who, format!("{backend} {model}: {message}"));
                 self.pipe_answered(&re);
+                self.setup_pong(&re, ok);
             }
             FromPipe::Ok { re } => self.pipe_answered(&re),
             FromPipe::Error { re, code, message } => {
@@ -902,6 +942,7 @@ impl App {
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
                 self.pipe_answered(&re);
+                self.setup_pong(&re, false);
             }
         }
     }
@@ -943,15 +984,11 @@ impl App {
         };
         let Some(a) = self.ask.take() else { return };
         self.pipe_send(json!({"type": "answer", "re": a.id, "value": value}));
-        // always / never: kept for that role, and a new `config` goes after the turn.
+        // always / never: saved for that role, and a new `config` goes after the turn.
         if let AskKind::Fallback { role, .. } = &a.kind
             && value != "once"
-            && self.config.get(role.as_str()).is_some()
         {
-            let mut config = self.config.clone();
-            config[role.as_str()]["on_fail"] =
-                json!(if value == "always" { "auto" } else { "off" });
-            self.set_config(config);
+            self.persist_on_fail(role, value == "always");
         }
     }
 
@@ -1279,6 +1316,7 @@ impl App {
                     pipeline_reads,
                 });
                 self.refresh();
+                self.maybe_start_onboarding();
             }
             FromEngine::Prompt { id, prompt, .. } => {
                 if let Prompt::Approve { card, .. } = &prompt {
@@ -1334,6 +1372,9 @@ impl App {
                             "code": code, "message": message, "data": data}));
             }
             return;
+        }
+        if let Some(Kind::Examples) = kind {
+            return self.onboard_examples(ok, &data);
         }
         if let Some(intents) = self.intents.remove(&re) {
             let steps = data["steps"].as_array();
@@ -1551,6 +1592,12 @@ impl App {
         }
     }
 
+    /// Runs once when the model wizard ends with its settings saved; `first_run` when it
+    /// started because there was no `models.json`. Onboarding starts here on a fresh install.
+    fn after_wizard(&mut self, _first_run: bool) {
+        self.maybe_start_onboarding();
+    }
+
     fn draw(&self, f: &mut Frame) {
         let [head, body, input] = Layout::vertical([
             Constraint::Length(1),
@@ -1575,8 +1622,10 @@ impl App {
             ),
             None => " wallet · connecting…".into(),
         };
+        let mut status = vec![Span::raw(status)];
+        status.extend(self.model_badge());
         f.render_widget(
-            Paragraph::new(status).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
+            Paragraph::new(Line::from(status)).style(Style::new().fg(Color::Black).bg(Color::Cyan)),
             head,
         );
 
@@ -1664,9 +1713,10 @@ impl App {
             ),
             input,
         );
-        if self.modal.is_none() && self.ask.is_none() {
+        if self.modal.is_none() && self.ask.is_none() && self.models.open.is_none() {
             f.set_cursor_position((input.x + 3 + typed.chars().count() as u16, input.y + 1));
         }
+        self.draw_setup(f);
         if let Some(a) = &self.ask {
             draw_ask(f, a);
         }
@@ -2749,13 +2799,13 @@ mod tests {
     }
 
     /// The engine's end of the socket, as a fake engine: what the wallet sent.
-    fn sent(engine: &mut BufReader<UnixStream>) -> ToEngine {
+    pub(crate) fn sent(engine: &mut BufReader<UnixStream>) -> ToEngine {
         let mut line = String::new();
         engine.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
 
-    fn done_ok(re: String, data: Value) -> FromEngine {
+    pub(crate) fn done_ok(re: String, data: Value) -> FromEngine {
         FromEngine::Done {
             re,
             ok: true,
@@ -2766,7 +2816,7 @@ mod tests {
     }
 
     /// A wallet with the fake pipeline (tests/fake_pipeline.py) as its child.
-    fn with_fake() -> (App, mpsc::Receiver<Ev>, BufReader<UnixStream>) {
+    pub(crate) fn with_fake() -> (App, mpsc::Receiver<Ev>, BufReader<UnixStream>) {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
@@ -2785,7 +2835,7 @@ mod tests {
     }
 
     /// Handles events until `done` holds.
-    fn pump(app: &mut App, rx: &mpsc::Receiver<Ev>, done: impl Fn(&App) -> bool) {
+    pub(crate) fn pump(app: &mut App, rx: &mpsc::Receiver<Ev>, done: impl Fn(&App) -> bool) {
         while !done(app) {
             let ev = rx
                 .recv_timeout(Duration::from_secs(20))
@@ -2794,11 +2844,11 @@ mod tests {
         }
     }
 
-    fn logged(app: &App, who: Who, text: &str) -> bool {
+    pub(crate) fn logged(app: &App, who: Who, text: &str) -> bool {
         app.log.iter().any(|(w, t)| *w == who && t.contains(text))
     }
 
-    fn type_in(app: &mut App, text: &str) {
+    pub(crate) fn type_in(app: &mut App, text: &str) {
         app.input = text.into();
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
     }

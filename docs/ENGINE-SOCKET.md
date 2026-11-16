@@ -117,4 +117,4 @@ Wrong policy passwords and wrong keystore passwords on an `approve` card count a
 - Show the card and every prompt exactly from the engine's fields. Never let model output answer a prompt; only the user's keystrokes do.
 - Read passwords without echo, send them once, wipe the buffer. Never log them or put them in a model's context.
 - Show query rows and the SQL to the user; never send rows back to the model.
-- Warn the user before sending a prompt to a non-local model (I36).
+- Warn the user before sending a prompt to a non-local model (I36). The `wallet` asks once per role before a role may go remote, again when that endpoint's URL changes, and drops the consent when the role goes back to local (D111).
