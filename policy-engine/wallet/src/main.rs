@@ -11,6 +11,7 @@ mod panel;
 mod pipeline;
 mod reply;
 mod setup;
+mod trace;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -76,12 +77,14 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    let flowtrace = trace::init(mode == helper::Mode::Dev);
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
+            trace::engine_in(&line);
             if let Ok(m) = serde_json::from_str::<FromEngine>(&line) {
                 let _ = engine_tx.send(Ev::Engine(Box::new(m)));
             }
@@ -91,6 +94,9 @@ fn main() -> Result<()> {
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::path());
+    if let Some(p) = &flowtrace {
+        app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
+    }
     app.say(
         Who::Note,
         format!(
@@ -391,7 +397,11 @@ impl App {
     }
 
     fn say(&mut self, who: Who, text: impl Into<String>) {
-        self.log.push((who, text.into()));
+        let text = text.into();
+        if who != Who::You {
+            trace::shown(&format!("{who:?}"), &text);
+        }
+        self.log.push((who, text));
     }
 
     fn id(&mut self) -> String {
@@ -404,6 +414,7 @@ impl App {
         let id = self.id();
         self.pending.insert(id.clone(), kind);
         let mut line = engine_proto::line(&msg(id.clone()));
+        trace::engine_out(&line);
         if let Err(e) = self.w.write_all(&line) {
             self.say(Who::Error, format!("Could not reach the engine: {e}"));
         }
@@ -1585,6 +1596,7 @@ impl App {
                 re,
                 answer,
             });
+            trace::engine_out(&line);
             if let Err(e) = self.w.write_all(&line) {
                 self.say(Who::Error, format!("Could not reach the engine: {e}"));
             }
@@ -2851,6 +2863,32 @@ mod tests {
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.input = text.into();
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    #[test]
+    fn the_trace_records_what_crosses_each_pipe_without_the_typed_text() {
+        let file =
+            std::env::temp_dir().join(format!("flowtrace-test-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        trace::init_at(file.clone()).expect("a new trace file");
+        let (mut app, rx, _engine) = with_fake();
+        pump(&mut app, &rx, |a| a.caps().is_some());
+        type_in(&mut app, "confirm it");
+        pump(&mut app, &rx, |a| a.ask.is_some());
+        let text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(text.contains("wallet → pipeline (hello)"), "{text}");
+        assert!(text.contains("pipeline → wallet (hello)"), "{text}");
+        assert!(text.contains("wallet → pipeline (turn)"), "{text}");
+        assert!(text.contains("wallet → engine"), "{text}");
+        assert!(
+            text.contains("fake stage event"),
+            "FT lines on stderr reach the trace: {text}"
+        );
+        assert!(
+            !text.contains("\"text\":\"confirm it\""),
+            "a turn's text is the ingest event's to log"
+        );
     }
 
     #[test]
