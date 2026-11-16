@@ -1015,7 +1015,7 @@ fn ask(model: &Llm, sys: &str, fx: &Fixture, c: &Case) -> Result<String, String>
         }
         Want::Time(r) => {
             let at = fx.first(r).as_i64().unwrap_or(0);
-            let text = policy_engine::daemon::activity::utc(at);
+            let text = policy_engine::storage::utc(at).unwrap_or_default();
             let all = strings(&data);
             let ok = all.iter().any(|s| {
                 s.parse::<i64>().is_ok_and(|n| (n - at).abs() <= 10) || s.starts_with(&text[..16])

@@ -2,7 +2,7 @@
 
 > **Base URL:** `https://rpc.tanishq.fyi/apps/indexer/`  
 > **Protocol:** JSON-RPC 2.0 (`POST`) with HTTP `GET` for diagnostics.  
-> **Internal Service Port (desk-219):** `http://127.0.0.1:9301`
+> **Internal Service Port (on the indexer's own host):** `http://127.0.0.1:9301`
 
 ---
 

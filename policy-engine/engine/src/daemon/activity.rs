@@ -24,7 +24,6 @@ use crate::store::Data;
 use crate::types::{Network, PayeeRef};
 
 pub const DEFAULT_LIMIT: u32 = 50;
-pub const MAX_LIMIT: u32 = 500;
 /// More blocks behind the node than this and the answer carries a warning.
 const BEHIND_WARN: u64 = 32;
 /// How deep the result is searched for transfer objects.
@@ -62,37 +61,12 @@ pub struct Ask {
     pub limit: u32,
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// `since` as unix seconds: a span back from `now`, or a UTC date.
+/// `since` as unix seconds: a span back from `now` (`7d`, `24h`, `30m`, `2w`) or a UTC date
+/// (`YYYY-MM-DD`, also `YYYY-MM` and `YYYY`), read as `query log`'s `--since` reads it.
 pub fn since_secs(s: &str, now: u64) -> anyhow::Result<u64> {
-    let s = s.trim();
-    if let Some(span) = crate::log::relative_secs(s) {
-        return Ok(now.saturating_sub(span));
-    }
-    let b = s.as_bytes();
-    if b.len() == 10 && b[4] == b'-' && b[7] == b'-' {
-        let (y, m, d) = (
-            s[..4].parse::<i64>(),
-            s[5..7].parse::<u32>(),
-            s[8..].parse::<u32>(),
-        );
-        if let (Ok(y), Ok(m @ 1..=12), Ok(d @ 1..=31)) = (y, m, d)
-            && y >= 1970
-        {
-            return Ok(days_from_civil(y, m, d) as u64 * 86_400);
-        }
-    }
-    anyhow::bail!("since: can't read {s:?}; use 7d, 24h, 30m, 2w or YYYY-MM-DD")
+    let t = crate::log::parse_when(s, false, now as i64)
+        .map_err(|e| anyhow::anyhow!("since: {e:#}"))?;
+    Ok(t.max(0) as u64)
 }
 
 /// One transfer the indexer reported.
@@ -326,31 +300,22 @@ pub fn summary(data: &Data, r: &ChainRow) -> String {
     s
 }
 
-/// `YYYY-MM-DD HH:MM:SS` UTC, as SQLite's `datetime(t, 'unixepoch')` writes it.
-pub fn utc(t: i64) -> String {
-    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
-    // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
-        secs / 3600,
-        secs % 3600 / 60,
-        secs % 60
-    )
+/// What one wallet's fetch got, and which stored rows it may replace.
+struct Fetched {
+    transfers: Vec<Transfer>,
+    /// The indexer has more than was read.
+    more: bool,
+    /// The transfers are every one from `from` up to where the walk stopped, so the stored
+    /// rows in that range may be replaced. False for the `-32602` fallback: one page of the
+    /// newest, which says nothing about the blocks it doesn't reach.
+    contiguous: bool,
 }
 
 /// `address`'s transfers from block `from` up, oldest first, following `next_cursor`, at most
-/// [`MAX_PER_WALLET`]. True when the indexer has more. An indexer that refuses the options
-/// object (`-32602`, an older deployment) is asked once with the address alone.
-fn fetch_from(ix: &dyn Source, address: &str, from: u64) -> anyhow::Result<(Vec<Transfer>, bool)> {
+/// [`MAX_PER_WALLET`]. An indexer that refuses the options object (`-32602`, an older
+/// deployment) is asked once with the address alone: that answer is one page with the
+/// indexer's defaults (newest first, 100 rows), so it is `more` and not `contiguous`.
+fn fetch_from(ix: &dyn Source, address: &str, from: u64) -> anyhow::Result<Fetched> {
     let options = json!({"kinds": KINDS, "order": "asc", "from_block": from});
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
@@ -372,7 +337,11 @@ fn fetch_from(ix: &dyn Source, address: &str, from: u64) -> anyhow::Result<(Vec<
                     .into_iter()
                     .filter(|t| t.block.is_none_or(|b| b >= from))
                     .collect();
-                return Ok((found, false));
+                return Ok(Fetched {
+                    transfers: found,
+                    more: true,
+                    contiguous: false,
+                });
             }
             Err(e) => return Err(e),
         };
@@ -385,11 +354,19 @@ fn fetch_from(ix: &dyn Source, address: &str, from: u64) -> anyhow::Result<(Vec<
         // A page that brings nothing new or repeats its cursor ends the walk.
         let stuck = got.is_empty() || next == cursor;
         out.extend(got);
-        match next {
-            Some(c) if !stuck && out.len() < MAX_PER_WALLET => cursor = Some(c),
-            Some(_) => return Ok((out, true)),
-            None => return Ok((out, false)),
-        }
+        let more = match next {
+            Some(c) if !stuck && out.len() < MAX_PER_WALLET => {
+                cursor = Some(c);
+                continue;
+            }
+            Some(_) => true,
+            None => false,
+        };
+        return Ok(Fetched {
+            transfers: out,
+            more,
+            contiguous: true,
+        });
     }
 }
 
@@ -412,6 +389,31 @@ pub fn sync(
     db_path: &std::path::Path,
     fresh: bool,
 ) -> anyhow::Result<Synced> {
+    let now = crate::store::now();
+    let key = |addr: &Address| format!("indexer_synced:{}:{addr:#x}", net.chain_id);
+    let fresh_at = |last: Option<String>| {
+        last.and_then(|t| t.parse::<u64>().ok())
+            .is_some_and(|t| t + FRESH_SECS > now)
+    };
+    // A history read asks often, and the indexer is up to two HTTPS calls of up to 20 s each:
+    // when every wallet was synced in the last FRESH_SECS, answer without asking it. A
+    // history that can't be read yet (none so far) isn't fresh.
+    if fresh
+        && let Ok(synced) = storage::Reader::open(db_path)
+            .and_then(|r| r.meta_like(&format!("indexer_synced:{}:", net.chain_id)))
+        && wallets.iter().all(|(_, a)| {
+            let k = key(a);
+            fresh_at(synced.iter().find(|(x, _)| *x == k).map(|(_, t)| t.clone()))
+        })
+    {
+        return Ok(Synced {
+            status: Value::Null,
+            wallets: (wallets.iter())
+                .map(|(name, addr)| json!({"name": name, "address": addr, "skipped": true}))
+                .collect(),
+            more: false,
+        });
+    }
     let raw = ix.call("idx_syncStatus", json!([]))?;
     // The indexer must be on the chain the engine is on: after an Ephemery reset one of them
     // may still be on the old iteration, and its rows would be for another chain.
@@ -428,31 +430,27 @@ pub fn sync(
         ),
         None => anyhow::bail!("the indexer sent no chain id"),
     }
-    let now = crate::store::now();
     let mut w = storage::Writer::open(db_path)?;
     let mut done = Vec::new();
     let mut more_anywhere = false;
     for (name, addr) in wallets {
-        let key = format!("indexer_synced:{}:{addr:#x}", net.chain_id);
-        let last = w.meta(&key)?.and_then(|t| t.parse::<u64>().ok());
-        if fresh && last.is_some_and(|t| t + FRESH_SECS > now) {
+        let key = key(addr);
+        if fresh && fresh_at(w.meta(&key)?) {
             done.push(json!({"name": name, "address": addr, "skipped": true}));
             continue;
         }
         let from = (w.chain_max_block(net.chain_id, *addr)?).map_or(0, |b| b.saturating_sub(REORG));
-        let (found, more) = fetch_from(ix, &format!("{addr:#x}"), from)?;
+        let Fetched {
+            transfers: found,
+            more,
+            contiguous,
+        } = fetch_from(ix, &format!("{addr:#x}"), from)?;
         more_anywhere |= more;
         let mut seen = BTreeSet::new();
         let rows: Vec<ChainTransfer> = found
             .into_iter()
             .filter_map(|t| {
-                let direction = match (t.from == *addr, t.to == Some(*addr)) {
-                    (true, true) => "self",
-                    (true, false) => "out",
-                    (false, true) => "in",
-                    // A transfer the wallet took part in some other way (a contract it called).
-                    (false, false) => return None,
-                };
+                let direction = storage::direction_of(*addr, t.from, t.to)?;
                 seen.insert((t.hash.clone(), t.token, t.from, t.to, t.value))
                     .then(|| ChainTransfer {
                         wallet_name: name.clone(),
@@ -463,12 +461,7 @@ pub fn sync(
                             Some(_) => t.symbol.clone().unwrap_or_else(|| "token".into()),
                         },
                         counterparty_name: {
-                            let other = if direction == "in" {
-                                Some(t.from)
-                            } else {
-                                t.to
-                            };
-                            other.and_then(|a| {
+                            storage::counterparty_of(direction, t.from, t.to).and_then(|a| {
                                 (data.payees.iter().map(|p| (&p.name, p.address)))
                                     .chain(data.payers.iter().map(|p| (&p.name, p.address)))
                                     .find(|(_, x)| *x == a)
@@ -487,10 +480,21 @@ pub fn sync(
                     })
             })
             .collect();
-        let to = more
-            .then(|| rows.iter().filter_map(|r| r.block).max())
-            .flatten();
-        w.replace_chain_transfers(net.chain_id, *addr, from, to, &rows)?;
+        // The stored rows to replace: from `from` to the head when the walk reached it, else
+        // only through the highest block fetched. With no block to bound it (an empty page
+        // that still had a cursor, or every item dropped) or a fallback page, nothing is
+        // deleted, only added: what wasn't fetched stays.
+        let range = if !contiguous {
+            None
+        } else if !more {
+            Some((from, None))
+        } else {
+            rows.iter()
+                .filter_map(|r| r.block)
+                .max()
+                .map(|to| (from, Some(to)))
+        };
+        w.replace_chain_transfers(net.chain_id, *addr, range, &rows)?;
         w.set_meta(&key, &now.to_string())?;
         done.push(json!({"name": name, "address": addr, "from_block": from,
             "stored": rows.len(), "more": more}));
@@ -569,7 +573,7 @@ pub fn answer(
     let db = |e: anyhow::Error| stop("engine_error", format!("{e:#}"));
     let limit = match ask.limit {
         0 => DEFAULT_LIMIT,
-        n => n.min(MAX_LIMIT),
+        n => n.min(crate::input::MAX_ACTIVITY),
     };
     let addrs: Vec<Address> = wallets.iter().map(|w| w.1).collect();
     let filter = ChainFilter {
@@ -579,6 +583,7 @@ pub fn answer(
         counterparty,
         since: from_time.map(|t| t as i64),
         until: None,
+        failed: None,
         unsynced: ask.unsynced,
         limit: limit + 1,
     };
@@ -586,13 +591,11 @@ pub fn answer(
     let truncated = rows.len() > limit as usize || synced.more;
     rows.truncate(limit as usize);
     let unsynced = reader
-        .chain_transfers(&ChainFilter {
+        .count_chain_transfers(&ChainFilter {
             unsynced: true,
-            limit: 1_000_000,
             ..filter.clone()
         })
-        .map_err(db)?
-        .len();
+        .map_err(db)?;
 
     // Each open request takes the first incoming ETH transfer that fits it (same receiving
     // wallet, sender and amount, not failed, not before the request), oldest request first.
@@ -716,10 +719,15 @@ mod tests {
         page: usize,
         old: bool,
         calls: RefCell<Vec<Value>>,
+        /// Every method called, in order: what a sync costs in round trips.
+        methods: RefCell<Vec<String>>,
+        /// Answer every page with no items and a `next_cursor` (an indexer mid-reindex).
+        empty_with_cursor: bool,
     }
 
     impl Source for Fake {
         fn call(&self, method: &str, params: Value) -> Result<Value> {
+            self.methods.borrow_mut().push(method.to_string());
             match method {
                 "idx_syncStatus" => Ok(json!({"chain_id": self.chain, "indexed_block": 100,
                     "blocks_behind": 0, "finalized_block": 90})),
@@ -732,6 +740,9 @@ mod tests {
                             message: "too many params".into(),
                         }
                         .into());
+                    }
+                    if self.empty_with_cursor {
+                        return Ok(json!({"items": [], "next_cursor": "later"}));
                     }
                     let from = p.get(1).and_then(|o| o["from_block"].as_u64()).unwrap_or(0);
                     let all: Vec<Value> = (self.items.borrow().iter())
@@ -780,6 +791,8 @@ mod tests {
             page: 1000,
             old: false,
             calls: RefCell::new(vec![]),
+            methods: RefCell::new(vec![]),
+            empty_with_cursor: false,
         }
     }
 
@@ -931,9 +944,17 @@ mod tests {
         let db = Db::new("fresh");
         let ix = fake(items());
         sync(&ix, &net("ephemery"), &data(), &wallets(), &db.path(), true).unwrap();
+        let before = ix.methods.borrow().len();
         let s = sync(&ix, &net("ephemery"), &data(), &wallets(), &db.path(), true).unwrap();
         assert_eq!(s.wallets[0]["skipped"], true);
         assert_eq!(ix.calls.borrow().len(), 1);
+        // Every wallet is fresh: no `idx_syncStatus`, no `eth_chainId`, no call at all.
+        assert_eq!(
+            ix.methods.borrow().len(),
+            before,
+            "{:?}",
+            ix.methods.borrow()
+        );
     }
 
     #[test]
@@ -1006,6 +1027,70 @@ mod tests {
         );
     }
 
+    /// An empty page that still has a cursor is `more` with no block to bound the range, as
+    /// is a page whose every item is dropped (neither side is the wallet): the stored rows
+    /// stay (they used to be deleted from `from` up).
+    #[test]
+    fn an_empty_page_with_a_cursor_deletes_nothing() {
+        let db = Db::new("empty-cursor");
+        let mut ix = fake(items());
+        sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(stored(&db).len(), 4);
+        ix.empty_with_cursor = true;
+        let s = sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        assert!(s.more);
+        assert_eq!(s.wallets[0]["more"], true);
+        assert_eq!(stored(&db).len(), 4, "nothing fetched, nothing deleted");
+    }
+
+    /// The `-32602` fallback is one page of the indexer's defaults (newest first, 100 rows):
+    /// it is `more` and only adds, so older stored transfers outside that page stay.
+    #[test]
+    fn the_fallback_page_is_more_and_deletes_nothing() {
+        let db = Db::new("fallback");
+        let mut ix = fake(items());
+        sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        ix.old = true;
+        // The newest transfer only, as a default page would hold for a long history.
+        ix.items.borrow_mut().retain(|i| i["block"] == 96);
+        let s = sync(
+            &ix,
+            &net("ephemery"),
+            &data(),
+            &wallets(),
+            &db.path(),
+            false,
+        )
+        .unwrap();
+        assert!(s.more);
+        assert_eq!(s.wallets[0]["more"], true);
+        assert_eq!(stored(&db).len(), 4);
+    }
+
     #[test]
     fn an_indexer_without_options_is_asked_with_the_address_alone() {
         let db = Db::new("old");
@@ -1013,6 +1098,8 @@ mod tests {
         ix.old = true;
         let v = answer(&ix, &net("ephemery"), &data(), &db.path(), &ask()).unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 4);
+        // One page of defaults can't be the whole history.
+        assert_eq!(v["truncated"], true);
     }
 
     /// The real indexer lists an ETH transfer twice: the transaction, and its EIP-7708
@@ -1100,18 +1187,16 @@ mod tests {
     }
 
     #[test]
-    fn utc_matches_sqlite() {
-        assert_eq!(utc(0), "1970-01-01 00:00:00");
-        assert_eq!(utc(1_793_491_200 + 3_723), "2026-11-01 01:02:03");
-        assert_eq!(utc(951_782_400), "2000-02-29 00:00:00");
-    }
-
-    #[test]
     fn since_reads_spans_and_dates() {
         assert_eq!(since_secs("7d", 1_000_000).unwrap(), 1_000_000 - 7 * 86_400);
         assert_eq!(since_secs("1970-01-02", 0).unwrap(), 86_400);
         assert_eq!(since_secs("2026-11-01", 0).unwrap(), 1_793_491_200);
         assert!(since_secs("last week", 0).is_err());
         assert!(since_secs("2026-13-01", 0).is_err());
+        // A day the month doesn't have is refused, not read as early March (SQLite would).
+        assert!(since_secs("2026-02-31", 0).is_err());
+        assert_eq!(since_secs("2028-02-29", 0).unwrap(), 1_835_395_200);
+        // The same reading as `query log --since`: a month or a year is its start.
+        assert_eq!(since_secs("2026-11", 0).unwrap(), 1_793_491_200);
     }
 }

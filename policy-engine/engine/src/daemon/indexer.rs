@@ -10,7 +10,7 @@
 //! not as an HTML "success". On the indexer's own host (`http://127.0.0.1:9301`) no token
 //! is needed, and plain HTTP is allowed for a loopback URL only.
 //!
-//! The API is `INDEXER_API_USER_MANUAL.md` (v2): `[range]` methods take an options object
+//! The API is `docs/policy-engine/INDEXER-API.md` (v2): `[range]` methods take an options object
 //! after their positional arguments (`limit` 1-1000, default 100; `cursor` from the last
 //! page's `next_cursor`; `order`; `from_time`/`to_time`; ...).
 
@@ -54,18 +54,41 @@ pub struct Indexer {
     next: AtomicU64,
 }
 
-/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: the indexer's own host.
+/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: the indexer's own host. The
+/// same check as the wallet's `is_loopback` (PR #43): the host is the whole authority, so a
+/// URL with userinfo (`http://127.0.0.1:9301@evil.example/`, whose real host is
+/// `evil.example`) or a port that isn't digits is not loopback.
 fn loopback(url: &str) -> bool {
-    let rest = url
+    let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
-        .unwrap_or("");
-    let host = rest.split('/').next().unwrap_or("");
-    let host = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
+    else {
+        return false;
     };
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(p) => (h, Some(p)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 /// The first of `names` that is set, checked as a token.
@@ -275,6 +298,13 @@ mod tests {
         assert!(!loopback("http://127.0.0.1.evil.example/"));
         assert!(!loopback("http://localhost.evil.example:9301"));
         assert!(!loopback(DEFAULT_URL));
+        // Userinfo: the host is evil.example, and the access headers would go there in clear.
+        assert!(!loopback("http://127.0.0.1:9301@evil.example/"));
+        assert!(!loopback("http://localhost@evil.example"));
+        assert!(!loopback("http://127.0.0.1:x@evil.example:80/"));
+        assert!(!loopback("http://127.0.0.1:/"));
+        assert!(!loopback("http://[::1]x/"));
+        assert!(loopback("http://LOCALHOST:9301/?q=1"));
     }
 
     #[test]

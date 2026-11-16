@@ -141,7 +141,8 @@ transfers this wallet didn't make (source 'chain': money received, and payments 
 address with another app). Columns: source, chain_id, wallet_name, wallet_address, direction \
 ('out' sent, 'in' received, 'self'), tx_hash, counterparty_address, counterparty_name (saved name), \
 counterparty (the saved name, else the address: name or group the other side by it), asset ('ETH' \
-or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds), status \
+or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds; NULL when the chain \
+indexer gave no time, so no time range counts it), status \
 ('confirmed'/'sent' done; 'pending', 'reverted' and the rest not), tag (this wallet's payments \
 only). How much did I spend: SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM all_transfers \
 WHERE direction = 'out' AND asset = 'ETH' AND status IN ('sent','confirmed'). In my last N \
@@ -307,7 +308,8 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
 /// Stored chain transfers the engine's own history lacks (D114), as history rows: the same
 /// keys `query log` rows have, plus `source: "chain"`, `direction`, `counterpartyName` and
 /// `counterpartyAddress`. Left out when the filter needs what only the engine records (tags,
-/// a status other than `confirmed`); `payee` matches the other side by saved name or address.
+/// a status other than `confirmed` or `reverted`); `payee` matches the other side by saved
+/// name or address.
 fn chain_log(
     reader: &storage::Reader,
     data: &Data,
@@ -315,9 +317,17 @@ fn chain_log(
     f: &storage::Filter,
     direction: Option<&str>,
 ) -> Result<Vec<Value>> {
-    if !f.tags.is_empty() || f.status.as_deref().is_some_and(|s| s != "confirmed") {
+    if !f.tags.is_empty() {
         return Ok(vec![]);
     }
+    // A chain transfer is `confirmed` or, when it failed, `reverted` (D117); no other status
+    // (pending, sent, abandoned, dropped) is one the chain reports.
+    let failed = match f.status.as_deref() {
+        None => None,
+        Some("confirmed") => Some(false),
+        Some("reverted") => Some(true),
+        Some(_) => return Ok(vec![]),
+    };
     let counterparty = match &f.payee {
         None => None,
         Some(p) => match p.parse::<alloy_primitives::Address>() {
@@ -338,6 +348,7 @@ fn chain_log(
         counterparty,
         since: f.since,
         until: f.until,
+        failed,
         unsynced: true,
         limit: if f.limit == 0 { 20 } else { f.limit },
         ..Default::default()
@@ -360,7 +371,7 @@ fn chain_log(
             json!({
                 "txId": format!("chain:{}", r.tx_hash),
                 "occurredAt": at,
-                "occurredUtc": activity::utc(at),
+                "occurredUtc": r.time_utc,
                 "createdAt": r.fetched_at,
                 "status": if r.failed { "reverted" } else { "confirmed" },
                 "chainId": r.chain_id,

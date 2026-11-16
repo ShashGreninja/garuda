@@ -6,6 +6,8 @@ mod config;
 mod declared;
 mod pay;
 mod read;
+/// The most rows one `activity` answers; the daemon clamps to it too.
+pub use read::MAX_ACTIVITY;
 mod recurring;
 mod request;
 
