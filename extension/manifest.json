@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "AI Wallet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Browser front end for the policy-engine wallet.",
   "permissions": [
     "sidePanel",
-    "nativeMessaging"
+    "nativeMessaging",
+    "storage"
   ],
   "background": {
     "service_worker": "background.js"
@@ -13,8 +14,18 @@
   "side_panel": {
     "default_path": "panel.html"
   },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "action": {
-    "default_title": "AI Wallet"
+    "default_title": "AI Wallet",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx8qQhuQ0dqBlo0FK4sUrgtunYvba+/j59j18R4soHJ3qegQrQpZklvOG0BnlPyOwcZzVUTmiul0w7KlyGz1RSAQLiLICawE1f7FgChddKFGftRgqoyLUpGyXI6tavQ4sZ62UrTMRGhVzURGliZ5Q7iuzNw5se1RPdNrxsA7oxpQH4SuNa+c+/tOw9EBJMTBJlmqrCxiciIn/zo7pu+nKs7K4AeBirixuu6l5zj5KCnQyKi1yHjoVWuxz1UuZhhJoKKPHRzNYvyMVVy+sFaBpnkiE/mBNjC2qHRYtA9HlN2qdxn1bCPE3dPS8fvjCFwFUT2+yiwIsZs0FyY0HbQChDQIDAQAB"
 }

@@ -18,7 +18,7 @@ if ($Mode -eq "setgid") {
 }
 else {
     $hp = if ($HostPath) { $HostPath } else { '$HOME/wallet-host' }
-    $cmd = "$wsl -e sh -c ""WALLET_SOCKET=`$(ls -dt /tmp/wallet-demo.*/engine.sock | head -1) exec $hp"""
+    $cmd = "$wsl -e sh -c ""WALLET_SOCKET=`$(ls -dt /tmp/wallet-demo.*/engine.sock | head -1) WALLET_PIPELINE=`$HOME/mock_pipeline.py exec $hp"""
 }
 [System.IO.File]::WriteAllText($bat, "@echo off`r`n$cmd`r`n", [System.Text.Encoding]::ASCII)
 

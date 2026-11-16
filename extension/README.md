@@ -12,7 +12,11 @@ Chrome side panel for the policy-engine wallet. It talks to `engine.sock` throug
    - **Real setgid mode:** `sudo scripts/setup-engine-user.sh --mode setgid` (from `policy-engine/`), then
      `sudo install -o root -g pe-clients -m 2750 bridge/target/release/wallet-host /usr/local/bin/wallet-host`
      and `sudo setfacl -m "u:$USER:rx" /usr/local/bin/wallet-host`.
-   - **Demo (no root):** `cp bridge/target/release/wallet-host ~/wallet-host`, then keep `bash scripts/demo.sh` running.
+     Install the stand-in pipeline root-owned, so the helper can't rewrite itself:
+     `sudo install -D -o root -g root -m 0644 ../extension/native-host/mock_pipeline.py /usr/local/lib/ef-wallet/mock_pipeline.py`.
+   - **Demo (no root):** `cp bridge/target/release/wallet-host ~/wallet-host` and
+     `cp ../extension/native-host/mock_pipeline.py ~/mock_pipeline.py`, then keep `bash scripts/demo.sh` running.
+   - The model key goes in `~/.config/ef-wallet/groq_key` (or `GROQ_API_KEY`). Only the host reads it.
 2. Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/`. Copy the extension ID.
 3. PowerShell, from the repo root:
    ```powershell
@@ -20,5 +24,17 @@ Chrome side panel for the policy-engine wallet. It talks to `engine.sock` throug
    ```
    Use `-Mode demo` for the demo setup. Add `-Distro <name>` if you have several WSL distros.
 4. Reload the extension and open the side panel.
+
+## How it is built
+
+- `panel.html`, `panel.js`: the chat. It shows what the engine sent and sends plain text. It builds no requests and never sees a password.
+- `approve.html`, `approve.js`: the approval window. It opens when the engine asks something and holds the only password fields. Closing it declines.
+- `background.js`: owns the one connection to the host and passes answers on only from the approval window.
+- `native-host/mock_pipeline.py`: a stand-in for the real pipeline, started by the host. It has no network, key or socket; the host makes the model call and stamps `requested_at` itself.
+- `design/`: static mocks of the look. `ui.css` is the real stylesheet. `fonts/` holds Inter (SIL OFL, licence beside it) and `icons/` the toolbar icons.
+
+The host (`wallet-host`) only accepts `hello`, `user_text`, a short list of reads and answers to questions the engine has open. It never forwards `submit`, `sequence` or `admin` from the browser.
+
+The WebSocket bridge no longer works with this panel; it is kept for other dev tools.
 
 Remove with: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.ef.wallet" /f`
