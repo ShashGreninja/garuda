@@ -2942,6 +2942,31 @@ mod tests {
         assert!(retiring_mandates(&w, 31337, alice).unwrap().is_empty());
     }
 
+    /// D120: three strikes in ten minutes flag the session for 24 hours; older strikes are
+    /// forgotten; a flag is set once and cleared by `unflag`.
+    #[test]
+    fn guard_strikes_flag_the_session_for_a_day() {
+        use crate::daemon::guard::{FLAG_SECS, WINDOW, flagged, strike, unflag};
+        let path = temp_path("guard");
+        let mut w = Writer::open(&path).unwrap();
+        let t0 = 1_700_000_000;
+        assert!(!strike(&mut w, t0).unwrap());
+        assert!(!strike(&mut w, t0 + 60).unwrap());
+        // The first has expired: still two.
+        assert!(!strike(&mut w, t0 + WINDOW + 1).unwrap());
+        assert!(!flagged(&path, t0 + WINDOW + 1));
+        assert!(strike(&mut w, t0 + WINDOW + 2).unwrap());
+        assert!(!strike(&mut w, t0 + WINDOW + 3).unwrap(), "flags once");
+        assert!(flagged(&path, t0 + WINDOW + 3));
+        assert!(flagged(&path, t0 + WINDOW + 2 + FLAG_SECS - 1));
+        assert!(
+            !flagged(&path, t0 + WINDOW + 2 + FLAG_SECS),
+            "a day later it is gone"
+        );
+        unflag(&mut w).unwrap();
+        assert!(!flagged(&path, t0 + WINDOW + 4));
+    }
+
     #[test]
     fn reserved_cycles_reduce_weekly_headroom() {
         let path = temp_path("reserved");

@@ -217,6 +217,7 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["unflag"]
             | ["network", _]
             | ["rpcs" | "networks"]
             // Anything about providers stays local: a URL may hold an API key.
@@ -422,6 +423,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             })
         }
         ["calibrate"] => Reply::Admin(Admin::Calibrate),
+        ["unflag"] => Reply::Admin(Admin::Unflag),
         ["network", n] => Reply::Admin(Admin::NetworkUse {
             network: n.to_string(),
         }),
@@ -560,6 +562,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/mouse",
         "",
         "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
+        "/unflag",
+        "unflag",
+        "clear the session flag (needs the policy password)",
     ),
     (
         "/debug",

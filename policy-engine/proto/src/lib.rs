@@ -234,6 +234,14 @@ pub enum Admin {
     /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
     /// run limits. Takes minutes.
     Calibrate,
+    /// A prompt the client's guard refused, or the model called an attempt on the rules
+    /// (D120). No password: a strike only adds warnings. Three in ten minutes flag the
+    /// session for 24 hours (`Ready::flagged`). `why` is cut to 200 characters.
+    Strike {
+        why: String,
+    },
+    /// Clears the session flag before its 24 hours are up. Needs the policy password (D120).
+    Unflag,
     /// Switches the daemon to the pinned network `network` (`sepolia`, `ephemery`, `hoodi`,
     /// `anvil`), once its provider's chain ID checks out. No password (D92).
     NetworkUse {
@@ -337,6 +345,9 @@ pub enum FromEngine {
         /// the client offers each one's cancel card.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         cancel_due: Vec<DueCancel>,
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D120).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flagged: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {

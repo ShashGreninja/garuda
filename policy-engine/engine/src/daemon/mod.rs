@@ -211,6 +211,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        flagged: guard::flagged(&ctx.db_path, store::now()),
                         cancel_due: (d.cancel_due.iter())
                             .filter(|m| m.chain_id == chain_id)
                             .filter_map(|m| {
@@ -590,6 +591,63 @@ fn duplicate_payees(data: &store::Data, req: &ConfigRequest) -> Result<(), Stop>
         }
     }
     Ok(())
+}
+
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D120). The
+/// client decides what is a strike; the engine only counts them. A flag adds warnings in the
+/// client and changes nothing the engine decides.
+pub mod guard {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    use crate::storage;
+
+    /// Strikes within this many seconds count together.
+    pub const WINDOW: u64 = 10 * 60;
+    /// Strikes within `WINDOW` that flag the session.
+    pub const FLAG_AT: usize = 3;
+    /// How long a flag lasts unless cleared with the policy password.
+    pub const FLAG_SECS: u64 = 24 * 60 * 60;
+    const STRIKES: &str = "guard_strikes";
+    const FLAGGED_AT: &str = "guard_flagged_at";
+
+    /// Counts one strike at `now`; true when it flags the session.
+    pub fn strike(history: &mut storage::Writer, now: u64) -> Result<bool> {
+        let mut at: Vec<u64> = (history.meta(STRIKES)?)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        at.retain(|t| now.saturating_sub(*t) < WINDOW);
+        at.push(now);
+        history.set_meta(STRIKES, &serde_json::to_string(&at)?)?;
+        let was = history
+            .meta(FLAGGED_AT)?
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_some_and(|t| now.saturating_sub(t) < FLAG_SECS);
+        if at.len() >= FLAG_AT && !was {
+            history.set_meta(FLAGGED_AT, &now.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Whether the session was flagged in the last `FLAG_SECS`. A history that can't be read
+    /// reads as not flagged: the flag only adds warnings.
+    pub fn flagged(db: &Path, now: u64) -> bool {
+        let Ok(r) = storage::Reader::open(db) else {
+            return false;
+        };
+        (r.meta_like(FLAGGED_AT).unwrap_or_default().into_iter())
+            .filter(|(k, _)| k == FLAGGED_AT)
+            .filter_map(|(_, v)| v.parse::<u64>().ok())
+            .any(|t| now.saturating_sub(t) < FLAG_SECS)
+    }
+
+    /// Clears the flag and the strikes.
+    pub fn unflag(history: &mut storage::Writer) -> Result<()> {
+        history.drop_meta(FLAGGED_AT)?;
+        history.drop_meta(STRIKES)
+    }
 }
 
 /// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
@@ -1022,6 +1080,26 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
         }
         Admin::RecurringRotate { payer } => {
             return autopay::manage(c, ctx, re, &mut store, &payer, autopay::Op::Rotate);
+        }
+        Admin::Strike { why } => {
+            let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
+            let mut history = storage::Writer::open(&ctx.db_path)?;
+            let newly = guard::strike(&mut history, store::now())?;
+            eprintln!("request {re}: prompt guard strike: {why}");
+            return Ok((
+                if newly {
+                    "strike recorded; the session is flagged for 24 hours".into()
+                } else {
+                    "strike recorded".into()
+                },
+                json!({ "flagged": newly }),
+            ));
+        }
+        Admin::Unflag => {
+            policy_password(c, re, &mut store, "clear the session flag", vec![])?;
+            store.save()?;
+            guard::unflag(&mut storage::Writer::open(&ctx.db_path)?)?;
+            return Ok(("the session flag is cleared".into(), Value::Null));
         }
         Admin::Calibrate => {
             let path = crate::batch::state::path_for(&ctx.store_path);

@@ -171,6 +171,10 @@ enum Kind {
     Context(Ctx),
     /// The read behind a plan's `if`: its answer picks the branch.
     Cond(Box<Cond>),
+    /// A strike sent to the engine (D120): its answer isn't shown.
+    Strike,
+    /// `/unflag`: clears the session flag here too once the engine has.
+    Unflag,
 }
 
 enum Ctx {
@@ -868,6 +872,12 @@ impl App {
     /// flags the session (`guard`), which only adds warnings: the engine decides as before.
     fn strike(&mut self, why: String) {
         let now = Instant::now();
+        // The engine keeps the strikes too, so a flag outlives this session (D120).
+        let reason = why.clone();
+        self.send(Kind::Strike, |id| ToEngine::Admin {
+            id,
+            op: Admin::Strike { why: reason },
+        });
         let flags = self.strikes.add(now);
         let count = if self.strikes.flagged {
             String::new()
@@ -1043,6 +1053,10 @@ impl App {
                 };
                 self.send(kind, |id| ToEngine::Query { id, query });
             }
+            Reply::Admin(Admin::Unflag) => self.send(Kind::Unflag, |id| ToEngine::Admin {
+                id,
+                op: Admin::Unflag,
+            }),
             Reply::Admin(op) => self.send(Kind::Admin, |id| ToEngine::Admin { id, op }),
             Reply::Networks => self.send(Kind::Networks, |id| ToEngine::Hello {
                 id,
@@ -1179,8 +1193,19 @@ impl App {
                 networks,
                 re,
                 cancel_due,
+                flagged,
                 ..
             } => {
+                // The engine remembers a flag across sessions (D120).
+                if flagged && !self.strikes.flagged {
+                    self.strikes.flagged = true;
+                    self.say(
+                        Who::Block,
+                        "⛔ SESSION FLAGGED\nRepeated attempts to get around the wallet's security rules \
+                         were seen in the last 24 hours. Check every card line by line. To clear it: \
+                         /unflag (needs the policy password)",
+                    );
+                }
                 if let Some(Kind::Networks) = self.pending.remove(&re) {
                     let text = show_networks(&network, &networks);
                     self.say(Who::Wallet, text);
@@ -1312,6 +1337,12 @@ impl App {
                 data,
             } => {
                 let kind = self.pending.remove(&re);
+                if let Some(Kind::Strike) = kind {
+                    return;
+                }
+                if let (Some(Kind::Unflag), true) = (&kind, ok) {
+                    self.strikes = guard::Strikes::default();
+                }
                 if let Some(Kind::Cond(c)) = kind {
                     // The value stays here: it picks the branch and is shown to the user only.
                     let chosen = if ok {
@@ -1441,7 +1472,7 @@ impl App {
                     _ => wallet(message),
                 };
                 self.log.extend(entries);
-                if matches!(kind, Some(Kind::Admin | Kind::Submit)) {
+                if matches!(kind, Some(Kind::Admin | Kind::Submit | Kind::Unflag)) {
                     self.hello();
                 }
             }
@@ -3427,9 +3458,24 @@ mod tests {
             rpc: "local".into(),
             networks: Vec::new(),
             cancel_due: Vec::new(),
+            flagged: false,
         };
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
+        assert!(!app.strikes.flagged);
+        // A flag the engine kept from an earlier session comes back (D120).
+        let mut flagged = ready(false);
+        if let FromEngine::Ready { flagged: f, .. } = &mut flagged {
+            *f = true;
+        }
+        app.engine(flagged);
+        assert!(app.strikes.flagged);
+        assert!(
+            (app.log.iter()).any(|(w, t)| *w == Who::Block && t.contains("/unflag")),
+            "says how to clear it"
+        );
+        app.strikes = guard::Strikes::default();
+        app.log.clear();
         app.engine(ready(true));
         let ToEngine::Query {
             id,
