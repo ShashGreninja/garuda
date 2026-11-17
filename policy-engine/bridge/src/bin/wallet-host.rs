@@ -458,7 +458,11 @@ fn action_request(m: &Value) -> Result<Value, &'static str> {
                 .as_str()
                 .filter(|n| NETWORKS.contains(n))
                 .ok_or("that network isn't one of the pinned ones")?;
-            Ok(json!({"intent":"network","action":"use","network":n}))
+            let mut v = json!({"intent":"network","action":"use","network":n});
+            if !m["args"]["rpc"].is_null() {
+                v["rpc"] = json!(name("rpc", false)?);
+            }
+            Ok(v)
         }
         "wallet_add" => Ok(json!({"intent":"wallet","action":"add","name":name("name", false)?})),
         "payee_remove" => Ok(json!({
@@ -1374,6 +1378,11 @@ mod tests {
         assert_eq!(
             a(json!({"action":"network_use","args":{"network":"sepolia"}})).unwrap(),
             json!({"intent":"network","action":"use","network":"sepolia"})
+        );
+        assert_eq!(
+            a(json!({"action":"network_use","args":{"network":"ephemery","rpc":"bordel"}}))
+                .unwrap(),
+            json!({"intent":"network","action":"use","network":"ephemery","rpc":"bordel"})
         );
         assert!(a(json!({"action":"network_use","args":{"network":"mainnet"}})).is_err());
         assert_eq!(

@@ -624,11 +624,48 @@ def check_wallet(acts, said):
     return acts
 
 
+TIME_WORDS = re.compile(r"\b(\d{4}|today|yesterday|since|until|before|after|hours?|days?|weeks?|months?|minutes?|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b", re.I)
+
+
+def trim_history(acts, said):
+    """The model can invent history filters ("7d", a status, a tag) that hide real payments.
+    A filter stays only when the user's own words mention it."""
+    low = (said or "").lower()
+
+    def trim(r):
+        if r.get("intent") != "history":
+            return r
+        r = dict(r)
+        if not TIME_WORDS.search(low):
+            for k in ("since", "until", "month"):
+                r.pop(k, None)
+        for k in ("payee", "status"):
+            if isinstance(r.get(k), str) and r[k].strip().lower() not in low:
+                r.pop(k)
+        if isinstance(r.get("tags"), list):
+            tags = [t for t in r["tags"] if isinstance(t, str) and t.strip().lower() in low]
+            if tags:
+                r["tags"] = tags
+            else:
+                r.pop("tags")
+        return r
+
+    for a in acts:
+        if a["do"] == "request":
+            a["request"] = trim(a["request"])
+        elif a["do"] == "sequence":
+            a["steps"] = [trim(r) for r in a["steps"]]
+        elif a["do"] == "if":
+            trim_history(a["then"] + a["else"], said)
+    return acts
+
+
 def to_actions(o, payer, said=None):
     """The model's JSON object -> actions. Raises Bad (the model gets one retry) or NotYet.
-    `said`: the user's own words, for the checks that don't trust the model (check_wallet)."""
+    `said`: the user's own words, for the checks that don't trust the model (check_wallet,
+    trim_history)."""
     if said is not None:
-        return check_wallet(to_actions(o, payer), said)
+        return trim_history(check_wallet(to_actions(o, payer), said), said)
     if not isinstance(o, dict):
         raise Bad("the answer is not a JSON object")
     # A small model sometimes writes several forms at once ("steps" and a "plan"): picking one would

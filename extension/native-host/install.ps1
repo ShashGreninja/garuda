@@ -18,6 +18,11 @@ if ($Mode -eq "setgid") {
 }
 else {
     $hp = if ($HostPath) { $HostPath } else { '$HOME/wallet-host' }
+    # The host runs the copy in WSL's home, so refresh it from this repo (LF endings, or the shebang breaks).
+    $wslArgs = @(); if ($Distro) { $wslArgs = @("-d", $Distro) }
+    $wp = (& wsl.exe @wslArgs -e wslpath -a (Join-Path $PSScriptRoot "mock_pipeline.py")).Trim()
+    & wsl.exe @wslArgs -e sh -c "tr -d '\r' < '$wp' > `$HOME/mock_pipeline.py && chmod +x `$HOME/mock_pipeline.py"
+    if ($LASTEXITCODE -ne 0) { throw "Could not copy mock_pipeline.py into WSL" }
     $cmd = "$wsl -e sh -c ""WALLET_SOCKET=`$(ls -dt /tmp/wallet-demo.*/engine.sock | head -1) WALLET_PIPELINE=`$HOME/mock_pipeline.py exec $hp"""
 }
 [System.IO.File]::WriteAllText($bat, "@echo off`r`n$cmd`r`n", [System.Text.Encoding]::ASCII)

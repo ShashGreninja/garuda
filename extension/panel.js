@@ -99,9 +99,12 @@ function renderState() {
     const ctx = $("ctx");
     ctx.replaceChildren();
     if (r) {
-        const net = el("span", "tag testnet");
-        net.title = `chain ${r.chain_id}, provider ${r.rpc}`;
-        net.textContent = `${r.network} · testnet`;
+        const net = el("button", "tag testnet net-btn");
+        net.type = "button";
+        net.title = `chain ${r.chain_id}, provider ${r.rpc}. Click to switch network or provider.`;
+        net.setAttribute("aria-haspopup", "menu");
+        net.append(document.createTextNode(`${r.network} · ${r.rpc}`), icon("down", 12));
+        net.onclick = () => networkMenu(net);
         ctx.append(net);
         ctx.append(walletPicker());
     }
@@ -130,6 +133,73 @@ function renderState() {
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
+}
+
+/* ---------- network and provider switcher ---------- */
+
+function networkMenu(anchor) {
+    const old = document.getElementById("netMenu");
+    if (old) { old.remove(); return; }
+    const r = state.ready;
+    if (!r) return;
+    const nets = Array.isArray(r.networks) && r.networks.length ? r.networks : NETS.map((n) => ({ name: n, rpc: n === r.network ? r.rpc : "", rpcs: [] }));
+    const m = el("div", "ctx-menu");
+    m.id = "netMenu";
+    m.setAttribute("role", "menu");
+    const close = () => { m.remove(); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc, true); };
+    const away = (e) => { if (!m.contains(e.target) && e.target !== anchor) close(); };
+    const esc = (e) => { if (e.key === "Escape") close(); };
+    const pick = (network, rpc) => {
+        close();
+        if (chatBusy()) return toastMsg("Finish the open request first, then try again.");
+        link.postMessage({ t: "action", action: "network_use", args: rpc ? { network, rpc } : { network } });
+    };
+    for (const n of nets) {
+        const rpcs = Array.isArray(n.rpcs) ? n.rpcs : [];
+        const group = el("div", "net-group");
+        const row = el("button", "net-row");
+        row.type = "button";
+        row.setAttribute("role", "menuitem");
+        const isCur = n.name === r.network;
+        row.append(el("span", "grow", n.name + (isCur ? " (current)" : "")));
+        if (rpcs.length > 1) {
+            row.setAttribute("aria-expanded", "false");
+            row.append(icon("down", 12));
+            const sub = el("div", "net-sub");
+            for (const p of rpcs) {
+                const cur = isCur && p === r.rpc;
+                const b = el("button", "", p + (cur ? " (current)" : ""));
+                b.type = "button";
+                b.setAttribute("role", "menuitem");
+                b.disabled = cur;
+                b.onclick = () => pick(n.name, p);
+                sub.append(b);
+            }
+            const place = () => {
+                sub.classList.remove("flip");
+                if (sub.getBoundingClientRect().right > innerWidth - 4) sub.classList.add("flip");
+            };
+            group.addEventListener("mouseenter", () => { sub.style.display = "block"; place(); sub.style.display = ""; });
+            row.onclick = () => {
+                const open = group.dataset.open !== "true";
+                group.dataset.open = String(open);
+                row.setAttribute("aria-expanded", String(open));
+                if (open) place();
+            };
+            group.append(row, sub);
+        } else {
+            row.disabled = isCur;
+            row.onclick = () => pick(n.name, rpcs[0]);
+            group.append(row);
+        }
+        m.append(group);
+    }
+    const rc = anchor.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(rc.left, innerWidth - 220)) + "px";
+    m.style.top = rc.bottom + 4 + "px";
+    document.body.append(m);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", esc, true);
 }
 
 /* ---------- what the assistant is doing, from the real stages of the request ---------- */
@@ -204,7 +274,6 @@ const GREETINGS = [
 ];
 
 const SUGGESTIONS = [
-    ["wallet", "Check my balance", "Balances and what you can still pay", { send: "Show my wallet balances and how much I can still pay each payee this week" }],
     ["history", "Recent payments", "Your last 10", { send: "Show my last 10 payments" }],
     ["send2", "Prepare a payment", "Name, amount and a tag", { fill: "Pay ", at: 4 }],
     ["down", "Request money", "Ask someone to pay you", { fill: "Ask  to pay me  ETH", at: 4 }],
@@ -423,7 +492,39 @@ new ResizeObserver(() => {
     taWidth = ta.clientWidth;
     autosize();
 }).observe(ta);
+/* up/down arrows walk through earlier prompts, like a shell */
+let promptHist = [];
+try { promptHist = JSON.parse(localStorage.getItem("promptHistory") || "[]").filter((x) => typeof x === "string").slice(-50); } catch { /* none */ }
+let histPos = -1;
+let histDraft = "";
+function remember(text) {
+    if (promptHist[promptHist.length - 1] !== text) promptHist.push(text);
+    promptHist = promptHist.slice(-50);
+    histPos = -1;
+    try { localStorage.setItem("promptHistory", JSON.stringify(promptHist)); } catch { /* private window */ }
+}
+function recall(i) {
+    ta.value = i < 0 ? histDraft : promptHist[i];
+    histPos = i;
+    autosize();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+}
 ta.addEventListener("keydown", (e) => {
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+        const up = e.key === "ArrowUp";
+        const atEdge = up ? !ta.value.slice(0, ta.selectionStart).includes("\n") : !ta.value.slice(ta.selectionEnd).includes("\n");
+        if (atEdge && ta.selectionStart === ta.selectionEnd && (histPos >= 0 || up)) {
+            if (up && promptHist.length && histPos !== 0) {
+                if (histPos < 0) { histDraft = ta.value; histPos = promptHist.length; }
+                e.preventDefault();
+                recall(histPos - 1);
+            } else if (!up && histPos >= 0) {
+                e.preventDefault();
+                recall(histPos + 1 >= promptHist.length ? -1 : histPos + 1);
+            }
+        }
+        return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         submit();
@@ -439,6 +540,7 @@ function submit() {
     if (!link || state.conn !== "up" || !state.ready) return toastMsg("Not connected to the wallet yet. Your message is kept.");
     pendingText = text;
     pendingN = sayN + 1;
+    remember(text);
     renderState();
     say(text, attached);
     // The text stays in the box until the worker confirms it was sent; if not, it is still there.
@@ -516,7 +618,6 @@ $("file").addEventListener("change", async () => {
 /* quick actions under the composer */
 const CHIPS = [
     ["Pay someone", { fill: "Pay ", at: 4 }],
-    ["Balance and caps", { send: "Show my wallet balances and how much I can still pay each payee this week" }],
     ["History", { send: "Show my last 10 payments" }],
     ["Request money", { fill: "Ask  to pay me  ETH", at: 4 }],
     ["Add payee", { fill: "Add payee  with address ", at: 10 }],
