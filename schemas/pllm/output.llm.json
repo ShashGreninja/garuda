@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pllm/output.llm.json",
+  "title": "P-LLM output",
+  "description": "One per user message: a chat reply, or a program for the interpreter plus the schemas its qllm_extract calls use.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "reply", "script", "schemas"],
+  "properties": {
+    "kind": {"enum": ["chat", "program"]},
+    "reply": {"type": ["string", "null"], "maxLength": 2000},
+    "script": {"type": ["string", "null"], "maxLength": 6000},
+    "schemas": {"type": ["object", "null"], "maxProperties": 8}
+  }
+}

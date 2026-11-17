@@ -1,0 +1,112 @@
+# The wallet ↔ pipeline protocol (stdin/stdout JSON lines)
+
+The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
+
+Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The wallet's settings file, model wizard and `model` commands (policy engine D111) and the onboarding `hint` (D112) are built on `MVP04`.
+
+## 1. Process
+
+| Item | Rule |
+|---|---|
+| Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME` and `TMPDIR` (both the session dir below), and the variables in section 6 |
+| Sandbox | Landlock applied by the wallet before `exec` (section 6). The child calls `prctl(PR_SET_DUMPABLE, 0)` as its first statement, so no other process of the user can attach to it |
+| Session dir | The wallet makes a private `0700` temp dir per run and passes it as `TMPDIR`. Attached files are copied into it before `attach` names them; it is the only place the child may write |
+| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so, falls back to the mock, and restarts it on the next message that needs it |
+| stderr | Logs only. The wallet writes it to `$TMPDIR/pipeline.log`, never to the screen |
+| Order | One `turn`, `attach`, `ping` or `config` at a time. The wallet sends the next only after the current one's final answer (`reply`, `attached`, `pong`, `ok` or `error`) |
+
+## 2. Framing
+
+- One JSON object per line, UTF-8, at most 1 MiB (`engine_proto::MAX_LINE`). A longer line is a protocol error and the reader closes the pipe.
+- Every object has `type`. Unknown `type`s and unknown fields are refused (`error` with `bad_message`); both sides use `deny_unknown_fields`-style parsing.
+- A message that expects an answer carries `id` (1-64 chars of `[A-Za-z0-9_.:-]`); its answer carries `re`. Wallet ids start with `w`, pipeline ids with `p`.
+
+## 3. Wallet → pipeline
+
+| `type` | Fields | Answered by |
+|---|---|---|
+| `hello` | `id`, `version` (1), `mode` (`dev` or `setgid`), `config` (section 5), `ready` (the engine's last `ready` object, verbatim) | `hello` |
+| `ready` | `ready` (a fresh engine `ready`, e.g. after a network switch) | nothing |
+| `config` | `id`, `config` (section 5, whole object, replaces the old one) | `ok` |
+| `turn` | `id`, `segments`: `[{kind: "typed" \| "paste", text}]` (bracketed paste in the TUI becomes a `paste` segment), `hint` (optional, code-written text such as an onboarding question; shown to the P-LLM as context, never as the user's words) | zero or more `ui` and `query`, then `reply` or `error` |
+| `attach` | `id`, `path` (inside the session dir), `name` (the file's original name, for messages) | zero or more `ui`, then `attached` or `error` |
+| `safety` | `id`, `level` (`easy`, `medium`, `hard`) | `ok` |
+| `ping` | `id`, `role` (`pllm` or `qllm`), `which` (`primary` or `fallback`) | `pong` |
+| `answer` | `re`, `value`: `true`/`false` for `confirm`; option index or `null` for `choose`; `once`, `always` or `never` for `fallback` | nothing |
+| `done` | `re`, then the engine's `done` fields (`ok`, `code`, `message`, `data`) for a relayed `query`, or `{ok: false, code: "refused", message}` when the wallet refuses it | nothing |
+| `note` | `results`: `[{intent, code}]`, what the engine answered for the last message, whoever planned it (the mock or the pipeline), so a follow-up ("do the same for bob") can be planned | nothing |
+
+## 4. Pipeline → wallet
+
+| `type` | Fields | Wallet does |
+|---|---|---|
+| `hello` | `re`, `version` (1), `documents` (bool: the document checks are installed), `web` (bool: Playwright is installed) | Shows nothing; refuses attachments/URLs locally when false, naming the install command |
+| `ui` | `kind: "say"`, `text` | Prints a progress line |
+| `ui` | `kind: "show"`, `title`, `text` | Shows the text verbatim in a panel (safety reports are code-written) |
+| `ui` | `id`, `kind: "confirm"`, `question`, `lines[]` | Shows the question and lines, asks yes/no, sends `answer` |
+| `ui` | `id`, `kind: "choose"`, `question`, `options[]` | Shows a picker, sends `answer` with the index or `null` |
+| `ui` | `id`, `kind: "fallback"`, `role`, `failed` (`{backend, model}`), `error` (short text), `fallback` (`{backend, model}`) | Asks "use the fallback once / always / never"; `always`/`never` also saves `on_fail` (`auto`/`off`) for that role in the wallet's model settings and sends a new `config` after the turn |
+| `query` | `id`, `query` (an `engine_proto::Query` object, e.g. `{"what": "context"}`) | Forwards it on `engine.sock` as `{"type": "query", "id": <own id>, "query": ...}` and sends the engine's `done` back as `done{re}`. Allowed: `context`, `schema`, `recent` (with `results: false`). Anything else is answered `refused` without reaching the engine |
+| `reply` | `re`, `reply` (below), `attach` (optional: `{"<index>": ["$doc1"]}`, which requests of the reply carry which attached file) | Runs it as a `pipeline::Reply` through `act()`, the same path as the mock's answers, so cards, `Plan`/`If` and `Sequence` work unchanged |
+| `attached` | `re`, `handle` (`$docN`), `band` (`proceed`, `report`, `ask`, `block`) | Shows "attached as $doc1" |
+| `pong` | `re`, `ok`, `backend`, `model`, `message` | Shows the result of the test call |
+| `ok` | `re` | |
+| `error` | `re`, `code` (the pipeline's `E_*` code or `bad_message`), `message` (safe to show) | Shows the message |
+
+### The `reply` object
+
+Parsed by the wallet's `reply.rs` (`parse`), the same shapes the removed Groq stub used:
+
+| Shape | Becomes |
+|---|---|
+| `{"chat": "<text>"}` | `Reply::Chat`; shown labelled as the assistant (model text, never on a card) |
+| `{"blocked": "<why>"}` | `Reply::Blocked`; the request is refused: a security warning with the reason (cut to 200 characters) and one strike (policy engine D118) |
+| `{"intent": "preference", "name": n, "value": v}` | `Reply::Pref`; only opens the Preferences card with `v` staged, and the user applies it with Enter (policy engine D129, D130). `n` is one of `default_wallet`, `batch_mode`, `recurring_method`, `watchdog`, `reads`, `planner_model`, `extractor_model`; `v` is at most 64 characters with no `://` or control characters. Never inside `steps` or a `plan`; never sent to the engine |
+| a single request object (`{"intent": ...}`) | `Reply::Submit` |
+| `{"steps": [request, ...]}` | `Reply::Sequence` (dependent requests, one engine lock) |
+| `{"plan": [item, ...]}` | `Reply::Plan`; an item is a request or `{"if": {"read": "balance", "wallet": w} \| {"read": "weekly_left", "payee": p} \| {"read": "sql", "sql": s}, plus "op", "value"}, "then": [items], "else": [items]}`. The wallet reads the value and runs one branch (pipeline D50); the value never goes back to the pipeline |
+
+Requests arrive as the release gate built them: `requested_at` and meta set, names lowercased, addresses checksummed. The wallet fills only what is missing (`requested_at`, meta 102/105, and 200/201/202 for a plan) and never overwrites a field the pipeline set. Attached files: the wallet keeps `handle → file` from `attached` and adds the file bytes to the `submit` (or the `sequence` step) the `attach` map names; the pipeline never sends file contents.
+
+## 5. `config`: model settings
+
+Written by the wallet from the user's model settings (`~/.config/wallet/models.json`, `0600`, policy engine D111), so the child reads no files from the user's home. Only the endpoints a role uses are sent. The file's `remote_ok` (the roles the user allowed to go remote) is not part of `config`.
+
+```json
+{
+  "pllm": {"primary":  {"backend": "local",  "model": "qwen2.5:7b-instruct"},
+           "fallback": {"backend": "remote", "endpoint": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
+           "on_fail": "ask"},
+  "qllm": {"primary":  {"backend": "local",  "model": "qwen2.5:7b-instruct"},
+           "fallback": null,
+           "on_fail": "off"},
+  "local":  {"host": "http://127.0.0.1:11434", "timeout": 60},
+  "remote": {"openrouter": {"base_url": "https://openrouter.ai/api/v1", "key": "<key>", "timeout": 90}},
+  "safety": "medium",
+  "default_payer": "savings"
+}
+```
+
+| Field | Rule |
+|---|---|
+| `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`) |
+| `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
+| `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
+| `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |
+| defaults | `fallback` null, `on_fail` `off`, `local` `http://127.0.0.1:11434` / 60 s |
+| remote consent | The wallet sends a `remote` role only after the user confirmed it once (ENGINE-SOCKET section 4); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
+| `safety` | The document level for content attached from now on |
+| `default_payer` | The wallet the user picked with `--payer`, or `null` |
+
+## 6. Sandbox (wallet side)
+
+Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet binary that drops `pe-clients`, restricts itself and then `exec`s the interpreter (policy engine D110). If the kernel has no Landlock, the wallet says so once and runs the child without it (dev mode) or refuses (setgid mode).
+
+| Access | Paths / ports |
+|---|---|
+| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the injection model dir (both under the install in setgid mode) |
+| Read + write | The session dir, `/dev/shm` (Chromium), `/dev/null` |
+| TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
+| Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
+
+Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.

@@ -1,7 +1,7 @@
-//! The pipeline seam. `interpret` turns what the user typed into one thing to do. This is a
-//! rule-based **mock**: the real pipeline (an LLM reading text and documents) replaces it
-//! and must produce the same replies: pipeline outputs (docs/PIPELINE-OUTPUT.md) to submit,
-//! SQL written from `query schema` for analytics, and admin requests.
+//! The mock pipeline. `interpret` turns what the user typed into one thing to do with fixed
+//! rules. It answers first; what it doesn't understand (`Unknown`, or a `Chat` hint) goes to
+//! the real pipeline child when one runs (`helper.rs`, docs/PIPELINE-STDIO.md), whose
+//! replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
 pub enum Reply {
-    /// Something to tell the user.
+    /// Something to tell the user: from the mock, a hint on what to say instead.
     Chat(String),
+    /// The mock didn't understand it at all.
+    Unknown,
     /// A `table::table` text (help), drawn as a table.
     Table(String),
     /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
@@ -264,10 +266,36 @@ pub const TOPICS: &[Topic] = &[
         "attachments",
         &[
             (
-                "Ctrl+O or attach ~/invoice.csv",
-                "keep a file with the next payment",
+                "Ctrl+O or attach ~/invoice.pdf",
+                "the pipeline checks and reads it; a payment it names stores it",
             ),
-            ("Ctrl+D or detach", "drop the attached files"),
+            ("Ctrl+D or detach", "forget the attached files"),
+            (
+                "safety easy|medium|hard",
+                "how strict the document checks are",
+            ),
+        ],
+    ),
+    (
+        "models",
+        "the pipeline's models, guided setup",
+        &[
+            ("model", "show the model settings"),
+            (
+                "model pllm|qllm local:<m> | remote[:<endpoint>]:<m>",
+                "the Planner's or the Extractor's model",
+            ),
+            ("model pllm|qllm fallback none|<same>", "a fallback model"),
+            (
+                "model pllm|qllm on_fail auto|ask|off",
+                "when the fallback is used",
+            ),
+            ("model remote <name> url <https-url>", "a remote endpoint"),
+            ("model remote <name> key", "its key (typed hidden)"),
+            ("model local host <url>", "where the local models run"),
+            ("model ping [pllm|qllm] [fallback]", "test a model"),
+            ("setup models", "the model wizard again"),
+            ("onboard", "guided setup"),
         ],
     ),
 ];
@@ -353,6 +381,10 @@ pub fn is_command(text: &str) -> bool {
             | ["rpc", ..]
             | ["recent" | "context"]
             | ["responses", ..]
+            | ["onboard", ..]
+            // Model settings: a key or URL never goes to a model.
+            | ["model", ..]
+            | ["setup", "models"]
     ) || lower.starts_with('{')
 }
 
@@ -363,6 +395,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
             match one(p, default_payer) {
                 Reply::Submit(request) => parts.push(Item::Request(request)),
+                Reply::Unknown => return Reply::Unknown,
                 Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
                 _ => return Reply::Chat(format!("\"{p}\": only requests can be parts")),
             }
@@ -385,6 +418,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
                 request,
                 attachments: vec![],
             }),
+            Reply::Unknown => return Reply::Unknown,
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
             _ => {
                 return Reply::Chat(format!(
@@ -624,7 +658,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
-        _ => Reply::Chat("I didn't get that. Try /help.".into()),
+        _ => Reply::Unknown,
     }
 }
 
@@ -1005,14 +1039,15 @@ mod tests {
             panic!()
         };
         assert!(all.starts_with("Help\nTopic"), "{all}");
-        assert!(all.lines().count() <= TOPICS.len() + 4, "short: {all}");
+        assert!(all.lines().count() <= TOPICS.len() + 5, "short: {all}");
         let Reply::Table(pay) = interpret("help Pay", None) else {
             panic!()
         };
         assert!(pay.starts_with("Help: pay\n") && pay.contains("request 0.5 from alice"));
         // An unknown topic shows the topics; nonsense no longer dumps the help.
         assert!(matches!(interpret("help xyz", None), Reply::Table(t) if t.starts_with("Help\n")));
-        assert!(matches!(interpret("blah blah", None), Reply::Chat(t) if t.lines().count() == 1));
+        // Nonsense is the pipeline's to try.
+        assert_eq!(interpret("blah blah", None), Reply::Unknown);
     }
 
     #[test]
@@ -1347,10 +1382,11 @@ mod tests {
         for text in ["please allow reads for me", "pay vinay 0.01"] {
             assert!(!is_command(text), "{text}");
         }
-        assert!(matches!(
-            interpret("what's the weather", None),
-            Reply::Chat(_)
-        ));
+        assert_eq!(interpret("what's the weather", None), Reply::Unknown);
+        assert_eq!(
+            interpret("pay vinay 0.01 & what's the weather", Some("savings")),
+            Reply::Unknown
+        );
         assert_eq!(
             interpret("add wallet savings /tmp/Key", None),
             Reply::AddWallet {

@@ -60,19 +60,28 @@ impl Editor {
         self.insert('\n');
     }
 
-    pub fn backspace(&mut self) {
-        if self.cur > 0 {
-            self.cur -= 1;
-            self.buf.remove(self.cur);
-            self.edited();
+    /// The char removed, and how many of the same char come before it.
+    pub fn backspace(&mut self) -> Option<(char, usize)> {
+        if self.cur == 0 {
+            return None;
         }
+        self.cur -= 1;
+        self.remove_at_cursor()
     }
 
-    pub fn delete(&mut self) {
-        if self.cur < self.buf.len() {
-            self.buf.remove(self.cur);
-            self.edited();
+    /// The char removed, and how many of the same char come before it.
+    pub fn delete(&mut self) -> Option<(char, usize)> {
+        if self.cur >= self.buf.len() {
+            return None;
         }
+        self.remove_at_cursor()
+    }
+
+    fn remove_at_cursor(&mut self) -> Option<(char, usize)> {
+        let c = self.buf.remove(self.cur);
+        let before = self.buf[..self.cur].iter().filter(|x| **x == c).count();
+        self.edited();
+        Some((c, before))
     }
 
     pub fn left(&mut self) {

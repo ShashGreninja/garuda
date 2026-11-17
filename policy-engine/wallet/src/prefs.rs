@@ -1,9 +1,9 @@
 //! The Preferences card (F6, `/prefs`, the ⚙ tab): every saved choice in one place (D127).
 //! ←/→ stage a value and Enter applies it. Engine settings go through their typed commands, so
 //! the engine still asks for the policy password; the default wallet holds for this session;
-//! the models go to `models.json` and keys to `<provider>.key`, both 0600 (D128). The model
-//! never changes anything here: a `preference` intent only opens the card with a value staged
-//! (D129), and never a provider URL or a key.
+//! the pipeline's models go through the `model` commands (`setup.rs`, D111), which save
+//! `models.json` and ask before a role goes remote. The model never changes anything here: a
+//! `preference` intent only opens the card with a value staged (D129), never a URL or a key.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -14,7 +14,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::llm::{self, Role};
+use crate::models::Ref;
 use crate::{App, Click};
 
 #[derive(Default)]
@@ -22,7 +22,7 @@ pub struct Prefs {
     pub row: usize,
     /// A value picked with ←/→ for `row`, not applied yet.
     pub staged: Option<String>,
-    /// A model name, URL or key being typed for `row`; a key is masked and wiped.
+    /// A model being typed for `row`.
     pub typing: Option<Zeroizing<String>>,
     /// `status settings`: the saved batching mode and recurring method.
     pub settings: Value,
@@ -35,30 +35,37 @@ pub enum Row {
     Recurring,
     Watchdog,
     Reads,
-    /// Of the Planner (0) or the Extractor (1).
-    Provider(usize),
+    /// The Planner's (0, P-LLM) or the Extractor's (1, Q-LLM) model.
     Model(usize),
-    Key(usize),
-    Url(usize),
+    /// Whether the Extractor uses the Planner's model.
+    Same,
+    /// The model wizard: endpoints, keys, fallbacks.
+    Setup,
 }
 
-pub const ROWS: [Row; 13] = [
+pub const ROWS: [Row; 9] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
     Row::Reads,
-    Row::Provider(0),
     Row::Model(0),
-    Row::Key(0),
-    Row::Url(0),
-    Row::Provider(1),
+    Row::Same,
     Row::Model(1),
-    Row::Key(1),
-    Row::Url(1),
+    Row::Setup,
 ];
 
 const SAME: &str = "same as Planner";
+const OWN: &str = "its own";
+const ROLE: [&str; 2] = ["pllm", "qllm"];
+
+/// A model as the `model` command writes it: `local:<m>` or `remote:<endpoint>:<m>`.
+fn spec(r: &Ref) -> String {
+    match &r.endpoint {
+        None => format!("local:{}", r.model),
+        Some(e) => format!("remote:{e}:{}", r.model),
+    }
+}
 
 impl Row {
     fn label(self) -> &'static str {
@@ -68,10 +75,10 @@ impl Row {
             Row::Recurring => "Recurring method",
             Row::Watchdog => "Watchdog",
             Row::Reads => "Pipeline reads",
-            Row::Provider(_) => "Provider",
-            Row::Model(_) => "Model",
-            Row::Key(_) => "API key",
-            Row::Url(_) => "URL",
+            Row::Model(0) => "Planner",
+            Row::Model(_) => "Extractor",
+            Row::Same => "Extractor uses",
+            Row::Setup => "Model setup",
         }
     }
 }
@@ -85,11 +92,14 @@ impl App {
         self.refresh();
     }
 
-    fn role(&self, r: usize) -> Option<&Role> {
-        match r {
-            0 => Some(&self.models.planner),
-            _ => self.models.extractor.as_ref(),
-        }
+    /// The primary model of the Planner (0) or the Extractor (1).
+    fn primary(&self, r: usize) -> Option<&Ref> {
+        let s = self.models.settings.as_ref()?;
+        s.role(ROLE[r]).map(|x| &x.primary)
+    }
+
+    fn same(&self) -> bool {
+        self.primary(0).is_some() && self.primary(0) == self.primary(1)
     }
 
     /// The values ←/→ cycle through; empty for a typed row.
@@ -100,15 +110,8 @@ impl App {
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
             Row::Watchdog | Row::Reads => list(&["on", "off"]),
-            Row::Provider(r) => {
-                let names = llm::PROVIDERS.iter().map(|p| p.name.to_string());
-                if r == 0 {
-                    names.collect()
-                } else {
-                    std::iter::once(SAME.to_string()).chain(names).collect()
-                }
-            }
-            Row::Model(_) | Row::Key(_) | Row::Url(_) => vec![],
+            Row::Same => list(&[SAME, OWN]),
+            Row::Model(_) | Row::Setup => vec![],
         }
     }
 
@@ -123,8 +126,6 @@ impl App {
                 None => "? (shown once reads are on)".into(),
             }
         };
-        // The Extractor's rows show the Planner's while it is the same.
-        let role = |r: usize| self.role(r).or(self.role(0));
         let on = |b: bool| if b { "on" } else { "off" }.to_string();
         match row {
             Row::Wallet => self.payer.clone().unwrap_or_else(|| "none yet".into()),
@@ -132,44 +133,21 @@ impl App {
             Row::Recurring => s("recurring_method"),
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
-            Row::Provider(r) => self.role(r).map_or(SAME.into(), |x| x.provider.clone()),
-            Row::Model(r) => role(r).map_or(String::new(), |x| x.model.clone()),
-            Row::Url(r) => role(r).map_or(String::new(), |x| match llm::provider(&x.provider) {
-                Some(p) if !p.url.is_empty() => p.url.to_string(),
-                _ => x.url.clone(),
-            }),
-            Row::Key(r) => {
-                let Some(x) = role(r) else {
-                    return String::new();
-                };
-                let Some(p) = llm::provider(&x.provider) else {
-                    return String::new();
-                };
-                match (
-                    p.env,
-                    self.config.as_deref().and_then(|d| llm::key(d, p.name)),
-                ) {
-                    (None, _) => "not needed (local)".into(),
-                    (Some(env), Some(_)) if std::env::var(env).is_ok() => format!("✓ from ${env}"),
-                    (Some(_), Some(_)) => "✓ saved".into(),
-                    (Some(_), None) if p.name == "custom" => "none (optional)".into(),
-                    (Some(_), None) => "missing · Enter to type it".into(),
-                }
-            }
+            Row::Model(r) => self.primary(r).map_or("not set up yet".into(), spec),
+            Row::Same if self.same() => SAME.into(),
+            Row::Same => OWN.into(),
+            Row::Setup => "endpoints, keys, fallbacks · Enter".into(),
         }
     }
 
     /// Why a typed row can't be edited now.
     fn locked(&self, row: Row) -> Option<&'static str> {
         match row {
-            Row::Model(1) | Row::Key(1) | Row::Url(1) if self.role(1).is_none() => {
-                Some("The Extractor uses the Planner's model. Pick a provider for it first.")
+            Row::Model(_) | Row::Same if self.models.settings.is_none() => {
+                Some("No model settings yet: Enter on Model setup.")
             }
-            Row::Url(r) if self.role(r).is_some_and(|x| x.provider != "custom") => {
-                Some("Only the custom provider takes a URL.")
-            }
-            Row::Key(r) if self.role(r).is_some_and(|x| x.provider == "ollama") => {
-                Some("Ollama runs on this machine and needs no key.")
+            Row::Model(1) if self.same() => {
+                Some("The Extractor uses the Planner's model. Switch it to its own first.")
             }
             _ => None,
         }
@@ -184,9 +162,8 @@ impl App {
             "recurring_method" => Row::Recurring,
             "watchdog" => Row::Watchdog,
             "reads" => Row::Reads,
-            "planner_provider" => Row::Provider(0),
-            "extractor_provider" => Row::Provider(1),
             "planner_model" => Row::Model(0),
+            "extractor_model" if value == "same" => Row::Same,
             "extractor_model" => Row::Model(1),
             _ => return,
         };
@@ -208,6 +185,7 @@ impl App {
             }
         } else {
             let same = |c: &String| c.eq_ignore_ascii_case(value) || (value == "same" && c == SAME);
+
             match list.iter().find(|c| same(c)) {
                 Some(c) if c.eq_ignore_ascii_case(&self.current(row)) => {
                     format!("Your {what} is already {c}.")
@@ -293,11 +271,12 @@ impl App {
                     self.flash(why);
                     return true;
                 }
-                // A key starts empty; a model name or URL starts from what it is.
-                let start = match row {
-                    Row::Key(_) => String::new(),
-                    _ => self.current(row),
-                };
+                if row == Row::Setup {
+                    self.prefs = None;
+                    return self.run_command("setup models");
+                }
+                // A model starts from what it is.
+                let start = self.current(row);
                 if let Some(p) = self.prefs.as_mut() {
                     p.typing = Some(Zeroizing::new(start));
                 }
@@ -318,85 +297,46 @@ impl App {
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }
-            Row::Provider(r) => {
-                let role = llm::provider(v).map(Role::of);
-                match (r, role) {
-                    (0, Some(role)) => self.models.planner = role,
-                    (0, None) => return true,
-                    (_, role) => self.models.extractor = role,
-                }
-                self.save_models();
+            Row::Same if v == SAME => {
+                let Some(p) = self.primary(0).map(spec) else {
+                    return true;
+                };
+                return self.run_command(&format!("model qllm {p}"));
             }
-            Row::Model(_) | Row::Key(_) | Row::Url(_) => self.apply_text(row, v),
+            Row::Same => {
+                // Nothing changes until the Extractor gets a model of its own.
+                if let Some(p) = self.prefs.as_mut() {
+                    p.row = ROWS.iter().position(|r| *r == Row::Model(1)).unwrap_or(0);
+                    p.typing = Some(Zeroizing::new(String::new()));
+                }
+                self.flash(
+                    "Type the Extractor's model: local:<model> or remote:<endpoint>:<model>.",
+                );
+            }
+            Row::Model(_) | Row::Setup => self.apply_text(row, v),
         }
         true
     }
 
+    /// A typed model, through the `model` command: it checks it, asks before a role goes
+    /// remote, saves `models.json` and tells the pipeline.
     fn apply_text(&mut self, row: Row, text: &str) {
-        let r = match row {
-            Row::Model(r) | Row::Key(r) | Row::Url(r) => r,
-            _ => return,
-        };
-        let Some(role) = self.role(r).cloned() else {
-            return;
-        };
-        match row {
-            Row::Key(_) => {
-                let saved = (self.config.as_deref())
-                    .ok_or_else(|| anyhow::anyhow!("no HOME"))
-                    .and_then(|d| llm::save_key(d, &role.provider, text));
-                match saved {
-                    Ok(()) => {
-                        self.apply_models();
-                        self.flash(format!("{} key saved.", role.provider));
-                    }
-                    Err(e) => self.flash(format!("Not saved: {e:#}")),
-                }
-                return;
-            }
-            Row::Url(_) if !llm::url_ok(text) => {
-                self.flash("Not saved: the URL must be https:// (or http:// to localhost).");
-                return;
-            }
-            Row::Model(_) if text.is_empty() => {
-                self.flash("Not saved: a model needs a name.");
-                return;
-            }
-            _ => {}
+        let Row::Model(r) = row else { return };
+        if text.is_empty() {
+            return self.flash("Not saved: a model needs a name.");
         }
-        let target = if r == 0 {
-            Some(&mut self.models.planner)
+        let spec = if text.starts_with("local:") || text.starts_with("remote:") {
+            text.to_string()
         } else {
-            self.models.extractor.as_mut()
+            format!("local:{text}")
         };
-        if let Some(t) = target {
-            match row {
-                Row::Url(_) => t.url = text.into(),
-                _ => t.model = text.into(),
-            }
-        }
-        self.save_models();
-    }
-
-    fn save_models(&mut self) {
-        let saved = (self.config.as_deref())
-            .ok_or_else(|| anyhow::anyhow!("no HOME"))
-            .and_then(|d| self.models.save(d));
-        self.apply_models();
-        match (saved, &self.model_errs) {
-            (Err(e), _) => self.flash(format!("Not saved: {e:#}")),
-            (Ok(()), [Some(e), _]) => self.flash(format!("Saved, but the Planner can't run: {e}.")),
-            (Ok(()), [_, Some(e)]) => {
-                self.flash(format!("Saved, but the Extractor can't run: {e}."))
-            }
-            (Ok(()), _) => self.flash("Saved."),
-        }
+        self.run_command(&format!("model {} {spec}", ROLE[r]));
     }
 
     /// The card, centred, with its rows clickable.
     pub fn draw_prefs(&self, f: &mut Frame, p: &Prefs) {
         let dim = Style::new().fg(Color::DarkGray);
-        let head = |t: &str, err: Option<&String>| {
+        let head = |t: &str, err: Option<&str>| {
             let mut spans = vec![Span::styled(
                 t.to_string(),
                 Style::new().add_modifier(Modifier::BOLD),
@@ -415,12 +355,8 @@ impl App {
             match i {
                 0 => lines.push(head(" Wallet and payments", None)),
                 5 => lines.push(head(
-                    " Planner · reads your words, writes requests",
-                    self.model_errs[0].as_ref(),
-                )),
-                9 => lines.push(head(
-                    " Extractor · answers from your data",
-                    self.model_errs[1].as_ref(),
+                    " Models · Planner writes requests, Extractor reads data",
+                    self.pipe_error.as_deref().filter(|_| self.pipe.is_none()),
                 )),
                 _ => {}
             }
@@ -428,12 +364,8 @@ impl App {
             let mut value = vec![];
             match (&p.typing, &p.staged) {
                 (Some(t), _) if here => {
-                    let shown = match row {
-                        Row::Key(_) => "•".repeat(t.chars().count()),
-                        _ => t.to_string(),
-                    };
                     value.push(Span::styled(
-                        format!("{shown}▏"),
+                        format!("{}▏", t.as_str()),
                         Style::new().fg(Color::Yellow),
                     ));
                     value.push(Span::styled("  Enter save · Esc cancel", dim));
@@ -521,14 +453,7 @@ mod tests {
     fn the_card_changes_each_preference() {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(w, tx, Some("savings".into()), None);
-        let dir = std::env::temp_dir().join(format!("wallet-prefs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        app.config = Some(dir.clone());
-        app.models = llm::Models {
-            planner: Role::of(llm::provider("openrouter").unwrap()),
-            extractor: None,
-        };
+        let mut app = App::new(w, tx, Some("savings".into()));
         app.payers = vec!["savings".into(), "travel".into()];
         app.nav.go(Screen::Chat);
         app.ready = Some(Ready {
@@ -573,38 +498,44 @@ mod tests {
         );
         assert!(app.prefs.is_some(), "the card stays open");
 
-        // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        for _ in 0..6 {
-            press(&mut app, KeyCode::Down);
-        }
-        assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));
+        // The Planner's model goes through `model pllm`; the Extractor follows it while it
+        // is "same as Planner".
+        let qllm = |app: &App| {
+            let s = app.models.settings.as_ref().unwrap();
+            spec(&s.role("qllm").unwrap().primary)
+        };
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Model(0));
+        assert_eq!(app.current(Row::Same), SAME);
         press(&mut app, KeyCode::Enter);
-        for c in "sk-or-1".chars() {
+        app.prefs.as_mut().unwrap().typing = Some(Zeroizing::new(String::new()));
+        for c in "llama3.1".chars() {
             press(&mut app, KeyCode::Char(c));
         }
-        let s = draw(&app);
-        assert!(s.contains("•••••••") && !s.contains("sk-or-1"), "{s}");
         press(&mut app, KeyCode::Enter);
-        assert_eq!(
-            std::fs::read_to_string(dir.join("openrouter.key")).unwrap(),
-            "sk-or-1"
-        );
-        assert!(app.planner.is_some(), "{:?}", app.model_errs);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.prefs.as_ref().unwrap().typing.is_none());
+        assert_eq!(app.current(Row::Model(0)), "local:llama3.1");
+        assert_eq!(app.current(Row::Same), OWN, "the Extractor kept its model");
 
-        // The Extractor gets its own provider; the model is saved in models.json.
+        // "same as Planner" copies it; the Extractor's own row is locked meanwhile.
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Right);
-        press(&mut app, KeyCode::Right);
-        press(&mut app, KeyCode::Right);
+        assert_eq!(app.prefs.as_ref().unwrap().staged.as_deref(), Some(SAME));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(qllm(&app), "local:llama3.1");
+        assert!(app.locked(Row::Model(1)).is_some());
+
+        // "its own" moves to the Extractor's row, typing.
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.models.extractor.as_ref().unwrap().provider, "ollama");
-        assert_eq!(llm::Models::load(&dir), app.models);
-        assert!(app.extractor.is_some());
-
+        assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Model(1));
+        for c in "qwen2.5:3b".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(qllm(&app), "local:qwen2.5:3b");
         press(&mut app, KeyCode::Esc);
         assert!(app.prefs.is_none());
 
@@ -617,13 +548,12 @@ mod tests {
             (Row::Recurring, Some("batch_payer"))
         );
         press(&mut app, KeyCode::Esc);
-        app.stage_pref("extractor_provider", "same");
+        app.stage_pref("extractor_model", "same");
         assert_eq!(app.prefs.as_ref().unwrap().staged.as_deref(), Some(SAME));
-        assert!(app.models.extractor.is_some());
+        assert_eq!(qllm(&app), "local:qwen2.5:3b");
         press(&mut app, KeyCode::Enter);
-        assert!(app.models.extractor.is_none());
+        assert_eq!(qllm(&app), "local:llama3.1");
         app.stage_pref("default_wallet", "nope");
         assert!(app.log.last().unwrap().1.contains("isn't a default wallet"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
