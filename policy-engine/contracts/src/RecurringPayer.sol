@@ -112,6 +112,7 @@ contract RecurringPayer {
             MandateLib.Mandate memory m = list[i];
             if (
                 m.payee == address(0) || m.amount == 0 || m.amount > m.cap || m.count == 0
+                    || m.every == MandateLib.MONTHS_FLAG
                     || m.count > MAX_CYCLES
             ) revert BadMandate(i);
             uint256 id = ++next;

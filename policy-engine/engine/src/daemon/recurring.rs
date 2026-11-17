@@ -78,6 +78,7 @@ fn worst_week(every: Every, count: u32, align_days: u32) -> u32 {
         Every::Days(d) => window.div_ceil(d.max(1)),
         // Months are at least 28 days apart.
         Every::Monthly => (window - 1) / 28 + 1,
+        Every::Months(n) => (window - 1) / (28 * n) + 1,
     };
     per.min(count)
 }
@@ -86,12 +87,14 @@ fn every_days(every: Every) -> u32 {
     match every {
         Every::Days(d) => d,
         Every::Monthly => abi::MONTHLY,
+        Every::Months(n) => abi::MONTHS_FLAG | n,
     }
 }
 
 pub(super) fn describe_every(days: u32) -> String {
     match days {
         0 => "monthly".into(),
+        d if d & abi::MONTHS_FLAG != 0 => format!("every {} months", d & !abi::MONTHS_FLAG),
         1 => "daily".into(),
         7 => "weekly".into(),
         d => format!("every {d} days"),

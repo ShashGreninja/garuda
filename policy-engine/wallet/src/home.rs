@@ -208,7 +208,9 @@ pub fn mandate_lines(v: &Value) -> Vec<Line<'static>> {
         .map(Vec::as_slice)
         .unwrap_or_default();
     if list.is_empty() {
-        return vec![dim("No mandates. Try: every week pay vinay 0.01 4 times")];
+        return vec![dim(
+            "No mandates. Try: /recurring every week pay vinay 0.01 4 times",
+        )];
     }
     list.iter()
         .map(|m| {

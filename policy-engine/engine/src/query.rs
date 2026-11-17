@@ -447,6 +447,9 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
                 0 => "month".to_string(),
                 1 => "day".to_string(),
                 7 => "week".to_string(),
+                d if d & crate::batch::abi::MONTHS_FLAG != 0 => {
+                    format!("{} months", d & !crate::batch::abi::MONTHS_FLAG)
+                }
                 d => format!("{d} days"),
             };
             format!(

@@ -42,6 +42,7 @@ pub enum Every {
     Days(u32),
     /// Same day of the month as `start`, clamped to the month's last day (31 Jan -> 28 Feb -> 31 Mar).
     Monthly,
+    Months(u32),
 }
 
 impl Mandate {
@@ -49,9 +50,13 @@ impl Mandate {
     pub fn due(&self, n: u32) -> i64 {
         match self.every {
             Every::Days(d) => self.start + i64::from(n) * i64::from(d),
-            Every::Monthly => {
+            Every::Monthly | Every::Months(_) => {
                 let (y, m, d) = civil(self.start);
-                let months = i64::from(m) - 1 + i64::from(n);
+                let step = match self.every {
+                    Every::Months(step) => step,
+                    _ => 1,
+                };
+                let months = i64::from(m) - 1 + i64::from(n) * i64::from(step);
                 let y = y + months.div_euclid(12);
                 let m = (months.rem_euclid(12) + 1) as u32;
                 days(y, m, d.min(month_len(y, m)))
@@ -92,6 +97,9 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
                 crate::types::Every::Day => Every::Days(1),
                 crate::types::Every::Week => Every::Days(7),
                 crate::types::Every::Month => Every::Monthly,
+                crate::types::Every::Days(n) => Every::Days(n),
+                crate::types::Every::Months(1) => Every::Monthly,
+                crate::types::Every::Months(n) => Every::Months(n),
             },
             cycles: p.count,
             cap_wei: Some(p.cap_wei),
@@ -244,7 +252,10 @@ mod tests {
         let old = r#"{"payer":"savings","mandates":[{"id":"m","payee":"alice","amount":"0.1",
             "start":"2026-12-01","every":"monthly","cycles":1}]}"#;
         assert!(parse(old).is_err(), "the old mandates.json format is gone");
-        assert!(parse(&one("14d", "2026-12-01", 1)).is_err());
+        assert_eq!(
+            parse(&one("14d", "2026-12-01", 1)).unwrap().mandates[0].every,
+            Every::Days(14)
+        );
         assert!(parse(&one("day", "2026-12-01", MAX_CYCLES + 1)).is_err());
     }
 
@@ -296,5 +307,8 @@ mod tests {
             [20_877, 20_908, 20_938, 21_243]
         );
         assert_eq!(m(20_788, Every::Days(7), 6).due(5), 20_823);
+        let every_two_months = m(parse_day("2026-01-31").unwrap(), Every::Months(2), 5);
+        assert_eq!(fmt_day(every_two_months.due(1)), "2026-03-31");
+        assert_eq!(fmt_day(every_two_months.due(2)), "2026-05-31");
     }
 }

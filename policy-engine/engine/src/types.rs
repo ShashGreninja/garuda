@@ -266,6 +266,8 @@ pub enum Every {
     Day,
     Week,
     Month,
+    Days(u32),
+    Months(u32),
 }
 
 /// The single `payee` field, classified: `0x...` is an address, anything else a name.

@@ -201,7 +201,7 @@ pub const TOPICS: &[Topic] = &[
         "repeating payments and mandates",
         &[
             (
-                "every week pay vinay 0.01 4 times",
+                "recurring every week pay vinay 0.01 4 times",
                 "a schedule (you pick how it is paid)",
             ),
             (
@@ -310,7 +310,18 @@ pub fn help(topic: Option<&str>) -> String {
             &format!("Help: {name}"),
             &["Type", "To"],
             cmds.iter()
-                .map(|(c, w)| vec![c.to_string(), w.to_string()])
+                .map(|(c, w)| {
+                    let command = if c.starts_with("Ctrl+O") {
+                        c.replace("attach ", "/attach ")
+                    } else if c.starts_with("Ctrl+D") {
+                        c.replace("detach", "/detach")
+                    } else if c.starts_with('…') {
+                        c.to_string()
+                    } else {
+                        format!("/{}", c.replace(" / ", " /"))
+                    };
+                    vec![command, w.to_string()]
+                })
                 .collect(),
         ),
         None => {
@@ -318,10 +329,17 @@ pub fn help(topic: Option<&str>) -> String {
                 "Help",
                 &["Topic", "Covers", "For example"],
                 (TOPICS.iter())
-                    .map(|(n, what, cmds)| vec![n.to_string(), what.to_string(), cmds[0].0.into()])
+                    .map(|(n, what, cmds)| {
+                        let example = if *n == "files" {
+                            cmds[0].0.replace("attach ", "/attach ")
+                        } else {
+                            format!("/{}", cmds[0].0)
+                        };
+                        vec![n.to_string(), what.to_string(), example]
+                    })
                     .collect(),
             );
-            t += "\n\nAnything the wallet doesn't understand goes to the pipeline, when it runs.\nhelp <topic> lists its commands · / lists the quick ones · ? lists the keys";
+            t += "\n\n/help <topic> lists its commands · / lists the quick ones · ? lists the keys";
             t
         }
     }
@@ -410,6 +428,19 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         }
     }
     Reply::Sequence(steps)
+}
+
+/// A leading slash asks the local parser to handle an explicit command.
+pub fn slash(text: &str, default_payer: Option<&str>) -> Option<Reply> {
+    let command = text.strip_prefix('/')?;
+    let reply = interpret(command, default_payer);
+    if is_command(command) {
+        return Some(reply);
+    }
+    match &reply {
+        Reply::Chat(message) if message == "I didn't get that. Try /help." => None,
+        _ => Some(reply),
+    }
 }
 
 fn one(text: &str, default_payer: Option<&str>) -> Reply {
@@ -521,6 +552,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             hash: orig[1].to_string(),
         }),
         ["mandates"] => Reply::Query(Query::Mandates),
+        ["recurring", "every", interval @ ..] => recurring_interval(interval, default_payer),
         [
             "every",
             every @ ("day" | "week" | "month"),
@@ -679,6 +711,20 @@ fn history(w: &[&str]) -> Reply {
 /// The slash commands: the name, what it stands for, and what it shows. They are answered
 /// by the engine at once and never reach a model. An empty second field is the wallet's own.
 pub const SLASH: &[(&str, &str, &str)] = &[
+    ("/pay", "", "send a payment: /pay vinay 0.01"),
+    ("/request", "", "ask for payment: /request 0.5 from alice"),
+    (
+        "/recurring",
+        "",
+        "create a schedule: /recurring every 3 days pay vinay 0.01 10 times",
+    ),
+    ("/add", "", "add a payee, tag or wallet"),
+    ("/set", "", "set a cap or password"),
+    ("/remove", "", "remove a payee or tag"),
+    ("/attach", "", "attach a file to the next payment"),
+    ("/detach", "", "drop attached files"),
+    ("/panel", "", "show or hide the side panel"),
+    ("/use", "", "choose the paying wallet: /use wallet travel"),
     (
         "/balance",
         "status wallets",
@@ -787,9 +833,14 @@ fn is_amount(t: &str) -> bool {
         && t.contains(|c: char| c.is_ascii_digit())
 }
 
+fn eth_amount(t: &str) -> Option<&str> {
+    let amount = t.strip_suffix("eth").unwrap_or(t);
+    is_amount(amount).then_some(amount)
+}
+
 /// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`.
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
-    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
+    let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
         return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
     };
     let payer = after(w, &["from"]).or(default_payer);
@@ -803,10 +854,17 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     if let Some(payer) = payer
         && body.len() >= 4
         && body.len().is_multiple_of(2)
-        && body.chunks(2).all(|p| !is_amount(p[0]) && is_amount(p[1]))
+        && body
+            .chunks(2)
+            .all(|p| !is_amount(p[0]) && eth_amount(p[1]).is_some())
     {
         let payees: Vec<&str> = body.iter().step_by(2).copied().collect();
-        let amounts: Vec<&str> = body.iter().skip(1).step_by(2).copied().collect();
+        let amounts: Vec<&str> = body
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .filter_map(|t| eth_amount(t))
+            .collect();
         return Reply::Submit(with_tags(
             json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
             &tags(w),
@@ -815,7 +873,7 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
             .take_while(|t| **t != "from")
-            .find(|t| !is_amount(t) && !matches!(**t, "eth" | "to" | "tag"))
+            .find(|t| eth_amount(t).is_none() && !matches!(**t, "eth" | "to" | "tag"))
             .copied()
     });
     match (payee, payer) {
@@ -857,14 +915,42 @@ fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
     }))
 }
 
+/// Parse the interval after `/recurring every`, retaining calendar months as months.
+fn recurring_interval(w: &[&str], default_payer: Option<&str>) -> Reply {
+    let (n, unit, tail) = match w {
+        [unit, "pay", tail @ ..] => (1, *unit, tail),
+        [n, unit, "pay", tail @ ..] => match n.parse::<u32>() {
+            Ok(n) if n > 0 => (n, *unit, tail),
+            _ => return Reply::Chat(
+                "Use a positive interval, such as /recurring every 3 days pay vinay 0.01 10 times"
+                    .into(),
+            ),
+        },
+        _ => return Reply::Chat("Say: /recurring every 3 days pay vinay 0.01 10 times".into()),
+    };
+    let every = match unit {
+        "day" | "days" if n <= 36_500 => format!("{n}d"),
+        "week" | "weeks" if n <= 5_214 => format!("{}d", n * 7),
+        "month" | "months" if n <= 1_200 => format!("{n}m"),
+        _ => {
+            return Reply::Chat(
+                "Use days, weeks, or months with a reasonable positive interval.".into(),
+            );
+        }
+    };
+    recurring(&every, tail, default_payer)
+}
+
 /// "every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]": one mandate, its
 /// cap per payment the amount itself. Starts today unless a start is given.
 fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
     let (Some(payee), Some(amount)) = (w.first(), w.get(1).filter(|t| is_amount(t))) else {
-        return Reply::Chat("Say: every week pay vinay 0.01 4 times".into());
+        return Reply::Chat("Say: /recurring every week pay vinay 0.01 4 times".into());
     };
     let Some(count) = w.get(2).and_then(|t| t.parse::<u32>().ok()) else {
-        return Reply::Chat("How many times? Say: every week pay vinay 0.01 4 times".into());
+        return Reply::Chat(
+            "How many times? Say: /recurring every week pay vinay 0.01 4 times".into(),
+        );
     };
     let Some(payer) = after(w, &["from"]).or(default_payer) else {
         return Reply::Chat(
@@ -962,6 +1048,45 @@ mod tests {
         assert!(matches!(interpret("help xyz", None), Reply::Table(t) if t.starts_with("Help\n")));
         // Nonsense is the pipeline's to try.
         assert_eq!(interpret("blah blah", None), Reply::Unknown);
+    }
+
+    #[test]
+    fn slash_commands_use_local_parser() {
+        assert!(matches!(
+            slash("/pay vinay 0.01", Some("savings")),
+            Some(Reply::Submit(_))
+        ));
+        assert!(
+            matches!(slash("/pay vinay 0.05eth", Some("savings")), Some(Reply::Submit(v)) if v["amounts"] == json!(["0.05"]))
+        );
+        assert!(matches!(
+            slash("/request 0.5 from alice", Some("savings")),
+            Some(Reply::Submit(_))
+        ));
+        assert!(matches!(
+            slash("/every week pay vinay 0.01 4 times", Some("savings")),
+            Some(Reply::Submit(_))
+        ));
+        for (command, every, count) in [
+            ("/recurring every week pay vinay 0.01 12 times", "7d", 12),
+            ("/recurring every 3 days pay vinay 0.01 10 times", "3d", 10),
+            ("/recurring every 2 months pay vinay 0.002 5 times", "2m", 5),
+        ] {
+            let Some(Reply::Submit(v)) = slash(command, Some("savings")) else {
+                panic!("{command} did not create a schedule");
+            };
+            assert_eq!(v["every"], json!([every]));
+            assert_eq!(v["counts"], json!([count]));
+        }
+        assert!(matches!(
+            slash(
+                "/recurring every 0 days pay vinay 0.01 5 times",
+                Some("savings")
+            ),
+            Some(Reply::Chat(_))
+        ));
+        assert!(slash("pay vinay 0.01", Some("savings")).is_none());
+        assert!(slash("/nope", Some("savings")).is_none());
     }
 
     fn submitted(text: &str) -> Value {

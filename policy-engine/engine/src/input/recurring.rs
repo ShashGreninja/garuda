@@ -57,7 +57,17 @@ pub fn parse(json: &str) -> Result<Request> {
             "day" => Every::Day,
             "week" => Every::Week,
             "month" => Every::Month,
-            other => bail!("every[{i}]: {other:?} must be \"day\", \"week\" or \"month\""),
+            other => {
+                let (digits, unit) = other.split_at(other.len().saturating_sub(1));
+                let n = digits.parse::<u32>().unwrap_or(0);
+                match (n, unit) {
+                    (1..=36_500, "d") => Every::Days(n),
+                    (1..=1_200, "m") => Every::Months(n),
+                    _ => {
+                        bail!("every[{i}]: use day, week, month, Nd or Nm with a positive interval")
+                    }
+                }
+            }
         };
         if raw.counts[i] == 0 {
             bail!("counts[{i}]: must be at least 1");
@@ -211,6 +221,15 @@ mod tests {
         };
         let rec =
             |every: &str, counts: &str, starts: &str| rec_capped(every, counts, starts, r#"["1"]"#);
+        assert!(matches!(
+            rec(r#"["3d"]"#, "[10]", r#"["2026-12-15"]"#),
+            Ok(Request::Recurring(_))
+        ));
+        assert!(matches!(
+            rec(r#"["2m"]"#, "[5]", r#"["2026-12-15"]"#),
+            Ok(Request::Recurring(_))
+        ));
+        assert!(rec(r#"["0m"]"#, "[5]", r#"["2026-12-15"]"#).is_err());
         let Request::Recurring(r) = rec(r#"["month"]"#, "[6]", r#"["2026-12-15"]"#).unwrap() else {
             panic!("not recurring")
         };
