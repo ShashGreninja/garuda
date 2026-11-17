@@ -20,9 +20,9 @@ from .job import MAX_RESULT_BYTES, real_deps, run_job
 def main() -> int:
     safe_logging.setup()
     import os
-    if os.environ.get("FLOWTRACE") and os.environ.get("FLOWTRACE_CHILD_FILE"):   # the parent runs in dev mode
-        from ..devtools import flowtrace
-        flowtrace.install("interpreter")
+    if os.environ.get("FLOWTRACE_CHILD_FILE"):     # the parent runs in dev mode
+        from ..devtools import install_flowtrace
+        install_flowtrace("interpreter")
     raw = sys.stdin.read(2_000_000)
     try:
         job = json.loads(raw)
