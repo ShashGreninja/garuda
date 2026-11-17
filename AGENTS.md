@@ -29,6 +29,7 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 | `docs/pipeline/` | The same set for the pipeline, created with its first change |
 | `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
 | `docs/contracts/` | The same set for `contracts/` |
+| `docs/extension/` | The Chrome extension and its native host: ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, `EXTENSION.md` (features and errors), `TEST-REPORT.md`, `RED-TEAM.md` |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 
 ## Build and test (policy engine)

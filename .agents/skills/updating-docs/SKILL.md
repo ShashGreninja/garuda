@@ -1,6 +1,6 @@
 ---
 name: updating-docs
-description: How to update the EthereumFoundation docs and READMEs. There are two doc sets, docs/policy-engine/ and docs/pipeline/ (the second created with the pipeline's first change), each with ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES and per-branch PLAN files. Use whenever a change needs documenting, a decision is made, an issue opens or closes, a limit is found or fixed, or a README changes. README prose MUST go through the `humanizer:humanizer` skill first; files under docs/ are not humanized.
+description: How to update the EthereumFoundation docs and READMEs. There are doc sets docs/policy-engine/, docs/pipeline/ and docs/extension/ (the extension's also has EXTENSION.md and its reports), each with ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES and per-branch PLAN files. Use whenever a change needs documenting, a decision is made, an issue opens or closes, a limit is found or fixed, or a README changes. README prose MUST go through the `humanizer:humanizer` skill first; files under docs/ are not humanized.
 ---
 
 # Updating docs (EthereumFoundation repo)
@@ -22,13 +22,18 @@ Humanize only what you changed, and only once, when you write it. Never rewrite 
 
 **Never humanize instructions to models or agents:** `AGENTS.md`, `CLAUDE.md`, `.agents/**`, `.cedar` files and the pipeline's prompts. Their wording is behaviour.
 
-## The two doc sets
+## The doc sets
 Each component has its own folder with the same files:
 
 | Folder | Covers | Code it documents |
 |---|---|---|
 | `docs/policy-engine/` | Engine, policy, cast, approval screen | `policy-engine/**` |
 | `docs/pipeline/` | Natural-language request → `output.json` | Pipeline code (path set by its first PR) |
+
+**The extension** (`extension/`, `policy-engine/bridge/src/bin/wallet-host.rs`) has its own folder, `docs/extension/` (D131): `ARCHITECTURE.md`, `DECISIONS.md`, `ISSUES.md` and `INADEQUACIES.md` follow the rules in "What goes where" below, plus:
+- `EXTENSION.md` is kept current: in the same commit as an extension change, update its feature row, error row (`E<n>`, never deleted; a fix changes the status), limits and decisions index.
+- Decision and inadequacy numbers are shared with `docs/policy-engine/`: a new entry, in either folder, takes one more than the highest in both files.
+- Test runs and reviews go in `docs/extension/` (`TEST-REPORT.md`, `RED-TEAM.md`, or a new report file listed in `EXTENSION.md`). Issues are numbered in this folder (I1 on); an open error gets an `ISSUES.md` row when it needs an owner. There is no PLAN file yet.
 
 - **Pick the folder** by the paths the change touches. A change touching both components updates both folders.
 - **`docs/pipeline/` doesn't exist yet.** Create it with the pipeline's first documented change, using the same file set. Don't create empty placeholders before then.

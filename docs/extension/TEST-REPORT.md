@@ -149,7 +149,7 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 ## 4. Not tested
 - Speed up and cancel on a payment that is really stuck (Ephemery mines within a block).
 - Going over a **weekly** cap with the policy password on Ephemery (the test amounts stayed under it; the per-payment cap override was tested, B21).
-- The extension in a real Chrome window: every run drove `wallet-host` with Chrome's frames; `panel.js`'s activity card was rendered with a DOM stub.
+- The extension in a real Chrome window: every run drove `wallet-host` with Chrome's frames; `panel.js`'s activity card was rendered with a DOM stub. Covered since for the panel page and the approval window (section 9); the docked side panel itself is still untested.
 - ENS on Sepolia.
 - 66 of run D's 71 chat checks ran on `gpt-oss-20b`, not the shipped `gpt-oss-120b`.
 
@@ -167,7 +167,7 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 Prompts that became `activity` (run E): "what transfers happened on the chain for my wallet?", "has rahul paid me?", "did anyone send me eth?", "what came into my wallet this week?", "which transactions are missing from my history?", "check the chain for my wallet", "show payments sent from my wallet by other apps", "show transfers on chain since 2026-11-01", "any transfers with 0xa42d…?", "show my last 3 chain transfers", "has anyone paid my savings wallet?", "show money I received". "has bob paid me?" (no such payee) was answered in chat.
 
 ## 6. State left
-- On `extension-wallet-fix`: the merge of `policy-engine-daemon-inbound` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, Ashmit's attachments and redesign), the red-team fixes (`extension/RED-TEAM.md`), admin forwarding (D123) and the `activity` card (D124).
+- On `extension-wallet-fix`: the merge of `policy-engine-daemon-inbound` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, Ashmit's attachments and redesign), the red-team fixes ([RED-TEAM.md](RED-TEAM.md)), admin forwarding (D123) and the `activity` card (D124).
 - The merge changed `policy-engine/engine/src/types.rs` (shared contract): tell the other branch's owner.
 - Fixed or mitigated on `extension-wallet-fix` since: E2 to E9, E12, E13, E15, E16 (section 7). Still open: E10, E11 and E18 (engine fixes, deferred), and E17 (this machine).
 
@@ -209,3 +209,25 @@ E17 needs the user: `chmod 600 ~/.foundry/keystores/*`; put the indexer token in
 | Speed | 4 to 45 s per message on an RTX 5050 laptop GPU (8 GB) |
 
 Seen, not changed: "who did I pay the most" and "how much did I spend this week" count transfers the indexer saw from other apps (`all_transfers`, D114): 92 ETH to `0xa42d…92b7` and about 108.8 ETH this week, far more than this wallet's own payments. Worth checking against the indexer's rows.
+
+## 9. Real Chrome, panel and approval window (2026-11-17)
+
+The first run through the extension's own pages instead of Chrome's frames. A second Chrome (157, a throwaway profile) was driven over the DevTools protocol (`--remote-debugging-pipe --enable-unsafe-extension-debugging`, `Extensions.loadUnpacked`), because Claude in Chrome refuses `chrome://` and `chrome-extension://` pages. The unpacked `extension/` loaded with its pinned ID; that profile's `NativeMessagingHosts/com.ef.wallet.json` pointed at a wrapper running the freshly built `wallet-host` with `WALLET_SOCKET` set to the Ephemery test engine, `WALLET_LLM=ollama` and `WALLET_OLLAMA_MODEL=qwen3.5:9b`. `panel.html` ran in a tab at 420 px; messages were typed into `#ask` and the form submitted as a user would. Code: `extension-wallet-fix` before `0f129e2` (the same code, uncommitted).
+
+| Message | Result |
+|---|---|
+| (panel opened) | "Connected", `ephemery · testnet`, `savings 436.6663 ETH` in the wallet bar; the host log shows `hello` and a `read` answered `ok` |
+| "what's my balance" | Status card: savings, 436.666374396437104319 ETH, `0x09ad…178a`, ephemery |
+| "how much did I spend this week" | `insight`: 108.834600324 ETH (the `all_transfers` over-count noted in section 8) |
+| "remove payee rohan" | "Not completed · Refused", `bad_request: no payee called "rohan"` |
+| "switch to mainnet" | The fixed testnets-only sentence, with `network ephemery` |
+| "who are you" | "I can only help with your wallet." |
+| "pay kabir 0.0001 for books" | Payment card in the thread ("Waiting for you"), and `approve.html` opened as its own window: kabir `saved`, the full address `0x42e1Df71245d94919633c590ae44d104CB669501`, 0.0001 ETH, caps 0.1 / 0.5, 0.0005 ETH this week including it, tag `books` preselected, gas up to 0.000000042000294 ETH, a 10-minute timer, the keystore password field. The user typed the password: "Sent 0.0001 ETH to kabir from savings on ephemery, for books. kabir has 0.4995 ETH of the 0.5 ETH weekly cap left.", tx `0xf07c3b87…878a06` |
+
+Answers took 12 to 21 s each on an RTX 5050 laptop GPU.
+
+Seen, not changed:
+- **E19 (new, Low):** while the payment card waited, four of the panel's background reads (`r61` to `r64`) got `busy` from the engine, which answers `busy` to anything on a connection with an open submit (see D84's refresh rule). The panel showed no error. Whether it re-reads after the card closes was not checked.
+- The approval window rendered 1280 px wide although `background.js` asks `windows.create` for 470; most likely this run's `--window-size` flag, not the extension.
+
+Not checked: the docked side panel opened from the toolbar icon (its frame, width and layout); the `busy` reads above; the commits after `0f129e2` (the merge and D130).
