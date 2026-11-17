@@ -115,7 +115,10 @@ def system_prompt(wallets, payees, tags, default):
     ])
 
 
-def build_request(o, wallets, default=None):
+TIME_WORDS = re.compile(r"\b(\d{4}|today|yesterday|since|until|before|after|hours?|days?|weeks?|months?|minutes?|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b", re.I)
+
+
+def build_request(o, wallets, default=None, text=""):
     """Model output -> (request, show) or (None, error text). The engine re-validates everything."""
     kind = o.get("kind")
     first = default if default in wallets else (wallets[0] if wallets else "")
@@ -137,12 +140,17 @@ def build_request(o, wallets, default=None):
         return r, None, "status"
     if kind == "history":
         r = {"intent": "history"}
-        for k in ("since", "until", "month", "payee"):
-            if nz(o[k]):
+        # The model fills every field, so it can invent filters ("7d", a status) that hide real payments.
+        # A filter is kept only when the user's own words mention it.
+        low = text.lower()
+        for k in ("since", "until", "month"):
+            if nz(o[k]) and TIME_WORDS.search(text):
                 r[k] = o[k].strip()
-        if nz(o["tx_status"]):
+        if nz(o["payee"]) and o["payee"].strip().lower() in low:
+            r["payee"] = o["payee"].strip()
+        if nz(o["tx_status"]) and o["tx_status"].strip().lower() in low:
             r["status"] = o["tx_status"].strip()
-        tags = [t for t in o["tags"] if nz(t)]
+        tags = [t for t in o["tags"] if nz(t) and t.strip().lower() in low]
         if tags:
             r["tags"] = tags
         r["limit"] = min(o["limit"], 100) if o["limit"] > 0 else 10
@@ -238,7 +246,7 @@ def handle(text, wallet=None):
     if kind == "unsupported":
         return send({"type": "reply", "text": o.get("reply") or "I can't do that yet."})
     try:
-        request, err, show = build_request(o, wallets, wallet)
+        request, err, show = build_request(o, wallets, wallet, text)
     except (KeyError, TypeError):
         return send({"type": "error", "text": "The model's answer was incomplete."})
     if err:

@@ -349,3 +349,15 @@ select:focus, input[type=password]:focus, .field-input:focus { border-color: var
 .wp-amount { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wp-manage { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 2px; padding: 8px 10px; border: 0; border-top: 1px solid var(--line); background: none; border-radius: 0 0 var(--r-md) var(--r-md); font-size: 13px; font-weight: 600; color: var(--accent); }
 .wp-manage:hover { background: var(--surface-2); }
+
+.net-btn { cursor: pointer; font-family: inherit; }
+.net-btn:hover { filter: brightness(0.96); }
+.net-btn svg { flex: none; }
+.ctx-menu .sub { padding: 6px 10px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ctx-menu button:disabled { opacity: .6; cursor: default; }
+.net-group { position: relative; }
+.net-sub { display: none; position: absolute; top: -5px; left: calc(100% - 4px); min-width: 150px; padding: 4px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow-md); }
+.net-sub.flip { left: auto; right: calc(100% - 4px); }
+.net-group[data-open="true"] .net-sub, .net-group:hover .net-sub, .net-group:focus-within .net-sub { display: block; }
+.net-row svg { transform: rotate(-90deg); }
+
