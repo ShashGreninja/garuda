@@ -102,7 +102,7 @@ pub enum Query {
     Caps,
     /// Wallet and payee names with their addresses.
     Directory,
-    /// History rows matching every filter given, newest first (`policy-engine log`'s filters:
+    /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
     Log {
         #[serde(default)]

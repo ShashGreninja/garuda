@@ -94,7 +94,6 @@ httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
 huggingface-hub==1.33.0
     # via
     #   ethereum-foundation-pipeline
-    #   langchain-huggingface
     #   tokenizers
     #   transformers
 idna==3.20
@@ -119,16 +118,12 @@ jsonschema-specifications==2025.9.1
 langchain-core==1.8.0
     # via
     #   ethereum-foundation-pipeline
-    #   langchain-huggingface
     #   langchain-ollama
     #   langchain-openai
-    #   langchain-text-splitters
     #   langgraph
     #   langgraph-checkpoint
     #   langgraph-prebuilt
     #   langgraph-sdk
-langchain-huggingface==1.2.3
-    # via ethereum-foundation-pipeline
 langchain-ollama==1.1.0
     # via ethereum-foundation-pipeline
 langchain-openai==1.7.4
@@ -137,8 +132,6 @@ langchain-protocol==0.0.21
     # via
     #   langchain-core
     #   langgraph-sdk
-langchain-text-splitters==1.1.3
-    # via ethereum-foundation-pipeline
 langgraph==1.2.20
     # via ethereum-foundation-pipeline
 langgraph-checkpoint==4.3.1
@@ -315,7 +308,6 @@ tldextract==5.4.0
     # via ethereum-foundation-pipeline
 tokenizers==0.23.3
     # via
-    #   langchain-huggingface
     #   transformers
 toolz==1.2.0 ; implementation_name == 'cpython' or implementation_name == 'pypy'
     # via

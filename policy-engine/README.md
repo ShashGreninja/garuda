@@ -10,7 +10,7 @@ Each request is one JSON object, and its `intent` field says what kind of reques
 { "intent": "pay", "requested_at": 1794571200, "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a file with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A request can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a request with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -130,108 +130,26 @@ cast wallet import savings --interactive
 
 Both commands ask for a keystore password. Do not pass `--private-key`. The interactive prompt keeps the key out of your shell history and the process list.
 
-## Use the command line
+## Use the wallet
 
-The rest of this section covers the older command-line path. It handles what the daemon doesn't do yet: batching through an EIP-7702 delegation, splitting a batch into several chunks, and switching the batching mode on the approval screen. The commands work on whatever store you point them at. Run them from `policy-engine/engine/`, which the paths below assume. Once the engine runs as a service, only its own user can open that store.
+After setup you do everything in the wallet, which talks to the daemon over its socket. The `policy-engine` binary has only three commands: `daemon` starts the engine, `password set` sets the first policy password, and `access-mode` chooses who may connect. Type `help` in the wallet for every command. The common ones:
 
-## Add a payer and a payee
+| Type in the wallet | To |
+|---|---|
+| `add wallet savings ~/.foundry/keystores/savings` | Add a wallet. The keystore stays where it is |
+| `add payee alice 0x… weekly cap 1` | Save a payee. Asks for the policy password |
+| `set alice tx cap 0.5` | Change a cap. Loosening one asks for the policy password |
+| `pay alice 0.01 tag food` | Send one payment |
+| `pay alice 0.01 and bob 0.02` | Send several, in the saved batching mode |
+| `history 7d tag food` | See past payments |
+| `pending` / `clear pending` | See payments not mined yet, and settle them |
+| `add tag food` / `remove tag food` | Manage tags |
 
-A payer is a wallet name, its address and the keystore account that signs for it:
+Every payment shows an approval card built only from data the engine resolved itself: both full addresses, the amounts, the most gas can cost, cap usage and the network. Nothing is sent until you type the keystore password on the card.
 
-```sh
-cargo run -- payer add savings 0xYourAddress savings
-```
+If a payment isn't mined, the watchdog asks whether to wait, speed it up with fees 12.5% higher, or cancel it. A payment that never settles still counts toward the payee's weekly cap until you run `clear pending`. Marking one as not paid needs the policy password.
 
-A payee is a name, its address and optional caps:
-
-```sh
-cargo run -- payee add alice 0xAliceAddress --tx-cap 0.5 --weekly-cap 1
-```
-
-Caps are in ETH. Adding a payee asks for the policy password, or asks you to create one if you haven't yet. That password is separate from the keystore password and is used to add payees, override a cap or loosen policy.
-
-List what is saved:
-
-```sh
-cargo run -- payer list
-cargo run -- payee list
-```
-
-## Run a payment
-
-```sh
-cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia --tag food
-```
-
-`--tag` is the category the user picked before the payment. If the tag does not exist, a
-terminal run offers to create it. A script must add it first with `tag add`. Without `--tag`,
-the payment is recorded under `uncategorized`.
-
-The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
-
-With several payees, the screen starts with a reminder of your batching mode. Then it lists every transaction with its payments, amounts and cap usage, followed by the totals. When more than one payee is over a cap, a single policy password covers all of them. Use the arrow keys and Page Up/Down to scroll. Nothing is sent until you press `y`. Press `m` to use another mode for this run; it asks for the policy password, and three wrong tries cancel the run.
-
-After `y`, the engine sends every transaction and watches them. If one isn't mined after 3 blocks, it tells you what's waiting behind it and asks what to do: wait, speed it up with fees 12.5% higher, cancel it, or stop watching. At the end it lists every payment by id (like `R-bec6155f-C1-P3`) with its address, amount and outcome, then the ones that weren't paid.
-
-When a send fails, or you stop watching, the payment stays pending and still counts toward the payee's weekly cap. Settle it with:
-
-```sh
-cargo run -- clear-pending --network sepolia
-```
-
-The command looks up each pending payment's transaction hash, or a hash you give it. If there's no receipt, you say whether it was paid. Answering "not paid" needs the policy password.
-
-## History and tags
-
-A single-payment `run` is written to SQLite before it is broadcast, then updated from the
-receipt. The default file is
-`$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to
-`~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file.
-
-The weekly cap still counts the ledger in `store.json` for every command, so it also covers
-multi-payee and batch payments, which do not write a history row yet (D66, I34).
-
-Tags are a flat list owned by the user. Add one before a payment:
-
-```sh
-cargo run -- tag add food
-cargo run -- tag list
-cargo run -- tag remove food
-```
-
-`tag remove` hides the tag and keeps it on past payments. If you pass `run --tag` a tag that
-doesn't exist yet, the engine asks at the terminal whether to create it, and saves it only if
-you approve the payment.
-
-Read the history:
-
-```sh
-cargo run -- log
-cargo run -- log --since 7d --tag food
-cargo run -- log --month 2026-06
-cargo run -- log --payee alice --status pending
-cargo run -- log --tx 0x...
-cargo run -- log --json
-cargo run -- log --csv
-```
-
-`--since` and `--until` accept a span (`7d`, `24h`, `30m`), a date (`2026-06-30`), a month
-(`2026-06`) or a year (`2026`). `--until` is exclusive. Times are stored in UTC, so convert
-the user's local window to UTC before you pass it in.
-
-`log` opens the database read-only, so it cannot change a payment or a cap. `reconcile` is the
-only command in the history database outside `run` that writes:
-
-```sh
-cargo run -- reconcile --network sepolia
-cargo run -- reconcile --network sepolia --accept-reverted
-```
-
-It checks pending payments that have a transaction hash and leaves the rest alone. A pending
-row has a hash when `cast send` failed after printing a receipt. A reverted receipt changes the
-row only with `--accept-reverted`, which asks for the policy password, because one RPC provider
-must not be able to rewrite the record by itself. `reconcile` writes to the history and nothing
-else, so to settle the pending entry that still counts toward the cap, use `clear-pending`.
+The daemon writes a history row for every payment, batch and collected cycle. "Store and history" below says where the file lives. Read it with `history`, or once `allow reads` is on, ask in words: "how much did I spend on food in June".
 
 ## Run the engine as a service
 
@@ -295,15 +213,9 @@ A request with several payees runs in the mode you saved:
 | B.1 | Batches in chunks | Only that payment's chunk goes unpaid |
 | B.2 | Batches in chunks | Only that payment is skipped, and its ETH comes back in the same transaction |
 
-Choose the mode, and each wallet's batching method, with:
+Choose the mode with `batch mode A`, `B`, `B.1` or `B.2` in the wallet, or in the Preferences card (`/prefs` or F6). It asks for the policy password.
 
-```sh
-cargo run -- settings
-```
-
-Every change asks for the policy password. If you don't have one yet, it asks you to create one first.
-
-The first time a wallet sends a batch, the engine asks how it should batch: through a BatchPayer contract you deploy once, or through an EIP-7702 delegation of the wallet itself. Each setup has its own approval screen. Payees that are contracts are always paid in separate transactions. The approval screen also says when mode A would cost less gas for that run.
+Batches go through the wallet's BatchPayer contract, which the first batch deploys on its own approval card. One-off payments can't batch through an EIP-7702 delegation yet (I38). Payees that are contracts are always paid in separate transactions, and the card says when mode A would cost less gas.
 
 ## Networks and RPC
 
@@ -318,7 +230,7 @@ The engine knows four networks, and no RPC provider can send it anywhere else.
 
 In the wallet, `network ephemery` moves the daemon to Ephemery. `rpcs` lists every network with its providers and marks the ones in use. `rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `rpc use ours` routes the active network through it, and `rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
 
-The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. The CLI commands take `--network` with any of the four names, and they use the first built-in provider. On Sepolia, `POLICY_RPC_URL` replaces it if set. Do not commit a URL that contains an API key.
+The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. Do not commit a URL that contains an API key.
 
 Any other network name is rejected, so the engine cannot reach mainnet.
 
@@ -328,68 +240,18 @@ Sepolia faucets are listed in the [eth-clients/sepolia README](https://github.co
 
 Anvil needs no faucet. Its default accounts are funded, and `anvil_setBalance` can fund any address for a test.
 
-## Run against anvil
-
-Start a local chain:
-
-```sh
-anvil
-```
-
-In another terminal, add the anvil payer and payee, then run:
-
-```sh
-cargo run -- payer add savings <anvil-address> savings
-cargo run -- payee add alice <anvil-address> --tx-cap 0.5 --weekly-cap 1
-cargo run -- run ../../pipeline-outputs/valid/pay.json --network anvil
-```
-
-The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.
-
 ## Recurring payments
 
-`batch` reads the pipeline's `recurring` output, such as [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json):
+Ask for a schedule in the wallet, in words or typed: `every week pay vinay 0.01 4 times`, optionally with `start 2026-12-01` or `from savings`. Each payee becomes one mandate. It pays that amount every day, week or month from its start date, a set number of times, and never more than its cap. Dates are UTC.
 
-```json
-{
-  "intent": "recurring",
-  "requested_at": 1794571200,
-  "payer": "savings",
-  "payees": ["alice", "0x0000000000000000000000000000000000000002"],
-  "amounts": ["0.1", "0.25"],
-  "starts": ["2026-12-01", "2026-12-15"],
-  "every": ["week", "month"],
-  "counts": [4, 6],
-  "caps": ["0.15", "0.25"]
-}
-```
+A schedule is paid in one of two ways. Pick one each time, or save a default with `recurring method 7702` or `recurring method batch_payer`:
 
-Each payee becomes one mandate. It pays that amount every `day`, `week` or `month` from its start date, `counts` times, and never more than its cap. The mandate's id, which `pause`, `resume` and `clear-pending` take as `<id>`, is the payee name with spaces turned into `_`. For an address it's `addr-` plus the first 8 and last 4 hex digits. Dates are UTC, and a start date can't be earlier than the day of the first `batch run`. Payee names must already be in your payee list.
+| Method | How it works |
+|---|---|
+| `7702` | You sign once. Your wallet is delegated to the shared `MandateExecutor` contract, and each payee collects its own cycles |
+| `batch_payer` | One card deploys your own `RecurringPayer` contract with the mandates and a deposit. The engine's executor key pays each cycle when it is due. That key holds gas money only and can't add mandates, change a payee or withdraw |
 
-### Should you batch?
-
-```sh
-cargo run -- batch plan recurring.json --network sepolia
-```
-
-This sends nothing. It measures gas on a local anvil fork of the network and prices the whole schedule four ways: separate transfers, one recurring contract per mandate, a BatchPayer contract, and an EIP-7702 delegated wallet. It recommends batching only when that beats the cheaper of the first two, and it names the execution day where batching breaks even. Payments due on different days batch together only if you let them go a few days early with `--align-days`.
-
-Sepolia uses Glamsterdam gas pricing, where deploying a contract is expensive, so batching there usually needs many payees a day or many cycles. The plan prints the numbers for your schedule.
-
-### Set it up and pay
-
-```sh
-cargo run -- batch setup recurring.json --network sepolia
-cargo run -- batch run recurring.json --network sepolia
-```
-
-`setup` explains both batching methods and their risks, then lets you pick one or cancel. The BatchPayer contract is the safer choice. The EIP-7702 delegation costs less, but it lets code act for your whole wallet until you run `batch revoke`.
-
-`run` pays every cycle that's due. It checks the caps for each payment, shows one approval screen with every payment and full addresses, and sends nothing until you answer `y`. If a send fails and the outcome is unknown, those cycles stay blocked until you run `batch clear-pending`.
-
-Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycle of each mandate. The earlier ones are listed on the approval screen and never paid. `batch pause <file> <id>` stops one mandate. `batch resume <file> <id>` starts it again and skips the cycles it missed while paused, unless you add `--pay-missed`.
-
-`batch calibrate` measures gas again. Progress and the gas measurements live in `batch.json`, next to `store.json`. Don't commit it.
+`mandates` lists your schedules. `pause mandate 3`, `resume mandate 3` and `cancel mandate 3` change one. `fund` tops up a deposit and `withdraw` takes it back. `calibrate` measures gas again; the measurements live in `batch.json` next to `store.json`. Don't commit it.
 
 ## Tests
 
@@ -398,15 +260,11 @@ cd policy-engine
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-`tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`. The `storage` and `log` unit tests use a temporary database and need no chain.
-
-`tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, and that the history answers a SQL query.
-
-`tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
+`tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, that the history answers a SQL query, and it covers batching, the watchdog and recurring payments.
 
 `tests/networks.rs` checks the network rules. It refuses a provider on the wrong chain, rejects an unpinned network, keeps the built-in providers from being removed, and confirms that switching networks works.
 
-`tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
+`tests/bytecode.rs` checks that the contract bytecode embedded in the engine matches what `forge` builds, so it needs `forge` on `PATH`. The anvil tests need `cast` and `anvil`. The `storage` and `log` unit tests use a temporary database and need no chain. The contracts have their own tests:
 
 ```sh
 cd contracts && forge test

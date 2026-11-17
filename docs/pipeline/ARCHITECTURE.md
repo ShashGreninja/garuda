@@ -20,9 +20,6 @@ It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decid
 | `DECISIONS.md` | Append-only decision log |
 | `ISSUES.md` | Open items with owners |
 | `INADEQUACIES.md` | Known limits and what would fix them |
-| `PLAN-f0101_pllm.md` | Design of the previous rebuild (router/planner); superseded by D29 |
-| `PLAN-f04_exchangeratefetch.md` | Off-chain quote provider |
-| `E2E-SETUP.md` | Reference for the old `policy-engine run` hand-off (superseded by D33; the run today is `new/RUN-E2E.md`) |
 
 Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 

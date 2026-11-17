@@ -4,8 +4,6 @@ __pycache__/
 .agents/settings.local.json
 .agents/worktrees/
 
-.env
-__pycache__/
 *.pyc
 
 .venv
@@ -16,11 +14,6 @@ docs/pipeline/TO_DELETE.md
 flow.md
 
 uv.lock
-
-contracts/out/
-contracts/cache/
-contracts/broadcast/
-contracts/deployments/anvil.env
 
 # the old local flow tracer (replaced by pipeline/devtools/flowtrace, committed)
 /flowtrace/

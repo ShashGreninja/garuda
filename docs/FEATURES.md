@@ -66,7 +66,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees, requests) | Live | `status` intent; `query::status` | Sections selectable |
-| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86); the CLI's multi-payee `run` and `batch run` still don't (I34) |
+| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86) |
 | Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
@@ -102,6 +102,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
 | Pipeline-reads gate | Live | `admin pipeline_allow`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
+| Command line limited to `daemon`, `password set`, `access-mode` | Live | `engine/src/main.rs` | Everything else goes over `engine.sock` from the wallet (D131) |
 
 ## Natural language (the pipeline)
 

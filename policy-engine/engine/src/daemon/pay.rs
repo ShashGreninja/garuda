@@ -1,5 +1,5 @@
-//! f03_engine_refactor. A `pay` request over the socket (D72), in `policy-engine run`'s
-//! order with the client standing in for the terminal:
+//! f03_engine_refactor. A `pay` request over the socket (D72), with the client answering
+//! the prompts:
 //! resolve → Cedar (over a cap: the policy password) → preflight → unsigned transactions →
 //! approval card (the keystore password approves and signs) → write-ahead → `cast publish`
 //! → receipts. Adapted from WinSol's `review` flow, which signed in the extension.

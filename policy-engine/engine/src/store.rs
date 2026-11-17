@@ -191,10 +191,6 @@ impl Data {
         self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
     }
 
-    pub fn never_ask(&self, key: &str) -> bool {
-        self.never_ask.iter().any(|k| k == key)
-    }
-
     /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
     pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
         self.ledger

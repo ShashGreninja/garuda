@@ -1,6 +1,6 @@
 //! f010202. Everything that talks to the chain, via the `cast` binary (no shell).
 
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use alloy_primitives::{Address, U256, keccak256};
 use anyhow::{Context, Result, anyhow, bail};
@@ -247,106 +247,6 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
-/// `preflight` for every payment, then the check a batch needs on top: the balance must
-/// cover all payments plus all max gas fees together, not just each one alone.
-pub fn preflight_all(txs: &[ResolvedTx], net: &Network) -> Result<Vec<Preflight>> {
-    let pres = txs
-        .iter()
-        .map(|tx| preflight(tx, net))
-        .collect::<Result<Vec<_>>>()?;
-    let needed = txs
-        .iter()
-        .zip(&pres)
-        .try_fold(U256::ZERO, |sum, (tx, pre)| {
-            U256::from(pre.gas_units)
-                .checked_mul(pre.gas_price_wei)?
-                .checked_add(tx.amount_wei)?
-                .checked_add(sum)
-        })
-        .ok_or_else(|| anyhow!("payments plus gas do not fit in 256 bits"))?;
-    let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
-    if balance < needed {
-        bail!(
-            "insufficient funds: \"{}\" has {} ETH, but these {} payments plus gas need {} ETH",
-            txs[0].payer_name,
-            fmt_eth(balance),
-            txs.len(),
-            fmt_eth(needed)
-        );
-    }
-    Ok(pres)
-}
-
-/// `cast send` with --account (never --private-key), signed with preflight's gas limit and
-/// max fee so the node's balance check matches the one preflight did; parses the receipt.
-pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {
-    // Addresses are checksummed Display strings and the value is integer wei, so cast
-    // never gets a name to resolve or a float to round.
-    let to = tx.payee_address.to_string();
-    let from = tx.payer_address.to_string();
-    let value = tx.amount_wei.to_string();
-    let chain = net.chain_id.to_string();
-    let gas_limit = pre.gas_units.to_string();
-    let max_fee = pre.gas_price_wei.to_string();
-
-    let out = Command::new("cast")
-        .arg("send")
-        .arg(&to)
-        .args(["--value", &value])
-        .args(["--from", &from])
-        .args(["--account", &tx.keystore_account])
-        .args(["--chain", &chain])
-        .args(["--gas-limit", &gas_limit])
-        .args(["--gas-price", &max_fee])
-        .arg("--json")
-        // The URL may carry an API key: keep it out of argv (and so out of `ps`).
-        .env("ETH_RPC_URL", &net.rpc_url)
-        // cast reads the keystore password from /dev/tty (rpassword), not from stderr, so
-        // stderr can be captured and scrubbed of a keyed RPC URL before the user sees it.
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::piped())
-        .stdout(Stdio::piped())
-        .output()
-        .context("running `cast send` (is Foundry installed and on PATH?)")?;
-    pass_stderr(&out, &net.rpc_url);
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        // Never treat a failed cast as success. If it printed a receipt anyway, name the
-        // hash so the user can look it up; the ledger entry stays pending either way.
-        if let Ok(r) = parse_receipt(&stdout) {
-            return Err(Unconfirmed {
-                status: out.status,
-                tx_hash: r.tx_hash,
-            }
-            .into());
-        }
-        return Err(cast_failed(&stdout, out.status, net));
-    }
-    parse_receipt(&stdout)
-}
-
-/// `cast send` exited non-zero after printing a receipt, so the transaction was broadcast
-/// but its outcome is not trusted. `run` keeps the hash on the pending history row so
-/// `reconcile` can check it (D67). `tx_hash` passed `parse_hash`.
-#[derive(Debug)]
-pub struct Unconfirmed {
-    pub status: ExitStatus,
-    pub tx_hash: String,
-}
-
-impl std::fmt::Display for Unconfirmed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
-            self.status, self.tx_hash
-        )
-    }
-}
-
-impl std::error::Error for Unconfirmed {}
-
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let out = Command::new("cast")
         .args(args)
@@ -372,12 +272,6 @@ fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
         .unwrap_or_else(|| "no details from cast".to_string());
     let detail = scrub(&detail, &net.rpc_url);
     anyhow!("cast {what} failed ({}): {detail}", out.status)
-}
-
-fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
-    let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
-    let detail = scrub(&detail, &net.rpc_url);
-    anyhow!("`cast send` failed ({status}): {detail}")
 }
 
 /// Prints a `cast send`'s stderr (warnings, errors) with the RPC URL's secrets removed.
@@ -472,7 +366,7 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
     })
 }
 
-/// Reads one receipt over RPC. Used by `policy-engine reconcile`, never by `run`.
+/// Reads one receipt over RPC.
 pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
     parse_receipt(&String::from_utf8_lossy(&out.stdout))

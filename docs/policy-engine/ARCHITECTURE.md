@@ -4,33 +4,7 @@ The pipeline produces a request in the `output.json` format and sends it to the 
 
 ## Flow
 
-```
-pipeline output (JSON file)
-  → input::load            read `intent`, then that intent's strict parser; lists checked,
-                           payees classified, ETH strings → wei. Anything but `pay` stops here
-                           (`recurring` → `batch`, D57; everything else → the daemon).
-  → resolve::resolve       payer name → wallet; each payee → saved payee or prompt;
-                           one ResolvedTx per payee, two that resolve to one address stop the run
-  → policy::allows(false)  Cedar, per payment: within per-tx and weekly caps?
-      any no → prompt::over_cap_warning for each → one password::authorize_override
-           → policy::allows(true) for each    or cancel
-  one payment:
-  → storage::Writer::open  open SQLite history; import the old config ledger once
-  → tag selection          the user's tag; an unknown tag is offered for creation
-  → cast::preflight        chain-id, balance, gas price and estimate
-  → approval::render(tags) + confirm
-  → history.reserve        history row written as pending
-  → store.reserve → cast::send → history.settle + store.settle   sent / reverted
-                           (an unknown outcome stays pending in both)
-  several payments (f020203, see "Multi-payee pay runs" below):
-  → multi::run             saved mode (A, B, B.1, B.2) → decider → live estimates →
-                           one approval screen with the mode reminder ([m] needs the
-                           policy password) → every entry reserved → broadcast all with
-                           explicit nonces → watch (stuck: speed up / cancel / wait) →
-                           per-payment outcomes → store.settle → report
-```
-
-That is the legacy terminal path (`policy-engine run`), still used by multi-payee runs and `batch`. The normal path is the daemon (`policy-engine daemon`, D72), with the `wallet` TUI or the pipeline as its client:
+Every request reaches the engine as a message on the daemon's socket (`policy-engine daemon`, D72). The `wallet` TUI is the only client; it relays what the pipeline produced (D94, D110):
 
 ```
 client ── submit {pay} over /run/policy-engine/engine.sock (engine-proto, one JSON object per line)
@@ -45,7 +19,7 @@ client ── submit {pay} over /run/policy-engine/engine.sock (engine-proto, on
   → done {txs: [...]}; a broadcast the node never took is settled not paid
 ```
 
-The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
+The `policy-engine` binary has three commands (D131): `daemon`, `password set` (the first policy password; the socket's `password_set` needs the current one) and `access-mode` (who may connect, D93). The terminal payment path (`run`, `batch`, `log`, `reconcile`, `clear-pending`, `settings`, `tag`, `payer`, `payee`) was removed in D131. The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree changes before editing it.
 
 ## Modules and owners
 
@@ -54,24 +28,23 @@ The wiring lives in `policy-engine/engine/src/main.rs`. It's shared, so agree ch
 | `types.rs`, `main.rs`, `lib.rs` | shared | Contract and wiring. Change only after agreeing. |
 | `input/` (`mod.rs`, `pay.rs`, `recurring.rs`, `request.rs`, `declared.rs`, `read.rs`) | f010201 (`pay`), f02_recurring (`recurring`), policy-engine-daemon-intents (`declared.rs`, `read.rs`, the envelope) | Intent dispatch, the envelope (`requested_at`, `meta`, D91), one strict parser per intent (the Parsed intents in `declared.rs`, the reads in `read.rs`), shared field parsers |
 | `store.rs` | f010201 | `store.json`: payers, payees, never-ask list, ledger, password hash, lock |
-| `resolve.rs` | f010201 | Name/address resolution plus add-payee prompts |
+| `resolve.rs` | f010201 | Name/address lookup (`lookup`) and the `ResolvedTx` it builds (`build`) |
 | `caps.rs` | f010201 | Cap breaches and gwei rounding |
 | `password.rs` | f010201 | Argon2id policy password |
 | `policy.rs`, `policy-engine/policy/` | f010201 | Cedar schema, policy, fail-closed evaluation |
-| `prompt.rs`, `admin.rs` | f010201 | Menus and the `payer` / `payee` / `password` subcommands |
-| `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, `cast send`, receipt parsing |
+| `admin.rs` | f010201 | The `password set` and `access-mode` subcommands; cap helpers (`cap_change`, `loosens`) |
+| `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, unsigned transactions (`mktx`), `cast publish`, receipt parsing |
 | `ens.rs` | policy-engine-daemon-features | ENS name rules and the Sepolia-only lookup with its reverse check (D106) |
-| `approval.rs` | f010202 | Pure approval screen and `[y]/[n]` confirmation |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
-| `log.rs` | f030201 | `log` query and format paths, `reconcile` |
+| `log.rs` | f030201 | History filters for the `log` query, payment summaries, receipt and node-error lines |
 | `query.rs`, `config.rs`, `input/config.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL, `log`, `tx`, `tags`, `responses`, `pending`, `recent`, `mandates`, `context`, and the `status` read) and the `config` intent's preview (proposed payee and tag changes), D70, D71 |
 | `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the socket server and connections (`daemon/conn.rs`), prompts, the pay flow (`daemon/pay.rs`), the watchdog (`daemon/watch.rs`), the password back-off (`daemon/tries.rs`), `config` approval, admin over the socket, in-process signing from a keystore (`daemon/sign.rs`), several payees and batching (`daemon/batch.rs`), recurring mandates (`daemon/recurring.rs`), tags on the card (`daemon/tags.rs`, D91), deposit-paid recurring and the executor key (`daemon/autopay.rs`), networks and RPC providers (`daemon/net.rs`, `tests/networks.rs`), payment requests, marked paid or cancelled by the user (`daemon/request.rs`, D102), adding or creating a wallet from a prompt (`daemon/wallet.rs`, D105), D72-D74, D81, D85, D87, D88, D91, D92, D102, D105 |
 | `policy-engine/proto/` (`engine-proto`) | f03_engine_refactor | The `engine.sock` message types, shared by the daemon and its clients ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)) |
 | `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI (`main.rs`), the side panel (`panel.rs`), Home (`home.rs`), the Preferences card (`prefs.rs`, D127, D130), the rule-based **mock** pipeline (`pipeline.rs`), the pipeline child's launcher and sandbox (`helper.rs`, D110), the parser of its replies (`reply.rs`), the model settings (`models.rs`) and their wizard and commands (`setup.rs`, D111), and the guided onboarding (`onboard.rs`, D112) |
 | `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` (`--mode dev\|setgid`, D93) + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user), `seed.py` (seeds the demo engine over the socket; `demo.sh` runs it) |
-| `tests/`, `policy-engine/README.md` | f010202 | Snapshot and anvil tests, setup guide |
-| `src/batch/`, `tests/batch_anvil.rs`, `policy-engine/contracts/` | f020202 | Recurring mandates, the batch/no-batch decider, BatchPayer and EIP-7702 batch sending |
-| `src/multi/`, `tests/multi_anvil.rs`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay` runs: modes A/B/B.1/B.2, settings, decider, async send and watchdog, approval screen, report |
+| `tests/bytecode.rs`, `policy-engine/README.md` | f010202 | Embedded bytecode against `forge inspect`, setup guide |
+| `src/batch/`, `policy-engine/contracts/` | f020202 | Mandates and their schedule, contract bytecode and calldata, `cast` calls, `batch.json`, gas profiles and calibration |
+| `src/multi/`, `payChunk` in `policy-engine/contracts/` | f020203 | Multi-payee `pay`: modes A/B/B.1/B.2 and `settings.json`, the chunk decider, chunk ids, the watchdog's stuck rule and fee bump |
 
 Branch plans were removed (D58, D113); the decisions they led to are in [DECISIONS.md](DECISIONS.md). D73 removed the spool (D59, D60) and its HANDOFF-PLAN.
 
@@ -89,28 +62,26 @@ Every intent, actions and reads, is a `submit` (D91): `{ "intent": "pay", "reque
 
 | Situation | Behaviour |
 |---|---|
-| Payer name unknown | Stop with an error. Wallets are only added with `payer add`. |
+| Payer name unknown | Stop with `unknown_payer`. Wallets are added with `admin payer_add` or the `wallet` intent. |
 | Known payee name | Use the stored address and caps. |
-| Unknown payee name | Ask for the address, then offer `[Add] [Not now] [Never ask again]`. Add takes optional per-transaction and weekly caps. |
+| Unknown payee name | Stop with `unknown_payee`; add it with a `config` request. |
 | Known address | Show its name and apply its caps. |
-| Unknown address | Offer `[Add] [Not now] [Never ask again]`. Add requires a name; caps are optional. |
+| Unknown address | A one-off payee, with no prompt. |
 | Typed address already belongs to another payee | Use that payee's caps and warn about the name mismatch. |
 | Never-asked or one-off payee | No add prompt. The approval screen warns that no cap applies (D52). |
 | ENS name a payee was saved from (D106) | Use that payee's kept address and caps on any network; it isn't looked up again. |
-| Unsaved ENS name (D106) | Daemon only, Sepolia only: `ens::resolve` (`cast resolve-name`, then `cast lookup-address` for the reverse check). An address that is a saved payee's uses that payee and its caps; otherwise a one-off payee. Elsewhere `unsupported`; the CLI refuses it. |
-
-The prompt rows (unknown name, unknown address) are the legacy CLI. On the daemon an unknown name stops with `unknown_payee` (add it with a `config` request) and an unknown address is a one-off payee, with no prompt.
+| Unsaved ENS name (D106) | Daemon only, Sepolia only: `ens::resolve` (`cast resolve-name`, then `cast lookup-address` for the reverse check). An address that is a saved payee's uses that payee and its caps; otherwise a one-off payee. Elsewhere `unsupported`. |
 
 Each name maps to one address, and each address to one name.
 
 ## Caps and the policy password
 
-- **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment. It is counted from the config ledger in `store.json`, for single payments, multi-payee runs and batch runs alike (D66); on the daemon it also counts what live mandates can still collect this week (`Writer::reserved`, D85).
-- **Over a cap:** the engine shows a warning, then offers `[Enter policy password]` or `[Cancel]`. Three wrong tries cancel the transaction.
-- **Password storage and entry:** only a peppered Argon2id hash is stored (D104): `pepper1:<PHC>` in `store.json`, with Argon2id's secret input being the 32 random bytes in `pepper` (0600, next to the store, made by the first `password::hash`). A bare PHC string is a hash from before D104; `password::verify` answers `Legacy` for it and the daemon's `policy_password` replaces it with a peppered hash in memory, saved with the request's next store save. The legacy CLI reads it without echo from a terminal; the daemon gets it as the answer to `prompt.password` from its client (the wallet reads it without echo, D72). It is held in `Zeroizing<String>`. There is no flag, env var or file path.
+- **Caps:** both are optional per payee, in wei, and apply across all of the user's wallets. The **per-transaction** cap limits this payment's value; gas isn't counted. The **weekly** cap limits the rolling 7-day total on this chain, including this payment. It is counted from the config ledger in `store.json` (D66), plus what live mandates can still collect this week (`Writer::reserved`, D85).
+- **Over a cap:** the daemon sends a `password` prompt naming the breach; three wrong tries cancel the request.
+- **Password storage and entry:** only a peppered Argon2id hash is stored (D104): `pepper1:<PHC>` in `store.json`, with Argon2id's secret input being the 32 random bytes in `pepper` (0600, next to the store, made by the first `password::hash`). A bare PHC string is a hash from before D104; `password::verify` answers `Legacy` for it and the daemon's `policy_password` replaces it with a peppered hash in memory, saved with the request's next store save. `policy-engine password set` reads the first one without echo from a terminal; after that the daemon gets it as the answer to `prompt.password` from its client (the wallet reads it without echo, D72). It is held in `Zeroizing<String>`. There is no flag, env var or file path.
 - **What needs the password:** overriding a cap, adding a payee (D69), raising or removing a cap, removing a capped payee, allowing pipeline reads, changing the password, adding a wallet on the daemon (then its keystore password too) or an RPC provider, turning the watchdog off, changing the batching mode (D47), and marking a payment not paid.
-- **What doesn't:** adding a first cap, lowering a cap, adding a tag, adding a wallet on the legacy CLI.
-- **Setup:** the first cap set triggers password creation. The override flow can never create a password.
+- **What doesn't:** adding a first cap, lowering a cap, adding a tag.
+- **Setup:** the first password is set by `policy-engine password set` as the engine user. The override flow can never create one.
 - **Rules:** at least 4 characters (`password::MIN_LEN`, D104), typed twice when created. Wrong guesses back off across requests (`daemon::tries`, D90).
 
 ## Admin
@@ -133,17 +104,7 @@ Over the socket (the normal path, D72), from the `wallet`:
 | `admin network_use`, `rpc_use`, `rpc_remove` | nothing; `rpc_add`: the policy password (D92) |
 | `submit {"intent":"config", ...}` (payee add / set-cap / remove, tag add / link / unlink) | `prompt.confirm`, then the policy password when a change adds a payee, loosens a cap or removes a capped payee |
 
-Legacy CLI (runs only as the engine user; no sudo rule exists since D72):
-
-| Command | Password needed |
-|---|---|
-| `payer add <name> <address> <keystore-account>`, `payer list` | No |
-| `payee add <name> <address> [--tx-cap ETH] [--weekly-cap ETH]` (also saving a payee from the prompt during a payment) | Yes, or creates one if none is set (D69) |
-| `payee list` | No |
-| `payee set-cap <name>` (interactive: asks for the per-tx cap, then the weekly cap; for each, Enter keeps it, an ETH amount sets it, `none` removes it) | Only when raising or removing a cap |
-| `payee remove <name>` | Only if the payee has a cap |
-| `password set`, `password change` | `change` needs the old one |
-| `access-mode dev\|setgid` (D93; run by `setup-engine-user.sh --mode`) | No: only the engine user or root can write its store |
+On the command line, as the engine user only: `policy-engine password set` (the first password) and `policy-engine access-mode dev|setgid` (D93; run by `setup-engine-user.sh --mode`). Neither is reachable over the socket (D131).
 
 ## The daemon and `engine.sock` (`f03_engine_refactor`, D72-D74)
 
@@ -179,7 +140,7 @@ wallet (TUI) ── mock (pipeline.rs) first, else the pipeline child (helper.rs
 - **Payment requests (D102):** `daemon::request::run`: `create` resolves the receiving wallet and the counterparty (a saved name, an address or an ENS name), shows a `confirm`, writes a `payment_requests` row and returns its EIP-681 link; `mark_paid` and `cancel` close a pending one on a `confirm`. Nothing is signed or sent.
 - **Summaries (D95):** `log::summary` fills a fixed template from resolved data for each `done.txs[]` entry and history row; no model writes it.
 - **The `network` intent (D92):** `daemon::net::intent`: `use` (optionally through a named provider) and `remove_rpc` go through a `confirm`, then the chain-ID check; `add_rpc` asks the policy password, then checks it. At most 32 user-added providers, URLs at most 512 bytes.
-- **Not on the daemon yet:** EIP-7702 batching. It stays on the legacy CLI.
+- **Not built:** batching one-off payments through an EIP-7702 delegation (I38); the daemon answers `unsupported` for a wallet whose saved method is `Delegated`.
 
 ### The `wallet` client
 
@@ -227,7 +188,7 @@ when {
 
 ## Execution and approval (`f010202`)
 
-`cast.rs` and `approval.rs` only see a `ResolvedTx`. The screen is built from resolved data and preflight numbers, never from pipeline text.
+`cast.rs` and the daemon's card builder (`daemon/pay.rs`) only see a `ResolvedTx`. The card is built from resolved data and preflight numbers, never from pipeline text.
 
 ### Preflight
 
@@ -243,37 +204,24 @@ Order matters:
 
 Step 3 exists because `cast estimate` fails with a raw RPC error when the account cannot cover the value and gas. A plain value transfer cannot use less than 21,000 gas, so the floor is safe. Step 5 uses the real estimate.
 
-`send()` signs with exactly `gasUnits` as the gas limit and `maxFee` as the EIP-1559 max fee, so the node's balance check is the one preflight did (D19). `Preflight.gas_price_wei` holds the max fee.
+`cast::mktx_call` builds the unsigned transaction with exactly `gasUnits` as the gas limit and `maxFee` as the EIP-1559 max fee, so the node's balance check is the one preflight did (D19). `Preflight.gas_price_wei` holds the max fee.
 
-### Approval screen
+### Approval card
 
-`render()` is pure. It prints:
+The daemon sends the card as a `prompt.approve` ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)): `engine_proto::Card`, built in `daemon/pay.rs` from the `ResolvedTx` list and preflight. It carries both full 42-character EIP-55 addresses, the amounts, gas and total as upper bounds ("at most": units × max fee), the balance after, known-payee or one-off status ("no cap applies" for a one-off payee), cap usage, the tags (D91), notes, and the network with its chain ID. The `wallet` draws it and answers with the keystore password; nothing the model wrote is on it.
 
-- one sentence naming the payer, payee, amount and network;
-- both full 42-character EIP-55 addresses, never truncated;
-- the balance before, the payment, and the balance after gas;
-- gas and total cost as upper bounds ("at most": units × max fee), and the balance after as a lower bound;
-- known-payee or one-off status, with "no cap applies" for one-off payees;
-- per-transaction and weekly cap usage as a percentage, with a warning at 80% and a cross above 100% (rounded up when over, so a breach never reads as 100%);
-- a loud line when a cap was overridden with the policy password;
-- the testnet notice, including the chain ID.
+### Sign, publish and receipt
 
-`confirm()` uses `dialoguer::Confirm`, defaults to cancel, and requires stdin and stdout to be terminals, since the screen is printed to stdout. A non-interactive or redirected run fails before signing.
-
-### Send and receipt
-
-`send()` runs `cast send` with `--account`, `--from`, `--chain`, `--gas-limit`, `--gas-price` (max fee) and `--json`, and the RPC URL in `ETH_RPC_URL`. It never passes `--private-key`. Stdin is inherited; cast prompts for the keystore password on `/dev/tty`. Stderr is captured and printed after cast exits through `cast::scrub`, which removes the RPC URL's key (D54); stdout is parsed.
+`daemon::sign` decrypts the payer's Foundry keystore with the password from the card, signs the unsigned transaction and checks the signed one against it (same nine fields, signed by the payer); the key is wiped when the call returns (D74). `--private-key` is never used. `daemon::publish` records the hash in both ledgers, then broadcasts with `cast publish`, with the RPC URL in `ETH_RPC_URL` and stderr passed through `cast::scrub`, which removes the URL's key (D54). `watch::wait` polls the receipts (D83):
 
 - `status: 0x1` sets `Receipt.success = true`.
 - `status: 0x0` sets `Receipt.success = false`; the transaction was mined and reverted.
-- A missing `transactionHash`, or any non-zero exit, returns `Err` (naming the hash if cast printed one). `main.rs` leaves the ledger entry pending, which over-counts the weekly cap until `policy-engine clear-pending` settles it (D55). The history row for a single payment is written pending too. When cast exits non-zero after printing a receipt, `cast::send` returns `cast::Unconfirmed` and `main.rs` stores its hash on that row, so `reconcile` can check it (D67). A row without a hash stays pending in the history; `clear-pending` settles the ledger entry only (I32).
-
-`cast` 1.9.0 refuses a `--from` that does not match the `--account` keystore. `tests/anvil.rs` asserts that refusal; see [ISSUES.md](ISSUES.md) I3.
+- No receipt yet: the entry stays pending and still counts toward the weekly cap until the settling pass or `admin clear_pending` settles it (D55, D77).
 
 ### Tests
 
-- `tests/render.rs`: exact snapshots for a known payee within caps, a one-off payee, and a password override. Every snapshot asserts that both full addresses appear.
-- `tests/anvil.rs`: one serialized test that starts anvil, points `HOME` at a throwaway directory, creates a keystore there with `cast wallet new`, funds it with `anvil_setBalance`, and checks a successful transfer (including the exact balance change from the receipt), a chain-ID mismatch, insufficient funds, a mismatched `--from`, and sending the most preflight allows.
+- `tests/daemon.rs`: the daemon on anvil, driven over its socket the way the wallet does, from setting the password to a paid card checked on chain.
+- `tests/bytecode.rs`: the embedded contract bytecode against `forge inspect` (D131).
 
 ## Store and history
 
@@ -282,7 +230,7 @@ Two files, two jobs.
 | File | Holds | Path |
 |---|---|---|
 | `store.json` | Configuration: payers, payees, never-ask list, password hash, the ledger the weekly cap counts, RPC providers, the active network and the switches | `$XDG_CONFIG_HOME/policy-engine/store.json` (fallback `~/.config`; `--store`) |
-| `policy-engine.db` | Transaction history for `log`, the tag list, and `reconcile` | `$XDG_STATE_HOME/policy-engine/policy-engine.db` (fallback `~/.local/state`; `--db`) |
+| `policy-engine.db` | Transaction history for the `log`, `tx` and `sql` queries, the tag list, requests and responses | `$XDG_STATE_HOME/policy-engine/policy-engine.db` (fallback `~/.local/state`; `--db`) |
 
 Beside `store.json`: `store.lock`, `pepper` (the password hash's secret input, D104; back it up with the store), `tries.json` (D90), `batch.json` (BatchPayer setups, profiles, mandate progress), `settings.json` (the saved batching mode and recurring method, D123; the batching method per wallet), `executors/` (executor keys and their password, D88). Beside the database: `attachments/` (D79).
 
@@ -292,61 +240,39 @@ None of them is ever committed.
 
 `$XDG_CONFIG_HOME/policy-engine/store.json` (falls back to `~/.config`; `--store` overrides it).
 
-- **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for the whole run, because locking `store.json` itself would be lost on rename. A second run fails straight away instead of waiting.
-- **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it's passed to `cast --account`.
+- **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for each state-changing request, because locking `store.json` itself would be lost on rename. A second holder (another daemon, or `password set` / `access-mode` while a request runs) fails straight away instead of waiting.
+- **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it names a file in the engine user's `~/.foundry/keystores`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?, ens?}` (`ens`: the name it was saved from, D106).
 - **Switches:** `pipelineReads` (D70), `watchdogOff` (D83), `accessMode` (D93).
-- **`neverAsk`:** a list of normalised names and addresses.
-- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?, historyId?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. `historyId` is the daemon's history row for the same payment (D77). Pending and sent entries count toward the weekly cap; reverted entries don't. `clear-pending` settles pending entries by receipt or by the user (D55).
+- **`neverAsk`:** a list of normalised names and addresses, written by the terminal path's add prompt. Nothing reads or writes it since D131; it stays in the format so older stores still load.
+- **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?, historyId?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. `historyId` is the daemon's history row for the same payment (D77). Pending and sent entries count toward the weekly cap; reverted entries don't. `admin clear_pending` settles pending entries by receipt or by the user (D55, D77).
 - **RPC providers (D92):** `rpcs: [{network, name, url}]` and `active: {network, rpc: {<network>: <provider>}}` ("How RPC works" below). A `url` may hold an API key, so the file stays `0600` and is never committed.
 - **Validated on load:** names in normal form, plain keystore account names, no repeated name or address (D53); providers on pinned networks only, with http(s) URLs and names that don't shadow a preset; `active` names pinned networks only. A failure stops every command.
 
 ### `policy-engine.db` (history)
 
-`$XDG_STATE_HOME/policy-engine/policy-engine.db` (falls back to `~/.local/state`; `--db` overrides it). It records payments for `log`, `tag` and `reconcile`; the weekly cap does not read it (D61, D66).
+`$XDG_STATE_HOME/policy-engine/policy-engine.db` (falls back to `~/.local/state`; `--db` overrides it). The daemon writes a row for every payment, batch and collected cycle; the weekly cap does not read it (D61, D66).
 
 - **On disk:** directory `0700`, database `0600`, `journal_mode=WAL`, `synchronous=FULL`, `busy_timeout=5s`, foreign keys on. Schema version lives in `PRAGMA user_version`. The `-wal` and `-shm` files are chmodded to `0600` after every write.
-- **Two connections:** `storage::Writer` is the only writer (`reserve`, `settle`, tag admin, `reconcile`). `storage::Reader` opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`, so `log` cannot change a row and therefore cannot change a cap.
+- **Two connections:** `storage::Writer` is the only writer (`reserve`, `settle`, tags, the settling pass). `storage::Reader` opens the file `SQLITE_OPEN_READ_ONLY` with `query_only=ON`, so a `log` or `sql` query cannot change a row and therefore cannot change a cap.
 - **Tables:** `transactions`, `tags`, `transaction_tags`, `attachments`, `meta`, `broadcasts` (v3, D83), `mandates` and `mandate_events` (v4, D86; v5 adds `mandates.contract_address`, the `mandate_events` kinds `run`, `unpaid`, `deposit`, `withdraw` and `executor`, and `amount_wei`, D89), and in v6 (D91) `requests` (one row per `submit`: `requested_at`, `received_at`, `decided_at`, `intent`, `request_sha256`, `approver`, `code`), `request_meta` (`run_id`, `meta_id`, `value`) and `payee_tags` (one linked tag per address). v6 also adds `transactions.block_time` (the including block's timestamp, `cast block`) and `settled_at` (when the engine settled the final status). v7 (D102) adds `payment_requests`: one row per approved `request` (the receiving wallet's name and address, the counterparty's name and address, `amount_wei` and `amount_gwei`, the EIP-681 `uri`, `status` `pending`/`paid`/`cancelled`, changed only by the user, and `settled_at`, when it was), joined to `requests` on `run_id`. v8 (D103) adds `receipts` (`tx_hash`, `chain_id`, `raw`, `saved_at`), `node_errors` (`chain_id`, `tx_hash`, `run_id`, `stage`, `message`, `at`) and `responses` (`re`, `kind`, `run_ids` as a JSON array, `peer`, `ok`, `code`, `message`, `data`, `truncated`, `at`). v9 (D107) adds `mandates.align_days` (the RecurringPayer's `Terms.alignDays`, read by the scan; 31 for pre-v9 batch_payer rows) and `request_meta_derived` (metadata ids outside `query::USER_META`, which the SQL sandbox can't read). In v4 `transactions` also has `cycle` and `due_at`: a collected recurring cycle is a row with `schedule_id` (the on-chain mandate id), `cycle` and `due_at`, unique per `(chain_id, payer_address, schedule_id, cycle)` (`ux_cycle`). `meta` keeps the mandate scan's last block per payer or RecurringPayer (`mandate_scan:<chain>:<address>`), each wallet's RecurringPayer (`rp:<chain>:<payer address>`), the executor's runs in flight (`rp_run:<chain>:<payer address>`) and the last short-deposit run (`rp_short:<chain>:<payer address>`) and each mandate transaction's approver and request (`mandate_tx:<first hash>`).
 - **Attachment files (D79):** the daemon writes an approved payment's files to `attachments/<sha256>` next to the database (directory 0700, files 0600, written to `<sha256>.tmp` and renamed), before any row is written, and inserts one `attachments` row per file per history row (`Writer::add_attachment`). The same content is stored once.
 - **Money:** `amount_atomic` is an exact decimal `TEXT`; `amount_gwei` is an `INTEGER` for SQL aggregates. SQLite has no unsigned 256-bit integer, and `SUM` on wei either overflows `i64` above 9.22 ETH or loses precision through `REAL`.
 - **Fields deliberately absent:** `direction` (received ETH gets its own database), fiat values, timezone columns, tag hierarchy, and any LLM confidence/model metadata. See [INADEQUACIES.md](INADEQUACIES.md).
 - **Time:** `occurred_at` and `created_at` are Unix seconds in UTC. A request's timeline is `requests.requested_at` (the prompt, pipeline clock) → `received_at` → `decided_at` (the card answered) → `transactions.occurred_at` (sent) → `block_time` (mined) → `settled_at` (D91). `block_time` is filled on the daemon's pay path only (INADEQUACIES #55). The client converts an IST calendar window to a UTC range before querying; the engine never guesses a timezone.
-- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is chosen before the payment (`run --tag`); an unknown tag is offered for creation at a terminal, and saved only once the payment is approved; a script must add it first with `tag add`. Hiding a tag keeps its history.
-- **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a pending row instead of a missing one. `reconcile` can settle it only once it has a hash: a send that failed after cast printed a receipt (D67), or a legacy import.
-- **Approver:** on the daemon, the client's login name from `SO_PEERCRED` (D72); on the legacy CLI, `SUDO_USER`, falling back to `USER` (D67).
+- **Tags:** a flat, user-owned list. `uncategorized` is seeded. The tag is suggested per payment and decided on the card (D91); a new name typed on the card is saved only once the payment is approved. Hiding a tag (`admin tag_remove`) keeps its history.
+- **Write-ahead:** the row is written `pending` before broadcast, so a crash leaves a pending row instead of a missing one. The settling pass settles it once it has a hash, which the daemon records before broadcast (D83).
+- **Approver:** the client's login name from `SO_PEERCRED` (D72).
 - **Attachments:** rows point at files outside the database (`path`, `sha256`, `size`); see "Attachment files" above.
-- **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` once, tagged `uncategorized`, so `log` shows payments made before the upgrade.
+- **Migration:** `import_legacy` copies `store.json`'s ledger into `transactions` once, tagged `uncategorized`, so the history shows payments made before the upgrade.
 
-### History commands
+### Reading the history
 
-```
-policy-engine tag add food
-policy-engine tag list
-policy-engine tag remove food          # hides it; history keeps the tag
-
-policy-engine log                      # last 20
-policy-engine log --since 7d --tag food
-policy-engine log --month 2026-06
-policy-engine log --payee alice --status pending
-policy-engine log --tx 0x…             # full row, attachments, receipt (D103) and node errors
-policy-engine log --json | jq
-policy-engine log --csv > payments.csv
-
-policy-engine reconcile                # pending rows with a hash → sent; a reverted receipt is held
-policy-engine reconcile --accept-reverted   # also marks reverted rows (asks for the policy password)
-```
-
-`log` only reads. `reconcile` is the legacy CLI's write path outside `run` and `tag`; it
-looks up pending rows older than 120 seconds by default and asks `cast receipt`. A reverted
-receipt only changes the row with `--accept-reverted` and the policy password, because one RPC
-provider must not be able to rewrite the record on its own. `reconcile` changes the history
-only: the weekly cap follows the config ledger, so `policy-engine clear-pending` is what
-settles it (D55, D66, D67).
+Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, month, tags, payee, status, tx, limit), `query tx`, `query sql` (sandboxed, read-only) and `query responses` ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). The wallet's `history`, `tx` and `responses` commands send them. The settling pass every 5 minutes settles pending rows against their receipts; `admin clear_pending` settles the rest, by receipt or by the user (D77).
 
 ## How RPC works
 
-`cast` talks to a node's HTTP JSON-RPC endpoint. **Signing happens locally**: in the daemon from the Foundry keystore (D74), on the legacy CLI by `cast send --account`, so the provider only sees the signed transaction.
+`cast` talks to a node's HTTP JSON-RPC endpoint. **Signing happens locally**: in the daemon from the Foundry keystore (D74), so the provider only sees the signed transaction.
 
 | Step | cast | RPC |
 |---|---|---|
@@ -354,7 +280,6 @@ settles it (D55, D66, D67).
 | Balance | `cast balance` | `eth_getBalance` |
 | Gas price | `cast gas-price` | `eth_gasPrice` |
 | Gas estimate | `cast estimate` | `eth_estimateGas` |
-| Send (legacy CLI) | `cast send` | `eth_getTransactionCount`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 | Send (daemon) | `cast nonce`, `cast mktx --raw-unsigned`, `cast publish`, `cast receipt` | `eth_getTransactionCount`, `eth_sendRawTransaction`, `eth_getTransactionReceipt` |
 | Block time | `cast block` | `eth_getBlockByNumber` |
 | ENS (Sepolia only) | `cast resolve-name`, `cast lookup-address` | `eth_call` |
@@ -368,7 +293,7 @@ settles it (D55, D66, D67).
 | `hoodi` | 560048 | `publicnode` `https://ethereum-hoodi-rpc.publicnode.com` |
 | `anvil` | 31337 | `local` `http://127.0.0.1:8545` (development only) |
 
-- `cast::pin()` accepts those four names, case-insensitively. Any other name is an error, so mainnet can't be reached. `cast::network(name)` is a pin through its first preset (`POLICY_RPC_URL` instead on Sepolia when set; the CLI's `--network`).
+- `cast::pin()` accepts those four names, case-insensitively. Any other name is an error, so mainnet can't be reached. `cast::network(name)` is a pin through its first preset (`POLICY_RPC_URL` instead on Sepolia when set; the daemon's `--network`).
 - **Chain ID checks.** A provider's `eth_chainId` must be in its pin's range when it is added (`rpc_add`), when it is switched to (`rpc_use`, `network_use`) and before every send (preflight, `batch::chain`). For Ephemery it is also read at the start of each request, since the ID changes at each reset (`cast::connect`); the other pins take theirs from the table.
 - **Providers of a network** (`daemon/net.rs`): `startup` (the URL the daemon started with, on its network, when it isn't a preset), the presets, then the user's (`store.json` `rpcs: [{network, name, url}]`, at most 32). Presets and `startup` are never saved and can't be removed. `active: {network, rpc: {<network>: <provider>}}` holds the active network and the provider picked for each; a network with no pick (or a pick since removed) uses its first provider.
 - **`--network` and `POLICY_RPC_URL`** pick the daemon's starting network and its URL (`POLICY_RPC_URL` applies to Sepolia only, must start with `http://` or `https://`, an empty value counts as unset). They are the active network and its default provider until the user picks one with `network_use`; from then on the store's `active` wins, across restarts. A sepolia pick other than `startup` also wins over `POLICY_RPC_URL`.
@@ -377,54 +302,47 @@ settles it (D55, D66, D67).
 - **Ephemery resets.** BatchPayer and RecurringPayer setups are saved per chain ID (`batch.json` `setup(chain_id, payer)`, `meta` `rp:<chain>:`), a saved BatchPayer is used only if its code is on chain, and the MandateExecutor is found by its code at its CREATE2 address (the deployer `0x4e59…956C` is in Ephemery's and Hoodi's genesis, checked 2026-11-13), so after a reset the engine deploys afresh on the next request. Old mandates and history rows keep their old chain ID as history. Weekly caps count per chain ID, so a reset starts a new week (INADEQUACIES #56).
 - **Calibration** forks the network's first preset, never a user's provider (anvil's `--fork-url` is in argv).
 - The RPC URL is **always passed**, in the `ETH_RPC_URL` environment variable rather than `--rpc-url`, so a keyed URL stays out of `ps`. Without it, `cast` falls back to localhost. Errors show only `scheme://host[:port]`.
-- The chain ID is checked before every send and passed to `cast send` with `--chain`, so the signature is pinned to that chain.
+- The chain ID is checked before every send and passed to `cast mktx` with `--chain`, so the signature is pinned to that chain.
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
 
 ## Recurring payments and batching (`f020202`)
 
-`policy-engine batch <plan|setup|run|revoke|clear-pending|pause|resume|calibrate>`. A **mandate** is a standing instruction: pay this payee this amount every interval, from a start date, for N cycles. A **cycle** is one due date of one mandate. An **execution day** is one group of payments that go out together.
+A **mandate** is a standing instruction: pay this payee this amount every interval, from a start date, for N cycles. A **cycle** is one due date of one mandate. The daemon runs `recurring` requests ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) 3.1) in one of two ways: mandates on the payer's account through EIP-7702, which each payee collects (`daemon/recurring.rs`, D85, D86), or a deposit in the payer's own `RecurringPayer`, which the engine's executor key runs (`daemon/autopay.rs`, D87, D88). The "Daemon" section above describes both flows.
 
-### Input: the `recurring` intent
-
-`batch` reads only a pipeline output with `intent: "recurring"` ([PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) 3.1, example `pipeline-outputs/valid/recurring.json`); anything else is refused (D57).
-
-- The file goes through `input::parse` first, so every pipeline rule applies (equal list lengths, at most `MAX_PAYEES`, no repeated payee, real dates, `amounts[i] <= caps[i]`). A `pay` intent is refused with a pointer to `policy-engine run`, and `policy-engine run` refuses a `recurring` file with a pointer to `batch`.
-- Each list index becomes a mandate: `every` `day` → every day, `week` → every 7 days, `month` → monthly, keeping the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar); `counts` → cycles (1-1,000); `caps` → the mandate's per-payment cap, checked again before signing and shown on the approval screen (D42).
-- The mandate id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits. Progress is recorded per (chain, payer, id).
-- `starts`: UTC days, years 2000-2199. A mandate with no record in `batch.json` is refused if it starts before today (D43).
-- A payee name must be in the payee list (`batch` never prompts to add one). An unsaved address is a one-off payee with no cap, shown as such.
+- Each list index becomes a mandate (`batch::mandate::from_recurring`): `every` `day` → every day, `week` → every 7 days, `month` → monthly, keeping the start's day of the month, clamped to the month's end (31 Jan → 28 Feb → 31 Mar); `counts` → cycles (1-1,000); `caps` → the mandate's per-payment cap (D42).
+- The mandate id is derived from the payee: a name with spaces as `_`, or `addr-` plus the address's first 8 and last 4 hex digits.
+- `starts`: UTC days, years 2000-2199. A start before today is refused (D43).
 
 ### Modules (`src/batch/`)
 
 | Module | Job |
 |---|---|
-| `mandate.rs` | Strict parsing, calendar arithmetic, `due(cycle)`, `fingerprint()` |
+| `mandate.rs` | Mandates from a `recurring` request, calendar arithmetic, `due(cycle)`, `today`, `fmt_day` |
 | `profile.rs` | `GasProfile`: measured gas per chain; `fit_linear`; `TX_GAS_CAP` (2^24), `TXPOOL_MAX_TX_BYTES` (128 KiB) |
 | `calibrate.rs` | Measures a profile from receipts on a throwaway anvil fork of the target chain |
-| `plan.rs` | The pure decider: payments, execution days, per-day batch split, totals, break-even, notes |
-| `explain.rs` | The plan report and the plain-language BatchPayer vs EIP-7702 explanation |
-| `abi.rs` | Embedded bytecode (`policy-engine/contracts/bytecode/*.hex`), `pay(address[],uint256[])` calldata, CREATE2 executor address |
+| `plan.rs` | `Mode` (BatchPayer or delegated), `PayeeFacts`, per-transaction `Limits` and calldata size |
+| `abi.rs` | Embedded bytecode (`policy-engine/contracts/bytecode/*.hex`), calldata, CREATE2 executor address, log decoding |
 | `chain.rs` | The `cast` calls batching needs, under the same rules as `cast.rs` |
-| `state.rs` | `batch.json`: setups, profiles, per-mandate progress |
-| `run.rs` | The commands, the run approval screen, execution and recording |
+| `state.rs` | `batch.json`: BatchPayer setups and gas profiles |
+| `run.rs` | Helpers the daemon's paths share: payee facts, the fee ceiling, other code on an account in words |
 
 ### Contracts (`policy-engine/contracts/`, solc 0.8.30 pinned, no dependencies)
 
 | Contract | Role |
 |---|---|
-| `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. `payChunk` (f020203, D49) is described under "Multi-payee pay runs". |
+| `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. `payChunk` (f020203, D49) is described under "Several payees in one request". |
 | `BatchExecutor` | EIP-7702 delegate shared by every payer on a chain, deployed at a fixed CREATE2 address (`0xB26016289b4E1bbD38e252D2459f69cb3Ff3cc8A` since D49) through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt 0. `pay` only accepts `msg.sender == address(this)` (the account's own self-call). Stateless. Has `receive()` and the ERC-721 / ERC-1155 receiver hooks, so the delegated account still accepts ETH and NFTs. |
-| `RecurringPayment` | The "one contract per mandate" baseline. Only measured, never deployed by the engine. |
+| `RecurringPayment` | The "one contract per mandate" baseline. Only measured by `calibrate`, never deployed for real. |
 | `RecurringPayer` | The daemon's deposit-paid recurring (D87): one per payer, holds the deposit and mandates (ids from 1 000 001); `runDue` by the owner or the executor key pays due cycles, honouring each mandate's `alignDays` and `skipMissed`. Shares `MandateLib` and the `CyclePaid` event with `MandateExecutor`. |
 | `MandateExecutor` | EIP-7702 delegate for the daemon's recurring mandates (D85): shared, CREATE2 salt 0; the account registers mandates by self-call and each payee calls `collect` for due cycles; state lives in one ERC-7201 namespace; at most 1000 cycles per mandate. Shares `MandateLib`. |
 
-`tests/batch_anvil.rs` fails if the embedded hex differs from `forge inspect`.
+`tests/bytecode.rs` fails if the embedded hex differs from `forge inspect` (D131).
 
 ### Gas profile and calibration
 
-`batch calibrate` (and `plan`/`setup`/`run` when the saved profile is missing or older than 30 days) starts `anvil --fork-url <source> --enable-tx-gas-limit`, creates a throwaway keystore in a temp HOME, funds it on the fork, and measures from receipts:
+`admin calibrate` (the wallet's `calibrate`) starts `anvil --fork-url <source> --enable-tx-gas-limit`, creates a throwaway keystore in a temp HOME, funds it on the fork, and measures from receipts:
 
 | Field | Measured as |
 |---|---|
@@ -451,87 +369,17 @@ Measured 2026-11-08 (anvil 1.9.0):
 | Executor per batch: fixed + per existing | 22,362 + 10,233 | 16,362 + 12,933 |
 | Block gas limit | 60,000,000 | 200,000,000 |
 
-### The decision (`plan.rs`)
-
-1. **Payments:** every unpaid cycle of every mandate, sorted by due date. Only the first payment ever to an empty account is marked `creates_account`, whichever mandate makes it.
-2. **Execution days:** greedy from the earliest due date; a day takes every payment due within `--align-days` (default 0) after its first. Payments are never late, and are early by at most `--align-days`.
-3. **Per day and method:** a payment is a batch candidate if its payee has no code and it costs less inside a batch than alone (`perExisting`/`perNew` < `plainExisting`/`plainNew`). Candidates are sorted by saving and packed into batches up to the limits below. A batch is kept only if its total saving exceeds `fixed`; everything else is a separate transfer.
-4. **Limits per batch transaction:**
-   - regular gas ≤ 95% of 2^24 (EIP-7825);
-   - total gas ≤ `--block-share` (default 25%) of the block gas limit;
-   - calldata ≤ 128 KiB − 2 KiB (geth's default tx-pool size limit);
-   - without EIP-8037 all gas is regular, so both caps apply to everything. Under EIP-8037, account-creation gas is state gas outside the 2^24 cap but inside the block share.
-5. **Totals over the whole schedule:** plain; one contract per mandate (deploy each mandate with cycles left, first and later `pay()`, plus the contract-call new-account surcharge); BatchPayer (setup unless already verified on chain); EIP-7702 (delegation unless delegated, plus the executor deploy unless it exists).
-6. **Baseline:** the cheaper of plain and one-contract-per-mandate.
-7. **Break-even:** the first execution day where the method's cumulative cost (setup up front) is at or below the baseline's cumulative cost; none if the method's final total is above the baseline's.
-8. **Recommendation:** batch with the cheapest method that beats the baseline and batches at least one payment; otherwise don't batch. The user chooses the method in `batch setup` regardless.
-9. **Rules of thumb printed with the plan:** minimum payees for one batch to beat separate transfers (`fixed / (plain − perExisting) + 1`), payees per day needed to recover setup within the schedule's cycles, and days needed with 5 payees.
-
-Decisions are made in gas units, so they don't depend on the gas price (see INADEQUACIES).
-
-### Commands
-
-| Command | Sends | What it does |
-|---|---|---|
-| `batch plan <file>` | Nothing | Report: totals for all four ways, break-even day, recommendation, rules of thumb, notes. Suggests `--align-days 3` or `7` when that would make batching win. |
-| `batch setup <file>` | Deploy or delegation | Prints the plan and both plain-language explanations, then a menu (BatchPayer, EIP-7702, Cancel; default Cancel). An approval screen, then `cast send`. EIP-7702 is not offered if the payer already has other code. |
-| `batch run <file> [--skip-missed]` | Payments | Pays every unpaid cycle due on or before today (UTC), plus up to `--align-days` early. With `--skip-missed`, only each mandate's latest overdue cycle is paid and the earlier ones are recorded as skipped. One approval screen for every transaction, listing the skipped cycles too. A `recurring` request whose mandate has no record in `batch.json` and starts before today is refused here, in `plan` and in `setup` (D43). |
-| `batch revoke <file>` | EIP-7702 only | Delegates to the zero address (clears the code). For BatchPayer, only forgets it. |
-| `batch pause <file> <id>` | Nothing | Leaves the mandate out of every plan and run (it counts as fully done) until resumed. |
-| `batch resume <file> <id> [--pay-missed]` | Nothing | Unpauses. Cycles that fell due while paused (due before today) are recorded as skipped, unless `--pay-missed`. |
-| `batch clear-pending <file> <id> [--tx <hash>]` | Nothing | Resolves cycles with an unknown outcome: by receipt if a hash is known; otherwise the user says, and "not paid" needs the policy password if one is set. |
-| `batch calibrate` | Nothing (fork only) | Measures and saves the profile. |
-
-### `batch run` flow
-
-```
-recurring request + store (locked) + batch.json
-  → setup check          BatchPayer: code hash + owner() == payer; 7702: code == 0xef0100 || executor
-  → due payments         unpaid cycles with due <= today (+ align), in order per mandate
-  → resolve::build       per payment; weekly total includes earlier payments in this run
-  → policy::allows(false) per payment → over_cap_warning for each breach → one authorize_override
-  → plan::day_plan       same split as `batch plan`
-  → cast estimate        per batch; a batch whose estimate >= its payments sent separately,
-                         or (no EIP-8037) > 2^24, is sent as separate transfers instead
-  → cast::preflight      per separate transfer
-  → balance check        sum(values) + sum(gas limit × max fee)
-  → render_run + confirm
-  → per transaction: store.reserve each payment → send → store.settle each → batch.json
-```
-
-- **Order:** separate transfers that create an account, then batches, then the other separate transfers. Execution stops at the first revert or error, so a mandate's later cycle is never paid before an earlier one.
-- **Recording:** a mined batch settles every ledger entry with the same receipt. A revert marks them reverted and pays no cycle. An error leaves the entries pending and marks the cycles pending in `batch.json`, which blocks the mandate until `clear-pending`.
-- **Approval screen:** sender and every payee as full addresses; per payment the amount, mandate id, cycle n/N, due date with OVERDUE/today/EARLY, cap usage or "one-off payee: no cap applies", a loud line for an overridden cap, and "creates it" for new accounts; per transaction the gas upper bound; the balance before and after (lower bound); the batched vs separate gas; "all or nothing"; the testnet notice.
-
 ### `batch.json`
 
 Beside `store.json` (`state::path_for`), 0600, atomic rename, read and written only while the store lock is held.
 
 - **`setups`:** `{chainId, payer, kind: batchPayer|delegated, contract, codeHash, txHash}`.
 - **`profiles`:** one `GasProfile` per chain.
-- **`progress`:** `{chainId, payer, mandate, fingerprint, paid, skipped[], paused, pending[]}`. `paid` counts cycles done (paid or skipped); `skipped` lists the ones never paid on purpose; `skipped` and `paused` are optional, so older files still load. The fingerprint covers payee, amount, start and interval (not the cycle count), so a changed schedule under the same id is refused, and a mandate can be extended.
+- **`progress`:** per-mandate progress written by the removed `batch run` (D131). Nothing writes it now; it stays in the format so older files still load.
 
-### Compatibility with `f020201_smart_cont` (checked 2026-11-08 at `3d4b396`)
+## Several payees in one request (`f020203`)
 
-That branch adds a `RecurringPayments` hub and its `RecurringDelegate` (top-level `contracts/`, `docs/contracts/`). Its 33 forge tests pass (first run, with OpenZeppelin v5.4.0 and forge-std v1.10.0). `git merge-tree` of the two branches is clean: no shared path is edited by both except separate rows of the AGENTS.md layout table.
-
-| | f020201 hub | f020202 batching (this branch) |
-|---|---|---|
-| Who starts a payment | The payee proposes, the payer accepts once | The payer, through a `recurring` request |
-| Who sends each payment | Anyone (keeper bot) calls `processDue`; pulls from the payer | The payer, after an approval screen per run |
-| Policy engine caps, ledger | Not applied to hub charges (only the hub's `maxAmount`) | Every payment goes through Cedar caps and the ledger |
-| Tokens | One ERC-20 plus ETH | ETH only |
-| Schedule | Fixed day intervals (1-365); missed periods skipped | Calendar months or day intervals; overdue paid unless `--skip-missed` |
-| Pull or push | `Allowance` mode: ERC-20 approve + `transferFrom` pull (called `BatchPayer` until D45) | `BatchPayer`: a push contract the payer calls with a list |
-| EIP-7702 delegate | `RecurringDelegate` (only the hub may call `pay`) | `BatchExecutor` (only the account itself may call `pay`) |
-
-- **One delegation per account:** an EOA can delegate to only one of `RecurringDelegate` or `BatchExecutor`. Delegating to ours stops the hub's `Delegated7702` plans (they fail the hub's codehash check and retry 3 times); delegating to theirs makes `batch run` refuse 7702 batches. `batch setup` names the existing delegate and offers only BatchPayer when the account is delegated elsewhere. A wallet can still use the hub's `Allowance` (ERC-20 approval) mode alongside our 7702 mode, or our BatchPayer contract alongside the hub's 7702 mode. The two delegates stay separate (D44).
-- **Taken from f020201 into this branch:** NFT receiver hooks on the 7702 delegate; fuzz tests; skipping missed cycles instead of a lump catch-up (`--skip-missed`, and `resume` skips by default); pause and resume per mandate.
-- **Not taken, on purpose:** the permissionless keeper (it would pay without the engine's approval screen and caps); ERC-20 support (the engine is ETH-only, INADEQUACIES #4); hub-level admin (owner, global pause), which our stateless per-payer contracts don't need.
-
-## Multi-payee pay runs (`f020203`)
-
-A `pay` file with more than one payee (at most 100, D50) goes from `main.rs`, after resolution and Cedar, to `multi::run`. One payment keeps the original path above.
+A `pay` request with more than one payee (at most 100, D50) runs through `daemon/batch.rs` in the saved mode (D81). The first batch from a wallet deploys its BatchPayer, on its own card.
 
 ### Modes (D46)
 
@@ -542,57 +390,31 @@ A `pay` file with more than one payee (at most 100, D50) goes from `main.rs`, af
 | B.1 | One batch per chunk | Its chunk reverts; other chunks are paid |
 | B.2 | One batch per chunk | It is skipped and its ETH refunded in the same transaction; the rest are paid |
 
-Payees with code are always separate transactions. A chunk of one becomes a plain transfer. Separate transactions are outside every batch, so in mode B they succeed or fail on their own; the approval screen says so and labels the chunk "all or nothing for this chunk only" when the plan has any. Chunks are as large as the per-transaction limits allow (D34). Mode B that doesn't fit one transaction is refused (the user can switch the run behind the password).
+Payees with code are always separate transactions. A chunk of one becomes a plain transfer. Separate transactions are outside every batch, so in mode B they succeed or fail on their own; the approval screen says so and labels the chunk "all or nothing for this chunk only" when the plan has any. Chunks are as large as the per-transaction limits allow (D34). Mode B that doesn't fit one transaction is refused.
 
 ### Modules (`src/multi/`)
 
 | File | Job |
 |---|---|
-| `settings.rs` | `settings.json` beside the store: the saved `Mode` (the CLI's default B; the daemon asks each time, D123), the saved recurring method (`recurring`, D123) and each wallet's `Method` (contract or EIP-7702). 0600, atomic rename, only under the store lock. |
-| `plan.rs` | The pure decider: `decide(mode, facts, costs, limits)` → chunks, separate transactions with reasons, estimated gas against mode A, `Verdict`. |
-| `send.rs` | `execute`: broadcast every transaction with an explicit nonce (`cast send --async`), reusing the nonce of one that failed to broadcast; then watch receipts, detect the stuck head of the queue, and ask the `Operator` (speed up, cancel, wait, stop). `outcomes` maps receipts and logs to one `Outcome` per payment; `ledger_receipt` maps an outcome to how its ledger entry settles. |
-| `screen.rs` | `lines` (pure approval screen), `approve` (ratatui pager: `y` send, `n`/Esc cancel, `m` change mode, arrows and PgUp/PgDn scroll), `report`. |
-| `flow.rs` | `run` and `settings_cmd`, plus the terminal `Operator`. |
+| `settings.rs` | `settings.json` beside the store: the saved `Mode` (the daemon asks each time unless one is saved, D123), the saved recurring method (`recurring`, D123) and each wallet's `Method` (contract or EIP-7702). 0600, atomic rename, only under the store lock. |
+| `plan.rs` | The pure decider: `decide(mode, facts, costs, limits)` → chunks, separate transactions with reasons, estimated gas against mode A. |
+| `flow.rs` | `chunk_id` and the plain-transfer costs mode A uses. |
+| `send.rs` | The watchdog's rules: `is_stuck` and the replacement fees (`bump`). |
 
-### `run` flow
+### Chunk ids
 
-1. Load `settings.json`. Check the chain ID. Read each payee's code and whether its account exists.
-2. If the mode batches: the wallet's method (asked once if unset, saved without a password), the on-chain setup (verified as in `batch`; a BatchPayer must have today's runtime with `payChunk`, owner words normalised), and the gas profile (calibrated as in `batch`, D33).
-3. `plan::decide`. If batching is needed and the method isn't set up, `batch`'s own setup step runs (deploy or delegation, with its own approval screen), then planning repeats.
-4. Live `cast estimate` for every chunk (`payChunk` calldata) and every separate transfer. B.2 chunks sign with estimate + 10% + 15,000. Max fee 2 x gas price, tip `eth_maxPriorityFeePerGas` capped at the max fee. The balance must cover every value plus every gas limit at the max fee.
-5. The approval screen, built only from resolved data, the plan and chain reads:
-   - the run id, wallet and network;
-   - the **mode reminder**: the mode in force, whether it is the saved choice or changed for this run, a worked example, the method, `[m]`, and a gas verdict against mode A (savings, or what A would save, noting a one-time setup);
-   - each transaction in send order: chunk heading (what fails together) or separate heading (why), value, gas upper bound, then each payment with its id, name, full address, amount, cap usage and any override;
-   - totals, balance before and after (lower bound), and the testnet notice.
-6. `[m]`: policy password (3 tries; three wrong cancel the run, D47), then a mode for this run and optionally the default. Back to step 2.
-7. `y`: every payment is reserved in the ledger, then `send::execute`. Each event (broadcast, mined, stuck, sped up, cancelled) prints one line.
-8. Outcomes settle the ledger (paid → sent; failed, cancelled, not sent → reverted; unknown stays pending). The report lists every payment, then the unpaid ones again. Exit code 0 only if all were paid.
-
-### Ids
-
-| Id | Form | Where |
-|---|---|---|
-| Run | `R-` + 8 hex (time, process, payees, amounts) | Screen, report |
-| Transaction | `C1`, `C2` (chunks), `S1`, `S2` (separate), in send order | Screen, report, watchdog prompts |
-| Payment | `<run>-<tx>-P<n>`, `n` = position in the file | Screen, report |
-| Chunk on chain | `keccak256("policy-engine/f020203/<run>/<tx>")` | `payChunk`'s `chunk` argument and both events |
+A chunk is logged on chain under `keccak256("policy-engine/f020203/<run>/<tx>")` (`multi::flow::chunk_id`): `payChunk`'s `chunk` argument and both events.
 
 ### Contract: `payChunk` (D49)
 
 `payChunk(bytes32 chunk, address[] to, uint256[] amounts, bool atomic)` on both `BatchPayer` (owner-only) and `BatchExecutor` (self-call only). Value checked first; `atomic` reverts on any failure; otherwise each failure logs `PaymentFailed(chunk, index, payee, amount)` and is refunded to the owner (kept in the account for the executor). Always logs `ChunkPaid(chunk, paid, failed, refunded)`. The engine trusts a chunk's outcome only from logs by the expected emitter, under its chunk id, whose summary matches the failure logs.
 
-### Watchdog (D48)
+### Watchdog (D48, D83)
 
-| Event | Engine | User |
-|---|---|---|
-| Broadcast refused (pending nonce unchanged) | Nonce kept for the next transaction | Retry / Skip / Stop sending |
-| `cast` errors but the pending nonce moved | Marked unknown, nonce counted as used | Told to check the explorer |
-| Head of the queue unmined after 3 blocks, or base fee above its max fee | Shows what waits behind it and the proposed fees (both +12.5% at least; tip at least the node's suggestion; max fee at least 2 x base fee + tip) with the extra worst-case cost | Wait 3 more blocks / Speed up / Cancel (0-ETH self-send at the nonce) / Stop watching |
-| Any version at the nonce mined | That receipt decides; a mined cancel means cancelled | |
+`daemon/watch.rs` polls every hash a payment went out under. The newest is stuck when it is unmined after 3 blocks (`multi::send::STUCK_BLOCKS`), or its max fee is below the base fee. The `stuck` prompt shows what waits behind it and offers wait, speed up or cancel. A replacement raises both fees by at least 12.5%, the tip to at least the node's suggestion and the max fee to at least 2 x base fee + tip (`multi::send::bump`); a cancel is a 0-ETH self-send at the same nonce. Whichever version is mined decides the outcome.
 
 ### Tests
 
-- Unit: the decider (modes, break-even at 3 payees, setup, code payees, lone payments, 100 payees on osaka and Sepolia profiles, refusal of B and chunking under tight limits), fee bumps and stuck detection, outcomes for every result, `payChunk` calldata against `cast calldata`, log parsing and trust rules, the screen and report text, pager keys, settings round trip and file mode.
-- Forge: `payChunk` atomic and per-payment through BatchPayer and the delegated executor, value checked first, strangers refused, and a fuzz of exact value movement.
-- `tests/multi_anvil.rs`: B.2 refund through a BatchPayer, a reverted B.1 chunk not blocking the next, a refused broadcast whose nonce is reused, a stuck transaction sped up (the replacement is what is mined, and the later one waited behind it), a stuck transaction cancelled, and B.2 through a 7702-delegated wallet.
+- Unit: the decider (modes, break-even at 3 payees, setup, code payees, lone payments, 100 payees on osaka and Sepolia profiles, refusal of B and chunking under tight limits), fee bumps and stuck detection, `payChunk` calldata against `cast calldata`, log parsing and trust rules, settings round trip and file mode.
+- Forge (`policy-engine/contracts`): `payChunk` atomic and per-payment through BatchPayer and the delegated executor, value checked first, strangers refused, and a fuzz of exact value movement.
+- `tests/daemon.rs`: batching edges, the watchdog and recurring payments end to end on anvil.
