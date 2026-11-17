@@ -2,21 +2,29 @@
 //!
 //! This is the trust boundary of the extension (policy-engine D94, pipeline D6):
 //!
-//! - The browser side may only send `hello`, `user_text`, a short list of read `query`s and `answer`s
-//!   to prompts the engine has actually opened. It can never send `submit`, `sequence` or `admin`.
+//! - The browser side may send `hello`, `user_text`, a short list of read `query`s, `answer`s to
+//!   prompts the engine has actually opened, and `admin` ops, which go to the engine as they are
+//!   (D123): the engine asks for the policy password or an approval card where it does for the CLI.
+//!   It can never send `submit` or `sequence`; requests come from the pipeline, stamped here.
 //! - The pipeline (a child process: JSON lines on stdin and stdout, no socket, no network, no key)
-//!   turns `user_text` into requests. The host stamps `requested_at` and the channel meta itself
-//!   and submits them; nothing the page or the child wrote can set either.
-//! - The model call (`llm`) is made here, so the key never reaches the child or the browser.
+//!   turns `user_text` into requests: one `request`, a `sequence` of dependent ones, or several
+//!   sent one after another, each only once the last is done (D126). It may also send `admin` ops
+//!   (its typed commands, D125), a few `read`s shown to the user, and `cond` reads for a plan's
+//!   if/else, whose single value only it sees. The host stamps `requested_at` and the channel meta
+//!   itself and submits them; nothing the page or the child wrote can set either.
+//! - The model call (`llm`) is made here, so the key never reaches the child or the browser. It goes
+//!   to Groq, or to a local ollama when Groq's quota is used up or `WALLET_LLM=ollama` (D128).
 //! - Engine messages are relayed to the browser unchanged; the pipeline only ever sees the
 //!   answers to its own whitelisted queries.
 
-use std::collections::HashSet;
-use std::fs::OpenOptions;
+use std::collections::{HashMap, HashSet};
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -46,8 +54,15 @@ const UI_QUERIES: &[&str] = &[
 ];
 /// What the pipeline may ask the engine for while planning: names only (PIPELINE-OUTPUT section 8).
 const CHILD_QUERIES: &[&str] = &["directory", "tags", "context", "schema", "recent"];
+/// Reads the pipeline may have shown to the user for a typed command (`tx 0x…`, `recent`, ...).
+/// The answer goes to the browser only; the pipeline learns just whether it worked.
+const SHOW_QUERIES: &[&str] = &["tx", "recent", "responses", "context"];
 /// How the browser should present a read's answer.
-const SHOWS: &[&str] = &["status", "history"];
+const SHOWS: &[&str] = &["status", "history", "activity", "insight"];
+/// The engine's limit on a `sequence` (ENGINE-SOCKET).
+const MAX_STEPS: usize = 8;
+const OLLAMA_CHAT_URL: &str = "http://127.0.0.1:11434/api/chat";
+const DEFAULT_OLLAMA_MODEL: &str = "qwen2.5:7b-instruct";
 
 type Sh = Arc<Mutex<Shared>>;
 
@@ -68,14 +83,49 @@ struct Shared {
     reset: Option<Vec<Value>>,
     /// The wallet the user picked in the panel: the default payer when a request names none.
     wallet: Option<String>,
+    /// A `user_text` is with the pipeline and its `end` hasn't come: the next one waits, so a
+    /// plan's later requests can't be overtaken by a new message.
+    turn: bool,
+    /// The pipeline's id for the open request (`busy`), and whether it is an `insight`: the
+    /// engine's `done` goes back to it as a `result` so it can send the next one.
+    child_re: Option<(String, bool)>,
+    /// The pipeline's open condition reads: engine id -> (its id, what it reads).
+    conds: HashMap<String, (String, Value)>,
 }
 
+/// `$XDG_STATE_HOME/ef-wallet/wallet-host.log`, else `~/.local/state/ef-wallet/wallet-host.log`:
+/// the user's own directory, never a shared one like `/tmp`.
+fn log_path() -> Option<&'static PathBuf> {
+    static PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+        let dir = base.join("ef-wallet");
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .ok()?;
+        Some(dir.join("wallet-host.log"))
+    })
+    .as_ref()
+}
+
+/// Appends one line to the log: only the user can read it (0600), and a symlink in its place
+/// is refused. Never pass a secret or the size of a message that carries one.
 fn log(msg: &str) {
+    let Some(path) = log_path() else { return };
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/wallet-host.log")
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
     {
+        // A file left by an older host may be wider than 0600.
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
         let t = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -175,39 +225,132 @@ fn llm(raw: &[u8]) -> Value {
     let Some(body) = v.get("body").filter(|b| b.is_object()) else {
         return fail("missing body".into());
     };
-    let body = body.to_string();
-    if body.len() > MAX_LLM_BODY {
+    if body.to_string().len() > MAX_LLM_BODY {
         return fail("body too large".into());
     }
-    let Some(key) = groq_key() else {
-        return fail(
-            "no Groq key: put it in ~/.config/ef-wallet/groq_key (or set GROQ_API_KEY)".into(),
-        );
+    let result = |status: u16, parsed: Value, provider: &str| {
+        json!({
+            "type": "llm_result",
+            "id": id,
+            "ok": (200..300).contains(&status),
+            "status": status,
+            "provider": provider,
+            "body": parsed
+        })
     };
+    let local = ollama_model();
+    let local_only = std::env::var("WALLET_LLM").is_ok_and(|v| v == "ollama");
+    if !local_only {
+        match groq_key() {
+            Some(key) => match post(GROQ_URL, Some(&key), &body.to_string(), 40) {
+                // Groq's quota is used up: a local model, if one is set up, answers instead (D128).
+                Ok((429, _)) if local.is_some() => log("groq answered 429: asking the local model"),
+                Ok((status, parsed)) => return result(status, parsed, "groq"),
+                Err(e) if local.is_none() => return fail(e),
+                Err(e) => log(&format!("groq failed ({e}): asking the local model")),
+            },
+            None if local.is_none() => {
+                return fail(
+                    "no Groq key: put it in ~/.config/ef-wallet/groq_key (or set GROQ_API_KEY)"
+                        .into(),
+                )
+            }
+            None => {}
+        }
+    }
+    let model = local.unwrap_or_else(|| DEFAULT_OLLAMA_MODEL.to_string());
+    match ollama_chat(&model, body) {
+        Ok((status, parsed)) => result(status, parsed, "ollama"),
+        Err(e) => fail(format!("the local model ({model}) failed: {e}")),
+    }
+}
+
+/// The context window asked of ollama: `WALLET_OLLAMA_CTX`, else 8192 (its default, 4096, is
+/// smaller than the assistant's prompt with history and thinking).
+fn ollama_ctx() -> u64 {
+    std::env::var("WALLET_OLLAMA_CTX")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|n| (2048..=131_072).contains(n))
+        .unwrap_or(8192)
+}
+
+/// One chat call on ollama's native API, which takes the context size (its OpenAI-compatible one
+/// doesn't), answered in the OpenAI shape the pipeline reads. A prompt that filled the window was
+/// cut from the start, instructions first, so that answer is refused rather than used.
+fn ollama_chat(model: &str, body: &Value) -> Result<(u16, Value), String> {
+    let ctx = ollama_ctx();
+    let mut req = json!({
+        "model": model,
+        "messages": body["messages"],
+        "stream": false,
+        "options": {"temperature": body["temperature"].as_f64().unwrap_or(0.0), "num_ctx": ctx},
+    });
+    if body["response_format"]["type"] == "json_object" {
+        req["format"] = json!("json");
+    }
+    let (status, v) = post(OLLAMA_CHAT_URL, None, &req.to_string(), 300)?;
+    if !(200..300).contains(&status) {
+        return Ok((status, v));
+    }
+    if v["prompt_eval_count"]
+        .as_u64()
+        .is_some_and(|n| n + 16 >= ctx)
+    {
+        return Err(format!(
+            "the prompt filled the model's {ctx}-token context; raise WALLET_OLLAMA_CTX"
+        ));
+    }
+    let content = v["message"]["content"]
+        .as_str()
+        .ok_or("ollama's reply has no message")?;
+    Ok((
+        status,
+        json!({"choices":[{"message":{"role":"assistant","content":content}}]}),
+    ))
+}
+
+/// The local model, when one is set up: `WALLET_OLLAMA_MODEL`, else the first line of
+/// `~/.config/ef-wallet/ollama_model`. A plain ollama tag only (`qwen2.5:7b-instruct`).
+fn ollama_model() -> Option<String> {
+    let from_file = || {
+        let home = std::env::var("HOME").ok()?;
+        let s = std::fs::read_to_string(format!("{home}/.config/ef-wallet/ollama_model")).ok()?;
+        s.lines().next().map(|l| l.trim().to_string())
+    };
+    let m = std::env::var("WALLET_OLLAMA_MODEL")
+        .ok()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .or_else(from_file)
+        .filter(|m| !m.is_empty())?;
+    let plain = m.len() <= 128
+        && m.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'/'));
+    plain.then_some(m)
+}
+
+/// One chat-completions POST: (HTTP status, body as JSON or as text).
+fn post(url: &str, key: Option<&str>, body: &str, secs: u64) -> Result<(u16, Value), String> {
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(40))
+        .timeout(Duration::from_secs(secs))
         .build();
-    let res = agent
-        .post(GROQ_URL)
-        .set("Authorization", &format!("Bearer {key}"))
-        .set("Content-Type", "application/json")
-        .send_string(&body);
-    let (status, text) = match res {
+    let mut req = agent.post(url).set("Content-Type", "application/json");
+    if let Some(k) = key {
+        req = req.set("Authorization", &format!("Bearer {k}"));
+    }
+    let (status, text) = match req.send_string(body) {
         Ok(r) => {
             let s = r.status();
             (s, r.into_string().unwrap_or_default())
         }
         Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
-        Err(e) => return fail(format!("request failed: {e}")),
+        Err(e) => return Err(format!("request failed: {e}")),
     };
-    let parsed = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
-    json!({
-        "type": "llm_result",
-        "id": id,
-        "ok": (200..300).contains(&status),
-        "status": status,
-        "body": parsed
-    })
+    Ok((
+        status,
+        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+    ))
 }
 
 /* ---------- vetting (pure, unit-tested) ---------- */
@@ -218,6 +361,11 @@ fn ui_query_allowed(what: &str) -> bool {
 
 fn child_query_allowed(what: &str) -> bool {
     CHILD_QUERIES.contains(&what)
+}
+
+/// The engine may ask the user something only about the one `submit` this host has open.
+fn prompt_allowed(busy: Option<&str>, re: &str) -> bool {
+    busy.is_some_and(|b| !re.is_empty() && b == re)
 }
 
 /// Turn what the pipeline wrote into the request the engine gets: the host's clock and the
@@ -443,6 +591,141 @@ fn submit_open(s: &mut Shared, re: &str, request: Value, intent: String, show: O
     }
 }
 
+/// The page's `admin` op, checked only for shape: an object whose `op` is a plain name. The engine
+/// validates the op and its fields and asks for the policy password or an approval card where it
+/// does for the CLI (D123).
+fn admin_op(m: &Value) -> Result<Value, &'static str> {
+    let op = m
+        .get("op")
+        .filter(|o| o.is_object())
+        .ok_or("an admin message needs an op object")?;
+    let name = op["op"].as_str().unwrap_or("");
+    if !(1..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    {
+        return Err("that admin op isn't valid");
+    }
+    Ok(op.clone())
+}
+
+/// A read the pipeline wants shown to the user (a typed `tx 0x…`, `recent`, ...): only the
+/// listed queries and their known fields.
+fn show_query(q: &Value) -> Result<Value, &'static str> {
+    let what = q["what"].as_str().unwrap_or("");
+    if !SHOW_QUERIES.contains(&what) {
+        return Err("that read isn't available here");
+    }
+    let mut out = json!({"what": what});
+    match what {
+        "tx" => {
+            let h = q["hash"].as_str().unwrap_or("");
+            let hex = h.len() == 66
+                && h.starts_with("0x")
+                && h[2..].bytes().all(|b| b.is_ascii_hexdigit());
+            if !hex {
+                return Err("that isn't a transaction hash");
+            }
+            out["hash"] = json!(h);
+        }
+        "recent" | "responses" => {
+            let max = if what == "recent" { 100 } else { 200 };
+            out["limit"] = json!(q["limit"].as_u64().unwrap_or(0).min(max));
+            if what == "recent" {
+                out["results"] = json!(false);
+            }
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+/// The engine read behind a plan's condition (D126). The pipeline names what it reads; the host
+/// builds the request from a fixed shape.
+fn cond_request(read: &Value) -> Result<Value, &'static str> {
+    let field = |k: &str| {
+        read[k]
+            .as_str()
+            .map(str::trim)
+            .filter(|x| !x.is_empty() && x.len() <= 4000)
+            .ok_or("a condition read is missing a field")
+    };
+    match read["kind"].as_str().unwrap_or("") {
+        "balance" => {
+            field("wallet")?;
+            Ok(json!({"intent":"status","sections":["wallets"]}))
+        }
+        "weekly_left" => {
+            Ok(json!({"intent":"status","sections":["caps"],"payees":[field("payee")?]}))
+        }
+        "sql" => Ok(json!({"intent":"insight","sql":field("sql")?})),
+        _ => Err("unknown condition read"),
+    }
+}
+
+/// The one value a condition compares, from the engine's answer; nothing else of it reaches the
+/// pipeline. Balances and caps are ETH; an SQL cell in a `*_gwei` column is turned into ETH.
+fn cond_value(read: &Value, data: &Value) -> Result<String, String> {
+    let s = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    match read["kind"].as_str().unwrap_or("") {
+        "balance" => {
+            let w = read["wallet"].as_str().unwrap_or("").trim();
+            (data["wallets"].as_array().into_iter().flatten())
+                .find(|x| x["name"] == w)
+                .ok_or(format!("no wallet called {w}"))
+                .and_then(|x| s(&x["balance_eth"]).ok_or("the balance couldn't be read".into()))
+        }
+        "weekly_left" => s(&data["caps"]["payees"][0]["weekly_left_eth"])
+            .ok_or("that payee has no weekly cap".into()),
+        "sql" => {
+            let gwei = data["columns"][0]
+                .as_str()
+                .is_some_and(|c| c.ends_with("_gwei"));
+            match &data["rows"][0][0] {
+                Value::Number(n) if gwei => n
+                    .as_i64()
+                    .map(|g| {
+                        format!(
+                            "{}.{:09}",
+                            g.div_euclid(1_000_000_000),
+                            g.rem_euclid(1_000_000_000)
+                        )
+                    })
+                    .ok_or("not a whole number of gwei".into()),
+                v => s(v).ok_or("the query gave no value".into()),
+            }
+        }
+        _ => Err("unknown condition read".into()),
+    }
+}
+
+/// Tell the pipeline how its request ended (or that it was never sent), so it can go on.
+fn child_result(s: &mut Shared, id: &str, ok: bool, code: &str, message: Option<&str>) {
+    let mut out = json!({"type":"result","id":id,"ok":ok,"code":code});
+    if let Some(m) = message {
+        out["message"] = json!(clip(m, 1000));
+    }
+    write_child(s, &out);
+}
+
+/// Forward one admin op as the connection's single open request, so its prompts reach the page.
+fn admin_open(s: &mut Shared, re: &str, op: Value) {
+    s.n += 1;
+    let id = format!("s{}", s.n);
+    s.busy = Some(id.clone());
+    let name = op["op"].as_str().unwrap_or("").to_string();
+    to_chrome(
+        &json!({"type":"submitted","re":re,"id":id,"intent":format!("admin:{name}"),"show":null}),
+    );
+    if let Err(e) = send_engine(s, &json!({"type":"admin","id":id,"op":op})) {
+        log(&e);
+        s.busy = None;
+        notice(re, "Could not reach the wallet engine.");
+    }
+}
+
 fn handle_engine_line(line: &str, sh: &Sh) {
     let Ok(m) = serde_json::from_str::<Value>(line) else {
         log("dropped an engine line that is not JSON");
@@ -466,8 +749,36 @@ fn handle_engine_line(line: &str, sh: &Sh) {
         }
         return;
     }
+    // A plan's condition read: the pipeline gets the one value it compares, never the rows.
+    if re.starts_with("c:") {
+        if ty == "done" {
+            if let Some((cid, read)) = s.conds.remove(re) {
+                let v = if m["ok"] == true {
+                    cond_value(&read, &m["data"])
+                } else {
+                    Err(m["code"].as_str().unwrap_or("refused").to_string())
+                };
+                let out = match v {
+                    Ok(v) => json!({"type":"cond_result","id":cid,"ok":true,"value":v}),
+                    Err(e) => {
+                        json!({"type":"cond_result","id":cid,"ok":false,"error":clip(&e, 300)})
+                    }
+                };
+                write_child(&mut s, &out);
+            }
+        }
+        return;
+    }
 
     if ty == "prompt" {
+        // A question is only ever opened for the request this host submitted. Anything else
+        // (a wrong socket, a confused engine) never reaches the password fields.
+        if !prompt_allowed(s.busy.as_deref(), re) {
+            log(&format!(
+                "dropped a prompt for {re:?}, which is not the open request"
+            ));
+            return;
+        }
         if let Some(id) = m["id"].as_str() {
             s.prompts.insert(id.to_string());
         }
@@ -482,6 +793,14 @@ fn handle_engine_line(line: &str, sh: &Sh) {
     if ty == "done" && s.busy.as_deref() == Some(re) {
         s.busy = None;
         s.prompts.clear();
+        if let Some((cid, insight)) = s.child_re.take() {
+            // Only a refused insight carries the engine's message back: it names the SQL's
+            // mistake so the model can write it again, and never a row.
+            let ok = m["ok"] == true;
+            let msg = (insight && !ok).then(|| m["message"].as_str().unwrap_or(""));
+            let code = m["code"].as_str().unwrap_or("").to_string();
+            child_result(&mut s, &cid, ok, &code, msg);
+        }
         s.n += 1;
         let hello = json!({"type":"hello","id":format!("h{}",s.n),"version":1});
         let _ = send_engine(&mut s, &hello);
@@ -521,9 +840,111 @@ fn ensure_child(sh: &Sh, s: &mut Shared) -> Result<(), String> {
         let _ = c.wait();
         let mut s = sh2.lock().unwrap();
         s.child = None;
+        s.child_re = None;
+        s.conds.clear();
         log("the pipeline child ended");
+        if s.turn {
+            s.turn = false;
+            s.attach.clear();
+            notice(&s.uid, "The assistant stopped. Try again.");
+            to_chrome(&json!({"type":"idle","re":s.uid}));
+        }
     });
     Ok(())
+}
+
+/// Stamp one pipeline request; a `pay` takes the turn's files (the first one only).
+fn child_step(s: &mut Shared, request: &Value) -> Result<(String, Value), &'static str> {
+    let (intent, request) = stamp(request, &s.text, now())?;
+    let mut step = json!({ "request": request });
+    if intent == "pay" && !s.attach.is_empty() {
+        step["attachments"] = Value::Array(std::mem::take(&mut s.attach));
+    }
+    Ok((intent, step))
+}
+
+/// Open what the pipeline sent (`request`, `sequence`, `admin` or `read`) as the connection's
+/// single open request. Whatever happens, a pipeline message with an id gets its `result`.
+fn child_open(s: &mut Shared, v: &Value) {
+    let ty = v["type"].as_str().unwrap_or("");
+    let cid = v["id"].as_str().filter(|x| valid_id(x)).map(str::to_string);
+    let uid = s.uid.clone();
+    let refuse = |s: &mut Shared, why: &str, code: &str| {
+        notice(&uid, why);
+        if let Some(c) = &cid {
+            child_result(s, c, false, code, None);
+        }
+    };
+    if s.busy.is_some() {
+        return refuse(s, "Finish what is open first.", "busy");
+    }
+    let id = format!("s{}", s.n + 1);
+    let built: Result<(Value, String, Option<String>), &'static str> = match ty {
+        "request" => child_step(s, &v["request"]).map(|(intent, mut step)| {
+            let show = v["show"]
+                .as_str()
+                .filter(|x| SHOWS.contains(x))
+                .map(str::to_string);
+            let mut submit = json!({"type":"submit","id":id,"request":step["request"].take()});
+            if let Some(files) = step.get_mut("attachments") {
+                submit["attachments"] = files.take();
+            }
+            (submit, intent, show)
+        }),
+        "sequence" => match v["steps"].as_array() {
+            Some(list) if (2..=MAX_STEPS).contains(&list.len()) => list
+                .iter()
+                .map(|r| child_step(s, r).map(|(_, step)| step))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|steps| {
+                    (
+                        json!({"type":"sequence","id":id,"steps":steps}),
+                        "sequence".to_string(),
+                        None,
+                    )
+                }),
+            _ => Err("a sequence holds 2 to 8 requests"),
+        },
+        "admin" => admin_op(v).map(|op| {
+            let name = op["op"].as_str().unwrap_or("").to_string();
+            log(&format!("admin {} -> engine (typed)", clip(&name, 32)));
+            (
+                json!({"type":"admin","id":id,"op":op}),
+                format!("admin:{name}"),
+                None,
+            )
+        }),
+        "read" => show_query(&v["query"]).map(|q| {
+            let what = q["what"].as_str().unwrap_or("").to_string();
+            (
+                json!({"type":"query","id":id,"query":q}),
+                format!("read:{what}"),
+                Some(format!("q:{what}")),
+            )
+        }),
+        _ => Err("unknown message"),
+    };
+    let (msg, intent, show) = match built {
+        Ok(x) => x,
+        Err(e) => {
+            log(&format!("refused a pipeline {ty}: {e}"));
+            return refuse(
+                s,
+                "The assistant produced something I can't send.",
+                "refused",
+            );
+        }
+    };
+    s.n += 1;
+    s.busy = Some(id.clone());
+    s.child_re = cid.clone().map(|c| (c, intent == "insight"));
+    to_chrome(&json!({"type":"submitted","re":uid,"id":id,"intent":intent,"show":show}));
+    if let Err(e) = send_engine(s, &msg) {
+        log(&e);
+        s.busy = None;
+        s.child_re = None;
+        refuse(s, "Could not reach the wallet engine.", "engine_down");
+    }
 }
 
 fn handle_child_line(line: &str, sh: &Sh) {
@@ -572,56 +993,50 @@ fn handle_child_line(line: &str, sh: &Sh) {
                 write_child(&mut s, &reply);
             });
         }
-        "request" => {
+        "request" | "sequence" | "admin" | "read" => {
             let mut s = sh.lock().unwrap();
-            let uid = s.uid.clone();
-            if s.busy.is_some() {
-                notice(&uid, "Finish what is open first.");
-                return;
-            }
-            let (intent, request) = match stamp(&v["request"], &s.text, now()) {
-                Ok(x) => x,
+            child_open(&mut s, &v);
+        }
+        "cond" => {
+            let mut s = sh.lock().unwrap();
+            let cid = v["id"].as_str().unwrap_or("").to_string();
+            let built = cond_request(&v["read"]).and_then(|r| stamp(&r, &s.text, now()));
+            match built {
+                Ok((_, request)) if valid_id(&cid) => {
+                    s.n += 1;
+                    let id = format!("c:{}", s.n);
+                    s.conds.insert(id.clone(), (cid.clone(), v["read"].clone()));
+                    if let Err(e) =
+                        send_engine(&mut s, &json!({"type":"submit","id":id,"request":request}))
+                    {
+                        log(&e);
+                        s.conds.remove(&id);
+                        let out = json!({"type":"cond_result","id":cid,"ok":false,"error":"the engine can't be reached"});
+                        write_child(&mut s, &out);
+                    }
+                }
+                Ok(_) => log("refused a condition read with a bad id"),
                 Err(e) => {
-                    log(&format!("refused a pipeline request: {e}"));
-                    notice(&uid, "The assistant produced something I can't send.");
-                    return;
-                }
-            };
-            let show = v["show"]
-                .as_str()
-                .filter(|x| SHOWS.contains(x))
-                .map(str::to_string);
-            s.n += 1;
-            let id = format!("s{}", s.n);
-            s.busy = Some(id.clone());
-            to_chrome(&json!({
-                "type": "submitted",
-                "re": uid,
-                "id": id,
-                "intent": intent,
-                "show": show,
-            }));
-            let files = std::mem::take(&mut s.attach);
-            let mut submit = json!({"type":"submit","id":id,"request":request});
-            if !files.is_empty() {
-                if intent == "pay" {
-                    submit["attachments"] = Value::Array(files);
-                } else {
-                    notice(
-                        &uid,
-                        "Your files weren't attached: only a payment takes them.",
-                    );
+                    log(&format!("refused a condition read: {e}"));
+                    let out = json!({"type":"cond_result","id":cid,"ok":false,"error":e});
+                    write_child(&mut s, &out);
                 }
             }
-            if let Err(e) = send_engine(&mut s, &submit) {
-                log(&e);
-                s.busy = None;
-                notice(&uid, "Could not reach the wallet engine.");
-            }
+        }
+        "networks" => {
+            let s = sh.lock().unwrap();
+            to_chrome(&json!({"type":"networks","re":s.uid}));
         }
         "end" => {
             let mut s = sh.lock().unwrap();
-            s.attach.clear();
+            if !s.attach.is_empty() {
+                notice(
+                    &s.uid,
+                    "Your files weren't attached: only a payment takes them.",
+                );
+                s.attach.clear();
+            }
+            s.turn = false;
             to_chrome(&json!({"type":"idle","re":s.uid}));
         }
         other => log(&format!("ignored a pipeline message of type {other:?}")),
@@ -640,6 +1055,8 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
     };
     let ty = m["type"].as_str().unwrap_or("").to_string();
     let id = m["id"].as_str().unwrap_or("").to_string();
+    // The type only: a message's size gives away the length of a password in it.
+    log(&format!("from chrome: {:?}", clip(&ty, 32)));
     if !browser_id_ok(&id) {
         wipe(&mut m);
         notice("", "That message had a bad id.");
@@ -678,7 +1095,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             Err(e) => notice(&id, e),
         },
         "action" => {
-            if s.busy.is_some() {
+            if s.busy.is_some() || s.turn {
                 notice(&id, "Finish what is open first.");
                 return Ok(());
             }
@@ -694,6 +1111,23 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 return Ok(());
             };
             submit_open(&mut s, &id, request, intent, None);
+        }
+        // Admin ops from the page go to the engine as they are (D123, superseding D119's ban).
+        "admin" => {
+            if s.busy.is_some() || s.turn {
+                notice(&id, "Finish what is open first.");
+                return Ok(());
+            }
+            match admin_op(&m) {
+                Ok(op) => {
+                    log(&format!(
+                        "admin {} -> engine",
+                        clip(op["op"].as_str().unwrap_or(""), 32)
+                    ));
+                    admin_open(&mut s, &id, op);
+                }
+                Err(e) => notice(&id, e),
+            }
         }
         "read" => {
             let req = match read_request(&m) {
@@ -713,7 +1147,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 notice(&id, "Write something shorter, but not empty.");
                 return Ok(());
             }
-            if s.busy.is_some() {
+            if s.busy.is_some() || s.turn {
                 notice(&id, "Finish what is open first.");
                 return Ok(());
             }
@@ -741,7 +1175,13 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             if let Some(w) = s.wallet.clone() {
                 turn["wallet"] = json!(w);
             }
+            s.turn = true;
             write_child(&mut s, &turn);
+            if s.child.is_none() {
+                // The write failed: the child is gone and no `end` will come.
+                s.turn = false;
+                notice(&id, "The assistant is not available.");
+            }
         }
         other => {
             log(&format!("refused a browser message of type {other:?}"));
@@ -753,10 +1193,12 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
 
 fn run() -> anyhow::Result<String> {
     let socket = std::env::var("WALLET_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET.into());
-    log(&format!("start, socket {socket}"));
-    let engine =
-        UnixStream::connect(&socket).map_err(|e| anyhow::anyhow!("connecting to {socket}: {e}"))?;
+    // The group is only for connecting: drop it before anything else, the log included, so no
+    // file is ever created with `pe-clients`.
+    let engine = UnixStream::connect(&socket);
     drop_group()?;
+    log(&format!("start, socket {socket}"));
+    let engine = engine.map_err(|e| anyhow::anyhow!("connecting to {socket}: {e}"))?;
     log("connected to the engine");
     let reader = engine.try_clone()?;
 
@@ -771,6 +1213,9 @@ fn run() -> anyhow::Result<String> {
         attach: Vec::new(),
         reset: None,
         wallet: None,
+        turn: false,
+        child_re: None,
+        conds: HashMap::new(),
     }));
 
     let sh_engine = sh.clone();
@@ -803,7 +1248,6 @@ fn run() -> anyhow::Result<String> {
         if let Err(e) = stdin.read_exact(&mut buf) {
             break format!("stdin ended while reading a message: {e}");
         }
-        log(&format!("from chrome: {len} bytes"));
         let res = handle_chrome(&buf, &sh);
         buf.zeroize();
         if let Err(why) = res {
@@ -828,6 +1272,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_ops_are_checked_for_shape_only() {
+        let ok = admin_op(&json!({"type":"admin","op":{"op":"batch_mode","mode":"B"}})).unwrap();
+        assert_eq!(ok, json!({"op":"batch_mode","mode":"B"}));
+        assert!(admin_op(&json!({"op":{"op":"mandate_pause","payer":"savings","id":3}})).is_ok());
+        assert!(admin_op(&json!({"type":"admin"})).is_err());
+        assert!(admin_op(&json!({"op":"batch_mode"})).is_err());
+        assert!(admin_op(&json!({"op":{"op":""}})).is_err());
+        assert!(admin_op(&json!({"op":{"op":"Batch-Mode"}})).is_err());
+        assert!(admin_op(&json!({"op":{"op":"a".repeat(33)}})).is_err());
+    }
 
     #[test]
     fn ids() {
@@ -856,6 +1312,15 @@ mod tests {
         assert!(!child_query_allowed("sql"));
         assert!(!child_query_allowed("caps"));
         assert!(!child_query_allowed("log"));
+    }
+
+    #[test]
+    fn prompts_only_for_the_open_submit() {
+        assert!(prompt_allowed(Some("s3"), "s3"));
+        assert!(!prompt_allowed(None, "s3"));
+        assert!(!prompt_allowed(Some("s3"), "s99"));
+        assert!(!prompt_allowed(Some("s3"), ""));
+        assert!(!prompt_allowed(None, ""));
     }
 
     #[test]
@@ -915,7 +1380,8 @@ mod tests {
             json!({"intent":"network","action":"use","network":"sepolia"})
         );
         assert_eq!(
-            a(json!({"action":"network_use","args":{"network":"ephemery","rpc":"bordel"}})).unwrap(),
+            a(json!({"action":"network_use","args":{"network":"ephemery","rpc":"bordel"}}))
+                .unwrap(),
             json!({"intent":"network","action":"use","network":"ephemery","rpc":"bordel"})
         );
         assert!(a(json!({"action":"network_use","args":{"network":"mainnet"}})).is_err());
@@ -989,6 +1455,66 @@ mod tests {
         assert_eq!(w(json!({"wallet":""})), None);
         assert_eq!(w(json!({"wallet": 7})), None);
         assert_eq!(w(json!({})), None);
+    }
+
+    #[test]
+    fn shown_reads_are_a_short_list_with_known_fields() {
+        let h = format!("0x{}", "ab".repeat(32));
+        assert_eq!(
+            show_query(&json!({"what":"tx","hash":h,"x":1})).unwrap(),
+            json!({"what":"tx","hash":h})
+        );
+        assert!(show_query(&json!({"what":"tx","hash":"0x12"})).is_err());
+        assert_eq!(
+            show_query(&json!({"what":"responses","limit":5000})).unwrap(),
+            json!({"what":"responses","limit":200})
+        );
+        assert_eq!(
+            show_query(&json!({"what":"recent","results":true})).unwrap(),
+            json!({"what":"recent","limit":0,"results":false})
+        );
+        for no in ["sql", "schema", "log", "directory", ""] {
+            assert!(show_query(&json!({ "what": no })).is_err());
+        }
+    }
+
+    #[test]
+    fn condition_reads_are_fixed_shapes() {
+        assert_eq!(
+            cond_request(&json!({"kind":"balance","wallet":"savings","sql":"x"})).unwrap(),
+            json!({"intent":"status","sections":["wallets"]})
+        );
+        assert_eq!(
+            cond_request(&json!({"kind":"weekly_left","payee":"rahul"})).unwrap(),
+            json!({"intent":"status","sections":["caps"],"payees":["rahul"]})
+        );
+        assert_eq!(
+            cond_request(&json!({"kind":"sql","sql":"SELECT 1"})).unwrap(),
+            json!({"intent":"insight","sql":"SELECT 1"})
+        );
+        assert!(cond_request(&json!({"kind":"balance"})).is_err());
+        assert!(cond_request(&json!({"kind":"history"})).is_err());
+    }
+
+    #[test]
+    fn a_condition_sees_one_value_only() {
+        let wallets = json!({"wallets":[
+            {"name":"travel","balance_eth":"0.5","address":"0x1"},
+            {"name":"savings","balance_eth":"1.25","address":"0x2"}
+        ]});
+        let r = json!({"kind":"balance","wallet":"savings"});
+        assert_eq!(cond_value(&r, &wallets).unwrap(), "1.25");
+        let r = json!({"kind":"balance","wallet":"nope"});
+        assert!(cond_value(&r, &wallets).is_err());
+        let caps = json!({"caps":{"payees":[{"name":"rahul","weekly_left_eth":"0.3"}]}});
+        let r = json!({"kind":"weekly_left","payee":"rahul"});
+        assert_eq!(cond_value(&r, &caps).unwrap(), "0.3");
+        let r = json!({"kind":"sql","sql":"x"});
+        let gwei = json!({"columns":["spent_gwei"],"rows":[[1_500_000_000i64]]});
+        assert_eq!(cond_value(&r, &gwei).unwrap(), "1.500000000");
+        let count = json!({"columns":["n"],"rows":[[7]]});
+        assert_eq!(cond_value(&r, &count).unwrap(), "7");
+        assert!(cond_value(&r, &json!({"columns":["n"],"rows":[]})).is_err());
     }
 
     #[test]

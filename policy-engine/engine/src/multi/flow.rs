@@ -469,7 +469,9 @@ fn build(
         let gas_limit = c
             .estimate(t.payee_address, &[], t.amount_wei, payer.address)
             .with_context(|| format!("estimating {label}"))?;
-        crate::cast::check_payment_gas(gas_limit, t.payee_address)?;
+        crate::cast::check_payment_gas(gas_limit, t.payee_address, || {
+            Ok(!c.code(t.payee_address)?.is_empty())
+        })?;
         ids[*i] = format!("{run}-{label}-P{}", i + 1);
         views.push(TxView {
             label: label.clone(),

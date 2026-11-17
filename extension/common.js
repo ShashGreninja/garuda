@@ -119,6 +119,7 @@ function addrChip(addr) {
 
 /** `done.code` in plain words. Unknown codes are shown as a refusal, never as success. */
 const CODE_WORDS = {
+    indexer_unavailable: "The chain indexer could not be reached, so nothing could be fetched from the chain.",
     declined: "You declined, so nothing was sent.",
     wrong_password: "That password was wrong. Nothing was sent.",
     weak_password: "That password is too short.",

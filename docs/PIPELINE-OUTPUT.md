@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `rate`; 3.5, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). The legacy CLI still takes a file (`policy-engine run <file>`, engine user only); the example is `pipeline-outputs/valid/pay.json`. The spool (D59, D60) was removed in D73. |
+| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `activity`, `rate`; 3.5, 3.7, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). The legacy CLI still takes a file (`policy-engine run <file>`, engine user only); the example is `pipeline-outputs/valid/pay.json`. The spool (D59, D60) was removed in D73. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -139,8 +139,9 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | Intent | Status | Fields (all optional) | `done.data` |
 |---|---|---|---|
 | `status` | Live | `sections[]` (`wallets`, `caps`, `mandates`, `deposits`, `pending`, `settings`, `tags`, `payees`, `requests`; absent = all), `payees[]` (names, addresses or ENS names: narrows the per-payee sections to them; a name, or an ENS name, that isn't a saved payee is `refused`) | An object keyed by section (3.5) |
-| `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`: the `query log` filters (ENGINE-SOCKET: `since` also `30m` and `YYYY`; `status` one of `pending sent reverted confirmed abandoned dropped`). They are checked when the read runs, so an unreadable filter is `refused`, not `bad_request` | History rows, as `query log` |
-| `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
+| `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`, `direction` (`in`, `out`, `all`; absent = `all`; D115): the `query log` filters (ENGINE-SOCKET: `since` also `30m` and `YYYY`; `status` one of `pending sent reverted confirmed abandoned dropped`). They are checked when the read runs, so an unreadable filter is `refused`, not `bad_request` | History rows, as `query log`. On Ephemery also the stored chain transfers the engine didn't send (`source: "chain"`, D114). `direction: "in"` lists money received (chain rows only); `"out"` the payments, the engine's and the chain's |
+| `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8), which includes `chain_transfers` and the view `all_transfers` (every transfer of the user's addresses once, this wallet's and other apps'; spending and counts read it; `counterparty` is the saved name, else the address, and `tag` the engine payment's tag) (D114, D115). Refused (`refused`): an aggregate with no `GROUP BY` under `ORDER BY ... LIMIT` (it would be the all-time total, not the last N rows), and a Unix-seconds column compared with text (`at >= datetime(...)`, always false); the message carries the rewrite (D115). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
+| `activity` | Live (Ephemery only, D112) | `wallets[]` (wallet names; absent = all), `direction` (`in`, `out`, `all`; absent = `all`), `counterparty` (a name or address), `unsynced` (bool: only transfers the engine's history lacks), `since` (`7d`, `24h`, `30m`, `2w` or `YYYY-MM-DD`, UTC), `limit` (default 50, at most 500) | `{network, chain_id, source, indexer, warning, wallets, rows, unsynced, requests_matched, truncated}` from the chain indexer (3.7) |
 | `rate` | Parsed | `base`, `quote` (required, asset symbols), `amount` (absent = 1) | Planned: `{base, quote, amount_in, amount_out, rate, source, chain_id, fetched_at}` from Uniswap v3 on Sepolia (QuoterV2 via `cast call`); other networks `unsupported` |
 
 **Never intents.** Commands that change the controls themselves are typed by the user and never come from the model: `set password`, `allow`/`deny reads`, `add wallet <name> <file>` (the typed form, which names the file), `batch mode`, `watchdog`, `clear pending`, `rotate executor`, `calibrate`, slippage, and the typed `rpc`/`network` commands.
@@ -252,6 +253,27 @@ word: the engine checks nothing on chain (policy engine INADEQUACIES #59). A can
 request's link still works if the counterparty pays it. `done` ok with `data: {id, status}`.
 No such request on this network: `not_found`. Already paid or cancelled: `not_pending`.
 Declined: `declined`.
+
+### 3.7 `activity`: transfers from the chain indexer (Live, D112)
+
+The transfers into and out of the user's wallets as the Ephemery chain indexer saw them,
+including ones the engine never recorded: money the user received, and payments sent from
+another client. A read: no card, no lock, refused while pipeline reads are off.
+
+```json
+{ "intent": "activity", "requested_at": 1794571200, "wallets": ["savings"],
+  "direction": "in", "counterparty": "rahul", "unsynced": true, "since": "30d", "limit": 20 }
+```
+
+- **Ephemery only.** On another network the answer is `unsupported` with `data: {"intent": "activity"}`.
+- `wallets[]` are wallet names (section 1's `payer` rules); an unknown one is `unknown_payer`. `counterparty` follows section 1's `payee` rules; a name must be a saved payee or one of the user's wallets, else `unknown_payee`.
+- Each `rows[]` entry: `wallet`, `direction` (`in`, `out`, `self`), `tx_hash`, `block`, `time`, `from`, `to`, `counterparty`, `counterparty_name` (from the store only), `asset`, `token`, `amount_atomic`, `amount_eth` (ETH rows), `failed`, `final` (at or below the indexer's finalized block), `in_history` (the engine's history has this transfer: a payment with its hash sent from this wallet; a wallet's incoming row never is, D117), `matches_request` (the id of an open payment request this incoming ETH transfer fits: same receiving wallet, sender and amount; each request matches at most one transfer) and `summary`, a fixed-template sentence built from those fields.
+- A payment request matches only a transfer not older than the request.
+- `since` is a span back from now (`7d`, `24h`, `30m`, `2w`) or a UTC date (`YYYY-MM-DD`); anything else is `bad_request`.
+- The engine reads ETH and token transfers only (no staking withdrawals), newest first, following the indexer's pages: without `unsynced` the newest `limit` per wallet, with it up to 5000 per wallet. `truncated` is true when more rows matched than `limit` or the indexer had more than was read (`wallets[].more`).
+- The engine stores what it fetches in the history's `chain_transfers` table (D114) and answers from there; each `activity` fetches anew from a little below the last stored block.
+- `unsynced` counts the matching transfers the history lacks; `requests_matched` lists `{id, tx_hash}`. Nothing is written: a request is still closed only by the user (`request` with `action: "mark_paid"`).
+- The indexer is unreachable, refuses the access token, or is on another chain ID (an Ephemery reset): `indexer_unavailable`.
 
 ---
 
