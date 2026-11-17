@@ -455,6 +455,9 @@ impl MandateRow {
             start: self.start_day,
             every: match self.every_days {
                 0 => Every::Monthly,
+                d if d & crate::batch::abi::MONTHS_FLAG != 0 => {
+                    Every::Months(d & !crate::batch::abi::MONTHS_FLAG)
+                }
                 d => Every::Days(d),
             },
             cycles: self.count,

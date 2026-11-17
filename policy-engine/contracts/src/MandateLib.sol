@@ -6,8 +6,9 @@ pragma solidity 0.8.30;
 /// 1970-01-01, and a monthly mandate keeps the start's day of the month, clamped to the
 /// month's last day (31 Jan -> 28 Feb -> 31 Mar).
 library MandateLib {
-    /// `every` value for a monthly mandate; any other value is an interval in days.
+    /// Zero means monthly; a set high bit encodes a multi-month interval.
     uint32 internal constant MONTHLY = 0;
+    uint32 internal constant MONTHS_FLAG = 1 << 31;
 
     struct Mandate {
         address payee;
@@ -23,9 +24,10 @@ library MandateLib {
 
     /// Due day of cycle `n` (0-based).
     function due(Mandate memory m, uint32 n) internal pure returns (uint32) {
-        if (m.every != MONTHLY) return m.start + n * m.every;
+        if (m.every != MONTHLY && m.every & MONTHS_FLAG == 0) return m.start + n * m.every;
         (uint256 y, uint256 mo, uint256 d) = civil(m.start);
-        uint256 months = mo - 1 + n;
+        uint256 step = m.every == MONTHLY ? 1 : m.every & ~MONTHS_FLAG;
+        uint256 months = mo - 1 + uint256(n) * step;
         y += months / 12;
         mo = months % 12 + 1;
         uint256 len = monthLen(y, mo);
@@ -36,14 +38,16 @@ library MandateLib {
     function dueBy(Mandate memory m, uint32 day) internal pure returns (uint32) {
         if (day < m.start) return 0;
         uint256 n;
-        if (m.every != MONTHLY) {
+        if (m.every != MONTHLY && m.every & MONTHS_FLAG == 0) {
             n = uint256(day - m.start) / m.every + 1;
         } else {
             (uint256 sy, uint256 sm,) = civil(m.start);
             (uint256 y, uint256 mo,) = civil(day);
-            // Cycle `diff` is due in `day`'s month; it counts only if it isn't after `day`.
+            // The cycle in the latest eligible month counts only if due by `day`.
             uint256 diff = (y * 12 + mo) - (sy * 12 + sm);
-            n = diff > m.count ? m.count : (due(m, uint32(diff)) <= day ? diff + 1 : diff);
+            uint256 step = m.every == MONTHLY ? 1 : m.every & ~MONTHS_FLAG;
+            uint256 cycle = diff / step;
+            n = cycle >= m.count ? m.count : (due(m, uint32(cycle)) <= day ? cycle + 1 : cycle);
         }
         return n > m.count ? m.count : uint32(n);
     }

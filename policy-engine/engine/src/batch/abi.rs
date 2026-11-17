@@ -94,6 +94,7 @@ pub const EXECUTOR_SET_SIG: &str = "ExecutorSet(address)";
 pub const RP_FIRST_ID: u64 = 1_000_001;
 /// `every` for a monthly mandate (`MandateLib.MONTHLY`); any other value is days.
 pub const MONTHLY: u32 = 0;
+pub const MONTHS_FLAG: u32 = 1 << 31;
 
 /// One mandate for `addMandates`.
 #[derive(Debug, Clone, PartialEq, Eq)]

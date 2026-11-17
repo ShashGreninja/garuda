@@ -1338,8 +1338,8 @@ impl App {
     /// Runs `cmd` as if typed, keeping the draft in the prompt box. False to quit.
     fn run_command(&mut self, cmd: &str) -> bool {
         let draft = self.editor.take();
-        let pastes = std::mem::take(&mut self.pastes);
-        self.editor.set(cmd);
+        self.editor
+            .set(&format!("/{}", cmd.trim_start_matches('/')));
         let go_on = self.enter();
         self.editor.set(&draft);
         self.pastes = pastes;
@@ -1389,9 +1389,6 @@ impl App {
         }
         let (text, shown, segments) = self.take_input();
         let text = text.trim();
-        if matches!(text, "quit" | "exit") {
-            return false;
-        }
         if text.is_empty() {
             // Enter on an empty box at Home opens the chat.
             self.nav.go(Screen::Chat);
@@ -1410,12 +1407,12 @@ impl App {
                 self.open_prefs(0);
                 return true;
             }
-            "/wallet" | "use wallet" => {
+            "/wallet" | "/use wallet" => {
                 self.open_menu(Menu::Wallet);
                 return true;
             }
-            t if t.starts_with("use wallet ") => {
-                self.set_payer(text.get(11..).unwrap_or_default());
+            t if t.starts_with("/use wallet ") => {
+                self.set_payer(text.get(12..).unwrap_or_default());
                 return true;
             }
             // The chat and the turns the model is sent; the engine keeps its own records.
@@ -1433,18 +1430,13 @@ impl App {
         self.chat_back = 0;
         self.say(Who::You, hide_urls(shown.trim()));
         self.asked = Some((now(), text.to_string()));
-        self.results.clear();
-        if self.onboard_input(text) {
-            self.onboard_tick();
-            return true;
-        }
-        if let Some(path) = text.strip_prefix("attach ") {
+        if let Some(path) = text.strip_prefix("/attach ") {
             if let Err(e) = self.attach_file(path) {
                 self.say(Who::Error, e);
             }
             return true;
         }
-        if let Some(what) = text.strip_prefix("panel ") {
+        if let Some(what) = text.strip_prefix("/panel ") {
             match what.trim() {
                 "on" => self.panel = true,
                 "off" => self.panel = false,
@@ -1454,7 +1446,7 @@ impl App {
             }
             return true;
         }
-        if text == "detach" {
+        if text == "/detach" {
             self.detach();
             return true;
         }
@@ -1532,11 +1524,19 @@ impl App {
             _ => {}
         }
         // Simple reads go straight to the engine, without waiting for a model.
-        if let Some(command) = pipeline::quick(text) {
-            self.act(pipeline::interpret(&command, self.payer.as_deref()));
+        if let Some(command) = text
+            .starts_with('/')
+            .then(|| pipeline::quick(text))
+            .flatten()
+        {
+            self.act(pipeline::interpret(&command, self.payer.as_deref()), None);
             return true;
         }
         if text.starts_with('/') {
+            if let Some(reply) = pipeline::slash(text, self.payer.as_deref()) {
+                self.act(reply, None);
+                return true;
+            }
             let names: Vec<&str> = pipeline::SLASH.iter().map(|(n, _, _)| *n).collect();
             self.say(
                 Who::Error,
@@ -1548,12 +1548,43 @@ impl App {
             );
             return true;
         }
+        let command_word = text.split_whitespace().next().unwrap_or("").to_lowercase();
+        let command_form = matches!(
+            command_word.as_str(),
+            "pay"
+                | "send"
+                | "request"
+                | "every"
+                | "add"
+                | "set"
+                | "remove"
+                | "link"
+                | "unlink"
+                | "status"
+                | "history"
+                | "rpc"
+                | "network"
+        );
+        if pipeline::is_command(text)
+            || command_form
+                && pipeline::slash(&format!("/{text}"), self.payer.as_deref())
+                    .is_some_and(|reply| !matches!(reply, Reply::Chat(_)))
+        {
+            self.say(
+                Who::Error,
+                "Commands start with `/`. See /help for the exact form.",
+            );
+            return true;
+        }
         if let Some(why) = guard::check(text) {
             self.strike(format!("This message {why}, so it was not sent."));
             return true;
         }
-        self.message(text, segments);
-        self.onboard_tick();
+        if self.planner.is_some() {
+            self.ask_model(text);
+        } else {
+            self.say(Who::Error, "Planner unavailable. Set its API key in Preferences (F6), or type /help for local commands.");
+        }
         true
     }
 
@@ -5191,7 +5222,7 @@ mod tests {
         );
 
         // Toggles: typed and keys.
-        for c in "panel history".chars() {
+        for c in "/panel history".chars() {
             app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
         }
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
@@ -5402,10 +5433,10 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Down)).unwrap();
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!(app.payer.as_deref(), Some("travel"));
-        type_in(&mut app, "use wallet nope");
+        type_in(&mut app, "/use wallet nope");
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!(app.payer.as_deref(), Some("travel"));
-        type_in(&mut app, "use wallet Savings");
+        type_in(&mut app, "/use wallet Savings");
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!(app.payer.as_deref(), Some("savings"));
     }

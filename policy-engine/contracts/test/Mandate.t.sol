@@ -178,6 +178,22 @@ contract MandateTest {
         eq(A.balance, 3);
     }
 
+    function test_every_two_months_keeps_calendar_dates() public {
+        uint32 s = day(2026, 1, 31);
+        at(s);
+        uint256 id = setUpWallet(one(mandate(A, 1, s, MandateLib.MONTHS_FLAG | 2, 5)));
+        eq(w.dueDay(id, 1), day(2026, 3, 31));
+        eq(w.dueDay(id, 2), day(2026, 5, 31));
+        at(day(2026, 3, 30));
+        vm.prank(A);
+        w.collect(id);
+        eq(w.mandate(id).paid, 1);
+        at(day(2026, 3, 31));
+        vm.prank(A);
+        w.collect(id);
+        eq(w.mandate(id).paid, 2);
+    }
+
     /// The same numbers are asserted by the engine's `batch::mandate` tests: both sides
     /// compute the same due days (the engine logs the contract's, and plans with its own).
     function test_due_days_match_the_engine() public {
