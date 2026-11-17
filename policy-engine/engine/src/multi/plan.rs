@@ -15,10 +15,7 @@
 use crate::batch::abi::pay_chunk_calldata_len;
 use crate::batch::plan::Limits;
 
-#[cfg(test)]
-use super::settings::Method;
-use super::settings::Mode;
-#[cfg(test)]
+use super::settings::{Method, Mode};
 use crate::batch::profile::GasProfile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +100,6 @@ pub struct Decision {
     /// Estimated gas if every payment were sent separately (mode A).
     pub gas_separate: u64,
 }
-
-impl Decision {}
 
 /// Mode B, but the batchable payments don't fit in one transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,13 +193,11 @@ pub enum Verdict {
     Same,
 }
 
-#[cfg(test)]
 /// `payChunk` does a little more than `pay` (the value is summed before paying, a bytes32
 /// and a bool more calldata, a `ChunkPaid` log), and calibration measures `pay`. These are
 /// rounded up from forge's gas report. The live estimate is what gets signed.
 pub const CHUNK_EXTRA_FIXED: u64 = 3_000;
 
-#[cfg(test)]
 pub const CHUNK_EXTRA_PER_PAYEE: u64 = 300;
 
 #[cfg(test)]
@@ -218,8 +211,9 @@ impl Decision {
     }
 }
 
-#[cfg(test)]
 impl Costs {
+    /// A saved gas profile's numbers for `method` (the mode prompt's estimate when the
+    /// BatchPayer isn't deployed yet, D133).
     pub fn from_profile(p: &GasProfile, method: Method, setup_needed: bool) -> Costs {
         let c = match method {
             Method::Contract => &p.batch_payer,

@@ -15,6 +15,29 @@ pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
 /// The shortest policy password the engine accepts (D104), shared so the client checks the same.
 pub const MIN_POLICY_PASSWORD: usize = 4;
 
+/// Most rows one `log` query answers. The answer is also trimmed to fit one line (`MAX_LINE`).
+pub const MAX_LOG_ROWS: u32 = 1000;
+
+/// How a `log` query answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// A JSON array of rows, for showing them (the default).
+    #[default]
+    Rows,
+    /// For saving to a file: `{"format": "csv", "rows": n, "truncated": bool, "csv": "<text>"}`,
+    /// a header row and one line per payment.
+    Csv,
+    /// For saving to a file: `{"format": "json", "rows": n, "truncated": bool, "data": [rows]}`.
+    Json,
+}
+
+impl LogFormat {
+    pub fn is_rows(&self) -> bool {
+        *self == LogFormat::Rows
+    }
+}
+
 /// Client → engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -103,7 +126,8 @@ pub enum Query {
     /// Wallet and payee names with their addresses.
     Directory,
     /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
-    /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
+    /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
+    /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -119,6 +143,8 @@ pub enum Query {
         status: Option<String>,
         #[serde(default)]
         limit: u32,
+        #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
+        format: LogFormat,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },
@@ -410,6 +436,30 @@ pub struct ModeOption {
     pub label: String,
     /// One worked example, so the choice is about outcomes.
     pub example: String,
+    /// What this option would cost these payments (D133). Only on the batching-mode prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<ModeEstimate>,
+}
+
+/// The gas one batching mode would use for the payments in hand, worked out before the card
+/// from the same estimates the card uses. Engine-written; nothing comes from a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeEstimate {
+    /// Transactions this mode sends, the one-time setup included.
+    pub transactions: u32,
+    /// Gas for all of them, setup included. Absent when the batch can't be estimated yet
+    /// (no BatchPayer and no gas profile): it is estimated on the card after the setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gas: Option<u64>,
+    /// The most that gas can cost, in ETH: `gas` x the max fee, as on the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fee_eth: Option<String>,
+    /// Gas of the one-time BatchPayer deploy a first batch needs, if this mode batches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_gas: Option<u64>,
+    /// False when part of `gas` comes from the saved gas profile, not a live estimate.
+    pub live: bool,
 }
 
 /// Built by the engine from resolved data only; no pipeline or model text.

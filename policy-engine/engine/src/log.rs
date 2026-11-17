@@ -7,7 +7,61 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::input::{fmt_eth, fmt_units};
-use crate::storage::{Filter, NodeError, Reader};
+use crate::storage::{Filter, NodeError, Reader, TxRow};
+
+/// The columns of a history export (`query log` with `format: "csv"`, D132).
+pub const CSV_HEADER: &str = "tx_id,occurred_utc,occurred_at,status,chain_id,network,payer_name,payer_address,payee_name,payee_address,tags,amount,asset,tx_hash,block_number,gas_used,gas_cost_wei,total_cost_wei,overridden";
+
+/// History rows as CSV: the header, then one line per payment (`\n` endings, RFC 4180
+/// quoting). Tags are joined with `|`.
+pub fn csv(rows: &[TxRow]) -> String {
+    let mut out = String::with_capacity(64 + rows.len() * 320);
+    out.push_str(CSV_HEADER);
+    out.push('\n');
+    for r in rows {
+        let fields = [
+            r.tx_id.clone(),
+            r.occurred_utc.clone(),
+            r.occurred_at.to_string(),
+            r.status.clone(),
+            r.chain_id.to_string(),
+            r.network_name.clone(),
+            r.payer_wallet_name.clone(),
+            r.payer_address.clone(),
+            r.payee_name.clone().unwrap_or_default(),
+            r.payee_address.clone(),
+            r.tags.join("|"),
+            r.amount_display.clone(),
+            r.asset_type.clone(),
+            r.tx_hash.clone().unwrap_or_default(),
+            r.block_number.map_or_else(String::new, |v| v.to_string()),
+            r.gas_used.map_or_else(String::new, |v| v.to_string()),
+            r.gas_cost_wei.clone().unwrap_or_default(),
+            r.total_cost_wei.clone().unwrap_or_default(),
+            if r.overridden { "true" } else { "false" }.to_string(),
+        ];
+        let line: Vec<String> = fields.iter().map(|f| csv_field(f)).collect();
+        out.push_str(&line.join(","));
+        out.push('\n');
+    }
+    out
+}
+
+/// One CSV field. A field a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab or
+/// carriage return first) gets a leading `'`: payee names and tags can come from documents.
+/// Then RFC 4180 quoting for commas, quotes and line breaks.
+pub fn csv_field(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
 
 /// The daemon's `log` query filters (`query.rs`).
 #[derive(Debug)]
@@ -30,15 +84,7 @@ pub struct LogArgs {
     /// pending, sent, reverted, confirmed, abandoned or dropped.
     pub status: Option<String>,
 
-    /// Show the full row and its attachments for one transaction hash.
-    pub tx: Option<String>,
     pub limit: u32,
-
-    /// One JSON object per row (an array for a list, an object for --tx).
-    pub json: bool,
-
-    /// CSV with a header row.
-    pub csv: bool,
 }
 
 /// `args`' time, status, tag and payee filters as a [`Filter`]; also the daemon's `log` query.
@@ -324,6 +370,18 @@ mod tests {
     use alloy_primitives::{Address, U256};
     use std::path::Path;
     use std::path::PathBuf;
+
+    #[test]
+    fn csv_quotes_and_defuses_formulas() {
+        assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_field("line\nbreak"), "\"line\nbreak\"");
+        assert_eq!(csv_field("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(csv_field("+1"), "'+1");
+        assert_eq!(csv_field("@sum"), "'@sum");
+        assert_eq!(csv_field("0xAbC"), "0xAbC");
+    }
 
     #[test]
     fn summaries_read_as_sentences() {
