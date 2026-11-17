@@ -9,6 +9,8 @@ let state = { conn: "connecting", ready: null, prompt: null, thinking: false, op
 let eventCount = 0;
 let lastUser = "";
 let pendingText = null;
+let pendingN = 0;
+let sayN = 0;
 let workingOpen = true;
 let balances = [];
 const shows = new Map();
@@ -52,7 +54,7 @@ function connectWorker() {
 
 function say(text, files) {
     if (!link) return;
-    const m = { t: "user_text", text };
+    const m = { t: "user_text", text, n: ++sayN };
     const w = currentWallet();
     if (w) m.wallet = w;
     if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
@@ -140,7 +142,9 @@ const STEP_LABEL = {
     "sub:recurring": "Your wallet is checking the recurring payment",
     "sub:status": "Reading your wallet data",
     "sub:history": "Reading your payment history",
-    "sub:insight": "Reading your payment history",
+    "sub:insight": "Working out the answer from your payment history",
+    "sub:activity": "Checking the chain for your transfers",
+    "sub:sequence": "Your wallet is checking each step, in order",
     "sub:config": "Your wallet is checking the change",
     "sub:request": "Your wallet is checking the payment request",
     "sub:wallet": "Preparing to add the wallet",
@@ -151,7 +155,10 @@ const STEP_LABEL = {
 };
 
 function stepLabel(k) {
-    return STEP_LABEL[k] || (k.startsWith("sub:") ? "Your wallet is checking the request" : "Working");
+    if (STEP_LABEL[k]) return STEP_LABEL[k];
+    if (k.startsWith("sub:admin:")) return `Your wallet is handling “${k.slice(10).replace(/_/g, " ")}”`;
+    if (k.startsWith("sub:read:")) return "Reading your wallet data";
+    return k.startsWith("sub:") ? "Your wallet is checking the request" : "Working";
 }
 
 function renderWorking() {
@@ -257,7 +264,7 @@ function apply(ev, replay) {
         if (ev.files && ev.files.length) u.append(el("div", "user-files", "Attached: " + ev.files.join(", ")));
         w.append(u);
         thread.append(w);
-        if (!replay && pendingText === ev.text) {
+        if (!replay && pendingText !== null && (ev.n !== undefined ? ev.n === pendingN : pendingText === ev.text)) {
             pendingText = null;
             ta.value = "";
             attached = [];
@@ -287,6 +294,10 @@ function host(m, replay) {
         thread.append(el("div", "msg note", m.text));
     } else if (m.type === "submitted") {
         shows.set(m.id, m.show || "");
+    } else if (m.type === "networks") {
+        eventCount++;
+        document.getElementById("welcome")?.remove();
+        thread.append(networksCard(state.ready).wrap);
     } else if (m.type === "prompt") {
         eventCount++;
         addPromptCard(m);
@@ -374,6 +385,8 @@ function addDone(m) {
     if (m.ok && show === "status") c = statusCard(m.data);
     else if (m.ok && show === "history") c = historyCard(m.data);
     else if (m.ok && show === "activity") c = activityCard(m.data);
+    else if (m.ok && show === "insight") c = insightCard(m.data);
+    else if (m.ok && show.startsWith("q:")) c = queryCard(show.slice(2), m.data);
     else if (m.ok) c = resultCard(m);
     else c = errorCard(m);
     thread.append(c.wrap);
@@ -425,6 +438,7 @@ function submit() {
     if (!text) return;
     if (!link || state.conn !== "up" || !state.ready) return toastMsg("Not connected to the wallet yet. Your message is kept.");
     pendingText = text;
+    pendingN = sayN + 1;
     renderState();
     say(text, attached);
     // The text stays in the box until the worker confirms it was sent; if not, it is still there.
@@ -506,6 +520,7 @@ const CHIPS = [
     ["History", { send: "Show my last 10 payments" }],
     ["Request money", { fill: "Ask  to pay me  ETH", at: 4 }],
     ["Add payee", { fill: "Add payee  with address ", at: 10 }],
+    ["Commands", { send: "help" }],
 ];
 for (const [label, act] of CHIPS) {
     const b = el("button", "chip", label);

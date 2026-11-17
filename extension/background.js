@@ -181,8 +181,15 @@ function broadcast(msg, role) {
 
 function thinking(on) {
     clearTimeout(thinkTimer);
-    if (on) thinkTimer = setTimeout(() => setState({ thinking: false, steps: [] }), 90000);
+    // A safety net only: the host's `idle` ends a turn. It restarts at every step, so a plan waiting
+    // on approvals, or a local model still thinking, keeps the composer closed.
+    if (on) thinkTimer = setTimeout(() => setState({ thinking: false, steps: [] }), 300000);
     setState({ thinking: on });
+}
+
+/** A provider URL may hold an API key in its path or query: keep only scheme://host[:port] (D125). */
+function hideUrls(text) {
+    return text.replace(/\b(https?:\/\/)([^\s/?#@]*@)?([^\s/?#]+)[^\s]*/gi, "$1$3");
 }
 
 function addStep(key) {
@@ -240,10 +247,12 @@ function onHost(m) {
     } else if (m.type === "stage") {
         if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
+        if (state.thinking) thinking(true);
         setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, at: Date.now() } });
         pushEvent({ t: "host", m });
         openApprove();
     } else if (m.type === "done") {
+        if (state.thinking) thinking(true);
         const closing = state.prompt && state.prompt.re === m.re;
         setState({ prompt: closing || state.prompt ? null : state.prompt, open: false, steps: [] });
         pushEvent({ t: "host", m });
@@ -251,8 +260,9 @@ function onHost(m) {
     } else if (m.type === "idle") {
         thinking(false);
         if (!state.open) setState({ steps: [] });
-    } else if (m.type === "assistant" || m.type === "notice" || m.type === "submitted") {
+    } else if (m.type === "assistant" || m.type === "notice" || m.type === "submitted" || m.type === "networks") {
         if (m.type === "submitted") {
+            if (state.thinking) thinking(true);
             setState({ open: true });
             addStep("sub:" + (m.intent || "request"));
         }
@@ -338,7 +348,7 @@ function onView(role, m) {
             }
             setState({ steps: [] });
             thinking(true);
-            pushEvent({ t: "user", text, files: files.map((f) => f.filename) });
+            pushEvent({ t: "user", text: hideUrls(text), files: files.map((f) => f.filename), n: typeof m.n === "number" ? m.n : undefined });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {
             const id = nid("r");
             if (toHost({ type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit })) {

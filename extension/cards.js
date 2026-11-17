@@ -17,7 +17,119 @@ function resultCard(m) {
         const d = m.data;
         if (d && d.uri) c.body.append(row("Payment link", d.uri, true));
         if (d && d.address && d.name) c.body.append(row(d.name, addrChip(d.address)));
+        if (d && typeof d.tx_hash === "string") c.body.append(txRow(d.tx_hash, net));
+        if (d && Array.isArray(d.steps)) stepLines(c.body, d.steps);
     }
+    return c;
+}
+
+/** A sequence's steps, as the engine answered each one (ENGINE-SOCKET `sequence`). */
+function stepLines(body, steps) {
+    const net = state.ready && state.ready.network;
+    steps.forEach((st, i) => {
+        const line = el("div", "line");
+        line.append(chip(`Step ${i + 1}`, st.ok ? "ok" : "bad"), document.createTextNode(" " + (st.message || st.code || "")));
+        body.append(line);
+        const txs = st.data && Array.isArray(st.data.txs) ? st.data.txs : [];
+        for (const t of txs) if (t.tx_hash) body.append(txRow(t.tx_hash, net));
+    });
+}
+
+/** ETH from an integer count of `unit` (1e9 for gwei, 1e18 for wei), exact, without trailing zeros. */
+function toEth(v, decimals) {
+    let n;
+    try { n = BigInt(typeof v === "number" ? Math.trunc(v) : String(v).trim()); } catch { return null; }
+    const neg = n < 0n;
+    if (neg) n = -n;
+    const base = 10n ** BigInt(decimals);
+    const frac = (n % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+    return `${neg ? "-" : ""}${n / base}${frac ? "." + frac : ""}`;
+}
+
+/** An `insight` answer: `{columns, rows, truncated}`. Amount columns (`*_gwei`, `*_wei`) are shown in ETH. */
+function insightCard(d) {
+    const c = engineCard("Answer from your history");
+    const cols = d && Array.isArray(d.columns) ? d.columns : [];
+    const rows = d && Array.isArray(d.rows) ? d.rows : [];
+    const unit = (col) => (/_gwei$/.test(col) ? 9 : /_wei$/.test(col) ? 18 : 0);
+    const label = (col) => {
+        const u = unit(col);
+        const base = String(col).replace(/_(g)?wei$/, "").replace(/_/g, " ");
+        return u ? `${base} (ETH)` : base;
+    };
+    const cell = (col, v) => {
+        if (v === null || v === undefined) return "-";
+        const u = unit(col);
+        if (u) return toEth(v, u) ?? String(v);
+        return typeof v === "object" ? JSON.stringify(v) : String(v);
+    };
+    if (!rows.length) {
+        c.body.append(el("div", "line muted", "No payments match."));
+    } else if (rows.length === 1 && cols.length === 1) {
+        c.body.append(el("div", "sub", label(cols[0])));
+        c.body.append(el("div", "big", cell(cols[0], rows[0][0])));
+    } else if (rows.length === 1) {
+        cols.forEach((col, i) => c.body.append(row(label(col), cell(col, rows[0][i]), /hash|address/.test(col))));
+    } else {
+        const ul = el("ul", "list");
+        for (const r of rows.slice(0, 200)) {
+            const li = el("li");
+            cols.forEach((col, i) => li.append(row(label(col), cell(col, r[i]), /hash|address/.test(col))));
+            ul.append(li);
+        }
+        c.body.append(ul);
+    }
+    if (d && d.truncated) c.card.append(el("div", "card-foot", "More rows than shown"));
+    return c;
+}
+
+/** A typed command's read (`tx`, `recent`, `responses`, `context`), from the engine's own fields. */
+function queryCard(what, d) {
+    const net = state.ready && state.ready.network;
+    if (what === "tx") {
+        const c = engineCard("Transaction");
+        const t = d && d.transaction;
+        if (!t) { c.body.append(el("div", "line muted", "No payment with that hash.")); return c; }
+        c.body.append(el("div", "line", t.summary || `${orDash(t.amountDisplay)} to ${orDash(t.payeeName || t.payeeAddress)}`));
+        c.body.append(row("Status", statusChip(t.status)), row("When", fmtWhen(t.occurredUtc)));
+        if (t.txHash) c.body.append(txRow(t.txHash, net));
+        for (const a of d.attachments || []) c.body.append(row("Attached", `${a.filename} (${Math.max(1, Math.round((a.size || 0) / 1024))} KB)`));
+        for (const r of d.receipt || []) c.body.append(el("div", "note", r));
+        for (const e of d.node_errors || []) c.body.append(el("div", "note", e.line || e.message));
+        if ((d.same_transaction || []).length) c.body.append(el("div", "note", `${d.same_transaction.length} more payment(s) in the same transaction.`));
+        return c;
+    }
+    if (what === "responses" || what === "recent") {
+        const c = engineCard(what === "responses" ? "The engine's latest answers" : "Latest requests");
+        const list = Array.isArray(d) ? d : [];
+        if (!list.length) { c.body.append(el("div", "line muted", "Nothing yet.")); return c; }
+        const ul = el("ul", "list");
+        for (const r of list) {
+            const li = el("li");
+            const said = r.meta && typeof r.meta["105"] === "string" ? r.meta["105"] : "";
+            li.append(document.createTextNode(r.message || said || r.intent || r.kind || "-"));
+            const when = el("div", "when", r.at_utc || (r.requested_at ? fmtWhen(new Date(r.requested_at * 1000).toISOString()) : ""));
+            if (r.code) when.append(statusChip(r.code));
+            if (r.intent || r.kind) when.append(chip(r.intent || r.kind, "info"));
+            li.append(when);
+            ul.append(li);
+        }
+        c.body.append(ul);
+        return c;
+    }
+    return statusCard(d, "Wallet context");
+}
+
+/** `rpcs`: the pinned networks and their providers, from the engine's latest `ready`. Never a URL. */
+function networksCard(ready) {
+    const c = engineCard("Networks and providers");
+    const nets = ready && Array.isArray(ready.networks) ? ready.networks : [];
+    if (!nets.length) { c.body.append(el("div", "line muted", "Not connected to the wallet yet.")); return c; }
+    for (const n of nets) {
+        const name = n.name === ready.network ? `${n.name} (active)` : n.name;
+        c.body.append(row(name, `${orDash(n.rpc)}${(n.rpcs || []).length > 1 ? ` · also ${n.rpcs.filter((x) => x !== n.rpc).join(", ")}` : ""}`));
+    }
+    c.body.append(el("div", "note", "Switch with `network <name>`; providers with `rpc use <name>`, `rpc add <network> <name> <url>` or `rpc remove <name>`."));
     return c;
 }
 
@@ -32,6 +144,7 @@ function errorCard(m) {
     const c = engineCard("Not completed", chip("Refused", "bad"), true);
     c.body.append(el("div", "line", codeWords(m)));
     if (m.message && !(m.code in CODE_WORDS && m.message === m.code)) c.body.append(el("div", "note", m.message));
+    if (m.data && Array.isArray(m.data.steps)) stepLines(c.body, m.data.steps);
     c.card.append(el("div", "card-foot", m.code));
     return c;
 }
