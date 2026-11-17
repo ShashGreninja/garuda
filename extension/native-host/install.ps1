@@ -1,10 +1,23 @@
 param(
-    [string]$ExtensionId = "efbnkdiacejkfegcmcagkbiaeofljflh",
+    [string]$ExtensionId = "",
     [ValidateSet("setgid", "demo")][string]$Mode = "setgid",
     [string]$Distro = "",
     [string]$HostPath = ""
 )
 $ErrorActionPreference = "Stop"
+
+# The ID Chrome gives the extension is a function of the public `key` in manifest.json: SHA-256 of the
+# DER key, first 16 bytes, each hex digit mapped 0-f to a-p. Deriving it keeps the manifest the one
+# place the ID comes from.
+if (-not $ExtensionId) {
+    $mf = Get-Content -Raw (Join-Path $PSScriptRoot "..\manifest.json") | ConvertFrom-Json
+    if (-not $mf.key) { throw "manifest.json has no key. Pass -ExtensionId (the ID shown in chrome://extensions)." }
+    $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash([Convert]::FromBase64String($mf.key))
+    $hex = -join ($hash[0..15] | ForEach-Object { $_.ToString("x2") })
+    $ExtensionId = -join ($hex.ToCharArray() | ForEach-Object { [char](97 + [Convert]::ToInt32([string]$_, 16)) })
+}
+if ($ExtensionId -notmatch '^[a-p]{32}$') { throw "ExtensionId must be 32 letters a to p" }
+Write-Host "Extension ID: $ExtensionId (from extension/manifest.json; it should match chrome://extensions)"
 
 $dir = Join-Path $env:LOCALAPPDATA "ef-wallet"
 New-Item -ItemType Directory -Force $dir | Out-Null

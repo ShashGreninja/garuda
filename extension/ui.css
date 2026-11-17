@@ -85,6 +85,9 @@ a.link:hover { background-size: 100% 1px; }
 .icon-btn { position: relative; width: 32px; height: 32px; display: inline-grid; place-items: center; border: 1px solid transparent; background: transparent; color: var(--muted); border-radius: var(--r-md); transition: background .12s, color .12s, transform .06s; }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
 .icon-btn:active { transform: scale(.94); }
+.icon-btn.has-chev { width: auto; padding: 0 7px; display: inline-flex; align-items: center; gap: 3px; }
+.icon-btn.has-chev > svg:last-child { transition: transform .2s; }
+.icon-btn.has-chev[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .icon-btn:disabled { opacity: .4; cursor: not-allowed; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after {

@@ -379,14 +379,26 @@ impl std::fmt::Display for Unconfirmed {
 impl std::error::Error for Unconfirmed {}
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
-    let out = Command::new("cast")
-        .args(args)
-        // Every call names the RPC explicitly (cast would otherwise default to localhost),
-        // through the env so a keyed URL stays out of argv.
-        .env("ETH_RPC_URL", &net.rpc_url)
-        .stdin(Stdio::null())
-        .output()
-        .context("running `cast` (is Foundry installed and on PATH?)")?;
+    let run = || {
+        Command::new("cast")
+            .args(args)
+            // Every call names the RPC explicitly (cast would otherwise default to localhost),
+            // through the env so a keyed URL stays out of argv.
+            .env("ETH_RPC_URL", &net.rpc_url)
+            .stdin(Stdio::null())
+            .output()
+            .context("running `cast` (is Foundry installed and on PATH?)")
+    };
+    let mut out = run()?;
+    // E10: a public RPC drops a request now and then. A read is retried once when the node
+    // couldn't be reached; `publish` is never repeated, because the first try may have landed.
+    if !out.status.success()
+        && args.first() != Some(&"publish")
+        && transient(&String::from_utf8_lossy(&out.stderr))
+    {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        out = run()?;
+    }
     if !out.status.success() {
         return Err(read_failed(
             &out,
@@ -395,6 +407,25 @@ fn cast(net: &Network, args: &[&str]) -> Result<Output> {
         ));
     }
     Ok(out)
+}
+
+/// Whether cast's error says the node couldn't be reached (a dropped request or a gateway
+/// error), as opposed to an answer such as a revert or a bad argument.
+fn transient(stderr: &str) -> bool {
+    let e = stderr.to_ascii_lowercase();
+    [
+        "error sending request",
+        "timed out",
+        "connection reset",
+        "connection closed",
+        "connection refused",
+        "502 bad gateway",
+        "503 service",
+        "504 gateway",
+        "status 520",
+    ]
+    .iter()
+    .any(|t| e.contains(t))
 }
 
 fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
@@ -725,6 +756,18 @@ pub fn block_time(net: &Network, n: u64) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_unreachable_node_is_retried() {
+        assert!(super::transient(
+            "Error: error sending request for url (https://rpc/)"
+        ));
+        assert!(super::transient("operation timed out"));
+        assert!(!super::transient(
+            "execution reverted: Ownable: caller is not the owner"
+        ));
+        assert!(!super::transient("invalid address"));
+    }
+
     use super::*;
 
     #[test]

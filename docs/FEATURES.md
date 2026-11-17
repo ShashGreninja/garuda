@@ -36,8 +36,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | One or several recurring payments, collected by payees (EIP-7702) | Live | `recurring` intent; `daemon/recurring.rs` | D85 |
 | One or several recurring payments, paid from a deposit | Live | `recurring` with `method: "batch_payer"`; `daemon/autopay.rs` | Executor key, D87, D88 |
-| Pause, resume, cancel, revoke | Live (typed) / Declared (prompt) | `admin mandate_*` / `mandate` intent | |
-| Fund or withdraw the deposit | Live (typed) / Declared (prompt) | `admin recurring_fund`, `recurring_withdraw` / `deposit` intent | |
+| Pause, resume, cancel, revoke | Live (typed, extension buttons) / Declared (prompt) | `admin mandate_*` / `mandate` intent | Extension: Recurring page, keystore password on a card |
+| Fund or withdraw the deposit | Live (typed, extension buttons) / Declared (prompt) | `admin recurring_fund`, `recurring_withdraw` / `deposit` intent | Extension: Recurring page, keystore password on a card |
 | Tags on recurring payments | Declared | `recurring.tags[]` | INADEQUACIES #55 |
 
 ## Payees, allow-list and caps

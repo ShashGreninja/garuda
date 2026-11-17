@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>EthereumFoundation</title>
+    <title>Raju</title>
     <script src="theme.js"></script>
     <link rel="stylesheet" href="ui.css">
 </head>
@@ -15,11 +15,17 @@
         <aside id="sidebar" class="sidebar" aria-label="Conversations">
             <div class="side-top">
                 <button id="newChat" class="btn primary" type="button"><span id="newChatIcon"></span>New chat</button>
-                <button id="sideClose" class="icon-btn" type="button" aria-label="Close history" data-tip="Close"><svg width="16" height="16" aria-hidden="true"><use href="#close" /></svg></button>
+                <button id="sideClose" class="icon-btn" type="button" aria-label="Close history" data-tip="Close"><svg
+                        width="16" height="16" aria-hidden="true">
+                        <use href="#close" />
+                    </svg></button>
             </div>
             <div class="search">
-                <svg width="15" height="15" aria-hidden="true"><use href="#search" /></svg>
-                <input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off">
+                <svg width="15" height="15" aria-hidden="true">
+                    <use href="#search" />
+                </svg>
+                <input id="search" type="search" placeholder="Search conversations" aria-label="Search conversations"
+                    autocomplete="off">
             </div>
             <div id="sideScroll" class="side-scroll"></div>
         </aside>
@@ -28,20 +34,37 @@
         <div class="main">
             <header class="top">
                 <div class="top-left">
-                    <button id="sideBtn" class="icon-btn" type="button" aria-label="Chat history" aria-expanded="false" data-tip="Chat history"><svg width="18" height="18" aria-hidden="true"><use href="#sidebar" /></svg></button>
+                    <button id="sideBtn" class="icon-btn" type="button" aria-label="Chat history" aria-expanded="false"
+                        data-tip="Chat history"><svg width="18" height="18" aria-hidden="true">
+                            <use href="#sidebar" />
+                        </svg></button>
                 </div>
                 <div class="brand">
-                    <svg aria-hidden="true"><use href="#logo" /></svg>
+                    <svg aria-hidden="true">
+                        <use href="#logo" />
+                    </svg>
                     <div class="brand-text">
-                        <div class="brand-name">EthereumFoundation</div>
+                        <div class="brand-name">Raju</div>
                         <div id="title" class="brand-title">New chat</div>
                     </div>
                 </div>
                 <div class="top-right">
-                    <button id="newBtn" class="icon-btn" type="button" aria-label="New chat" data-tip="New chat"><svg width="18" height="18" aria-hidden="true"><use href="#plus" /></svg></button>
-                    <button id="walletBtn" class="icon-btn" type="button" aria-label="Wallet" aria-expanded="false" data-tip="Wallet"><svg width="18" height="18" aria-hidden="true"><use href="#wallet" /></svg></button>
-                    <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch theme" data-tip="Switch theme"><svg width="18" height="18" aria-hidden="true"><use href="#moon" /></svg></button>
-                    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" data-tip="Settings"><svg width="18" height="18" aria-hidden="true"><use href="#sliders" /></svg></button>
+                    <button id="newBtn" class="icon-btn" type="button" aria-label="New chat" data-tip="New chat"><svg
+                            width="18" height="18" aria-hidden="true">
+                            <use href="#plus" />
+                        </svg></button>
+                    <button id="walletBtn" class="icon-btn" type="button" aria-label="Wallet" aria-expanded="false"
+                        data-tip="Wallet"><svg width="18" height="18" aria-hidden="true">
+                            <use href="#wallet" />
+                        </svg></button>
+                    <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch theme"
+                        data-tip="Switch theme"><svg width="18" height="18" aria-hidden="true">
+                            <use href="#moon" />
+                        </svg></button>
+                    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings"
+                        data-tip="Settings"><svg width="18" height="18" aria-hidden="true">
+                            <use href="#sliders" />
+                        </svg></button>
                 </div>
             </header>
 
@@ -55,33 +78,47 @@
             <main id="scroller" class="scroller">
                 <div id="thread" class="thread" aria-live="polite"></div>
             </main>
-            <button id="toBottom" class="to-bottom" type="button" hidden><svg width="14" height="14" aria-hidden="true"><use href="#arrowdown" /></svg>Latest</button>
+            <button id="toBottom" class="to-bottom" type="button" hidden><svg width="14" height="14" aria-hidden="true">
+                    <use href="#arrowdown" />
+                </svg>Latest</button>
 
             <footer class="composer">
                 <div id="files" class="files" hidden></div>
                 <div id="chips" class="chips"></div>
                 <form id="form" autocomplete="off">
                     <div class="box">
-                        <textarea id="ask" rows="1" placeholder="Pay parth 0.01 for rent" aria-label="Message" maxlength="1000"></textarea>
+                        <textarea id="ask" rows="1" placeholder="Pay parth 0.01 for rent" aria-label="Message"
+                            maxlength="1000"></textarea>
                         <div class="box-row">
                             <div>
-                                <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a document" data-tip="Attach a document"><svg width="18" height="18" aria-hidden="true"><use href="#clip" /></svg></button>
+                                <button id="attachBtn" class="icon-btn" type="button" aria-label="Attach a document"
+                                    data-tip="Attach a document"><svg width="18" height="18" aria-hidden="true">
+                                        <use href="#clip" />
+                                    </svg></button>
                                 <input id="file" type="file" multiple hidden>
                             </div>
                             <div class="box-row">
-                                <span class="hint" title="Enter sends. Shift+Enter starts a new line.">↵ send · ⇧↵ new line</span>
-                                <button id="send" class="send" type="submit" aria-label="Send" data-tip="Send"><svg width="17" height="17" aria-hidden="true"><use href="#send" /></svg></button>
+                                <span class="hint" title="Enter sends. Shift+Enter starts a new line.">↵ send · ⇧↵ new
+                                    line</span>
+                                <button id="send" class="send" type="submit" aria-label="Send" data-tip="Send"><svg
+                                        width="17" height="17" aria-hidden="true">
+                                        <use href="#send" />
+                                    </svg></button>
                             </div>
                         </div>
                     </div>
                 </form>
-                <div class="consent">Your text and payee names go to the model. Your wallet checks every payment, not the assistant.</div>
+                <div class="consent">Your text and payee names go to the model. Your wallet checks every payment, not
+                    the assistant.</div>
             </footer>
 
             <nav id="menuNav" class="menu" hidden>
                 <div class="menu-top">
                     <div class="tabs" id="tabs" role="tablist"></div>
-                    <button id="menuClose" class="icon-btn" type="button" aria-label="Back to chat" data-tip="Back to chat"><svg width="16" height="16" aria-hidden="true"><use href="#close" /></svg></button>
+                    <button id="menuClose" class="icon-btn" type="button" aria-label="Back to chat"
+                        data-tip="Back to chat"><svg width="16" height="16" aria-hidden="true">
+                            <use href="#close" />
+                        </svg></button>
                 </div>
                 <div id="menuBody" class="menu-body"></div>
             </nav>

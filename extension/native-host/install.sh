@@ -3,11 +3,18 @@
 # (in WSL it runs install.ps1 so Windows Chrome launches the host through wsl.exe).
 #   setgid: extension/native-host/install.sh [--mode setgid] [--host /usr/local/bin/wallet-host]
 #   demo:   extension/native-host/install.sh --mode demo [--host ~/wallet-host]
-# Options: --id <extension id> (default: the ID fixed by the manifest key), --browser chrome|chromium|brave,
+# Options: --id <extension id> (default: derived from the `key` in extension/manifest.json), --browser chrome|chromium|brave,
 #          --local-model <ollama tag> (answer with that local model when Groq's quota is used up, D128)
 set -euo pipefail
 
-ID=efbnkdiacejkfegcmcagkbiaeofljflh
+# The ID Chrome gives the extension is a function of the public `key` in manifest.json: SHA-256 of
+# the DER key, first 16 bytes, each hex digit mapped 0-f to a-p. Deriving it here keeps the manifest
+# the one place the ID comes from, so the host's allowed_origins can't drift from it.
+HERE=$(dirname "$(readlink -f "$0")")
+ID=""
+if KEY=$(sed -n 's/.*"key": *"\([^"]*\)".*/\1/p' "$HERE/../manifest.json" 2>/dev/null) && [[ -n $KEY ]]; then
+  ID=$(printf '%s' "$KEY" | base64 -d 2>/dev/null | sha256sum | head -c 32 | tr '0-9a-f' 'a-p')
+fi
 MODE=setgid
 HOSTBIN=""
 BROWSER=chrome
@@ -22,7 +29,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument $1" >&2; exit 1 ;;
   esac
 done
-[[ $ID =~ ^[a-p]{32}$ ]] || { echo "--id is a Chrome extension ID: 32 letters a to p" >&2; exit 1; }
+[[ $ID =~ ^[a-p]{32}$ ]] || { echo "No extension ID: manifest.json has no usable \`key\`. Pass --id (32 letters a to p), the ID shown in chrome://extensions." >&2; exit 1; }
+echo "Extension ID: $ID (from extension/manifest.json; it should match chrome://extensions)"
 
 if [[ -n $LOCAL ]]; then
   [[ $LOCAL =~ ^[A-Za-z0-9._:/-]{1,128}$ ]] || { echo "--local-model is an ollama tag, like qwen2.5:7b-instruct" >&2; exit 1; }

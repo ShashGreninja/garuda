@@ -54,7 +54,7 @@ function insightCard(d) {
     const unit = (col) => (/_gwei$/.test(col) ? 9 : /_wei$/.test(col) ? 18 : 0);
     const label = (col) => {
         const u = unit(col);
-        const base = String(col).replace(/_(g)?wei$/, "").replace(/_/g, " ");
+        const base = nice(String(col).replace(/_(g)?wei$/, ""));
         return u ? `${base} (ETH)` : base;
     };
     const cell = (col, v) => {
@@ -218,6 +218,13 @@ function meter(cap, used) {
     return m;
 }
 
+const ACRONYMS = { id: "ID", rpc: "RPC", eth: "ETH", ens: "ENS", tx: "Tx", url: "URL", sql: "SQL", gwei: "Gwei", wei: "Wei", utc: "UTC", api: "API" };
+
+/** A field name for people: `access_mode` becomes "Access Mode", `rpc` becomes "RPC". */
+function nice(k) {
+    return String(k).replace(/_/g, " ").trim().split(/\s+/).map((w) => ACRONYMS[w.toLowerCase()] || w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
 function statusCard(data, title) {
     const c = engineCard(title || "Wallet status");
     if (!data || typeof data !== "object") {
@@ -225,7 +232,7 @@ function statusCard(data, title) {
         return c;
     }
     for (const [k, v] of Object.entries(data)) {
-        if (Object.keys(data).length > 1) c.body.append(el("div", "sub", k));
+        if (Object.keys(data).length > 1) c.body.append(el("div", "sub", nice(k)));
         section(c.body, k, v);
     }
     return c;
@@ -284,7 +291,7 @@ function section(body, k, v) {
             for (const w of x.warnings || []) body.append(el("div", "note", w));
         }
     } else if (v && typeof v === "object" && !Array.isArray(v)) {
-        for (const [a, b] of Object.entries(v)) body.append(row(a, typeof b === "object" ? "…" : b));
+        for (const [a, b] of Object.entries(v)) body.append(row(nice(a), typeof b === "object" ? "…" : b));
     } else if (Array.isArray(v)) {
         body.append(el("div", "line", `${v.length} entries`));
     } else {

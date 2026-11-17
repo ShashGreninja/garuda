@@ -91,6 +91,9 @@ struct Shared {
     child_re: Option<(String, bool)>,
     /// The pipeline's open condition reads: engine id -> (its id, what it reads).
     conds: HashMap<String, (String, Value)>,
+    /// A tier 2 op waiting for the user's yes in the approval window: (the host's prompt id, the
+    /// browser's id for the action, the op). Nothing is sent to the engine until the answer.
+    held: Option<(String, String, Value)>,
 }
 
 /// `$XDG_STATE_HOME/ef-wallet/wallet-host.log`, else `~/.local/state/ef-wallet/wallet-host.log`:
@@ -429,6 +432,17 @@ fn plain_name(x: &str, spaces: bool) -> bool {
         })
 }
 
+/// A cap typed in a form: an ETH amount, or (when `none_ok`) the word `none` to remove it. Blank
+/// means "not given".
+fn cap_arg(v: &Value, none_ok: bool) -> Result<Option<String>, &'static str> {
+    match v.as_str().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some("none") if none_ok => Ok(Some("none".into())),
+        Some(x) if eth_text(x) => Ok(Some(x.to_string())),
+        _ => Err("a cap is an amount such as 0.5"),
+    }
+}
+
 /// The menu's buttons. Each one is a fixed template the host fills from validated fields, so the
 /// browser still can't write an intent: it names an action and its one or two arguments.
 fn action_request(m: &Value) -> Result<Value, &'static str> {
@@ -465,12 +479,211 @@ fn action_request(m: &Value) -> Result<Value, &'static str> {
             Ok(v)
         }
         "wallet_add" => Ok(json!({"intent":"wallet","action":"add","name":name("name", false)?})),
+        "payee_add" => {
+            let addr = m["args"]["address"]
+                .as_str()
+                .map(str::trim)
+                .filter(|a| {
+                    a.len() == 42
+                        && a.starts_with("0x")
+                        && a[2..].bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .ok_or("that isn't an address: 0x and 40 hex characters")?;
+            let mut c = json!({"change":"payee_add","name":name("name", true)?,"address":addr});
+            for k in ["tx_cap", "weekly_cap"] {
+                if let Some(v) = cap_arg(&m["args"][k], false)? {
+                    c[k] = json!(v);
+                }
+            }
+            Ok(json!({"intent":"config","changes":[c]}))
+        }
+        "payee_set_cap" => {
+            let mut c = json!({"change":"payee_set_cap","name":name("name", true)?});
+            let mut any = false;
+            for k in ["tx_cap", "weekly_cap"] {
+                if let Some(v) = cap_arg(&m["args"][k], true)? {
+                    c[k] = json!(v);
+                    any = true;
+                }
+            }
+            if !any {
+                return Err("enter a cap to change");
+            }
+            Ok(json!({"intent":"config","changes":[c]}))
+        }
         "payee_remove" => Ok(json!({
             "intent":"config",
             "changes":[{"change":"payee_remove","name":name("name", true)?}]
         })),
         _ => Err("unknown action"),
     }
+}
+
+/// An ETH amount typed in a form: digits with at most one `.` and 18 decimals, never empty or zero-length.
+fn eth_text(s: &str) -> bool {
+    let mut parts = s.splitn(2, '.');
+    let whole = parts.next().unwrap_or("");
+    let frac = parts.next();
+    !whole.is_empty()
+        && whole.len() <= 12
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && frac
+            .is_none_or(|f| !f.is_empty() && f.len() <= 18 && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The menu's admin buttons (tier 2 and 3). Like `action_request`, each is a fixed template: the page
+/// names an action and its fields, the host builds the op. Every op here is one the engine itself
+/// answers with the policy password or an approval card (or, for `rpc_use`, one that only picks an
+/// already-added provider), so a button can never act without the user's say-so in the approval
+/// window. The ops that would run with no prompt at all (watchdog, rpc_remove, tag_remove) are held
+/// by the host until the user confirms them there (`confirm_text`).
+/// `Ok(None)` means the action isn't an admin one.
+///
+/// Tier 2 ops (`confirm_text` is `Some`) have no engine prompt, so the host holds them until the
+/// user says yes in the approval window.
+fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
+    let a = &m["args"];
+    let wallet = || -> Result<String, &'static str> {
+        a["payer"]
+            .as_str()
+            .map(str::trim)
+            .filter(|x| plain_name(x, false))
+            .map(str::to_string)
+            .ok_or("that wallet name isn't valid")
+    };
+    let id = || -> Result<u64, &'static str> {
+        a["id"]
+            .as_u64()
+            .filter(|n| (1..=1_000_000_000).contains(n))
+            .ok_or("that mandate number isn't valid")
+    };
+    let amount = |k: &str| -> Result<String, &'static str> {
+        match a[k].as_str().map(str::trim) {
+            None | Some("") => Ok(String::new()),
+            Some(x) if eth_text(x) => Ok(x.to_string()),
+            _ => Err("that amount isn't valid"),
+        }
+    };
+    let op = match m["action"].as_str().unwrap_or("") {
+        "mandate_pause" => json!({"op":"mandate_pause","payer":wallet()?,"id":id()?}),
+        "mandate_resume" => json!({
+            "op":"mandate_resume","payer":wallet()?,"id":id()?,
+            "pay_missed":a["pay_missed"].as_bool().unwrap_or(false)
+        }),
+        "mandate_cancel" => json!({"op":"mandate_cancel","payer":wallet()?,"id":id()?}),
+        "mandate_revoke" => json!({"op":"mandate_revoke","payer":wallet()?}),
+        "recurring_fund" => {
+            let (deposit, gas) = (amount("deposit")?, amount("gas")?);
+            if deposit.is_empty() && gas.is_empty() {
+                return Err("enter an amount to add");
+            }
+            json!({"op":"recurring_fund","payer":wallet()?,"deposit":deposit,"gas":gas})
+        }
+        "recurring_withdraw" => {
+            let amt = amount("amount")?;
+            let mut v = json!({
+                "op":"recurring_withdraw","payer":wallet()?,
+                "sweep_gas":a["sweep_gas"].as_bool().unwrap_or(false)
+            });
+            if !amt.is_empty() {
+                v["amount"] = json!(amt);
+            }
+            v
+        }
+        "recurring_rotate" => json!({"op":"recurring_rotate","payer":wallet()?}),
+        "clear_pending" => json!({"op":"clear_pending"}),
+        "watchdog" => json!({"op":"watchdog","on":a["on"].as_bool().ok_or("say on or off")?}),
+        "tag_remove" => {
+            let name = a["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|x| plain_name(x, true))
+                .ok_or("that tag name isn't valid")?;
+            json!({"op":"tag_remove","name":name})
+        }
+        "rpc_remove" => {
+            let name = a["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|x| plain_name(x, false))
+                .ok_or("that provider name isn't valid")?;
+            let mut v = json!({"op":"rpc_remove","name":name});
+            if let Some(n) = a["network"].as_str() {
+                if !NETWORKS.contains(&n) {
+                    return Err("that network isn't one of the pinned ones");
+                }
+                v["network"] = json!(n);
+            }
+            v
+        }
+        "batch_mode" => {
+            let mode = a["mode"]
+                .as_str()
+                .filter(|x| matches!(*x, "A" | "B" | "B.1" | "B.2"))
+                .ok_or("that batching mode isn't valid")?;
+            json!({"op":"batch_mode","mode":mode})
+        }
+        "rpc_use" => {
+            let name = a["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|x| plain_name(x, false))
+                .ok_or("that provider name isn't valid")?;
+            let mut v = json!({"op":"rpc_use","name":name});
+            if let Some(n) = a["network"].as_str() {
+                if !NETWORKS.contains(&n) {
+                    return Err("that network isn't one of the pinned ones");
+                }
+                v["network"] = json!(n);
+            }
+            v
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(op))
+}
+
+/// The sentence the approval window shows for a tier 2 op, built here from validated fields and
+/// never taken from the page. `None`: the engine asks for this op itself, so the host doesn't.
+fn confirm_text(op: &Value) -> Option<String> {
+    let name = op["name"].as_str().unwrap_or("");
+    match op["op"].as_str()? {
+        "watchdog" if op["on"] == true => Some("Turn the stuck-payment watchdog on.".into()),
+        "watchdog" => Some(
+            "Turn the stuck-payment watchdog off. A stuck payment will no longer bring up a question."
+                .into(),
+        ),
+        "tag_remove" => Some(format!(
+            "Hide the tag \"{name}\" from new payments. Past payments keep it."
+        )),
+        "rpc_remove" => Some(format!(
+            "Remove the RPC provider \"{name}\" from {}.",
+            op["network"].as_str().unwrap_or("the active network")
+        )),
+        _ => None,
+    }
+}
+
+/// Hold a tier 2 op and ask the user in the approval window. It is the connection's single open
+/// request, so nothing else starts meanwhile; the engine hears of it only after a yes.
+fn hold_open(s: &mut Shared, re: &str, op: Value, text: String) {
+    s.n += 1;
+    let id = format!("c{}", s.n);
+    s.busy = Some(id.clone());
+    let name = op["op"].as_str().unwrap_or("").to_string();
+    log(&format!(
+        "holding admin {} for a confirmation",
+        clip(&name, 32)
+    ));
+    to_chrome(
+        &json!({"type":"submitted","re":re,"id":id,"intent":format!("admin:{name}"),"show":null}),
+    );
+    to_chrome(&json!({
+        "type":"prompt","id":id,"re":id,
+        "prompt":{"kind":"confirm","lines":[{"text":text,"needs_password":false}]}
+    }));
+    s.prompts.insert(id.clone());
+    s.held = Some((id, re.to_string(), op));
 }
 
 const MAX_ATTACH_FILES: usize = 8;
@@ -1078,6 +1291,21 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
         }
         "answer" => {
             let re = m["re"].as_str().unwrap_or("").to_string();
+            if s.held.as_ref().is_some_and(|h| h.0 == re) {
+                // The host's own confirmation: a yes releases the op, anything else drops it.
+                let (hid, browser_re, op) = s.held.take().unwrap_or_default();
+                s.prompts.remove(&re);
+                s.busy = None;
+                if m["answer"]["kind"] == "yes" {
+                    admin_open(&mut s, &browser_re, op);
+                } else {
+                    to_chrome(&json!({
+                        "type":"done","re":hid,"ok":false,"code":"declined",
+                        "message":"Cancelled. Nothing was changed."
+                    }));
+                }
+                return Ok(());
+            }
             if !s.prompts.contains(&re) {
                 wipe(&mut m);
                 notice(&id, "There is no open question with that id.");
@@ -1099,6 +1327,26 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 notice(&id, "Finish what is open first.");
                 return Ok(());
             }
+            match admin_action(&m) {
+                Ok(Some(op)) if confirm_text(&op).is_some() => {
+                    let text = confirm_text(&op).unwrap_or_default();
+                    hold_open(&mut s, &id, op, text);
+                    return Ok(());
+                }
+                Ok(Some(op)) => {
+                    log(&format!(
+                        "admin {} -> engine (button)",
+                        clip(op["op"].as_str().unwrap_or(""), 32)
+                    ));
+                    admin_open(&mut s, &id, op);
+                    return Ok(());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    notice(&id, e);
+                    return Ok(());
+                }
+            }
             let req = match action_request(&m) {
                 Ok(r) => r,
                 Err(e) => {
@@ -1112,23 +1360,9 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             };
             submit_open(&mut s, &id, request, intent, None);
         }
-        // Admin ops from the page go to the engine as they are (D123, superseding D119's ban).
-        "admin" => {
-            if s.busy.is_some() || s.turn {
-                notice(&id, "Finish what is open first.");
-                return Ok(());
-            }
-            match admin_op(&m) {
-                Ok(op) => {
-                    log(&format!(
-                        "admin {} -> engine",
-                        clip(op["op"].as_str().unwrap_or(""), 32)
-                    ));
-                    admin_open(&mut s, &id, op);
-                }
-                Err(e) => notice(&id, e),
-            }
-        }
+        // The page no longer sends a raw op (closes #74/#75): its buttons send an `action`, and
+        // `admin_action` fills the op. Typed admin commands still come from the pipeline.
+        "admin" => notice(&id, "Use the menu's buttons or type the command."),
         "read" => {
             let req = match read_request(&m) {
                 Ok(r) => r,
@@ -1216,6 +1450,7 @@ fn run() -> anyhow::Result<String> {
         turn: false,
         child_re: None,
         conds: HashMap::new(),
+        held: None,
     }));
 
     let sh_engine = sh.clone();
@@ -1272,6 +1507,92 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admin_buttons_are_fixed_templates() {
+        let a = |v: Value| admin_action(&v);
+        assert_eq!(
+            a(json!({"action":"mandate_pause","args":{"payer":"savings","id":3}})).unwrap(),
+            Some(json!({"op":"mandate_pause","payer":"savings","id":3}))
+        );
+        assert_eq!(
+            a(json!({"action":"mandate_resume","args":{"payer":"savings","id":3,"pay_missed":true}}))
+                .unwrap()
+                .unwrap()["pay_missed"],
+            json!(true)
+        );
+        assert!(a(json!({"action":"mandate_pause","args":{"payer":"savings","id":0}})).is_err());
+        assert!(a(json!({"action":"mandate_cancel","args":{"payer":"a b","id":1}})).is_err());
+        assert_eq!(
+            a(json!({"action":"mandate_revoke","args":{"payer":"savings"}})).unwrap(),
+            Some(json!({"op":"mandate_revoke","payer":"savings"}))
+        );
+        let fund = a(json!({"action":"recurring_fund","args":{"payer":"savings","deposit":"0.5"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fund["deposit"], json!("0.5"));
+        assert_eq!(fund["gas"], json!(""));
+        assert!(a(json!({"action":"recurring_fund","args":{"payer":"savings"}})).is_err());
+        assert!(
+            a(json!({"action":"recurring_fund","args":{"payer":"savings","gas":"1e3"}})).is_err()
+        );
+        let all = a(json!({"action":"recurring_withdraw","args":{"payer":"savings"}}))
+            .unwrap()
+            .unwrap();
+        assert!(all.get("amount").is_none());
+        assert!(
+            a(json!({"action":"recurring_withdraw","args":{"payer":"savings","amount":"-1"}}))
+                .is_err()
+        );
+        assert!(a(json!({"action":"batch_mode","args":{"mode":"B.2"}})).is_ok());
+        assert!(a(json!({"action":"batch_mode","args":{"mode":"C"}})).is_err());
+        assert!(
+            a(json!({"action":"rpc_use","args":{"name":"bordel","network":"mainnet"}})).is_err()
+        );
+        // ops with no engine prompt are held for the host's own confirmation
+        for (act, args) in [
+            ("watchdog", json!({"on":false})),
+            ("tag_remove", json!({"name":"old tag"})),
+            ("rpc_remove", json!({"name":"mine","network":"sepolia"})),
+        ] {
+            let op = a(json!({"action":act,"args":args})).unwrap().unwrap();
+            assert!(confirm_text(&op).is_some(), "{act}");
+        }
+        assert!(a(json!({"action":"watchdog","args":{}})).is_err());
+        assert!(a(json!({"action":"tag_remove","args":{"name":"a;b"}})).is_err());
+        // ops the engine prompts for are not held twice
+        let op = a(json!({"action":"mandate_pause","args":{"payer":"savings","id":3}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(confirm_text(&op), None);
+        // not buttons at all
+        for op in ["password_set", "pipeline_allow", "calibrate"] {
+            assert_eq!(a(json!({"action":op,"args":{}})).unwrap(), None);
+        }
+        assert_eq!(a(json!({"action":"payee_remove","args":{}})).unwrap(), None);
+    }
+
+    #[test]
+    fn payee_buttons_are_fixed_templates() {
+        let a = |v: Value| action_request(&v);
+        let addr = "0x00000000000000000000000000000000000000a1";
+        let add = a(json!({"action":"payee_add","args":{"name":"rahul k","address":addr,"weekly_cap":"0.5"}})).unwrap();
+        assert_eq!(add["changes"][0]["address"], json!(addr));
+        assert_eq!(add["changes"][0]["weekly_cap"], json!("0.5"));
+        assert!(add["changes"][0].get("tx_cap").is_none());
+        assert!(a(json!({"action":"payee_add","args":{"name":"x","address":"0x12"}})).is_err());
+        assert!(a(
+            json!({"action":"payee_add","args":{"name":"x","address":addr,"tx_cap":"none"}})
+        )
+        .is_err());
+        let cap =
+            a(json!({"action":"payee_set_cap","args":{"name":"bob","tx_cap":"none"}})).unwrap();
+        assert_eq!(cap["changes"][0]["tx_cap"], json!("none"));
+        assert!(a(json!({"action":"payee_set_cap","args":{"name":"bob"}})).is_err());
+        assert!(
+            a(json!({"action":"payee_set_cap","args":{"name":"bob","weekly_cap":"-1"}})).is_err()
+        );
+    }
 
     #[test]
     fn admin_ops_are_checked_for_shape_only() {

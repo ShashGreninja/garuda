@@ -18,7 +18,7 @@
         retry: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
         trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/>',
         edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/>',
-        down: '<path d="M6 9l6 6 6-6"/>',
+        chevdown: '<path d="M6 9l6 6 6-6"/>',
         right: '<path d="M9 6l6 6-6 6"/>',
         close: '<path d="M6 6l12 12M18 6L6 18"/>',
         shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>',

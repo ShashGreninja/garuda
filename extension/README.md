@@ -17,7 +17,7 @@ Chrome side panel for the policy-engine wallet. It talks to `engine.sock` throug
    - **Demo (no root):** `cp bridge/target/release/wallet-host ~/wallet-host` and
      `cp ../extension/native-host/mock_pipeline.py ~/mock_pipeline.py`, then keep `bash scripts/demo.sh` running.
    - The model key goes in `~/.config/ef-wallet/groq_key` (or `GROQ_API_KEY`). Only the host reads it.
-2. Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/`. The manifest pins the extension ID to `efbnkdiacejkfegcmcagkbiaeofljflh`.
+2. Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/`. The manifest's `key` pins the extension ID, so it is the same on every machine. The install scripts derive the ID from that key; `chrome://extensions` should show `efbnkdiacejkfegcmcagkbiaeofljflh`.
 3. Register the host, from the repo root (in WSL on Windows):
    ```bash
    extension/native-host/install.sh --mode setgid

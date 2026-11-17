@@ -103,7 +103,7 @@ function renderState() {
         net.type = "button";
         net.title = `chain ${r.chain_id}, provider ${r.rpc}. Click to switch network or provider.`;
         net.setAttribute("aria-haspopup", "menu");
-        net.append(document.createTextNode(`${r.network} · ${r.rpc}`), icon("down", 12));
+        net.append(document.createTextNode(`${r.network} · ${r.rpc}`), icon("chevdown", 12));
         net.onclick = () => networkMenu(net);
         ctx.append(net);
         ctx.append(walletPicker());
@@ -164,7 +164,7 @@ function networkMenu(anchor) {
         row.append(el("span", "grow", n.name + (isCur ? " (current)" : "")));
         if (rpcs.length > 1) {
             row.setAttribute("aria-expanded", "false");
-            row.append(icon("down", 12));
+            row.append(icon("chevdown", 12));
             const sub = el("div", "net-sub");
             for (const p of rpcs) {
                 const cur = isCur && p === r.rpc;
@@ -246,7 +246,7 @@ function renderWorking() {
     head.type = "button";
     head.setAttribute("aria-expanded", String(workingOpen));
     head.append(state.prompt ? el("span", "pause") : el("span", "spin"), el("span", "grow", workingOpen ? "Working on this" : stepLabel(keys[keys.length - 1])));
-    const chev = icon("down", 16);
+    const chev = icon("chevdown", 16);
     chev.classList.add("chev");
     head.append(chev);
     head.onclick = () => { workingOpen = !workingOpen; renderWorking(); };
@@ -675,7 +675,7 @@ function walletPicker() {
     const bal = balances.find((x) => x.name === name);
     b.append(icon("wallet", 13), el("span", "wp-name", name ? short(name) : "No wallet"));
     if (bal) b.append(el("span", "wp-bal", `${orDash(bal.balance_eth).slice(0, 8)} ETH`));
-    b.append(icon("down", 13));
+    b.append(icon("chevdown", 13));
     b.onclick = () => (walletPop ? closeWalletPop() : openWalletPop(b));
     return b;
 }

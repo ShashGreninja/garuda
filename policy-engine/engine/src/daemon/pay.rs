@@ -56,6 +56,26 @@ pub fn run(
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
     }
+    // E11: a payment over its cap asks for the policy password, so fail first when the wallet
+    // plainly can't cover it. A balance that can't be read here is left to the preflight below.
+    if txs.iter().any(|t| !caps::breaches(t).is_empty()) {
+        let total = txs
+            .iter()
+            .fold(U256::ZERO, |a, t| a.saturating_add(t.amount_wei));
+        if let Ok(balance) = cast::balance(&ctx.net, payer.address)
+            && balance < total
+        {
+            return Err(stop(
+                "preflight_failed",
+                format!(
+                    "insufficient funds: \"{}\" has {} ETH, but these payments need {} ETH before gas",
+                    payer.name,
+                    fmt_eth(balance),
+                    fmt_eth(total)
+                ),
+            ));
+        }
+    }
     override_caps(c, re, &mut store, &mut txs)?;
     let mut picks = tags::defaults(&history, &txs, &req.tags)?;
 
