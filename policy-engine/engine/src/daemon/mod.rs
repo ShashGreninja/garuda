@@ -676,6 +676,47 @@ pub fn policy_password(
     policy_password_with(c, re, store, reason, details, None)
 }
 
+/// Asks how to send, before the card (D123), and returns the `code` picked. A one-off pick
+/// needs no password; one to remember is saved by `save` once the policy password is right,
+/// like `batch mode` (D47).
+pub fn choose_mode(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    (title, options): (&str, Vec<engine_proto::ModeOption>),
+    saved: Option<String>,
+    save: impl FnOnce(&str) -> anyhow::Result<()>,
+) -> Result<String, Stop> {
+    let prompt = Prompt::Mode {
+        title: title.into(),
+        options: options.clone(),
+        saved: saved.clone(),
+    };
+    let (choice, remember) = match c.ask(re, prompt)? {
+        Answer::Choice { choice, remember } => (choice, remember),
+        _ => return Err(stop("declined", "the user cancelled")),
+    };
+    let Some(o) = options.iter().find(|o| o.code == choice) else {
+        return Err(stop(
+            "bad_request",
+            format!("{choice:?} is not one of the choices"),
+        ));
+    };
+    if remember && saved.as_deref() != Some(choice.as_str()) {
+        let reason = format!("save the default: {}", title.to_lowercase());
+        policy_password(
+            c,
+            re,
+            store,
+            &reason,
+            vec![o.label.clone(), o.example.clone()],
+        )?;
+        save(&choice)?;
+        store.save()?;
+    }
+    Ok(choice)
+}
+
 /// `policy_password`, with the payment the password unlocks shown beside it (D117).
 pub fn policy_password_with(
     c: &mut Conn,
@@ -806,24 +847,69 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             ));
         }
         Admin::BatchMode { mode } => {
-            let m = Mode::ALL
-                .into_iter()
-                .find(|m| m.code().eq_ignore_ascii_case(mode.trim()))
-                .ok_or_else(|| stop("bad_request", "the modes are A, B, B.1 and B.2"))?;
+            // `ask`: no saved mode, so the mode popup asks before each card (D127).
+            let m = match mode.trim() {
+                m if m.eq_ignore_ascii_case("ask") => None,
+                m => Some(
+                    (Mode::ALL.into_iter())
+                        .find(|x| x.code().eq_ignore_ascii_case(m))
+                        .ok_or_else(|| {
+                            stop("bad_request", "the modes are A, B, B.1, B.2 and ask")
+                        })?,
+                ),
+            };
             // What fails together is the user's choice: never changed without the password.
+            let details = m.map_or_else(
+                || vec!["Ask before each payment to several payees".into()],
+                |m| vec![m.label().into(), m.example().into()],
+            );
+            policy_password(c, re, &mut store, "change the batching mode", details)?;
+            let path = settings::path_for(&ctx.store_path);
+            let mut s = Settings::load(&path)?;
+            s.mode = m;
+            s.save(&path)?;
+            store.save()?;
+            return Ok((
+                m.map_or("batching mode: asked each time".into(), |m| {
+                    format!("batching mode is {}", m.label())
+                }),
+                Value::Null,
+            ));
+        }
+        Admin::RecurringMethod { method } => {
+            let code = match method.trim().to_ascii_lowercase().as_str() {
+                "ask" => None,
+                c @ ("7702" | "batch_payer") => Some(c.to_string()),
+                _ => {
+                    return Err(stop(
+                        "bad_request",
+                        "the methods are 7702, batch_payer and ask",
+                    ));
+                }
+            };
+            let detail = match code.as_deref() {
+                Some("7702") => "Each payee collects (EIP-7702)",
+                Some(_) => "Paid from a deposit (BatchPayer)",
+                None => "Ask before each recurring schedule",
+            };
             policy_password(
                 c,
                 re,
                 &mut store,
-                "change the batching mode",
-                vec![m.label().into(), m.example().into()],
+                "change the recurring method",
+                vec![detail.into()],
             )?;
             let path = settings::path_for(&ctx.store_path);
             let mut s = Settings::load(&path)?;
-            s.mode = Some(m);
+            s.recurring = code.clone();
             s.save(&path)?;
             store.save()?;
-            return Ok((format!("batching mode is {}", m.label()), Value::Null));
+            return Ok((
+                code.map_or("recurring method: asked each time".into(), |c| {
+                    format!("recurring method is {c}")
+                }),
+                Value::Null,
+            ));
         }
         Admin::MandatePause { payer, id } => {
             return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Pause(id));

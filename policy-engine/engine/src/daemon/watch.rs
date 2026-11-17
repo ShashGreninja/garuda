@@ -36,7 +36,7 @@ pub enum Waited {
 }
 
 fn gwei(w: U256) -> String {
-    format!("{} gwei", fmt_eth(w * U256::from(1_000_000_000u64)))
+    format!("{} gwei", crate::input::fmt_gwei(w))
 }
 
 /// Waits for the transaction first sent as `first`, or for one of its replacements. With
@@ -88,10 +88,12 @@ pub fn wait(
         }
         let mut lines = what.to_vec();
         lines.push(if base > fees.max_fee {
+            // Whole fees (gas × price), not prices per unit of gas.
+            let gas = U256::from(fees.gas);
             format!(
-                "Its max fee {} is under the base fee {}, so it can't be mined",
-                gwei(fees.max_fee),
-                gwei(base)
+                "Its gas fee, up to {}, is under the {} the network needs now, so it can't be mined",
+                gwei(gas.saturating_mul(fees.max_fee)),
+                gwei(gas.saturating_mul(base))
             )
         } else if block >= from + STUCK_BLOCKS {
             format!(
@@ -120,13 +122,13 @@ pub fn wait(
             .to_vec();
         let answer = c.ask(re, Prompt::Stuck { lines, choices });
         match answer {
-            Ok(Answer::Choice { choice }) if choice == "speed_up" || choice == "cancel" => {
+            Ok(Answer::Choice { choice, .. }) if choice == "speed_up" || choice == "cancel" => {
                 if let Err(e) = replace(c, ctx, re, history, payer, first, choice == "cancel") {
                     eprintln!("request {re}: {choice}: {}", e.message);
                     failed = Some(format!("The last {choice} was not sent: {}", e.message));
                 }
             }
-            Ok(Answer::Choice { choice }) if choice == "wait" => {}
+            Ok(Answer::Choice { choice, .. }) if choice == "wait" => {}
             _ => {
                 *watching = false;
                 return Waited::Unknown;
@@ -297,11 +299,9 @@ fn replace(
         },
     );
     notes.push(format!(
-        "Max fee {} → {}, tip {} → {}",
-        gwei(old.max_fee),
-        gwei(new.max_fee),
-        gwei(old.tip),
-        gwei(new.tip)
+        "Gas fee up to {} → {}",
+        gwei(U256::from(old.gas).saturating_mul(old.max_fee)),
+        gwei(U256::from(gas).saturating_mul(new.max_fee))
     ));
     let card = Card {
         network: net.name.into(),

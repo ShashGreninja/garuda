@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 pub enum Reply {
     /// Something to tell the user.
     Chat(String),
+    /// A `table::table` text (help), drawn as a table.
+    Table(String),
     /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
     Submit(Value),
     /// Several pipeline outputs from one prompt that depend on each other, run in order by
@@ -29,6 +31,12 @@ pub enum Reply {
     },
     /// List the pinned networks and their RPC providers (from a fresh `ready`).
     Networks,
+    /// The model asked to change a preference: the Preferences card opens with the value
+    /// picked, and the user applies it there (D129). Never sent to the engine.
+    Pref {
+        name: String,
+        value: String,
+    },
     /// The model refused: the request tried to get around the wallet's rules. Its reason
     /// is shown as a security warning and counts as a strike (`guard::Strikes`).
     Blocked(String),
@@ -155,38 +163,141 @@ pub fn decimal(s: &str) -> Option<i128> {
     Some(if neg { -v } else { v })
 }
 
-pub const HELP: &str = "Answered at once, with no model: /balance /caps /contacts /history [5] /tags /pending
-  /requests /status /debug on|off /quit   (type / to see them; Tab completes)
-Try:
-  pay vinay 0.01 [tag rent]  pay 0.01 eth to vinay from savings
-  pay vinay 0.01 and rahul 0.02   (several payees, sent in your batch mode)
-  request 0.5 eth from alice [into savings]   ask alice for 0.5 [into savings]
-  requests                  mark request 3 paid       cancel request 3
-  add payee vinay 0x… [weekly cap 0.5] [tx cap 0.1]   add payee alice alice.eth   pay alice.eth 0.01 (ENS, Sepolia)
-  set vinay weekly cap 0.5  set vinay tx cap none
-  remove payee vinay        add tag rent    remove tag rent    tags
-  caps   payees   how much did I spend this week [to vinay] [on rent]
-  history [7d|2026-06] [tag rent] [to vinay]    tx 0x…
-  pending   clear pending   batch mode B   (A, B, B.1 or B.2, for several payees)
-  speed up 0x…   cancel 0x…   watchdog on|off   (for a payment stuck unmined)
-  every week pay vinay 0.01 4 times [from savings] [start 2026-12-01]  (payees collect)
-    ... by deposit [deposit 2] [align 3] [skip missed]  (the engine pays from a deposit)
-  mandates   pause mandate 3   resume mandate 3 [pay missed]   cancel mandate 3
-  revoke mandates [from savings]
-  fund [deposit 0.1] [gas 0.01] [from savings]   withdraw [0.1|all] [and gas] [from savings]
-  rotate executor [from savings]   calibrate
-  attach ~/invoice.csv      (stored with the next payment)   detach   (or Ctrl+O, Ctrl+D)
-  several at once, with ; or then:  add payee rahul 0x… tx cap 5; pay rahul 2
-  independent parts, with &:  status & pay rahul 0.01 tag food & swap 0.1 eth to usdc
-  status [wallets caps mandates deposits pending settings tags payees]
-  link rahul to rent   unlink rahul   recent   context   responses [50]
-  swap 0.1 eth to usdc   rate eth usdc [2]   (declared: the engine says not supported yet)
-  {\"intent\": ...}   (a raw pipeline output, sent as typed; requested_at is added if missing)
-  add wallet savings ~/.foundry/keystores/savings   add wallet travel (pick the file)
-  network sepolia|ephemery|hoodi|anvil   rpcs   rpc use <name>   rpc remove <name>
-  rpc add <network> <name> <url>   (the policy password; the URL may hold an API key)
-  set password (change it)   allow reads   deny reads   panel on|off|card|history   quit
-  ? on an empty prompt box: every keyboard shortcut";
+/// `help`: a topic, what it covers, and its commands with what each does. `help` alone shows
+/// the topics; `help <topic>` shows one. Brackets mark what can be left out.
+/// A help topic: its name, what it covers, and (command, what it does) rows.
+pub type Topic = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+pub const TOPICS: &[Topic] = &[
+    (
+        "pay",
+        "send, request, several at once",
+        &[
+            ("pay vinay 0.01 [tag rent]", "one payment"),
+            (
+                "pay vinay 0.01 and rahul 0.02",
+                "several (you pick the batching mode)",
+            ),
+            ("pay alice.eth 0.01", "to an ENS name (Sepolia)"),
+            ("request 0.5 from alice", "ask someone to pay you"),
+            (
+                "requests",
+                "your requests; mark request 3 paid, cancel request 3",
+            ),
+            (
+                "add payee rahul 0x… tx cap 5; pay rahul 2",
+                "several steps, in order (; or then)",
+            ),
+        ],
+    ),
+    (
+        "recurring",
+        "repeating payments and mandates",
+        &[
+            (
+                "every week pay vinay 0.01 4 times",
+                "a schedule (you pick how it is paid)",
+            ),
+            (
+                "… [start 2026-12-01] [from savings]",
+                "when it starts, which wallet",
+            ),
+            ("mandates", "your schedules"),
+            ("pause | resume | cancel mandate 3", "change one"),
+            ("fund [deposit 0.1] [gas 0.01]", "top up a deposit"),
+            ("withdraw [0.1|all] [and gas]", "take a deposit back"),
+        ],
+    ),
+    (
+        "contacts",
+        "payees, caps and tags",
+        &[
+            ("add payee vinay 0x… [weekly cap 0.5]", "save a payee"),
+            ("set vinay tx cap 0.1", "change a cap (none removes it)"),
+            ("remove payee vinay", "forget a payee"),
+            ("add tag rent / remove tag rent", "manage tags"),
+            ("link rahul to rent / unlink rahul", "a payee's usual tag"),
+        ],
+    ),
+    (
+        "history",
+        "payments, spending, stuck transactions",
+        &[
+            (
+                "history [7d|2026-06] [tag rent] [to vinay]",
+                "past payments",
+            ),
+            ("how much did I spend this week", "a total"),
+            ("tx 0x…", "one payment in full"),
+            ("pending / clear pending", "payments not mined yet"),
+            ("speed up 0x… / cancel 0x…", "a stuck payment"),
+        ],
+    ),
+    (
+        "settings",
+        "wallets, network, passwords",
+        &[
+            (
+                "add wallet savings [~/.foundry/keystores/savings]",
+                "add a wallet",
+            ),
+            ("network sepolia|ephemery|hoodi|anvil", "switch network"),
+            ("use wallet travel", "default wallet, this session"),
+            ("/prefs or F6", "every preference in one card"),
+            ("rpcs / rpc add <network> <name> <url>", "RPC providers"),
+            ("batch mode B|ask", "saved batching mode (policy password)"),
+            (
+                "recurring method 7702|batch_payer|ask",
+                "saved recurring method (policy password)",
+            ),
+            ("set password", "change the policy password"),
+            ("allow reads / deny reads", "let the pipeline read balances"),
+            ("watchdog on|off", "ask about stuck payments"),
+        ],
+    ),
+    (
+        "files",
+        "attachments",
+        &[
+            (
+                "Ctrl+O or attach ~/invoice.csv",
+                "keep a file with the next payment",
+            ),
+            ("Ctrl+D or detach", "drop the attached files"),
+        ],
+    ),
+];
+
+/// The `help` text: the topics, or one topic's commands, as a table.
+pub fn help(topic: Option<&str>) -> String {
+    let table = |title: &str, header: &[&str], rows: Vec<Vec<String>>| {
+        crate::table::table(title, header, rows).unwrap_or_default()
+    };
+    match topic.and_then(|t| TOPICS.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(t))) {
+        Some((name, _, cmds)) => table(
+            &format!("Help: {name}"),
+            &["Type", "To"],
+            cmds.iter()
+                .map(|(c, w)| vec![c.to_string(), w.to_string()])
+                .collect(),
+        ),
+        None => {
+            let mut t = table(
+                "Help",
+                &["Topic", "Covers", "For example"],
+                (TOPICS.iter())
+                    .map(|(n, what, cmds)| vec![n.to_string(), what.to_string(), cmds[0].0.into()])
+                    .collect(),
+            );
+            t += "\n\nhelp <topic> lists its commands · / lists the quick ones · ? lists the keys";
+            t
+        }
+    }
+}
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
 /// set a password, add a wallet or clear pending payments: the user types these themselves.
@@ -198,11 +309,13 @@ pub fn is_command(text: &str) -> bool {
     matches!(
         w.as_slice(),
         ["help" | "?" | "tags" | "pending"]
+            | ["help", _]
             | ["set", "password"]
             | ["allow" | "deny", "reads"]
             | ["add", "wallet", _, _]
             | ["clear", "pending"]
             | ["batch", "mode", _]
+            | ["recurring", "method", _]
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
@@ -311,7 +424,8 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["rate", base, quote, amount] => {
             Reply::Submit(json!({"intent": "rate", "base": base, "quote": quote, "amount": amount}))
         }
-        ["help"] | ["?"] => Reply::Chat(HELP.into()),
+        ["help"] | ["?"] => Reply::Table(help(None)),
+        ["help", topic] => Reply::Table(help(Some(topic))),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
         ["requests"] => Reply::Submit(json!({"intent": "status", "sections": ["requests"]})),
         ["cancel", "request", id] | ["mark", "request", id, "paid"] => {
@@ -362,6 +476,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["clear", "pending"] => Reply::Admin(Admin::ClearPending),
         ["batch", "mode", m] => Reply::Admin(Admin::BatchMode {
             mode: m.to_uppercase(),
+        }),
+        ["recurring", "method", m] => Reply::Admin(Admin::RecurringMethod {
+            method: m.to_string(),
         }),
         ["speed", "up", _] => Reply::Admin(Admin::SpeedUp {
             hash: orig[2].to_string(),
@@ -475,7 +592,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
         ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
-        _ => Reply::Chat(format!("I didn't get that.\n{HELP}")),
+        _ => Reply::Chat("I didn't get that. Try /help.".into()),
     }
 }
 
@@ -551,6 +668,9 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     ("/home", "", "balance, today and this week, charts (F1)"),
     ("/chat", "", "back to the conversation"),
     ("/chart", "", "spending per day and per tag, in the chat"),
+    ("/clear", "", "clear the chat (the model forgets it too)"),
+    ("/wallet", "", "pick the default wallet for this session"),
+    ("/prefs", "", "your preferences in one card (F6)"),
     (
         "/mouse",
         "",
@@ -792,6 +912,22 @@ fn spent(w: &[&str]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_is_short_topics_then_one_topic() {
+        let Reply::Table(all) = interpret("help", None) else {
+            panic!()
+        };
+        assert!(all.starts_with("Help\nTopic"), "{all}");
+        assert!(all.lines().count() <= TOPICS.len() + 4, "short: {all}");
+        let Reply::Table(pay) = interpret("help Pay", None) else {
+            panic!()
+        };
+        assert!(pay.starts_with("Help: pay\n") && pay.contains("request 0.5 from alice"));
+        // An unknown topic shows the topics; nonsense no longer dumps the help.
+        assert!(matches!(interpret("help xyz", None), Reply::Table(t) if t.starts_with("Help\n")));
+        assert!(matches!(interpret("blah blah", None), Reply::Chat(t) if t.lines().count() == 1));
+    }
 
     fn submitted(text: &str) -> Value {
         match interpret(text, Some("savings")) {
@@ -1045,6 +1181,13 @@ mod tests {
             interpret("batch mode b.2", None),
             Reply::Admin(Admin::BatchMode { mode: "B.2".into() })
         );
+        assert!(is_command("recurring method ask"));
+        assert_eq!(
+            interpret("recurring method 7702", None),
+            Reply::Admin(Admin::RecurringMethod {
+                method: "7702".into()
+            })
+        );
     }
 
     #[test]
@@ -1067,7 +1210,13 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
-        for cmd in ["allow reads", "Set Password", "add wallet s /k", "help"] {
+        for cmd in [
+            "allow reads",
+            "Set Password",
+            "add wallet s /k",
+            "help",
+            "help pay",
+        ] {
             assert!(is_command(cmd), "{cmd}");
         }
         for text in ["please allow reads for me", "pay vinay 0.01"] {

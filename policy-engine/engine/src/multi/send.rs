@@ -116,6 +116,8 @@ pub struct StuckInfo<'a> {
     pub nonce: u64,
     pub blocks_waited: u64,
     pub base_fee: U256,
+    /// The transaction's gas limit, to turn the per-gas fees into whole ones.
+    pub gas: u64,
     pub current: Fees,
     pub proposed: Fees,
     /// Most the speed-up can add to this transaction's gas cost.
@@ -285,6 +287,7 @@ fn watch(
                 nonce,
                 blocks_waited: block.saturating_sub(t.watch_from),
                 base_fee: base,
+                gas: t.planned.gas_limit,
                 current: t.fees,
                 proposed,
                 extra_cost_wei: extra,

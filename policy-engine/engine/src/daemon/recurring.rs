@@ -14,7 +14,7 @@
 
 use alloy_primitives::{Address, B256, U256, keccak256};
 use anyhow::{Context, anyhow};
-use engine_proto::{Card, CardPayment};
+use engine_proto::{Card, CardPayment, ModeOption};
 use serde_json::{Value, json};
 
 use crate::batch::abi::{self, NewMandate};
@@ -22,6 +22,7 @@ use crate::batch::chain::{Chain, Keys, parse_u64};
 use crate::batch::mandate::{self, Every};
 use crate::batch::run::{describe_code, max_fee};
 use crate::input::{MAX_ALIGN_DAYS, fmt_eth};
+use crate::multi::settings::{self, Settings};
 use crate::store::{self, Payer, Store};
 use crate::types::{Network, PayRequest, Payment, Receipt, RecurringMethod, RecurringRequest};
 use crate::{cast, storage};
@@ -331,8 +332,69 @@ pub(super) fn card(
     }
 }
 
+/// Asks how the schedule is paid (D87, D123), the saved default marked; the request's
+/// `method` only stands until the user picks. Switching drops the other method's terms: a
+/// deposit then covers the whole schedule, paid on the day, missed cycles included.
+fn ask_method(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    store: &mut Store,
+    req: &mut RecurringRequest,
+) -> Result<(), Stop> {
+    let path = settings::path_for(&ctx.store_path);
+    let option = |code: &str, label: &str, example: &str| ModeOption {
+        code: code.into(),
+        label: label.into(),
+        example: example.into(),
+    };
+    let options = vec![
+        option(
+            "7702",
+            "Each payee collects (EIP-7702)",
+            "Nothing is locked up: each payee takes their payment from your wallet when it is due.",
+        ),
+        option(
+            "batch_payer",
+            "Paid from a deposit (BatchPayer)",
+            "You deposit the payments now; the engine pays each one from it when it is due.",
+        ),
+    ];
+    let saved = Settings::load(&path)?.recurring;
+    let code = super::choose_mode(
+        c,
+        re,
+        store,
+        ("How to pay this schedule", options),
+        saved,
+        |code| {
+            let mut s = Settings::load(&path)?;
+            s.recurring = Some(code.into());
+            s.save(&path)
+        },
+    )?;
+    let method = if code == "batch_payer" {
+        RecurringMethod::BatchPayer
+    } else {
+        RecurringMethod::Eip7702
+    };
+    if method != req.method {
+        req.method = method;
+        req.deposit_cycles = None;
+        req.align_days = 0;
+        req.skip_missed = false;
+    }
+    Ok(())
+}
+
 /// A `recurring` request: Cedar per mandate on its worst week, one card, one signature.
-pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: String) -> Outcome {
+pub fn create(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    mut req: RecurringRequest,
+    sha256: String,
+) -> Outcome {
     let net = &ctx.net;
     let mut store = Store::open(&ctx.store_path)?;
     store.request = Some(sha256.clone());
@@ -354,6 +416,7 @@ pub fn create(c: &mut Conn, ctx: &Ctx, re: &str, req: RecurringRequest, sha256: 
             ),
         ));
     }
+    ask_method(c, ctx, re, &mut store, &mut req)?;
     // Same names, same rules as a payment: a saved payee, or a bare address with no cap.
     let as_pay = PayRequest {
         payer: req.payer.clone(),

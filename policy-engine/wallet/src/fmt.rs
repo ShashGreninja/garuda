@@ -68,6 +68,11 @@ pub fn wei_to_eth(wei: i128) -> String {
     }
 }
 
+/// Wei as gwei, rounded like `eth` (`1.5` for 1.5 gwei).
+pub fn gwei(wei: i128) -> String {
+    eth(&wei_to_eth(wei.saturating_mul(1_000_000_000)))
+}
+
 /// Two exact ETH strings added exactly, or None when either isn't a plain decimal.
 pub fn add_eth(a: &str, b: &str) -> Option<String> {
     let (a, b) = (crate::pipeline::decimal(a)?, crate::pipeline::decimal(b)?);
@@ -91,24 +96,27 @@ pub fn short_addr(addr: &str) -> String {
     }
 }
 
-/// The full addresses (`0x` and 40 hex digits, on their own: not part of a longer hex run
-/// such as a tx hash) in `text`, as slices of it.
-pub fn addresses(text: &str) -> impl Iterator<Item = &str> {
+/// The full addresses and tx hashes in `text` (`0x` and exactly 40 or 64 hex digits, not
+/// part of a longer word), as slices of it.
+pub fn ids(text: &str) -> impl Iterator<Item = &str> {
     let b = text.as_bytes();
     let hex = |i: usize| b.get(i).is_some_and(u8::is_ascii_hexdigit);
     let word = |i: usize| b.get(i).is_some_and(u8::is_ascii_alphanumeric);
     text.match_indices("0x").filter_map(move |(i, _)| {
-        let whole = (i == 0 || !word(i - 1)) && (2..42).all(|k| hex(i + k)) && !word(i + 42);
-        whole.then(|| &text[i..i + 42])
+        if i > 0 && word(i - 1) {
+            return None;
+        }
+        let n = (i + 2..).take_while(|&k| hex(k)).count();
+        (matches!(n, 40 | 64) && !word(i + 2 + n)).then(|| &text[i..i + 2 + n])
     })
 }
 
-/// `text` with every full address in it shortened by `short_addr`. Popups never use it: the
-/// approval card and the confirms show addresses in full.
+/// `text` with every full address and tx hash in it shortened by `short_addr`. Popups never
+/// use it: the approval card and the confirms show addresses in full.
 pub fn shorten_all(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    for a in addresses(text) {
+    for a in ids(text) {
         let i = a.as_ptr() as usize - text.as_ptr() as usize;
         out.push_str(&text[at..i]);
         out.push_str(&short_addr(a));
@@ -123,17 +131,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_address_in_a_text_is_shortened() {
+    fn every_address_and_hash_in_a_text_is_shortened() {
         let a = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
         let hash = format!("0x{}", "ab".repeat(32));
         let text = format!("{a} is already saved as \"vinay\"; tx {hash} (to {a}).");
-        assert_eq!(addresses(&text).collect::<Vec<_>>(), [a, a]);
+        assert_eq!(ids(&text).collect::<Vec<_>>(), [a, hash.as_str(), a]);
         assert_eq!(
             shorten_all(&text),
-            format!("0x7099…79C8 is already saved as \"vinay\"; tx {hash} (to 0x7099…79C8).")
+            "0x7099…79C8 is already saved as \"vinay\"; tx 0xabab…abab (to 0x7099…79C8)."
         );
         assert_eq!(shorten_all("pay vinay 0.01"), "pay vinay 0.01");
-        assert_eq!(shorten_all(&format!("{a}1")), format!("{a}1"), "too long");
+        assert_eq!(
+            shorten_all(&format!("{a}1")),
+            format!("{a}1"),
+            "41 digits: neither"
+        );
+        assert_eq!(
+            shorten_all(&format!("x{a}")),
+            format!("x{a}"),
+            "inside a word"
+        );
     }
 
     #[test]
@@ -162,6 +179,8 @@ mod tests {
         assert_eq!(add_eth("0.1", "0.2").as_deref(), Some("0.3"));
         assert_eq!(add_eth("1", "x"), None);
         assert_eq!(wei_to_eth(1), "0.000000000000000001");
+        assert_eq!(gwei(1_500_000_000), "1.5");
+        assert_eq!(gwei(1_234), "0.000001");
         assert_eq!(eth_text("pending"), "pending");
     }
 

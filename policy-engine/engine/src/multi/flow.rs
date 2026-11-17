@@ -517,14 +517,15 @@ impl Operator for TerminalOperator {
     }
 
     fn stuck(&mut self, s: &StuckInfo) -> Result<OnStuck> {
-        let gwei = |x: U256| fmt_units(x, 9);
+        // Whole fees (gas × price), not prices per unit of gas.
+        let gwei = |x: U256| fmt_units(U256::from(s.gas).saturating_mul(x), 9);
         eprintln!(
-            "\n{} (nonce {}) is not mined after {} block(s). Base fee {} gwei; it pays at most {} gwei.",
+            "\n{} (nonce {}) is not mined after {} block(s). Its gas fee is at most {} gwei; the network needs {} gwei now.",
             s.label,
             s.nonce,
             s.blocks_waited,
-            gwei(s.base_fee),
-            gwei(s.current.max_fee)
+            gwei(s.current.max_fee),
+            gwei(s.base_fee)
         );
         if !s.behind.is_empty() {
             eprintln!(
@@ -533,11 +534,9 @@ impl Operator for TerminalOperator {
             );
         }
         eprintln!(
-            "  Speed up: resend the same transaction at the same nonce with max fee {} -> {} gwei and tip {} -> {} gwei; at most {} ETH more gas.",
+            "  Speed up: resend the same transaction at the same nonce with a gas fee of up to {} -> {} gwei; at most {} ETH more gas.",
             gwei(s.current.max_fee),
             gwei(s.proposed.max_fee),
-            gwei(s.current.tip),
-            gwei(s.proposed.tip),
             fmt_eth(s.extra_cost_wei)
         );
         let pick = Select::new()

@@ -15,8 +15,16 @@ use crate::fmt;
 /// Payments that count as spent: the same rule the model is given for `insight`.
 const SPENT: &str = "status IN ('sent','confirmed')";
 
+/// `AND <col> = '<payer>'`: only the default wallet's payments, or every wallet's when there
+/// is none. The name is quoted SQL-style, so a quote in it can't end the string.
+fn of(payer: Option<&str>, col: &str) -> String {
+    payer.map_or_else(String::new, |p| {
+        format!(" AND {col} = '{}'", p.replace('\'', "''"))
+    })
+}
+
 /// One row: payments and ETH (in gwei) today, in the last 7 days, and in the 7 days before.
-pub fn stats_sql(chain_id: u64) -> String {
+pub fn stats_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT \
          COUNT(CASE WHEN occurred_at >= unixepoch('now','start of day') THEN 1 END) AS today_n, \
@@ -24,28 +32,31 @@ pub fn stats_sql(chain_id: u64) -> String {
          COUNT(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN 1 END) AS week_n, \
          COALESCE(SUM(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN amount_gwei END), 0) AS week_gwei, \
          COALESCE(SUM(CASE WHEN occurred_at < unixepoch('now','-7 days') THEN amount_gwei END), 0) AS prev_gwei \
-         FROM transactions WHERE {SPENT} AND chain_id = {chain_id} \
-         AND occurred_at >= unixepoch('now','-14 days')"
+         FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{} \
+         AND occurred_at >= unixepoch('now','-14 days')",
+        of(payer, "payer_wallet_name")
     )
 }
 
 /// ETH (gwei) and payments per UTC day, for today and the 6 days before.
-pub fn days_sql(chain_id: u64) -> String {
+pub fn days_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT date(occurred_at, 'unixepoch') AS day, COALESCE(SUM(amount_gwei), 0) AS sent_gwei, \
-         COUNT(*) AS n FROM transactions WHERE {SPENT} AND chain_id = {chain_id} \
-         AND occurred_at >= unixepoch('now','-6 days','start of day') GROUP BY day ORDER BY day"
+         COUNT(*) AS n FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{} \
+         AND occurred_at >= unixepoch('now','-6 days','start of day') GROUP BY day ORDER BY day",
+        of(payer, "payer_wallet_name")
     )
 }
 
 /// The tags spent on most in the last 7 days.
-pub fn tags_sql(chain_id: u64) -> String {
+pub fn tags_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT tt.tag_id AS tag, COALESCE(SUM(t.amount_gwei), 0) AS sent_gwei \
          FROM transactions t JOIN transaction_tags tt ON tt.tx_id = t.tx_id \
-         WHERE t.{SPENT} AND t.chain_id = {chain_id} \
+         WHERE t.{SPENT} AND t.chain_id = {chain_id}{} \
          AND t.occurred_at >= unixepoch('now','-7 days') \
-         GROUP BY tt.tag_id ORDER BY sent_gwei DESC LIMIT 6"
+         GROUP BY tt.tag_id ORDER BY sent_gwei DESC LIMIT 6",
+        of(payer, "t.payer_wallet_name")
     )
 }
 
@@ -171,6 +182,8 @@ pub struct Home<'a> {
     pub days: &'a Value,
     pub tags: &'a Value,
     pub rows: &'a Value,
+    /// The `mandates` answer.
+    pub mandates: &'a Value,
     /// The latest chat lines.
     pub chat: Vec<Line<'static>>,
     pub now: u64,
@@ -188,6 +201,44 @@ fn tile<'a>(title: &'a str, lines: Vec<Line<'a>>) -> Paragraph<'a> {
     )
 }
 
+/// One line per mandate: who, how much and how often, how far along, and when next.
+pub fn mandate_lines(v: &Value) -> Vec<Line<'static>> {
+    let list = v["mandates"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if list.is_empty() {
+        return vec![dim("No mandates. Try: every week pay vinay 0.01 4 times")];
+    }
+    list.iter()
+        .map(|m| {
+            let s = |k: &str| m[k].as_str().unwrap_or("-").to_string();
+            let who = m["payee"]
+                .as_str()
+                .map_or_else(|| fmt::short_addr(&s("payee_address")), str::to_string);
+            // The status in words only when it isn't the usual one; the dot's colour repeats it.
+            let status = s("status");
+            let (colour, word) = match status.as_str() {
+                "active" => (Color::Green, String::new()),
+                "paused" => (Color::Yellow, " paused".into()),
+                _ => (Color::DarkGray, format!(" {status}")),
+            };
+            Line::from(vec![
+                Span::styled("● ", Style::new().fg(colour)),
+                Span::raw(format!(
+                    "#{} {who} {} ETH/{} · {}/{} · next {}{word}",
+                    m["id"],
+                    fmt::eth(&s("amount_eth")),
+                    s("every"),
+                    m["paid"].as_u64().map_or("?".into(), |p| p.to_string()),
+                    m["count"],
+                    s("next_due"),
+                )),
+            ])
+        })
+        .collect()
+}
+
 fn big(text: String) -> Line<'static> {
     Line::styled(text, Style::new().add_modifier(Modifier::BOLD))
 }
@@ -196,14 +247,17 @@ fn dim(text: impl Into<String>) -> Line<'static> {
     Line::styled(text.into(), Style::new().fg(Color::DarkGray))
 }
 
-pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) {
-    let [tiles, charts, recent, chat] = Layout::vertical([
+/// Draws Home and returns the boxes it drew, for the mouse to select within.
+pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
+    let [tiles, charts, lists, chat] = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Min(9),
-        Constraint::Length(7),
+        Constraint::Length(8),
+        Constraint::Min(7),
         Constraint::Length(5),
     ])
     .areas(area);
+    let [recent, mandates] =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(lists);
     let [t1, t2, t3] = Layout::horizontal([Constraint::Fill(1); 3]).areas(tiles);
     let no_reads = || vec![dim("Type `allow reads` to see this.")];
 
@@ -303,13 +357,25 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) {
     };
     f.render_widget(tile("By tag, last 7 days", tag_lines), by_tag);
 
-    let mut latest = crate::panel::history_lines(h.rows);
-    latest.truncate(5);
+    // Only the default wallet's payments and mandates.
+    let mine = |v: &Value, k: &str| match (v.as_array(), h.payer) {
+        (Some(l), Some(p)) => Value::Array(l.iter().filter(|r| r[k] == p).cloned().collect()),
+        _ => v.clone(),
+    };
+    let mut latest = crate::panel::history_lines(&mine(h.rows, "payerWalletName"));
+    latest.truncate(recent.height.saturating_sub(2) as usize);
     f.render_widget(tile("Latest payments", latest), recent);
+    let list = if h.reads {
+        mandate_lines(&serde_json::json!({"mandates": mine(&h.mandates["mandates"], "payer")}))
+    } else {
+        no_reads()
+    };
+    f.render_widget(tile("Mandates", list), mandates);
     f.render_widget(
         tile("Chat · Enter or Alt+→ to open it", h.chat.clone()),
         chat,
     );
+    [t1, t2, t3, by_day, by_tag, recent, mandates, chat]
 }
 
 #[cfg(test)]
@@ -358,6 +424,9 @@ mod tests {
     #[test]
     fn home_draws_with_and_without_reads() {
         let stats = json!({"rows": [[1, 10_000_000, 3, 50_000_000, 20_000_000]]});
+        let mandates = json!({"mandates": [{"id": 1000001, "payee": "vinay", "amount_eth": "0.01",
+            "every": "week", "count": 4, "paid": 1, "status": "active", "next_due": "2026-11-20",
+            "payer": "savings"}, {"id": 1000002, "payee": "rahul", "payer": "travel"}]});
         let screen = |reads: bool| {
             let mut t =
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -369,10 +438,14 @@ mod tests {
                 days: &Value::Null,
                 tags: &Value::Null,
                 rows: &Value::Null,
+                mandates: &mandates,
                 chat: vec![],
                 now: NOW,
             };
-            t.draw(|f| draw(f, f.area(), &h)).unwrap();
+            t.draw(|f| {
+                draw(f, f.area(), &h);
+            })
+            .unwrap();
             let b = t.backend().buffer().clone();
             b.content().iter().map(|c| c.symbol()).collect::<String>()
         };
@@ -382,6 +455,19 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("▲ +0.03 ETH on the week before"), "{s}");
+        assert!(
+            s.contains("● #1000001 vinay 0.01 ETH/week · 1/4 · next") && s.contains("2026-11-20"),
+            "{s}"
+        );
+        assert!(!s.contains("#1000002"), "another wallet's mandate: {s}");
         assert!(screen(false).contains("allow reads"));
+    }
+
+    #[test]
+    fn home_queries_only_the_default_wallet() {
+        let q = stats_sql(1, Some("travel"));
+        assert!(q.contains("AND payer_wallet_name = 'travel'"), "{q}");
+        assert!(tags_sql(1, Some("o'x")).contains("t.payer_wallet_name = 'o''x'"));
+        assert!(!days_sql(1, None).contains("payer_wallet_name"));
     }
 }
