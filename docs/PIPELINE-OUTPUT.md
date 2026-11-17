@@ -168,7 +168,7 @@ Optional, once per request (not lists; policy engine D87, pipeline D4):
 
 | Field | Type | Meaning |
 |---|---|---|
-| `method` | string | How the daemon pays it: `"7702"` (default: the payer's wallet holds the mandates and each payee collects, D85) or `"batch_payer"` (the payer's RecurringPayer holds a deposit and the engine's executor key pays each cycle as it falls due). Nothing else. |
+| `method` | string | How the daemon pays it: `"7702"` (default: the payer's wallet holds the mandates and each payee collects, D85) or `"batch_payer"` (the payer's RecurringPayer holds a deposit and the engine's executor key pays each cycle as it falls due). Nothing else. The daemon still asks the user before the card and the user's pick wins; a pick that differs drops the other method's fields (D123). |
 | `deposit_cycles` | integer | `batch_payer` only. Deposit this many cycles per payee now (at least 1; a payee with fewer cycles gets all of them deposited); absent = the whole schedule. |
 | `align_days` | integer | `batch_payer` only. Pay a cycle up to this many days early so nearby cycles share a run: 0 to 31, default 0. The weekly cap counts every cycle one run can pay, so a larger value may need the policy password (policy engine D107). |
 | `skip_missed` | boolean | `batch_payer` only. Of the cycles overdue at a run, pay only the latest and skip the rest for good. Default false. |

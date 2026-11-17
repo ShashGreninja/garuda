@@ -279,7 +279,10 @@ impl App {
             || self.modal.is_some()
             || self.ask.is_some()
             || !self.queue.is_empty()
-            || self.pending.values().any(|k| !matches!(k, Kind::History));
+            || self
+                .pending
+                .values()
+                .any(|k| !matches!(k, Kind::Context(_)));
         let Some(step) = self.onboard.step else {
             return;
         };
@@ -377,8 +380,8 @@ mod tests {
         type_in(&mut app, "onboard stop");
         assert_eq!(app.onboard.step, None);
         assert!(
-            !app.key(KeyEvent::from(KeyCode::Esc)).unwrap(),
-            "Esc quits again"
+            app.key(KeyEvent::from(KeyCode::Esc)).unwrap(),
+            "Esc never quits: Ctrl+C or /quit do"
         );
     }
 

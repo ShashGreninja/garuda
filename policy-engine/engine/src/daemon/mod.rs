@@ -545,6 +545,44 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
     ))
 }
 
+/// A `payee_add` whose address or name is already saved, refused before anything is shown,
+/// with the saved payee in `data` so the client can say who it is (D118). A payee removed
+/// earlier in the same request doesn't count. `config::preview` refuses the same cases; this
+/// only gives them their own code.
+fn duplicate_payees(data: &store::Data, req: &ConfigRequest) -> Result<(), Stop> {
+    let mut removed = BTreeSet::new();
+    for change in &req.changes {
+        match change {
+            crate::types::ConfigChange::PayeeRemove { name } => {
+                removed.insert(name.clone());
+            }
+            crate::types::ConfigChange::PayeeAdd { name, address, .. } => {
+                // Each lookup on its own: a removed payee at this address mustn't hide
+                // another saved under this name.
+                let kept = |p: &&store::Payee| !removed.contains(&p.name);
+                let clash = (data.payee_by_address(*address).filter(kept))
+                    .or_else(|| data.payee_by_name(name).filter(kept));
+                if let Some(p) = clash {
+                    let what = if p.address == *address {
+                        format!("{} is already saved as \"{}\"", p.address, p.name)
+                    } else {
+                        format!("\"{}\" is already saved, for {}", p.name, p.address)
+                    };
+                    return Err(Stop {
+                        code: "duplicate_payee",
+                        message: format!(
+                            "{what}. Remove it first (payee_remove), or use another name or address"
+                        ),
+                        data: json!({"name": p.name, "address": p.address.to_string()}),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Shows the proposed changes, asks yes/no, then the policy password when a change loosens
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
@@ -573,6 +611,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
         }
     }
     let req = &req;
+    duplicate_payees(&store.data, req)?;
     let (mut new, mut lines, tags, links) =
         config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     lines.extend(ens_lines.into_iter().map(|l| (l, false)));
@@ -634,6 +673,59 @@ pub fn policy_password(
     reason: &str,
     details: Vec<String>,
 ) -> Result<(), Stop> {
+    policy_password_with(c, re, store, reason, details, None)
+}
+
+/// Asks how to send, before the card (D123), and returns the `code` picked. A one-off pick
+/// needs no password; one to remember is saved by `save` once the policy password is right,
+/// like `batch mode` (D47).
+pub fn choose_mode(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    (title, options): (&str, Vec<engine_proto::ModeOption>),
+    saved: Option<String>,
+    save: impl FnOnce(&str) -> anyhow::Result<()>,
+) -> Result<String, Stop> {
+    let prompt = Prompt::Mode {
+        title: title.into(),
+        options: options.clone(),
+        saved: saved.clone(),
+    };
+    let (choice, remember) = match c.ask(re, prompt)? {
+        Answer::Choice { choice, remember } => (choice, remember),
+        _ => return Err(stop("declined", "the user cancelled")),
+    };
+    let Some(o) = options.iter().find(|o| o.code == choice) else {
+        return Err(stop(
+            "bad_request",
+            format!("{choice:?} is not one of the choices"),
+        ));
+    };
+    if remember && saved.as_deref() != Some(choice.as_str()) {
+        let reason = format!("save the default: {}", title.to_lowercase());
+        policy_password(
+            c,
+            re,
+            store,
+            &reason,
+            vec![o.label.clone(), o.example.clone()],
+        )?;
+        save(&choice)?;
+        store.save()?;
+    }
+    Ok(choice)
+}
+
+/// `policy_password`, with the payment the password unlocks shown beside it (D117).
+pub fn policy_password_with(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    reason: &str,
+    details: Vec<String>,
+    summary: Option<Box<engine_proto::Card>>,
+) -> Result<(), Stop> {
     let Some(phc) = store.data.password_hash.clone() else {
         return Err(stop("no_password", SET_IT_FIRST));
     };
@@ -644,6 +736,7 @@ pub fn policy_password(
             reason: reason.into(),
             details: details.clone(),
             wrong_tries,
+            summary: summary.clone(),
         };
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
@@ -754,24 +847,69 @@ fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
             ));
         }
         Admin::BatchMode { mode } => {
-            let m = Mode::ALL
-                .into_iter()
-                .find(|m| m.code().eq_ignore_ascii_case(mode.trim()))
-                .ok_or_else(|| stop("bad_request", "the modes are A, B, B.1 and B.2"))?;
+            // `ask`: no saved mode, so the mode popup asks before each card (D127).
+            let m = match mode.trim() {
+                m if m.eq_ignore_ascii_case("ask") => None,
+                m => Some(
+                    (Mode::ALL.into_iter())
+                        .find(|x| x.code().eq_ignore_ascii_case(m))
+                        .ok_or_else(|| {
+                            stop("bad_request", "the modes are A, B, B.1, B.2 and ask")
+                        })?,
+                ),
+            };
             // What fails together is the user's choice: never changed without the password.
+            let details = m.map_or_else(
+                || vec!["Ask before each payment to several payees".into()],
+                |m| vec![m.label().into(), m.example().into()],
+            );
+            policy_password(c, re, &mut store, "change the batching mode", details)?;
+            let path = settings::path_for(&ctx.store_path);
+            let mut s = Settings::load(&path)?;
+            s.mode = m;
+            s.save(&path)?;
+            store.save()?;
+            return Ok((
+                m.map_or("batching mode: asked each time".into(), |m| {
+                    format!("batching mode is {}", m.label())
+                }),
+                Value::Null,
+            ));
+        }
+        Admin::RecurringMethod { method } => {
+            let code = match method.trim().to_ascii_lowercase().as_str() {
+                "ask" => None,
+                c @ ("7702" | "batch_payer") => Some(c.to_string()),
+                _ => {
+                    return Err(stop(
+                        "bad_request",
+                        "the methods are 7702, batch_payer and ask",
+                    ));
+                }
+            };
+            let detail = match code.as_deref() {
+                Some("7702") => "Each payee collects (EIP-7702)",
+                Some(_) => "Paid from a deposit (BatchPayer)",
+                None => "Ask before each recurring schedule",
+            };
             policy_password(
                 c,
                 re,
                 &mut store,
-                "change the batching mode",
-                vec![m.label().into(), m.example().into()],
+                "change the recurring method",
+                vec![detail.into()],
             )?;
             let path = settings::path_for(&ctx.store_path);
             let mut s = Settings::load(&path)?;
-            s.mode = Some(m);
+            s.recurring = code.clone();
             s.save(&path)?;
             store.save()?;
-            return Ok((format!("batching mode is {}", m.label()), Value::Null));
+            return Ok((
+                code.map_or("recurring method: asked each time".into(), |c| {
+                    format!("recurring method is {c}")
+                }),
+                Value::Null,
+            ));
         }
         Admin::MandatePause { payer, id } => {
             return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Pause(id));
@@ -1120,4 +1258,71 @@ pub(crate) fn add_payer(
     store.data.payers.push(payer.clone());
     store.data.validate()?;
     Ok(payer)
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use crate::store::{Data, Payee};
+    use crate::types::ConfigChange;
+
+    fn add(name: &str, byte: u8) -> ConfigChange {
+        ConfigChange::PayeeAdd {
+            name: name.into(),
+            address: Address::repeat_byte(byte),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+        }
+    }
+
+    #[test]
+    fn a_saved_address_or_name_is_its_own_refusal() {
+        let mut d = Data::default();
+        d.add_payee(Payee {
+            name: "bob".into(),
+            address: Address::repeat_byte(2),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+        })
+        .unwrap();
+        let check = |changes| duplicate_payees(&d, &ConfigRequest { changes });
+        let e = check(vec![add("alice", 2)]).unwrap_err();
+        assert_eq!(e.code, "duplicate_payee");
+        assert!(
+            e.message.contains("already saved as \"bob\""),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data["name"], "bob");
+        let e = check(vec![add("bob", 3)]).unwrap_err();
+        assert!(
+            e.message.contains("\"bob\" is already saved"),
+            "{}",
+            e.message
+        );
+        assert!(check(vec![add("alice", 3)]).is_ok());
+        // Removed first in the same request: no clash.
+        let again = vec![
+            ConfigChange::PayeeRemove { name: "bob".into() },
+            add("bob", 2),
+        ];
+        assert!(check(again).is_ok());
+        // bob's address freed, but the name belongs to carol: still her clash.
+        d.add_payee(Payee {
+            name: "carol".into(),
+            address: Address::repeat_byte(4),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+        })
+        .unwrap();
+        let changes = vec![
+            ConfigChange::PayeeRemove { name: "bob".into() },
+            add("carol", 2),
+        ];
+        let e = duplicate_payees(&d, &ConfigRequest { changes }).unwrap_err();
+        assert_eq!(e.data["name"], "carol");
+    }
 }
