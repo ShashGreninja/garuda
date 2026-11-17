@@ -350,6 +350,7 @@ fn ask_method(
         code: code.into(),
         label: label.into(),
         example: example.into(),
+        estimate: None,
     };
     let options = vec![
         option(

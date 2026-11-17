@@ -5,7 +5,7 @@
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
-use engine_proto::{Admin, Query, Step};
+use engine_proto::{Admin, LogFormat, MAX_LOG_ROWS, Query, Step};
 use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
@@ -235,6 +235,10 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("how much did I spend this week", "a total"),
             ("tx 0x…", "one payment in full"),
+            (
+                "export history [7d] [tag rent] [csv|json]",
+                "save payments to a file in ~/wallet-exports",
+            ),
             ("pending / clear pending", "payments not mined yet"),
             ("speed up 0x… / cancel 0x…", "a stuck payment"),
         ],
@@ -368,6 +372,7 @@ pub fn is_command(text: &str) -> bool {
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
+            | ["export", ..]
             | ["mandates"]
             | ["pause" | "resume" | "cancel", "mandate", ..]
             | ["revoke", "mandates", ..]
@@ -438,6 +443,7 @@ pub fn slash(text: &str, default_payer: Option<&str>) -> Option<Reply> {
         return Some(reply);
     }
     match &reply {
+        Reply::Unknown => None,
         Reply::Chat(message) if message == "I didn't get that. Try /help." => None,
         _ => Some(reply),
     }
@@ -642,6 +648,11 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             hash: orig[1].to_string(),
         }),
         ["history", rest @ ..] => history(rest),
+        // Saved to a file by the wallet (`export.rs`), never by a model: the engine writes the CSV.
+        ["export", "history", rest @ ..] => export(rest),
+        ["export", ..] => {
+            Reply::Chat("Say: export history [7d|2026-06] [tag rent] [to vinay] [csv|json]".into())
+        }
         ["add", "wallet", name, _path] => Reply::AddWallet {
             name: name.to_string(),
             path: orig[3].to_string(),
@@ -687,6 +698,48 @@ fn tags(w: &[&str]) -> Vec<String> {
 /// `history [5] [7d|2026-06|2026-06-01] [tag rent] [to vinay]`: a bare number of up to three
 /// digits is how many of the latest payments to show.
 fn history(w: &[&str]) -> Reply {
+    log_query(w, LogFormat::Rows)
+}
+
+/// `export history [the history filters] [csv|json]`: CSV unless `json` is named, and up to
+/// `MAX_LOG_ROWS` payments unless a count is given.
+fn export(w: &[&str]) -> Reply {
+    let format = if w.contains(&"json") {
+        LogFormat::Json
+    } else {
+        LogFormat::Csv
+    };
+    let rest: Vec<&str> = w
+        .iter()
+        .copied()
+        .filter(|t| !matches!(*t, "csv" | "json"))
+        .collect();
+    let Reply::Query(Query::Log {
+        since,
+        until,
+        month,
+        tags,
+        payee,
+        status,
+        limit,
+        ..
+    }) = log_query(&rest, format)
+    else {
+        unreachable!("log_query answers a log query")
+    };
+    Reply::Query(Query::Log {
+        since,
+        until,
+        month,
+        tags,
+        payee,
+        status,
+        limit: if limit == 0 { MAX_LOG_ROWS } else { limit },
+        format,
+    })
+}
+
+fn log_query(w: &[&str], format: LogFormat) -> Reply {
     let count = |t: &&&str| t.len() <= 3 && t.bytes().all(|b| b.is_ascii_digit());
     let limit = w
         .iter()
@@ -705,6 +758,7 @@ fn history(w: &[&str]) -> Reply {
         payee: after(w, &["to"]).map(str::to_string),
         status: None,
         limit,
+        format,
     })
 }
 
@@ -740,6 +794,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/history",
         "history",
         "latest payments (/history 5 for the last five)",
+    ),
+    (
+        "/export",
+        "export history",
+        "save your payments to a CSV file (/export json for JSON)",
     ),
     ("/tags", "tags", "your tags and how often each is used"),
     ("/pending", "pending", "payments not mined yet"),

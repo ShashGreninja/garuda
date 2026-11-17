@@ -225,7 +225,7 @@ impl App {
     /// typed at the password step, which never reaches a model).
     pub(crate) fn onboard_input(&mut self, text: &str) -> bool {
         let lower = text.trim().to_lowercase();
-        if lower == "onboard" {
+        if lower == "onboard" || lower == "/onboard" {
             self.onboard_start();
             return true;
         }

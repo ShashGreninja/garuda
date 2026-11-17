@@ -548,7 +548,7 @@ pub struct NewTx<'a> {
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
 /// free of float maths.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxRow {
     pub tx_id: String,

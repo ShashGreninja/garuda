@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::input::fmt_eth;
 use crate::storage;
 use crate::store::{self, Data};
-use engine_proto::Query;
+use engine_proto::{LogFormat, MAX_LOG_ROWS, Query};
 
 /// Tables a query may read. `attachments` (file paths), `meta` and `request_meta_derived` are
 /// left out: `derived` metadata never goes back to the model (PIPELINE-OUTPUT section 9,
@@ -179,6 +179,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             payee,
             status,
             limit,
+            format,
         } => {
             let reader = storage::Reader::open(db_path)?;
             let args = crate::log::LogArgs {
@@ -188,13 +189,20 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 tags: tags.clone(),
                 payee: payee.clone(),
                 status: status.clone(),
-                tx: None,
-                limit: *limit,
-                json: true,
-                csv: false,
+                limit: 0,
             };
-            let f = crate::log::filter(&args, &reader, store::now() as i64)?;
-            serde_json::to_value(reader.query(&f)?)?
+            let mut f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            // One row more than asked tells an export that there are more.
+            let want = if *limit == 0 {
+                20
+            } else {
+                (*limit).min(MAX_LOG_ROWS)
+            };
+            f.limit = want + 1;
+            let mut rows = reader.query(&f)?;
+            let more = rows.len() > want as usize;
+            rows.truncate(want as usize);
+            log_answer(rows, *format, more)?
         }
         Query::Tx { hash } => {
             let reader = storage::Reader::open(db_path)?;
@@ -601,6 +609,37 @@ fn caps(
     json!({ "chain_id": chain_id, "payees": payees })
 }
 
+/// A `log` answer that fits one line on the socket (`MAX_LINE`, with room for the `done`
+/// around it): rows as a JSON array, or an export envelope (`LogFormat`, D132). Rows that
+/// don't fit are dropped from the oldest end; an export says so in `truncated`.
+fn log_answer(mut rows: Vec<storage::TxRow>, format: LogFormat, more: bool) -> Result<Value> {
+    const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
+    let mut truncated = more;
+    loop {
+        let v = match format {
+            LogFormat::Rows => serde_json::to_value(&rows)?,
+            LogFormat::Csv => json!({
+                "format": "csv",
+                "rows": rows.len(),
+                "truncated": truncated,
+                "csv": crate::log::csv(&rows),
+            }),
+            LogFormat::Json => json!({
+                "format": "json",
+                "rows": rows.len(),
+                "truncated": truncated,
+                "data": rows,
+            }),
+        };
+        if rows.is_empty() || serde_json::to_vec(&v)?.len() <= BUDGET {
+            return Ok(v);
+        }
+        // Newest first, so the oldest go.
+        rows.truncate(rows.len() * 9 / 10);
+        truncated = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,6 +659,40 @@ mod tests {
         let mut c = plain(tag);
         sandbox(&mut c).unwrap();
         c
+    }
+
+    fn rows(n: usize, payee: &str) -> Vec<storage::TxRow> {
+        (0..n)
+            .map(|i| storage::TxRow {
+                tx_id: format!("t{i}"),
+                payee_name: Some(payee.to_string()),
+                payer_wallet_name: "w".repeat(800),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn log_answers_fit_one_line_and_say_when_cut() {
+        let line = |v: &Value| serde_json::to_vec(v).unwrap().len();
+        let csv = log_answer(rows(2, "=cmd"), LogFormat::Csv, false).unwrap();
+        assert_eq!(
+            (csv["rows"].as_u64(), csv["truncated"].as_bool()),
+            (Some(2), Some(false))
+        );
+        let text = csv["csv"].as_str().unwrap();
+        assert!(text.starts_with(crate::log::CSV_HEADER) && text.contains(",'=cmd,"));
+        let more = log_answer(rows(1, "a"), LogFormat::Json, true).unwrap();
+        assert_eq!(more["truncated"], true);
+        assert_eq!(more["data"][0]["txId"], "t0");
+        // 1,500 rows of about 1 KiB each don't fit 1 MiB: the answer shrinks to fit.
+        for format in [LogFormat::Rows, LogFormat::Csv, LogFormat::Json] {
+            let v = log_answer(rows(1500, "a"), format, false).unwrap();
+            assert!(line(&v) < engine_proto::MAX_LINE, "{format:?}");
+            if format != LogFormat::Rows {
+                assert_eq!(v["truncated"], true, "{format:?}");
+            }
+        }
     }
 
     #[test]

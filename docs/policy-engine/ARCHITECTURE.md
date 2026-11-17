@@ -268,7 +268,7 @@ None of them is ever committed.
 
 ### Reading the history
 
-Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, month, tags, payee, status, tx, limit), `query tx`, `query sql` (sandboxed, read-only) and `query responses` ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). The wallet's `history`, `tx` and `responses` commands send them. The settling pass every 5 minutes settles pending rows against their receipts; `admin clear_pending` settles the rest, by receipt or by the user (D77).
+Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, month, tags, payee, status, tx, limit), `query tx`, `query sql` (sandboxed, read-only) and `query responses` ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). The wallet's `history`, `tx` and `responses` commands send them. `query log` with `format: csv` or `json` answers an export envelope (`query::log_answer`, D132): the CSV is written by `log::csv` (RFC 4180, a leading `'` on fields a spreadsheet would run as a formula). Every `log` answer is at most `MAX_LOG_ROWS` (1000) rows and is trimmed from the oldest end to fit one line (`MAX_LINE`); an export reports `truncated`. The wallet's `export history` saves it (`wallet/src/export.rs`). The settling pass every 5 minutes settles pending rows against their receipts; `admin clear_pending` settles the rest, by receipt or by the user (D77).
 
 ## How RPC works
 
@@ -379,7 +379,9 @@ Beside `store.json` (`state::path_for`), 0600, atomic rename, read and written o
 
 ## Several payees in one request (`f020203`)
 
-A `pay` request with more than one payee (at most 100, D50) runs through `daemon/batch.rs` in the saved mode (D81). The first batch from a wallet deploys its BatchPayer, on its own card.
+A `pay` request with more than one payee (at most 100, D50) runs through `daemon/batch.rs` in the mode picked on the `mode` prompt (D81, D123). The first batch from a wallet deploys its BatchPayer, on its own card.
+
+Each option on that prompt carries an estimate (`batch::estimates`, D133), worked out after preflight from the same numbers the card uses: each mode is split as `plan` will split it; a separate payment costs its preflight gas; the batch is one live `payChunk` estimate against the BatchPayer (one for B and B.1, one for B.2, with `chunk_gas`'s headroom, shared with `outs`). Before the BatchPayer exists the deploy is estimated live (`estimate_create`) and the batch from the saved gas profile (`Costs::from_profile`, `live: false`), or not at all without one. Gas x the preflight max fee gives `max_fee_eth`. A mode that can't be estimated still shows, without one.
 
 ### Modes (D46)
 

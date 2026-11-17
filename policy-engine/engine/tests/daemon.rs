@@ -15,7 +15,9 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Admin, Answer, Attachment, FromEngine, Prompt, Query, Step, TagEdit, ToEngine};
+use engine_proto::{
+    Admin, Answer, Attachment, FromEngine, LogFormat, Prompt, Query, Step, TagEdit, ToEngine,
+};
 use policy_engine::daemon;
 use policy_engine::types::Network;
 use serde_json::{Value, json};
@@ -262,6 +264,7 @@ fn log(month: Option<&str>) -> Query {
         payee: None,
         status: None,
         limit: 0,
+        format: LogFormat::Rows,
     }
 }
 
@@ -819,6 +822,24 @@ fn daemon_end_to_end() {
     }
     assert_eq!(done(c.query(by_tag)).2.as_array().unwrap().len(), 1);
     assert_eq!(done(c.query(log(Some("2026-13")))).1, "refused");
+    // The same rows as a file to save (D132): CSV written by the engine, or JSON.
+    let mut export = log(None);
+    if let Query::Log { format, .. } = &mut export {
+        *format = LogFormat::Csv;
+    }
+    let (ok, _, csv) = done(c.query(export.clone()));
+    let rows = done(c.query(log(None))).2.as_array().unwrap().len();
+    assert!(ok);
+    assert_eq!(csv["format"], "csv");
+    assert_eq!(csv["rows"].as_u64(), Some(rows as u64));
+    let text = csv["csv"].as_str().unwrap();
+    assert!(text.starts_with(policy_engine::log::CSV_HEADER));
+    assert_eq!(text.lines().count(), rows + 1);
+    if let Query::Log { format, .. } = &mut export {
+        *format = LogFormat::Json;
+    }
+    let (_, _, js) = done(c.query(export));
+    assert_eq!(js["data"].as_array().unwrap().len(), rows);
 
     // Every intent is a submit (D91). Declared ones are parsed, recorded and answered
     // `unsupported`; reads answer without a card; a request long after its prompt is stale.
@@ -1088,6 +1109,25 @@ fn daemon_end_to_end() {
     };
     assert_eq!(options.len(), 4);
     assert_eq!(saved.as_deref(), Some("A"));
+    // Each option says what it would cost these two payments (D133).
+    let a = options[0]
+        .estimate
+        .as_ref()
+        .expect("mode A has an estimate");
+    assert_eq!((a.transactions, a.live), (2, true));
+    assert!(a.gas.unwrap() >= 2 * 21_000, "{a:?}");
+    assert!(a.max_fee_eth.is_some());
+    for o in &options[1..] {
+        let e = o
+            .estimate
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} has no estimate", o.code));
+        // A batch: live against a deployed BatchPayer, or the one-time setup plus the batch.
+        match e.setup_gas {
+            None => assert!(e.live && e.gas.is_some() && e.transactions == 1, "{e:?}"),
+            Some(setup) => assert!(setup > 100_000 && e.transactions == 2, "{e:?}"),
+        }
+    }
     assert_eq!(done(pick(&mut c, &p, "C", false)).1, "bad_request");
     let p = c.submit(two.clone());
     let p = pick(&mut c, &p, "B.2", true);

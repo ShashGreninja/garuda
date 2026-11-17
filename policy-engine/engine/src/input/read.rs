@@ -91,6 +91,7 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
                 payee: r.payee,
                 status: r.status,
                 limit: r.limit,
+                format: engine_proto::LogFormat::Rows,
             })
         }
         "insight" => {

@@ -244,7 +244,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Pick a backend for each of the two models (the P-LLM plans, the Q-LLM reads files and pages): local Ollama (default `qwen2.5:7b-instruct`) or a remote OpenAI-compatible endpoint (OpenRouter by default, model `meta-llama/llama-3.3-70b-instruct`, with your API key). Each can have a fallback. Before a model goes remote, the wallet asks you to allow it. Saved in `~/.config/wallet/models.json` (mode `0600`; it holds your API keys).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later: `model` shows the settings, `model ping` tests them, `setup models` reruns the model setup and `onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
+Later: `/model` shows the settings, `/model ping` tests them, `/setup models` reruns the model setup and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
 
 ## 7. Where things live
 
@@ -262,7 +262,8 @@ Later: `model` shows the settings, `model ping` tests them, `setup models` rerun
 | Pipeline log | `pipeline.log` in the wallet's session folder `/tmp/wallet-<pid>-*`, removed when the wallet exits | same |
 | Flow trace (only with `FLOWTRACE=1`, `dev` mode) | `~/.local/state/ethereum-wallet/flowtrace/run-*.jsonl` and `.html` | same |
 | Model settings and API keys | `~/.config/wallet/models.json` | same |
-| Command-line store (`cargo run -- ...` in `policy-engine/engine/`) | `~/.config/policy-engine/`, `~/.local/state/policy-engine/` | not used |
+| Store of `policy-engine password set` / `access-mode` run without `--store` | `~/.config/policy-engine/` | not used: the service's store is under `/var/lib/policy-engine` |
+| History exports (`export history`) | `~/wallet-exports/history-*.csv` / `.json` | same |
 
 ## 8. When something goes wrong
 

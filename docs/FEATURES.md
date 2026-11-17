@@ -20,6 +20,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
 | Watchdog on or off | Live | `admin watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
 | Batching mode | Live | `admin batch_mode`; typed `batch mode` | A, B, B.1, B.2; policy password (D81) |
 | Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `admin clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
 | Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
@@ -67,6 +68,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees, requests) | Live | `status` intent; `query::status` | Sections selectable |
 | Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86) |
+| Export history to CSV or JSON | Live | `query log` `format: csv \| json`; `log::csv`; typed `export history` and `/export` in the wallet (`wallet/src/export.rs`) | The engine writes the CSV; the wallet saves a new `0600` file in `~/wallet-exports`. At most 1000 rows per export, `truncated` when more match (D132) |
 | Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |

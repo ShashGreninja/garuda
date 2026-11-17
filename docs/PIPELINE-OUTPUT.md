@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `rate`; 3.5, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). The legacy CLI still takes a file (`policy-engine run <file>`, engine user only); the example is `pipeline-outputs/valid/pay.json`. The spool (D59, D60) was removed in D73. |
+| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `rate`; 3.5, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). Example requests are in `pipeline-outputs/valid/` (`pay.json` and the rest). The spool (D59, D60) was removed in D73. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:

@@ -5,6 +5,7 @@
 //! Approval cards are drawn only from the engine's resolved fields.
 
 mod editor;
+mod export;
 mod fmt;
 mod guard;
 mod helper;
@@ -31,7 +32,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use engine_proto::{
-    Admin, Answer, Attachment, Card, FromEngine, ModeOption, Prompt, Query, TagEdit, ToEngine,
+    Admin, Answer, Attachment, Card, FromEngine, LogFormat, ModeEstimate, ModeOption, Prompt,
+    Query, TagEdit, ToEngine,
 };
 use ratatui::Frame;
 use ratatui::crossterm::event::{
@@ -193,6 +195,8 @@ enum Kind {
     Directory,
     /// History rows (`log`, `pending`), and how many were asked for.
     Log(Option<usize>),
+    /// A `log` query in `csv` or `json` format, saved to a file (`export history`, D132).
+    Export,
     Tx,
     Tags,
     Mandates,
@@ -733,6 +737,7 @@ impl App {
                 payee: None,
                 status: None,
                 limit: panel::ROWS,
+                format: LogFormat::Rows,
             },
         });
         let chain = self.ready.as_ref().map_or(0, |r| r.chain_id);
@@ -1338,6 +1343,7 @@ impl App {
     /// Runs `cmd` as if typed, keeping the draft in the prompt box. False to quit.
     fn run_command(&mut self, cmd: &str) -> bool {
         let draft = self.editor.take();
+        let pastes = std::mem::take(&mut self.pastes);
         self.editor
             .set(&format!("/{}", cmd.trim_start_matches('/')));
         let go_on = self.enter();
@@ -1430,6 +1436,11 @@ impl App {
         self.chat_back = 0;
         self.say(Who::You, hide_urls(shown.trim()));
         self.asked = Some((now(), text.to_string()));
+        self.results.clear();
+        if self.onboard_input(text) {
+            self.onboard_tick();
+            return true;
+        }
         if let Some(path) = text.strip_prefix("/attach ") {
             if let Err(e) = self.attach_file(path) {
                 self.say(Who::Error, e);
@@ -1450,7 +1461,7 @@ impl App {
             self.detach();
             return true;
         }
-        if let Some(level) = text.strip_prefix("safety ") {
+        if let Some(level) = (text.strip_prefix("safety ")).or(text.strip_prefix("/safety ")) {
             let level = level.trim().to_lowercase();
             if !matches!(level.as_str(), "easy" | "medium" | "hard") {
                 self.say(Who::Error, "safety easy, medium or hard");
@@ -1467,7 +1478,8 @@ impl App {
             );
             return true;
         }
-        if self.model_command(text) {
+        // Typed or sent by `run_command` with its `/` (Preferences, the menus).
+        if self.model_command(text.strip_prefix('/').unwrap_or(text)) {
             return true;
         }
         let lower = text.to_lowercase();
@@ -1529,12 +1541,12 @@ impl App {
             .then(|| pipeline::quick(text))
             .flatten()
         {
-            self.act(pipeline::interpret(&command, self.payer.as_deref()), None);
+            self.act(pipeline::interpret(&command, self.payer.as_deref()));
             return true;
         }
         if text.starts_with('/') {
             if let Some(reply) = pipeline::slash(text, self.payer.as_deref()) {
-                self.act(reply, None);
+                self.act(reply);
                 return true;
             }
             let names: Vec<&str> = pipeline::SLASH.iter().map(|(n, _, _)| *n).collect();
@@ -1580,11 +1592,8 @@ impl App {
             self.strike(format!("This message {why}, so it was not sent."));
             return true;
         }
-        if self.planner.is_some() {
-            self.ask_model(text);
-        } else {
-            self.say(Who::Error, "Planner unavailable. Set its API key in Preferences (F6), or type /help for local commands.");
-        }
+        self.message(text, segments);
+        self.onboard_tick();
         true
     }
 
@@ -2096,7 +2105,12 @@ impl App {
                     Query::Caps => Kind::Caps,
                     Query::Directory => Kind::Directory,
                     Query::Schema => Kind::Sql,
-                    Query::Log { limit, .. } => Kind::Log(limit_of(*limit)),
+                    Query::Log {
+                        limit,
+                        format: LogFormat::Rows,
+                        ..
+                    } => Kind::Log(limit_of(*limit)),
+                    Query::Log { .. } => Kind::Export,
                     Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
@@ -2556,6 +2570,9 @@ impl App {
             Some(Kind::Caps) => show_caps(&data),
             Some(Kind::Directory) => show_directory(&data),
             Some(Kind::Log(limit)) => show_log(&data, limit),
+            Some(Kind::Export) => {
+                show_export(export::dir().and_then(|d| export::save(&d, &data, now())))
+            }
             Some(Kind::Tx) => show_tx(&data),
             Some(Kind::Tags) => vec![show_tags(&data)],
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
@@ -3586,6 +3603,54 @@ impl App {
     }
 }
 
+/// One mode's cost on its prompt (D133), from the engine's numbers only, e.g.
+/// `≈ 52,140 gas in 1 transaction · at most 0.000104 ETH`.
+fn estimate_text(e: &ModeEstimate) -> String {
+    let txs = |n: u32| format!("{n} transaction{}", if n == 1 { "" } else { "s" });
+    let about = if e.live { "≈" } else { "about" };
+    let mut s = match (e.gas, &e.max_fee_eth) {
+        (Some(g), Some(eth)) => format!(
+            "{about} {} gas in {} · at most {eth} ETH",
+            grouped(g),
+            txs(e.transactions)
+        ),
+        (Some(g), None) => format!("{about} {} gas in {}", grouped(g), txs(e.transactions)),
+        (None, _) => {
+            return match e.setup_gas {
+                Some(setup) => format!(
+                    "{}: a one-time BatchPayer setup ({} gas), then the batch, estimated on the card",
+                    txs(e.transactions),
+                    grouped(setup)
+                ),
+                None => format!("{}: estimated on the card", txs(e.transactions)),
+            };
+        }
+    };
+    if let Some(setup) = e.setup_gas {
+        s.push_str(&format!(
+            " (includes a one-time BatchPayer setup, {} gas)",
+            grouped(setup)
+        ));
+    }
+    if !e.live && e.gas.is_some() {
+        s.push_str(", batch from the saved gas profile");
+    }
+    s
+}
+
+/// 52140 → `52,140`.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A `Mode` popup's body: each option and its example, the highlighted one marked, the
 /// saved default labelled, then the remember toggle.
 fn mode_lines(
@@ -3619,6 +3684,12 @@ fn mode_lines(
         }
         l.push(Line::from(spans));
         l.push(Line::styled(format!("     {}", o.example), dim));
+        if let Some(e) = &o.estimate {
+            l.push(Line::styled(
+                format!("     {}", estimate_text(e)),
+                Style::new().fg(Color::Cyan),
+            ));
+        }
     }
     l.push(Line::raw(""));
     let (mark, style) = if m.remember {
@@ -3781,6 +3852,36 @@ fn limit_of(n: u32) -> Option<usize> {
 }
 
 /// Unix seconds now.
+/// What `export history` saved, or why it couldn't.
+fn show_export(saved: Result<export::Saved>) -> Vec<(Who, String)> {
+    match saved {
+        Ok(s) if s.rows == 0 => vec![(
+            Who::Wallet,
+            format!(
+                "No payments match; saved an empty file: {}",
+                s.path.display()
+            ),
+        )],
+        Ok(s) => {
+            let mut out = vec![(
+                Who::Wallet,
+                format!("Saved {} payments to {}", s.rows, s.path.display()),
+            )];
+            if s.truncated {
+                out.push((
+                    Who::Warn,
+                    format!(
+                        "Only the latest {} fit one answer; narrow the dates (export history 2026-06) for the rest.",
+                        s.rows
+                    ),
+                ));
+            }
+            out
+        }
+        Err(e) => vec![(Who::Error, format!("Couldn't save the export: {e:#}"))],
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -5477,6 +5578,32 @@ mod tests {
     }
 
     #[test]
+    fn mode_estimates_read_plainly() {
+        let e = |gas, eth: Option<&str>, setup, live, n| ModeEstimate {
+            transactions: n,
+            gas,
+            max_fee_eth: eth.map(str::to_string),
+            setup_gas: setup,
+            live,
+        };
+        assert_eq!(grouped(52_140), "52,140");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000_000), "1,000,000");
+        assert_eq!(
+            estimate_text(&e(Some(63_000), Some("0.000126"), None, true, 3)),
+            "≈ 63,000 gas in 3 transactions · at most 0.000126 ETH"
+        );
+        assert_eq!(
+            estimate_text(&e(Some(400_000), Some("0.0008"), Some(287_757), false, 2)),
+            "about 400,000 gas in 2 transactions · at most 0.0008 ETH (includes a one-time BatchPayer setup, 287,757 gas), batch from the saved gas profile"
+        );
+        assert_eq!(
+            estimate_text(&e(None, None, Some(287_757), false, 2)),
+            "2 transactions: a one-time BatchPayer setup (287,757 gas), then the batch, estimated on the card"
+        );
+    }
+
+    #[test]
     fn the_mode_popup_marks_the_default_and_can_remember() {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = mpsc::channel();
@@ -5486,6 +5613,7 @@ mod tests {
             code: code.into(),
             label: label.into(),
             example: format!("what {code} does"),
+            estimate: None,
         };
         app.engine(FromEngine::Prompt {
             id: "p1".into(),
@@ -6394,9 +6522,8 @@ code: rpc_failed",
         app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
         assert!(app.shown.is_none());
 
-        // Something the mock understands goes straight to the engine; then the pipeline
-        // hears how it ended (`note`).
-        type_in(&mut app, "pay vinay 0.01");
+        // A command goes straight to the engine; then the pipeline hears how it ended (`note`).
+        type_in(&mut app, "/pay vinay 0.01");
         let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
             panic!("expected the mock's submit")
         };
@@ -6423,7 +6550,7 @@ code: rpc_failed",
             .0
             .join("../wallet-test-invoice.csv");
         std::fs::write(&file, "payee,amount\nvinay,0.01\n").unwrap();
-        type_in(&mut app, &format!("attach {}", file.display()));
+        type_in(&mut app, &format!("/attach {}", file.display()));
         pump(&mut app, &rx, |a| a.docs.len() == 1);
         assert!(logged(
             &app,

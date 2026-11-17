@@ -5,7 +5,7 @@
 //! BatchPayer, on its own card. EIP-7702 is not signed here.
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Card, ModeOption};
+use engine_proto::{Card, ModeEstimate, ModeOption};
 
 use crate::batch::abi;
 use crate::batch::chain::{Chain, Keys};
@@ -13,7 +13,7 @@ use crate::batch::run::{facts, max_fee};
 use crate::batch::state::{self, Setup, SetupKind, State};
 use crate::input::fmt_eth;
 use crate::multi::flow::{chunk_id, plain_costs};
-use crate::multi::plan::{Fact, Single, decide};
+use crate::multi::plan::{Costs, Fact, Single, decide};
 use crate::multi::settings::{self, Method, Mode, Settings};
 use crate::store::{Payer, Store};
 use crate::types::{Preflight, Receipt, ResolvedTx};
@@ -89,15 +89,24 @@ pub fn plan(ctx: &Ctx, payer: &Payer, txs: &[ResolvedTx], mode: Mode) -> Result<
     })
 }
 
-/// Asks which batching mode these payments go in (D123), the saved one marked.
-pub fn ask_mode(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Result<Mode, Stop> {
+/// Asks which batching mode these payments go in (D123), the saved one marked, each option
+/// with what it would cost them (`estimates`, D133).
+pub fn ask_mode(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    store: &mut Store,
+    estimates: Vec<Option<ModeEstimate>>,
+) -> Result<Mode, Stop> {
     let path = settings::path_for(&ctx.store_path);
     let options = Mode::ALL
         .iter()
-        .map(|m| ModeOption {
+        .zip(estimates.into_iter().chain(std::iter::repeat(None)))
+        .map(|(m, estimate)| ModeOption {
             code: m.code().into(),
             label: m.label().into(),
             example: m.example().into(),
+            estimate,
         })
         .collect();
     let saved = Settings::load(&path)?.mode.map(|m| m.code().to_string());
@@ -164,9 +173,7 @@ pub fn outs(
         let est = c
             .estimate(target, &data, value, payer.address)
             .map_err(|e| stop("preflight_failed", format!("{e:#}")))?;
-        // B.2 logs and refunds a failed payment, which the success-path estimate leaves out
-        // (D49): without headroom one failure could revert everyone.
-        let gas = if atomic { est } else { est + est / 10 + 15_000 };
+        let gas = chunk_gas(est, atomic);
         if gas > TX_GAS_CAP {
             return Err(stop(
                 "bad_request",
@@ -191,6 +198,126 @@ pub fn outs(
         });
     }
     Ok(outs)
+}
+
+/// The gas a `payChunk` signs with, from its success-path estimate. B.2 (`atomic` false) logs
+/// and refunds a failed payment, which that estimate leaves out (D49): without headroom one
+/// failure could revert everyone.
+pub fn chunk_gas(est: u64, atomic: bool) -> u64 {
+    if atomic { est } else { est + est / 10 + 15_000 }
+}
+
+/// What each mode in `Mode::ALL` would cost these payments, for the mode prompt (D133).
+/// Each mode is split the way `plan` will split it; a separate payment costs its preflight
+/// estimate and the batch its live `payChunk` estimate against the payer's BatchPayer. With
+/// no BatchPayer yet, the deploy is estimated live and the batch from the saved gas profile
+/// (`live` false), or left out when there is none. A mode that can't be estimated (EIP-7702
+/// batching, a failed RPC call) gets `None`: the prompt still shows it.
+pub fn estimates(
+    ctx: &Ctx,
+    payer: &Payer,
+    txs: &[ResolvedTx],
+    pres: &[Preflight],
+) -> Vec<Option<ModeEstimate>> {
+    let c = Chain {
+        net: &ctx.net,
+        keys: Keys::User,
+    };
+    let payees: Vec<_> = txs.iter().map(|t| (t.payee_address, None)).collect();
+    let Ok(found) = facts(&c, &payees) else {
+        return vec![None; Mode::ALL.len()];
+    };
+    let fs: Vec<Fact> = found
+        .into_iter()
+        .map(|f| Fact {
+            has_code: f.has_code,
+            creates_account: !f.exists,
+        })
+        .collect();
+    let delegated = Settings::load(&settings::path_for(&ctx.store_path))
+        .ok()
+        .and_then(|s| s.method(&payer.name))
+        == Some(Method::Delegated);
+    let target = batch_payer(&c, &ctx.store_path, payer.address)
+        .ok()
+        .flatten();
+    let profile = State::load(&state::path_for(&ctx.store_path))
+        .ok()
+        .and_then(|st| st.profile(ctx.net.chain_id).cloned());
+    let setup = if target.is_none() {
+        c.estimate_create(&abi::bytes(abi::BATCH_PAYER_INIT), payer.address)
+            .ok()
+    } else {
+        None
+    };
+    let fee = pres.first().map_or(U256::ZERO, |p| p.gas_price_wei);
+    // Live batch estimates, one per kind of chunk (B and B.1 share one).
+    let mut live: [Option<Option<u64>>; 2] = [None, None];
+    let (costs, lim) = plain_costs();
+    Mode::ALL
+        .iter()
+        .map(|&mode| {
+            let d = decide(mode, &fs, &costs, &lim).ok()?;
+            let singles: u64 = d.singles.iter().map(|(i, _)| pres[*i].gas_units).sum();
+            let Some(chunk) = d.chunks.first().filter(|ch| !ch.is_empty()) else {
+                return Some(estimate(d.singles.len(), Some(singles), None, true, fee));
+            };
+            if delegated {
+                return None;
+            }
+            let atomic = mode != Mode::PerPayment;
+            let n = d.singles.len() + 1;
+            match target {
+                Some(t) => {
+                    let est = *live[usize::from(atomic)].get_or_insert_with(|| {
+                        let list: Vec<(Address, U256)> = chunk
+                            .iter()
+                            .map(|&i| (txs[i].payee_address, txs[i].amount_wei))
+                            .collect();
+                        let value = list
+                            .iter()
+                            .fold(U256::ZERO, |a, (_, v)| a.saturating_add(*v));
+                        let data =
+                            abi::pay_chunk_calldata(chunk_id("estimate", "C1"), &list, atomic);
+                        c.estimate(t, &data, value, payer.address).ok()
+                    });
+                    let gas = chunk_gas(est?, atomic);
+                    Some(estimate(n, Some(singles + gas), None, true, fee))
+                }
+                None => {
+                    let batch = profile.as_ref().map(|p| {
+                        let pc = Costs::from_profile(p, Method::Contract, false);
+                        let raw = chunk.iter().fold(pc.fixed, |a, &i| {
+                            a + if fs[i].creates_account {
+                                pc.per_new
+                            } else {
+                                pc.per_existing
+                            }
+                        });
+                        chunk_gas(raw, atomic)
+                    });
+                    let gas = batch.zip(setup).map(|(b, s)| singles + b + s);
+                    Some(estimate(n + 1, gas, setup, false, fee))
+                }
+            }
+        })
+        .collect()
+}
+
+fn estimate(
+    transactions: usize,
+    gas: Option<u64>,
+    setup_gas: Option<u64>,
+    live: bool,
+    max_fee: U256,
+) -> ModeEstimate {
+    ModeEstimate {
+        transactions: transactions as u32,
+        gas,
+        max_fee_eth: gas.map(|g| fmt_eth(U256::from(g).saturating_mul(max_fee))),
+        setup_gas,
+        live,
+    }
 }
 
 /// The card's lines on how the payments go out: the mode in force with its worked example,

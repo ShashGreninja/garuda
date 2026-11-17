@@ -72,7 +72,8 @@ pub fn run(
     // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     if txs.len() > 1 {
-        let mode = batch::ask_mode(c, ctx, re, &mut store)?;
+        let estimates = batch::estimates(ctx, &payer, &txs, &pres);
+        let mode = batch::ask_mode(c, ctx, re, &mut store, estimates)?;
         let mut p = batch::plan(ctx, &payer, &txs, mode)?;
         if !p.chunk.is_empty() && p.target.is_none() {
             p.target = Some(batch::deploy(c, ctx, re, &payer)?);
