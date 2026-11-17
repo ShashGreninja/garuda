@@ -920,7 +920,7 @@ mod tests {
     }
 
     fn typed(app: &mut App, text: &str) {
-        app.input = text.into();
+        app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
     }
 

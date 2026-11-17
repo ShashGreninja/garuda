@@ -5,7 +5,7 @@
 //! BatchPayer, on its own card. EIP-7702 is not signed here.
 
 use alloy_primitives::{Address, U256};
-use engine_proto::Card;
+use engine_proto::{Card, ModeOption};
 
 use crate::batch::abi;
 use crate::batch::chain::{Chain, Keys};
@@ -15,7 +15,7 @@ use crate::input::fmt_eth;
 use crate::multi::flow::{chunk_id, plain_costs};
 use crate::multi::plan::{Fact, Single, decide};
 use crate::multi::settings::{self, Method, Mode, Settings};
-use crate::store::Payer;
+use crate::store::{Payer, Store};
 use crate::types::{Preflight, Receipt, ResolvedTx};
 use crate::{cast, storage};
 
@@ -47,10 +47,9 @@ pub struct Plan {
     pub target: Option<Address>,
 }
 
-/// The saved mode applied to these payments. Reads the chain (which payees have code) and
-/// the payer's BatchPayer, but sends nothing.
-pub fn plan(ctx: &Ctx, payer: &Payer, txs: &[ResolvedTx]) -> Result<Plan, Stop> {
-    let mode = Settings::load(&settings::path_for(&ctx.store_path))?.mode();
+/// The mode picked for these payments (`ask_mode`) applied to them. Reads the chain (which
+/// payees have code) and the payer's BatchPayer, but sends nothing.
+pub fn plan(ctx: &Ctx, payer: &Payer, txs: &[ResolvedTx], mode: Mode) -> Result<Plan, Stop> {
     let c = Chain {
         net: &ctx.net,
         keys: Keys::User,
@@ -88,6 +87,36 @@ pub fn plan(ctx: &Ctx, payer: &Payer, txs: &[ResolvedTx]) -> Result<Plan, Stop> 
         singles: d.singles,
         target,
     })
+}
+
+/// Asks which batching mode these payments go in (D123), the saved one marked.
+pub fn ask_mode(c: &mut Conn, ctx: &Ctx, re: &str, store: &mut Store) -> Result<Mode, Stop> {
+    let path = settings::path_for(&ctx.store_path);
+    let options = Mode::ALL
+        .iter()
+        .map(|m| ModeOption {
+            code: m.code().into(),
+            label: m.label().into(),
+            example: m.example().into(),
+        })
+        .collect();
+    let saved = Settings::load(&path)?.mode.map(|m| m.code().to_string());
+    let code = super::choose_mode(
+        c,
+        re,
+        store,
+        ("How to send these payments", options),
+        saved,
+        |code| {
+            let mut s = Settings::load(&path)?;
+            s.mode = Mode::ALL.into_iter().find(|m| m.code() == code);
+            s.save(&path)
+        },
+    )?;
+    Ok(Mode::ALL
+        .into_iter()
+        .find(|m| m.code() == code)
+        .expect("one of the options"))
 }
 
 /// The payer's BatchPayer if it is deployed with today's code and owned by the payer.

@@ -60,6 +60,8 @@ Parsed by the wallet's `reply.rs` (`parse`), the same shapes the removed Groq st
 | Shape | Becomes |
 |---|---|
 | `{"chat": "<text>"}` | `Reply::Chat`; shown labelled as the assistant (model text, never on a card) |
+| `{"blocked": "<why>"}` | `Reply::Blocked`; the request is refused: a security warning with the reason (cut to 200 characters) and one strike (policy engine D118) |
+| `{"intent": "preference", "name": n, "value": v}` | `Reply::Pref`; only opens the Preferences card with `v` staged, and the user applies it with Enter (policy engine D129, D130). `n` is one of `default_wallet`, `batch_mode`, `recurring_method`, `watchdog`, `reads`, `planner_model`, `extractor_model`; `v` is at most 64 characters with no `://` or control characters. Never inside `steps` or a `plan`; never sent to the engine |
 | a single request object (`{"intent": ...}`) | `Reply::Submit` |
 | `{"steps": [request, ...]}` | `Reply::Sequence` (dependent requests, one engine lock) |
 | `{"plan": [item, ...]}` | `Reply::Plan`; an item is a request or `{"if": {"read": "balance", "wallet": w} \| {"read": "weekly_left", "payee": p} \| {"read": "sql", "sql": s}, plus "op", "value"}, "then": [items], "else": [items]}`. The wallet reads the value and runs one branch (pipeline D50); the value never goes back to the pipeline |
