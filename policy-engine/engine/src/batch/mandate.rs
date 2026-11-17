@@ -4,13 +4,15 @@
 //! Dates are whole UTC days. A cycle is one due date of one mandate.
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
 
+#[cfg(test)]
 use crate::input;
-use crate::types::{PayeeRef, RecurringRequest, Request};
+#[cfg(test)]
+use crate::types::Request;
+use crate::types::{PayeeRef, RecurringRequest};
 
 /// Upper bound on payments per payee, so a typo (or an LLM) can't plan millions of them.
 pub const MAX_CYCLES: u32 = 1_000;
@@ -59,56 +61,6 @@ impl Mandate {
                 let m = (months.rem_euclid(12) + 1) as u32;
                 days(y, m, d.min(month_len(y, m)))
             }
-        }
-    }
-
-    /// Identity of a mandate's schedule. Progress recorded against one fingerprint is
-    /// refused for a mandate whose payee, amount, start or interval changed under the same id.
-    /// The cycle count is left out so a mandate can be extended (or shortened down to what
-    /// was already paid).
-    pub fn fingerprint(&self) -> String {
-        let payee = match &self.payee {
-            PayeeRef::Name(n) => format!("name:{n}"),
-            PayeeRef::Address(a) => format!("addr:{a}"),
-            PayeeRef::Ens(n) => format!("ens:{n}"),
-        };
-        let every = match self.every {
-            Every::Days(d) => format!("{d}d"),
-            Every::Monthly => "monthly".to_string(),
-            Every::Months(n) => format!("{n}m"),
-        };
-        let base = format!(
-            "{payee}|{}|{}|{every}",
-            self.amount_wei,
-            fmt_day(self.start)
-        );
-        // A cap is part of the schedule: raising it under the same id is refused like any
-        // other change. Mandates without one keep their old fingerprint.
-        match self.cap_wei {
-            Some(cap) => format!("{base}|cap:{cap}"),
-            None => base,
-        }
-    }
-}
-
-pub fn load(path: &Path) -> Result<MandateFile> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&text).with_context(|| format!("invalid {}", path.display()))
-}
-
-/// A pipeline output with `intent: "recurring"`, validated by `input::parse` first.
-pub fn parse(json: &str) -> Result<MandateFile> {
-    match input::parse(json)? {
-        Request::Recurring(r) => from_recurring(&r),
-        Request::Pay(_) => {
-            bail!("this is a one-off `pay` request: run it with `policy-engine run`, not `batch`")
-        }
-        Request::Config(_) => {
-            bail!("this is a `config` request: claim it with `policy-engine next`, not `batch`")
-        }
-        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
-            bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
         }
     }
 }
@@ -225,6 +177,23 @@ fn civil(z: i64) -> (i64, u32, u32) {
 }
 
 #[cfg(test)]
+/// A pipeline output with `intent: "recurring"`, validated by `input::parse` first.
+pub fn parse(json: &str) -> Result<MandateFile> {
+    match input::parse(json)? {
+        Request::Recurring(r) => from_recurring(&r),
+        Request::Pay(_) => {
+            bail!("this is a one-off `pay` request, not a `recurring` one")
+        }
+        Request::Config(_) => {
+            bail!("this is a `config` request, not a `recurring` one")
+        }
+        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
+            bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -307,9 +276,6 @@ mod tests {
         assert_eq!((f.mandates[0].cycles, f.mandates[1].cycles), (4, 6));
         assert_eq!(fmt_day(f.mandates[1].due(1)), "2027-01-15");
         assert_eq!(f.mandates[1].cap_wei, Some(input::eth("0.3").unwrap()));
-        let mut raised = f.mandates[1].clone();
-        raised.cap_wei = Some(input::eth("0.4").unwrap());
-        assert_ne!(raised.fingerprint(), f.mandates[1].fingerprint());
         // The pipeline's own rules still apply: unequal lists, a repeated payee, a pay request.
         let bad = r#"{"intent":"recurring","requested_at":1,"payer":"savings","payees":["alice"],"amounts":["1","2"],
             "starts":["2026-12-01"],"every":["week"],"counts":[1],"caps":["1"]}"#;
@@ -319,17 +285,8 @@ mod tests {
             parse(pay)
                 .unwrap_err()
                 .to_string()
-                .contains("policy-engine run")
+                .contains("one-off `pay` request")
         );
-    }
-
-    #[test]
-    fn fingerprint_ignores_cycle_count_only() {
-        let a = parse(&one("month", "2026-12-01", 3)).unwrap().mandates[0].fingerprint();
-        let b = parse(&one("month", "2026-12-01", 9)).unwrap().mandates[0].fingerprint();
-        let c = parse(&one("month", "2026-12-02", 3)).unwrap().mandates[0].fingerprint();
-        assert_eq!(a, b);
-        assert_ne!(a, c);
     }
 
     /// The numbers `contracts/test/Mandate.t.sol` asserts for `MandateExecutor.dueDay`.

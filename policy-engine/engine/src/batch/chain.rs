@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use alloy_primitives::{Address, B256, U256, hex, keccak256};
+use alloy_primitives::{Address, B256, U256, hex};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
@@ -105,10 +105,6 @@ impl Chain<'_> {
     pub fn code(&self, who: Address) -> Result<Vec<u8>> {
         let text = self.read(&["code", &who.to_string()])?;
         hex::decode(text.trim()).with_context(|| format!("cast code returned {text:?}"))
-    }
-
-    pub fn code_hash(&self, who: Address) -> Result<B256> {
-        Ok(keccak256(self.code(who)?))
     }
 
     pub fn balance(&self, who: Address) -> Result<U256> {
@@ -227,11 +223,6 @@ impl Chain<'_> {
         parse_sent(&stdout)
     }
 
-    /// For `clear-pending`: the receipt of a known hash, if mined.
-    pub fn receipt(&self, tx_hash: &str) -> Result<Option<Receipt>> {
-        Ok(self.receipt_with_logs(tx_hash)?.map(|(r, _)| r))
-    }
-
     /// f020203. The receipt of a known hash with its logs, if mined.
     pub fn receipt_with_logs(&self, tx_hash: &str) -> Result<Option<(Receipt, Vec<Log>)>> {
         if !(tx_hash.starts_with("0x") && tx_hash.len() == 66 && hex::decode(tx_hash).is_ok()) {
@@ -243,80 +234,6 @@ impl Chain<'_> {
             Err(e) if e.to_string().contains("not found") => Ok(None),
             Err(e) => Err(e),
         }
-    }
-
-    /// f020203. The next nonce counting transactions still in the pool.
-    pub fn pending_nonce(&self, who: Address) -> Result<u64> {
-        parse_u64(&self.read(&["nonce", &who.to_string(), "--block", "pending"])?)
-    }
-
-    /// f020203. Base fee of the latest block.
-    pub fn base_fee(&self) -> Result<U256> {
-        let text = self.read(&["base-fee"])?;
-        U256::from_str_radix(text.trim(), 10)
-            .with_context(|| format!("cast base-fee returned {text:?}"))
-    }
-
-    /// f020203. The node's suggested priority fee (`eth_maxPriorityFeePerGas`).
-    pub fn priority_fee(&self) -> Result<U256> {
-        let text = self.read(&["rpc", "eth_maxPriorityFeePerGas"])?;
-        let t = text.trim().trim_matches('"');
-        let h = t
-            .strip_prefix("0x")
-            .ok_or_else(|| anyhow!("eth_maxPriorityFeePerGas returned {text:?}"))?;
-        U256::from_str_radix(h, 16).with_context(|| format!("bad priority fee {text:?}"))
-    }
-
-    /// f020203. Broadcasts without waiting for the receipt, with an explicit nonce and
-    /// priority fee so the transaction can later be replaced (sped up or cancelled) at the
-    /// same nonce. Returns the transaction hash. Same signing rules as `send`.
-    pub fn send_async(&self, tx: &Tx, nonce: u64, tip: U256) -> Result<String> {
-        let mut c = self.command();
-        c.arg("send")
-            .arg("--async")
-            .args(["--from", &tx.from.to_string()])
-            .args(["--account", tx.account])
-            .args(["--chain", &self.net.chain_id.to_string()])
-            .args(["--nonce", &nonce.to_string()])
-            .args(["--gas-limit", &tx.gas_limit.to_string()])
-            .args(["--gas-price", &tx.max_fee.to_string()])
-            .args(["--priority-gas-price", &tip.to_string()])
-            .args(["--value", &tx.value.to_string()]);
-        if tx.auth.is_some() {
-            bail!("send_async does not sign EIP-7702 authorizations");
-        }
-        let to = tx
-            .to
-            .ok_or_else(|| anyhow!("send_async does not deploy contracts"))?;
-        c.arg(to.to_string());
-        if !tx.data.is_empty() {
-            c.arg(format!("0x{}", hex::encode(tx.data)));
-        }
-        let interactive = matches!(self.keys, Keys::User);
-        let out = c
-            .stdin(if interactive {
-                Stdio::inherit()
-            } else {
-                Stdio::null()
-            })
-            // Piped even when interactive: cast prompts on /dev/tty, and stderr may carry the
-            // RPC URL (see `cast::send`).
-            .stderr(Stdio::piped())
-            .stdout(Stdio::piped())
-            .output()
-            .context("running `cast send` (is Foundry installed and on PATH?)")?;
-        if interactive {
-            crate::cast::pass_stderr(&out, &self.net.rpc_url);
-        }
-        if !out.status.success() {
-            return Err(self.failed("send", &out));
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let hash = text
-            .split_whitespace()
-            .find(|w| w.starts_with("0x") && w.len() == 66 && hex::decode(w).is_ok())
-            .ok_or_else(|| anyhow!("cast send --async printed no transaction hash"))?;
-        Ok(hash.to_string())
     }
 }
 

@@ -87,7 +87,6 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live  # real models
 | [`policy-engine/`](policy-engine/README.md) | Cargo workspace: the engine and daemon, the socket messages, the `wallet` TUI, the Cedar policy, Solidity batch contracts and the setup scripts |
 | [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
 | [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
-| [`contracts/`](contracts/) | Foundry project: the `RecurringPayments` hub, its EIP-7702 delegate and a keeper bot |
 | [`offchain/`](offchain/) | Exchange-rate helper (`rates.py`) |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
 | [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |

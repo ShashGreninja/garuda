@@ -1,7 +1,7 @@
 //! f020202. Contract bytecode compiled into the engine, and calldata encoding.
 //!
 //! The hex files are `forge inspect` output for `policy-engine/contracts` (solc 0.8.30, pinned
-//! in its foundry.toml). `tests/batch_anvil.rs` rebuilds them with forge and fails if they
+//! in its foundry.toml). `tests/bytecode.rs` rebuilds them with forge and fails if they
 //! differ, so the engine never deploys code that isn't the reviewed source.
 
 use alloy_primitives::{Address, B256, U256, address, hex, keccak256};
@@ -29,8 +29,6 @@ pub const RECURRING_PAYER_RUNTIME: &str =
 
 /// `pay(address[],uint256[])`
 pub const PAY_SELECTOR: [u8; 4] = [0x08, 0x4c, 0xe7, 0x08];
-/// `owner()`
-pub const OWNER_SELECTOR: [u8; 4] = [0x8d, 0xa5, 0xcb, 0x5b];
 
 /// The deterministic CREATE2 deployer (Arachnid's), present on Sepolia and on anvil, so the
 /// shared BatchExecutor has one address per chain that anyone can verify.
@@ -78,7 +76,6 @@ pub const MANDATE_ADDED_SIG: &str =
     "MandateAdded(uint256,address,uint128,uint128,uint32,uint32,uint32)";
 pub const MANDATE_CHANGED_SIG: &str = "MandateChanged(uint256,uint8)";
 pub const CYCLE_PAID_SIG: &str = "CyclePaid(uint256,address,uint32,uint32,uint256)";
-pub const CYCLES_SKIPPED_SIG: &str = "CyclesSkipped(uint256,uint32,uint32)";
 /// RecurringPayer: `addMandates(list, terms)`, terms = (alignDays, skipMissed).
 pub const RP_ADD_MANDATES_SIG: &str =
     "addMandates((address,uint128,uint128,uint32,uint32,uint32,uint32,bool,bool)[],(uint8,bool))";
@@ -90,8 +87,6 @@ pub const CYCLE_UNPAID_SIG: &str = "CycleUnpaid(uint256,uint32,uint32,uint8)";
 pub const DEPOSITED_SIG: &str = "Deposited(address,uint256)";
 pub const WITHDRAWN_SIG: &str = "Withdrawn(uint256)";
 pub const EXECUTOR_SET_SIG: &str = "ExecutorSet(address)";
-/// RecurringPayer numbers its mandates from here (`FIRST_ID`), above any MandateExecutor id.
-pub const RP_FIRST_ID: u64 = 1_000_001;
 /// `every` for a monthly mandate (`MandateLib.MONTHLY`); any other value is days.
 pub const MONTHLY: u32 = 0;
 pub const MONTHS_FLAG: u32 = 1 << 31;
@@ -153,13 +148,6 @@ pub fn run_due_calldata(ids: &[u64]) -> Vec<u8> {
     for id in ids {
         out.extend_from_slice(&word_u(U256::from(*id)));
     }
-    out
-}
-
-/// Init code deploying a RecurringPayer whose executor is `executor`.
-pub fn recurring_payer_init(executor: Address) -> Vec<u8> {
-    let mut out = bytes(RECURRING_PAYER_INIT);
-    out.extend_from_slice(B256::left_padding_from(executor.as_slice()).as_slice());
     out
 }
 
@@ -437,7 +425,6 @@ mod tests {
     #[test]
     fn selectors_are_the_keccak_of_their_signatures() {
         assert_eq!(keccak256("pay(address[],uint256[])")[..4], PAY_SELECTOR);
-        assert_eq!(keccak256("owner()")[..4], OWNER_SELECTOR);
     }
 
     #[test]

@@ -863,7 +863,7 @@ impl Writer {
                 .optional()?
                 .is_some();
             if !exists {
-                bail!("unknown tag {tag:?}: add it with `policy-engine tag add {tag}`");
+                bail!("unknown tag {tag:?}: add it first (`add tag {tag}` in the wallet)");
             }
         }
 
@@ -1906,17 +1906,6 @@ impl Reader {
         reserved(&self.conn, chain_id, payee, now)
     }
 
-    pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
-        Ok(self
-            .query(&Filter {
-                tx_hash: Some(hash.to_string()),
-                limit: 1,
-                ..Default::default()
-            })?
-            .into_iter()
-            .next())
-    }
-
     pub fn attachments(&self, tx_id: &str) -> Result<Vec<AttachmentRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT attachment_id, filename, filetype, path, sha256, size
@@ -2167,6 +2156,20 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
+}
+
+#[cfg(test)]
+impl Reader {
+    pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
+        Ok(self
+            .query(&Filter {
+                tx_hash: Some(hash.to_string()),
+                limit: 1,
+                ..Default::default()
+            })?
+            .into_iter()
+            .next())
+    }
 }
 
 #[cfg(test)]

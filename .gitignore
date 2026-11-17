@@ -4,8 +4,6 @@ __pycache__/
 .agents/settings.local.json
 .agents/worktrees/
 
-.env
-__pycache__/
 *.pyc
 
 .venv
@@ -17,11 +15,12 @@ flow.md
 
 uv.lock
 
-contracts/out/
-contracts/cache/
-contracts/broadcast/
-contracts/deployments/anvil.env
-
+# the old local flow tracer (replaced by pipeline/devtools/flowtrace, committed)
+/flowtrace/
 
 # injection classifier model files (~615 MB, downloaded once)
 pipeline/injection/models/
+# local build output and macOS folder files
+node_modules/
+extension/dist/
+.DS_Store

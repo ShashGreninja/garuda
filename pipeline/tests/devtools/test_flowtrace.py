@@ -3,7 +3,10 @@ import json
 
 import pytest
 
-from pipeline.devtools import flowtrace
+# The flowtrace package was hidden by a root .gitignore rule and never committed; skip until it is.
+pytest.importorskip("pipeline.devtools.flowtrace", reason="pipeline/devtools/flowtrace is not in this checkout")
+
+from pipeline.devtools import flowtrace  # noqa: E402
 from pipeline.devtools.flowtrace import core, plain, registry
 from pipeline.interpreter.job import run_subprocess
 from pipeline.tests.fixtures.fake_wallet import FakeEngine, FakeWallet

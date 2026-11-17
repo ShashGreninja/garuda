@@ -71,10 +71,6 @@ impl Mode {
             }
         }
     }
-
-    pub fn batches(self) -> bool {
-        self != Mode::Separate
-    }
 }
 
 /// How a wallet batches. Mirrors `batch::state::SetupKind`, kept separate so a saved
@@ -84,15 +80,6 @@ impl Mode {
 pub enum Method {
     Contract,
     Delegated,
-}
-
-impl Method {
-    pub fn label(self) -> &'static str {
-        match self {
-            Method::Contract => "BatchPayer contract (your wallet stays an ordinary account)",
-            Method::Delegated => "EIP-7702 delegated wallet (cheaper; code runs in your wallet)",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,15 +133,18 @@ impl Settings {
         fs::rename(&tmp, path).with_context(|| format!("saving {}", path.display()))
     }
 
-    pub fn mode(&self) -> Mode {
-        self.mode.unwrap_or_default()
-    }
-
     pub fn method(&self, payer: &str) -> Option<Method> {
         self.methods
             .iter()
             .find(|m| m.payer == payer)
             .map(|m| m.method)
+    }
+}
+
+#[cfg(test)]
+impl Settings {
+    pub fn mode(&self) -> Mode {
+        self.mode.unwrap_or_default()
     }
 
     pub fn set_method(&mut self, payer: &str, method: Method) {

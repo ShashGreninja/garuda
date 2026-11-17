@@ -30,8 +30,6 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/pipeline/` | The same set for the pipeline, plus PLAN-<branch> and `new/` (per-module notes) |
 | `pipeline/` | Pipeline code: `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `tests/` |
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
-| `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
-| `docs/contracts/` | The same set for `contracts/` |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 
 ## Build and test (pipeline)

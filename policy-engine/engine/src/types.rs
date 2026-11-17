@@ -280,7 +280,7 @@ pub enum PayeeRef {
 }
 
 /// A transaction with every name resolved and every cap number filled in.
-/// This is the only thing `cast.rs` and `approval.rs` ever see.
+/// This is the only thing `cast.rs` and the daemon's card builder ever see.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTx {
     pub payer_name: String,

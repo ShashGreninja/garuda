@@ -2641,7 +2641,6 @@ dependencies = [
  "engine-proto",
  "k256",
  "libc",
- "ratatui",
  "rlp",
  "rusqlite",
  "scrypt",

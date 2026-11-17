@@ -11,8 +11,6 @@ mod request;
 
 pub use recurring::MAX_ALIGN_DAYS;
 
-use std::path::Path;
-
 use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, bail};
 
@@ -21,12 +19,6 @@ use crate::types::{Parsed, PayeeRef, Payment, Request};
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
 /// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
 pub const MAX_PAYEES: usize = 100;
-
-pub fn load(path: &Path) -> Result<Request> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&text).with_context(|| format!("invalid {}", path.display()))
-}
 
 /// The request alone, for paths that keep no request record (the legacy CLI, tests).
 pub fn parse(json: &str) -> Result<Request> {
@@ -314,7 +306,7 @@ mod tests {
     const CHECKSUMMED: &str = "0x52908400098527886E0F7030069857D2E4169EE7";
 
     fn examples(dir: &str) -> Vec<(std::path::PathBuf, String)> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../pipeline-outputs")
             .join(dir);
         let mut out: Vec<_> = std::fs::read_dir(&dir)

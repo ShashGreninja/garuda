@@ -14,15 +14,12 @@
 
 use crate::batch::abi::pay_chunk_calldata_len;
 use crate::batch::plan::Limits;
+
+#[cfg(test)]
+use super::settings::Method;
+use super::settings::Mode;
+#[cfg(test)]
 use crate::batch::profile::GasProfile;
-
-use super::settings::{Method, Mode};
-
-/// `payChunk` does a little more than `pay` (the value is summed before paying, a bytes32
-/// and a bool more calldata, a `ChunkPaid` log), and calibration measures `pay`. These are
-/// rounded up from forge's gas report. The live estimate is what gets signed.
-pub const CHUNK_EXTRA_FIXED: u64 = 3_000;
-pub const CHUNK_EXTRA_PER_PAYEE: u64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fact {
@@ -45,26 +42,6 @@ pub struct Costs {
 }
 
 impl Costs {
-    pub fn from_profile(p: &GasProfile, method: Method, setup_needed: bool) -> Costs {
-        let c = match method {
-            Method::Contract => &p.batch_payer,
-            Method::Delegated => &p.executor,
-        };
-        Costs {
-            plain_existing: p.plain_existing,
-            plain_new: p.plain_new,
-            fixed: c.fixed + CHUNK_EXTRA_FIXED,
-            per_existing: c.per_existing + CHUNK_EXTRA_PER_PAYEE,
-            per_new: c.per_new + CHUNK_EXTRA_PER_PAYEE,
-            state_gas_new: p.account_creation_state_gas(),
-            setup: if setup_needed {
-                c.setup + c.shared_deploy
-            } else {
-                0
-            },
-        }
-    }
-
     fn plain(&self, f: Fact) -> u64 {
         if f.creates_account {
             self.plain_new
@@ -127,28 +104,7 @@ pub struct Decision {
     pub gas_separate: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// Batching as planned saves this much gas over mode A.
-    Saves(u64),
-    /// Mode A would be cheaper by this much.
-    CostsMore(u64),
-    Same,
-}
-
-impl Decision {
-    pub fn verdict(&self) -> Verdict {
-        match self.gas.cmp(&self.gas_separate) {
-            std::cmp::Ordering::Less => Verdict::Saves(self.gas_separate - self.gas),
-            std::cmp::Ordering::Greater => Verdict::CostsMore(self.gas - self.gas_separate),
-            std::cmp::Ordering::Equal => Verdict::Same,
-        }
-    }
-
-    pub fn batches(&self) -> bool {
-        !self.chunks.is_empty()
-    }
-}
+impl Decision {}
 
 /// Mode B, but the batchable payments don't fit in one transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +186,59 @@ pub fn decide(
         setup_gas,
         gas_separate,
     })
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Batching as planned saves this much gas over mode A.
+    Saves(u64),
+    /// Mode A would be cheaper by this much.
+    CostsMore(u64),
+    Same,
+}
+
+#[cfg(test)]
+/// `payChunk` does a little more than `pay` (the value is summed before paying, a bytes32
+/// and a bool more calldata, a `ChunkPaid` log), and calibration measures `pay`. These are
+/// rounded up from forge's gas report. The live estimate is what gets signed.
+pub const CHUNK_EXTRA_FIXED: u64 = 3_000;
+
+#[cfg(test)]
+pub const CHUNK_EXTRA_PER_PAYEE: u64 = 300;
+
+#[cfg(test)]
+impl Decision {
+    pub fn verdict(&self) -> Verdict {
+        match self.gas.cmp(&self.gas_separate) {
+            std::cmp::Ordering::Less => Verdict::Saves(self.gas_separate - self.gas),
+            std::cmp::Ordering::Greater => Verdict::CostsMore(self.gas - self.gas_separate),
+            std::cmp::Ordering::Equal => Verdict::Same,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Costs {
+    pub fn from_profile(p: &GasProfile, method: Method, setup_needed: bool) -> Costs {
+        let c = match method {
+            Method::Contract => &p.batch_payer,
+            Method::Delegated => &p.executor,
+        };
+        Costs {
+            plain_existing: p.plain_existing,
+            plain_new: p.plain_new,
+            fixed: c.fixed + CHUNK_EXTRA_FIXED,
+            per_existing: c.per_existing + CHUNK_EXTRA_PER_PAYEE,
+            per_new: c.per_new + CHUNK_EXTRA_PER_PAYEE,
+            state_gas_new: p.account_creation_state_gas(),
+            setup: if setup_needed {
+                c.setup + c.shared_deploy
+            } else {
+                0
+            },
+        }
+    }
 }
 
 #[cfg(test)]
