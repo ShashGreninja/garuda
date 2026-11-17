@@ -794,3 +794,14 @@ The pipeline writes either a name or an address into `payee`:
 - **Choice:** the model may answer `{"intent":"preference","name":…,"value":…}` for the default wallet, batching mode, recurring method, watchdog, reads, either role's provider, or a model name. The wallet opens the Preferences card on that row with the value picked (or typed, for a model) and says so; nothing changes until the user presses Enter, and engine settings still ask for the policy password.
 - **Limits:** never a URL or a key (names outside `llm::PREFS` and values with `://` are refused), never inside `steps` or a `plan`, and never sent to the engine. It is not part of the `docs/PIPELINE-OUTPUT.md` contract: it is the wallet's own, like `is_command`.
 - **Why:** user request. Letting the model apply a change itself would let an injected prompt (an attached invoice) switch the extractor to another endpoint or turn the watchdog off; staging keeps the model to suggesting.
+
+### D130. Wallet: slash commands use the local parser (`active-TUI-fixes`) (2026-11-17)
+- **Routing:** `/pay`, `/request` and the other explicit help commands use the wallet's local parser. Plain chat text goes to the Planner. If no Planner is configured, the wallet says so instead of interpreting the text as a command.
+- **Help:** topic examples show their leading slash, and the slash list includes the main command families. A payment amount can be written `0.05eth` or `0.05 eth`.
+- **Safety:** local requests still go through the engine's payee resolution, policy, mode and approval prompts. The keystore password remains necessary to sign.
+- **Why:** the previous mock fallback blurred commands and natural language. Users need a visible, reliable way to use deterministic operations while the Planner is unavailable.
+
+### D131. Recurring intervals through `/recurring` (`active-TUI-fixes`) (2026-11-17)
+- **Command:** `/recurring every week pay vinay 0.01 12 times`, `/recurring every 3 days pay vinay 0.01 10 times`, and `/recurring every 2 months pay vinay 0.002 5 times` use the wallet's local parser. Bare chat still goes to the Planner.
+- **Format:** the pipeline sends `Nd` for day and week intervals and `Nm` for calendar-month intervals. The engine validates bounds, applies the same calendar clamping as monthly mandates, and encodes multi-month intervals in the high bit of the contract's `every` word. Existing zero/monthly and positive/day words keep their meaning.
+- **Deployment:** the changed MandateExecutor and RecurringPayer bytecode must be deployed for new multi-month mandates. An account delegated to the previous MandateExecutor needs an explicit migration path before it can add a multi-month mandate; do not silently treat its older code as the new executor.

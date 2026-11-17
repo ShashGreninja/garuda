@@ -56,6 +56,13 @@ def call(msg, tags=None):
             "confirm": {"kind": "yes"},
             "stuck": {"kind": "choice", "choice": "wait"},
         }.get(p["kind"])
+        if p["kind"] == "mode":
+            options = {option["code"] for option in p["options"]}
+            requested = msg.get("request", {}).get("method")
+            choice = next((code for code in (requested, p.get("saved"), "B", "7702")
+                           if code in options), None)
+            if choice is not None:
+                answer = {"kind": "choice", "choice": choice, "remember": False}
         if answer is None:
             sys.exit(f"unexpected prompt {p['kind']}")
         n += 1
