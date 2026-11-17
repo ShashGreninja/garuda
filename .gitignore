@@ -22,8 +22,6 @@ contracts/cache/
 contracts/broadcast/
 contracts/deployments/anvil.env
 
-# the old local flow tracer (replaced by pipeline/devtools/flowtrace, committed)
-flowtrace/
 
 # injection classifier model files (~615 MB, downloaded once)
 pipeline/injection/models/
