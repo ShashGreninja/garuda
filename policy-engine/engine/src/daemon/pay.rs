@@ -72,7 +72,7 @@ pub fn run(
     // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     // Batching moves ETH only: a request with a token payment goes out one transaction per
-    // payment, as mode A would (D140; batching tokens is in tobeadded.md).
+    // payment, as mode A would (D140; batching tokens is in docs/TOBEADDED.md).
     let tokens = txs.iter().any(|t| t.token.is_some());
     if txs.len() > 1 && !tokens {
         let estimates = batch::estimates(ctx, &payer, &txs, &pres);
