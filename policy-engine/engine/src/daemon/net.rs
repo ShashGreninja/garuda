@@ -5,7 +5,7 @@
 //! to, and before every send. URLs may hold API keys: only `cast::redact` ever shows one.
 //!
 //! The functions here take no prompt but `add_rpc`'s policy password, so a `network` intent
-//! can call them after its own confirm.
+//! can call them after its own confirm. `calibrate` takes none at all.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -301,6 +301,36 @@ pub fn remove_rpc(ctx: &Ctx, store: &mut Store, network: Option<&str>, name: &st
     ))
 }
 
+/// `calibrate` (D135; an `admin` op before): measures the active network's gas costs on an
+/// anvil fork and saves them for the executor's run limits. Takes minutes; no prompt.
+/// `pin` must be the active network: the measurement goes through its provider.
+fn calibrate(ctx: &Ctx, data: &Data, pin: &Pin) -> Outcome {
+    let on = active(&ctx.net, data);
+    if on.name != pin.name {
+        return Err(stop(
+            "bad_request",
+            format!(
+                "calibrate measures the active network, {}; switch to {} first",
+                on.name, pin.name
+            ),
+        ));
+    }
+    let ctx = ctx.request()?;
+    let path = crate::batch::state::path_for(&ctx.store_path);
+    let mut st = crate::batch::state::State::load(&path)?;
+    let p = crate::batch::calibrate::calibrate(&ctx.net)?;
+    let block = p.block_gas_limit;
+    st.set_profile(p);
+    st.save(&path)?;
+    Ok((
+        format!(
+            "gas measured on {} and saved (block gas limit {block})",
+            pin.name
+        ),
+        serde_json::Value::Null,
+    ))
+}
+
 /// The `network` intent (D92): `use` (and `remove_rpc`) after a confirm, `add_rpc` after
 /// the policy password, which shows the redacted URL. Names are checked against the pins and
 /// providers before anything is shown, so the confirm holds no text from the model. `ctx` is
@@ -316,6 +346,9 @@ pub fn intent(
 ) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let pin = cast::pin(network).map_err(bad)?;
+    if action == "calibrate" {
+        return calibrate(ctx, &store.data, pin);
+    }
     if let (Some(url), Some(name)) = (url, rpc) {
         return add_rpc(c, ctx, re, &mut store, (pin.name, name, url));
     }

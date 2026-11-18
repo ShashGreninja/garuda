@@ -1,0 +1,165 @@
+//! wallet-engine-admin-messages. The `settings` and `preferences` intents (D135, PIPELINE-OUTPUT
+//! 3.7): the `admin` ops `password_set`, `pipeline_allow` / `pipeline_deny`, `batch_mode`,
+//! `recurring_method` and `watchdog`, with the same prompts and passwords as before.
+//!
+//! Neither touches the chain, so both run on the daemon's shared context: a provider that is
+//! down never stops the user from changing them. Every line shown is engine-written from
+//! values the parser already checked; nothing from the request is shown as is.
+
+use engine_proto::{Answer, ConfigLine, Prompt};
+use serde_json::Value;
+
+use super::conn::{Conn, Outcome, stop};
+use super::{Ctx, new_password, policy_password};
+use crate::multi::settings::{self as saved, Mode, Settings};
+use crate::store::Store;
+
+/// `change_password`, `allow_reads` or `deny_reads`.
+pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
+    let mut store = Store::open(&ctx.store_path)?;
+    let message = match action {
+        "change_password" => {
+            policy_password(c, re, &mut store, "change the policy password", vec![])?;
+            new_password(c, re, &mut store)?;
+            "policy password set"
+        }
+        "allow_reads" => {
+            if store.data.pipeline_reads {
+                return Ok(("pipeline reads are already on".into(), Value::Null));
+            }
+            policy_password(
+                c,
+                re,
+                &mut store,
+                "allow reads: let the pipeline read history and caps",
+                vec![],
+            )?;
+            store.data.pipeline_reads = true;
+            "pipeline reads are on"
+        }
+        "deny_reads" => {
+            let lines = vec![ConfigLine {
+                text: "Deny reads: stop letting the pipeline read history and caps".into(),
+                needs_password: false,
+            }];
+            if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
+                return Err(stop("declined", "the user declined the change"));
+            }
+            store.data.pipeline_reads = false;
+            "pipeline reads are off"
+        }
+        other => {
+            return Err(stop(
+                "bad_request",
+                format!("unknown settings action {other:?}"),
+            ));
+        }
+    };
+    store.save()?;
+    Ok((message.into(), Value::Null))
+}
+
+fn mode_name(m: Option<Mode>) -> &'static str {
+    m.map_or("ask each time", Mode::code)
+}
+
+fn method_name(m: Option<&str>) -> &str {
+    m.unwrap_or("ask each time")
+}
+
+/// One confirm listing the real changes, then the policy password once if any needs it
+/// (a saved batching mode or recurring method, any value; the watchdog off). Unchanged
+/// fields are left out; with nothing left, nothing is asked.
+pub fn preferences(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    (batch_mode, recurring_method, watchdog): (Option<&str>, Option<&str>, Option<bool>),
+) -> Outcome {
+    let mut store = Store::open(&ctx.store_path)?;
+    let path = saved::path_for(&ctx.store_path);
+    let mut s = Settings::load(&path)?;
+    let mode = match batch_mode {
+        None => None,
+        Some("ask") => Some(None),
+        Some(code) => Some(Some(
+            (Mode::ALL.into_iter())
+                .find(|m| m.code() == code)
+                .ok_or_else(|| stop("bad_request", "the modes are A, B, B.1, B.2 and ask"))?,
+        )),
+    }
+    .filter(|m| *m != s.mode);
+    let method = recurring_method
+        .map(|m| (m != "ask").then(|| m.to_string()))
+        .filter(|m| *m != s.recurring);
+    let watchdog = watchdog.filter(|on| *on == store.data.watchdog_off);
+    let mut lines = Vec::new();
+    if let Some(m) = mode {
+        lines.push(ConfigLine {
+            text: format!(
+                "batching mode: {} -> {}{}",
+                mode_name(s.mode),
+                mode_name(m),
+                m.map(|m| format!(" ({})", m.label())).unwrap_or_default()
+            ),
+            needs_password: true,
+        });
+    }
+    if let Some(m) = &method {
+        lines.push(ConfigLine {
+            text: format!(
+                "recurring method: {} -> {}",
+                method_name(s.recurring.as_deref()),
+                method_name(m.as_deref())
+            ),
+            needs_password: true,
+        });
+    }
+    if let Some(on) = watchdog {
+        // Off hides stuck payments from the user, so it takes the password; on doesn't (BUG-10).
+        lines.push(ConfigLine {
+            text: format!(
+                "watchdog: {} (ask about stuck payments: {})",
+                if on { "on" } else { "off" },
+                if on { "yes" } else { "no" }
+            ),
+            needs_password: !on,
+        });
+    }
+    if lines.is_empty() {
+        return Ok((
+            "preferences unchanged: they are already set that way".into(),
+            Value::Null,
+        ));
+    }
+    let details: Vec<String> = (lines.iter())
+        .filter(|l| l.needs_password)
+        .map(|l| l.text.clone())
+        .collect();
+    let summary: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+    if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
+        return Err(stop("declined", "the user declined the change"));
+    }
+    if !details.is_empty() {
+        policy_password(c, re, &mut store, "change your preferences", details)?;
+    }
+    if mode.is_some() || method.is_some() {
+        if let Some(m) = mode {
+            s.mode = m;
+        }
+        if let Some(m) = method {
+            s.recurring = m;
+        }
+        s.save(&path)?;
+    }
+    if let Some(on) = watchdog {
+        eprintln!(
+            "request {re}: watchdog {} by {}",
+            if on { "on" } else { "off" },
+            c.peer.as_deref().unwrap_or("?")
+        );
+        store.data.watchdog_off = !on;
+    }
+    store.save()?;
+    Ok((summary.join("; "), Value::Null))
+}

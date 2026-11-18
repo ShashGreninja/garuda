@@ -1,7 +1,7 @@
-//! Intents whose shape is fixed but which the engine doesn't run yet (PIPELINE-OUTPUT
-//! section 3, status Parsed): `swap`, `mandate`, `deposit`, `tx_control`, `network`. Each is
-//! validated as strictly as a live intent, so the pipeline can emit it today and only the
-//! engine changes when it goes live.
+//! The intents parsed into `Declared` (PIPELINE-OUTPUT section 3): `swap` (Parsed: validated
+//! as strictly as a live intent, answered `unsupported`), and the Live `mandate`, `deposit`,
+//! `tx_control`, `network`, `wallet`, `settings` and `preferences` (the `admin` ops before
+//! D135), which the daemon runs from these fields.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -56,7 +56,29 @@ struct TxControl {
     #[allow(dead_code)]
     intent: String,
     action: String,
-    target: String,
+    #[serde(default)]
+    target: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[allow(dead_code)]
+    intent: String,
+    action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preferences {
+    #[allow(dead_code)]
+    intent: String,
+    #[serde(default)]
+    batch_mode: Option<String>,
+    #[serde(default)]
+    recurring_method: Option<String>,
+    #[serde(default)]
+    watchdog: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -162,7 +184,16 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                         None => bail!("withdraw needs amount (a decimal or \"all\")"),
                     }
                 }
-                other => bail!("action: {other:?} must be \"fund\" or \"withdraw\""),
+                "rotate" => {
+                    if r.deposit.is_some()
+                        || r.gas.is_some()
+                        || r.amount.is_some()
+                        || r.sweep_gas.is_some()
+                    {
+                        bail!("rotate takes no other field");
+                    }
+                }
+                other => bail!("action: {other:?} must be \"fund\", \"withdraw\" or \"rotate\""),
             }
             Declared::Deposit {
                 payer: super::name(&r.payer).context("payer")?,
@@ -175,19 +206,29 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
         }
         "tx_control" => {
             let r: TxControl = serde_json::from_str(json)?;
-            if !matches!(r.action.as_str(), "speed_up" | "cancel") {
-                bail!("action: {:?} must be \"speed_up\" or \"cancel\"", r.action);
-            }
-            let t = r.target.trim();
-            let hash = t.len() == 66
-                && t.starts_with("0x")
-                && t[2..].chars().all(|c| c.is_ascii_hexdigit());
-            if t != "stuck" && !hash {
-                bail!("target must be \"stuck\" or a 0x transaction hash");
-            }
+            let target = match (r.action.as_str(), r.target.as_deref()) {
+                ("clear_pending", None) => None,
+                ("clear_pending", Some(_)) => {
+                    bail!("clear_pending takes no target: it goes through every pending payment")
+                }
+                ("speed_up" | "cancel", None) => bail!("{} needs a target", r.action),
+                ("speed_up" | "cancel", Some(t)) => {
+                    let t = t.trim().to_ascii_lowercase();
+                    let hash = t.len() == 66
+                        && t.starts_with("0x")
+                        && t[2..].chars().all(|c| c.is_ascii_hexdigit());
+                    if t != "stuck" && !hash {
+                        bail!("target must be \"stuck\" or a 0x transaction hash");
+                    }
+                    Some(t)
+                }
+                (other, _) => {
+                    bail!("action: {other:?} must be \"speed_up\", \"cancel\" or \"clear_pending\"")
+                }
+            };
             Declared::TxControl {
                 action: r.action,
-                target: t.to_ascii_lowercase(),
+                target,
             }
         }
         "network" => {
@@ -206,9 +247,11 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 ("remove_rpc", Some(_), None) => {}
                 ("remove_rpc", _, _) => bail!("remove_rpc needs rpc and no url"),
                 ("use", _, Some(_)) => bail!("url goes with action \"add_rpc\" only"),
-                (other, _, _) => {
-                    bail!("action: {other:?} must be \"use\", \"add_rpc\" or \"remove_rpc\"")
-                }
+                ("calibrate", None, None) => {}
+                ("calibrate", _, _) => bail!("calibrate takes neither rpc nor url"),
+                (other, _, _) => bail!(
+                    "action: {other:?} must be \"use\", \"add_rpc\", \"remove_rpc\" or \"calibrate\""
+                ),
             }
             Declared::Network {
                 action: r.action,
@@ -229,6 +272,45 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 name,
             }
         }
+        "settings" => {
+            let r: Settings = serde_json::from_str(json)?;
+            if !matches!(
+                r.action.as_str(),
+                "change_password" | "allow_reads" | "deny_reads"
+            ) {
+                bail!(
+                    "action: {:?} must be \"change_password\", \"allow_reads\" or \"deny_reads\"",
+                    r.action
+                );
+            }
+            Declared::Settings { action: r.action }
+        }
+        "preferences" => {
+            let r: Preferences = serde_json::from_str(json)?;
+            if r.batch_mode.is_none() && r.recurring_method.is_none() && r.watchdog.is_none() {
+                bail!("preferences needs at least one of batch_mode, recurring_method, watchdog");
+            }
+            let batch_mode = r
+                .batch_mode
+                .map(|m| match m.trim().to_ascii_uppercase().as_str() {
+                    "ASK" => Ok("ask".to_string()),
+                    m @ ("A" | "B" | "B.1" | "B.2") => Ok(m.to_string()),
+                    _ => bail!("batch_mode: {m:?} must be A, B, B.1, B.2 or ask"),
+                })
+                .transpose()?;
+            let recurring_method = r
+                .recurring_method
+                .map(|m| match m.trim().to_ascii_lowercase().as_str() {
+                    m @ ("7702" | "batch_payer" | "ask") => Ok(m.to_string()),
+                    _ => bail!("recurring_method: {m:?} must be 7702, batch_payer or ask"),
+                })
+                .transpose()?;
+            Declared::Preferences {
+                batch_mode,
+                recurring_method,
+                watchdog: r.watchdog,
+            }
+        }
         other => bail!("unknown intent {other:?}"),
     })
 }
@@ -239,5 +321,61 @@ fn mandate_ref(s: &str) -> Result<()> {
         Some(id) if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) => Ok(()),
         Some(_) => bail!("{s:?}: a mandate id is # followed by digits"),
         None => super::payee(s).map(|_| ()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::input::parse;
+    use crate::types::{Declared, Request};
+
+    fn declared(body: &str) -> anyhow::Result<Declared> {
+        match parse(&format!(r#"{{"requested_at":1,{body}}}"#))? {
+            Request::Declared(d) => Ok(d),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn refused(body: &str, why: &str) {
+        let e = format!("{:#}", declared(body).unwrap_err());
+        assert!(e.contains(why), "{body}: {e}");
+    }
+
+    #[test]
+    fn the_former_admin_ops_parse_strictly() {
+        assert_eq!(
+            declared(r#""intent":"preferences","batch_mode":"b.1","recurring_method":"ASK""#)
+                .unwrap(),
+            Declared::Preferences {
+                batch_mode: Some("B.1".into()),
+                recurring_method: Some("ask".into()),
+                watchdog: None,
+            }
+        );
+        refused(r#""intent":"preferences","batch_mode":"C""#, "batch_mode");
+        refused(
+            r#""intent":"preferences","recurring_method":"x""#,
+            "recurring_method",
+        );
+        refused(r#""intent":"settings","action":"set_password""#, "action");
+        refused(
+            r#""intent":"deposit","payer":"s","action":"rotate","gas":"1""#,
+            "no other field",
+        );
+        refused(
+            r#""intent":"network","action":"calibrate","network":"anvil","rpc":"local""#,
+            "neither",
+        );
+        refused(
+            r#""intent":"tx_control","action":"speed_up""#,
+            "needs a target",
+        );
+        assert_eq!(
+            declared(r#""intent":"tx_control","action":"cancel","target":" Stuck ""#).unwrap(),
+            Declared::TxControl {
+                action: "cancel".into(),
+                target: Some("stuck".into()),
+            }
+        );
     }
 }

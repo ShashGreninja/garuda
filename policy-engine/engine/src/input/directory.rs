@@ -1,10 +1,11 @@
-//! `intent: "config"`: a list of proposed changes to saved payees and tags (D71).
+//! `intent: "directory"` (`config` before D135, no alias): a list of proposed changes to
+//! saved payees and tags (D71).
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::admin::cap_change;
-use crate::types::{ConfigChange, ConfigRequest, Declared, Request};
+use crate::types::{Declared, DirectoryChange, DirectoryRequest, Request};
 
 /// Most changes one file may propose.
 pub const MAX_CHANGES: usize = 20;
@@ -49,13 +50,14 @@ enum RawChange {
     TagUnlink {
         payee: String,
     },
+    /// Hides a tag from new payments (D135).
+    TagRemove {
+        name: String,
+    },
     // Declared (PIPELINE-OUTPUT 3.2, Parsed): validated, then answered `unsupported`.
     PayeeRename {
         name: String,
         new_name: String,
-    },
-    TagRemove {
-        name: String,
     },
     TagRename {
         name: String,
@@ -96,7 +98,7 @@ pub fn parse(json: &str) -> Result<Request> {
                         eth(weekly_cap).context("weekly_cap")?,
                     );
                     match (address, ens) {
-                        (Some(address), None) => ConfigChange::PayeeAdd {
+                        (Some(address), None) => DirectoryChange::PayeeAdd {
                             name: super::name(name.as_deref().context("payee_add needs name")?)?,
                             address: super::address(&address)?,
                             tx_cap_wei,
@@ -111,7 +113,7 @@ pub fn parse(json: &str) -> Result<Request> {
                                     format!("{ens}'s first label can't be a payee name; give one with name")
                                 })?,
                             };
-                            ConfigChange::PayeeAddEns {
+                            DirectoryChange::PayeeAddEns {
                                 name,
                                 ens,
                                 tx_cap_wei,
@@ -129,24 +131,27 @@ pub fn parse(json: &str) -> Result<Request> {
                     if tx_cap.is_none() && weekly_cap.is_none() {
                         bail!("payee_set_cap changes neither cap");
                     }
-                    ConfigChange::PayeeSetCap {
+                    DirectoryChange::PayeeSetCap {
                         name: super::name(&name)?,
                         tx_cap_wei: cap_change(tx_cap).context("tx_cap")?,
                         weekly_cap_wei: cap_change(weekly_cap).context("weekly_cap")?,
                     }
                 }
-                RawChange::PayeeRemove { name } => ConfigChange::PayeeRemove {
+                RawChange::PayeeRemove { name } => DirectoryChange::PayeeRemove {
                     name: super::name(&name)?,
                 },
-                RawChange::TagAdd { name } => ConfigChange::TagAdd {
+                RawChange::TagAdd { name } => DirectoryChange::TagAdd {
                     name: super::name(&name)?,
                 },
-                RawChange::TagLink { payee, tag } => ConfigChange::TagLink {
+                RawChange::TagLink { payee, tag } => DirectoryChange::TagLink {
                     payee: super::payee(&payee).context("payee")?,
                     tag: super::name(&tag).context("tag")?,
                 },
-                RawChange::TagUnlink { payee } => ConfigChange::TagUnlink {
+                RawChange::TagUnlink { payee } => DirectoryChange::TagUnlink {
                     payee: super::payee(&payee).context("payee")?,
+                },
+                RawChange::TagRemove { name } => DirectoryChange::TagRemove {
+                    name: super::name(&name)?,
                 },
                 RawChange::PayeeRename { name, new_name } => {
                     super::name(&name)?;
@@ -158,11 +163,6 @@ pub fn parse(json: &str) -> Result<Request> {
                     super::name(&name)?;
                     super::name(&new_name).context("new_name")?;
                     declared.get_or_insert("tag_rename");
-                    return Ok(None);
-                }
-                RawChange::TagRemove { name } => {
-                    super::name(&name)?;
-                    declared.get_or_insert("tag_remove");
                     return Ok(None);
                 }
                 RawChange::WalletSetCap {
@@ -184,9 +184,9 @@ pub fn parse(json: &str) -> Result<Request> {
         })
         .collect::<Result<Vec<_>>>()?;
     if let Some(change) = declared {
-        return Ok(Request::Declared(Declared::ConfigChange { change }));
+        return Ok(Request::Declared(Declared::DirectoryChange { change }));
     }
-    Ok(Request::Config(ConfigRequest {
+    Ok(Request::Directory(DirectoryRequest {
         changes: changes.into_iter().flatten().collect(),
     }))
 }
@@ -196,15 +196,15 @@ mod tests {
     use alloy_primitives::{Address, U256};
 
     use crate::input::parse;
-    use crate::types::{ConfigChange, Request};
+    use crate::types::{DirectoryChange, Request};
 
     const A: &str = "0x0000000000000000000000000000000000000001";
 
-    fn cfg(changes: &str) -> anyhow::Result<Vec<ConfigChange>> {
+    fn cfg(changes: &str) -> anyhow::Result<Vec<DirectoryChange>> {
         match parse(&format!(
-            r#"{{"intent":"config","requested_at":1,"changes":{changes}}}"#
+            r#"{{"intent":"directory","requested_at":1,"changes":{changes}}}"#
         ))? {
-            Request::Config(c) => Ok(c.changes),
+            Request::Directory(c) => Ok(c.changes),
             _ => unreachable!(),
         }
     }
@@ -215,14 +215,15 @@ mod tests {
             r#"[{{"change":"payee_add","name":"Vinay","address":"{A}","weekly_cap":"0.5"}},
                 {{"change":"payee_set_cap","name":"bob","tx_cap":"none"}},
                 {{"change":"payee_remove","name":"carol"}},
-                {{"change":"tag_add","name":"rent"}}]"#
+                {{"change":"tag_add","name":"rent"}},
+                {{"change":"tag_remove","name":"Food"}}]"#
         ))
         .unwrap();
         let ens = |change: &str| cfg(&format!("[{change}]"));
         let r = ens(r#"{"change":"payee_add","ens":"Pay.Alice.eth"}"#).unwrap();
         assert_eq!(
             r[0],
-            ConfigChange::PayeeAddEns {
+            DirectoryChange::PayeeAddEns {
                 name: "pay".into(),
                 ens: "pay.alice.eth".into(),
                 tx_cap_wei: None,
@@ -244,7 +245,7 @@ mod tests {
         assert!(ens(&named).is_ok());
         assert_eq!(
             c[0],
-            ConfigChange::PayeeAdd {
+            DirectoryChange::PayeeAdd {
                 name: "vinay".into(),
                 address: Address::with_last_byte(1),
                 tx_cap_wei: None,
@@ -254,13 +255,19 @@ mod tests {
         );
         assert_eq!(
             c[1],
-            ConfigChange::PayeeSetCap {
+            DirectoryChange::PayeeSetCap {
                 name: "bob".into(),
                 tx_cap_wei: Some(None),
                 weekly_cap_wei: None,
             }
         );
-        assert_eq!(c.len(), 4);
+        assert_eq!(
+            c[4],
+            DirectoryChange::TagRemove {
+                name: "food".into()
+            }
+        );
+        assert_eq!(c.len(), 5);
     }
 
     #[test]

@@ -130,7 +130,7 @@ What the chain and the engine answered: receipts holds each mined transaction's 
 tx_hash (raw text as the node printed it; JSON functions aren't available, so join on tx_hash and use \
 the transactions columns for figures). node_errors holds what the node said when it refused a \
 broadcast (tx_hash, run_id, stage, message, at). responses holds every answer the engine sent for a \
-request (re, kind submit/sequence/admin, run_ids as a JSON array of requests.run_id, ok, code, message, \
+request (re, kind submit or sequence; admin only in rows from before D135, run_ids as a JSON array of requests.run_id, ok, code, message, \
 data as JSON text or NULL when truncated, at).";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.

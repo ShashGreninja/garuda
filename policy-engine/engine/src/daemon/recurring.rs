@@ -24,7 +24,9 @@ use crate::batch::run::{describe_code, max_fee};
 use crate::input::{MAX_ALIGN_DAYS, fmt_eth};
 use crate::multi::settings::{self, Settings};
 use crate::store::{self, Payer, Store};
-use crate::types::{Network, PayRequest, Payment, Receipt, RecurringMethod, RecurringRequest};
+use crate::types::{
+    Network, PayRequest, PayeeRef, Payment, Receipt, RecurringMethod, RecurringRequest,
+};
 use crate::{cast, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
@@ -701,13 +703,190 @@ pub fn create(
 
 /// A lifecycle change the payer signs.
 pub enum Op {
-    Pause(u64),
-    Resume(u64, bool),
-    Cancel(u64),
+    Pause,
+    /// `pay_missed`: cycles that fell due while paused can be collected too.
+    Resume(bool),
+    Cancel,
     Revoke,
 }
 
-/// Pause, resume, cancel one mandate, or cancel all and remove the delegation, on a card.
+impl Op {
+    /// The states a mandate must be in for this change.
+    fn states(&self) -> &'static [&'static str] {
+        match self {
+            Op::Pause => &["active"],
+            Op::Resume(_) => &["paused"],
+            Op::Cancel | Op::Revoke => &["active", "paused"],
+        }
+    }
+}
+
+/// `label` of a mandate row: payee, amount and schedule, from resolved data only.
+fn mandate_label(m: &storage::MandateRow) -> String {
+    format!(
+        "{} ({}) {} ETH {}",
+        m.payee_name.as_deref().unwrap_or("payee"),
+        m.payee_address,
+        fmt_eth(U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default()),
+        describe_every(m.every_days)
+    )
+}
+
+/// The day a live mandate's next cycle falls due, read from the chain (`None` if the call
+/// fails or every cycle is paid).
+fn next_due(ch: &Chain, m: &storage::MandateRow) -> Option<String> {
+    let holder: Address = (m.contract_address.as_deref())
+        .unwrap_or(&m.payer_address)
+        .parse()
+        .ok()?;
+    let d = ch
+        .call(holder, &abi::mandate_call(MANDATE_SIG, m.mandate_id, None))
+        .ok()
+        .filter(|d| d.len() >= 9 * 32)?;
+    let paid = small(word(&d, 6)) as u32;
+    (matches!(m.status.as_str(), "active" | "paused") && paid < m.count)
+        .then(|| mandate::fmt_day(m.due_day(paid)))
+}
+
+/// The mandates the request's references name (PIPELINE-OUTPUT 3.8), in the order given,
+/// without repeats. `#<id>` is that mandate, refused in the wrong state; a payee (name,
+/// address or ENS name) is every mandate to them in a state `op` applies to, and when that
+/// is more than one the user picks on a `mode` prompt (`remember` ignored, D135).
+fn resolve_refs(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    (store, payer): (&Store, &Payer),
+    all: &[storage::MandateRow],
+    op: &Op,
+    refs: &[String],
+) -> Result<Vec<storage::MandateRow>, Stop> {
+    let ok = op.states();
+    let mut out: Vec<storage::MandateRow> = Vec::new();
+    for r in refs {
+        let r = r.trim();
+        let picked = if let Some(id) = r.strip_prefix('#') {
+            let id: u64 = id
+                .parse()
+                .map_err(|_| stop("bad_request", format!("{r:?} is not a mandate id")))?;
+            let m = all.iter().find(|m| m.mandate_id == id).ok_or_else(|| {
+                stop(
+                    "not_found",
+                    format!("\"{}\" has no mandate #{id}", payer.name),
+                )
+            })?;
+            if !ok.contains(&m.status.as_str()) {
+                return Err(stop(
+                    "bad_request",
+                    format!("mandate #{id} is {}", m.status),
+                ));
+            }
+            vec![m.clone()]
+        } else {
+            let payee =
+                crate::input::payee(r).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+            // A name matches the saved payee's address, or the name the mandate was set up
+            // with; an unsaved ENS name is looked up (Sepolia only, D106).
+            let (address, name) = match &payee {
+                PayeeRef::Address(a) => (Some(*a), None),
+                PayeeRef::Name(n) => (
+                    store.data.payee_by_name(n).map(|p| p.address),
+                    Some(n.clone()),
+                ),
+                PayeeRef::Ens(e) => match store.data.payee_by_ens(e) {
+                    Some(p) => (Some(p.address), None),
+                    None => (
+                        Some(super::resolve_ens(&ctx.net, e, "not_found")?.address),
+                        None,
+                    ),
+                },
+            };
+            let to = |m: &&storage::MandateRow| {
+                address.is_some_and(|a| m.payee_address.eq_ignore_ascii_case(&a.to_string()))
+                    || (name.is_some() && m.payee_name == name)
+            };
+            let found: Vec<storage::MandateRow> = (all.iter())
+                .filter(to)
+                .filter(|m| ok.contains(&m.status.as_str()))
+                .cloned()
+                .collect();
+            match found.len() {
+                0 => {
+                    return Err(stop(
+                        "not_found",
+                        format!(
+                            "\"{}\" has no {} mandate to {r}",
+                            payer.name,
+                            ok.join(" or ")
+                        ),
+                    ));
+                }
+                1 => found,
+                _ => pick(c, re, &chain(&ctx.net), r, found)?,
+            }
+        };
+        for m in picked {
+            if !out.iter().any(|o| o.mandate_id == m.mandate_id) {
+                out.push(m);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Which of several mandates to one payee the user means: one, or `all`.
+fn pick(
+    c: &mut Conn,
+    re: &str,
+    ch: &Chain,
+    r: &str,
+    found: Vec<storage::MandateRow>,
+) -> Result<Vec<storage::MandateRow>, Stop> {
+    let mut options: Vec<ModeOption> = (found.iter())
+        .map(|m| ModeOption {
+            code: format!("#{}", m.mandate_id),
+            label: mandate_label(m),
+            example: next_due(ch, m).map_or_else(
+                || format!("{}, nothing more due", m.status),
+                |d| format!("{}, next due {d}", m.status),
+            ),
+            estimate: None,
+        })
+        .collect();
+    options.push(ModeOption {
+        code: "all".into(),
+        label: format!("All {} of them", found.len()),
+        example: "Each gets its own transaction, approved on one card.".into(),
+        estimate: None,
+    });
+    let prompt = engine_proto::Prompt::Mode {
+        title: format!("Which mandate to {r}?"),
+        options,
+        saved: None,
+    };
+    let choice = match c.ask(re, prompt)? {
+        engine_proto::Answer::Choice { choice, .. } => choice,
+        _ => return Err(stop("declined", "the user cancelled")),
+    };
+    if choice == "all" {
+        return Ok(found);
+    }
+    found
+        .into_iter()
+        .find(|m| format!("#{}", m.mandate_id) == choice)
+        .map(|m| vec![m])
+        .ok_or_else(|| {
+            stop(
+                "bad_request",
+                format!("{choice:?} is not one of the choices"),
+            )
+        })
+}
+
+/// The `mandate` intent (D135): pause, resume or cancel the mandates `refs` name, each in its
+/// own transaction on one card, or cancel every EIP-7702 mandate and remove the delegation.
+/// A RecurringPayer mandate is changed by a call to its contract (D87); the rest, and a
+/// revoke, by a self-call to the delegated wallet.
 pub fn change(
     c: &mut Conn,
     ctx: &Ctx,
@@ -715,6 +894,7 @@ pub fn change(
     store: &mut Store,
     payer_name: &str,
     op: Op,
+    refs: &[String],
 ) -> Outcome {
     let net = &ctx.net;
     let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {
@@ -726,110 +906,43 @@ pub fn change(
     let mut history = storage::Writer::open(&ctx.db_path)?;
     // Logged changes first, so the refusals below see the chain's latest.
     scan(net, store, &mut history)?;
-    let mine = history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?;
-    let ch = chain(net);
-    // A RecurringPayer mandate is changed by a call to its contract (D87); the rest, and a
-    // revoke, by a self-call to the delegated wallet.
-    let id = match op {
-        Op::Pause(id) | Op::Resume(id, _) | Op::Cancel(id) => Some(id),
-        Op::Revoke => None,
-    };
-    let held_by = id
-        .and_then(|id| mine.iter().find(|m| m.mandate_id == id))
-        .and_then(|m| m.contract_address.clone());
-    let target: Address = match &held_by {
-        Some(a) => a.parse().map_err(|_| {
-            stop(
-                "bad_request",
-                format!("mandate contract {a} is not an address"),
-            )
-        })?,
-        None => payer.address,
-    };
-    let mine: Vec<storage::MandateRow> = match held_by {
-        Some(_) => mine,
-        None => mine
-            .into_iter()
-            .filter(|m| m.contract_address.is_none())
-            .collect(),
-    };
-    if target == payer.address && !matches!(payer_code(&ch, &payer)?, Code::Ours) {
+    let all = history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))?;
+    if all.is_empty() {
         return Err(stop(
             "not_found",
             format!("\"{}\" has no recurring payments set up", payer.name),
         ));
     }
-    let find = |id: u64, ok: &[&str]| -> Result<storage::MandateRow, Stop> {
-        let m = mine.iter().find(|m| m.mandate_id == id).ok_or_else(|| {
-            stop(
-                "not_found",
-                format!("\"{}\" has no mandate {id}", payer.name),
-            )
-        })?;
-        if !ok.contains(&m.status.as_str()) {
-            return Err(stop("bad_request", format!("mandate {id} is {}", m.status)));
-        }
-        Ok(m.clone())
+    let ch = chain(net);
+    let chosen = match op {
+        Op::Revoke => (all.iter())
+            .filter(|m| m.contract_address.is_none())
+            .cloned()
+            .collect(),
+        _ => resolve_refs(c, ctx, re, (store, &payer), &all, &op, refs)?,
     };
-    let label = |m: &storage::MandateRow| {
-        format!(
-            "{} ({}) {} ETH {}",
-            m.payee_name.as_deref().unwrap_or("payee"),
-            m.payee_address,
-            fmt_eth(U256::from_str_radix(&m.amount_atomic, 10).unwrap_or_default()),
-            describe_every(m.every_days)
-        )
-    };
-    let (data, what, mut notes) = match op {
-        Op::Pause(id) => {
-            let m = find(id, &["active"])?;
-            (
-                abi::mandate_call(PAUSE_SIG, id, None),
-                format!("Pausing mandate {id}"),
-                vec![format!("Pause mandate {id}: {}", label(&m)), "The payee can't collect until you resume it.".into()],
-            )
-        }
-        Op::Resume(id, missed) => {
-            let m = find(id, &["paused"])?;
-            (
-                abi::mandate_call(RESUME_SIG, id, Some(missed)),
-                format!("Resuming mandate {id}"),
-                vec![
-                    format!("Resume mandate {id}: {}", label(&m)),
-                    if missed {
-                        "Payments that fell due while it was paused can be collected too.".into()
-                    } else {
-                        "Payments that fell due while it was paused are skipped for good.".into()
-                    },
-                ],
-            )
-        }
-        Op::Cancel(id) => {
-            let m = find(id, &["active", "paused"])?;
-            (
-                abi::mandate_call(CANCEL_SIG, id, None),
-                format!("Cancelling mandate {id}"),
-                vec![format!("Cancel mandate {id} for good: {}", label(&m)), "Payments already collected stay paid.".into()],
-            )
-        }
-        Op::Revoke => (
-            abi::selector(CANCEL_ALL_SIG).to_vec(),
-            "Cancelling every mandate".to_string(),
-            vec![
-                "Cancel every recurring payment of this wallet, then remove its EIP-7702 delegation (two transactions).".into(),
-            ],
-        ),
-    };
+    if (matches!(op, Op::Revoke) || chosen.iter().any(|m| m.contract_address.is_none()))
+        && !matches!(payer_code(&ch, &payer)?, Code::Ours)
+    {
+        return Err(stop(
+            "not_found",
+            format!("\"{}\" has no EIP-7702 mandates set up", payer.name),
+        ));
+    }
     let fee = max_fee(&ch)?;
     let tip = cast::priority_fee(net, fee)?;
     let nonce = cast::nonce(net, payer.address)?;
-    let gas = with_margin(ch.estimate(target, &data, U256::ZERO, payer.address)?);
     let mut plan = Plan {
         payer: &payer,
         nonce,
         fee,
         tip,
-        txs: vec![Unsigned::Ready(cast::mktx_call(
+        txs: Vec::new(),
+    };
+    let (mut whats, mut notes, mut gas_total) = (Vec::new(), Vec::new(), 0u64);
+    let mut add = |target: Address, data: Vec<u8>, what: String| -> Result<(), Stop> {
+        let gas = with_margin(ch.estimate(target, &data, U256::ZERO, payer.address)?);
+        plan.txs.push(Unsigned::Ready(cast::mktx_call(
             net,
             payer.address,
             Some(target),
@@ -838,11 +951,72 @@ pub fn change(
             gas,
             fee,
             tip,
-            nonce,
-        )?)],
+            nonce + plan.txs.len() as u64,
+        )?));
+        gas_total += gas;
+        whats.push(what);
+        Ok(())
     };
-    let mut whats = vec![what];
-    let mut gas_total = gas;
+    if let Op::Revoke = op {
+        add(
+            payer.address,
+            abi::selector(CANCEL_ALL_SIG).to_vec(),
+            "Cancelling every mandate".into(),
+        )?;
+        notes.push(
+            "Cancel every recurring payment of this wallet, then remove its EIP-7702 delegation (two transactions).".into(),
+        );
+        for m in chosen
+            .iter()
+            .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
+        {
+            notes.push(format!("Mandate {}: {}", m.mandate_id, mandate_label(m)));
+        }
+    } else {
+        for m in &chosen {
+            let id = m.mandate_id;
+            let target: Address = match &m.contract_address {
+                Some(a) => a.parse().map_err(|_| {
+                    stop(
+                        "bad_request",
+                        format!("mandate contract {a} is not an address"),
+                    )
+                })?,
+                None => payer.address,
+            };
+            let (sig, flag, verb, line) = match op {
+                Op::Pause => (PAUSE_SIG, None, "Pausing", format!("Pause mandate {id}")),
+                Op::Resume(missed) => (
+                    RESUME_SIG,
+                    Some(missed),
+                    "Resuming",
+                    format!("Resume mandate {id}"),
+                ),
+                _ => (
+                    CANCEL_SIG,
+                    None,
+                    "Cancelling",
+                    format!("Cancel mandate {id} for good"),
+                ),
+            };
+            add(
+                target,
+                abi::mandate_call(sig, id, flag),
+                format!("{verb} mandate {id}"),
+            )?;
+            notes.push(format!("{line}: {}", mandate_label(m)));
+        }
+        notes.push(match op {
+            Op::Pause => "The payee can't collect until you resume it.".to_string(),
+            Op::Resume(true) => {
+                "Payments that fell due while it was paused can be collected too.".into()
+            }
+            Op::Resume(false) => {
+                "Payments that fell due while it was paused are skipped for good.".into()
+            }
+            _ => "Payments already collected stay paid.".into(),
+        });
+    }
     if matches!(op, Op::Revoke) {
         plan.txs.push(Unsigned::SetCode {
             to: payer.address,
@@ -852,12 +1026,6 @@ pub fn change(
         });
         gas_total += REVOKE_GAS;
         whats.push("Removing the EIP-7702 delegation".into());
-        for m in mine
-            .iter()
-            .filter(|m| matches!(m.status.as_str(), "active" | "paused"))
-        {
-            notes.push(format!("Mandate {}: {}", m.mandate_id, label(m)));
-        }
     }
     let max_cost = U256::from(gas_total).saturating_mul(fee);
     let balance = ch.balance(payer.address)?;
@@ -877,14 +1045,12 @@ pub fn change(
         &record,
     )?;
     scan(net, store, &mut history)?;
-    let hash = receipts
-        .last()
-        .map(|r| r.tx_hash.clone())
-        .unwrap_or_default();
+    let hashes: Vec<String> = receipts.iter().map(|r| r.tx_hash.clone()).collect();
+    let hash = hashes.last().cloned().unwrap_or_default();
     if matches!(op, Op::Revoke) {
         let at = store::now();
         let cost = receipts.last().map(gas_cost);
-        for m in &mine {
+        for m in &chosen {
             history.mandate_event(
                 (net.chain_id, &m.payer_address),
                 m.mandate_id,
@@ -901,18 +1067,28 @@ pub fn change(
                 format!("{hash} was mined but the wallet still has code"),
             ));
         }
-        return Ok((
-            format!(
-                "every mandate of \"{}\" cancelled and the delegation removed",
-                payer.name
-            ),
-            json!({ "tx_hash": hash }),
-        ));
     }
-    Ok((
-        format!("done ({hash})"),
-        json!({ "tx_hash": hash, "mandates": history.mandates(net.chain_id, Some(&format!("{:#x}", payer.address)))? }),
-    ))
+    // The changed mandates as `query mandates` shows them, state on chain included.
+    let ids: Vec<u64> = chosen.iter().map(|m| m.mandate_id).collect();
+    let mine = format!("{:#x}", payer.address);
+    let rows: Vec<Value> = (list(ctx)?["mandates"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default())
+    .into_iter()
+    .filter(|m| {
+        m["id"].as_u64().is_some_and(|id| ids.contains(&id))
+            && (m["payer_address"].as_str()).is_some_and(|a| a.eq_ignore_ascii_case(&mine))
+    })
+    .collect();
+    let message = match op {
+        Op::Revoke => format!(
+            "every mandate of \"{}\" cancelled and the delegation removed",
+            payer.name
+        ),
+        _ => format!("{} mandate(s) changed ({})", ids.len(), hashes.join(", ")),
+    };
+    Ok((message, json!({ "tx_hashes": hashes, "mandates": rows })))
 }
 
 pub(super) fn gas_cost(r: &Receipt) -> U256 {

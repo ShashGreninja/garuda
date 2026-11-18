@@ -492,9 +492,12 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         let mut line = String::new();
         BufReader::new(&engine).read_line(&mut line).unwrap();
-        assert!(
-            line.contains("batch_mode") && line.contains("ASK"),
-            "{line}"
+        let crate::ToEngine::Submit { request, .. } = serde_json::from_str(&line).unwrap() else {
+            panic!("{line}")
+        };
+        assert_eq!(
+            (&request["intent"], &request["batch_mode"]),
+            (&serde_json::json!("preferences"), &serde_json::json!("ask"))
         );
         assert!(app.prefs.is_some(), "the card stays open");
 

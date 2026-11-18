@@ -103,10 +103,10 @@ pub struct Data {
     pub never_ask: Vec<String>,
     #[serde(default)]
     pub ledger: Vec<LedgerEntry>,
-    /// `pipeline allow` / `deny`: whether `query` answers. Stays until changed (D70).
+    /// `settings` `allow_reads` / `deny_reads`: whether `query` answers. Stays until changed (D70).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pipeline_reads: bool,
-    /// `watchdog off`: the daemon stops asking about stuck payments (D83). On by default.
+    /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
     /// RPC providers the user added (D92); the pinned networks' presets are not saved.

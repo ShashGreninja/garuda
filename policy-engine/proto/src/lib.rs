@@ -8,7 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const VERSION: u32 = 1;
+/// 2 since D135: no `admin` message; every change is a `submit` intent.
+pub const VERSION: u32 = 2;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
@@ -63,13 +64,10 @@ pub enum ToEngine {
         steps: Vec<Step>,
     },
     /// Read-only; answered only while the user has allowed pipeline reads.
+    /// There is no `admin` message (D135): every change is a `submit` intent.
     Query {
         id: String,
         query: Query,
-    },
-    Admin {
-        id: String,
-        op: Admin,
     },
     /// Answers the prompt whose `id` is `re`.
     Answer {
@@ -166,130 +164,12 @@ pub enum Query {
         #[serde(default)]
         results: bool,
     },
-    /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
-    /// first: who asked, the code and the message, not `data` (D103). `limit` 0 = 20, at most 200.
+    /// The latest answers the daemon sent for `submit` and `sequence` messages (and, in rows
+    /// from before D135, `admin`), newest first: who asked, the code and the message, not
+    /// `data` (D103). `limit` 0 = 20, at most 200.
     Responses {
         #[serde(default)]
         limit: u32,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Admin {
-    /// Adds a wallet from a Foundry keystore file's JSON (still encrypted).
-    PayerAdd {
-        name: String,
-        keystore: Value,
-    },
-    /// Sets the policy password, or changes it (the old one is asked first).
-    PasswordSet,
-    /// Lets `Query` answer. Needs the policy password.
-    PipelineAllow,
-    PipelineDeny,
-    /// Hides a tag from new payments; past payments keep it.
-    TagRemove {
-        name: String,
-    },
-    /// Settles what the chain can answer, then asks about each payment still pending:
-    /// `Yes` marks it not paid (the policy password), `No` leaves it.
-    ClearPending,
-    /// Sets the saved batching mode for multi-payee payments: `A`, `B`, `B.1` or `B.2`, or
-    /// `ask` to clear it (the mode is asked before each card). Needs the policy password (D47).
-    BatchMode {
-        mode: String,
-    },
-    /// Sets how a recurring schedule is paid by default: `7702`, `batch_payer`, or `ask` to
-    /// clear it. Needs the policy password (D127).
-    RecurringMethod {
-        method: String,
-    },
-    /// Re-signs a pending transaction at its nonce with higher fees (keystore password on a
-    /// card). `hash` is any hash the payment was sent under.
-    SpeedUp {
-        hash: String,
-    },
-    /// Replaces a pending transaction with a 0 ETH send to the payer at its nonce.
-    Cancel {
-        hash: String,
-    },
-    /// Turns the watchdog on or off: whether a stuck payment brings up a `Stuck` prompt.
-    Watchdog {
-        on: bool,
-    },
-    /// Stops a payee collecting mandate `id` of wallet `payer` until it is resumed (a card,
-    /// the keystore password).
-    MandatePause {
-        payer: String,
-        id: u64,
-    },
-    /// Lets the payee collect again. Cycles that fell due while paused are skipped unless
-    /// `pay_missed`.
-    MandateResume {
-        payer: String,
-        id: u64,
-        #[serde(default)]
-        pay_missed: bool,
-    },
-    /// Ends mandate `id` for good.
-    MandateCancel {
-        payer: String,
-        id: u64,
-    },
-    /// Cancels every mandate of `payer` and removes the wallet's EIP-7702 delegation.
-    MandateRevoke {
-        payer: String,
-    },
-    /// Adds ETH (decimal strings, empty for none) to `payer`'s RecurringPayer deposit and/or
-    /// its executor's gas money (a card, the keystore password).
-    RecurringFund {
-        payer: String,
-        #[serde(default)]
-        deposit: String,
-        #[serde(default)]
-        gas: String,
-    },
-    /// Takes `amount` ETH of the deposit back (all of it when absent); with `sweep_gas` the
-    /// executor also returns its gas money.
-    RecurringWithdraw {
-        payer: String,
-        #[serde(default)]
-        amount: Option<String>,
-        #[serde(default)]
-        sweep_gas: bool,
-    },
-    /// Replaces `payer`'s executor key with a new one.
-    RecurringRotate {
-        payer: String,
-    },
-    /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
-    /// run limits. Takes minutes.
-    Calibrate,
-    /// Switches the daemon to the pinned network `network` (`sepolia`, `ephemery`, `hoodi`,
-    /// `anvil`), once its provider's chain ID checks out. No password (D92).
-    NetworkUse {
-        network: String,
-    },
-    /// Adds an RPC provider to `network`. `url` is http(s) and may hold an API key; the
-    /// engine never shows more than its scheme and host. Needs the policy password, and the
-    /// provider's chain ID must be the network's.
-    RpcAdd {
-        network: String,
-        name: String,
-        url: String,
-    },
-    /// Picks the provider `network` (absent: the active one) goes through, once its chain
-    /// ID checks out. No password.
-    RpcUse {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        network: Option<String>,
-        name: String,
-    },
-    /// Removes a provider the user added; the presets can't be removed.
-    RpcRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        network: Option<String>,
-        name: String,
     },
 }
 
@@ -408,8 +288,8 @@ pub enum Prompt {
     KeystoreFile { wallet: String },
     /// No policy password is set yet: choose one (`Secret`, at least `MIN_POLICY_PASSWORD` characters).
     NewPassword,
-    /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
-    /// `No` drops it.
+    /// A proposed change (a `directory` request, `preferences`, ...; or, for `tx_control`
+    /// `clear_pending`, one stuck payment): `Yes` applies it, `No` drops it.
     Confirm { lines: Vec<ConfigLine> },
     /// The watchdog: a sent payment isn't mined. Answer `Choice` with one of `choices`
     /// (`wait`, `speed_up`, `cancel`, `stop`); speed up and cancel then show a card.
@@ -419,7 +299,8 @@ pub enum Prompt {
     },
     /// Before the card, how to send it (D123): the batching mode for several payees, or how
     /// a schedule is paid. Every option shows, the saved default marked; none is assumed.
-    /// Answer `Choice` with an option's `code`, or `Cancel`.
+    /// Also a pick, `remember` ignored (D135): which mandates a reference means, or which
+    /// stuck payment to speed up or cancel. Answer `Choice` with an option's `code`, or `Cancel`.
     Mode {
         title: String,
         options: Vec<ModeOption>,
@@ -600,6 +481,13 @@ mod tests {
         assert!(
             serde_json::from_value::<ToEngine>(json!({
                 "type": "hello", "id": "c1", "version": 1, "extra": true
+            }))
+            .is_err()
+        );
+        // `admin` is gone (D135): it is an unknown message now.
+        assert!(
+            serde_json::from_value::<ToEngine>(json!({
+                "type": "admin", "id": "c5", "op": {"op": "pipeline_allow"}
             }))
             .is_err()
         );
