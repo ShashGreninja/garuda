@@ -5,7 +5,7 @@
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
-use engine_proto::{Admin, LogFormat, MAX_LOG_ROWS, Query, Step};
+use engine_proto::{LogFormat, MAX_LOG_ROWS, Query, Step};
 use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
@@ -25,7 +25,6 @@ pub enum Reply {
     /// sharing meta 200, the prompt's id), and conditions that pick which ones go.
     Plan(Vec<Item>),
     Query(Query),
-    Admin(Admin),
     /// Add a wallet from a Foundry keystore file (the wallet reads the file).
     AddWallet {
         name: String,
@@ -399,6 +398,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         let mut parts = Vec::new();
         for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
             match one(p, default_payer) {
+                Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
                 Reply::Submit(request) => parts.push(Item::Request(request)),
                 Reply::Unknown => return Reply::Unknown,
                 Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
@@ -419,6 +419,7 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
     let mut steps = Vec::new();
     for p in parts {
         match one(p, default_payer) {
+            Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
             Reply::Submit(request) => steps.push(Step {
                 request,
                 attachments: vec![],
@@ -433,6 +434,11 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         }
     }
     Reply::Sequence(steps)
+}
+
+/// A `settings` change is never one of several requests (PIPELINE-OUTPUT 3.7, D135).
+fn alone(p: &str) -> Reply {
+    Reply::Chat(format!("\"{p}\" has to be sent on its own."))
 }
 
 /// A leading slash asks the local parser to handle an explicit command.
@@ -467,9 +473,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             Reply::Submit(json!({"intent": "status", "sections": sections}))
         }
         ["link", payee, "to", tag] => {
-            config(json!({"change": "tag_link", "payee": payee, "tag": tag}))
+            directory(json!({"change": "tag_link", "payee": payee, "tag": tag}))
         }
-        ["unlink", payee] => config(json!({"change": "tag_unlink", "payee": payee})),
+        ["unlink", payee] => directory(json!({"change": "tag_unlink", "payee": payee})),
         ["recent"] => Reply::Query(Query::Recent {
             limit: 0,
             results: false,
@@ -526,37 +532,40 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             if let Some(c) = after(&w, &["tx", "cap"]) {
                 change["tx_cap"] = json!(c);
             }
-            config(change)
+            directory(change)
         }
         ["set", name, kind @ ("weekly" | "tx"), "cap", rest @ ..] => {
             let value = rest.iter().find(|t| **t != "to");
             match value {
-                Some(v) => config(
+                Some(v) => directory(
                     json!({"change": "payee_set_cap", "name": name, format!("{kind}_cap"): v}),
                 ),
                 None => Reply::Chat("Set it to what? An amount in ETH, or none.".into()),
             }
         }
-        ["remove", "payee", name] => config(json!({"change": "payee_remove", "name": name})),
-        ["add", "tag", name] => config(json!({"change": "tag_add", "name": name})),
-        ["remove", "tag", name] => Reply::Admin(Admin::TagRemove {
-            name: name.to_string(),
-        }),
+        ["remove", "payee", name] => directory(json!({"change": "payee_remove", "name": name})),
+        ["add", "tag", name] => directory(json!({"change": "tag_add", "name": name})),
+        ["remove", "tag", name] => directory(json!({"change": "tag_remove", "name": name})),
         ["tags"] => Reply::Query(Query::Tags),
         ["pending"] => Reply::Query(Query::Pending),
-        ["clear", "pending"] => Reply::Admin(Admin::ClearPending),
-        ["batch", "mode", m] => Reply::Admin(Admin::BatchMode {
-            mode: m.to_uppercase(),
-        }),
-        ["recurring", "method", m] => Reply::Admin(Admin::RecurringMethod {
-            method: m.to_string(),
-        }),
-        ["speed", "up", _] => Reply::Admin(Admin::SpeedUp {
-            hash: orig[2].to_string(),
-        }),
-        ["cancel", _] => Reply::Admin(Admin::Cancel {
-            hash: orig[1].to_string(),
-        }),
+        // Typed commands build the same intents a prompt would (D135): no `admin` message.
+        ["clear", "pending"] => tx_control("clear_pending", None),
+        ["batch", "mode", m] => {
+            let mode = if *m == "ask" {
+                m.to_string()
+            } else {
+                m.to_uppercase()
+            };
+            Reply::Submit(json!({"intent": "preferences", "batch_mode": mode}))
+        }
+        ["recurring", "method", m] => {
+            Reply::Submit(json!({"intent": "preferences", "recurring_method": m}))
+        }
+        // No hash: the engine lists the pending payments to pick from.
+        ["speed", "up"] => tx_control("speed_up", Some("stuck")),
+        ["speed", "up", _] => tx_control("speed_up", Some(orig[2])),
+        ["cancel"] => tx_control("cancel", Some("stuck")),
+        ["cancel", _] => tx_control("cancel", Some(orig[1])),
         ["mandates"] => Reply::Query(Query::Mandates),
         ["recurring", "every", interval @ ..] => recurring_interval(interval, default_payer),
         [
@@ -572,78 +581,67 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             let Ok(id) = id.trim_start_matches('#').parse::<u64>() else {
                 return Reply::Chat("Which mandate? Its number, from `mandates`.".into());
             };
-            let payer = payer.to_string();
-            Reply::Admin(match *verb {
-                "pause" => Admin::MandatePause { payer, id },
-                "resume" => Admin::MandateResume {
-                    payer,
-                    id,
-                    pay_missed: w.contains(&"missed"),
-                },
-                _ => Admin::MandateCancel { payer, id },
-            })
+            let mut r = json!({"intent": "mandate", "payer": payer, "action": verb,
+                               "mandates": [format!("#{id}")]});
+            if *verb == "resume" {
+                r["pay_missed"] = json!(w.contains(&"missed"));
+            }
+            Reply::Submit(r)
         }
         ["fund", ..] | ["withdraw", ..] | ["rotate", "executor", ..] => {
             let Some(payer) = after(&w, &["from"]).or(default_payer) else {
                 return Reply::Chat("From which wallet? Say: fund deposit 0.1 from savings".into());
             };
-            let payer = payer.to_string();
-            let amount = |k: &str| after(&w, &[k]).filter(|t| is_amount(t)).map(str::to_string);
-            Reply::Admin(match w[0] {
+            let amount = |k: &str| after(&w, &[k]).filter(|t| is_amount(t));
+            let mut r = json!({"intent": "deposit", "payer": payer});
+            match w[0] {
                 "fund" => {
                     let (deposit, gas) = (amount("deposit"), amount("gas"));
                     if deposit.is_none() && gas.is_none() {
                         return Reply::Chat("How much? Say: fund deposit 0.1 gas 0.01".into());
                     }
-                    Admin::RecurringFund {
-                        payer,
-                        deposit: deposit.unwrap_or_default(),
-                        gas: gas.unwrap_or_default(),
+                    r["action"] = json!("fund");
+                    if let Some(d) = deposit {
+                        r["deposit"] = json!(d);
+                    }
+                    if let Some(g) = gas {
+                        r["gas"] = json!(g);
                     }
                 }
-                "withdraw" => Admin::RecurringWithdraw {
-                    payer,
-                    amount: w.get(1).filter(|t| is_amount(t)).map(|t| t.to_string()),
-                    sweep_gas: w.contains(&"gas"),
-                },
-                _ => Admin::RecurringRotate { payer },
-            })
+                "withdraw" => {
+                    r["action"] = json!("withdraw");
+                    r["amount"] = json!(w.get(1).filter(|t| is_amount(t)).unwrap_or(&"all"));
+                    r["sweep_gas"] = json!(w.contains(&"gas"));
+                }
+                _ => r["action"] = json!("rotate"),
+            }
+            Reply::Submit(r)
         }
-        ["calibrate"] => Reply::Admin(Admin::Calibrate),
-        ["network", n] => Reply::Admin(Admin::NetworkUse {
-            network: n.to_string(),
-        }),
+        // The active network is filled in when it is sent (`stamp`): only it can be calibrated.
+        ["calibrate"] => Reply::Submit(json!({"intent": "network", "action": "calibrate"})),
+        ["network", n] => {
+            Reply::Submit(json!({"intent": "network", "action": "use", "network": n}))
+        }
         ["rpcs" | "networks"] => Reply::Networks,
         // The URL keeps its spelling (a key is case-sensitive); the name may have spaces.
-        ["rpc", "add", network, name @ .., _url] if !name.is_empty() => {
-            Reply::Admin(Admin::RpcAdd {
-                network: network.to_string(),
-                name: name.join(" "),
-                url: orig[orig.len() - 1].to_string(),
-            })
-        }
+        ["rpc", "add", network, name @ .., _url] if !name.is_empty() => Reply::Submit(
+            json!({"intent": "network", "action": "add_rpc", "network": network,
+                                 "rpc": name.join(" "), "url": orig[orig.len() - 1]}),
+        ),
         ["rpc", "add", ..] => Reply::Chat("Say: rpc add <network> <name> <url>".into()),
         ["rpc", verb @ ("use" | "remove"), name @ ..] if !name.is_empty() => {
-            let name = name.join(" ");
-            Reply::Admin(match *verb {
-                "use" => Admin::RpcUse {
-                    network: None,
-                    name,
-                },
-                _ => Admin::RpcRemove {
-                    network: None,
-                    name,
-                },
-            })
+            // On the active network, filled in when it is sent (`stamp`).
+            let action = if *verb == "use" { "use" } else { "remove_rpc" };
+            Reply::Submit(json!({"intent": "network", "action": action, "rpc": name.join(" ")}))
         }
         ["rpc", ..] => Reply::Chat("Say: rpc use <name> (see rpcs)".into()),
         ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
-            Some(p) => Reply::Admin(Admin::MandateRevoke {
-                payer: p.to_string(),
-            }),
+            Some(p) => Reply::Submit(json!({"intent": "mandate", "payer": p, "action": "revoke"})),
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
         },
-        ["watchdog", on @ ("on" | "off")] => Reply::Admin(Admin::Watchdog { on: *on == "on" }),
+        ["watchdog", on @ ("on" | "off")] => {
+            Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
+        }
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),
@@ -665,16 +663,28 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
-        ["set", "password"] => Reply::Admin(Admin::PasswordSet),
-        ["allow", "reads"] => Reply::Admin(Admin::PipelineAllow),
-        ["deny", "reads"] => Reply::Admin(Admin::PipelineDeny),
+        ["set", "password"] => settings("change_password"),
+        ["allow", "reads"] => settings("allow_reads"),
+        ["deny", "reads"] => settings("deny_reads"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
     }
 }
 
-fn config(change: Value) -> Reply {
-    Reply::Submit(json!({"intent": "config", "changes": [change]}))
+fn directory(change: Value) -> Reply {
+    Reply::Submit(json!({"intent": "directory", "changes": [change]}))
+}
+
+fn settings(action: &str) -> Reply {
+    Reply::Submit(json!({"intent": "settings", "action": action}))
+}
+
+fn tx_control(action: &str, target: Option<&str>) -> Reply {
+    let mut r = json!({"intent": "tx_control", "action": action});
+    if let Some(t) = target {
+        r["target"] = json!(t);
+    }
+    Reply::Submit(r)
 }
 
 /// A `pay`'s `tags`: the first tag the user named, suggested for every payee (D91: one tag
@@ -1168,20 +1178,20 @@ mod tests {
             ),
             (
                 "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5",
-                json!({"intent":"config","changes":[{"change":"payee_add","name":"vinay",
+                json!({"intent":"directory","changes":[{"change":"payee_add","name":"vinay",
                     "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5"}]}),
             ),
             (
                 "set vinay tx cap to none",
-                json!({"intent":"config","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none"}]}),
+                json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none"}]}),
             ),
             (
                 "remove payee vinay",
-                json!({"intent":"config","changes":[{"change":"payee_remove","name":"vinay"}]}),
+                json!({"intent":"directory","changes":[{"change":"payee_remove","name":"vinay"}]}),
             ),
             (
                 "add tag rent",
-                json!({"intent":"config","changes":[{"change":"tag_add","name":"rent"}]}),
+                json!({"intent":"directory","changes":[{"change":"tag_add","name":"rent"}]}),
             ),
             ("status", json!({"intent":"status"})),
             (
@@ -1190,11 +1200,11 @@ mod tests {
             ),
             (
                 "link rahul to rent",
-                json!({"intent":"config","changes":[{"change":"tag_link","payee":"rahul","tag":"rent"}]}),
+                json!({"intent":"directory","changes":[{"change":"tag_link","payee":"rahul","tag":"rent"}]}),
             ),
             (
                 "unlink rahul",
-                json!({"intent":"config","changes":[{"change":"tag_unlink","payee":"rahul"}]}),
+                json!({"intent":"directory","changes":[{"change":"tag_unlink","payee":"rahul"}]}),
             ),
             (
                 "swap 0.1 eth to usdc",
@@ -1206,7 +1216,7 @@ mod tests {
             ),
             (
                 "add payee alice Alice.eth weekly cap 1",
-                json!({"intent":"config","changes":[{"change":"payee_add","name":"alice",
+                json!({"intent":"directory","changes":[{"change":"payee_add","name":"alice",
                     "ens":"Alice.eth","weekly_cap":"1"}]}),
             ),
             (
@@ -1365,7 +1375,7 @@ mod tests {
         ));
         assert_eq!(
             interpret("clear pending", None),
-            Reply::Admin(Admin::ClearPending)
+            Reply::Submit(json!({"intent": "tx_control", "action": "clear_pending"}))
         );
         assert!(is_command("clear pending") && is_command("remove tag rent"));
         assert_eq!(
@@ -1382,30 +1392,24 @@ mod tests {
         assert!(is_command("speed up 0xAb"));
         assert_eq!(
             interpret("speed up 0xAb", None),
-            Reply::Admin(Admin::SpeedUp {
-                hash: "0xAb".into()
-            })
+            Reply::Submit(json!({"intent": "tx_control", "action": "speed_up", "target": "0xAb"}))
         );
         assert_eq!(
             interpret("cancel 0xAb", None),
-            Reply::Admin(Admin::Cancel {
-                hash: "0xAb".into()
-            })
+            Reply::Submit(json!({"intent": "tx_control", "action": "cancel", "target": "0xAb"}))
         );
         assert_eq!(
             interpret("watchdog off", None),
-            Reply::Admin(Admin::Watchdog { on: false })
+            Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
         assert_eq!(
             interpret("batch mode b.2", None),
-            Reply::Admin(Admin::BatchMode { mode: "B.2".into() })
+            Reply::Submit(json!({"intent": "preferences", "batch_mode": "B.2"}))
         );
         assert!(is_command("recurring method ask"));
         assert_eq!(
             interpret("recurring method 7702", None),
-            Reply::Admin(Admin::RecurringMethod {
-                method: "7702".into()
-            })
+            Reply::Submit(json!({"intent": "preferences", "recurring_method": "7702"}))
         );
     }
 
@@ -1460,24 +1464,20 @@ mod tests {
         assert_eq!(interpret("mandates", None), Reply::Query(Query::Mandates));
         assert_eq!(
             interpret("pause mandate 3", Some("savings")),
-            Reply::Admin(Admin::MandatePause {
-                payer: "savings".into(),
-                id: 3
-            })
+            Reply::Submit(
+                json!({"intent": "mandate", "payer": "savings", "action": "pause", "mandates": ["#3"]})
+            )
         );
         assert_eq!(
             interpret("resume mandate #3 pay missed from main", Some("savings")),
-            Reply::Admin(Admin::MandateResume {
-                payer: "main".into(),
-                id: 3,
-                pay_missed: true
-            })
+            Reply::Submit(
+                json!({"intent": "mandate", "payer": "main", "action": "resume",
+                                 "mandates": ["#3"], "pay_missed": true})
+            )
         );
         assert_eq!(
             interpret("revoke mandates", Some("savings")),
-            Reply::Admin(Admin::MandateRevoke {
-                payer: "savings".into()
-            })
+            Reply::Submit(json!({"intent": "mandate", "payer": "savings", "action": "revoke"}))
         );
         let Reply::Submit(v) = interpret(
             "every week pay vinay 0.01 4 times start 2026-12-01",
@@ -1510,27 +1510,24 @@ mod tests {
         );
         assert_eq!(
             interpret("fund deposit 0.1 from main", Some("savings")),
-            Reply::Admin(Admin::RecurringFund {
-                payer: "main".into(),
-                deposit: "0.1".into(),
-                gas: String::new()
-            })
+            Reply::Submit(
+                json!({"intent": "deposit", "payer": "main", "action": "fund",
+                                 "deposit": "0.1"})
+            )
         );
         assert_eq!(
             interpret("withdraw all and gas", Some("savings")),
-            Reply::Admin(Admin::RecurringWithdraw {
-                payer: "savings".into(),
-                amount: None,
-                sweep_gas: true
-            })
+            Reply::Submit(
+                json!({"intent": "deposit", "payer": "savings", "action": "withdraw",
+                                 "amount": "all", "sweep_gas": true})
+            )
         );
         assert_eq!(
             interpret("withdraw 0.5", Some("savings")),
-            Reply::Admin(Admin::RecurringWithdraw {
-                payer: "savings".into(),
-                amount: Some("0.5".into()),
-                sweep_gas: false
-            })
+            Reply::Submit(
+                json!({"intent": "deposit", "payer": "savings", "action": "withdraw",
+                                 "amount": "0.5", "sweep_gas": false})
+            )
         );
         assert!(is_command("rotate executor") && is_command("calibrate"));
     }
@@ -1539,32 +1536,23 @@ mod tests {
     fn networks_and_rpcs() {
         assert_eq!(
             interpret("network Ephemery", None),
-            Reply::Admin(Admin::NetworkUse {
-                network: "ephemery".into()
-            })
+            Reply::Submit(json!({"intent": "network", "action": "use", "network": "ephemery"}))
         );
         assert_eq!(interpret("rpcs", None), Reply::Networks);
         assert_eq!(
             interpret("rpc add ephemery our node https://Node.example/KeY", None),
-            Reply::Admin(Admin::RpcAdd {
-                network: "ephemery".into(),
-                name: "our node".into(),
-                url: "https://Node.example/KeY".into(),
-            })
+            Reply::Submit(
+                json!({"intent": "network", "action": "add_rpc", "network": "ephemery",
+                                 "rpc": "our node", "url": "https://Node.example/KeY"})
+            )
         );
         assert_eq!(
             interpret("rpc use our node", None),
-            Reply::Admin(Admin::RpcUse {
-                network: None,
-                name: "our node".into()
-            })
+            Reply::Submit(json!({"intent": "network", "action": "use", "rpc": "our node"}))
         );
         assert_eq!(
             interpret("rpc remove ours", None),
-            Reply::Admin(Admin::RpcRemove {
-                network: None,
-                name: "ours".into()
-            })
+            Reply::Submit(json!({"intent": "network", "action": "remove_rpc", "rpc": "ours"}))
         );
         assert!(matches!(
             interpret("rpc add sepolia https://x", None),
@@ -1578,5 +1566,80 @@ mod tests {
         ] {
             assert!(is_command(cmd), "{cmd}");
         }
+    }
+
+    /// The typed commands that were `admin` ops build the intents a prompt would (D135).
+    #[test]
+    fn typed_commands_build_intents() {
+        for (typed, want) in [
+            (
+                "set password",
+                json!({"intent": "settings", "action": "change_password"}),
+            ),
+            (
+                "allow reads",
+                json!({"intent": "settings", "action": "allow_reads"}),
+            ),
+            (
+                "deny reads",
+                json!({"intent": "settings", "action": "deny_reads"}),
+            ),
+            (
+                "batch mode ask",
+                json!({"intent": "preferences", "batch_mode": "ask"}),
+            ),
+            (
+                "watchdog on",
+                json!({"intent": "preferences", "watchdog": true}),
+            ),
+            (
+                "remove tag rent",
+                json!({"intent": "directory", "changes": [{"change": "tag_remove", "name": "rent"}]}),
+            ),
+            (
+                "speed up",
+                json!({"intent": "tx_control", "action": "speed_up", "target": "stuck"}),
+            ),
+            (
+                "cancel",
+                json!({"intent": "tx_control", "action": "cancel", "target": "stuck"}),
+            ),
+            (
+                "cancel mandate 2",
+                json!({"intent": "mandate", "payer": "savings", "action": "cancel", "mandates": ["#2"]}),
+            ),
+            (
+                "rotate executor",
+                json!({"intent": "deposit", "payer": "savings", "action": "rotate"}),
+            ),
+            (
+                "fund gas 0.01 deposit 0.1",
+                json!({"intent": "deposit", "payer": "savings", "action": "fund", "deposit": "0.1", "gas": "0.01"}),
+            ),
+            (
+                "calibrate",
+                json!({"intent": "network", "action": "calibrate"}),
+            ),
+        ] {
+            let got = submitted(typed);
+            assert_eq!(got, want, "{typed}");
+            // What the wallet adds when it sends it (`stamp`), then the engine's parser.
+            let mut stamped = got;
+            stamped["requested_at"] = json!(1);
+            if stamped["intent"] == "network" {
+                stamped["network"] = json!("anvil");
+            }
+            policy_engine::input::parse(&stamped.to_string())
+                .unwrap_or_else(|e| panic!("{typed}: {e:#}"));
+        }
+        // A settings change is never one of several requests.
+        assert!(matches!(
+            interpret("allow reads; pay vinay 1", Some("savings")),
+            Reply::Chat(m) if m.contains("on its own")
+        ));
+        assert!(matches!(
+            interpret("pay vinay 1 & deny reads", Some("savings")),
+            Reply::Chat(m) if m.contains("on its own")
+        ));
     }
 }

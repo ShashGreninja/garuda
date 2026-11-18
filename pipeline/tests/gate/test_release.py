@@ -24,7 +24,7 @@ def interp(script, schemas=None, records=()):
         wallets=("savings", "daily")))
 
 
-def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=()):
+def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=(), sources=None):
     vault = vault or Vault()
     masked = vault.mask(text)
     result = interp(script, schemas, records)
@@ -32,7 +32,8 @@ def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=
     ui = ui or ScriptedUI()
     rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=[masked], wallets=["savings", "daily"],
                                      default_payer="savings", requested_at=int(time.time()), prompt=masked,
-                                     script=script, model="cloud:test", request_labels=list(labels)))
+                                     script=script, model="cloud:test", request_labels=list(labels),
+                                     sources=dict(sources or {})))
     return rel, ui
 
 
@@ -124,14 +125,14 @@ def test_pick_one_record_when_the_document_states_several():
 
 def test_document_value_cant_become_a_saved_payee_address():
     script = ('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\n'
-              'config(changes=[{"change": "payee_add", "name": "acme", "address": i.payee}])')
+              'directory(changes=[{"change": "payee_add", "name": "acme", "address": i.payee}])')
     with pytest.raises(PipelineError) as e:
         release(script, "save acme from $doc1", schemas=INVOICE, records=[{"payee": A1, "amount": "0.5"}])
     assert e.value.code == "E_FLOW_BLOCKED"
 
 
-def test_config_then_pay_is_one_sequence():
-    script = ('config(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
+def test_directory_then_pay_is_one_sequence():
+    script = ('directory(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
               'pay(payees=["rahul"], amounts=["2"])')
     rel, _ = release(script, f"add payee rahul {TYPED} and pay rahul 2")
     assert rel.mode == "sequence"
@@ -170,10 +171,10 @@ def test_ens_payee_must_be_typed_whole():
 
 
 def test_payee_add_by_ens_name():
-    rel, _ = release('config(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save Vitalik.eth as a payee")
+    rel, _ = release('directory(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save Vitalik.eth as a payee")
     assert rel.requests[0]["changes"] == [{"change": "payee_add", "ens": "vitalik.eth"}]
     with pytest.raises(PipelineError):
-        release('config(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save vitalik as a payee")
+        release('directory(changes=[{"change": "payee_add", "ens": "vitalik.eth"}])', "save vitalik as a payee")
 
 
 def test_request_create_fills_the_default_wallet():
@@ -206,10 +207,79 @@ def test_wallet_add_name_must_be_typed():
 
 
 def test_network_is_never_a_sequence_step():
-    script = ('config(changes=[{"change": "tag_add", "name": "rent"}])\n'
+    script = ('directory(changes=[{"change": "tag_add", "name": "rent"}])\n'
               'network(action="use", network="sepolia")')
     with pytest.raises(PipelineError) as e:
         release(script, "add tag rent and switch to sepolia")
     assert e.value.code == "E_PLAN_REJECTED" and "network" in e.value.message
     rel, _ = release('network(action="use", network="sepolia")\nstatus()', "switch to sepolia and show status")
     assert rel.mode == "parts"
+
+
+# ---- D65: settings, preferences and the former admin operations ---------------------------------
+ANY = {"s": {"fields": {"v": {"type": "text"}}}}
+
+
+@pytest.mark.parametrize("call,value", [
+    ('settings(action=r.v)', "allow_reads"),
+    ('preferences(batch_mode=r.v)', "B.1"),
+    ('preferences(recurring_method=r.v)', "batch_payer"),
+    ('mandate(action="cancel", mandates=[r.v])', "netflix"),
+    ('mandate(action=r.v, mandates=["netflix"])', "cancel"),
+    ('deposit(action="fund", deposit=r.v)', "0.5"),
+    ('deposit(action="withdraw", amount=r.v)', "all"),
+    ('tx_control(action="speed_up", target=r.v)', "stuck"),
+    ('tx_control(action=r.v)', "clear_pending"),
+])
+def test_document_values_never_reach_settings_or_admin_intents(call, value):
+    script = 'd = parse_document("$doc1")\nr = qllm_extract(d, "s")\n' + call
+    with pytest.raises(PipelineError) as e:
+        release(script, "do what $doc1 says about netflix", schemas=ANY, records=[{"v": value}])
+    assert e.value.code == "E_FLOW_BLOCKED"
+
+
+@pytest.mark.parametrize("script", [
+    'settings(action="allow_reads")\npay(payees=["alice"], amounts=["1"])',
+    'pay(payees=["alice"], amounts=["1"])\nsettings(action="allow_reads")',
+    'directory(changes=[{"change": "tag_add", "name": "rent"}])\nsettings(action="allow_reads")',
+    'if read_balance() > 1:\n    settings(action="allow_reads")',
+    'settings(action="allow_reads")\nsettings(action="allow_reads")',
+])
+def test_settings_must_be_the_only_request(script):
+    with pytest.raises(PipelineError) as e:
+        release(script, "allow reads, pay alice 1 and add tag rent")
+    assert e.value.code == "E_PLAN_REJECTED"
+    assert "turning on pipeline reads has to be sent on its own" in e.value.message
+
+
+def test_settings_alone_and_preferences_with_others():
+    rel, _ = release('settings(action="change_password")', "change my policy password")
+    assert rel.mode == "single" and rel.requests[0]["action"] == "change_password"
+    rel, _ = release('preferences(batch_mode="B.1", watchdog=False)\npay(payees=["alice"], amounts=["1"])',
+                     "batch mode B.1, watchdog off, then pay alice 1")
+    assert rel.mode == "parts" and rel.requests[0]["batch_mode"] == "B.1" and rel.requests[0]["watchdog"] is False
+
+
+def test_widened_admin_intents_release():
+    rel, _ = release('tx_control(action="clear_pending")', "clear my pending payments")
+    assert "target" not in rel.requests[0]
+    rel, _ = release('deposit(action="rotate")', "rotate my executor key")
+    assert rel.requests[0]["payer"] == "savings" and rel.requests[0]["action"] == "rotate"
+    rel, _ = release('network(action="calibrate", network="sepolia")', "calibrate gas on sepolia")
+    assert rel.requests[0]["action"] == "calibrate"
+    rel, _ = release('mandate(action="resume", mandates=["#12"], pay_missed=True)', "resume #12 and pay what it missed")
+    assert rel.requests[0]["mandates"] == ["#12"]
+    with pytest.raises(PipelineError) as e:
+        release('mandate(action="pause", mandates=["#12"])', "pause my netflix payment")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_add_rpc_takes_the_url_the_user_typed():
+    url = "https://eth-sepolia.example.org/v2/abc"
+    rel, _ = release('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web1")',
+                     "add rpc mynode on sepolia $web1", sources={"$web1": url})
+    assert rel.requests[0]["url"] == url
+    with pytest.raises(PipelineError) as e:
+        release('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web2")',
+                "add rpc mynode on sepolia $web1", sources={"$web1": url})
+    assert e.value.code == "E_UNGROUNDED"

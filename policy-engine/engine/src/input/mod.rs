@@ -1,9 +1,9 @@
 //! Parses a pipeline output (`docs/PIPELINE-OUTPUT.md`). The required `intent` field picks
 //! the strict per-intent parser; the name/address/ETH parsers below are shared by every
-//! intent and by the other input paths (prompts, admin).
+//! intent and by the other input paths (prompts, the CLI).
 
-mod config;
 mod declared;
+mod directory;
 mod pay;
 mod read;
 mod recurring;
@@ -60,11 +60,11 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
     let request = match intent.as_str() {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
-        "config" => config::parse(&rest)?,
+        // `config` was renamed `directory` with no alias (D135): it is an unknown intent.
+        "directory" => directory::parse(&rest)?,
         "request" => request::parse(&rest)?,
-        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
-            Request::Declared(declared::parse(&intent, &rest)?)
-        }
+        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" | "settings"
+        | "preferences" => Request::Declared(declared::parse(&intent, &rest)?),
         "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
     };
@@ -338,7 +338,12 @@ mod tests {
             "pay-tags-length.json" => "tags",
             "wallet-with-keystore-path.json" => "unknown field `keystore`",
             "pay-ens-not-eth.json" => "only .eth",
-            "config-payee-address-and-ens.json" => "exactly one",
+            "directory-payee-address-and-ens.json" => "exactly one",
+            "directory-unknown-change.json" => "unknown variant",
+            "config-retired.json" => "unknown intent",
+            "settings-with-password.json" => "unknown field `password`",
+            "preferences-empty.json" => "at least one",
+            "tx_control-clear-pending-with-target.json" => "no target",
             "request-bad-amount.json" => "18 decimals",
             "request-unknown-field.json" => "unknown field",
             "request-missing-wallet.json" => "missing field",

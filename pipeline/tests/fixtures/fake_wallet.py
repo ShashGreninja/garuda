@@ -28,7 +28,7 @@ class FakeEngine:
     def ready(self) -> dict | None:
         if not self.up:
             return None
-        return {"type": "ready", "re": "c1", "version": 1, "network": "anvil", "chain_id": 31337,
+        return {"type": "ready", "re": "c1", "version": 2, "network": "anvil", "chain_id": 31337,
                 "payers": self.wallets, "password_set": True, "pipeline_reads": self.reads, "watchdog": True}
 
     def connect(self) -> dict:

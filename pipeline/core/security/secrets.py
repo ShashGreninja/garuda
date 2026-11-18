@@ -39,6 +39,10 @@ _PASSWORD_PHRASE = re.compile(
     r"\b(?:password|passphrase|passwd|keystore password)\s*(?:is|=|:)\s*\S+", re.IGNORECASE
 )
 
+_URL = re.compile(r"https?://", re.IGNORECASE)
+RPC_HINT = (" To add an RPC provider whose address holds a key, type /rpc add <network> <name> <url>: "
+            "the wallet handles it itself and no model sees it.")
+
 SEED_WINDOW = 12
 SEED_MIN_WORDS = 11  # of 12 consecutive tokens; tolerates one typo
 
@@ -109,6 +113,11 @@ def scan(text: str) -> Finding | None:
     if _PASSWORD_PHRASE.search(text):
         return Finding("a password")
     return None
+
+
+def hint(text: str) -> str:
+    """What to add to the refusal: a dropped turn with a web address was probably an RPC URL with a key."""
+    return RPC_HINT if _URL.search(text) else ""
 
 
 def redact(text: str) -> str:

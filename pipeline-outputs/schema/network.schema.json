@@ -5,7 +5,8 @@
       "enum": [
         "use",
         "add_rpc",
-        "remove_rpc"
+        "remove_rpc",
+        "calibrate"
       ],
       "title": "Action",
       "type": "string"

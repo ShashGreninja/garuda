@@ -4,7 +4,8 @@
     "action": {
       "enum": [
         "speed_up",
-        "cancel"
+        "cancel",
+        "clear_pending"
       ],
       "title": "Action",
       "type": "string"
@@ -67,15 +68,22 @@
       "type": "integer"
     },
     "target": {
-      "title": "Target",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target"
     }
   },
   "required": [
     "requested_at",
     "intent",
-    "action",
-    "target"
+    "action"
   ],
   "title": "TxControlOutput",
   "type": "object"

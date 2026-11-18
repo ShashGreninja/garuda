@@ -299,7 +299,7 @@ CREATE INDEX IF NOT EXISTS ix_payment_requests_open ON payment_requests (chain_i
 /// v8 (D103): what the chain and the engine answered. `receipts` keeps each receipt's JSON as
 /// the node or cast printed it, by hash; `node_errors` what the node said when it refused a
 /// broadcast (RPC URL scrubbed); `responses` every `done` the daemon sent for a `submit`,
-/// `sequence` or `admin` message (not the pipeline's `query` reads).
+/// `sequence` or (before D135) `admin` message (not the pipeline's `query` reads).
 const V8: &str = r#"
 CREATE TABLE IF NOT EXISTS receipts (
   tx_hash  TEXT PRIMARY KEY,

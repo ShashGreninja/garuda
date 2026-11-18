@@ -8,12 +8,14 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 |---|---|---|---|
 | `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` |
 | `recurring` | action | Live | `payer?`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`, `method?`, `deposit_cycles?`, `align_days?`, `skip_missed?` |
-| `config` | action | Live | `changes[]`: `payee_add` (`address` or `ens`), `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `payee_rename`, `tag_remove`, `tag_rename`, `wallet_set_cap` |
+| `directory` | action | Live | `changes[]`: `payee_add` (`address` or `ens`), `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `tag_remove`, `payee_rename`, `tag_rename`, `wallet_set_cap` (the last three Parsed). Was `config` (D65) |
 | `swap` | action | Parsed | `payer?`, `sell`, `buy`, `exact`, `amount` |
-| `mandate` | action | Parsed | `payer?`, `action`, `mandates[]?`, `pay_missed?` |
-| `deposit` | action | Parsed | `payer?`, `action`, `deposit?`, `gas?`, `amount?`, `sweep_gas?` |
-| `tx_control` | action | Parsed | `action`, `target` |
-| `network` | action | Live | `action`, `network` (sepolia, anvil, ephemery, hoodi), `rpc?`, `url?`; never a `sequence` step |
+| `mandate` | action | Live | `payer?`, `action`, `mandates[]?`, `pay_missed?` |
+| `deposit` | action | Live | `payer?`, `action` (`fund`, `withdraw`, `rotate`), `deposit?`, `gas?`, `amount?`, `sweep_gas?` |
+| `tx_control` | action | Live | `action` (`speed_up`, `cancel`, `clear_pending`), `target?` (required for speed_up / cancel, refused with clear_pending) |
+| `network` | action | Live | `action` (`use`, `add_rpc`, `remove_rpc`, `calibrate`), `network` (sepolia, anvil, ephemery, hoodi), `rpc?`, `url?` (`add_rpc`: `$webN`, the gate puts the typed URL back); never a `sequence` step |
+| `settings` | action | Live | `action` (`change_password`, `allow_reads`, `deny_reads`); must be the prompt's only request |
+| `preferences` | action | Live | `batch_mode?`, `recurring_method?`, `watchdog?`; at least one |
 | `request` | action | Live | `action?` (`create`, `mark_paid`, `cancel`); create: `wallet?` (default wallet), `counterparty`, `amount`, `asset?`; mark_paid / cancel: `id` only |
 | `wallet` | action | Live | `action` (`add`), `name` |
 | `status` | read | Live | `sections[]?`, `payees[]?` |
@@ -33,12 +35,13 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 - Assets: `^[A-Z0-9]{1,11}$`.
 - Parallel lists the same length, 1-100, no repeated payee (case-insensitive).
 - `recurring`: real dates, counts 1-1000, `amounts[i] <= caps[i]`, batch_payer-only options refused with 7702.
-- `config`: 1-20 changes; caps `"none"` or an amount; at least one cap for `*_set_cap`; `payee_add` takes `address` or `ens`, exactly one, and `name` may be left out only with `ens`.
+- `directory`: 1-20 changes; caps `"none"` or an amount; at least one cap for `*_set_cap`; `payee_add` takes `address` or `ens`, exactly one, and `name` may be left out only with `ens`.
 - `request`: create needs `wallet`, `counterparty`, `amount` and refuses `id`; `mark_paid`/`cancel` take only `id` (integer ≥ 1); no `memo`.
 - `wallet`: `action` `add` and a `name` with no spaces; nothing else (no file, path or password).
 - `status.sections` includes `requests`.
 - `mandate`: `revoke` takes no mandates, others need some; `pay_missed` only with `resume`; refs are payees or `#<digits>`.
-- `deposit`, `tx_control`, `network`, `history`, `insight`, `rate`: as the engine's parsers.
+- `settings`: one `action`, nothing else (a `password` field is refused). `preferences`: at least one field.
+- `deposit` (`rotate` takes no other field), `tx_control` (`clear_pending` takes no `target`), `network` (`calibrate` takes no `rpc` or `url`), `history`, `insight`, `rate`: as the engine's parsers.
 - `meta`: ids `100`-`999`, ≤ 32 entries, scalars or lists of ≤ 16 scalars, strings ≤ 8 KiB, ≤ 32 KiB total.
 - `parse_output()` errors name the path and rule, never the value.
 
@@ -54,7 +57,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | `amount` | a number the user typed (unit conversion allowed), else confirmed by the user |
 | `typed` | text that appears in the user's messages (tx hashes, URLs, RPC names, new payee names); `"stuck"` allowed |
 | `free` | anything the model shape allows (enums, dates, tags, SQL, sections) |
-| `config` | each change's fields checked with `CONFIG_CHANGE_FIELDS` |
+| `directory` | each change's fields checked with `DIRECTORY_CHANGE_FIELDS` |
 
 | Untrusted policy | Value read from a document |
 |---|---|
@@ -62,7 +65,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | `confirm` | shown with its source and taint, used only after the user says yes |
 | `free` | allowed (only `pay.tags`, a suggestion the engine labels as such) |
 
-`confirm` fields: `pay.payees`, `pay.amounts`, `recurring.payees`, `recurring.amounts`, `recurring.starts`, `recurring.caps`, `request.counterparty`, `request.amount`. Everything else is `never`, including every `config` field, so a document can never become a saved payee.
+`confirm` fields: `pay.payees`, `pay.amounts`, `recurring.payees`, `recurring.amounts`, `recurring.starts`, `recurring.caps`, `request.counterparty`, `request.amount`. Everything else is `never`, including every field of `directory`, `settings`, `preferences`, `mandate`, `deposit` and `tx_control` (D65), so a document can never become a saved payee or change a setting, a preference, a mandate, a deposit or a transaction.
 
 ## Tools
 

@@ -75,7 +75,7 @@ def test_catalog_render_lists_every_intent_and_web_takes_a_handle():
 def test_payee_may_be_an_ens_name_or_address(payee):
     parse_output({"intent": "pay", "requested_at": 1, "payer": "savings", "payees": [payee], "amounts": ["1"]})
     parse_output({"intent": "status", "requested_at": 1, "payees": [payee]})
-    parse_output({"intent": "config", "requested_at": 1, "changes": [{"change": "tag_link", "payee": payee, "tag": "rent"}]})
+    parse_output({"intent": "directory", "requested_at": 1, "changes": [{"change": "tag_link", "payee": payee, "tag": "rent"}]})
 
 
 REQ = {"intent": "request", "requested_at": 1}
@@ -121,7 +121,7 @@ def test_wallet_is_add_and_a_name_only(bad):
     ({"name": "al", "ens": "alice"}, False),
 ])
 def test_payee_add_takes_address_or_ens(change, ok):
-    data = {"intent": "config", "requested_at": 1, "changes": [{"change": "payee_add", **change}]}
+    data = {"intent": "directory", "requested_at": 1, "changes": [{"change": "payee_add", **change}]}
     if ok:
         assert dump(parse_output(data)) == data
     else:
@@ -136,3 +136,42 @@ def test_status_has_a_requests_section_and_network_url_rules():
     for url in ("https://a b.org", "https://x.org/" + "a" * 600, "ftp://x.org"):
         with pytest.raises(ValueError):
             parse_output({**net, "url": url})
+
+
+def test_config_is_retired_for_directory():
+    assert "config" not in MODELS and "config" not in INTENTS
+    with pytest.raises(ValueError):
+        parse_output({"intent": "config", "requested_at": 1, "changes": [{"change": "tag_add", "name": "rent"}]})
+    parse_output({"intent": "directory", "requested_at": 1, "changes": [{"change": "tag_remove", "name": "rent"}]})
+
+
+@pytest.mark.parametrize("ok,data", [
+    (True, {"intent": "settings", "action": "deny_reads"}),
+    (False, {"intent": "settings", "action": "set_password"}),
+    (False, {"intent": "settings"}),
+    (True, {"intent": "preferences", "recurring_method": "ask"}),
+    (True, {"intent": "preferences", "batch_mode": "B.2", "recurring_method": "7702", "watchdog": True}),
+    (False, {"intent": "preferences", "batch_mode": "C"}),
+    (False, {"intent": "preferences", "watchdog": "yes"}),
+    (False, {"intent": "preferences", "watchdog": True, "password": "x"}),
+    (True, {"intent": "tx_control", "action": "cancel", "target": "0x" + "ab" * 32}),
+    (False, {"intent": "tx_control", "action": "speed_up"}),
+    (False, {"intent": "deposit", "payer": "savings", "action": "rotate", "amount": "1"}),
+    (False, {"intent": "deposit", "payer": "savings", "action": "rotate", "sweep_gas": True}),
+    (False, {"intent": "network", "action": "calibrate", "network": "sepolia", "rpc": "ours"}),
+    (False, {"intent": "network", "action": "calibrate", "network": "sepolia", "url": "https://x.org"}),
+])
+def test_settings_preferences_and_widened_admin_shapes(ok, data):
+    data = {**data, "requested_at": 1}
+    if ok:
+        assert dump(parse_output(data)) == data
+    else:
+        with pytest.raises(ValueError):
+            parse_output(data)
+
+
+def test_admin_intents_take_nothing_from_documents():
+    for name in ("settings", "preferences", "mandate", "deposit", "tx_control"):
+        assert INTENTS[name].status == "live"
+        assert all(f.untrusted == "never" for f in INTENTS[name].fields), name
+    assert "settings" in render() and "ONLY request" in render()

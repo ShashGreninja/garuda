@@ -193,6 +193,77 @@ pub fn by_hash(
     ))
 }
 
+/// `tx_control` with `target: "stuck"` (D135): the daemon's pending payments on the active
+/// network. None is `not_found`; one goes straight to its card; several are listed on a
+/// `mode` prompt (`remember` ignored) for the user to pick one. Returns its first hash, for
+/// `by_hash`. `ctx` is the daemon's shared context.
+pub fn pick_stuck(c: &mut Conn, ctx: &Ctx, re: &str, store: &Store) -> Result<String, Stop> {
+    let active = ctx.request()?;
+    let history = storage::Writer::open(&ctx.db_path)?;
+    // One entry per transaction: the payments of a batch share its hash (D81).
+    let mut stuck: Vec<(String, Vec<storage::PendingTx>)> = Vec::new();
+    for p in history.pending(active.net.chain_id, 0)? {
+        match stuck.iter_mut().find(|(h, _)| *h == p.tx_hash) {
+            Some((_, v)) => v.push(p),
+            None if history.broadcasts(&p.tx_hash)?.is_some() => {
+                stuck.push((p.tx_hash.clone(), vec![p]))
+            }
+            None => {}
+        }
+    }
+    match stuck.len() {
+        0 => {
+            return Err(stop(
+                "not_found",
+                format!("no payment is pending on {}", active.net.name),
+            ));
+        }
+        1 => return Ok(stuck.remove(0).0),
+        _ => {}
+    }
+    let options = stuck
+        .iter()
+        .map(|(hash, rows)| {
+            let total = (rows.iter())
+                .map(|p| U256::from_str_radix(&p.amount_wei, 10).unwrap_or_default())
+                .fold(U256::ZERO, |a, b| a.saturating_add(b));
+            let to: Vec<&str> = (rows.iter())
+                .map(|p| p.payee_name.as_deref().unwrap_or(&p.payee_address))
+                .collect();
+            let sent = (store.data.ledger.iter())
+                .find(|e| e.tx_hash.as_deref() == Some(hash))
+                .map(|e| e.timestamp);
+            engine_proto::ModeOption {
+                code: hash.clone(),
+                label: format!("{} ETH to {}", fmt_eth(total), to.join(", ")),
+                example: sent.map_or_else(
+                    || format!("pending, tx {hash}"),
+                    |t| {
+                        format!(
+                            "waiting {} min, tx {hash}",
+                            crate::store::now().saturating_sub(t) / 60
+                        )
+                    },
+                ),
+                estimate: None,
+            }
+        })
+        .collect();
+    let prompt = Prompt::Mode {
+        title: "Which pending payment?".into(),
+        options,
+        saved: None,
+    };
+    match c.ask(re, prompt)? {
+        Answer::Choice { choice, .. } if stuck.iter().any(|(h, _)| *h == choice) => Ok(choice),
+        Answer::Choice { choice, .. } => Err(stop(
+            "bad_request",
+            format!("{choice:?} is not one of the choices"),
+        )),
+        _ => Err(stop("declined", "the user cancelled")),
+    }
+}
+
 fn pending_rows(
     history: &storage::Writer,
     ctx: &Ctx,

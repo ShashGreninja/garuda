@@ -62,7 +62,7 @@ while True:
         re = m["id"]
         say("hint " + (m.get("hint") or "none"))
         if text.startswith("my friend alice lives at "):
-            reply(re, {"intent": "config", "changes": [
+            reply(re, {"intent": "directory", "changes": [
                 {"change": "payee_add", "name": "alice", "address": text.split()[-1]}]})
         elif text == "confirm it":
             out({"type": "ui", "kind": "confirm", "id": "p1", "question": "Sure?", "lines": ["one"]})

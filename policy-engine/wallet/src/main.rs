@@ -32,8 +32,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use engine_proto::{
-    Admin, Answer, Attachment, Card, FromEngine, LogFormat, ModeEstimate, ModeOption, Prompt,
-    Query, TagEdit, ToEngine,
+    Answer, Attachment, Card, FromEngine, LogFormat, ModeEstimate, ModeOption, Prompt, Query,
+    TagEdit, ToEngine,
 };
 use ratatui::Frame;
 use ratatui::crossterm::event::{
@@ -207,7 +207,6 @@ enum Kind {
     /// Shown as indented JSON (`context`, `recent`).
     Json,
     Submit,
-    Admin,
     /// Fetched quietly: the Home screen, the header, the panel.
     Context(Ctx),
     /// The read behind a plan's `if`: its answer picks the branch.
@@ -525,6 +524,9 @@ struct App {
     carried: Vec<String>,
     /// Requests of the current message still open: engine id → their intents.
     intents: HashMap<String, Vec<String>>,
+    /// `add wallet <name> <file>`: the file's JSON (still encrypted) by the `wallet`
+    /// request's id, the answer to its `keystore_file` prompt (D135).
+    keystores: HashMap<String, Value>,
     /// What the engine answered for the current message, for the pipeline's `note`.
     results: Vec<Value>,
     /// Guided onboarding (`onboard.rs`).
@@ -625,6 +627,7 @@ impl App {
             files: Vec::new(),
             carried: Vec::new(),
             intents: HashMap::new(),
+            keystores: HashMap::new(),
             results: Vec::new(),
             onboard: Default::default(),
         }
@@ -711,11 +714,7 @@ impl App {
             self.mandates = Value::Null;
             return;
         }
-        if self
-            .pending
-            .values()
-            .any(|k| matches!(k, Kind::Submit | Kind::Admin))
-        {
+        if self.pending.values().any(|k| matches!(k, Kind::Submit)) {
             return;
         }
         if self.prefs.is_some() {
@@ -793,7 +792,7 @@ impl App {
             return Some("Understanding your request…");
         }
         let open = |f: fn(&Kind) -> bool| self.pending.values().any(f);
-        if open(|k| matches!(k, Kind::Submit | Kind::Admin)) {
+        if open(|k| matches!(k, Kind::Submit)) {
             Some("Checking it against your security rules…")
         } else if open(|k| matches!(k, Kind::Cond(_))) {
             Some("Checking a condition…")
@@ -2123,12 +2122,6 @@ impl App {
                 self.intents
                     .insert(id, vec![what.as_str().unwrap_or("query").into()]);
             }
-            Reply::Admin(op) => {
-                let name = serde_json::to_value(&op).unwrap_or_default()["op"].clone();
-                let id = self.send(Kind::Admin, |id| ToEngine::Admin { id, op });
-                self.intents
-                    .insert(id, vec![name.as_str().unwrap_or("admin").into()]);
-            }
             Reply::Pref { name, value } => self.stage_pref(&name, &value),
             Reply::Networks => {
                 self.send(Kind::Networks, |id| ToEngine::Hello {
@@ -2136,29 +2129,32 @@ impl App {
                     version: engine_proto::VERSION,
                 });
             }
+            // The `wallet` intent, as a prompt would ask; the file read now answers the
+            // engine's `keystore_file` prompt once it comes (D135).
             Reply::AddWallet { name, path } => match read_keystore(&path) {
                 Ok(keystore) => {
                     self.say(
                         Who::Note,
-                        format!("Sending the keystore {path} (still encrypted) to the engine."),
+                        format!("The keystore {path} (still encrypted) goes to the engine when it asks for the file."),
                     );
-                    let id = self.send(Kind::Admin, |id| ToEngine::Admin {
-                        id,
-                        op: Admin::PayerAdd { name, keystore },
-                    });
-                    self.intents.insert(id, vec!["payer_add".into()]);
+                    let mut request = json!({"intent": "wallet", "action": "add", "name": name});
+                    self.stamp(&mut request, None);
+                    if let Some(id) = self.submit(request, Docs::default()) {
+                        self.keystores.insert(id, keystore);
+                    }
                 }
                 Err(e) => self.say(Who::Error, format!("{e:#}")),
             },
         }
     }
 
-    /// One stamped request as a `submit`, its answer shown by its intent.
-    fn submit(&mut self, request: Value, files: Docs) {
+    /// One stamped request as a `submit`, its answer shown by its intent; its id if sent.
+    fn submit(&mut self, request: Value, files: Docs) -> Option<String> {
         if let Some(warning) = self.duplicate(&request) {
             self.say(Who::Warn, warning);
             // Not sent; a plan goes on with its next item.
-            return self.next();
+            self.next();
+            return None;
         }
         let kind = match request["intent"].as_str() {
             Some("insight") => {
@@ -2180,7 +2176,8 @@ impl App {
             request,
             attachments,
         });
-        self.intents.insert(id, vec![intent]);
+        self.intents.insert(id.clone(), vec![intent]);
+        Some(id)
     }
 
     /// The envelope the wallet fills in where the pipeline didn't (D91): `requested_at`
@@ -2193,6 +2190,14 @@ impl App {
             return;
         };
         o.entry("requested_at").or_insert(json!(at));
+        // A typed `calibrate`, `rpc use` or `rpc remove` means the active network (D135).
+        if let Some(r) = self
+            .ready
+            .as_ref()
+            .filter(|_| o.get("intent").is_some_and(|i| i == "network"))
+        {
+            o.entry("network").or_insert(json!(r.network));
+        }
         let meta = o.entry("meta").or_insert(json!({}));
         let Some(m) = meta.as_object_mut() else {
             return;
@@ -2376,7 +2381,13 @@ impl App {
                 self.refresh();
                 self.maybe_start_onboarding();
             }
-            FromEngine::Prompt { id, prompt, .. } => {
+            FromEngine::Prompt { id, re, prompt } => {
+                // `add wallet <name> <file>`: the file the user typed is the answer.
+                if let Prompt::KeystoreFile { .. } = prompt
+                    && let Some(keystore) = self.keystores.remove(&re)
+                {
+                    return self.answer(id, Answer::Keystore { keystore });
+                }
                 if let Prompt::Approve { card, .. } = &prompt {
                     if self.strikes.flagged {
                         self.say(
@@ -2443,6 +2454,7 @@ impl App {
 
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
+        self.keystores.remove(&re);
         if let Some(Kind::Relay(epoch, pid)) = kind {
             // Back to the child that asked, never shown; a newer child didn't ask.
             if self.pipe.as_ref().is_some_and(|p| p.epoch == epoch) {
@@ -2587,7 +2599,7 @@ impl App {
         for (who, text) in entries {
             self.say(who, text);
         }
-        if matches!(kind, Some(Kind::Admin | Kind::Submit)) {
+        if matches!(kind, Some(Kind::Submit)) {
             self.hello();
         }
     }
@@ -2732,17 +2744,22 @@ impl App {
         if let Some(answer) = answer {
             let re = m.id.clone();
             self.modal = None;
-            let mut line = engine_proto::line(&ToEngine::Answer {
-                id: format!("a{re}"),
-                re,
-                answer,
-            });
-            trace::engine_out(&line);
-            if let Err(e) = self.w.write_all(&line) {
-                self.say(Who::Error, format!("Could not reach the engine: {e}"));
-            }
-            line.zeroize();
+            self.answer(re, answer);
         }
+    }
+
+    /// Answers the prompt `re`.
+    fn answer(&mut self, re: String, answer: Answer) {
+        let mut line = engine_proto::line(&ToEngine::Answer {
+            id: format!("a{re}"),
+            re,
+            answer,
+        });
+        trace::engine_out(&line);
+        if let Err(e) = self.w.write_all(&line) {
+            self.say(Who::Error, format!("Could not reach the engine: {e}"));
+        }
+        line.zeroize();
     }
 
     /// Runs once when the model wizard ends with its settings saved; `first_run` when it
@@ -5807,7 +5824,7 @@ mod tests {
 
         // A policy refusal is a block; a duplicate is a warning with what to do instead.
         let done = |app: &mut App, code: &str, message: &str, data: Value| {
-            app.pending.insert("w99".into(), Kind::Admin);
+            app.pending.insert("w99".into(), Kind::Submit);
             app.engine(FromEngine::Done {
                 re: "w99".into(),
                 ok: false,
@@ -5841,16 +5858,16 @@ mod tests {
 
         // Adding a saved address (any case) is stopped before it is sent.
         app.directory = json!({"payees": [{"name": "vinay", "address": addr}]});
-        let add = |a: &str| json!({"intent": "config", "changes": [{"change": "payee_add", "name": "v2", "address": a}]});
+        let add = |a: &str| json!({"intent": "directory", "changes": [{"change": "payee_add", "name": "v2", "address": a}]});
         let warning = app.duplicate(&add(&addr.to_lowercase())).unwrap();
         assert!(warning.contains("already saved as \"vinay\""), "{warning}");
-        let rename = json!({"intent": "config", "changes": [{"change": "payee_remove", "name": "vinay"},
+        let rename = json!({"intent": "directory", "changes": [{"change": "payee_remove", "name": "vinay"},
             {"change": "payee_add", "name": "v2", "address": addr}]});
         assert_eq!(app.duplicate(&rename), None);
         // vinay's address freed, but the name belongs to rahul: still a clash.
         app.directory = json!({"payees": [{"name": "vinay", "address": addr},
             {"name": "rahul", "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"}]});
-        let taken = json!({"intent": "config", "changes": [{"change": "payee_remove", "name": "vinay"},
+        let taken = json!({"intent": "directory", "changes": [{"change": "payee_remove", "name": "vinay"},
             {"change": "payee_add", "name": "rahul", "address": addr}]});
         let warning = app.duplicate(&taken).unwrap();
         assert!(warning.contains("rahul"), "{warning}");
@@ -6364,6 +6381,94 @@ code: rpc_failed",
             rpcs: vec!["local".into(), "mine".into()],
         }];
         assert!(show_networks("anvil", &nets).contains("*anvil     *local, mine"));
+    }
+
+    /// Typed commands go out as `submit` (D135): `calibrate` names the active network, and
+    /// `add wallet <name> <file>` answers the engine's `keystore_file` prompt with that file.
+    #[test]
+    fn typed_commands_are_submits() {
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        let mut engine = BufReader::new(engine);
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: false,
+            watchdog: true,
+        });
+        let submitted = |app: &mut App, engine: &mut BufReader<UnixStream>, typed: &str| {
+            type_in(app, typed);
+            let ToEngine::Submit { id, request, .. } = sent(engine) else {
+                panic!("{typed}")
+            };
+            assert!(request["requested_at"].is_u64(), "{typed}");
+            (id, request)
+        };
+        let fields = |r: &Value, keys: &[&str]| -> Vec<Value> {
+            keys.iter().map(|k| r[k].clone()).collect()
+        };
+        let (_, r) = submitted(&mut app, &mut engine, "/calibrate");
+        assert_eq!(
+            fields(&r, &["intent", "action", "network"]),
+            [json!("network"), json!("calibrate"), json!("anvil")]
+        );
+        let (_, r) = submitted(&mut app, &mut engine, "/rpc use mine");
+        assert_eq!(
+            fields(&r, &["action", "network", "rpc"]),
+            [json!("use"), json!("anvil"), json!("mine")]
+        );
+        let (_, r) = submitted(&mut app, &mut engine, "/clear pending");
+        assert_eq!(
+            fields(&r, &["intent", "action"]),
+            [json!("tx_control"), json!("clear_pending")]
+        );
+        let (_, r) = submitted(&mut app, &mut engine, "/set password");
+        assert_eq!(
+            fields(&r, &["intent", "action"]),
+            [json!("settings"), json!("change_password")]
+        );
+
+        let file = std::env::temp_dir().join(format!("keystore-test-{}", std::process::id()));
+        std::fs::write(&file, r#"{"version": 3, "crypto": {}}"#).unwrap();
+        let (id, r) = submitted(
+            &mut app,
+            &mut engine,
+            &format!("/add wallet travel {}", file.display()),
+        );
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(
+            fields(&r, &["intent", "action", "name"]),
+            [json!("wallet"), json!("add"), json!("travel")]
+        );
+        app.engine(FromEngine::Prompt {
+            id: "p1".into(),
+            re: id,
+            prompt: Prompt::KeystoreFile {
+                wallet: "travel".into(),
+            },
+        });
+        assert!(app.modal.is_none(), "answered without asking");
+        let ToEngine::Answer {
+            re,
+            answer: Answer::Keystore { keystore },
+            ..
+        } = sent(&mut engine)
+        else {
+            panic!("expected the keystore")
+        };
+        assert_eq!((re.as_str(), &keystore["version"]), ("p1", &json!(3)));
+        // `add wallet <name>` alone: the user picks the file on the prompt.
+        let (id, _) = submitted(&mut app, &mut engine, "/add wallet trips");
+        app.engine(FromEngine::Prompt {
+            id: "p2".into(),
+            re: id,
+            prompt: Prompt::KeystoreFile {
+                wallet: "trips".into(),
+            },
+        });
+        assert!(app.modal.is_some());
     }
 
     /// The engine's end of the socket, as a fake engine: what the wallet sent.

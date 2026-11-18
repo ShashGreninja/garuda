@@ -19,11 +19,11 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
-| Watchdog on or off | Live | `admin watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
 | Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
-| Batching mode | Live | `admin batch_mode`; typed `batch mode` | A, B, B.1, B.2; policy password (D81) |
-| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `admin clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
-| Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
+| Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
+| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
+| Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel` | A hash only through the typed command: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
 | See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
@@ -36,31 +36,31 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | One or several recurring payments, collected by payees (EIP-7702) | Live | `recurring` intent; `daemon/recurring.rs` | D85 |
 | One or several recurring payments, paid from a deposit | Live | `recurring` with `method: "batch_payer"`; `daemon/autopay.rs` | Executor key, D87, D88 |
-| Pause, resume, cancel, revoke | Live (typed) / Declared (prompt) | `admin mandate_*` / `mandate` intent | |
-| Fund or withdraw the deposit | Live (typed) / Declared (prompt) | `admin recurring_fund`, `recurring_withdraw` / `deposit` intent | |
+| Pause, resume, cancel, revoke | Live | `mandate` intent, by payee name, address, ENS name or `#<id>`; typed commands by `#<id>` | Several matches: the user picks (D135) |
+| Fund or withdraw the deposit, rotate the executor key | Live | `deposit` intent (`fund`, `withdraw`, `rotate`) | D87, D88, D135 |
 | Tags on recurring payments | Declared | `recurring.tags[]` | INADEQUACIES #55 |
 
 ## Payees, allow-list and caps
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| Add or remove a payee | Live | `directory` `payee_add`, `payee_remove` | Policy password (D69, D71) |
 | Pay or save a payee by ENS name | Live | `payees[]` and `payee_add.ens`; `ens.rs` | ASCII `.eth` only (INADEQUACIES #63); looked up on Sepolia only; a saved one keeps its address (D106) |
 | Add a wallet from a prompt | Live | `wallet` intent; `daemon/wallet.rs` | Only the name comes from the prompt; the user picks the keystore file. The engine never creates a wallet (D105) |
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
-| Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |
-| Rename a payee | Declared | `config` `payee_rename` | |
-| Wallet-wide caps | Declared | `config` `wallet_set_cap` | |
+| Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
+| Rename a payee | Declared | `directory` `payee_rename` | |
+| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
 
 ## Tags
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Tag suggested per payment, decided on the card | Live | `pay.tags[]`; `daemon/tags.rs` | Linked tag, else suggestion, else `uncategorized`; editable on the card (D91) |
-| Link a payee to a tag | Live | On the card, or `config` `tag_link` / `tag_unlink` | |
-| Add a tag | Live | `config` `tag_add`, or a new name on the card | |
-| Hide a tag | Live (typed) / Declared (prompt) | `admin tag_remove` / `config` `tag_remove` | |
-| Rename a tag | Declared | `config` `tag_rename` | |
+| Link a payee to a tag | Live | On the card, or `directory` `tag_link` / `tag_unlink` | |
+| Add a tag | Live | `directory` `tag_add`, or a new name on the card | |
+| Hide a tag | Live | `directory` `tag_remove` | D135 |
+| Rename a tag | Declared | `directory` `tag_rename` | |
 
 ## Reads and insights
 
@@ -102,7 +102,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
-| Pipeline-reads gate | Live | `admin pipeline_allow`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
+| Pipeline-reads gate | Live | `settings` `allow_reads` / `deny_reads`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
 | Command line limited to `daemon`, `password set`, `access-mode` | Live | `engine/src/main.rs` | Everything else goes over `engine.sock` from the wallet (D131) |
 

@@ -184,8 +184,8 @@ pub fn parse(json: &str) -> Result<MandateFile> {
         Request::Pay(_) => {
             bail!("this is a one-off `pay` request, not a `recurring` one")
         }
-        Request::Config(_) => {
-            bail!("this is a `config` request, not a `recurring` one")
+        Request::Directory(_) => {
+            bail!("this is a `directory` request, not a `recurring` one")
         }
         Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
             bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
