@@ -35,6 +35,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `admin.rs` | f010201 | The `password set` and `access-mode` subcommands; cap helpers (`cap_change`, `loosens`) |
 | `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, unsigned transactions (`mktx`), `cast publish`, receipt parsing |
 | `ens.rs` | policy-engine-daemon-features | ENS name rules and the Sepolia-only lookup with its reverse check (D106) |
+| `rates.rs`, `tokens.rs` | MVP-intent-swap | The `rate` read (D136): QuoterV2 quotes through `cast call` (`cast::call`), tier choice and spread check, the cache, `require_age` for swaps; and the pinned assets and Uniswap addresses per network |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | History filters for the `log` query, payment summaries, receipt and node-error lines |
 | `query.rs`, `config.rs`, `input/directory.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL, `log`, `tx`, `tags`, `responses`, `pending`, `recent`, `mandates`, `context`, and the `status` read) and the `directory` intent's preview (proposed payee and tag changes, tags to hide), D70, D71, D135 |
@@ -160,7 +161,8 @@ wallet (TUI) ── mock (pipeline.rs) first, else the pipeline child (helper.rs
   - a progress handler that stops the query after 2 seconds;
   - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
 - **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), plus what live mandates can still collect, read from the history DB (`Reader::reserved`, D85).
-- **Not built:** `rate` is parsed and answered `unsupported`; so is `query recent` with `results: true`.
+- **`rate`** (D136) is answered by `rates.rs`: `cast call` against Uniswap V3's QuoterV2 on Sepolia, the most liquid fee tier, refused when another liquid tier is over 5% apart, an exact-integer `effective_rate`, a 15 s cache for reads only. Assets and addresses are pinned in `tokens.rs`; USDT is listed but disabled. Other networks answer `unsupported`.
+- **Not built:** `query recent` with `results: true` is answered `unsupported`.
 - **`config`** is previewed on a copy of the store (`config::preview`; any failure refuses the whole request), shown as `prompt.confirm`, then saved after the password where needed. Tags go into the history.
 - The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.
 
