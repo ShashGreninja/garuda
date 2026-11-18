@@ -134,6 +134,7 @@ fn payments(
     payees: &[String],
     amounts: &[String],
     others: &[(&str, usize)],
+    asset: Option<crate::token::Asset>,
 ) -> Result<Vec<Payment>> {
     let n = payees.len();
     if n == 0 {
@@ -153,7 +154,11 @@ fn payments(
         if let Some(j) = out.iter().position(|q| q.payee == payee) {
             bail!("payees[{i}] repeats payees[{j}]: a payee may appear only once");
         }
-        let amount_wei = eth(a).with_context(|| format!("amounts[{i}]"))?;
+        let amount_wei = match asset {
+            Some(t) => units(a, t.decimals, t.symbol),
+            None => eth(a),
+        }
+        .with_context(|| format!("amounts[{i}]"))?;
         out.push(Payment { payee, amount_wei });
     }
     Ok(out)
@@ -172,7 +177,7 @@ fn tags(raw: &[Option<String>]) -> Result<Vec<Option<String>>> {
         .collect()
 }
 
-/// The first asset that isn't ETH, if any: only ETH is paid today.
+/// The first asset that isn't ETH, if any (`recurring`, which pays ETH only).
 fn non_eth(raw: &[String]) -> Result<Option<String>> {
     for (i, a) in raw.iter().enumerate() {
         let a = asset(a).with_context(|| format!("assets[{i}]"))?;
@@ -243,18 +248,26 @@ pub fn address(s: &str) -> Result<Address> {
     }
 }
 
+#[cfg(test)]
 const ETHER: u64 = 1_000_000_000_000_000_000;
 
 /// Positive decimal ETH string -> wei. At most 18 decimals, no sign, no exponent.
 pub fn eth(s: &str) -> Result<U256> {
+    units(s, 18, "ETH")
+}
+
+/// Positive decimal string -> atomic units of an asset with `decimals` (ETH: 18, USDT: 6).
+/// More decimals than the asset has is an error, never rounded.
+pub fn units(s: &str, decimals: u8, symbol: &str) -> Result<U256> {
     let s = s.trim();
     let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
     let digits = |d: &str| d.chars().all(|c| c.is_ascii_digit());
     if (whole.is_empty() && frac.is_empty()) || !digits(whole) || !digits(frac) {
-        bail!("{s:?} is not a plain ETH amount like 0.25");
+        bail!("{s:?} is not a plain {symbol} amount like 0.25");
     }
-    if frac.len() > 18 {
-        bail!("{s:?} has more than 18 decimals");
+    let places = usize::from(decimals);
+    if frac.len() > places {
+        bail!("{s:?} has more than {places} decimals ({symbol} has {places})");
     }
     let whole = if whole.is_empty() {
         U256::ZERO
@@ -264,16 +277,41 @@ pub fn eth(s: &str) -> Result<U256> {
     let frac = if frac.is_empty() {
         U256::ZERO
     } else {
-        U256::from_str_radix(&format!("{frac:0<18}"), 10)?
+        U256::from_str_radix(&format!("{frac:0<places$}"), 10)?
     };
-    let wei = whole
-        .checked_mul(U256::from(ETHER))
+    let atomic = whole
+        .checked_mul(U256::from(10u64).pow(U256::from(decimals)))
         .and_then(|w| w.checked_add(frac))
         .ok_or_else(|| anyhow::anyhow!("{s:?} is too large"))?;
-    if wei.is_zero() {
+    if atomic.is_zero() {
         bail!("amount must be more than 0");
     }
-    Ok(wei)
+    Ok(atomic)
+}
+
+/// The asset a list of `assets` names, all of them the same: `None` for ETH, the token for
+/// one the engine pays with. A symbol it doesn't list is `Err(Some(symbol))` (answered
+/// `unsupported`); a mix of assets in one request is a parse error.
+pub fn one_asset(
+    raw: &[String],
+) -> Result<std::result::Result<Option<crate::token::Asset>, String>> {
+    let mut first: Option<String> = None;
+    for (i, a) in raw.iter().enumerate() {
+        let a = asset(a).with_context(|| format!("assets[{i}]"))?;
+        match &first {
+            None => first = Some(a),
+            Some(f) if *f != a => bail!(
+                "assets[{i}] is {a} but assets[0] is {f}: one request pays in one asset; send each asset's payments as their own request"
+            ),
+            Some(_) => {}
+        }
+    }
+    Ok(match first.as_deref() {
+        None | Some("ETH") => Ok(None),
+        Some(s) => crate::token::asset(s)
+            .map(Some)
+            .ok_or_else(|| s.to_string()),
+    })
 }
 
 /// wei -> "1.25" (no trailing zeros).
@@ -347,6 +385,8 @@ mod tests {
             "request-bad-amount.json" => "18 decimals",
             "request-unknown-field.json" => "unknown field",
             "request-missing-wallet.json" => "missing field",
+            "pay-mixed-assets.json" => "one asset",
+            "pay-usdt-decimals.json" => "USDT has 6",
             _ => "",
         };
         for (path, json) in examples("invalid") {

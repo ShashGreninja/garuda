@@ -283,3 +283,61 @@ def test_add_rpc_takes_the_url_the_user_typed():
         release('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web2")',
                 "add rpc mynode on sepolia $web1", sources={"$web1": url})
     assert e.value.code == "E_UNGROUNDED"
+
+
+# ---- USDT (policy engine D136) ----------------------------------------------------------------
+def test_usdt_pay_in_dollars_is_released_with_no_confirm():
+    rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"])',
+                      "pay kabir 20 dollars in usdt for dinner")
+    [r] = rel.requests
+    assert not ui.asked, "20 and usdt were both typed"
+    assert r["assets"] == ["USDT"] and r["amounts"] == ["20"] and r["tags"] == ["food"]
+
+
+def test_usdt_amount_glued_to_the_unit_is_typed():
+    rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', "send kabir 20usdt")
+    assert not ui.asked and rel.requests[0]["assets"] == ["USDT"]
+
+
+@pytest.mark.parametrize("text", ["pay kabir 20 dollars", "pay kabir 20 eth", "pay kabir $20", "pay kabir 20 usdtx"])
+def test_the_model_never_picks_usdt_on_its_own(text):
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', text)
+    assert e.value.code == "E_UNGROUNDED" and "USDT" in str(e.value)
+
+
+def test_eth_is_always_a_grounded_asset():
+    rel, _ = release('pay(payees=["kabir"], amounts=["0.01"], assets=["ETH"])', "pay kabir 0.01")
+    assert rel.requests[0]["assets"] == ["ETH"]
+
+
+def test_mixed_assets_in_one_pay_stop_at_their_line():
+    result = interp('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])')
+    assert not result["ok"] and result["error"]["line"] == 1
+    assert "one asset" in result["error"]["message"]
+
+
+def test_too_many_usdt_decimals_stop_at_their_line():
+    result = interp('pay(payees=["kabir"], amounts=["20.0000001"], assets=["USDT"])')
+    assert not result["ok"] and "USDT has 6 decimals" in result["error"]["message"]
+
+
+def test_a_document_never_sets_the_asset():
+    schemas = {"s": {"fields": {"asset": {"type": "text"}}}}
+    script = ('d = parse_document("$doc1")\nr = qllm_extract(d, "s")\n'
+              'pay(payees=["kabir"], amounts=["20"], assets=[r.asset])')
+    with pytest.raises(PipelineError) as e:
+        release(script, "pay kabir 20 usdt as $doc1 says", schemas=schemas, records=[{"asset": "USDT"}])
+    assert e.value.code == "E_FLOW_BLOCKED"
+
+
+def test_usdt_request_and_usdt_caps():
+    rel, _ = release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 usdt from kabir")
+    assert rel.requests[0]["asset"] == "USDT" and rel.requests[0]["wallet"] == "savings"
+    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}])',
+                     "limit kabir to 25 usdt per payment")
+    assert rel.requests[0]["changes"][0] == {"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}
+    with pytest.raises(PipelineError) as e:
+        release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}])',
+                "limit kabir to 25 per payment")
+    assert e.value.code == "E_UNGROUNDED"

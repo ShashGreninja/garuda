@@ -233,9 +233,14 @@ pub fn pick_stuck(c: &mut Conn, ctx: &Ctx, re: &str, store: &Store) -> Result<St
             let sent = (store.data.ledger.iter())
                 .find(|e| e.tx_hash.as_deref() == Some(hash))
                 .map(|e| e.timestamp);
+            let asset = rows.first().and_then(|p| p.token_symbol.as_deref());
             engine_proto::ModeOption {
                 code: hash.clone(),
-                label: format!("{} ETH to {}", fmt_eth(total), to.join(", ")),
+                label: format!(
+                    "{} to {}",
+                    crate::token::display(total, asset),
+                    to.join(", ")
+                ),
                 example: sent.map_or_else(
                     || format!("pending, tx {hash}"),
                     |t| {
@@ -337,6 +342,8 @@ fn replace(
         sign::repriced(raw, new.tip, new.max_fee)?
     };
     let rows = pending_rows(history, ctx, first)?;
+    // One transaction pays in one asset: a token payment is one `transfer` (D136).
+    let asset = rows.first().and_then(|r| r.token_symbol.clone());
     let total = rows.iter().fold(U256::ZERO, |a, r| {
         a.saturating_add(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default())
     });
@@ -349,9 +356,10 @@ fn replace(
                 .payee_address
                 .parse::<alloy_primitives::Address>()
                 .map_or(r.payee_address.clone(), |a| a.to_string());
+            let amount = crate::token::display(amount, r.token_symbol.as_deref());
             match &r.payee_name {
-                Some(n) => format!("{n} ({address}) {} ETH", fmt_eth(amount)),
-                None => format!("{address} {} ETH", fmt_eth(amount)),
+                Some(n) => format!("{n} ({address}) {amount}"),
+                None => format!("{address} {amount}"),
             }
         })
         .collect();
@@ -387,11 +395,17 @@ fn replace(
             .balance(payer.address)?,
         ),
         payments: Vec::new(),
-        total_eth: if cancel { "0".into() } else { fmt_eth(total) },
+        total_eth: if cancel {
+            "0".into()
+        } else {
+            crate::token::amount(total, asset.as_deref())
+        },
         max_fee_eth: fmt_eth(U256::from(gas).saturating_mul(new.max_fee)),
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        asset: if cancel { None } else { asset },
+        token_balance: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let signed = &signed[0];

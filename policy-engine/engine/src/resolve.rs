@@ -41,6 +41,30 @@ pub fn build(
     chain_id: u64,
     now: u64,
 ) -> ResolvedTx {
+    build_in(
+        payer,
+        payee_address,
+        saved,
+        amount_wei,
+        data,
+        (chain_id, now),
+        None,
+    )
+}
+
+/// `build` for a payment in `token` (`None`: ETH): the payee's caps for that asset and the
+/// week's total in it (D136).
+pub fn build_in(
+    payer: &Payer,
+    payee_address: Address,
+    saved: Option<&Payee>,
+    amount_wei: U256,
+    data: &Data,
+    (chain_id, now): (u64, u64),
+    token: Option<crate::token::Token>,
+) -> ResolvedTx {
+    let asset = token.map(|t| t.symbol);
+    let (tx_cap_wei, weekly_cap_wei) = saved.map_or((None, None), |p| p.caps(asset));
     ResolvedTx {
         payer_name: payer.name.clone(),
         payer_address: payer.address,
@@ -48,11 +72,12 @@ pub fn build(
         payee_name: saved.map(|p| p.name.clone()),
         payee_address,
         payee_known: saved.is_some(),
+        token,
         amount_wei,
-        tx_cap_wei: saved.and_then(|p| p.tx_cap_wei),
-        weekly_cap_wei: saved.and_then(|p| p.weekly_cap_wei),
+        tx_cap_wei,
+        weekly_cap_wei,
         week_total_wei: data
-            .week_total(payee_address, chain_id, now)
+            .week_total_in(payee_address, chain_id, now, asset)
             .saturating_add(amount_wei),
         cap_breaches: vec![],
     }
@@ -71,6 +96,7 @@ mod tests {
             tx_cap_wei: Some(U256::from(5u64)),
             weekly_cap_wei: Some(U256::from(9u64)),
             ens: None,
+            token_caps: Default::default(),
         });
         d
     }
@@ -119,6 +145,7 @@ mod tests {
             chain_id: 7,
             payee: a,
             wei: U256::from(3u64),
+            asset: None,
             timestamp: 100,
             status: Status::Pending,
             tx_hash: None,

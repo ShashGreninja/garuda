@@ -1171,6 +1171,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         let check = |changes| duplicate_payees(&d, &DirectoryRequest { changes });
@@ -1202,6 +1203,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         let changes = vec![

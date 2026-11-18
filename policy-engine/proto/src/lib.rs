@@ -269,7 +269,7 @@ pub enum Prompt {
     /// The approval card. `Secret` (or `Approve`, with tag changes) with the payer's keystore
     /// password approves and signs; `Cancel` declines. `wrong_tries` counts wrong keystore
     /// passwords so far.
-    Approve { card: Card, wrong_tries: u32 },
+    Approve { card: Box<Card>, wrong_tries: u32 },
     /// The policy password, for `reason` (an over-cap payment, a loosening change).
     Password {
         reason: String,
@@ -365,6 +365,21 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The token every payment is in (`USDT`), absent for ETH (policy engine D136). With a
+    /// token, `total_eth` and each payment's amount, caps and week total are in it, while
+    /// `balance_eth` and `max_fee_eth` stay ETH (gas is paid in ETH).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    /// The payer's balance of `asset`, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_balance: Option<String>,
+}
+
+impl Card {
+    /// The unit of the payments' amounts: `asset`, or `ETH`.
+    pub fn unit(&self) -> &str {
+        self.asset.as_deref().unwrap_or("ETH")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

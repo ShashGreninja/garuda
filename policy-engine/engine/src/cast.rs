@@ -7,6 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
 use crate::input::fmt_eth;
+use crate::token::Token;
 use crate::types::{Network, Preflight, Receipt, ResolvedTx};
 
 use std::ops::RangeInclusive;
@@ -575,6 +576,128 @@ pub fn balance(net: &Network, who: Address) -> Result<U256> {
     let out = cast(net, &["balance", &who.to_string()])?;
     let text = String::from_utf8_lossy(&out.stdout);
     U256::from_str_radix(text.trim(), 10).with_context(|| format!("cast balance returned {text:?}"))
+}
+
+/// `who`'s balance of `token`, in its atomic units (`balanceOf` through `cast call`).
+pub fn token_balance(net: &Network, token: Address, who: Address) -> Result<U256> {
+    let out = cast(
+        net,
+        &[
+            "call",
+            &token.to_string(),
+            "balanceOf(address)(uint256)",
+            &who.to_string(),
+        ],
+    )?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // `cast call` may print `1000000 [1e6]`: the number is the first word.
+    let first = text.split_whitespace().next().unwrap_or_default();
+    U256::from_str_radix(first, 10).with_context(|| format!("balanceOf returned {text:?}"))
+}
+
+/// Most gas one token payment may use. A plain ERC-20 transfer takes 35,000 to 65,000; the
+/// token is a pinned contract (D136), so more means it changed or the RPC lies.
+pub const MAX_TOKEN_GAS: u64 = 120_000;
+
+/// `preflight` for a payment in `token` (D136): the chain ID, the token balance against
+/// the amount, the gas estimate of `transfer(payee, amount)` and the ETH balance against
+/// that gas. `Preflight::balance_wei` is the ETH balance; the token balance is returned
+/// beside it.
+pub fn preflight_token(tx: &ResolvedTx, token: &Token, net: &Network) -> Result<(Preflight, U256)> {
+    let chain = u64_out(
+        &cast(net, &["chain-id"]).context("checking the RPC's chain id")?,
+        "chain-id",
+    )?;
+    if chain != net.chain_id {
+        bail!(
+            "refusing to sign: {} reports chain id {chain}, but {} expects {}. Check --network or POLICY_RPC_URL.",
+            redact(&net.rpc_url),
+            net.name,
+            net.chain_id
+        );
+    }
+    let code = cast(net, &["code", &token.address.to_string()])
+        .with_context(|| format!("reading the {} contract", token.symbol))?;
+    let code = String::from_utf8_lossy(&code.stdout);
+    if code.trim().trim_start_matches("0x").is_empty() {
+        bail!(
+            "there is no {} contract at {} on {}",
+            token.symbol,
+            token.address,
+            net.name
+        );
+    }
+    let held = token_balance(net, token.address, tx.payer_address).with_context(|| {
+        format!(
+            "reading the {} balance of {}",
+            token.symbol, tx.payer_address
+        )
+    })?;
+    let units = |v: U256| crate::input::fmt_units(v, usize::from(token.decimals));
+    if held < tx.amount_wei {
+        bail!(
+            "insufficient {sym}: \"{}\" has {} {sym}, but the payment needs {} {sym}",
+            tx.payer_name,
+            units(held),
+            units(tx.amount_wei),
+            sym = token.symbol
+        );
+    }
+    let balance_wei = u256_out(
+        &cast(net, &["balance", &tx.payer_address.to_string()])
+            .with_context(|| format!("reading the balance of {}", tx.payer_address))?,
+        "balance",
+    )?;
+    let gas_price_wei = u256_out(&cast(net, &["gas-price"])?, "gas-price")?
+        .checked_mul(U256::from(2u64))
+        .ok_or_else(|| anyhow!("max fee does not fit in 256 bits"))?;
+    let gas_units = u64_out(
+        &cast(
+            net,
+            &[
+                "estimate",
+                &token.address.to_string(),
+                "transfer(address,uint256)",
+                &tx.payee_address.to_string(),
+                &tx.amount_wei.to_string(),
+                "--from",
+                &tx.payer_address.to_string(),
+            ],
+        )
+        .with_context(|| {
+            format!(
+                "estimating gas for a {} payment to {}",
+                token.symbol, tx.payee_address
+            )
+        })?,
+        "estimate",
+    )?;
+    if gas_units > MAX_TOKEN_GAS {
+        bail!(
+            "refusing: this {} payment would use {gas_units} gas, over the {MAX_TOKEN_GAS} allowed for one token payment",
+            token.symbol
+        );
+    }
+    let gas_cost = U256::from(gas_units)
+        .checked_mul(gas_price_wei)
+        .ok_or_else(|| anyhow!("gas cost does not fit in 256 bits"))?;
+    if balance_wei < gas_cost {
+        bail!(
+            "insufficient ETH for gas: \"{}\" has {} ETH, but sending {} needs up to {} ETH of gas",
+            tx.payer_name,
+            fmt_eth(balance_wei),
+            token.symbol,
+            fmt_eth(gas_cost)
+        );
+    }
+    Ok((
+        Preflight {
+            balance_wei,
+            gas_units,
+            gas_price_wei,
+        },
+        held,
+    ))
 }
 
 /// The unix time of block `n` (`cast block <n> timestamp`), recorded as a payment's

@@ -444,6 +444,7 @@ mod tests {
             memo: None,
             amount_wei: amount,
             amount_gwei: crate::caps::amount_gwei(amount).ok(),
+            token: None,
             occurred_at: at,
             overridden: false,
             breaches: &[],
@@ -516,7 +517,7 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 10);
     }
 
     #[test]

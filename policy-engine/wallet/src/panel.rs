@@ -223,6 +223,8 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
+            asset: None,
+            token_balance: None,
         };
         let waiting = Shown {
             card: &card,

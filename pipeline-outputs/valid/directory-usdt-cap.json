@@ -1,0 +1,13 @@
+{
+  "intent": "directory",
+  "requested_at": 1794571200,
+  "changes": [
+    {
+      "change": "payee_set_cap",
+      "name": "kabir",
+      "asset": "USDT",
+      "tx_cap": "25",
+      "weekly_cap": "100"
+    }
+  ]
+}

@@ -10,7 +10,7 @@ use cedar_policy::{
 };
 use serde_json::json;
 
-use crate::caps::{amount_gwei, cap_gwei};
+use crate::caps::{amount_units, cap_units};
 use crate::types::ResolvedTx;
 
 const SCHEMA: &str = include_str!("../../policy/schema.cedarschema");
@@ -30,12 +30,15 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
 
     let wallet = format!("{:#x}", tx.payer_address);
     let payee = format!("{:#x}", tx.payee_address);
+    // Gwei for ETH; a token's own units (scaled to at most 9 decimals) for a token, whose
+    // caps are the payee's caps for that token (D136). The policy text is the same.
+    let decimals = tx.token.map_or(18, |t| t.decimals);
     let mut attrs = serde_json::Map::new();
     if let Some(cap) = tx.tx_cap_wei {
-        attrs.insert("txCapGwei".into(), json!(cap_gwei(cap)));
+        attrs.insert("txCapGwei".into(), json!(cap_units(cap, decimals)));
     }
     if let Some(cap) = tx.weekly_cap_wei {
-        attrs.insert("weeklyCapGwei".into(), json!(cap_gwei(cap)));
+        attrs.insert("weeklyCapGwei".into(), json!(cap_units(cap, decimals)));
     }
     let entities = Entities::from_json_value(
         json!([
@@ -48,8 +51,8 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
     let action = EntityUid::from_str(r#"Action::"send""#)?;
     let context = Context::from_json_value(
         json!({
-            "amountGwei": amount_gwei(tx.amount_wei)?,
-            "weekTotalGwei": amount_gwei(tx.week_total_wei)?,
+            "amountGwei": amount_units(tx.amount_wei, decimals)?,
+            "weekTotalGwei": amount_units(tx.week_total_wei, decimals)?,
             "passwordVerified": password_verified,
         }),
         Some((&schema, &action)),
@@ -83,6 +86,7 @@ pub(crate) mod tests {
             payee_name: Some("alice".into()),
             payee_address: Address::repeat_byte(2),
             payee_known: true,
+            token: None,
             amount_wei: gwei(amount),
             tx_cap_wei: tx_cap.map(gwei),
             weekly_cap_wei: weekly_cap.map(gwei),
@@ -110,6 +114,27 @@ pub(crate) mod tests {
             allows(&tx(6, 10, Some(5), Some(9)), true).unwrap(),
             "password override"
         );
+    }
+
+    #[test]
+    fn usdt_caps_are_compared_in_usdt_units() {
+        let usdt = |amount: u64, week: u64, cap: Option<u64>, weekly: Option<u64>| ResolvedTx {
+            token: Some(crate::token::Token {
+                symbol: "USDT",
+                decimals: 6,
+                address: crate::token::ANVIL_USDT,
+            }),
+            amount_wei: U256::from(amount),
+            week_total_wei: U256::from(week),
+            tx_cap_wei: cap.map(U256::from),
+            weekly_cap_wei: weekly.map(U256::from),
+            ..tx(0, 0, None, None)
+        };
+        // 20 USDT under a 25 USDT cap: allowed (in gwei both would round to 0 and 1).
+        assert!(allows(&usdt(20_000_000, 20_000_000, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(25_000_001, 25_000_001, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), false).unwrap());
+        assert!(allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), true).unwrap());
     }
 
     #[test]

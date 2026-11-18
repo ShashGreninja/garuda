@@ -1,5 +1,7 @@
 // Wallet = a payer wallet, Payee = the recipient (saved or one-off), keyed by address.
 // Amounts are gwei: Cedar's Long is i64 and can't hold wei (see DECISIONS.md D2).
+// A token payment (D136) fills the same fields in that token's units, scaled to at most
+// 9 decimals (USDT: its 6-decimal atomic units), with the payee's caps for that token.
 entity Wallet;
 entity Payee = {
   txCapGwei?: Long,

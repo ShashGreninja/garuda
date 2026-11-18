@@ -91,8 +91,10 @@ pub enum Declared {
     },
     /// A `directory` request holding a change kind that is declared but not live.
     DirectoryChange { change: &'static str },
-    /// A payment in an asset other than ETH.
+    /// A payment in an asset the engine doesn't list (`token::ASSETS`).
     Asset { asset: String },
+    /// A recurring payment in anything but ETH (D136).
+    RecurringAsset { asset: String },
     /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
     RecurringTags,
     /// A payment request in an asset other than ETH.
@@ -113,7 +115,7 @@ impl Declared {
             Declared::Preferences { .. } => "preferences",
             Declared::DirectoryChange { .. } => "directory",
             Declared::Asset { .. } => "pay",
-            Declared::RecurringTags => "recurring",
+            Declared::RecurringTags | Declared::RecurringAsset { .. } => "recurring",
             Declared::RequestAsset { .. } => "request",
         }
     }
@@ -125,17 +127,35 @@ impl Declared {
                 format!("the directory change \"{change}\" is not supported yet")
             }
             Declared::Asset { asset } => {
-                format!("paying in {asset} is not supported yet; only ETH")
+                format!(
+                    "paying in {asset} is not supported; only ETH and {}",
+                    tokens()
+                )
+            }
+            Declared::RecurringAsset { asset } => {
+                format!("recurring payments in {asset} are not supported yet; only ETH")
             }
             Declared::RecurringTags => {
                 "tags on recurring payments are not supported yet; send null tags".into()
             }
             Declared::RequestAsset { asset } => {
-                format!("requesting {asset} is not supported yet; only ETH")
+                format!(
+                    "requesting {asset} is not supported; only ETH and {}",
+                    tokens()
+                )
             }
             other => format!("\"{}\" requests are not supported yet", other.intent()),
         }
     }
+}
+
+/// The tokens the engine pays with, for messages: "USDT".
+fn tokens() -> String {
+    crate::token::ASSETS
+        .iter()
+        .map(|a| a.symbol)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A read intent.
@@ -184,10 +204,12 @@ pub enum DirectoryChange {
         weekly_cap_wei: Option<U256>,
     },
     /// `None` = leave unchanged, `Some(None)` = remove the cap, `Some(Some(x))` = set it.
+    /// With `asset`, the payee's caps for that token, in its atomic units (D136).
     PayeeSetCap {
         name: String,
         tx_cap_wei: Option<Option<U256>>,
         weekly_cap_wei: Option<Option<U256>>,
+        asset: Option<&'static str>,
     },
     PayeeRemove {
         name: String,
@@ -218,11 +240,15 @@ pub struct PayRequest {
     /// The pipeline's suggested tag per payment (`tags[i]`), `None` for no suggestion. The
     /// card shows the default (a linked tag wins) and the user can change it.
     pub tags: Vec<Option<String>>,
+    /// The token every payment is in (`token::ASSETS`), `None` for ETH (D136). The amounts
+    /// are then in its atomic units.
+    pub asset: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     pub payee: PayeeRef,
+    /// Wei, or the request's token's atomic units (`PayRequest::asset`).
     pub amount_wei: U256,
 }
 
@@ -235,7 +261,10 @@ pub enum PaymentRequest {
         wallet: String,
         /// Who is asked: a saved payee name or an address.
         counterparty: PayeeRef,
+        /// Wei, or `asset`'s atomic units.
         amount_wei: U256,
+        /// A token in `token::ASSETS`, `None` for ETH (D136).
+        asset: Option<&'static str>,
     },
     /// The user says request `id` (the engine's number for it) was paid.
     MarkPaid { id: i64 },
@@ -312,10 +341,14 @@ pub struct ResolvedTx {
     pub payee_address: Address,
     /// True when the payee is in the saved payee list.
     pub payee_known: bool,
+    /// The token paid (D136), `None` for ETH. With a token, `amount_wei`, both caps and
+    /// `week_total_wei` are in its atomic units, and the caps are the payee's caps for it.
+    pub token: Option<crate::token::Token>,
     pub amount_wei: U256,
     pub tx_cap_wei: Option<U256>,
     pub weekly_cap_wei: Option<U256>,
-    /// Rolling 7-day total to this payee on this chain, including this transaction.
+    /// Rolling 7-day total to this payee on this chain, in this asset, including this
+    /// transaction.
     pub week_total_wei: U256,
     /// Non-empty only when the user overrode a cap with the policy password.
     pub cap_breaches: Vec<CapBreach>,

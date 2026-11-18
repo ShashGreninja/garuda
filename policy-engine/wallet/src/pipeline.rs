@@ -184,7 +184,12 @@ pub const TOPICS: &[Topic] = &[
                 "several (you pick the batching mode)",
             ),
             ("pay alice.eth 0.01", "to an ENS name (Sepolia)"),
+            (
+                "pay kabir 20 usdt [tag food]",
+                "in USDT (Sepolia, anvil); gas is ETH",
+            ),
             ("request 0.5 from alice", "ask someone to pay you"),
+            ("request 20 usdt from alice", "in USDT"),
             (
                 "requests",
                 "your requests; mark request 3 paid, cancel request 3",
@@ -775,7 +780,11 @@ fn log_query(w: &[&str], format: LogFormat) -> Reply {
 /// The slash commands: the name, what it stands for, and what it shows. They are answered
 /// by the engine at once and never reach a model. An empty second field is the wallet's own.
 pub const SLASH: &[(&str, &str, &str)] = &[
-    ("/pay", "", "send a payment: /pay vinay 0.01"),
+    (
+        "/pay",
+        "",
+        "send a payment: /pay vinay 0.01, /pay kabir 20 usdt",
+    ),
     ("/request", "", "ask for payment: /request 0.5 from alice"),
     (
         "/recurring",
@@ -902,15 +911,52 @@ fn is_amount(t: &str) -> bool {
         && t.contains(|c: char| c.is_ascii_digit())
 }
 
+/// An amount word: `0.01`, `0.01eth`, `20usdt` or `$20`.
 fn eth_amount(t: &str) -> Option<&str> {
-    let amount = t.strip_suffix("eth").unwrap_or(t);
+    let t = t.strip_prefix('$').unwrap_or(t);
+    let amount = (t.strip_suffix("eth"))
+        .or_else(|| t.strip_suffix("usdt"))
+        .unwrap_or(t);
     is_amount(amount).then_some(amount)
 }
 
-/// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`.
+/// Words that name the asset or the dollar, never a payee.
+const ASSET_WORDS: &[&str] = &["eth", "usdt", "usd", "dollar", "dollars", "in", "$"];
+
+/// The token a typed payment names (policy engine D136): `Ok(None)` for ETH, `Ok(Some)` for
+/// USDT, or what to ask when it is unclear. Dollars alone aren't an asset.
+fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
+    let usdt = w
+        .iter()
+        .any(|t| *t == "usdt" || (t.ends_with("usdt") && eth_amount(t).is_some()));
+    let eth = w
+        .iter()
+        .any(|t| *t == "eth" || (t.ends_with("eth") && eth_amount(t).is_some()));
+    let dollars = w
+        .iter()
+        .any(|t| matches!(*t, "usd" | "dollar" | "dollars") || t.starts_with('$'));
+    match (usdt, eth, dollars) {
+        (true, true, _) => Err("One asset per payment: send the ETH and the USDT parts separately.".into()),
+        (true, false, _) => Ok(Some("USDT")),
+        (false, _, true) if !eth => Err(
+            "Dollars in which asset? Say it in USDT, like: pay kabir 20 usdt.".into(),
+        ),
+        (false, true, true) => Err(
+            "Dollars in ETH need an exchange rate, which isn't supported yet; say the ETH amount, or pay in USDT.".into(),
+        ),
+        _ => Ok(None),
+    }
+}
+
+/// `pay vinay 0.01 [eth] [from savings]`, `pay 0.01 eth to vinay [from savings]`, or the same
+/// in USDT: `pay kabir 20 usdt`, `pay kabir $20 in usdt` (one asset per request).
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
+    let asset = match typed_asset(w) {
+        Ok(a) => a,
+        Err(ask) => return Reply::Chat(ask),
+    };
     let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
-        return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
+        return Reply::Chat("How much? Say it in ETH like 0.01, or in USDT like 20 usdt.".into());
     };
     let payer = after(w, &["from"]).or(default_payer);
     // Several payees: "pay vinay 0.01 and rahul 0.02", name then amount each time.
@@ -918,7 +964,7 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         .iter()
         .take_while(|t| !matches!(**t, "from" | "tag"))
         .map(|t| t.trim_end_matches(','))
-        .filter(|t| !matches!(*t, "and" | "eth" | "to" | ""))
+        .filter(|t| !matches!(*t, "and" | "to" | "") && !ASSET_WORDS.contains(t))
         .collect();
     if let Some(payer) = payer
         && body.len() >= 4
@@ -934,15 +980,20 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
             .step_by(2)
             .filter_map(|t| eth_amount(t))
             .collect();
-        return Reply::Submit(with_tags(
-            json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
-            &tags(w),
+        return Reply::Submit(with_asset(
+            with_tags(
+                json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
+                &tags(w),
+            ),
+            asset,
         ));
     }
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
             .take_while(|t| **t != "from")
-            .find(|t| eth_amount(t).is_none() && !matches!(**t, "eth" | "to" | "tag"))
+            .find(|t| {
+                eth_amount(t).is_none() && !matches!(**t, "to" | "tag") && !ASSET_WORDS.contains(t)
+            })
             .copied()
     });
     match (payee, payer) {
@@ -950,11 +1001,23 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         (_, None) => Reply::Chat(
             "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
         ),
-        (Some(payee), Some(payer)) => Reply::Submit(with_tags(
-            json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
-            &tags(w),
+        (Some(payee), Some(payer)) => Reply::Submit(with_asset(
+            with_tags(
+                json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
+                &tags(w),
+            ),
+            asset,
         )),
     }
+}
+
+/// Adds `assets` (one entry per payee) for a token payment; ETH leaves it out.
+fn with_asset(mut v: Value, asset: Option<&str>) -> Value {
+    if let Some(a) = asset {
+        let n = v["payees"].as_array().map_or(0, Vec::len);
+        v["assets"] = json!(vec![a; n]);
+    }
+    v
 }
 
 /// `request 0.5 eth from alice [into savings]`: ask someone to pay the user. The wallet is
@@ -968,20 +1031,28 @@ fn request(w: &[&str], default_wallet: Option<&str>) -> Reply {
 
 /// The amount and the receiving wallet for a request to `who`.
 fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
-    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
-        return Reply::Chat("How much? Say it in ETH, like 0.5.".into());
+    let asset = match typed_asset(w) {
+        Ok(a) => a,
+        Err(ask) => return Reply::Chat(ask),
+    };
+    let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
+        return Reply::Chat("How much? Say it in ETH like 0.5, or in USDT like 20 usdt.".into());
     };
     let Some(wallet) = after(w, &["into"]).or(default_wallet) else {
         return Reply::Chat(
             "Into which wallet? Add one first: add wallet <name> <keystore file>".into(),
         );
     };
-    Reply::Submit(json!({
+    let mut v = json!({
         "intent": "request",
         "wallet": wallet,
         "counterparty": who,
         "amount": amount,
-    }))
+    });
+    if let Some(a) = asset {
+        v["asset"] = json!(a);
+    }
+    Reply::Submit(v)
 }
 
 /// Parse the interval after `/recurring every`, retaining calendar months as months.
@@ -1101,6 +1172,53 @@ fn spent(w: &[&str]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_usdt_payments_and_requests() {
+        let pay = |t: &str| slash(t, Some("savings"));
+        for typed in [
+            "/pay kabir 20 usdt",
+            "/pay kabir 20usdt",
+            "/pay kabir $20 in usdt",
+            "/pay 20 usdt to kabir",
+            "/pay kabir 20 dollars in usdt",
+        ] {
+            assert_eq!(
+                pay(typed),
+                Some(Reply::Submit(
+                    json!({"intent":"pay","payer":"savings","payees":["kabir"],"amounts":["20"],"assets":["USDT"]})
+                )),
+                "{typed}"
+            );
+        }
+        assert_eq!(
+            pay("/pay kabir 10 and riya 5 usdt"),
+            Some(Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["kabir","riya"],"amounts":["10","5"],"assets":["USDT","USDT"]})
+            ))
+        );
+        // ETH stays as it was: no assets field.
+        assert_eq!(
+            pay("/pay kabir 0.01 eth"),
+            Some(Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["kabir"],"amounts":["0.01"]})
+            ))
+        );
+        for unclear in [
+            "/pay kabir 20 dollars",
+            "/pay kabir $20",
+            "/pay kabir 20 dollars in eth",
+            "/pay kabir 1 eth 5 usdt",
+        ] {
+            assert!(matches!(pay(unclear), Some(Reply::Chat(_))), "{unclear}");
+        }
+        assert_eq!(
+            slash("/request 20 usdt from alice", Some("savings")),
+            Some(Reply::Submit(
+                json!({"intent":"request","wallet":"savings","counterparty":"alice","amount":"20","asset":"USDT"})
+            ))
+        );
+    }
 
     #[test]
     fn help_is_short_topics_then_one_topic() {

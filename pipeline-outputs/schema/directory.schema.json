@@ -123,6 +123,18 @@
     "PayeeSetCap": {
       "additionalProperties": false,
       "properties": {
+        "asset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset"
+        },
         "change": {
           "const": "payee_set_cap",
           "title": "Change",

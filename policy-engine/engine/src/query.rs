@@ -100,6 +100,10 @@ const NOTES: &str = "Write exactly one SELECT. Only the tables above can be read
 Amounts: amount_atomic and the *_wei columns are exact wei stored as TEXT; never SUM or compare them. \
 Use amount_gwei (INTEGER, rounded up; 1 ETH = 1000000000 gwei) for sums and comparisons, and name \
 such result columns *_gwei.
+Assets: asset_type 'native' is ETH; 'erc20' is a token named by token_symbol (USDT), whose \
+amount_atomic is in its own units (token_decimals; 1 USDT = 1000000) and whose amount_gwei is NULL. \
+Sum a token with SUM(CAST(amount_atomic AS INTEGER)) WHERE token_symbol = 'USDT', named *_usdt_units; \
+never add ETH and token amounts together. A token payment's gas is still ETH (gas_cost_wei).
 Money that moved: status IN ('sent','confirmed'). 'pending' is unsettled; 'reverted', 'abandoned' \
 and 'dropped' moved nothing.
 Times: occurred_at and created_at are Unix seconds, UTC. Use datetime(occurred_at, 'unixepoch') \
@@ -336,10 +340,21 @@ pub fn status(
     if want("wallets") {
         let wallets: Vec<Value> = (data.payers.iter())
             .map(|p| {
+                // Each token on this network, by symbol (D136); `null` if the call fails.
+                let tokens: serde_json::Map<String, Value> = crate::token::on(chain_id)
+                    .into_iter()
+                    .map(|t| {
+                        let held = crate::cast::token_balance(&ctx.net, t.address, p.address)
+                            .ok()
+                            .map(|v| crate::input::fmt_units(v, usize::from(t.decimals)));
+                        (t.symbol.to_string(), json!(held))
+                    })
+                    .collect();
                 json!({
                     "name": p.name,
                     "address": p.address,
                     "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
+                    "balances": tokens,
                 })
             })
             .collect();
@@ -382,7 +397,9 @@ pub fn status(
                     "counterparty_name": r.counterparty_name,
                     "counterparty_address": r.counterparty_address,
                     "wallet": r.wallet_name,
-                    "amount_eth": fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default()),
+                    "amount_eth": r.asset.is_none().then(|| fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default())),
+                    "amount": crate::token::amount(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default(), r.asset.as_deref()),
+                    "asset": r.asset.as_deref().unwrap_or("ETH"),
                     "status": r.status,
                     "uri": r.uri,
                     "created_at": r.created_at,
@@ -484,10 +501,10 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         .map(|r| {
             let amount = U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default();
             format!(
-                "{} #{}: {} ETH into {}",
+                "{} #{}: {} into {}",
                 r.counterparty_name.as_deref().unwrap_or("(unsaved payee)"),
                 r.id,
-                fmt_eth(amount),
+                crate::token::display(amount, r.asset.as_deref()),
                 r.wallet_name
             )
         })
@@ -507,6 +524,10 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "mandates": mandates,
         "pending": pending,
         "requests": requests,
+        // What a payment can be in on this network (D136): symbols only.
+        "assets": std::iter::once("ETH")
+            .chain(crate::token::on(net.chain_id).iter().map(|t| t.symbol))
+            .collect::<Vec<_>>(),
     }))
 }
 
@@ -595,6 +616,28 @@ fn caps(
             let spent = data
                 .week_total(p.address, chain_id, now)
                 .saturating_add(held);
+            // Caps and this week's total per token the payee has a cap for or was paid in
+            // on this chain (D136), in the token's units.
+            let tokens: serde_json::Map<String, Value> = crate::token::ASSETS
+                .iter()
+                .filter_map(|a| {
+                    let (tx, weekly) = p.caps(Some(a.symbol));
+                    let spent = data.week_total_in(p.address, chain_id, now, Some(a.symbol));
+                    if tx.is_none() && weekly.is_none() && spent.is_zero() {
+                        return None;
+                    }
+                    let units = |v: U256| crate::input::fmt_units(v, usize::from(a.decimals));
+                    Some((
+                        a.symbol.to_string(),
+                        json!({
+                            "tx_cap": tx.map(units),
+                            "weekly_cap": weekly.map(units),
+                            "week_total": units(spent),
+                            "weekly_left": weekly.map(|c| units(c.saturating_sub(spent))),
+                        }),
+                    ))
+                })
+                .collect();
             json!({
                 "recurring_reserved_eth": fmt_eth(held),
                 "name": p.name,
@@ -603,6 +646,7 @@ fn caps(
                 "weekly_cap_eth": eth(p.weekly_cap_wei),
                 "week_total_eth": fmt_eth(spent),
                 "weekly_left_eth": eth(p.weekly_cap_wei.map(|c| c.saturating_sub(spent))),
+                "tokens": tokens,
             })
         })
         .collect();
@@ -852,6 +896,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {
@@ -859,6 +904,7 @@ mod tests {
             chain_id: 1,
             payee: a,
             wei: U256::from(4u64) * U256::from(10u64).pow(U256::from(16u64)),
+            asset: None,
             timestamp: 100,
             status: store::Status::Sent,
             tx_hash: None,

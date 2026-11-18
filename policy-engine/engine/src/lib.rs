@@ -33,3 +33,6 @@ pub mod query;
 
 // policy-engine-daemon-features (ENS names as payees, D106)
 pub mod ens;
+
+// USDT (ERC-20 payments, D136)
+pub mod token;

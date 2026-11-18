@@ -49,19 +49,36 @@ pub fn run(
 
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let files = check_files(attachments)?;
+    // A token payment needs the token on this network (D136); its address is the engine's.
+    let token = req
+        .asset
+        .map(|a| crate::token::on_chain(a, ctx.net.chain_id, ctx.net.name))
+        .transpose()
+        .map_err(|e| stop("unsupported", format!("{e:#}")))?;
 
-    let (mut txs, ens_lines) = resolve_all(&req, &payer, &store, &ctx.net)?;
+    let (mut txs, ens_lines) = resolve_all(&req, &payer, &store, &ctx.net, token)?;
     // What live mandates can still collect counts toward the week like a payment (D85).
-    for tx in &mut txs {
-        let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
-        tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
+    // Mandates pay ETH only, so they count toward the ETH week alone.
+    if token.is_none() {
+        for tx in &mut txs {
+            let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
+            tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
+        }
     }
     let mut picks = tags::defaults(&history, &txs, &req.tags)?;
 
+    let mut token_held = None;
     let pres: Vec<Preflight> = txs
         .iter()
         .map(|t| {
-            cast::preflight(t, &ctx.net).map_err(|e| stop("preflight_failed", format!("{e:#}")))
+            match &token {
+                Some(tk) => cast::preflight_token(t, tk, &ctx.net).map(|(p, held)| {
+                    token_held = Some(held);
+                    p
+                }),
+                None => cast::preflight(t, &ctx.net),
+            }
+            .map_err(|e| stop("preflight_failed", format!("{e:#}")))
         })
         .collect::<Result<_, _>>()?;
     // After preflight, so the password popup can show the fee and a payment that can't go
@@ -69,9 +86,10 @@ pub fn run(
     let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the batching mode the user picks now (D81, D123); a first batch
-    // deploys the payer's BatchPayer on its own card before the payments' card.
+    // deploys the payer's BatchPayer on its own card before the payments' card. Token
+    // payments are never batched: one `transfer` each, mode A (D136).
     let mut plan = None;
-    if txs.len() > 1 {
+    if txs.len() > 1 && token.is_none() {
         let estimates = batch::estimates(ctx, &payer, &txs, &pres);
         let mode = batch::ask_mode(c, ctx, re, &mut store, estimates)?;
         let mut p = batch::plan(ctx, &payer, &txs, mode)?;
@@ -83,12 +101,21 @@ pub fn run(
     let outs = match &plan {
         Some(p) => batch::outs(ctx, p, run, &payer, &txs, &pres)?,
         None => (0..txs.len())
-            .map(|i| batch::Out {
-                items: vec![i],
-                to: txs[i].payee_address,
-                data: Vec::new(),
-                value: txs[i].amount_wei,
-                gas: pres[i].gas_units,
+            .map(|i| match &token {
+                Some(tk) => batch::Out {
+                    items: vec![i],
+                    to: tk.address,
+                    data: crate::token::transfer_calldata(txs[i].payee_address, txs[i].amount_wei),
+                    value: U256::ZERO,
+                    gas: pres[i].gas_units,
+                },
+                None => batch::Out {
+                    items: vec![i],
+                    to: txs[i].payee_address,
+                    data: Vec::new(),
+                    value: txs[i].amount_wei,
+                    gas: pres[i].gas_units,
+                },
             })
             .collect(),
     };
@@ -100,7 +127,35 @@ pub fn run(
         .iter()
         .fold(U256::ZERO, |a, t| a.saturating_add(t.amount_wei));
     let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
-    if balance < total.saturating_add(max_fee) {
+    if let (Some(tk), Some(held)) = (&token, token_held) {
+        // Each preflight checked one payment; together they must fit the token balance,
+        // and their gas the ETH balance.
+        let units = |v: U256| crate::input::fmt_units(v, usize::from(tk.decimals));
+        if held < total {
+            return Err(stop(
+                "preflight_failed",
+                format!(
+                    "\"{}\" has {} {sym}; these payments need {} {sym}",
+                    payer.name,
+                    units(held),
+                    units(total),
+                    sym = tk.symbol
+                ),
+            ));
+        }
+        if balance < max_fee {
+            return Err(stop(
+                "preflight_failed",
+                format!(
+                    "\"{}\" has {} ETH; the gas for these {} payments can need {} ETH",
+                    payer.name,
+                    fmt_eth(balance),
+                    tk.symbol,
+                    fmt_eth(max_fee)
+                ),
+            ));
+        }
+    } else if balance < total.saturating_add(max_fee) {
         return Err(stop(
             "preflight_failed",
             format!(
@@ -118,6 +173,19 @@ pub fn run(
     card.files = files.iter().map(File::line).collect();
     if let Some(p) = &plan {
         card.notes = batch::notes(p, &txs);
+    }
+    if let (Some(tk), Some(held)) = (&token, token_held) {
+        card.token_balance = Some(crate::input::fmt_units(held, usize::from(tk.decimals)));
+        card.notes.push(format!(
+            "{} is the token at {} on {} (the engine's pinned contract). Gas is paid in ETH.",
+            tk.symbol, tk.address, ctx.net.name
+        ));
+        if txs.len() > 1 {
+            card.notes.push(format!(
+                "{} payments are never batched: each is its own transfer, signed now and sent in order.",
+                tk.symbol
+            ));
+        }
     }
     // How each ENS name was resolved, engine-written (D106), before the batching notes.
     card.notes.splice(0..0, ens_lines);
@@ -247,6 +315,7 @@ pub(super) fn resolve_all(
     payer: &Payer,
     store: &Store,
     net: &Network,
+    token: Option<crate::token::Token>,
 ) -> Result<(Vec<ResolvedTx>, Vec<String>), Stop> {
     let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
     let mut ens_lines = Vec::new();
@@ -287,14 +356,14 @@ pub(super) fn resolve_all(
                 format!("{address} appears twice in this request"),
             ));
         }
-        txs.push(resolve::build(
+        txs.push(resolve::build_in(
             payer,
             address,
             saved.as_ref(),
             p.amount_wei,
             &store.data,
-            net.chain_id,
-            store::now(),
+            (net.chain_id, store::now()),
+            token,
         ));
     }
     Ok((txs, ens_lines))
@@ -333,15 +402,16 @@ pub(super) fn override_caps(
                 .payee_name
                 .clone()
                 .unwrap_or_else(|| tx.payee_address.to_string());
+            let asset = tx.token.map(|t| t.symbol);
             caps::breaches(tx).into_iter().map(move |b| {
                 let cap = match b.kind {
                     CapKind::PerTx => "per-payment",
                     CapKind::Weekly => "weekly",
                 };
                 format!(
-                    "{who}: {} ETH against a {cap} cap of {} ETH",
-                    fmt_eth(b.attempted_wei),
-                    fmt_eth(b.cap_wei)
+                    "{who}: {} against a {cap} cap of {}",
+                    crate::token::display(b.attempted_wei, asset),
+                    crate::token::display(b.cap_wei, asset)
                 )
             })
         })
@@ -409,7 +479,9 @@ fn card(
     pres: &[Preflight],
     picks: &[tags::Pick],
 ) -> Card {
-    let eth = |w: Option<U256>| w.map(fmt_eth);
+    let asset = txs.first().and_then(|t| t.token).map(|t| t.symbol);
+    let amt = |w: U256| crate::token::amount(w, asset);
+    let eth = |w: Option<U256>| w.map(amt);
     let sum =
         |f: &dyn Fn(usize) -> U256| (0..txs.len()).fold(U256::ZERO, |a, i| a.saturating_add(f(i)));
     Card {
@@ -425,10 +497,10 @@ fn card(
                 payee_name: t.payee_name.clone(),
                 payee_address: t.payee_address.to_string(),
                 saved: t.payee_known,
-                amount_eth: fmt_eth(t.amount_wei),
+                amount_eth: amt(t.amount_wei),
                 tx_cap_eth: eth(t.tx_cap_wei),
                 weekly_cap_eth: eth(t.weekly_cap_wei),
-                week_total_eth: fmt_eth(t.week_total_wei),
+                week_total_eth: amt(t.week_total_wei),
                 over_cap: !t.cap_breaches.is_empty(),
                 tag: p.tag.clone(),
                 tag_source: p.source.into(),
@@ -436,13 +508,15 @@ fn card(
                 tag_is_new: p.is_new,
             })
             .collect(),
-        total_eth: fmt_eth(sum(&|i| txs[i].amount_wei)),
+        total_eth: amt(sum(&|i| txs[i].amount_wei)),
         max_fee_eth: fmt_eth(sum(&|i| {
             U256::from(pres[i].gas_units).saturating_mul(pres[i].gas_price_wei)
         })),
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        asset: asset.map(str::to_string),
+        token_balance: None,
     }
 }
 
@@ -490,7 +564,7 @@ pub fn approve_tagged<T>(
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
         let prompt = Prompt::Approve {
-            card: card.clone(),
+            card: Box::new(card.clone()),
             wrong_tries,
         };
         let (password, edits) = match c.ask(re, prompt)? {
@@ -568,7 +642,12 @@ fn publish(
             counterparty_type: None,
             memo: None,
             amount_wei: tx.amount_wei,
-            amount_gwei: caps::amount_gwei(tx.amount_wei).ok(),
+            // gwei is an ETH unit: a token payment has none.
+            amount_gwei: match tx.token {
+                None => caps::amount_gwei(tx.amount_wei).ok(),
+                Some(_) => None,
+            },
+            token: tx.token,
             occurred_at: store::now(),
             overridden: !tx.cap_breaches.is_empty(),
             breaches: &tx.cap_breaches,
@@ -673,7 +752,10 @@ fn publish(
                     .payee_name
                     .clone()
                     .unwrap_or_else(|| t.payee_address.to_string());
-                format!("Paying {who} {} ETH ({hash})", fmt_eth(t.amount_wei))
+                format!(
+                    "Paying {who} {} ({hash})",
+                    crate::token::display(t.amount_wei, t.token.map(|k| k.symbol))
+                )
             })
             .collect();
         let behind = outs.len() - n - 1;
@@ -715,7 +797,17 @@ fn publish(
         };
         let hash = receipt.tx_hash.clone();
         let payees: Vec<_> = o.items.iter().map(|&i| txs[i].payee_address).collect();
-        let paid = batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees);
+        let paid = match &txs[o.items[0]].token {
+            // A token payment is paid only if the token logged the transfer (D136).
+            Some(tk) => vec![token_paid(
+                net,
+                &receipt,
+                tk,
+                payer.address,
+                &txs[o.items[0]],
+            )],
+            None => batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees),
+        };
         for (&i, p) in o.items.iter().zip(paid) {
             let Some(p) = p else { continue };
             batch::settle(
@@ -747,9 +839,10 @@ fn publish(
         .zip(picks)
         .map(|((t, (s, h)), p)| {
             let who = (t.payee_name.clone()).unwrap_or_else(|| t.payee_address.to_string());
+            let asset = t.token.map(|k| k.symbol);
             let mut summary = crate::log::summary(
                 s,
-                &format!("{} ETH", fmt_eth(t.amount_wei)),
+                &crate::token::display(t.amount_wei, asset),
                 &who,
                 &payer.name,
                 net.name,
@@ -760,9 +853,9 @@ fn publish(
             // What the week's cap leaves, counting this payment and what mandates can collect.
             if let (true, Some(cap)) = (*s == "sent", t.weekly_cap_wei) {
                 summary += &format!(
-                    " {who} has {} ETH of the {} ETH weekly cap left.",
-                    fmt_eth(cap.saturating_sub(t.week_total_wei)),
-                    fmt_eth(cap)
+                    " {who} has {} of the {} weekly cap left.",
+                    crate::token::display(cap.saturating_sub(t.week_total_wei), asset),
+                    crate::token::display(cap, asset)
                 );
             }
             json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "summary": summary})
@@ -790,6 +883,38 @@ fn publish(
         });
     }
     Ok((format!("sent {sent} payment(s)"), data))
+}
+
+/// Whether a mined token payment moved the amount: the receipt succeeded and the token
+/// logged `Transfer(payer, payee, amount)`. A receipt without its logs is read again; a
+/// failed read is unknown (`None`), never paid.
+fn token_paid(
+    net: &Network,
+    receipt: &crate::types::Receipt,
+    token: &crate::token::Token,
+    payer: alloy_primitives::Address,
+    tx: &ResolvedTx,
+) -> Option<bool> {
+    if !receipt.success {
+        return Some(false);
+    }
+    let logs = |raw: &str| {
+        serde_json::from_str::<Value>(raw)
+            .ok()
+            .and_then(|v| v.get("logs").cloned())
+    };
+    let found = receipt.raw.as_deref().and_then(logs).or_else(|| {
+        cast::receipt(net, &receipt.tx_hash)
+            .ok()
+            .and_then(|r| r.raw.as_deref().and_then(logs))
+    })?;
+    Some(crate::token::moved(
+        &found,
+        token.address,
+        payer,
+        tx.payee_address,
+        tx.amount_wei,
+    ))
 }
 
 /// Saved before waiting, so a receipt that comes late is settled by reconcile. A failure

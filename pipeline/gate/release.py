@@ -12,6 +12,8 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
     request_id  a number the user typed, or one of the engine's payment request labels
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
+    asset   "ETH", or a token symbol the user typed as a word ("usdt"): the model never picks
+            the asset a payment is in (D136)
     free    the P-LLM's choice (enums, dates, tags, SQL)
 - then tokens become real addresses (vault), the envelope and meta are added, and the
   request is validated one last time with the pipeline-output models.
@@ -50,8 +52,11 @@ from ..interpreter.values import is_leaf, project
 from ..ui import UI
 
 PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
-_NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei)?\b", re.IGNORECASE)
-UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
+_NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei|usdt|usd|dollars?)?\b",
+                  re.IGNORECASE)
+UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18,
+        # A dollar amount is the same number in USDT; it never converts to ETH (D136).
+        "usdt": Decimal(1), "usd": Decimal(1), "dollar": Decimal(1), "dollars": Decimal(1)}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
 # What each `settings` action does, for the refusal when it isn't alone (D65).
@@ -101,6 +106,12 @@ def typed_word(value: str, texts: list[str]) -> bool:
         return False
     pat = re.compile(rf"(?<![a-z0-9_]){re.escape(v)}(?![a-z0-9_])")
     return any(pat.search(t.lower()) for t in texts)
+
+
+def typed_asset(symbol: str, texts: list[str]) -> bool:
+    """A token symbol the user typed as a word, or right after a number ("20usdt")."""
+    pat = re.compile(rf"(?<![a-z_]){re.escape(symbol.lower())}(?![a-z0-9_])")
+    return bool(symbol) and any(pat.search(t.lower()) for t in texts)
 
 
 def typed_ens(value: str, texts: list[str]) -> bool:
@@ -301,6 +312,11 @@ class Gate:
             labelled = {m for lb in g.request_labels for m in _LABEL_ID.findall(lb)}
             if not (text.isdigit() and (Decimal(text) in amounts or str(int(text)) in labelled)):
                 raise PipelineError("E_UNGROUNDED", what=f"a request number ({text})")
+            return
+        if kind == "asset":
+            symbol = text.strip().upper()
+            if symbol != "ETH" and not typed_asset(symbol, g.user_texts):
+                raise PipelineError("E_UNGROUNDED", what=f"an asset ({symbol})")
             return
         if kind == "typed":
             if text == "stuck":

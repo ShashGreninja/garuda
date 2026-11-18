@@ -33,14 +33,15 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 9;
-/// The version `SCHEMA` itself creates; `V4` to `V9` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 10;
+/// The version `SCHEMA` itself creates; `V4` to `V10` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
 const V7_VERSION: i64 = 7;
 const V8_VERSION: i64 = 8;
+const V9_VERSION: i64 = 9;
 /// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
 pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 /// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
@@ -406,6 +407,13 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 ) STRICT;
 "#;
 
+/// v10 (D136): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
+/// otherwise; its `amount_wei` then holds the token's atomic units. Payments already had
+/// `asset_type`, `token_address`, `token_symbol` and `token_decimals`.
+const V10: &str = r#"
+ALTER TABLE payment_requests ADD COLUMN asset TEXT;
+"#;
+
 /// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
 fn split_meta() -> String {
     let ids: Vec<String> = crate::query::USER_META.iter().map(u16::to_string).collect();
@@ -498,7 +506,10 @@ pub struct NewPaymentRequest<'a> {
     pub to_address: Address,
     pub counterparty_name: Option<&'a str>,
     pub counterparty_address: Address,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: U256,
+    /// A token symbol (`USDT`), `None` for ETH (D136).
+    pub asset: Option<&'a str>,
     pub uri: &'a str,
 }
 
@@ -510,7 +521,10 @@ pub struct PaymentRequestRow {
     pub to_address: String,
     pub counterparty_name: Option<String>,
     pub counterparty_address: String,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: String,
+    /// A token symbol (`USDT`), `None` for ETH.
+    pub asset: Option<String>,
     pub uri: String,
     pub status: String,
     pub created_at: i64,
@@ -533,8 +547,11 @@ pub struct NewTx<'a> {
     pub payee_name_source: Option<&'a str>,
     pub counterparty_type: Option<&'a str>,
     pub memo: Option<&'a str>,
+    /// Wei, or `token`'s atomic units.
     pub amount_wei: U256,
     pub amount_gwei: Option<i64>,
+    /// The token paid (D136); `None` for ETH (`asset_type` `native`).
+    pub token: Option<crate::token::Token>,
     pub occurred_at: u64,
     pub overridden: bool,
     pub breaches: &'a [CapBreach],
@@ -613,7 +630,10 @@ pub struct PendingTx {
     pub payer_address: String,
     pub payee_address: String,
     pub payee_name: Option<String>,
+    /// Wei, or `token_symbol`'s atomic units.
     pub amount_wei: String,
+    /// The token paid (D136), `None` for ETH.
+    pub token_symbol: Option<String>,
 }
 
 /// A broadcast transaction: `(tx_hash, kind, signed raw)`.
@@ -781,7 +801,7 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -822,12 +842,18 @@ impl Writer {
             ))
             .context("migrating the history to schema v8")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V9_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V9} {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;",
+                "BEGIN IMMEDIATE; {V9} {} PRAGMA user_version = {V9_VERSION}; COMMIT;",
                 split_meta()
             ))
             .context("migrating the history to schema v9")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V10} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v10")?;
         }
         lock_down(path)?;
         Ok(Writer {
@@ -876,16 +902,18 @@ impl Writer {
                asset_type, amount_atomic, amount_gwei,
                occurred_at, created_at, overridden, breaches,
                tx_cap_wei, weekly_cap_wei, week_total_before_wei,
-               policy_version, approval_decision, approver
+               policy_version, approval_decision, approver,
+               token_address, token_symbol, token_decimals
              ) VALUES (
                ?1, ?2, ?3, ?4,
                ?5, ?6, 0, 'pending',
                ?7, ?8, ?9, ?10,
                ?11, ?12, ?13,
-               'native', ?14, ?15,
+               CASE WHEN ?25 IS NULL THEN 'native' ELSE 'erc20' END, ?14, ?15,
                ?16, ?17, ?18, ?19,
                ?20, ?21, ?22,
-               ?23, 'confirmed', ?24
+               ?23, 'confirmed', ?24,
+               ?25, ?26, ?27
              )",
             params![
                 id,
@@ -912,6 +940,9 @@ impl Writer {
                 week_before,
                 tx.policy_version,
                 tx.approver,
+                tx.token.map(|t| format!("{:#x}", t.address)),
+                tx.token.map(|t| t.symbol),
+                tx.token.map(|t| i64::from(t.decimals)),
             ],
         )?;
 
@@ -962,18 +993,19 @@ impl Writer {
         (gas_limit, max_fee_wei): (Option<u64>, Option<U256>),
         status: &str,
     ) -> Result<()> {
-        let amount: String = self.conn.query_row(
-            "SELECT amount_atomic FROM transactions WHERE tx_id = ?1",
+        let (amount, asset): (String, String) = self.conn.query_row(
+            "SELECT amount_atomic, asset_type FROM transactions WHERE tx_id = ?1",
             params![tx_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let amount = U256::from_str_radix(&amount, 10)?;
 
         let gas_price = receipt.gas_price_wei.or(max_fee_wei);
         let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
-        // A reverted transfer moved no value, so its only cost is gas.
+        // A reverted transfer moved no value, so its only cost is gas; so is a token
+        // payment's ETH cost (`total_cost_wei` is in wei, D136).
         let total = gas_cost.map(|c| {
-            if receipt.success {
+            if receipt.success && asset == "native" {
                 amount.saturating_add(c)
             } else {
                 c
@@ -1134,7 +1166,8 @@ impl Writer {
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic
+            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic,
+                    token_symbol
              FROM transactions
              WHERE status = 'pending' AND tx_hash IS NOT NULL
                AND chain_id = ?1 AND created_at < ?2
@@ -1149,6 +1182,7 @@ impl Writer {
                 payee_address: r.get(4)?,
                 payee_name: r.get(5)?,
                 amount_wei: r.get(6)?,
+                token_symbol: clean_opt(r.get(7)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1293,8 +1327,8 @@ impl Writer {
         self.conn.execute(
             "INSERT INTO payment_requests
                (run_id, chain_id, wallet_name, to_address, counterparty_name,
-                counterparty_address, amount_wei, amount_gwei, uri, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                counterparty_address, amount_wei, amount_gwei, uri, created_at, asset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 r.run_id,
                 r.chain_id as i64,
@@ -1305,7 +1339,8 @@ impl Writer {
                 r.amount_wei.to_string(),
                 crate::caps::amount_gwei(r.amount_wei)?,
                 r.uri,
-                crate::store::now() as i64
+                crate::store::now() as i64,
+                r.asset
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -1869,8 +1904,12 @@ impl Reader {
             row.total_cost_wei = clean_opt(row.total_cost_wei);
             row.memo = clean_opt(row.memo);
             row.mandate = clean_opt(row.mandate);
-            row.amount_display =
-                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+            row.amount_display = display_amount(
+                &row.amount_atomic,
+                &row.asset_type,
+                row.token_decimals,
+                row.token_symbol.as_deref(),
+            );
             row.summary = crate::log::summary(
                 &row.status,
                 &row.amount_display,
@@ -2036,7 +2075,7 @@ fn payment_requests(
 ) -> Result<Vec<PaymentRequestRow>> {
     let mut stmt = conn.prepare(
         "SELECT request_id, wallet_name, to_address, counterparty_name, counterparty_address,
-                amount_wei, uri, status, created_at, settled_at
+                amount_wei, uri, status, created_at, settled_at, asset
          FROM payment_requests WHERE chain_id = ?1 AND (?2 IS NULL OR status = ?2)
          ORDER BY request_id DESC",
     )?;
@@ -2053,6 +2092,7 @@ fn payment_requests(
                 status: r.get(7)?,
                 created_at: r.get(8)?,
                 settled_at: r.get(9)?,
+                asset: clean_opt(r.get(10)?),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2141,7 +2181,12 @@ fn clean_opt(s: Option<String>) -> Option<String> {
     s.map(clean)
 }
 
-fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
+fn display_amount(
+    amount: &str,
+    asset: &str,
+    decimals: Option<i64>,
+    symbol: Option<&str>,
+) -> String {
     let Ok(raw) = U256::from_str_radix(amount, 10) else {
         return amount.to_string();
     };
@@ -2152,7 +2197,11 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
             _ => return amount.to_string(),
         },
     };
-    let symbol = if asset == "native" { "ETH" } else { "" };
+    let symbol = if asset == "native" {
+        "ETH"
+    } else {
+        symbol.unwrap_or("")
+    };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
@@ -2199,6 +2248,7 @@ mod tests {
             memo: None,
             amount_wei: amount,
             amount_gwei: crate::caps::amount_gwei(amount).ok(),
+            token: None,
             occurred_at: 1_000_000,
             overridden: false,
             breaches: &[],
@@ -2463,6 +2513,7 @@ mod tests {
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xb),
             wei: U256::from(9u64),
+            asset: None,
             timestamp: 1_000_000,
             status: Status::Sent,
             tx_hash: Some("0xdead".into()),
@@ -2551,6 +2602,7 @@ mod tests {
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xc),
             wei: U256::from(1u64),
+            asset: None,
             timestamp: 1_000_000,
             status: Status::Sent,
             tx_hash: Some("\u{1b}[31mred".into()),
@@ -2676,10 +2728,22 @@ mod tests {
             counterparty_name: Some("alice"),
             counterparty_address: Address::with_last_byte(2),
             amount_wei: U256::from(1_500_000_000u64),
+            asset: None,
             uri: "ethereum:0x01@31337?value=1500000000",
         };
         let first = w.add_payment_request(&new).unwrap();
         let second = w.add_payment_request(&new).unwrap();
+        let usdt = w
+            .add_payment_request(&NewPaymentRequest {
+                asset: Some("USDT"),
+                ..new
+            })
+            .unwrap();
+        let all = w.payment_requests(31337, None).unwrap();
+        assert_eq!(all[0].id, usdt);
+        assert_eq!(all[0].asset.as_deref(), Some("USDT"));
+        assert_eq!(all[1].asset, None);
+        assert!(w.settle_payment_request(31337, usdt, "cancelled").unwrap());
         let open = w.payment_requests(31337, Some("pending")).unwrap();
         assert_eq!(
             open.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -2714,7 +2778,7 @@ mod tests {
             .payment_requests(31337, None)
             .unwrap();
         let status: Vec<&str> = rows.iter().map(|r| r.status.as_str()).collect();
-        assert_eq!(status, ["cancelled", "paid"]);
+        assert_eq!(status, ["cancelled", "cancelled", "paid"]);
         assert!(rows.iter().all(|r| r.settled_at.is_some()));
         // The schema refuses any other status.
         let third = w.add_payment_request(&new).unwrap();
@@ -3025,6 +3089,7 @@ mod tests {
             c.execute_batch(
                 "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
                  DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 ALTER TABLE payment_requests DROP COLUMN asset;
                  PRAGMA user_version = 7;",
             )
             .unwrap();

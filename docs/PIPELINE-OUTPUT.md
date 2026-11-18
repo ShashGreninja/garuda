@@ -29,7 +29,7 @@ The rules for `payer`, a payee and an amount, used by every intent (section 2). 
 |---|---|---|
 | `payer` | string | A wallet name from the user's payer list. Name rules below. Never an address. |
 | `payee` | string | A name **or** an address, classified by prefix (below). |
-| `amount` | string | Decimal ETH, more than zero, at most 18 decimals. A JSON string, never a number (floats lose precision). |
+| `amount` | string | Decimal ETH, more than zero, at most 18 decimals. A JSON string, never a number (floats lose precision). In a request whose asset is a token (3.3, policy engine D136) it is in that token instead, with at most its decimals (USDT: 6). |
 
 - **Every field an intent lists is required** unless section 3 marks it optional. Any other field is rejected (`#[serde(deny_unknown_fields)]`).
 - **Every intent also carries the envelope** (2.1 rules 9 and 10): `requested_at`, required, and `meta`, optional.
@@ -131,7 +131,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
-| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3) | `input/pay.rs` | `send` (once per payee) | f01_pay |
+| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3: ETH or USDT, one asset per request, D136) | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Live (daemon, D85; `batch_payer` D87) | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`; optional `method`, `deposit_cycles`, `align_days`, `skip_missed`; optional `tags[]` and `assets[]` (Parsed when any tag is set or any asset isn't ETH) | `input/recurring.rs` | `send` per mandate: the amount against the tx cap, the worst week against the weekly cap | f02_recurring |
 | `directory` | Live (engine; was `config`, D135) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/directory.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
 | `request` | Live (daemon, D102) | `intent`; optional `action` (`create`, the default, `mark_paid` or `cancel`). `create`: `wallet`, `counterparty`, `amount`, optional `asset`. `mark_paid`, `cancel`: `id` only (3.6) | `input/request.rs` | None: a confirm | policy-engine-daemon-intents-request |
@@ -196,7 +196,7 @@ A `directory` request (named `config` before D135; the old name is refused as an
 | `change` | Fields | Needs the policy password |
 |---|---|---|
 | `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`. With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
-| `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
+| `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is. Optional `asset` (absent or `ETH`: the ETH caps; `USDT`: the payee's separate USDT caps, amounts in USDT, D136; anything else `bad_request`). A USDT payment is checked against the USDT caps only, an ETH payment against the ETH caps only | When either cap goes up or is removed |
 | `payee_remove` | `name` | When the payee has a cap |
 | `tag_add` | `name` | Never |
 | `tag_link` | `payee` (name or address), `tag` (existing, or added earlier in the same request) | Never. The payee's payments default to that tag on the card (3.3) |
@@ -211,7 +211,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | Field | Element type | Rules |
 |---|---|---|
 | `tags` | string or null | Optional parallel list (2.4): the pipeline's suggested category per payment, a name under section 1's name rules, or `null` for none. Absent = no suggestions. |
-| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. Any asset other than ETH is answered `unsupported` until tokens land. |
+| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDT`), uppercased. Absent = all ETH. Every entry must name the same asset: one request pays in one asset, and a mix is `bad_request` (D136). `pay`: `USDT` is Live on Sepolia and anvil (policy engine D136): the amounts are then USDT with at most 6 decimals, checked against the payee's USDT caps (3.2), each payment one ERC-20 `transfer` (never batched), gas paid in ETH; on another network `unsupported`. Any other symbol is answered `unsupported`. `recurring`: anything but ETH is `unsupported`. |
 
 **The card decides the tag, not the payload (D91).** Each payment's default is: the tag the payee is linked to (`tag_link`), else the suggestion, marked **new** if no such tag exists, else `uncategorized`. When the suggestion differs from the default, the card shows `suggested: <name>`, labelled as a suggestion. The user can switch any payment's tag on the card (an existing tag or a new name) and tick **link this payee**. New tags and links are written only when the card is approved; a decline writes nothing. `done.data.txs[]` reports each payment's `tag` and `tag_source` (`linked`, `suggested`, `created`, `chosen`, `none`). `unknown_tag` is returned only for a `directory` `tag_link` to a tag that doesn't exist; `history` filters never return it.
 
@@ -223,14 +223,14 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 
 | Section | Content |
 |---|---|
-| `wallets` | `[{name, address, balance_eth}]`; `balance_eth` read from the chain (`null` if the call fails) |
-| `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week |
+| `wallets` | `[{name, address, balance_eth, balances}]`; `balance_eth` read from the chain (`null` if the call fails); `balances`: each token on the network by symbol (`{"USDT": "100"}`, `null` if the call fails; `{}` where there is none, D136) |
+| `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week. `tokens` per payee: `{"USDT": {tx_cap, weekly_cap, week_total, weekly_left}}` in USDT, for a token the payee has a cap for or was paid in this week (D136) |
 | `mandates`, `deposits` | As `query mandates` |
 | `pending` | As `query pending` |
 | `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, pipeline reads (true whenever reads answer), access mode, `password_set` |
 | `tags` | As `query tags` |
 | `payees` | `[{name, address, tag}]`: each saved payee with its linked tag |
-| `requests` | `[{id, counterparty_name, counterparty_address, wallet, amount_eth, status, uri, created_at, settled_at}]`, newest first: every payment request on this network (3.6). `status` is `pending`, `paid` (as the user marked it) or `cancelled`. `payees[]` narrows it to those counterparties |
+| `requests` | `[{id, counterparty_name, counterparty_address, wallet, amount_eth, amount, asset, status, uri, created_at, settled_at}]` (`amount` in `asset`; `amount_eth` is `null` for a token, D136), newest first: every payment request on this network (3.6). `status` is `pending`, `paid` (as the user marked it) or `cancelled`. `payees[]` narrows it to those counterparties |
 
 ### 3.6 Field rules for `request`
 
@@ -245,15 +245,17 @@ doesn't take is refused (`bad_request`).
 |---|---|---|
 | `wallet` | `create` | The user's own wallet that receives: section 1's `payer` name rules. Never an address. |
 | `counterparty` | `create` | Who is asked: section 1's `payee` rules: a saved name, an address, or an ENS name (looked up as for a payment: Sepolia only, a failed lookup is `unknown_payee`, off Sepolia `unsupported`). |
-| `amount` | `create` | Section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, a JSON string. |
-| `asset` | `create` | Optional symbol of 1 to 11 letters or digits. Absent = `ETH`. Anything else is answered `unsupported`. |
+| `amount` | `create` | Section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, a JSON string; in USDT (at most 6 decimals) with `asset` `USDT`. |
+| `asset` | `create` | Optional symbol of 1 to 11 letters or digits. Absent = `ETH`. `USDT` is Live on Sepolia and anvil (D136; elsewhere `unsupported`). Anything else is answered `unsupported`. |
 | `id` | `mark_paid`, `cancel` | The request's number, a JSON integer of at least 1: `done.data.id` of the create, `status` section `requests`, or `query context`'s `requests`. |
 
 There is no `memo` field. Free text goes in `meta` (2.1 rule 10): the engine stores it and
 never shows it on the card or puts it in the link.
 
-**Create.** On approval the engine answers `done` ok with `data: {id, uri, amount_eth, asset,
-network, chain_id}`. `uri` is an EIP-681 link, `ethereum:<wallet address>@<chain id>?value=<wei>`.
+**Create.** On approval the engine answers `done` ok with `data: {id, uri, amount_eth, amount, asset,
+network, chain_id}`. `uri` is an EIP-681 link, `ethereum:<wallet address>@<chain id>?value=<wei>`;
+for USDT, `ethereum:<token>@<chain id>/transfer?address=<wallet address>&uint256=<atomic>`, with
+`amount_eth` `null` and `amount` in USDT (D136).
 Declined: code `declined`. Unknown wallet: `unknown_payer`. A name that isn't a saved payee:
 `unknown_payee`. A counterparty equal to the receiving wallet: `bad_request`.
 
@@ -458,7 +460,7 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 |---|---|
 | `directory` | `{"payers": [{name, address}], "payees": [{name, address}]}` |
 | `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
-| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending, requests: [label]}`, on the active network |
+| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending, requests: [label], assets: [symbol]}`, on the active network. `assets`: what a payment can be in there (`["ETH", "USDT"]` on Sepolia and anvil, `["ETH"]` elsewhere, D136); a request label shows its asset (`kabir #4: 12.5 USDT into savings`) |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
 | `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` (`user` ids only), `payee_tags`, `payment_requests`, `receipts`, `node_errors` and `responses` (D86, D91, D102, policy engine D103, D107) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. `truncated` when over 1000 rows or 256 KiB. A value over 16 KiB is refused. `insight` with an empty `sql` is rejected at parse |

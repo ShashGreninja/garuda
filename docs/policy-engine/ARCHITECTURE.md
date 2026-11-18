@@ -35,6 +35,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `admin.rs` | f010201 | The `password set` and `access-mode` subcommands; cap helpers (`cap_change`, `loosens`) |
 | `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, unsigned transactions (`mktx`), `cast publish`, receipt parsing |
 | `ens.rs` | policy-engine-daemon-features | ENS name rules and the Sepolia-only lookup with its reverse check (D106) |
+| `token.rs`, `contracts/src/TestUSDT.sol`, `tests/usdt.rs` | USDT | The tokens the engine pays with (USDT: Sepolia's Aave test token, anvil's planted TestUSDT), `transfer` calldata, the `Transfer` log check; USDT end to end on anvil (D136) |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | History filters for the `log` query, payment summaries, receipt and node-error lines |
 | `query.rs`, `config.rs`, `input/directory.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL, `log`, `tx`, `tags`, `responses`, `pending`, `recent`, `mandates`, `context`, and the `status` read) and the `directory` intent's preview (proposed payee and tag changes, tags to hide), D70, D71, D135 |
@@ -303,6 +304,10 @@ Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, 
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
+
+## Token payments (USDT, D136)
+
+`token::ASSETS` lists the tokens (symbol, decimals) and `DEPLOYED` their contract per chain; a request names only the symbol. Parsing puts a token request's amounts in its atomic units (`input::units`); `pay` takes one asset per request. At run time `token::on_chain` finds the contract on the active network (`unsupported` if it has none), `resolve::build_in` fills the payee's caps for that token (`Payee.token_caps`) and the week's total in it (`LedgerEntry.asset`), Cedar compares the token's units (`caps::amount_units`), `cast::preflight_token` checks code, token balance, `transfer` gas and ETH for gas, and each payment is one `transfer` to the token (value 0, no batching). It is paid when the receipt succeeded and the token logged `Transfer(payer, payee, amount)` (`token::moved`). The card's `asset` names the unit of its amounts; gas stays ETH. History rows are `erc20` with the token's address, symbol and decimals.
 
 ## Recurring payments and batching (`f020202`)
 

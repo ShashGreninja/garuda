@@ -334,6 +334,8 @@ pub(super) fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        asset: None,
+        token_balance: None,
     }
 }
 
@@ -435,8 +437,9 @@ pub fn create(
             })
             .collect(),
         tags: Vec::new(),
+        asset: None,
     };
-    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net, None)?;
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {

@@ -8,7 +8,7 @@ use alloy_primitives::{Address, U256};
 use engine_proto::{Answer, ConfigLine, Prompt};
 use serde_json::json;
 
-use crate::input::fmt_eth;
+use crate::input::{fmt_eth, fmt_units};
 use crate::store::Store;
 use crate::types::{PayeeRef, PaymentRequest};
 use crate::{resolve, storage};
@@ -35,7 +35,8 @@ pub fn run(c: &mut Conn, ctx: &Ctx, re: &str, req: PaymentRequest, run: &str) ->
             wallet,
             counterparty,
             amount_wei,
-        } => create(c, ctx, re, (&wallet, &counterparty, amount_wei), run),
+            asset,
+        } => create(c, ctx, re, (&wallet, &counterparty, amount_wei, asset), run),
         PaymentRequest::MarkPaid { id } => settle(c, ctx, re, id, "paid"),
         PaymentRequest::Cancel { id } => settle(c, ctx, re, id, "cancelled"),
     }
@@ -45,9 +46,14 @@ fn create(
     c: &mut Conn,
     ctx: &Ctx,
     re: &str,
-    (wallet, counterparty, amount_wei): (&str, &PayeeRef, U256),
+    (wallet, counterparty, amount_wei, asset): (&str, &PayeeRef, U256, Option<&str>),
     run: &str,
 ) -> Outcome {
+    // A token must be on this network before anything is asked (D136).
+    let token = asset
+        .map(|a| crate::token::on_chain(a, ctx.net.chain_id, ctx.net.name))
+        .transpose()
+        .map_err(|e| stop("unsupported", format!("{e:#}")))?;
     let store = Store::open(&ctx.store_path)?;
     let wallet = store.data.payer(wallet).cloned().ok_or_else(|| {
         stop(
@@ -83,13 +89,16 @@ fn create(
         ));
     }
 
-    let amount = fmt_eth(amount_wei);
+    let (amount, symbol) = match token {
+        Some(t) => (fmt_units(amount_wei, usize::from(t.decimals)), t.symbol),
+        None => (fmt_eth(amount_wei), "ETH"),
+    };
     let from = match &name {
         Some(n) => format!("{n} ({address})"),
         None => format!("{address} (not a saved payee)"),
     };
     let mut lines = vec![
-        line(format!("Request {amount} ETH on {}", ctx.net.name)),
+        line(format!("Request {amount} {symbol} on {}", ctx.net.name)),
         line(format!("From: {from}")),
         line(format!("Into: {} ({})", wallet.name, wallet.address)),
         line("Nothing leaves your wallet; this only creates a payment link.".into()),
@@ -97,15 +106,21 @@ fn create(
     if let Some(l) = ens_line {
         lines.insert(2, line(l));
     }
+    if let Some(t) = token {
+        lines.insert(
+            1,
+            line(format!(
+                "Token: {} at {} (the engine's pinned contract)",
+                t.symbol, t.address
+            )),
+        );
+    }
+
     if c.ask(re, Prompt::Confirm { lines })? != Answer::Yes {
         return Err(stop("declined", "the user declined the request"));
     }
 
-    // EIP-681: pay `value` wei to this address on this chain.
-    let uri = format!(
-        "ethereum:{}@{}?value={amount_wei}",
-        wallet.address, ctx.net.chain_id
-    );
+    let uri = uri(wallet.address, ctx.net.chain_id, amount_wei, token);
     let id =
         storage::Writer::open(&ctx.db_path)?.add_payment_request(&storage::NewPaymentRequest {
             run_id: run,
@@ -115,6 +130,7 @@ fn create(
             counterparty_name: name.as_deref(),
             counterparty_address: address,
             amount_wei,
+            asset: token.map(|t| t.symbol),
             uri: &uri,
         })?;
     Ok((
@@ -122,12 +138,25 @@ fn create(
         json!({
             "id": id,
             "uri": uri,
-            "amount_eth": amount,
-            "asset": "ETH",
+            "amount_eth": if token.is_none() { Some(&amount) } else { None },
+            "amount": amount,
+            "asset": symbol,
             "network": ctx.net.name,
             "chain_id": ctx.net.chain_id,
         }),
     ))
+}
+
+/// EIP-681 links: ETH is `value` wei to the wallet; a token is a call to its `transfer`
+/// with the wallet and the atomic amount.
+fn uri(to: Address, chain_id: u64, amount: U256, token: Option<crate::token::Token>) -> String {
+    match token {
+        None => format!("ethereum:{to}@{chain_id}?value={amount}"),
+        Some(t) => format!(
+            "ethereum:{}@{chain_id}/transfer?address={to}&uint256={amount}",
+            t.address
+        ),
+    }
 }
 
 /// `mark_paid` (`status` "paid") or `cancel` ("cancelled") of a pending request, on a
@@ -148,7 +177,10 @@ fn settle(c: &mut Conn, ctx: &Ctx, re: &str, id: i64, status: &str) -> Outcome {
             format!("payment request #{id} is already {}", r.status),
         ));
     }
-    let amount = fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default());
+    let amount = crate::token::display(
+        U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default(),
+        r.asset.as_deref(),
+    );
     let address = checksummed(&r.counterparty_address);
     let from = match &r.counterparty_name {
         Some(n) => format!("{n} ({address})"),
@@ -166,7 +198,7 @@ fn settle(c: &mut Conn, ctx: &Ctx, re: &str, id: i64, status: &str) -> Outcome {
         )
     };
     let lines = vec![
-        line(format!("{verb}: payment request #{id} for {amount} ETH")),
+        line(format!("{verb}: payment request #{id} for {amount}")),
         line(format!("From: {from}")),
         line(format!(
             "Into: {} ({})",
