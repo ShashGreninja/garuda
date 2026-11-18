@@ -550,11 +550,14 @@ class PreferencesOutput(_Envelope):
     batch_mode: Literal["A", "B", "B.1", "B.2", "ask"] | None = None
     recurring_method: Literal["7702", "batch_payer", "ask"] | None = None
     watchdog: StrictBool | None = None
+    speedup_limit: Literal["economy", "normal", "express"] | None = None
 
     @model_validator(mode="after")
     def _check(self):
-        if self.batch_mode is None and self.recurring_method is None and self.watchdog is None:
-            raise ValueError("preferences changes nothing: give batch_mode, recurring_method or watchdog")
+        if (self.batch_mode is None and self.recurring_method is None and self.watchdog is None
+                and self.speedup_limit is None):
+            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog "
+                             "or speedup_limit")
         return self
 
 

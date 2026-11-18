@@ -345,3 +345,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 ### Policy engine D137: removed payees are retired (2026-11-16)
 - **Contract change, from the engine side:** `payee_remove` now retires a payee instead of deleting it. `status` gains a `retired` section and a `status` on each `payees` entry (`active` or `retiring`); see `PIPELINE-OUTPUT.md` 3.5. A retired name no longer resolves (`unknown_payee`), and a recurring request for a retiring payee is refused (`payee_retiring`).
 - **For the pipeline:** nothing it sends changes shape. It should not offer a retired name as a payee, and may read `retired` to tell the user who an address used to be (ISSUES row for the pipeline).
+
+### D66. `settings` `unflag` and `preferences` `speedup_limit` (policy engine D138, D139) (`MVP-pr50-port`) (2026-11-18)
+- **Contract change, from the engine side:** `SettingsOutput.action` gains `unflag` (clears the prompt guard's session flag, policy password; the gate's "must be alone" refusal names it "clearing the session flag"), and `PreferencesOutput` gains `speedup_limit` (`economy`, `normal`, `express`). Both are in the catalog spec and in the P-LLM's settings and preferences rule; the JSON Schemas are regenerated.
+- **For the pipeline:** nothing else changes shape. The engine's strike counting (policy engine D138) is a socket message the wallet sends, never an intent, so the pipeline can't emit one.

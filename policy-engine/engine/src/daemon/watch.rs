@@ -20,6 +20,7 @@ use crate::store::{Payer, Store};
 use crate::types::Receipt;
 use crate::{cast, storage};
 
+use super::autopay::Speed;
 use super::conn::{Conn, Stop, stop};
 use super::pay::{RECEIPT_TRIES, approve_and_sign};
 use super::{Ctx, sign};
@@ -28,11 +29,45 @@ use super::{Ctx, sign};
 /// automine off would otherwise hold the request (and the daemon's lock) forever.
 const STUCK_SECS: u64 = 60;
 
+/// A pending payment sent this long ago counts as stuck in `pending` and on a new card,
+/// without asking the chain (D139): about 15 Sepolia blocks, five times `STUCK_BLOCKS`.
+pub const STUCK_AGE_SECS: u64 = 180;
+
 pub enum Waited {
     /// Mined: the receipt, and whether it was the cancel.
     Mined(Receipt, bool),
-    /// Not known yet; reconcile settles it later.
-    Unknown,
+    /// Not known yet; reconcile settles it later. With the watchdog off nobody was asked,
+    /// so this says why it isn't mined, for the answer (D139); `None` when the user chose
+    /// `stop` or nothing was saved to look at.
+    Unknown(Option<String>),
+}
+
+/// The saved `preferences` `speedup_limit` (D139): the most a speed-up or cancel may raise
+/// the max fee, as a multiple of the first send's. Normal (4x) until the user picks one.
+pub fn limit(data: &crate::store::Data) -> Speed {
+    data.speedup_limit
+        .as_deref()
+        .map_or(Speed::Normal, Speed::parse)
+}
+
+/// Why a payment nobody was asked about isn't mined (D139): under the base fee, or just not
+/// mined within the wait. `None` when nothing was saved for `first`.
+fn quiet_reason(ctx: &Ctx, history: &storage::Writer, first: &str) -> Option<String> {
+    let (_, sent) = history.broadcasts(first).ok()??;
+    let fees = sign::priced(&sent.last()?.2).ok()?;
+    let why = match cast::head(&ctx.net) {
+        Ok((_, base)) if base > fees.max_fee => format!(
+            "its max fee of {} per gas is under the network's base fee of {}, so it can't be mined until fees fall",
+            gwei(fees.max_fee),
+            gwei(base)
+        ),
+        _ => format!(
+            "not mined within {} s (nonce {})",
+            RECEIPT_TRIES / 4,
+            fees.nonce
+        ),
+    };
+    Some(format!("{first} is stuck: {why}"))
 }
 
 fn gwei(w: U256) -> String {
@@ -52,14 +87,15 @@ pub fn wait(
     first: &str,
     what: &[String],
     behind: usize,
-    watching: &mut bool,
+    (watching, limit): (&mut bool, Speed),
 ) -> Waited {
     let net = &ctx.net;
     // Nothing saved to re-sign (saving the broadcast failed): wait as with the watchdog off.
     if !*watching || !matches!(history.broadcasts(first), Ok(Some(_))) {
         return match cast::wait_receipt(net, first, RECEIPT_TRIES) {
             Ok(r) => Waited::Mined(r, false),
-            Err(_) => Waited::Unknown,
+            // Off: not asked, but never silent (D139).
+            Err(_) => Waited::Unknown(quiet_reason(ctx, history, first)),
         };
     }
     let mut from = cast::head(net).map(|h| h.0).unwrap_or(0);
@@ -68,7 +104,7 @@ pub fn wait(
     let mut failed: Option<String> = None;
     loop {
         let Ok(Some((_, sent))) = history.broadcasts(first) else {
-            return Waited::Unknown;
+            return Waited::Unknown(None);
         };
         // Newest first: a replacement is the likelier one to land.
         for (h, kind, _) in sent.iter().rev() {
@@ -123,7 +159,8 @@ pub fn wait(
         let answer = c.ask(re, Prompt::Stuck { lines, choices });
         match answer {
             Ok(Answer::Choice { choice, .. }) if choice == "speed_up" || choice == "cancel" => {
-                if let Err(e) = replace(c, ctx, re, history, payer, first, choice == "cancel") {
+                let cancel = choice == "cancel";
+                if let Err(e) = replace(c, ctx, re, history, (payer, limit), first, cancel) {
                     eprintln!("request {re}: {choice}: {}", e.message);
                     failed = Some(format!("The last {choice} was not sent: {}", e.message));
                 }
@@ -131,7 +168,7 @@ pub fn wait(
             Ok(Answer::Choice { choice, .. }) if choice == "wait" => {}
             _ => {
                 *watching = false;
-                return Waited::Unknown;
+                return Waited::Unknown(None);
             }
         }
         from = cast::head(net).map(|h| h.0).unwrap_or(block);
@@ -186,7 +223,8 @@ pub fn by_hash(
         })
         .ok_or_else(|| stop("unknown_payer", "the wallet that sent it is gone"))?
         .clone();
-    let new = replace(c, ctx, re, &mut history, &payer, &first, cancel)?;
+    let limit = limit(&store.data);
+    let new = replace(c, ctx, re, &mut history, (&payer, limit), &first, cancel)?;
     Ok((
         format!("sent {new}; reconcile settles the payment by whichever transaction is mined"),
         serde_json::json!({ "tx_hash": new, "first_hash": first }),
@@ -284,7 +322,7 @@ fn replace(
     ctx: &Ctx,
     re: &str,
     history: &mut storage::Writer,
-    payer: &Payer,
+    (payer, limit): (&Payer, Speed),
     first: &str,
     cancel: bool,
 ) -> Result<String, Stop> {
@@ -320,6 +358,37 @@ fn replace(
         base,
         cast::priority_fee(net, U256::MAX)?,
     );
+    // The user's ceiling on re-pricing (D139): a multiple of the first send's max fee, so
+    // repeated speed-ups (each at least +12.5%) can't compound past what they chose. A
+    // cancel is never capped: it costs 21,000 gas, and it is the only way to free the nonce
+    // when fees spike past the limit, so later payments don't wait behind it.
+    let first_fee = (sent.first())
+        .and_then(|(_, _, raw)| sign::priced(raw).ok())
+        .map_or(old.max_fee, |p| p.max_fee);
+    let ceiling = first_fee.saturating_mul(U256::from(limit.ceiling()));
+    if !cancel && new.max_fee > ceiling {
+        let next = match limit {
+            Speed::Economy => Some("normal"),
+            Speed::Normal => Some("express"),
+            Speed::Express => None,
+        };
+        return Err(stop(
+            "over_limit",
+            format!(
+                "a speed-up needs a max fee of {} per gas, over your speed-up limit ({}: {}x the first {}); {}",
+                gwei(new.max_fee),
+                limit.name(),
+                limit.ceiling(),
+                gwei(first_fee),
+                match next {
+                    Some(n) => format!(
+                        "wait for fees to fall, cancel it (never capped), or raise the limit (`speedup limit {n}`, policy password)"
+                    ),
+                    None => "wait for fees to fall, or cancel it (never capped)".into(),
+                }
+            ),
+        ));
+    }
     let gas = if cancel { 21_000 } else { old.gas };
     let unsigned = if cancel {
         cast::mktx_call(

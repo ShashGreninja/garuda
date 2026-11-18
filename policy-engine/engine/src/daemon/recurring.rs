@@ -263,6 +263,7 @@ pub(super) fn send_all(
 ) -> Result<Vec<Receipt>, Stop> {
     let net = &ctx.net;
     let mut watching = !store.data.watchdog_off;
+    let limit = watch::limit(&store.data);
     let mut receipts = Vec::with_capacity(raws.len());
     for (n, (raw, what)) in raws.iter().zip(what).enumerate() {
         let hash = cast::raw_tx_hash(raw)?;
@@ -286,7 +287,7 @@ pub(super) fn send_all(
             &hash,
             &lines,
             behind,
-            &mut watching,
+            (&mut watching, limit),
         ) {
             watch::Waited::Mined(r, false) if r.success => receipts.push(r),
             watch::Waited::Mined(r, false) => {
@@ -301,12 +302,16 @@ pub(super) fn send_all(
                     format!("{what}: cancelled by {}; nothing changed", r.tx_hash),
                 ));
             }
-            watch::Waited::Unknown => {
+            watch::Waited::Unknown(why) => {
+                // With the watchdog off, why it isn't mined (D139).
+                let why = why.map_or_else(String::new, |w| {
+                    format!(". The watchdog is off, so you weren't asked: {w}")
+                });
                 return Err(stop(
                     "unknown_outcome",
                     format!(
                         "{what}: {hash} may still be mined; reconcile logs it if it is \
-                         (`speed up` or `cancel` it if it is stuck)"
+                         (`speed up` or `cancel` it if it is stuck){why}"
                     ),
                 ));
             }

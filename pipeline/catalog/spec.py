@@ -142,11 +142,13 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
                "another call, in a sequence or in an if.", (
         FieldSpec("action", "free", "\"change_password\", \"allow_reads\", \"deny_reads\" or \"unflag\""),
     ), 'settings(action="allow_reads")'),
-    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog "
-               "(at least one). May share a program with other requests.", (
+    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog, "
+               "speed-up limit (at least one). May share a program with other requests.", (
         FieldSpec("batch_mode", "free", "\"A\", \"B\", \"B.1\", \"B.2\" or \"ask\" (clears it)", required=False),
         FieldSpec("recurring_method", "free", "\"7702\", \"batch_payer\" or \"ask\" (clears it)", required=False),
-        FieldSpec("watchdog", "free", "bool: watch for stuck payments", required=False),
+        FieldSpec("watchdog", "free", "bool: ask about stuck payments (off still reports them)", required=False),
+        FieldSpec("speedup_limit", "free", "\"economy\", \"normal\" or \"express\": the most a speed-up may "
+                  "raise the fee (2x, 4x or 8x the first)", required=False),
     ), 'preferences(batch_mode="B.1")'),
     IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),

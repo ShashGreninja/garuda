@@ -79,6 +79,8 @@ struct Preferences {
     recurring_method: Option<String>,
     #[serde(default)]
     watchdog: Option<bool>,
+    #[serde(default)]
+    speedup_limit: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -287,9 +289,22 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
         }
         "preferences" => {
             let r: Preferences = serde_json::from_str(json)?;
-            if r.batch_mode.is_none() && r.recurring_method.is_none() && r.watchdog.is_none() {
-                bail!("preferences needs at least one of batch_mode, recurring_method, watchdog");
+            if r.batch_mode.is_none()
+                && r.recurring_method.is_none()
+                && r.watchdog.is_none()
+                && r.speedup_limit.is_none()
+            {
+                bail!(
+                    "preferences needs at least one of batch_mode, recurring_method, watchdog, speedup_limit"
+                );
             }
+            let speedup_limit = r
+                .speedup_limit
+                .map(|m| match m.trim().to_ascii_lowercase().as_str() {
+                    m @ ("economy" | "normal" | "express") => Ok(m.to_string()),
+                    _ => bail!("speedup_limit: {m:?} must be economy, normal or express"),
+                })
+                .transpose()?;
             let batch_mode = r
                 .batch_mode
                 .map(|m| match m.trim().to_ascii_uppercase().as_str() {
@@ -309,6 +324,7 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 batch_mode,
                 recurring_method,
                 watchdog: r.watchdog,
+                speedup_limit,
             }
         }
         other => bail!("unknown intent {other:?}"),
@@ -350,9 +366,14 @@ mod tests {
                 batch_mode: Some("B.1".into()),
                 recurring_method: Some("ask".into()),
                 watchdog: None,
+                speedup_limit: None,
             }
         );
         refused(r#""intent":"preferences","batch_mode":"C""#, "batch_mode");
+        refused(
+            r#""intent":"preferences","speedup_limit":"turbo""#,
+            "speedup_limit",
+        );
         refused(
             r#""intent":"preferences","recurring_method":"x""#,
             "recurring_method",

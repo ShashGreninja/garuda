@@ -240,11 +240,19 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
         }
         Query::Pending => {
-            serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
-                status: Some("pending".into()),
-                limit: MAX_ROWS as u32,
-                ..Default::default()
-            })?)?
+            let mut rows =
+                serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
+                    status: Some("pending".into()),
+                    limit: MAX_ROWS as u32,
+                    ..Default::default()
+                })?)?;
+            // Pending this long counts as stuck, watchdog on or off (D139).
+            let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
+            for r in rows.as_array_mut().into_iter().flatten() {
+                let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
+                r["stuck"] = json!(stuck);
+            }
+            rows
         }
     })
 }
@@ -406,6 +414,7 @@ pub fn status(
                 "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
                 "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),

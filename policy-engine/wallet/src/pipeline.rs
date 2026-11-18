@@ -261,7 +261,14 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("set password", "change the policy password"),
             ("allow reads / deny reads", "let the pipeline read balances"),
-            ("watchdog on|off", "ask about stuck payments"),
+            (
+                "watchdog on|off",
+                "ask about stuck payments (off still reports them)",
+            ),
+            (
+                "speedup limit economy|normal|express",
+                "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
+            ),
         ],
     ),
     (
@@ -368,6 +375,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -640,6 +648,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             Some(p) => Reply::Submit(json!({"intent": "mandate", "payer": p, "action": "revoke"})),
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
         },
+        ["speedup", "limit", l @ ("economy" | "normal" | "express")] => {
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": l}))
+        }
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
@@ -1414,6 +1425,13 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
+        // D139: how far a speed-up may raise the fee.
+        assert_eq!(
+            interpret("speedup limit express", None),
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))
+        );
+        assert!(is_command("speedup limit economy"));
+        assert!(!is_command("speedup limit turbo"));
         assert_eq!(
             interpret("batch mode b.2", None),
             Reply::Submit(json!({"intent": "preferences", "batch_mode": "B.2"}))

@@ -975,11 +975,21 @@ fn daemon_end_to_end() {
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
-    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    let m = c.answer(&p, secret(KEYSTORE_PASSWORD));
+    // Not asked, but not silent either (D139): the answer says it is stuck and why.
+    if let FromEngine::Done { message, .. } = &m {
+        assert!(
+            message.contains("The watchdog is off") && message.contains("is stuck"),
+            "{message}"
+        );
+    }
+    let (ok, code, data) = done(m);
     assert_eq!((ok, code.as_str()), (false, "unknown_outcome"));
     let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, pending) = done(c.query(Query::Pending));
     assert_eq!(pending[0]["txHash"], json!(late));
+    // Just sent: not stuck yet by age.
+    assert_eq!(pending[0]["stuck"], json!(false));
     assert_eq!(ledger(&home.0).last().unwrap()["txHash"], json!(late));
     // Not mined yet and its nonce not used: it can still be mined, so clear pending doesn't
     // offer "not paid" for it.
@@ -1707,13 +1717,16 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let stuck = |c: &mut Client, card: &FromEngine| -> (FromEngine, String) {
         c.answer_only(card, secret(KEYSTORE_PASSWORD));
         wait_for(&|p| p.contains("\"hash\""));
-        let base: u128 = cast(&["base-fee", "--rpc-url", url])
-            .trim()
-            .parse()
-            .unwrap();
+        // Just over the highest max fee in the pool, as a real spike would be: a speed-up
+        // then needs about 3x its first fee, inside the default limit (normal, 4x, D139).
+        let pool = cast(&["rpc", "txpool_content", "--rpc-url", url]);
+        let top = (pool.split("\"maxFeePerGas\":\"0x").skip(1))
+            .filter_map(|s| u128::from_str_radix(s.split('"').next()?, 16).ok())
+            .max()
+            .expect("a pending max fee");
         rpc(&[
             "anvil_setNextBlockBaseFeePerGas",
-            &(base * 4 + 10_000_000_000).to_string(),
+            &(top * 3 / 2 + 1).to_string(),
         ]);
         rpc(&["evm_mine"]);
         let p = c.recv();
@@ -1860,6 +1873,36 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     // `"stuck"` with one pending payment goes straight to its card (D135).
     let speed_up =
         |target: &str| json!({"intent": "tx_control", "action": "speed_up", "target": target});
+    // The speed-up limit (D139): economy (2x) is under what this spike needs, so the speed-up
+    // is refused before any card; a cancel is never capped. Lowering it asks no password,
+    // raising it back does.
+    let limit = |l: &str| json!({"intent": "preferences", "speedup_limit": l});
+    let p = c.submit(limit("economy"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let m = c.submit(speed_up("stuck"));
+    let FromEngine::Done { code, message, .. } = &m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(code, "over_limit");
+    assert!(
+        message.contains("economy") && message.contains("cancel it"),
+        "{message}"
+    );
+    let card = c.submit(json!({"intent": "tx_control", "action": "cancel", "target": "stuck"}));
+    assert!(matches!(prompt(&card), Prompt::Approve { .. }), "{card:?}");
+    assert_eq!(done(c.answer(&card, Answer::Cancel)).1, "declined");
+    let p = c.submit(limit("normal"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password),
+        "{p:?}"
+    );
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let card = c.submit(speed_up("stuck"));
     assert_eq!(broadcasts(home, &first), ["original"]);
     let (ok, code, data) = approve(c, &card);
@@ -1888,8 +1931,17 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let base_before = cast(&["base-fee", "--rpc-url", url]);
     rpc(&["evm_setAutomine", "false"]);
     let mut stopped = Vec::new();
-    for _ in 0..2 {
+    for n in 0..2 {
         let p = c.submit(pay1());
+        // The second would queue behind the first: its card says so (D139).
+        let notes = card_notes(&p);
+        assert_eq!(
+            notes
+                .iter()
+                .any(|l| l.contains("1 earlier transaction(s)") && l.contains("still pending")),
+            n == 1,
+            "{notes:?}"
+        );
         let (p, hash) = stuck(c, &p);
         assert_eq!(done(choose(c, &p, "stop")).1, "unknown_outcome");
         stopped.push(hash);

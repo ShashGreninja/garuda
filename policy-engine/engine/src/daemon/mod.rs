@@ -488,11 +488,13 @@ fn run_parsed(
             batch_mode,
             recurring_method,
             watchdog,
+            speedup_limit,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
+            speedup_limit.as_deref(),
         ),
         Request::Declared(Declared::Mandate {
             payer,

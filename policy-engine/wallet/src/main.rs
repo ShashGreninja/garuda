@@ -2385,7 +2385,8 @@ impl App {
                     if !watchdog {
                         self.say(
                             Who::Wallet,
-                            "The watchdog is off: you won't be asked about stuck payments. \
+                            "The watchdog is off: you won't be asked about stuck payments, but \
+                             they are still reported (in /pending, on Home and on the next card). \
                              Turn it on: watchdog on",
                         );
                     }
@@ -5038,7 +5039,12 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
                 gas,
                 total,
-                str_cell(&r["status"]),
+                // Pending for minutes, watchdog on or off (D139).
+                if r["stuck"].as_bool() == Some(true) {
+                    "⚠ stuck".into()
+                } else {
+                    str_cell(&r["status"])
+                },
                 if tags.is_empty() {
                     "-".into()
                 } else {
@@ -6622,6 +6628,23 @@ code: rpc_failed",
         assert_eq!(names, ["/history", "/home", "/help"]);
         assert_eq!(slash_prefix("/ba"), Some("/ba"));
         assert_eq!(slash_prefix("/history 5"), None);
+    }
+
+    /// D139: a payment pending for minutes reads as stuck in `/pending`.
+    #[test]
+    fn pending_rows_mark_the_stuck_ones() {
+        let rows = json!([
+            {"occurredUtc": "2026-11-18T10:00:00Z", "payeeName": "vinay", "amountDisplay": "0.01 ETH",
+             "status": "pending", "stuck": true, "tags": [], "txHash": "0xaa"},
+            {"occurredUtc": "2026-11-18T10:05:00Z", "payeeName": "rahul", "amountDisplay": "0.02 ETH",
+             "status": "pending", "stuck": false, "tags": [], "txHash": "0xbb"},
+        ]);
+        let text: String = show_log(&rows, None)
+            .iter()
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert!(text.contains("⚠ stuck"), "{text}");
+        assert_eq!(text.matches("⚠ stuck").count(), 1, "{text}");
     }
 
     #[test]

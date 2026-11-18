@@ -132,6 +132,11 @@ pub fn run(
     }
     // How each ENS name was resolved, engine-written (D106), before the batching notes.
     card.notes.splice(0..0, ens_lines);
+    // Nonces are mined in order: say so when this payment would queue behind pending ones,
+    // whether or not the watchdog is on (D139).
+    if let Some(line) = queued_behind(&history, ctx.net.chain_id, &payer)? {
+        card.notes.insert(0, line);
+    }
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         sign_all(key, &unsigned)
     })?;
@@ -601,6 +606,43 @@ pub fn approve_choices<T>(
     ))
 }
 
+/// The card line for a payment that would wait behind `payer`'s pending ones on this chain
+/// (D139), counting the ones pending over `watch::STUCK_AGE_SECS` as stuck. None when
+/// nothing from this wallet is pending.
+fn queued_behind(
+    history: &storage::Writer,
+    chain_id: u64,
+    payer: &Payer,
+) -> anyhow::Result<Option<String>> {
+    let mine = |rows: Vec<storage::PendingTx>| -> std::collections::BTreeSet<String> {
+        (rows.into_iter())
+            .filter(|p| {
+                p.payer_address
+                    .eq_ignore_ascii_case(&payer.address.to_string())
+            })
+            .map(|p| p.tx_hash)
+            .collect()
+    };
+    let pending = mine(history.pending(chain_id, 0)?);
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let stuck = mine(history.pending(chain_id, watch::STUCK_AGE_SECS)?).len();
+    Ok(Some(format!(
+        "⚠ {} earlier transaction(s) from \"{}\" are still pending{}: this one is mined only after them. `speed up` or `cancel` a stuck one first, or approve to queue this behind it",
+        pending.len(),
+        payer.name,
+        if stuck > 0 {
+            format!(
+                ", {stuck} of them for over {} minutes",
+                watch::STUCK_AGE_SECS / 60
+            )
+        } else {
+            String::new()
+        }
+    )))
+}
+
 /// The engine user's Foundry keystores: `$HOME/.foundry/keystores`.
 pub fn keystore_dir() -> anyhow::Result<PathBuf> {
     Ok(
@@ -689,6 +731,9 @@ fn publish(
     // What the node said when it refused a broadcast, for the answer (D103).
     let mut refused: Option<String> = None;
     let mut watching = !store.data.watchdog_off;
+    let limit = watch::limit(&store.data);
+    // Why a payment nobody was asked about isn't mined, for the answer (D139).
+    let mut quiet: Vec<String> = Vec::new();
     for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
             for &i in &o.items {
@@ -766,7 +811,7 @@ fn publish(
             &hash,
             &what,
             behind,
-            &mut watching,
+            (&mut watching, limit),
         );
         let receipt = match waited {
             watch::Waited::Mined(r, false) => r,
@@ -788,8 +833,9 @@ fn publish(
                 continue;
             }
             // Left pending on purpose: an unknown outcome must never under-count.
-            watch::Waited::Unknown => {
+            watch::Waited::Unknown(why) => {
                 eprintln!("{hash}: outcome unknown");
+                quiet.extend(why);
                 continue;
             }
         };
@@ -851,11 +897,18 @@ fn publish(
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
     if status.iter().any(|(s, _)| *s == "unknown") {
+        let mut message = "a payment may have gone out; it stays pending until reconciled                            (`speed up <hash>` or `cancel <hash>` if it is stuck)"
+            .to_string();
+        if !quiet.is_empty() {
+            message += &format!(
+                ". The watchdog is off, so you weren't asked: {}. Later payments from \"{}\" wait behind it",
+                quiet.join("; "),
+                payer.name
+            );
+        }
         return Err(Stop {
             code: "unknown_outcome",
-            message: "a payment may have gone out; it stays pending until reconciled \
-                      (`speed up <hash>` or `cancel <hash>` if it is stuck)"
-                .into(),
+            message,
             data,
         });
     }

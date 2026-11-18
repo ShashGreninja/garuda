@@ -23,7 +23,11 @@ fn of(payer: Option<&str>, col: &str) -> String {
     })
 }
 
-/// One row: payments and ETH (in gwei) today, in the last 7 days, and in the 7 days before.
+/// Pending this long counts as stuck, as the engine's `pending` marks it (D139).
+const STUCK_SECS: u64 = 180;
+
+/// One row: payments and ETH (in gwei) today, in the last 7 days, and in the 7 days before;
+/// then how many payments are stuck (pending over `STUCK_SECS`, watchdog on or off).
 pub fn stats_sql(chain_id: u64, payer: Option<&str>) -> String {
     format!(
         "SELECT \
@@ -31,10 +35,12 @@ pub fn stats_sql(chain_id: u64, payer: Option<&str>) -> String {
          COALESCE(SUM(CASE WHEN occurred_at >= unixepoch('now','start of day') THEN amount_gwei END), 0) AS today_gwei, \
          COUNT(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN 1 END) AS week_n, \
          COALESCE(SUM(CASE WHEN occurred_at >= unixepoch('now','-7 days') THEN amount_gwei END), 0) AS week_gwei, \
-         COALESCE(SUM(CASE WHEN occurred_at < unixepoch('now','-7 days') THEN amount_gwei END), 0) AS prev_gwei \
-         FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{} \
+         COALESCE(SUM(CASE WHEN occurred_at < unixepoch('now','-7 days') THEN amount_gwei END), 0) AS prev_gwei, \
+         (SELECT COUNT(*) FROM transactions WHERE status = 'pending' AND chain_id = {chain_id}{who} \
+         AND created_at <= unixepoch('now') - {STUCK_SECS}) AS stuck_n \
+         FROM transactions WHERE {SPENT} AND chain_id = {chain_id}{who} \
          AND occurred_at >= unixepoch('now','-14 days')",
-        of(payer, "payer_wallet_name")
+        who = of(payer, "payer_wallet_name")
     )
 }
 
@@ -286,11 +292,21 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
             std::cmp::Ordering::Less => dim(format!("▼ -{} on the week before", eth(prev - now_w))),
             std::cmp::Ordering::Equal => dim("same as the week before"),
         };
+        let mut today = vec![
+            big(format!("{} sent", eth(count(1)))),
+            dim(payments(count(0))),
+        ];
+        // Shown whether or not the watchdog is on (D139).
+        if count(5) > 0 {
+            today.push(Line::from(Span::styled(
+                format!("⚠ {} stuck: /pending", payments(count(5))),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )));
+        }
         (
-            vec![
-                big(format!("{} sent", eth(count(1)))),
-                dim(payments(count(0))),
-            ],
+            today,
             vec![
                 big(format!("{} sent", eth(now_w))),
                 dim(payments(count(2))),

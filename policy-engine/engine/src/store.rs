@@ -162,6 +162,11 @@ pub struct Data {
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
+    /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
+    /// speed-up or cancel may raise the max fee (2x, 4x or 8x the first send's). Absent is
+    /// normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speedup_limit: Option<String>,
     /// RPC providers the user added (D92); the pinned networks' presets are not saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rpcs: Vec<Rpc>,
