@@ -49,7 +49,7 @@ pub fn parse(json: &str) -> Result<Request> {
         ("assets", assets.len()),
     ];
     let mut payments = Vec::new();
-    for (i, p) in super::payments(&raw.payees, &raw.amounts, &lens)?
+    for (i, p) in super::payments(&raw.payees, &raw.amounts, &[], &lens)?
         .into_iter()
         .enumerate()
     {

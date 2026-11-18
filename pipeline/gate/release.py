@@ -51,6 +51,8 @@ from ..ui import UI
 
 PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
 _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei)?\b", re.IGNORECASE)
+# Tokens the engine pays (policy engine D140). A symbol is grounded only if the user typed it.
+_TOKENS = re.compile(r"\b(usdc)\b", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
@@ -79,6 +81,27 @@ class Released:
     requests: list[dict]   # final requests, or if-items (mode "plan")
     mode: str              # "single" | "parts" | "sequence" | "plan"
     attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
+
+
+def _ground_assets(plains: list[dict], texts: list[str]) -> None:
+    """A token in `assets` must be one the user typed, and a token the user typed must be paid
+    as that token (policy engine D140). Without the second rule "pay alice 10 usdc" with
+    `assets` left out would release 10 ETH: the amount is grounded, the asset is not."""
+    typed = {m.group(1).upper() for t in texts for m in _TOKENS.finditer(TOKEN.sub(" ", t))}
+    paid: set[str] = set()
+    for p in plains:
+        if p.get("intent") not in ("pay", "recurring"):
+            continue
+        for a in p.get("assets") or []:
+            sym = a.upper() if isinstance(a, str) else a
+            if sym != "ETH":
+                if sym not in typed:
+                    raise PipelineError("E_UNGROUNDED", what=f"an asset ({sym})")
+                paid.add(sym)
+    missing = sorted(typed - paid)
+    if missing and any(p.get("intent") == "pay" for p in plains):
+        raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
+                                                      "pays ETH; nothing was sent")
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -132,6 +155,7 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
+        _ground_assets(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)

@@ -277,7 +277,7 @@ mod tests {
     fn several_requests_become_a_sequence_or_parts() {
         let Reply::Sequence(steps) = r(
             r#"{"steps":[
-                {"intent":"directory","changes":[{"change":"payee_add","name":"rahul","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","tx_cap":"5","weekly_cap":null}]},
+                {"intent":"directory","changes":[{"change":"payee_add","name":"rahul","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","tx_cap":"5","usdc_tx_cap":"500","weekly_cap":null}]},
                 {"intent":"pay","payer":null,"payees":["rahul"],"amounts":["2"]}]}"#,
             Some("savings"),
         ) else {

@@ -334,6 +334,7 @@ fn stuck_payment(home: &Path) {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: &[storage::DEFAULT_TAG.to_string()],
+            token: None,
         })
         .unwrap();
     let mut s = store::Store::open(&home.join("state/store.json")).unwrap();
@@ -349,6 +350,7 @@ fn stuck_payment(home: &Path) {
         overridden: false,
         request: None,
         history_id: Some(row),
+        asset: None,
     });
     s.save().unwrap();
 }
@@ -637,7 +639,7 @@ fn daemon_end_to_end() {
 
     // A payee proposal changes nothing until approved, then needs the policy password.
     let add = json!({"intent": "directory", "changes": [
-        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"},
+        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1", "usdc_weekly_cap": "100"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "new1"}
     ]});
@@ -1054,7 +1056,7 @@ fn daemon_end_to_end() {
     let steps = vec![
         Step {
             request: json!({"intent": "directory", "changes": [
-                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
+                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05", "usdc_tx_cap": "50"}
             ]}),
             attachments: vec![],
         },
@@ -1250,11 +1252,119 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    usdc(&mut c, &url, &home.0, payer);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// D140: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
+/// payment is a `transfer` on the token with its own caps; its history row is `erc20` with no
+/// gwei amount, its ledger entry counts only toward USDC, and gas is paid in ETH.
+fn usdc(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    const USDC: &str = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts");
+    let out = Command::new("forge")
+        .args(["inspect", "MockUSDC", "deployedBytecode"])
+        .current_dir(&dir)
+        .output()
+        .expect("running forge");
+    assert!(out.status.success(), "forge inspect MockUSDC failed");
+    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    cast(&["rpc", "anvil_setCode", USDC, &code, "--rpc-url", url]);
+    // Anvil's first account is unlocked: it mints 200 USDC to the wallet (no key involved).
+    cast(&[
+        "send",
+        USDC,
+        "mint(address,uint256)",
+        &payer.to_string(),
+        "200000000",
+        "--from",
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        "--unlocked",
+        "--rpc-url",
+        url,
+    ]);
+    let held = |who: &str| -> U256 {
+        let out = cast(&[
+            "call",
+            USDC,
+            "balanceOf(address)(uint256)",
+            who,
+            "--rpc-url",
+            url,
+        ]);
+        U256::from_str(out.split_whitespace().next().unwrap()).unwrap()
+    };
+    let pay = |payees: &[&str], amounts: &[&str], assets: &[&str]| json!({"intent": "pay", "payer": "savings", "payees": payees, "amounts": amounts, "assets": assets});
+    let (_, _, s) = done(c.submit(json!({"intent": "status", "sections": ["wallets"]})));
+    assert_eq!(s["wallets"][0]["balances"]["USDC"], "200", "{s}");
+
+    // 5 USDC to vinay: the card is in USDC with vinay's USDC cap, gas in ETH.
+    let eth_before = balance(url, &payer.to_string());
+    let p = c.submit(pay(&["vinay"], &["5"], &["USDC"]));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(card.payments[0].asset, "USDC");
+    assert_eq!(card.payments[0].amount_eth, "5");
+    assert_eq!(card.payments[0].weekly_cap_eth.as_deref(), Some("100"));
+    assert_eq!(card.total_eth, "0");
+    assert_eq!(
+        (card.tokens[0].asset.as_str(), card.tokens[0].total.as_str()),
+        ("USDC", "5")
+    );
+    assert!(card.notes.iter().any(|n| n.contains("Gas is paid in ETH")));
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["txs"][0]["status"], "sent");
+    assert_eq!(held(VINAY), U256::from(5_000_000u64));
+    assert_eq!(held(&payer.to_string()), U256::from(195_000_000u64));
+    assert!(
+        balance(url, &payer.to_string()) < eth_before,
+        "gas came out of ETH"
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM transactions WHERE asset_type = 'erc20' AND token_symbol = 'USDC' \
+             AND amount_atomic = '5000000' AND amount_gwei IS NULL AND status = 'sent'"
+        ),
+        1
+    );
+    let e = ledger(home).last().cloned().unwrap();
+    assert_eq!(
+        (e["asset"].as_str(), e["status"].as_str()),
+        (Some("USDC"), Some("sent"))
+    );
+    let (_, _, rows) = done(c.query(log(None)));
+    assert_eq!(rows[0]["amountDisplay"], "5 USDC", "{rows}");
+
+    // Over vinay's 100 USDC weekly cap: the policy password, like ETH; cancelled here.
+    let p = c.submit(pay(&["vinay"], &["96"], &["USDC"]));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // More USDC than the wallet holds: refused before any card.
+    let (_, code, _) = done(c.submit(pay(&[dave], &["500"], &["USDC"])));
+    assert_eq!(code, "preflight_failed");
+    // 7 decimals is not a USDC amount.
+    let (_, code, _) = done(c.submit(pay(&[dave], &["0.0000001"], &["USDC"])));
+    assert_eq!(code, "bad_request");
+
+    // ETH and USDC in one request: one card, one transaction each, no batching prompt.
+    let p = c.submit(pay(&[dave, carol], &["0.001", "1.5"], &["ETH", "USDC"]));
+    assert!(
+        card_notes(&p).iter().any(|n| n.contains("own transaction")),
+        "{p:?}"
+    );
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_ne!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
+    assert_eq!(held(carol), U256::from(1_500_000u64));
 }
 
 /// The `request` intent: names it can't resolve and a request to the wallet itself are

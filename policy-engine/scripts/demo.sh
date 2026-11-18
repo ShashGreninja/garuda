@@ -53,6 +53,12 @@ if [ "$NET" = anvil ]; then
     KEYSTORE=$(ls "$DEMO/mine"/*)
     ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
     cast rpc anvil_setBalance "$ADDRESS" 0x56bc75e2d63100000 --rpc-url http://127.0.0.1:8545 >/dev/null # 100 ETH
+    # A mock USDC at the address the engine pins for USDC, and 1000 of it for the demo wallet
+    # (D140). Anvil's first account is unlocked, so no key is involved.
+    USDC=0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238
+    CODE=$(cd "$HERE/contracts" && forge inspect MockUSDC deployedBytecode)
+    cast rpc anvil_setCode "$USDC" "$CODE" --rpc-url http://127.0.0.1:8545 >/dev/null
+    cast send "$USDC" "mint(address,uint256)" "$ADDRESS" 1000000000         --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --unlocked         --rpc-url http://127.0.0.1:8545 >/dev/null
 else
     : "${KEYSTORE:?set KEYSTORE to a Foundry keystore funded on $NET, e.g. ~/.foundry/keystores/me}"
     [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE" >&2; exit 1; }
@@ -83,7 +89,9 @@ qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth o
                                     anshika); approve. Then /pay anshika 0.01 again: travel, linked
  5. /pay parth 0.06                 over both of parth's caps: the policy password is asked
  6. /link rahul to food             a confirm, no password;  /unlink rahul
- 7. /swap 0.1 eth to usdc           not supported yet (declared);  /rate eth usdc  likewise
+ 7. /pay rahul 5 usdc               USDC (D140): the card shows USDC and its own caps, gas in ETH
+    /balance                        the wallet's ETH and USDC
+    /swap 0.1 eth to usdc           not supported yet (declared);  /rate eth usdc  likewise
  8. /status & pay rahul 0.01 & swap 0.1 eth to usdc
                                     three separate requests from one prompt (meta 200-202)
  9. /recent                         your last prompts with their metadata, never results

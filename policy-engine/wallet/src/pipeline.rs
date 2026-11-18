@@ -190,7 +190,7 @@ pub const TOPICS: &[Topic] = &[
                 "your requests; mark request 3 paid, cancel request 3",
             ),
             (
-                "add payee rahul 0x… tx cap 5; pay rahul 2",
+                "add payee rahul 0x… tx cap 5 eth 500 usdc; pay rahul 2",
                 "several steps, in order (; or then)",
             ),
         ],
@@ -217,7 +217,10 @@ pub const TOPICS: &[Topic] = &[
         "contacts",
         "payees, caps and tags",
         &[
-            ("add payee vinay 0x… [weekly cap 0.5]", "save a payee"),
+            (
+                "add payee vinay 0x… [weekly cap 0.5 eth 500 usdc]",
+                "save a payee (a cap is set in ETH and USDC together)",
+            ),
             ("set vinay tx cap 0.1", "change a cap (none removes it)"),
             ("remove payee vinay", "forget a payee"),
             ("add tag rent / remove tag rent", "manage tags"),
@@ -526,22 +529,41 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
                 "address"
             };
             let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
-            if let Some(c) = after(&w, &["weekly", "cap"]) {
-                change["weekly_cap"] = json!(c);
-            }
-            if let Some(c) = after(&w, &["tx", "cap"]) {
-                change["tx_cap"] = json!(c);
+            // `weekly cap 0.5 eth 500 usdc`: a cap is set in ETH and USDC together (D140).
+            for kind in ["weekly", "tx"] {
+                if let Some(c) = after(&w, &[kind, "cap"]) {
+                    change[format!("{kind}_cap")] = json!(c.trim_end_matches("eth"));
+                }
+                if let Some(u) = usdc_cap(&w, kind) {
+                    change[format!("usdc_{kind}_cap")] = json!(u);
+                }
             }
             directory(change)
         }
         ["set", name, kind @ ("weekly" | "tx"), "cap", rest @ ..] => {
             let value = rest.iter().find(|t| **t != "to");
+            let mut change = json!({"change": "payee_set_cap", "name": name});
             match value {
-                Some(v) => directory(
-                    json!({"change": "payee_set_cap", "name": name, format!("{kind}_cap"): v}),
-                ),
-                None => Reply::Chat("Set it to what? An amount in ETH, or none.".into()),
+                // Removing takes both, as they are set together (D140).
+                Some(&"none") => {
+                    change[format!("{kind}_cap")] = json!("none");
+                    change[format!("usdc_{kind}_cap")] = json!("none");
+                }
+                Some(v) if usdc_amount(v).is_none() && rest.get(1) != Some(&"usdc") => {
+                    change[format!("{kind}_cap")] = json!(v.trim_end_matches("eth"));
+                }
+                Some(_) => {}
+                None => {
+                    return Reply::Chat(
+                        "Set it to what? Amounts in ETH and USDC (0.5 eth 500 usdc), or none."
+                            .into(),
+                    );
+                }
             }
+            if let Some(u) = usdc_cap(&w, kind) {
+                change[format!("usdc_{kind}_cap")] = json!(u);
+            }
+            directory(change)
         }
         ["remove", "payee", name] => directory(json!({"change": "payee_remove", "name": name})),
         ["add", "tag", name] => directory(json!({"change": "tag_add", "name": name})),
@@ -907,10 +929,33 @@ fn eth_amount(t: &str) -> Option<&str> {
     is_amount(amount).then_some(amount)
 }
 
-/// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`.
+/// The USDC amount typed in a `<kind> cap ...` phrase (D140): `5 usdc` or `5usdc`, before
+/// the next `tx`/`weekly` phrase.
+fn usdc_cap<'a>(w: &[&'a str], kind: &str) -> Option<&'a str> {
+    let start = w.windows(2).position(|p| p == [kind, "cap"])? + 2;
+    let rest = &w[start..];
+    let end = (rest.iter())
+        .position(|t| matches!(*t, "tx" | "weekly"))
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
+    rest.iter().enumerate().find_map(|(i, t)| {
+        usdc_amount(t).or_else(|| (rest.get(i + 1) == Some(&"usdc") && is_amount(t)).then_some(*t))
+    })
+}
+
+/// `5usdc` -> `5` (D140).
+fn usdc_amount(t: &str) -> Option<&str> {
+    t.strip_suffix("usdc").filter(|a| is_amount(a))
+}
+
+/// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`; with
+/// `usdc` after the amount (`pay vinay 5 usdc`), one payee in USDC (D140).
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
+    if let Some(r) = pay_usdc(w, default_payer) {
+        return r;
+    }
     let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
-        return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
+        return Reply::Chat("How much? Say it in ETH, like 0.01, or in USDC, like 5 usdc.".into());
     };
     let payer = after(w, &["from"]).or(default_payer);
     // Several payees: "pay vinay 0.01 and rahul 0.02", name then amount each time.
@@ -955,6 +1000,33 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
             &tags(w),
         )),
     }
+}
+
+/// `pay vinay 5 usdc [from savings]` or `pay 5 usdc to vinay`: one payee in USDC (D140).
+/// `None` when the words don't name USDC.
+fn pay_usdc(w: &[&str], default_payer: Option<&str>) -> Option<Reply> {
+    let amount = w.iter().enumerate().find_map(|(i, t)| {
+        usdc_amount(t).or_else(|| (w.get(i + 1) == Some(&"usdc") && is_amount(t)).then_some(*t))
+    })?;
+    let payer = after(w, &["from"]).or(default_payer);
+    let payee = after(w, &["to"]).or_else(|| {
+        w.iter()
+            .take_while(|t| **t != "from")
+            .find(|t| {
+                !is_amount(t) && usdc_amount(t).is_none() && !matches!(**t, "usdc" | "to" | "tag")
+            })
+            .copied()
+    });
+    Some(match (payee, payer) {
+        (None, _) => Reply::Chat("Pay whom?".into()),
+        (_, None) => Reply::Chat(
+            "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
+        ),
+        (Some(payee), Some(payer)) => Reply::Submit(with_tags(
+            json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount], "assets": ["USDC"]}),
+            &tags(w),
+        )),
+    })
 }
 
 /// `request 0.5 eth from alice [into savings]`: ask someone to pay the user. The wallet is
@@ -1177,13 +1249,13 @@ mod tests {
                 json!({"intent":"pay","payer":"rent","payees":["vinay"],"amounts":["0.5"]}),
             ),
             (
-                "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5",
+                "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5 eth 500 usdc",
                 json!({"intent":"directory","changes":[{"change":"payee_add","name":"vinay",
-                    "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5"}]}),
+                    "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5","usdc_weekly_cap":"500"}]}),
             ),
             (
                 "set vinay tx cap to none",
-                json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none"}]}),
+                json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none","usdc_tx_cap":"none"}]}),
             ),
             (
                 "remove payee vinay",
@@ -1215,9 +1287,9 @@ mod tests {
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
             ),
             (
-                "add payee alice Alice.eth weekly cap 1",
+                "add payee alice Alice.eth weekly cap 1 eth 2000usdc",
                 json!({"intent":"directory","changes":[{"change":"payee_add","name":"alice",
-                    "ens":"Alice.eth","weekly_cap":"1"}]}),
+                    "ens":"Alice.eth","weekly_cap":"1","usdc_weekly_cap":"2000"}]}),
             ),
             (
                 "pay alice.eth 0.01",
@@ -1323,7 +1395,7 @@ mod tests {
     #[test]
     fn one_prompt_can_hold_several_requests() {
         let Reply::Sequence(steps) = interpret(
-            "add payee rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC tx cap 5 then pay rahul 2",
+            "add payee rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC tx cap 5 eth 500 usdc then pay rahul 2",
             Some("savings"),
         ) else {
             panic!()
@@ -1433,6 +1505,21 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
+        // D140: USDC after the amount, attached or not, in either order.
+        for typed in [
+            "pay vinay 5 usdc",
+            "pay 5usdc to vinay",
+            "pay vinay 5 USDC from savings",
+        ] {
+            assert_eq!(
+                interpret(typed, Some("savings")),
+                Reply::Submit(
+                    json!({"intent": "pay", "payer": "savings", "payees": ["vinay"],
+                    "amounts": ["5"], "assets": ["USDC"]})
+                ),
+                "{typed}"
+            );
+        }
         for cmd in [
             "allow reads",
             "Set Password",

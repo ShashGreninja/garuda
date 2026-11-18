@@ -96,6 +96,32 @@ def test_gwei_conversion_counts_as_typed():
     assert not ui.asked
 
 
+def test_usdc_is_released_when_the_user_typed_it():
+    """Policy engine D140: a USDC payment keeps its amount in USDC."""
+    rel, ui = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10 usdc")
+    assert not ui.asked
+    assert rel.requests[0]["assets"] == ["USDC"] and rel.requests[0]["amounts"] == ["10"]
+
+
+def test_usdc_typed_but_paid_as_eth_is_refused():
+    """The gap D140 closes: the amount is grounded, so 10 ETH would have gone out."""
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "pay alice 10 usdc")
+    assert e.value.code == "E_PLAN_REJECTED"
+
+
+def test_usdc_the_user_never_typed_is_refused():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_usdc_amount_has_at_most_six_decimals():
+    """Refused at the interpreter's line check, before the gate."""
+    result = interp('pay(payees=["alice"], amounts=["0.0000001"], assets=["USDC"])')
+    assert not result["ok"] and "6 decimals" in str(result)
+
+
 def test_document_values_need_the_users_yes():
     script = 'd = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\npay(payees=[i.payee], amounts=[i.amount])'
     ui = ScriptedUI(confirms=[True])

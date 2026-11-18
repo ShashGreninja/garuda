@@ -24,7 +24,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
 | Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
 | Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel` | A hash only through the typed command: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
-| Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
+| Pay in USDC | Live | `pay.assets[]`; typed `pay vinay 5 usdc` | Sepolia (Circle's test USDC) and anvil (a mock); one transaction per payment; its own caps, set with the ETH ones (D140). Other tokens, recurring and batching in USDC: `tobeadded.md` |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
 | See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
