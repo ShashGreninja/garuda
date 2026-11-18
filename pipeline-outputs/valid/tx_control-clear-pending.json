@@ -1,0 +1,5 @@
+{
+  "intent": "tx_control",
+  "requested_at": 1794571200,
+  "action": "clear_pending"
+}
