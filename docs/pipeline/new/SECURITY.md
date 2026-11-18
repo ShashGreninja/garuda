@@ -24,7 +24,7 @@
 | The Q-LLM never sees the request | extractor builds its own message | `test_invoice_document_flow` |
 | The program can't run arbitrary code | AST subset, our own evaluator | `interpreter/test_runtime.py::test_rejected_constructs` |
 | Document content can't choose which requests are made | no branching / filtering / indexing on untrusted | `test_branching_on_document_content_is_refused`, `test_filtering_...` |
-| Document values never land in sensitive fields | `never` policy, e.g. every `config` field | `gate/test_release.py::test_document_value_cant_become_a_saved_payee_address` |
+| Document values never land in sensitive fields | `never` policy, e.g. every field of `directory`, `settings`, `preferences`, `mandate`, `deposit` and `tx_control` (D65) | `gate/test_release.py::test_document_value_cant_become_a_saved_payee_address` |
 | Document values for payees/amounts need the user's yes | `confirm` policy | `test_document_values_need_the_users_yes`, `flows::test_injected_document_values_still_need_a_yes` |
 | Fields of different records never mix | pick groups | `test_pick_one_record_when_the_document_states_several` |
 | The P-LLM can't invent payees, addresses, wallets, hashes | literal grounding | `gate/test_release.py` (`test_invented_raw_address_is_refused`, …) |

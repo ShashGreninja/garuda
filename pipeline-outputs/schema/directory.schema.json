@@ -320,6 +320,7 @@
     }
   },
   "additionalProperties": false,
+  "description": "Saved payees and tags (PIPELINE-OUTPUT 3.2; `config` before policy engine D135).",
   "properties": {
     "changes": {
       "items": {
@@ -377,7 +378,7 @@
       "type": "array"
     },
     "intent": {
-      "const": "config",
+      "const": "directory",
       "title": "Intent",
       "type": "string"
     },
@@ -439,6 +440,6 @@
     "intent",
     "changes"
   ],
-  "title": "ConfigOutput",
+  "title": "DirectoryOutput",
   "type": "object"
 }

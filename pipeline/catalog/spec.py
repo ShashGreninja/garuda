@@ -77,40 +77,48 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("align_days", "free", "batch_payer only: 0-31", required=False),
         FieldSpec("skip_missed", "free", "batch_payer only: bool", required=False),
     ), 'recurring(payees=["netflix"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.01"])', payer=True),
-    IntentSpec("config", "action", "live", "Change saved payees and tags (user approves; some need the policy password).", (
-        FieldSpec("changes", "config", "list of change objects (below)", many=True),
-    ), 'config(changes=[{"change": "payee_add", "name": "vinay", "address": "<ADDR_1>", "weekly_cap": "0.5"}])'),
+    IntentSpec("directory", "action", "live", "Change saved payees and tags (user approves; some need the policy password).", (
+        FieldSpec("changes", "directory", "list of change objects (below)", many=True),
+    ), 'directory(changes=[{"change": "payee_add", "name": "vinay", "address": "<ADDR_1>", "weekly_cap": "0.5"}])'),
     IntentSpec("swap", "action", "parsed", "Swap one asset for another.", (
         _PAYER,
         FieldSpec("sell", "free", "asset symbol, e.g. ETH"), FieldSpec("buy", "free", "asset symbol, e.g. USDC"),
         FieldSpec("exact", "free", "\"sell\": amount is what is sold; \"buy\": what is bought"),
         FieldSpec("amount", "amount", "decimal string"),
     ), 'swap(sell="ETH", buy="USDC", exact="sell", amount="0.1")', payer=True),
-    IntentSpec("mandate", "action", "parsed", "Pause, resume, cancel or revoke recurring payments.", (
+    # mandate, deposit, tx_control, settings, preferences: every field `never` (pipeline D65): a value
+    # read from a document can't pick which mandate, how much deposit, which payment or which setting.
+    IntentSpec("mandate", "action", "live", "Pause, resume, cancel or revoke recurring payments.", (
         _PAYER,
         FieldSpec("action", "free", "\"pause\", \"resume\", \"cancel\" or \"revoke\" (revoke ends all; no mandates)"),
-        FieldSpec("mandates", "payee", "payee names, or \"#<id>\" the user typed", required=False, many=True),
+        FieldSpec("mandates", "payee", "payee names, ENS names or <ADDR_n> tokens, or \"#<id>\" the user typed", required=False, many=True),
         FieldSpec("pay_missed", "free", "resume only: bool", required=False),
     ), 'mandate(action="pause", mandates=["netflix"])', payer=True),
-    IntentSpec("deposit", "action", "parsed", "Fund or withdraw the recurring-payment deposit.", (
+    IntentSpec("deposit", "action", "live", "Fund or withdraw the recurring-payment deposit, or rotate its "
+               "executor key.", (
         _PAYER,
-        FieldSpec("action", "free", "\"fund\" or \"withdraw\""),
+        FieldSpec("action", "free", "\"fund\", \"withdraw\" or \"rotate\" (a new executor key; no other field)"),
         FieldSpec("deposit", "amount", "fund: ETH for payments", required=False),
         FieldSpec("gas", "amount", "fund: ETH for gas", required=False),
         FieldSpec("amount", "amount", "withdraw: ETH or \"all\"", required=False),
         FieldSpec("sweep_gas", "free", "withdraw: bool", required=False),
     ), 'deposit(action="fund", deposit="0.1", gas="0.01")', payer=True),
-    IntentSpec("tx_control", "action", "parsed", "Speed up or cancel a stuck payment.", (
-        FieldSpec("action", "free", "\"speed_up\" or \"cancel\""),
-        FieldSpec("target", "typed", "\"stuck\" (the engine lists them) or a 0x tx hash the user typed"),
+    IntentSpec("tx_control", "action", "live", "Speed up or cancel a stuck payment, or clear the pending "
+               "list (clear_pending: the engine settles what the chain answers and asks about the rest).", (
+        FieldSpec("action", "free", "\"speed_up\", \"cancel\" or \"clear_pending\""),
+        FieldSpec("target", "typed", "speed_up/cancel only: \"stuck\" (the engine lists them) or a 0x tx hash "
+                  "the user typed", required=False),
     ), 'tx_control(action="speed_up", target="stuck")'),
-    IntentSpec("network", "action", "live", "Switch the test network or manage its RPC providers. Ask for it on its "
-               "own: it can't follow a config change in one request.", (
-        FieldSpec("action", "free", "\"use\", \"add_rpc\" or \"remove_rpc\""),
+    IntentSpec("network", "action", "live", "Switch the test network, manage its RPC providers, or calibrate "
+               "(measure the active network's gas; takes minutes). Ask for it on its own: it can't follow a "
+               "directory change in one request.", (
+        FieldSpec("action", "free", "\"use\", \"add_rpc\", \"remove_rpc\" or \"calibrate\" (the active network; "
+                  "no rpc or url)"),
         FieldSpec("network", "free", " / ".join(NETWORKS)),
         FieldSpec("rpc", "typed", "provider name from CONTEXT networks (required for add_rpc and remove_rpc; with use, "
                   "switches through it)", required=False),
-        FieldSpec("url", "typed", "add_rpc only: http(s) URL the user typed", required=False),
+        FieldSpec("url", "typed", "add_rpc only: the URL the user typed, as its $webN handle (or as typed if "
+                  "it is not a handle)", required=False),
     ), 'network(action="use", network="sepolia")'),
     IntentSpec("request", "action", "live", "Ask someone to pay the user (\"request 0.5 from alice\", \"invoice bob\"), "
                "or close such a request: action mark_paid (\"alice paid me\") or cancel. Nothing is sent.", (
@@ -129,6 +137,17 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("action", "free", "\"add\" (the only one)"),
         FieldSpec("name", "typed", "the new wallet's name the user typed (no spaces); never a file or path"),
     ), 'wallet(action="add", name="travel")'),
+    IntentSpec("settings", "action", "live", "Change the policy password or turn pipeline reads on or off. The "
+               "engine asks for any password itself. Must be the ONLY request in the program: never with "
+               "another call, in a sequence or in an if.", (
+        FieldSpec("action", "free", "\"change_password\", \"allow_reads\" or \"deny_reads\""),
+    ), 'settings(action="allow_reads")'),
+    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog "
+               "(at least one). May share a program with other requests.", (
+        FieldSpec("batch_mode", "free", "\"A\", \"B\", \"B.1\", \"B.2\" or \"ask\" (clears it)", required=False),
+        FieldSpec("recurring_method", "free", "\"7702\", \"batch_payer\" or \"ask\" (clears it)", required=False),
+        FieldSpec("watchdog", "free", "bool: watch for stuck payments", required=False),
+    ), 'preferences(batch_mode="B.1")'),
     IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),
         FieldSpec("payees", "payee", "narrow per-payee sections (and requests) to these names, ENS names or <ADDR_n>", required=False, many=True),
@@ -151,8 +170,8 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 
-# `config` change objects: field -> kind, checked by the gate like an intent field.
-CONFIG_CHANGE_FIELDS: dict[str, dict[str, str]] = {
+# `directory` change objects: field -> kind, checked by the gate like an intent field.
+DIRECTORY_CHANGE_FIELDS: dict[str, dict[str, str]] = {
     "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
     "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
     "payee_remove": {"name": "payee"},
@@ -231,8 +250,8 @@ def render(available_only: bool = True) -> str:
             lst = " [list]" if f.many else ""
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
         out.append(f"    e.g. {s.example}")
-    out.append("  config change objects: " + "; ".join(
-        f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in CONFIG_CHANGE_FIELDS.items()))
+    out.append("  directory change objects: " + "; ".join(
+        f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
     out.append("")
@@ -258,4 +277,4 @@ def render(available_only: bool = True) -> str:
     return "\n".join(out)
 
 
-__all__ = ["CONDITION_ARGS", "CONFIG_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]
+__all__ = ["CONDITION_ARGS", "DIRECTORY_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]

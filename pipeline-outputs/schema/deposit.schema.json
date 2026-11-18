@@ -4,7 +4,8 @@
     "action": {
       "enum": [
         "fund",
-        "withdraw"
+        "withdraw",
+        "rotate"
       ],
       "title": "Action",
       "type": "string"

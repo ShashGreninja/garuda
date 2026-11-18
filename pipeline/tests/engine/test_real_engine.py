@@ -52,7 +52,7 @@ def submit(sock_path: str, request: dict) -> Done:
             f.write(json.dumps(msg).encode() + b"\n")
             f.flush()
 
-        send({"type": "hello", "id": "t0", "version": 1})
+        send({"type": "hello", "id": "t0", "version": 2})
         assert json.loads(f.readline())["type"] == "ready"
         send({"type": "submit", "id": "t1", "request": request})
         while True:
@@ -69,12 +69,14 @@ def test_every_intent_passes_the_real_parser(engine, path):
     data["requested_at"] = int(time.time())
     req = dump(parse_output(data))
     done = submit(engine, req)
-    # bad_request after parsing: the store is empty, so a change naming a saved payee can't apply.
+    # bad_request after parsing: the store is empty, so a change naming a saved payee or tag
+    # can't apply, and the test engine runs on anvil, so calibrating another network is refused.
     if done.code == "bad_request":
-        assert done.message.startswith("no payee called"), done.message
+        assert done.message.startswith(("no payee called", "there is no tag", "calibrate measures the active network")), done.message
     else:
         # not_found: a `network` naming a provider the empty store doesn't have.
-        assert done.code in ("unknown_payer", "refused", "unsupported", "declined", "not_found"), done
+        # no_password: a `settings` change with no policy password set. ok: an empty clear_pending.
+        assert done.code in ("unknown_payer", "refused", "unsupported", "declined", "not_found", "no_password", "ok"), done
 
 
 def test_stale_request_is_refused_by_the_engine(engine):

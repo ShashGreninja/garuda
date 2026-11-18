@@ -37,7 +37,7 @@ Plain code between the interpreter and the engine. Input: the interpreter's JSON
    | 700 | the user's question (reads) |
 
 6. **Final check.** `intents.parse_output` → `dump`; a failure is `E_PAYLOAD_INVALID`.
-7. **Mode.** Any request inside a condition: `plan`, whose items are requests and `{"if": {...}, "then": [items], "else": [items]}` in program order (PIPELINE-STDIO `reply`; the wallet reads the value and runs one branch). Otherwise one request: `single`. A `config` followed by anything: `sequence` (one lock; the payee exists before the payment); a `network` request in it is refused (`E_PLAN_REJECTED`), as the engine refuses it as a step. Otherwise `parts` (one `submit` each).
+7. **Mode.** Any request inside a condition: `plan`, whose items are requests and `{"if": {...}, "then": [items], "else": [items]}` in program order (PIPELINE-STDIO `reply`; the wallet reads the value and runs one branch). Otherwise one request: `single`. A `directory` followed by anything: `sequence` (one lock; the payee exists before the payment); a `network` request in it is refused (`E_PLAN_REJECTED`), as the engine refuses it as a step. Otherwise `parts` (one `submit` each). A `settings` request with any other request, in any mode or branch, is refused first (`_settings_alone`, `E_PLAN_REJECTED`), the detail naming the change and saying to send it on its own (D65).
 8. **Attachments.** A top-level `pay` that used an attached file carries its handle (`$docN`); web pages and pastes have no file. A `pay` inside a plan branch carries none (the `attach` map indexes top-level items only).
 
 ## What the gate does not do

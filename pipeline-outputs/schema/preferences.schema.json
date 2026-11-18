@@ -1,0 +1,117 @@
+{
+  "additionalProperties": false,
+  "description": "PIPELINE-OUTPUT 3.7: saved defaults; an absent field stays as it is.",
+  "properties": {
+    "batch_mode": {
+      "anyOf": [
+        {
+          "enum": [
+            "A",
+            "B",
+            "B.1",
+            "B.2",
+            "ask"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Batch Mode"
+    },
+    "intent": {
+      "const": "preferences",
+      "title": "Intent",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "recurring_method": {
+      "anyOf": [
+        {
+          "enum": [
+            "7702",
+            "batch_payer",
+            "ask"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Recurring Method"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    },
+    "watchdog": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Watchdog"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent"
+  ],
+  "title": "PreferencesOutput",
+  "type": "object"
+}

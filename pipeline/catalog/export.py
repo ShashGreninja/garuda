@@ -27,10 +27,14 @@ def main(argv: list[str]) -> int:
     if "--check" in argv:
         stale = [n for n, text in files.items()
                  if not (SCHEMA_DIR / n).is_file() or (SCHEMA_DIR / n).read_text(encoding="utf-8") != text]
+        stale += [p.name for p in SCHEMA_DIR.glob("*.schema.json") if p.name not in files]
         for n in stale:
             print(f"stale: pipeline-outputs/schema/{n}")
         return 1 if stale else 0
     SCHEMA_DIR.mkdir(parents=True, exist_ok=True)
+    for p in SCHEMA_DIR.glob("*.schema.json"):
+        if p.name not in files:
+            p.unlink()   # an intent that is gone (config, D135)
     for n, text in files.items():
         (SCHEMA_DIR / n).write_text(text, encoding="utf-8")
     print(f"wrote {len(files)} schemas to pipeline-outputs/schema/")
