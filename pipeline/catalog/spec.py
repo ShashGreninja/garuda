@@ -166,9 +166,9 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "parsed", "Exchange rate between two assets.", (
-        FieldSpec("base", "free", "asset symbol"), FieldSpec("quote", "free", "asset symbol"),
-        FieldSpec("amount", "amount", "amount of base, default 1", required=False),
+    IntentSpec("rate", "read", "live", "Effective rate (pool fee and price impact included, indicative, testnet) between two assets, ETH and USDC only today.", (
+        FieldSpec("base", "free", "asset symbol: ETH or USDC"), FieldSpec("quote", "free", "asset symbol: ETH or USDC"),
+        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 

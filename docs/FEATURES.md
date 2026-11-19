@@ -82,8 +82,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Declared | `rate` intent | Planned: Uniswap v3 QuoterV2 on Sepolia through `cast call` |
-| Exchange rate (pipeline side) | Planned | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing in the pipeline calls it yet. May travel as meta 5xx |
+| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D136) |
+| Exchange rate (old pipeline helper) | Superseded | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing calls it. The engine's `rate` replaces it (pipeline D66) |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC

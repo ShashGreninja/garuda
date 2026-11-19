@@ -104,9 +104,16 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
         }
         "rate" => {
             let r: Rate = serde_json::from_str(json)?;
+            let (base, quote) = (
+                super::asset(&r.base).context("base")?,
+                super::asset(&r.quote).context("quote")?,
+            );
+            if base == quote {
+                bail!("base and quote are both {base}");
+            }
             ReadRequest::Rate {
-                base: super::asset(&r.base).context("base")?,
-                quote: super::asset(&r.quote).context("quote")?,
+                base,
+                quote,
                 amount: r
                     .amount
                     .as_deref()

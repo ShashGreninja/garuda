@@ -625,6 +625,8 @@ class RateOutput(_Envelope):
         _at("quote", check_asset, self.quote)
         if self.amount is not None:
             _at("amount", check_amount, self.amount)
+        if self.base == self.quote:
+            raise ValueError("base and quote are the same asset")
         return self
 
 
