@@ -353,7 +353,11 @@ pub struct Card {
     pub payer_address: String,
     pub balance_eth: String,
     pub payments: Vec<CardPayment>,
+    /// The ETH payments only; tokens are in `tokens`.
     pub total_eth: String,
+    /// Per token paid on this card (D140): its total and the wallet's balance of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<CardToken>,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
     /// Every active tag, for the user to pick from when changing a payment's tag (D91;
@@ -367,6 +371,19 @@ pub struct Card {
     pub notes: Vec<String>,
 }
 
+/// One token on a card (D140), as exact decimals in the token's units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardToken {
+    pub asset: String,
+    pub total: String,
+    pub balance: String,
+}
+
+fn eth_symbol() -> String {
+    "ETH".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardPayment {
@@ -374,6 +391,10 @@ pub struct CardPayment {
     pub payee_address: String,
     /// In the saved payee list.
     pub saved: bool,
+    /// What the payment moves (D140): `ETH` or a token's symbol. `amount_eth`, the caps and
+    /// `week_total_eth` are in this asset, despite their names; gas is always ETH.
+    #[serde(default = "eth_symbol")]
+    pub asset: String,
     pub amount_eth: String,
     pub tx_cap_eth: Option<String>,
     pub weekly_cap_eth: Option<String>,

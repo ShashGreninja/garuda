@@ -195,8 +195,8 @@ A `directory` request (named `config` before D135; the old name is refused as an
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
-| `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`. With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
-| `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
+| `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`, optional `usdc_tx_cap`, optional `usdc_weekly_cap` (in USDC, policy engine D140; each USDC cap is given exactly when the ETH cap of the same kind is, else `bad_request`). With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
+| `payee_set_cap` | `name`, then any of `tx_cap`, `weekly_cap`, `usdc_tx_cap`, `usdc_weekly_cap` (at least one; USDC ones in USDC). `"none"` removes that cap; leaving a field out keeps the cap as it is. After the change each cap kind must be set in both ETH and USDC or in neither (D140), else `bad_request` | When any cap goes up or is removed |
 | `payee_remove` | `name` | When the payee has a cap |
 | `tag_add` | `name` | Never |
 | `tag_link` | `payee` (name or address), `tag` (existing, or added earlier in the same request) | Never. The payee's payments default to that tag on the card (3.3) |
@@ -211,7 +211,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | Field | Element type | Rules |
 |---|---|---|
 | `tags` | string or null | Optional parallel list (2.4): the pipeline's suggested category per payment, a name under section 1's name rules, or `null` for none. Absent = no suggestions. |
-| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. Any asset other than ETH is answered `unsupported` until tokens land. |
+| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. On `pay`, `ETH` and `USDC` are paid (policy engine D140): each `amounts[i]` is in its own asset (USDC: at most 6 decimals), USDC only where the engine pins its contract (Sepolia, anvil; elsewhere `unsupported`), and a request with any USDC payment goes out one transaction per payment (no batching). Any other symbol, and any asset other than ETH on `recurring`, is answered `unsupported`. |
 
 **The card decides the tag, not the payload (D91).** Each payment's default is: the tag the payee is linked to (`tag_link`), else the suggestion, marked **new** if no such tag exists, else `uncategorized`. When the suggestion differs from the default, the card shows `suggested: <name>`, labelled as a suggestion. The user can switch any payment's tag on the card (an existing tag or a new name) and tick **link this payee**. New tags and links are written only when the card is approved; a decline writes nothing. `done.data.txs[]` reports each payment's `tag` and `tag_source` (`linked`, `suggested`, `created`, `chosen`, `none`). `unknown_tag` is returned only for a `directory` `tag_link` to a tag that doesn't exist; `history` filters never return it.
 
@@ -223,7 +223,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 
 | Section | Content |
 |---|---|
-| `wallets` | `[{name, address, balance_eth}]`; `balance_eth` read from the chain (`null` if the call fails) |
+| `wallets` | `[{name, address, balance_eth, balances}]`; `balance_eth` read from the chain (`null` if the call fails); `balances` is `{symbol: amount}` for each token pinned on the active network (`{"USDC": "95.5"}`, D140), a failed read left out |
 | `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week |
 | `mandates`, `deposits` | As `query mandates` |
 | `pending` | As `query pending` |

@@ -292,6 +292,23 @@ fn recent(conn: &Connection, limit: u32) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
+/// `{symbol: amount}` for each token pinned on `net` (D140), as exact decimals; a read that
+/// fails is left out rather than shown as 0.
+fn token_balances(net: &crate::types::Network, holder: alloy_primitives::Address) -> Value {
+    let mut m = serde_json::Map::new();
+    for t in crate::types::TOKENS {
+        if let Some(token) = crate::cast::token_address(net, t)
+            && let Ok(b) = crate::cast::token_balance(net, token, holder)
+        {
+            m.insert(
+                t.symbol.into(),
+                json!(crate::types::Asset::Token(t).plain(b)),
+            );
+        }
+    }
+    Value::Object(m)
+}
+
 /// `status`: the wallet's state by section (all when `sections` is empty), narrowed to
 /// `payees` when given. Built from the other reads, plus balances from the chain.
 pub fn status(
@@ -340,6 +357,8 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
+                    // Each token pinned on this network (D140); absent where none is.
+                    "balances": token_balances(&ctx.net, p.address),
                 })
             })
             .collect();
@@ -852,6 +871,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {
@@ -865,6 +885,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         });
         let v = caps(&d, 1, 200, &|_| U256::ZERO);
         let p = &v["payees"][0];

@@ -26,12 +26,21 @@ pub fn parse(json: &str) -> Result<Request> {
     let tags = raw.tags.unwrap_or_else(|| vec![None; n]);
     let assets = raw.assets.unwrap_or_else(|| vec!["ETH".into(); n]);
     let lens = [("tags", tags.len()), ("assets", assets.len())];
-    let payments = super::payments(&raw.payees, &raw.amounts, &lens)?;
+    if assets.len() != n {
+        // Lists are length-checked before any element is parsed.
+        super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
+    }
+    // ETH and the pinned tokens are paid (D140); any other symbol is `unsupported`.
+    let assets = match super::known_assets(&assets)? {
+        Ok(a) => a,
+        Err(asset) => {
+            super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
+            return Ok(Request::Declared(Declared::Asset { asset }));
+        }
+    };
+    let payments = super::payments(&raw.payees, &raw.amounts, &assets, &lens)?;
     let payer = super::name(&raw.payer).context("payer")?;
     let tags = super::tags(&tags)?;
-    if let Some(asset) = super::non_eth(&assets)? {
-        return Ok(Request::Declared(Declared::Asset { asset }));
-    }
     Ok(Request::Pay(PayRequest {
         payer,
         payments,

@@ -102,6 +102,21 @@ def check_asset(v: str) -> str:
     return v
 
 
+# Decimals of the assets the engine pays (policy engine D140); any other symbol is
+# answered `unsupported` by the engine.
+ASSET_DECIMALS = {"ETH": 18, "USDC": 6}
+
+
+def check_asset_amount(amount: str, asset: str) -> str:
+    """An amount with no more decimals than its asset has (USDC: 6)."""
+    check_amount(amount)
+    places = ASSET_DECIMALS.get(asset.upper(), 18)
+    frac = amount.split(".", 1)[1] if "." in amount else ""
+    if len(frac) > places:
+        raise ValueError(f"a {asset.upper()} amount has at most {places} decimals")
+    return amount
+
+
 def check_date(v: str) -> str:
     if not isinstance(v, str) or not DATE_RE.fullmatch(v):
         raise ValueError("a date is YYYY-MM-DD")
@@ -198,6 +213,7 @@ class PayOutput(_Envelope):
                 _at(f"tags[{i}]", check_name, t)
         for i, a in enumerate(self.assets or []):
             _at(f"assets[{i}]", check_asset, a)
+            _at(f"amounts[{i}]", lambda v, a=a: check_asset_amount(v, a), self.amounts[i])
         _unique_payees(self.payees)
         return self
 
@@ -257,11 +273,19 @@ class PayeeAdd(_Change):
     ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
+    # In USDC (policy engine D140): given exactly when the ETH cap of the same kind is.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
 
     @model_validator(mode="after")
     def _check(self):
         if (self.address is None) == (self.ens is None):
             raise ValueError("payee_add takes address or ens, exactly one")
+        for kind in ("tx", "weekly"):
+            if (getattr(self, f"{kind}_cap") is None) != (getattr(self, f"usdc_{kind}_cap") is None):
+                raise ValueError(f"payee_add sets {kind}_cap and usdc_{kind}_cap together, or neither")
+            if getattr(self, f"usdc_{kind}_cap") is not None:
+                _at(f"usdc_{kind}_cap", lambda v: check_asset_amount(v, "USDC"), getattr(self, f"usdc_{kind}_cap"))
         if self.address is not None:
             _at("address", check_address, self.address)
             if self.name is None:
@@ -284,16 +308,21 @@ class _CapChange(_Change):
     @model_validator(mode="after")
     def _check(self):
         check_name(self.name)
-        if self.tx_cap is None and self.weekly_cap is None:
-            raise ValueError(f"{self.change} changes neither cap")
-        for f in ("tx_cap", "weekly_cap"):
-            if getattr(self, f) is not None:
+        caps = ("tx_cap", "weekly_cap", "usdc_tx_cap", "usdc_weekly_cap")
+        if all(getattr(self, f, None) is None for f in caps):
+            raise ValueError(f"{self.change} changes no cap")
+        for f in caps:
+            if getattr(self, f, None) is not None:
                 _at(f, check_cap_change, getattr(self, f))
         return self
 
 
 class PayeeSetCap(_CapChange):
     change: Literal["payee_set_cap"]
+    # In USDC (policy engine D140). The engine refuses a result with a cap kind set in only
+    # one of ETH and USDC.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
 
 
 class WalletSetCap(_CapChange):

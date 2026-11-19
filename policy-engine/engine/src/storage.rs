@@ -47,7 +47,8 @@ pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-pub const POLICY_VERSION: &str = "cedar-1";
+/// `cedar-2`: payments carry an asset and USDC has its own caps (D140).
+pub const POLICY_VERSION: &str = "cedar-2";
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -544,6 +545,10 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
+    /// A token payment's `(symbol, contract, decimals)` (D140); `None` for ETH. The row is
+    /// then `erc20`, `amount_atomic` is in the token's smallest unit, and `amount_gwei` is
+    /// left NULL so no ETH sum ever counts it.
+    pub token: Option<(&'a str, Address, u8)>,
 }
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
@@ -876,16 +881,18 @@ impl Writer {
                asset_type, amount_atomic, amount_gwei,
                occurred_at, created_at, overridden, breaches,
                tx_cap_wei, weekly_cap_wei, week_total_before_wei,
-               policy_version, approval_decision, approver
+               policy_version, approval_decision, approver,
+               token_address, token_symbol, token_decimals
              ) VALUES (
                ?1, ?2, ?3, ?4,
                ?5, ?6, 0, 'pending',
                ?7, ?8, ?9, ?10,
                ?11, ?12, ?13,
-               'native', ?14, ?15,
+               ?25, ?14, ?15,
                ?16, ?17, ?18, ?19,
                ?20, ?21, ?22,
-               ?23, 'confirmed', ?24
+               ?23, 'confirmed', ?24,
+               ?26, ?27, ?28
              )",
             params![
                 id,
@@ -912,6 +919,14 @@ impl Writer {
                 week_before,
                 tx.policy_version,
                 tx.approver,
+                if tx.token.is_some() {
+                    "erc20"
+                } else {
+                    "native"
+                },
+                tx.token.map(|t| format!("{:#x}", t.1)),
+                tx.token.map(|t| t.0),
+                tx.token.map(|t| i64::from(t.2)),
             ],
         )?;
 
@@ -1870,7 +1885,10 @@ impl Reader {
             row.memo = clean_opt(row.memo);
             row.mandate = clean_opt(row.mandate);
             row.amount_display =
-                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals).replace(
+                    " TOKEN",
+                    &format!(" {}", row.token_symbol.as_deref().unwrap_or("")),
+                );
             row.summary = crate::log::summary(
                 &row.status,
                 &row.amount_display,
@@ -2152,7 +2170,8 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
             _ => return amount.to_string(),
         },
     };
-    let symbol = if asset == "native" { "ETH" } else { "" };
+    // A token row is named by its symbol, filled in by the caller (D140).
+    let symbol = if asset == "native" { "ETH" } else { "TOKEN" };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
@@ -2208,6 +2227,7 @@ mod tests {
             policy_version: POLICY_VERSION,
             approver: Some("tester"),
             tags,
+            token: None,
         }
     }
 
@@ -2469,6 +2489,7 @@ mod tests {
             overridden: true,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -2557,6 +2578,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();

@@ -174,6 +174,9 @@ pub enum DirectoryChange {
         weekly_cap_wei: Option<U256>,
         /// The ENS name the address was looked up from, kept with the payee (D106).
         ens: Option<String>,
+        /// USDC caps in 10^-6 USDC (D140), set together with the ETH caps of the same kind.
+        usdc_tx_cap: Option<U256>,
+        usdc_weekly_cap: Option<U256>,
     },
     /// `payee_add` with `ens` instead of `address`: the daemon looks it up on Sepolia and
     /// turns it into a `PayeeAdd` before the confirm (D106).
@@ -182,12 +185,17 @@ pub enum DirectoryChange {
         ens: String,
         tx_cap_wei: Option<U256>,
         weekly_cap_wei: Option<U256>,
+        usdc_tx_cap: Option<U256>,
+        usdc_weekly_cap: Option<U256>,
     },
     /// `None` = leave unchanged, `Some(None)` = remove the cap, `Some(Some(x))` = set it.
     PayeeSetCap {
         name: String,
         tx_cap_wei: Option<Option<U256>>,
         weekly_cap_wei: Option<Option<U256>>,
+        /// In 10^-6 USDC (D140).
+        usdc_tx_cap: Option<Option<U256>>,
+        usdc_weekly_cap: Option<Option<U256>>,
     },
     PayeeRemove {
         name: String,
@@ -223,7 +231,80 @@ pub struct PayRequest {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     pub payee: PayeeRef,
+    /// In `asset`'s smallest unit: wei for ETH, 10^-6 for USDC (D140).
     pub amount_wei: U256,
+    pub asset: Asset,
+}
+
+/// An ERC-20 the engine can pay (D140): its symbol and decimals. Where it lives on each
+/// network is `cast::token_address`; a network with none answers `unsupported`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Token {
+    pub symbol: &'static str,
+    pub decimals: u8,
+}
+
+/// Circle's USDC: 6 decimals on every chain.
+pub static USDC: Token = Token {
+    symbol: "USDC",
+    decimals: 6,
+};
+
+/// Every token the engine knows. Anything else is `unsupported`.
+pub static TOKENS: [&Token; 1] = [&USDC];
+
+/// What a payment moves (D140). Amounts travel in its smallest unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Asset {
+    #[default]
+    Eth,
+    Token(&'static Token),
+}
+
+impl Asset {
+    /// `ETH`, or a known token's symbol (any case). `None` for anything else.
+    pub fn parse(symbol: &str) -> Option<Asset> {
+        let s = symbol.trim().to_ascii_uppercase();
+        if s == "ETH" {
+            return Some(Asset::Eth);
+        }
+        TOKENS
+            .iter()
+            .find(|t| t.symbol == s)
+            .map(|t| Asset::Token(t))
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Asset::Eth => "ETH",
+            Asset::Token(t) => t.symbol,
+        }
+    }
+
+    pub fn decimals(self) -> u8 {
+        match self {
+            Asset::Eth => 18,
+            Asset::Token(t) => t.decimals,
+        }
+    }
+
+    pub fn is_eth(self) -> bool {
+        self == Asset::Eth
+    }
+
+    /// `units` as an exact decimal with the symbol: `1.5 USDC`, `0.01 ETH`.
+    pub fn show(self, units: U256) -> String {
+        format!(
+            "{} {}",
+            crate::input::fmt_units(units, usize::from(self.decimals())),
+            self.symbol()
+        )
+    }
+
+    /// `units` as an exact decimal, no symbol.
+    pub fn plain(self, units: U256) -> String {
+        crate::input::fmt_units(units, usize::from(self.decimals()))
+    }
 }
 
 /// `intent: "request"`. Nothing leaves the wallet either way.
@@ -312,6 +393,11 @@ pub struct ResolvedTx {
     pub payee_address: Address,
     /// True when the payee is in the saved payee list.
     pub payee_known: bool,
+    /// What it pays (D140). The amount, caps and week total below are all in this asset's
+    /// smallest unit: wei for ETH.
+    pub asset: Asset,
+    /// The token's contract on this network; `None` for ETH.
+    pub token: Option<Address>,
     pub amount_wei: U256,
     pub tx_cap_wei: Option<U256>,
     pub weekly_cap_wei: Option<U256>,
@@ -349,6 +435,8 @@ pub struct Preflight {
     pub gas_units: u64,
     /// Max fee per gas that `cast::send` signs with (an upper bound, not the price paid).
     pub gas_price_wei: U256,
+    /// A token payment's token balance, in its smallest unit (D140); `None` for ETH.
+    pub token_balance: Option<U256>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -334,6 +334,7 @@ pub(super) fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        tokens: Vec::new(),
     }
 }
 
@@ -432,6 +433,7 @@ pub fn create(
             .map(|p| Payment {
                 payee: p.payee.clone(),
                 amount_wei: p.amount_wei,
+                asset: crate::types::Asset::Eth,
             })
             .collect(),
         tags: Vec::new(),
@@ -504,6 +506,7 @@ pub fn create(
             tag_source: "none".into(),
             suggested_tag: None,
             tag_is_new: false,
+            asset: "ETH".into(),
         })
         .collect();
     let record = json!({

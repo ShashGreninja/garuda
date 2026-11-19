@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
 use crate::input::fmt_eth;
-use crate::types::{Network, Preflight, Receipt, ResolvedTx};
+use crate::types::{Network, Preflight, Receipt, ResolvedTx, Token};
 
 use std::ops::RangeInclusive;
 
@@ -58,6 +58,76 @@ pub static PINS: [Pin; 4] = [
         presets: &[("local", ANVIL_RPC)],
     },
 ];
+
+/// Circle's test USDC on Sepolia. Anvil uses the same address: the e2e test and `demo.sh`
+/// put a mock token there (D140).
+pub const USDC_SEPOLIA: Address =
+    alloy_primitives::address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
+
+/// Where `token` lives on `net` (D140). Pinned in the code like the networks themselves, so
+/// no request, provider or file can point a payment at a look-alike contract. `None`: the
+/// token isn't paid on that network.
+pub fn token_address(net: &Network, token: &Token) -> Option<Address> {
+    match (net.name, token.symbol) {
+        ("sepolia" | "anvil", "USDC") => Some(USDC_SEPOLIA),
+        _ => None,
+    }
+}
+
+/// ERC-20 `transfer(to, amount)` calldata.
+pub fn transfer_data(to: Address, amount: U256) -> Vec<u8> {
+    let mut data = Vec::with_capacity(68);
+    data.extend_from_slice(&alloy_primitives::hex!("a9059cbb"));
+    data.extend_from_slice(&[0u8; 12]);
+    data.extend_from_slice(to.as_slice());
+    data.extend_from_slice(&amount.to_be_bytes::<32>());
+    data
+}
+
+/// `keccak256("Transfer(address,address,uint256)")`.
+pub const TRANSFER_TOPIC: alloy_primitives::B256 =
+    alloy_primitives::b256!("ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
+
+/// Whether `logs` hold `token` emitting `Transfer(from, to, amount)` (D140). A token
+/// transfer counts as paid only on this log, never on the receipt's status alone: some
+/// tokens return false instead of reverting.
+pub fn transferred(
+    logs: &[crate::batch::chain::Log],
+    token: Address,
+    from: Address,
+    to: Address,
+    amount: U256,
+) -> bool {
+    let word = |a: Address| alloy_primitives::B256::left_padding_from(a.as_slice());
+    logs.iter().any(|l| {
+        l.address == token
+            && l.topics.len() == 3
+            && l.topics[0] == TRANSFER_TOPIC
+            && l.topics[1] == word(from)
+            && l.topics[2] == word(to)
+            && l.data.len() == 32
+            && U256::from_be_slice(&l.data) == amount
+    })
+}
+
+/// `holder`'s balance of the ERC-20 at `token`, in its smallest unit.
+pub fn token_balance(net: &Network, token: Address, holder: Address) -> Result<U256> {
+    let out = cast(
+        net,
+        &[
+            "call",
+            &token.to_string(),
+            "balanceOf(address)(uint256)",
+            &holder.to_string(),
+        ],
+    )
+    .with_context(|| format!("reading the token balance of {holder}"))?;
+    // cast prints `1000000 [1e6]`: the number is the first word.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.split_whitespace().next().unwrap_or("");
+    U256::from_str_radix(first, 10)
+        .with_context(|| format!("cast returned {text:?} for balanceOf, not a whole number"))
+}
 
 /// The pinned network called `name` (any case). Anything else is an error.
 pub fn pin(name: &str) -> Result<&'static Pin> {
@@ -191,10 +261,30 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     let minimum_gas = U256::from(21_000u64)
         .checked_mul(gas_price_wei)
         .ok_or_else(|| anyhow!("minimum gas cost does not fit in 256 bits"))?;
-    let minimum_needed = tx
-        .amount_wei
+    // A token payment moves no ETH: the ETH balance only has to cover the gas (D140).
+    let value = if tx.token.is_some() {
+        U256::ZERO
+    } else {
+        tx.amount_wei
+    };
+    let minimum_needed = value
         .checked_add(minimum_gas)
         .ok_or_else(|| anyhow!("payment plus gas does not fit in 256 bits"))?;
+    let token_balance = match tx.token {
+        Some(token) => {
+            let held = token_balance(net, token, tx.payer_address)?;
+            if held < tx.amount_wei {
+                bail!(
+                    "insufficient funds: \"{}\" has {}, but this payment needs {}",
+                    tx.payer_name,
+                    tx.asset.show(held),
+                    tx.asset.show(tx.amount_wei)
+                );
+            }
+            Some(held)
+        }
+        None => None,
+    };
     if balance_wei < minimum_needed {
         bail!(
             "insufficient funds: \"{}\" has {} ETH, but the payment plus at least {} ETH of gas needs {} ETH",
@@ -205,8 +295,22 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         );
     }
 
-    let gas_units = u64_out(
-        &cast(
+    let estimate = match tx.token {
+        // The token's own `transfer`: a blacklisted payee or a paused token fails here,
+        // before any card (D140).
+        Some(token) => cast(
+            net,
+            &[
+                "estimate",
+                &token.to_string(),
+                "transfer(address,uint256)",
+                &tx.payee_address.to_string(),
+                &tx.amount_wei.to_string(),
+                "--from",
+                &tx.payer_address.to_string(),
+            ],
+        ),
+        None => cast(
             net,
             &[
                 "estimate",
@@ -216,8 +320,11 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
                 "--from",
                 &tx.payer_address.to_string(),
             ],
-        )
-        .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
+        ),
+    };
+    let gas_units = u64_out(
+        &estimate
+            .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
     check_payment_gas(gas_units, tx.payee_address)?;
@@ -225,8 +332,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
         .ok_or_else(|| anyhow!("gas cost does not fit in 256 bits"))?;
-    let needed = tx
-        .amount_wei
+    let needed = value
         .checked_add(gas_cost)
         .ok_or_else(|| anyhow!("payment plus gas does not fit in 256 bits"))?;
     if balance_wei < needed {
@@ -235,7 +341,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
             tx.payer_name,
             fmt_eth(balance_wei),
             fmt_eth(needed),
-            fmt_eth(tx.amount_wei),
+            fmt_eth(value),
             fmt_eth(gas_cost)
         );
     }
@@ -244,6 +350,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         balance_wei,
         gas_units,
         gas_price_wei,
+        token_balance,
     })
 }
 

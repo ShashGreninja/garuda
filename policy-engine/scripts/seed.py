@@ -96,10 +96,14 @@ submit("add wallet savings", {"intent": "wallet", "action": "add", "name": "savi
 submit("allow reads", {"intent": "settings", "action": "allow_reads"})
 submit("add rahul, anshika and parth with caps, and my usual tags", {
     "intent": "directory", "changes": [
-        {"change": "payee_add", "name": "rahul", "address": RAHUL, "tx_cap": "0.5", "weekly_cap": "1"},
-        {"change": "payee_add", "name": "anshika", "address": ANSHIKA, "tx_cap": "0.2", "weekly_cap": "0.4"},
-        {"change": "payee_add", "name": "parth", "address": PARTH, "tx_cap": "0.05", "weekly_cap": "0.1"},
-        {"change": "payee_add", "name": "kabir", "address": KABIR, "tx_cap": "0.1", "weekly_cap": "0.5"},
+        {"change": "payee_add", "name": "rahul", "address": RAHUL, "tx_cap": "0.5", "weekly_cap": "1",
+         "usdc_tx_cap": "500", "usdc_weekly_cap": "1000"},
+        {"change": "payee_add", "name": "anshika", "address": ANSHIKA, "tx_cap": "0.2", "weekly_cap": "0.4",
+         "usdc_tx_cap": "200", "usdc_weekly_cap": "400"},
+        {"change": "payee_add", "name": "parth", "address": PARTH, "tx_cap": "0.05", "weekly_cap": "0.1",
+         "usdc_tx_cap": "50", "usdc_weekly_cap": "100"},
+        {"change": "payee_add", "name": "kabir", "address": KABIR, "tx_cap": "0.1", "weekly_cap": "0.5",
+         "usdc_tx_cap": "100", "usdc_weekly_cap": "500"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "food"},
         {"change": "tag_add", "name": "travel"},

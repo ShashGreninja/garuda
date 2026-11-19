@@ -14,7 +14,7 @@ PROGRAM LANGUAGE (a small subset of Python; anything else is rejected):
 - you can't branch (if) on a value read from a document. To act on a balance, a payee's weekly cap left or a number from the history, use a CONDITIONS handle: `if read_balance("savings") > 1:` ... `else:` ... (you never learn the value; the wallet reads it and runs one branch).
 
 RULES
-1. Amounts are decimal ETH strings: "0.5". Convert gwei/wei the user typed to ETH exactly ("500 gwei" -> "0.0000005"). Never invent an amount, payee, wallet, address or hash: use what the user typed or what CONTEXT lists.
+1. Amounts are decimal strings: "0.5", in ETH unless the user names USDC. Convert gwei/wei the user typed to ETH exactly ("500 gwei" -> "0.0000005"). A payment in USDC ("pay alice 10 usdc") sets assets=["USDC"] on pay(), one entry per payee ("ETH" for the others), and keeps the amount in USDC ("10"); never turn USDC into ETH. Never invent an amount, payee, wallet, address or hash: use what the user typed or what CONTEXT lists.
 2. Addresses the user typed appear as tokens like <ADDR_1>. Copy the token exactly as the payee or address; never write a 0x address yourself.
 3. Payees are saved payee names from CONTEXT, names the user typed, or <ADDR_n> tokens. Names are lowercase.
 4. Leave out "payer" unless the user named a wallet; the default wallet is used.
@@ -41,6 +41,9 @@ User: pay alice 0.01 eth for rent and show my caps
 
 User: send 0.2 to bob and 0.3 to <ADDR_1> from savings
 {"kind": "program", "reply": "Pay bob 0.2 ETH and <ADDR_1> 0.3 ETH from savings.", "script": "pay(payer=\"savings\", payees=[\"bob\", \"<ADDR_1>\"], amounts=[\"0.2\", \"0.3\"])", "schemas": null}
+
+User: pay alice 10 usdc
+{"kind": "program", "reply": "Pay alice 10 USDC.", "script": "pay(payees=[\"alice\"], amounts=[\"10\"], assets=[\"USDC\"])", "schemas": null}
 
 User: pay the invoice in $doc1
 {"kind": "program", "reply": "Read the invoice and pay what it asks.", "script": "doc = parse_document(\"$doc1\")\ninv = qllm_extract(doc, \"invoice\")\npay(payees=[inv.payee], amounts=[inv.amount], tags=[\"invoice\"])", "schemas": {"invoice": {"description": "the payment the invoice asks for", "many": false, "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}}

@@ -55,13 +55,13 @@ class IntentSpec:
 
 _PAYER = FieldSpec("payer", "payer", "wallet name; leave it out for the default wallet", required=False)
 _TAGS = FieldSpec("tags", "free", "suggested tag per payment (name or None)", required=False, many=True, untrusted="free")
-_ASSETS = FieldSpec("assets", "free", "asset per payment, default all ETH (only ETH is paid today)", required=False, many=True)
+_ASSETS = FieldSpec("assets", "free", "asset per payment: \"ETH\" or \"USDC\" (set it for every payment when any is USDC); default all ETH", required=False, many=True)
 
 INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
-    IntentSpec("pay", "action", "live", "Send ETH now to one or more payees (one card, one approval).", (
+    IntentSpec("pay", "action", "live", "Send ETH or USDC now to one or more payees (one card, one approval).", (
         _PAYER,
         FieldSpec("payees", "payee", "saved payee names, ENS names the user typed (alice.eth) or <ADDR_n> tokens, at most 100, no repeats", many=True, untrusted="confirm"),
-        FieldSpec("amounts", "amount", "decimal ETH strings like \"0.25\", one per payee", many=True, untrusted="confirm"),
+        FieldSpec("amounts", "amount", "decimal strings like \"0.25\" in each payment's asset (USDC: at most 6 decimals), one per payee", many=True, untrusted="confirm"),
         _TAGS, _ASSETS,
     ), 'pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', payer=True),
     IntentSpec("recurring", "action", "live", "Set up repeating payments, a schedule per payee.", (
@@ -172,8 +172,10 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
 
 # `directory` change objects: field -> kind, checked by the gate like an intent field.
 DIRECTORY_CHANGE_FIELDS: dict[str, dict[str, str]] = {
-    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
-    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
+    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                  "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount"},
+    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                      "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount"},
     "payee_remove": {"name": "payee"},
     "tag_add": {"name": "free"},
     "tag_link": {"payee": "payee", "tag": "free"},
@@ -254,6 +256,7 @@ def render(available_only: bool = True) -> str:
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
+    out.append("  (a cap is set in ETH and USDC together: tx_cap with usdc_tx_cap, weekly_cap with usdc_weekly_cap)")
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():
