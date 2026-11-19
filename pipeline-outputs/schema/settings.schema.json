@@ -1,0 +1,80 @@
+{
+  "additionalProperties": false,
+  "description": "PIPELINE-OUTPUT 3.7: one sensitive switch. Never a password: the engine asks for it.",
+  "properties": {
+    "action": {
+      "enum": [
+        "change_password",
+        "allow_reads",
+        "deny_reads",
+        "unflag"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "intent": {
+      "const": "settings",
+      "title": "Intent",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent",
+    "action"
+  ],
+  "title": "SettingsOutput",
+  "type": "object"
+}

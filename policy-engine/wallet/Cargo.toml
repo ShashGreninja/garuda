@@ -5,7 +5,9 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.104"
+base64 = "0.22.1"
 engine-proto = { path = "../proto" }
+landlock = "=0.4.7"
 libc = "0.2.191"
 ratatui = "=0.30.2"
 serde_json = "1.0.154"
@@ -13,4 +15,3 @@ zeroize = "1.9.1"
 
 [dev-dependencies]
 policy-engine = { path = "../engine" }
-alloy-primitives = "=1.7.3"

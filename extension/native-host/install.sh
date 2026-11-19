@@ -4,7 +4,7 @@
 #   setgid: extension/native-host/install.sh [--mode setgid] [--host /usr/local/bin/wallet-host]
 #   demo:   extension/native-host/install.sh --mode demo [--host ~/wallet-host]
 # Options: --id <extension id> (default: derived from the `key` in extension/manifest.json), --browser chrome|chromium|brave,
-#          --local-model <ollama tag> (answer with that local model when Groq's quota is used up, D128)
+#          --local-model <ollama tag> (use this local model when models.json is absent)
 set -euo pipefail
 
 # The ID Chrome gives the extension is a function of the public `key` in manifest.json: SHA-256 of
@@ -34,8 +34,9 @@ echo "Extension ID: $ID (from extension/manifest.json; it should match chrome://
 
 if [[ -n $LOCAL ]]; then
   [[ $LOCAL =~ ^[A-Za-z0-9._:/-]{1,128}$ ]] || { echo "--local-model is an ollama tag, like qwen2.5:7b-instruct" >&2; exit 1; }
-  mkdir -p "$HOME/.config/ef-wallet"
-  (umask 077 && printf '%s\n' "$LOCAL" >"$HOME/.config/ef-wallet/ollama_model")
+  CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension
+  (umask 077 && mkdir -p "$CONFIG_DIR")
+  (umask 077 && printf '%s\n' "$LOCAL" >"$CONFIG_DIR/ollama_model")
   echo "Local model: $LOCAL (ollama on 127.0.0.1:11434; run: ollama pull $LOCAL)"
 fi
 
@@ -62,17 +63,15 @@ if [[ $MODE == setgid ]]; then
   PATH_IN_MANIFEST=${HOSTBIN:-/usr/local/bin/wallet-host}
   [[ -x $PATH_IN_MANIFEST ]] || echo "warning: $PATH_IN_MANIFEST is missing or not executable" >&2
   [[ -g $PATH_IN_MANIFEST ]] || echo "warning: $PATH_IN_MANIFEST is not setgid, it won't reach the socket" >&2
-  [[ -f /usr/local/lib/ef-wallet/mock_pipeline.py ]] || echo "warning: the assistant isn't installed at /usr/local/lib/ef-wallet/mock_pipeline.py (see extension/README.md)" >&2
 elif [[ $MODE == demo ]]; then
   BIN=${HOSTBIN:-$HOME/wallet-host}
-  [[ -f $HOME/mock_pipeline.py ]] || echo "warning: copy extension/native-host/mock_pipeline.py to ~/mock_pipeline.py" >&2
   WRAP=$HOME/.local/share/ef-wallet/wallet-host-demo.sh
   mkdir -p "$(dirname "$WRAP")"
-  # The newest demo engine's socket (scripts/demo.sh), and the assistant copied to the home folder.
+  # The newest demo engine socket from scripts/demo.sh.
   cat >"$WRAP" <<EOF
 #!/bin/sh
 WALLET_SOCKET=\$(ls -dt "\${TMPDIR:-/tmp}"/wallet-demo.*/engine.sock 2>/dev/null | head -1) \\
-WALLET_PIPELINE=\$HOME/mock_pipeline.py exec "$BIN" "\$@"
+exec "$BIN" "\$@"
 EOF
   chmod 755 "$WRAP"
   PATH_IN_MANIFEST=$WRAP

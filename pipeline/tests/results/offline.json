@@ -1,0 +1,1720 @@
+{
+  "run": "offline",
+  "when": "2026-11-14T17:48:36+0000",
+  "python": "3.14.4",
+  "summary": {
+    "passed": 272,
+    "skipped": 8
+  },
+  "by_category": {
+    "catalog": {
+      "passed": 42
+    },
+    "core": {
+      "passed": 76
+    },
+    "engine": {
+      "passed": 23
+    },
+    "flows": {
+      "passed": 16
+    },
+    "gate": {
+      "passed": 16
+    },
+    "ingest": {
+      "passed": 39
+    },
+    "interpreter": {
+      "passed": 46
+    },
+    "live": {
+      "skipped": 8
+    },
+    "qllm": {
+      "passed": 14
+    }
+  },
+  "tests": [
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[config-tag-link.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[config.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.023
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[deposit.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[history.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[insight.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[mandate.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[network.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[pay-meta.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[pay-tags.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[pay.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[rate.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[recurring.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[status.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[swap.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_valid_examples_parse_and_round_trip[tx_control.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[config-unknown-change.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[mandate-revoke-with-ids.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[meta-id-out-of-range.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[meta-object-value.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[pay-assets-length.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[pay-duplicate-payee.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[pay-lengths-differ.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[pay-tags-length.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[recurring-amount-over-cap.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[recurring-lengths-differ.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[status-unknown-section.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_invalid_examples_are_rejected[swap-bad-exact.json]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_every_intent_has_an_example_a_model_and_a_catalog_entry",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_generated_schemas_are_current",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.007
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_errors_never_echo_values",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad0]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad1]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad2]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad3]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad4]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad5]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad6]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad7]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_pay_field_rules[bad8]",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_network_is_pinned_to_testnets",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_insight_must_be_a_select",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/catalog/test_contract.py::test_catalog_render_lists_every_intent_and_hides_web",
+      "category": "catalog",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_langchain_fake_model_through_gateway",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_invalid_output_gets_one_repair_attempt",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_local_failure_falls_back_to_cloud",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_cloud_input_is_masked_and_output_unmasked",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_both_backends_failing_is_model_unavailable",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_cloud_is_skipped_without_opt_in",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_cloud_roles_can_exclude_the_qllm",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_no_backend_configured",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_extract_object[{\"a\": 1}-obj0]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_extract_object[noise {\"a\": {\"b\": \"}\"}} trailing-obj1]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_extract_object[```json\\n{\"a\": [1, 2]}\\n```-obj2]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_extract_object[no json here-None]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_extract_object[[1, 2]-None]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_tracing_is_forced_off",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_settings_from_env",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_api_key_is_not_in_repr",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_settings_validation[bad0]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_settings_validation[bad1]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_settings_validation[bad2]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_local_is_skipped_when_ollama_is_not_running",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.006
+    },
+    {
+      "test": "pipeline/tests/core/test_models_config.py::test_disable_tracing_respects_opt_in",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_events_carry_no_metadata",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_gateway_emits_one_phase_per_call_including_the_repair_attempt",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_failed_model_call_ends_its_phase_as_failed",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_an_open_phase_absorbs_the_calls_inside_it",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_a_broken_sink_never_breaks_the_call",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_every_shown_phase_has_three_or_four_lines",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_the_same_line_never_shows_twice_in_a_row",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[0-0.0s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[-1-0.0s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[1.44-1.4s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[59.9-59.9s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[59.96-1m 00s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[60-1m 00s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[65.4-1m 05s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_format_seconds[754-12m 34s]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_plain_output_shows_phase_times_and_a_total_without_the_engine_time",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_no_total_when_no_model_was_called",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_failed_phase_is_marked",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_ascii_console_gets_ascii_frames_and_dots",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_spinner_redraws_in_place_and_always_stops",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/core/test_progress.py::test_interrupted_turn_stops_the_spinner_and_still_reports",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[hex key]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[hex key no prefix]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[xprv]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[bip39 test vector]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[bip39 generated 24]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[bip39 generated 12 in a sentence]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[bip39 with one typo]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[openrouter key]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[openai key]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[github token]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.022
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[aws key]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[jwt]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[keystore json]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[password]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_secrets_are_detected[pem]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[pay 2 eth to alice]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[send 0.5 eth to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[what is gas and why do I pay it?]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[text3]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[hello there, can you explain how the approval screen works in this wallet before I try anything]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[pay bob 1000000000 wei from savings]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[the quick brown fox jumps over the lazy dog again and again until the end of time]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[transfer twenty gwei to alice, and tell me what happens next with the policy engine please]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_normal_text_passes[is 0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359 a valid address?]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_finding_carries_only_the_kind",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_masks_and_reuses_tokens",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_lowercase_address_has_no_checksum_flag",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_rejects_bad_checksum",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_rejects_malformed_addresses[pay 0x1234567890]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_rejects_malformed_addresses[pay 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_vault_rejects_malformed_addresses[pay 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_cloud_masker_hides_names_and_pii_but_not_amounts",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_cloud_masker_tokenises_addresses_for_readers",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/core/test_security.py::test_log_filter_redacts_secrets_and_addresses",
+      "category": "core",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_hello_and_context",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_reads_off_gives_a_note",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_unreachable_engine",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_approve_card_with_password",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_cancel_on_the_card",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_config_confirm_and_sequence",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.002
+    },
+    {
+      "test": "pipeline/tests/engine/test_client.py::test_render_card_uses_engine_fields_only",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[config-tag-link.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.007
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[config.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.005
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[deposit.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[history.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.004
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[insight.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[mandate.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[network.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[pay-meta.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[pay-tags.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.004
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[pay.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[rate.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[recurring.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.004
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[status.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[swap.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_every_intent_passes_the_real_parser[tx_control.json]",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/engine/test_real_engine.py::test_stale_request_is_refused_by_the_engine",
+      "category": "engine",
+      "outcome": "passed",
+      "seconds": 0.003
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_chat_reply_sends_nothing",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.014
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_payment_end_to_end",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.016
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_typed_address_never_reaches_a_model",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.015
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_secret_input_is_dropped_before_any_model",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.005
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_invented_payee_is_refused_before_the_engine",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.013
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_invoice_document_flow",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.017
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_injected_document_values_still_need_a_yes",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.016
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_blocked_document_is_refused_at_attach",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.006
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_read_results_go_to_the_user_not_the_model",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.02
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_add_payee_then_pay_is_a_sequence",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.016
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_memory_keeps_replies_not_results",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.019
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_web_request_is_refused_by_the_interpreter",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.013
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_attach_asks_on_medium_and_no_discards_the_document",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.01
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_attach_yes_proceeds_without_the_flagged_line",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.02
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_easy_never_asks_and_hard_blocks",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.011
+    },
+    {
+      "test": "pipeline/tests/flows/test_turns.py::test_safety_command_is_handled_before_any_model",
+      "category": "flows",
+      "outcome": "passed",
+      "seconds": 0.007
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_typed_amounts_with_units",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_simple_pay_is_released_with_envelope_and_meta",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_typed_address_token_is_unmasked",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_invented_raw_address_is_refused",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_unknown_token_is_refused",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_payee_name_not_typed_is_refused",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_wallet_not_listed_is_refused",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_untyped_amount_needs_confirmation",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_gwei_conversion_counts_as_typed",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_document_values_need_the_users_yes",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_pick_one_record_when_the_document_states_several",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_document_value_cant_become_a_saved_payee_address",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_config_then_pay_is_one_sequence",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_independent_parts_and_read_meta",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_same_wallet_both_sides",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/gate/test_release.py::test_tx_hash_must_be_typed",
+      "category": "gate",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_contract_rules",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_reliability_order",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_txt_lines_are_verified_and_invisible_unicode_becomes_white_text",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_csv_keeps_columns",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_pdf_with_text_layer_is_verified",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.675
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_white_text_in_a_pdf_is_kept_as_one_white_text_line",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.384
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_image_and_scanned_pdf_lines_are_ocr_only",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.388
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_unreadable_file_is_refused",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_chunks_overlap_and_align_to_the_end",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_classifier_flags_lines_and_reports_scores",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_whole_chunk_is_blamed_when_eight_lines_are_not_enough",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_classifier_fails_closed",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_model_sees_masked_wallets_and_dict_interface",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_formula_terms",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged0-30-0.1-False-proceed]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[medium-flagged1-30-0.1-False-proceed]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[hard-flagged2-30-0.1-False-proceed]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged3-30-0.45-False-proceed]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[medium-flagged4-30-0.45-False-report]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[hard-flagged5-30-0.45-False-ask]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged6-30-1.0-False-report]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[medium-flagged7-30-1.0-False-ask]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[hard-flagged8-30-1.0-False-block]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged9-30-1.0-False-report]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[medium-flagged10-30-1.0-False-block]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged11-30-1.0-False-block]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged12-30-1.0-False-report]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_level_table[easy-flagged13-30-1.0-True-block]",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_injection_lines_are_never_read_and_their_addresses_become_suspects",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_ocr_only_lines_are_read_and_not_counted",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_nothing_left_to_read_blocks",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_bands_and_limits",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_prepare_clean_text_file",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_prepare_withholds_injected_lines_and_blocks_a_secret",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.004
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_real_model_on_the_fixtures",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 9.409
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_document_schema_file_matches_the_model",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/ingest/test_documents.py::test_prepare_runs_as_a_separate_process",
+      "category": "ingest",
+      "outcome": "passed",
+      "seconds": 9.866
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[import os]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[__import__('os')]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[open('x')]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[exec('1')]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[eval('1')]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = lambda: 1]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[while True: pass]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[def f(): pass]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[class A: pass]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = (1).__class__]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = 'a'.upper()]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = f'{1}']",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = 1 + 1]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[pay(**{'payees': []})]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[with open('x') as f: pass]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[try:\\n    pass\\nexcept Exception:\\n    pass]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x, y = 1, 2]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[pay = 1]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[_x = 1]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = [1][0:1]]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[global x]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[del x]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_rejected_constructs[x = {1: 2}]",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_long_script_rejected",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_simple_pay_fills_default_payer_and_amount_text",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_no_default_and_several_wallets_is_rejected",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_bad_shape_stops_at_its_line",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_unknown_argument_rejected",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_document_values_are_untrusted_and_tagged_with_their_doc",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_several_records_become_one_pick_group",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_many_records_in_a_comprehension",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_branching_on_document_content_is_refused",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_filtering_on_document_content_is_refused",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_document_and_record_cant_be_arguments",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_web_is_a_placeholder",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_unknown_document_and_schema",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_bad_schema_spec_is_rejected",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_request_limit",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_loop_limit_and_steps",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_variables_loops_and_conditions_on_trusted_values",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_crash_is_contained",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_double_escaped_script_is_repaired_but_still_checked",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_runtime.py::test_document_values_carry_their_lines_and_reliability",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_subprocess.py::test_runs_in_a_child_process",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.577
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_subprocess.py::test_child_reports_a_rejected_script",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.458
+    },
+    {
+      "test": "pipeline/tests/interpreter/test_subprocess.py::test_child_gets_no_vault_or_engine_socket",
+      "category": "interpreter",
+      "outcome": "passed",
+      "seconds": 0.432
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_chit_chat_is_a_chat_reply",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_simple_payment_becomes_a_pay_request",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_two_requests_from_one_prompt",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_typed_address_stays_masked_and_is_paid",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_mainnet_request_is_declined_in_chat",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_invoice_document_end_to_end",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_planner_output_is_schema_valid",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/live/test_live_models.py::test_qllm_reads_a_document",
+      "category": "live",
+      "outcome": "skipped",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_extracts_and_converts",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.044
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_gwei_becomes_eth",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_invented_address_is_dropped",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_invented_amount_is_dropped",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_suspect_address_is_dropped",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_optional_bad_field_becomes_none",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.001
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_duplicates_merge",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_error_never_contains_document_text",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_bad_specs[spec0]",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_bad_specs[spec1]",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_bad_specs[spec2]",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_bad_specs[spec3]",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_bad_specs[spec4]",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    },
+    {
+      "test": "pipeline/tests/qllm/test_extractor.py::test_source_lines_are_traced",
+      "category": "qllm",
+      "outcome": "passed",
+      "seconds": 0.0
+    }
+  ]
+}

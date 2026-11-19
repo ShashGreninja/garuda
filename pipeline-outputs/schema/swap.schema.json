@@ -1,0 +1,97 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "amount": {
+      "title": "Amount",
+      "type": "string"
+    },
+    "buy": {
+      "title": "Buy",
+      "type": "string"
+    },
+    "exact": {
+      "enum": [
+        "sell",
+        "buy"
+      ],
+      "title": "Exact",
+      "type": "string"
+    },
+    "intent": {
+      "const": "swap",
+      "title": "Intent",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "payer": {
+      "title": "Payer",
+      "type": "string"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    },
+    "sell": {
+      "title": "Sell",
+      "type": "string"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent",
+    "payer",
+    "sell",
+    "buy",
+    "exact",
+    "amount"
+  ],
+  "title": "SwapOutput",
+  "type": "object"
+}

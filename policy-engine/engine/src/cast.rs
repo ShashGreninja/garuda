@@ -1,6 +1,6 @@
 //! f010202. Everything that talks to the chain, via the `cast` binary (no shell).
 
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use alloy_primitives::{Address, U256, keccak256};
 use anyhow::{Context, Result, anyhow, bail};
@@ -149,43 +149,14 @@ fn rpc_override() -> Result<Option<String>> {
 /// `receive` a few thousand more; a payee whose code burns more is refused, because caps
 /// limit the value sent but not the gas the payer pays on top.
 pub const MAX_PAYMENT_GAS: u64 = 100_000;
-/// Most gas a payment to an address with no code may use. A network that prices new state
-/// higher charges for creating the account on its first ETH: Ephemery (2026-11) estimates
-/// 207,391 gas for paying an empty address and 21,000 for one that holds ETH. No code runs, so
-/// the cost is the protocol's, fixed and shown on the card; the ceiling still bounds it.
-pub const MAX_NEW_ACCOUNT_GAS: u64 = 300_000;
 
-/// Refuses a payment whose gas suggests the payee's code runs on receipt. `has_code` is read
-/// only when the estimate is over [`MAX_PAYMENT_GAS`]: an address with no code (an EOA, not
-/// delegated with EIP-7702) may then cost up to [`MAX_NEW_ACCOUNT_GAS`].
-pub fn check_payment_gas(
-    gas_units: u64,
-    payee: alloy_primitives::Address,
-    has_code: impl FnOnce() -> Result<bool>,
-) -> Result<()> {
-    if gas_units <= MAX_PAYMENT_GAS {
-        return Ok(());
-    }
-    if has_code().context("reading the payee's code")? {
+pub fn check_payment_gas(gas_units: u64, payee: alloy_primitives::Address) -> Result<()> {
+    if gas_units > MAX_PAYMENT_GAS {
         bail!(
             "refusing: paying {payee} would use {gas_units} gas, over the {MAX_PAYMENT_GAS} allowed for one ETH payment (the payee's code runs on receipt)"
         );
     }
-    if gas_units > MAX_NEW_ACCOUNT_GAS {
-        bail!(
-            "refusing: paying {payee} would use {gas_units} gas, over the {MAX_NEW_ACCOUNT_GAS} allowed for a payment to a new account"
-        );
-    }
     Ok(())
-}
-
-/// Whether `who` has code on `net` (a contract, or an EOA delegated with EIP-7702).
-fn has_code(net: &Network, who: alloy_primitives::Address) -> Result<bool> {
-    let chain = crate::batch::chain::Chain {
-        net,
-        keys: crate::batch::chain::Keys::User,
-    };
-    Ok(!chain.code(who)?.is_empty())
 }
 
 /// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
@@ -249,9 +220,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
-    check_payment_gas(gas_units, tx.payee_address, || {
-        has_code(net, tx.payee_address)
-    })?;
+    check_payment_gas(gas_units, tx.payee_address)?;
 
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
@@ -278,127 +247,15 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
-/// `preflight` for every payment, then the check a batch needs on top: the balance must
-/// cover all payments plus all max gas fees together, not just each one alone.
-pub fn preflight_all(txs: &[ResolvedTx], net: &Network) -> Result<Vec<Preflight>> {
-    let pres = txs
-        .iter()
-        .map(|tx| preflight(tx, net))
-        .collect::<Result<Vec<_>>>()?;
-    let needed = txs
-        .iter()
-        .zip(&pres)
-        .try_fold(U256::ZERO, |sum, (tx, pre)| {
-            U256::from(pre.gas_units)
-                .checked_mul(pre.gas_price_wei)?
-                .checked_add(tx.amount_wei)?
-                .checked_add(sum)
-        })
-        .ok_or_else(|| anyhow!("payments plus gas do not fit in 256 bits"))?;
-    let balance = pres.iter().map(|p| p.balance_wei).min().unwrap_or_default();
-    if balance < needed {
-        bail!(
-            "insufficient funds: \"{}\" has {} ETH, but these {} payments plus gas need {} ETH",
-            txs[0].payer_name,
-            fmt_eth(balance),
-            txs.len(),
-            fmt_eth(needed)
-        );
-    }
-    Ok(pres)
-}
-
-/// `cast send` with --account (never --private-key), signed with preflight's gas limit and
-/// max fee so the node's balance check matches the one preflight did; parses the receipt.
-pub fn send(tx: &ResolvedTx, pre: &Preflight, net: &Network) -> Result<Receipt> {
-    // Addresses are checksummed Display strings and the value is integer wei, so cast
-    // never gets a name to resolve or a float to round.
-    let to = tx.payee_address.to_string();
-    let from = tx.payer_address.to_string();
-    let value = tx.amount_wei.to_string();
-    let chain = net.chain_id.to_string();
-    let gas_limit = pre.gas_units.to_string();
-    let max_fee = pre.gas_price_wei.to_string();
-
-    let out = Command::new("cast")
-        .arg("send")
-        .arg(&to)
-        .args(["--value", &value])
-        .args(["--from", &from])
-        .args(["--account", &tx.keystore_account])
-        .args(["--chain", &chain])
-        .args(["--gas-limit", &gas_limit])
-        .args(["--gas-price", &max_fee])
-        .arg("--json")
-        // The URL may carry an API key: keep it out of argv (and so out of `ps`).
-        .env("ETH_RPC_URL", &net.rpc_url)
-        // cast reads the keystore password from /dev/tty (rpassword), not from stderr, so
-        // stderr can be captured and scrubbed of a keyed RPC URL before the user sees it.
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::piped())
-        .stdout(Stdio::piped())
-        .output()
-        .context("running `cast send` (is Foundry installed and on PATH?)")?;
-    pass_stderr(&out, &net.rpc_url);
-
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        // Never treat a failed cast as success. If it printed a receipt anyway, name the
-        // hash so the user can look it up; the ledger entry stays pending either way.
-        if let Ok(r) = parse_receipt(&stdout) {
-            return Err(Unconfirmed {
-                status: out.status,
-                tx_hash: r.tx_hash,
-            }
-            .into());
-        }
-        return Err(cast_failed(&stdout, out.status, net));
-    }
-    parse_receipt(&stdout)
-}
-
-/// `cast send` exited non-zero after printing a receipt, so the transaction was broadcast
-/// but its outcome is not trusted. `run` keeps the hash on the pending history row so
-/// `reconcile` can check it (D67). `tx_hash` passed `parse_hash`.
-#[derive(Debug)]
-pub struct Unconfirmed {
-    pub status: ExitStatus,
-    pub tx_hash: String,
-}
-
-impl std::fmt::Display for Unconfirmed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "`cast send` failed ({}) after printing a receipt for {}; check it on a block explorer",
-            self.status, self.tx_hash
-        )
-    }
-}
-
-impl std::error::Error for Unconfirmed {}
-
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
-    let run = || {
-        Command::new("cast")
-            .args(args)
-            // Every call names the RPC explicitly (cast would otherwise default to localhost),
-            // through the env so a keyed URL stays out of argv.
-            .env("ETH_RPC_URL", &net.rpc_url)
-            .stdin(Stdio::null())
-            .output()
-            .context("running `cast` (is Foundry installed and on PATH?)")
-    };
-    let mut out = run()?;
-    // E10: a public RPC drops a request now and then. A read is retried once when the node
-    // couldn't be reached; `publish` is never repeated, because the first try may have landed.
-    if !out.status.success()
-        && args.first() != Some(&"publish")
-        && transient(&String::from_utf8_lossy(&out.stderr))
-    {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        out = run()?;
-    }
+    let out = Command::new("cast")
+        .args(args)
+        // Every call names the RPC explicitly (cast would otherwise default to localhost),
+        // through the env so a keyed URL stays out of argv.
+        .env("ETH_RPC_URL", &net.rpc_url)
+        .stdin(Stdio::null())
+        .output()
+        .context("running `cast` (is Foundry installed and on PATH?)")?;
     if !out.status.success() {
         return Err(read_failed(
             &out,
@@ -409,37 +266,12 @@ fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     Ok(out)
 }
 
-/// Whether cast's error says the node couldn't be reached (a dropped request or a gateway
-/// error), as opposed to an answer such as a revert or a bad argument.
-fn transient(stderr: &str) -> bool {
-    let e = stderr.to_ascii_lowercase();
-    [
-        "error sending request",
-        "timed out",
-        "connection reset",
-        "connection closed",
-        "connection refused",
-        "502 bad gateway",
-        "503 service",
-        "504 gateway",
-        "status 520",
-    ]
-    .iter()
-    .any(|t| e.contains(t))
-}
-
 fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
     let detail = error_detail(&String::from_utf8_lossy(&out.stdout))
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
     let detail = scrub(&detail, &net.rpc_url);
     anyhow!("cast {what} failed ({}): {detail}", out.status)
-}
-
-fn cast_failed(stdout: &str, status: ExitStatus, net: &Network) -> anyhow::Error {
-    let detail = error_detail(stdout).unwrap_or_else(|| "no details from cast".to_string());
-    let detail = scrub(&detail, &net.rpc_url);
-    anyhow!("`cast send` failed ({status}): {detail}")
 }
 
 /// Prints a `cast send`'s stderr (warnings, errors) with the RPC URL's secrets removed.
@@ -534,7 +366,22 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
     })
 }
 
-/// Reads one receipt over RPC. Used by `policy-engine reconcile`, never by `run`.
+/// `cast call`: a read-only contract call (`eth_call`, nothing is signed or sent). Returns
+/// what cast prints, one line per returned value. `to`, `sig` and `args` are built by the
+/// engine from pinned addresses and numbers, never from request text.
+pub fn call(net: &Network, to: &str, sig: &str, args: &[&str]) -> Result<String> {
+    let mut argv = vec!["call", to, sig];
+    argv.extend_from_slice(args);
+    let out = cast(net, &argv).context("calling a contract")?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether a failed `call` was the contract reverting, not the RPC or `cast` failing.
+pub fn is_revert(e: &anyhow::Error) -> bool {
+    format!("{e:#}").to_ascii_lowercase().contains("revert")
+}
+
+/// Reads one receipt over RPC.
 pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
     parse_receipt(&String::from_utf8_lossy(&out.stdout))
@@ -756,18 +603,6 @@ pub fn block_time(net: &Network, n: u64) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn only_an_unreachable_node_is_retried() {
-        assert!(super::transient(
-            "Error: error sending request for url (https://rpc/)"
-        ));
-        assert!(super::transient("operation timed out"));
-        assert!(!super::transient(
-            "execution reverted: Ownable: caller is not the owner"
-        ));
-        assert!(!super::transient("invalid address"));
-    }
-
     use super::*;
 
     #[test]
@@ -815,17 +650,9 @@ mod tests {
     #[test]
     fn payment_gas_ceiling() {
         let a = alloy_primitives::Address::ZERO;
-        let never = || -> Result<bool> { panic!("code read for a cheap payment") };
-        assert!(check_payment_gas(21_000, a, never).is_ok());
-        assert!(check_payment_gas(MAX_PAYMENT_GAS, a, never).is_ok());
-        // Code runs on receipt: the plain ceiling.
-        let e = check_payment_gas(MAX_PAYMENT_GAS + 1, a, || Ok(true)).unwrap_err();
-        assert!(e.to_string().contains("code runs on receipt"), "{e}");
-        // No code: Ephemery's charge for a new account (paying an empty address, 2026-11).
-        assert!(check_payment_gas(207_391, a, || Ok(false)).is_ok());
-        assert!(check_payment_gas(MAX_NEW_ACCOUNT_GAS + 1, a, || Ok(false)).is_err());
-        // Unknown is refused.
-        assert!(check_payment_gas(207_391, a, || anyhow::bail!("rpc down")).is_err());
+        assert!(check_payment_gas(21_000, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS, a).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS + 1, a).is_err());
     }
 
     #[test]

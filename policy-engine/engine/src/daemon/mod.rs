@@ -16,6 +16,7 @@ pub mod net;
 pub mod pay;
 pub mod recurring;
 pub mod request;
+pub mod settings;
 pub mod sign;
 pub mod tags;
 pub mod tries;
@@ -32,16 +33,15 @@ use std::time::Duration;
 
 use alloy_primitives::Address;
 use anyhow::{Context, Result};
-use engine_proto::{Admin, Answer, ConfigLine, FromEngine, Prompt, Step, ToEngine, VERSION};
+use engine_proto::{Answer, ConfigLine, FromEngine, Prompt, Step, ToEngine, VERSION};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
-use crate::multi::settings::{self, Mode, Settings};
 use crate::store::{self, Payer, Status, Store};
-use crate::types::{ConfigRequest, Declared, Network, ReadRequest, Request};
-use crate::{cast, config, input, password, query, storage};
+use crate::types::{Declared, DirectoryRequest, Network, ReadRequest, Request};
+use crate::{cast, config, input, password, query, rates, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
@@ -213,6 +213,18 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        flagged: guard::flagged(&ctx.db_path, store::now()),
+                        cancel_due: (d.cancel_due.iter())
+                            .filter(|m| m.chain_id == chain_id)
+                            .filter_map(|m| {
+                                let payer = d.payers.iter().find(|p| p.address == m.payer)?;
+                                Some(engine_proto::DueCancel {
+                                    payer: payer.name.clone(),
+                                    id: m.id,
+                                    payee: m.payee.clone(),
+                                })
+                            })
+                            .collect(),
                     }
                 }
                 Err(e) => return c.done(&id, Err(e.into())),
@@ -285,12 +297,13 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 request,
                 attachments,
             };
-            // `network` works on the shared context, like the admin network ops, so a provider
-            // that can't be reached never blocks switching away from it.
-            // `wallet` needs no chain, so a provider that is down doesn't stop it either.
+            // `network` works on the shared context, so a provider that can't be reached never
+            // blocks switching away from it. `wallet`, `settings` and `preferences` need no
+            // chain, so a provider that is down doesn't stop them either. `tx_control` works on
+            // the payment's own network, active or not (D92, D135).
             let r = if matches!(
                 step.request.get("intent").and_then(Value::as_str),
-                Some("network" | "wallet")
+                Some("network" | "wallet" | "settings" | "preferences" | "tx_control")
             ) {
                 submit(c, ctx, &id, &step)
             } else {
@@ -303,15 +316,27 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             let r = ctx.request().and_then(|ctx| sequence(c, &ctx, &id, &steps));
             respond(c, ctx, &id, "sequence", r);
         }
-        ToEngine::Admin { id, op } => {
-            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-            let r = admin(c, ctx, &id, op);
-            respond(c, ctx, &id, "admin", r);
-        }
         ToEngine::Answer { id, .. } => c.done(
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
+        // Counted only; no prompt and no lock: a strike never waits behind a card (D138).
+        ToEngine::Strike { id, why } => {
+            let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
+            let r = storage::Writer::open(&ctx.db_path)
+                .and_then(|mut history| guard::strike(&mut history, store::now()))
+                .map(|newly| {
+                    eprintln!("request {id}: prompt guard strike: {why}");
+                    let message = if newly {
+                        "strike recorded; the session is flagged for 24 hours"
+                    } else {
+                        "strike recorded"
+                    };
+                    (message.to_string(), json!({ "flagged": newly }))
+                })
+                .map_err(Into::into);
+            c.done(&id, r);
+        }
     }
 }
 
@@ -334,7 +359,7 @@ pub(crate) fn resolve_ens(
     })
 }
 
-/// Sends the `done` of a `submit`, `sequence` or `admin` message and records it in
+/// Sends the `done` of a `submit` or `sequence` message and records it in
 /// `responses` with the requests it ran (D103). A failed record is logged; it never changes
 /// the answer.
 fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
@@ -446,7 +471,7 @@ fn run_parsed(
 ) -> Outcome {
     match parsed.request {
         Request::Pay(r) => pay::run(c, ctx, re, r, sha256, run, &step.attachments),
-        Request::Config(r) => apply_config(c, ctx, re, &r),
+        Request::Directory(r) => apply_config(c, ctx, re, &r),
         Request::Recurring(r) => recurring::create(c, ctx, re, r, sha256),
         Request::PaymentRequest(r) => request::run(c, ctx, re, r, run),
         Request::Declared(Declared::Network {
@@ -465,6 +490,52 @@ fn run_parsed(
         ),
         Request::Declared(Declared::Wallet { action, name }) => {
             wallet::intent(c, ctx, re, &action, &name)
+        }
+        Request::Declared(Declared::Settings { action }) => settings::settings(c, ctx, re, &action),
+        Request::Declared(Declared::Preferences {
+            batch_mode,
+            recurring_method,
+            watchdog,
+            speedup_limit,
+        }) => settings::preferences(
+            c,
+            ctx,
+            re,
+            (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
+            speedup_limit.as_deref(),
+        ),
+        Request::Declared(Declared::Mandate {
+            payer,
+            action,
+            mandates,
+            pay_missed,
+        }) => {
+            let op = match action.as_str() {
+                "pause" => recurring::Op::Pause,
+                "resume" => recurring::Op::Resume(pay_missed),
+                "cancel" => recurring::Op::Cancel,
+                _ => recurring::Op::Revoke,
+            };
+            let mut store = Store::open(&ctx.store_path)?;
+            recurring::change(c, ctx, re, &mut store, &payer, op, &mandates)
+        }
+        Request::Declared(Declared::Deposit {
+            payer,
+            action,
+            deposit,
+            gas,
+            amount,
+            sweep_gas,
+        }) => manage_deposit(
+            c,
+            ctx,
+            re,
+            &payer,
+            &action,
+            (deposit, gas, amount, sweep_gas),
+        ),
+        Request::Declared(Declared::TxControl { action, target }) => {
+            tx_control(c, ctx, re, &action, target.as_deref())
         }
         Request::Declared(d) => Err(Stop {
             code: "unsupported",
@@ -523,15 +594,19 @@ static SYNC_FAILED_AT: AtomicU64 = AtomicU64::new(0);
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
     let data = match r {
-        ReadRequest::Rate { base, quote, .. } => {
-            return Err(Stop {
-                code: "unsupported",
-                message: format!(
-                    "rates ({base}/{quote}) are not supported yet; they will come from Uniswap on Sepolia"
-                ),
+        // Planning and display, so a short-lived cached quote is fine; a swap quotes with
+        // `fresh: true` and checks the age (rates.rs).
+        ReadRequest::Rate {
+            base,
+            quote,
+            amount,
+        } => rates::quote(&ctx.net, &base, &quote, amount.as_deref(), false)
+            .map(|r| r.json())
+            .map_err(|e| Stop {
+                code: e.code(),
+                message: e.to_string(),
                 data: json!({ "intent": "rate" }),
-            });
-        }
+            })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
             query::status(ctx, &data, &sections, &payees).map_err(refused)?
@@ -598,6 +673,21 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
             "a network change is a request of its own, not a sequence step",
         ));
     }
+    // A settings change is never bundled with anything (D135): the user sends it alone.
+    if let Some(s) =
+        (steps.iter()).find(|s| s.request.get("intent").and_then(Value::as_str) == Some("settings"))
+    {
+        // Only a known action is echoed: the rest of the request is model text.
+        let action = (s.request.get("action").and_then(Value::as_str))
+            .filter(|a| matches!(*a, "change_password" | "allow_reads" | "deny_reads"))
+            .unwrap_or("settings");
+        return Err(stop(
+            "bad_request",
+            format!(
+                "the settings change \"{action}\" can't be a sequence step: send it on its own"
+            ),
+        ));
+    }
     let mut done = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
         match submit(c, ctx, re, step) {
@@ -627,16 +717,217 @@ fn sequence(c: &mut Conn, ctx: &Ctx, re: &str, steps: &[Step]) -> Outcome {
     ))
 }
 
+/// A `payee_add` whose address or name is already saved, refused before anything is shown,
+/// with the saved payee in `data` so the client can say who it is (D118). A payee removed
+/// earlier in the same request doesn't count. `config::preview` refuses the same cases; this
+/// only gives them their own code.
+fn duplicate_payees(data: &store::Data, req: &DirectoryRequest) -> Result<(), Stop> {
+    let mut removed = BTreeSet::new();
+    for change in &req.changes {
+        match change {
+            crate::types::DirectoryChange::PayeeRemove { name } => {
+                removed.insert(name.clone());
+            }
+            crate::types::DirectoryChange::PayeeAdd { name, address, .. } => {
+                // Each lookup on its own: a removed payee at this address mustn't hide
+                // another saved under this name.
+                let kept = |p: &&store::Payee| !removed.contains(&p.name);
+                let clash = (data.payee_by_address(*address).filter(kept))
+                    .or_else(|| data.payee_by_name(name).filter(kept));
+                if let Some(p) = clash {
+                    let what = if p.address == *address {
+                        format!("{} is already saved as \"{}\"", p.address, p.name)
+                    } else {
+                        format!("\"{}\" is already saved, for {}", p.name, p.address)
+                    };
+                    return Err(Stop {
+                        code: "duplicate_payee",
+                        message: format!(
+                            "{what}. Remove it first (payee_remove), or use another name or address"
+                        ),
+                        data: json!({"name": p.name, "address": p.address.to_string()}),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D138). The
+/// client decides what is a strike; the engine only counts them. A flag adds warnings in the
+/// client and changes nothing the engine decides.
+pub mod guard {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    use crate::storage;
+
+    /// Strikes within this many seconds count together.
+    pub const WINDOW: u64 = 10 * 60;
+    /// Strikes within `WINDOW` that flag the session.
+    pub const FLAG_AT: usize = 3;
+    /// How long a flag lasts unless cleared with the policy password.
+    pub const FLAG_SECS: u64 = 24 * 60 * 60;
+    const STRIKES: &str = "guard_strikes";
+    const FLAGGED_AT: &str = "guard_flagged_at";
+
+    /// Counts one strike at `now`; true when it flags the session.
+    pub fn strike(history: &mut storage::Writer, now: u64) -> Result<bool> {
+        let mut at: Vec<u64> = (history.meta(STRIKES)?)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        at.retain(|t| now.saturating_sub(*t) < WINDOW);
+        at.push(now);
+        history.set_meta(STRIKES, &serde_json::to_string(&at)?)?;
+        let was = history
+            .meta(FLAGGED_AT)?
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_some_and(|t| now.saturating_sub(t) < FLAG_SECS);
+        if at.len() >= FLAG_AT && !was {
+            history.set_meta(FLAGGED_AT, &now.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Whether the session was flagged in the last `FLAG_SECS`. A history that can't be read
+    /// reads as not flagged: the flag only adds warnings.
+    pub fn flagged(db: &Path, now: u64) -> bool {
+        let Ok(r) = storage::Reader::open(db) else {
+            return false;
+        };
+        (r.meta_like(FLAGGED_AT).unwrap_or_default().into_iter())
+            .filter(|(k, _)| k == FLAGGED_AT)
+            .filter_map(|(_, v)| v.parse::<u64>().ok())
+            .any(|t| now.saturating_sub(t) < FLAG_SECS)
+    }
+
+    /// Clears the flag and the strikes.
+    pub fn unflag(history: &mut storage::Writer) -> Result<()> {
+        history.drop_meta(FLAGGED_AT)?;
+        history.drop_meta(STRIKES)
+    }
+}
+
+/// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
+/// as a retiring payee waits for them (D137).
+pub fn retiring_mandates(
+    history: &storage::Writer,
+    chain_id: u64,
+    payee: Address,
+) -> Result<Vec<store::RetiringMandate>> {
+    let payee = format!("{payee:#x}");
+    let mut out = Vec::new();
+    for m in history.mandates(chain_id, None)? {
+        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+            continue;
+        }
+        let paid = history.cycles_paid(chain_id, &m.payer_address, m.mandate_id)?;
+        if paid >= m.count {
+            continue;
+        }
+        out.push(store::RetiringMandate {
+            chain_id,
+            payer: m.payer_address.parse()?,
+            id: m.mandate_id,
+            paid_at: paid,
+            count: m.count,
+            stop: m.count - paid > store::RETIRE_WAIT_CYCLES,
+        });
+    }
+    Ok(out)
+}
+
+/// The confirm line for a payee that retires once its mandates are done (D137).
+fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
+    let each: Vec<String> = live
+        .iter()
+        .map(|m| {
+            let left = m.count - m.paid_at;
+            if m.stop {
+                format!(
+                    "mandate #{} has {left} payments left, so it pays once more and the wallet then asks you to cancel it",
+                    m.id
+                )
+            } else {
+                format!("mandate #{} pays its last {left} payment(s) first", m.id)
+            }
+        })
+        .collect();
+    format!(
+        "Retire payee \"{name}\": {}. Until then it is retiring, and paying it by name needs the policy password.",
+        each.join("; ")
+    )
+}
+
+/// Retires each retiring payee whose mandates are done: ended, cancelled, paid in full, or,
+/// for one with more than `RETIRE_WAIT_CYCLES` left, paid once more since retiring began (that
+/// one is then due for the user's cancel). Drops due cancels whose mandate is no longer live.
+/// True when the store changed.
+pub fn settle_retiring(
+    data: &mut store::Data,
+    history: &storage::Writer,
+    now: u64,
+) -> Result<bool> {
+    let live = |chain_id: u64, payer: Address, id: u64| -> Result<Option<u32>> {
+        let payer = format!("{payer:#x}");
+        let row = (history.mandates(chain_id, Some(&payer))?.into_iter())
+            .find(|m| m.mandate_id == id)
+            .filter(|m| matches!(m.status.as_str(), "active" | "paused"));
+        let Some(m) = row else { return Ok(None) };
+        let paid = history.cycles_paid(chain_id, &payer, id)?;
+        Ok((paid < m.count).then_some(paid))
+    };
+    let mut done = Vec::new();
+    for p in &data.payees {
+        let Some(r) = &p.retiring else { continue };
+        let (mut waiting, mut cancels) = (false, Vec::new());
+        for m in &r.mandates {
+            match live(m.chain_id, m.payer, m.id)? {
+                None => {}
+                Some(paid) if m.stop && paid > m.paid_at => cancels.push(store::CancelDue {
+                    chain_id: m.chain_id,
+                    payer: m.payer,
+                    id: m.id,
+                    payee: p.name.clone(),
+                }),
+                Some(_) => waiting = true,
+            }
+        }
+        if !waiting {
+            done.push((p.name.clone(), cancels));
+        }
+    }
+    let mut changed = !done.is_empty();
+    for (name, cancels) in done {
+        data.retire(&name, now);
+        data.cancel_due.extend(cancels);
+    }
+    let mut keep = Vec::new();
+    for m in std::mem::take(&mut data.cancel_due) {
+        if live(m.chain_id, m.payer, m.id)?.is_some() {
+            keep.push(m);
+        } else {
+            changed = true;
+        }
+    }
+    data.cancel_due = keep;
+    Ok(changed)
+}
+
 /// Shows the proposed changes, asks yes/no, then the policy password when a change loosens
 /// policy or adds trust, then saves. Nothing changes before both.
-fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outcome {
+fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     // A payee saved from an ENS name is looked up now, on Sepolia only, and keeps that
     // address (D106). The confirm says how it was resolved.
     let mut ens_lines = Vec::new();
     let mut req = req.clone();
     for change in &mut req.changes {
-        if let crate::types::ConfigChange::PayeeAddEns {
+        if let crate::types::DirectoryChange::PayeeAddEns {
             name,
             ens,
             tx_cap_wei,
@@ -645,7 +936,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
         {
             let r = resolve_ens(&ctx.net, ens, "bad_request")?;
             ens_lines.push(r.line());
-            *change = crate::types::ConfigChange::PayeeAdd {
+            *change = crate::types::DirectoryChange::PayeeAdd {
                 name: name.clone(),
                 address: r.address,
                 tx_cap_wei: *tx_cap_wei,
@@ -655,7 +946,8 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
         }
     }
     let req = &req;
-    let (mut new, mut lines, tags, links) =
+    duplicate_payees(&store.data, req)?;
+    let (mut new, mut lines, tags, links, removed) =
         config::preview(&store.data, req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
     lines.extend(ens_lines.into_iter().map(|l| (l, false)));
     // A link needs its tag to exist, or to be added by this same request.
@@ -669,6 +961,39 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
                 "unknown_tag",
                 format!("there is no tag \"{t}\"; add it in the same request (tag_add)"),
             ));
+        }
+    }
+    for t in &removed {
+        if !tags.contains(t) && !history.tag_exists(t)? {
+            return Err(stop("bad_request", format!("there is no tag \"{t}\"")));
+        }
+    }
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D137).
+    for change in &req.changes {
+        let crate::types::DirectoryChange::PayeeRemove { name } = change else {
+            continue;
+        };
+        let Some(old) = store.data.payee_by_name(name) else {
+            continue;
+        };
+        let live = retiring_mandates(&history, ctx.net.chain_id, old.address)?;
+        if live.is_empty() {
+            continue;
+        }
+        if let Some(i) = new.retired.iter().rposition(|r| &r.name == name) {
+            new.retired.remove(i);
+        }
+        let mut kept = old.clone();
+        kept.retiring = Some(store::Retiring {
+            since: store::now(),
+            mandates: live.clone(),
+        });
+        new.payees.push(kept);
+        let text = retiring_line(name, &live);
+        if let Some(l) =
+            (lines.iter_mut()).find(|l| l.0.starts_with(&format!("Retire payee \"{name}\"")))
+        {
+            l.0 = text;
         }
     }
     let lines: Vec<ConfigLine> = lines
@@ -694,6 +1019,11 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &ConfigRequest) -> Outco
     for (payee, tag) in &links {
         history.link_tag(*payee, tag.as_deref())?;
     }
+    for t in &removed {
+        history
+            .set_tag_active(t, false)
+            .map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    }
     Ok((
         format!("applied {} change(s)", req.changes.len()),
         Value::Null,
@@ -716,6 +1046,59 @@ pub fn policy_password(
     reason: &str,
     details: Vec<String>,
 ) -> Result<(), Stop> {
+    policy_password_with(c, re, store, reason, details, None)
+}
+
+/// Asks how to send, before the card (D123), and returns the `code` picked. A one-off pick
+/// needs no password; one to remember is saved by `save` once the policy password is right,
+/// like `batch mode` (D47).
+pub fn choose_mode(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    (title, options): (&str, Vec<engine_proto::ModeOption>),
+    saved: Option<String>,
+    save: impl FnOnce(&str) -> anyhow::Result<()>,
+) -> Result<String, Stop> {
+    let prompt = Prompt::Mode {
+        title: title.into(),
+        options: options.clone(),
+        saved: saved.clone(),
+    };
+    let (choice, remember) = match c.ask(re, prompt)? {
+        Answer::Choice { choice, remember } => (choice, remember),
+        _ => return Err(stop("declined", "the user cancelled")),
+    };
+    let Some(o) = options.iter().find(|o| o.code == choice) else {
+        return Err(stop(
+            "bad_request",
+            format!("{choice:?} is not one of the choices"),
+        ));
+    };
+    if remember && saved.as_deref() != Some(choice.as_str()) {
+        let reason = format!("save the default: {}", title.to_lowercase());
+        policy_password(
+            c,
+            re,
+            store,
+            &reason,
+            vec![o.label.clone(), o.example.clone()],
+        )?;
+        save(&choice)?;
+        store.save()?;
+    }
+    Ok(choice)
+}
+
+/// `policy_password`, with the payment the password unlocks shown beside it (D117).
+pub fn policy_password_with(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    reason: &str,
+    details: Vec<String>,
+    summary: Option<Box<engine_proto::Card>>,
+) -> Result<(), Stop> {
     let Some(phc) = store.data.password_hash.clone() else {
         return Err(stop("no_password", SET_IT_FIRST));
     };
@@ -726,6 +1109,7 @@ pub fn policy_password(
             reason: reason.into(),
             details: details.clone(),
             wrong_tries,
+            summary: summary.clone(),
         };
         match c.ask(re, prompt)? {
             Answer::Secret { secret } => {
@@ -763,184 +1147,50 @@ fn new_password(c: &mut Conn, re: &str, store: &mut Store) -> Result<(), Stop> {
     }
 }
 
-/// `ctx` is the daemon's shared context: the network ops work on it, so a provider that
-/// can't be reached never blocks switching away from it; the rest run on the request's.
-fn admin(c: &mut Conn, ctx: &Ctx, re: &str, op: Admin) -> Outcome {
+/// `tx_control` (D135): `clear_pending` on the active network; `speed_up` and `cancel` of
+/// a hash, or of the pending payment the user picks for `"stuck"`, on the payment's own
+/// network. `ctx` is the daemon's shared context.
+fn tx_control(c: &mut Conn, ctx: &Ctx, re: &str, action: &str, target: Option<&str>) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
-    let ctx = &match op {
-        Admin::NetworkUse { network } => return net::use_network(ctx, &mut store, &network),
-        Admin::RpcUse { network, name } => {
-            return net::use_rpc(ctx, &mut store, network.as_deref(), &name);
-        }
-        Admin::RpcRemove { network, name } => {
-            return net::remove_rpc(ctx, &mut store, network.as_deref(), &name);
-        }
-        Admin::RpcAdd { network, name, url } => {
-            return net::add_rpc(c, ctx, re, &mut store, (&network, &name, &url));
-        }
-        // On the payment's own network, which may not be the active one.
-        Admin::SpeedUp { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), false),
-        Admin::Cancel { hash } => return watch::by_hash(c, ctx, re, &store, hash.trim(), true),
-        _ => ctx.request()?,
+    let hash = match target {
+        None => return clear_pending(c, &ctx.request()?, re, &mut store),
+        Some("stuck") => watch::pick_stuck(c, ctx, re, &store)?,
+        Some(h) => h.to_string(),
     };
-    let message = match op {
-        Admin::PasswordSet => {
-            policy_password(c, re, &mut store, "change the policy password", vec![])?;
-            new_password(c, re, &mut store)?;
-            "policy password set"
-        }
-        Admin::PipelineAllow => {
-            policy_password(
-                c,
-                re,
-                &mut store,
-                "let the pipeline read history and caps",
-                vec![],
-            )?;
-            store.data.pipeline_reads = true;
-            "pipeline reads are on"
-        }
-        Admin::PipelineDeny => {
-            store.data.pipeline_reads = false;
-            "pipeline reads are off"
-        }
-        Admin::TagRemove { name } => {
-            let tag = storage::Writer::open(&ctx.db_path)?
-                .set_tag_active(&name, false)
-                .map_err(|e| stop("bad_request", format!("{e:#}")))?;
-            return Ok((format!("tag \"{tag}\" removed"), Value::Null));
-        }
-        Admin::ClearPending => return clear_pending(c, ctx, re, &mut store),
-        // Turning it off hides stuck payments from the user, so it takes the password;
-        // turning it on doesn't (BUG-10).
-        Admin::Watchdog { on } => {
-            if !on {
-                policy_password(
-                    c,
-                    re,
-                    &mut store,
-                    "stop asking about stuck payments",
-                    vec![],
-                )?;
-            }
-            eprintln!(
-                "request {re}: watchdog {} by {}",
-                if on { "on" } else { "off" },
-                c.peer.as_deref().unwrap_or("?")
-            );
-            store.data.watchdog_off = !on;
-            store.save()?;
-            return Ok((
-                format!("watchdog {}", if on { "on" } else { "off" }),
-                Value::Null,
-            ));
-        }
-        Admin::BatchMode { mode } => {
-            let m = Mode::ALL
-                .into_iter()
-                .find(|m| m.code().eq_ignore_ascii_case(mode.trim()))
-                .ok_or_else(|| stop("bad_request", "the modes are A, B, B.1 and B.2"))?;
-            // What fails together is the user's choice: never changed without the password.
-            policy_password(
-                c,
-                re,
-                &mut store,
-                "change the batching mode",
-                vec![m.label().into(), m.example().into()],
-            )?;
-            let path = settings::path_for(&ctx.store_path);
-            let mut s = Settings::load(&path)?;
-            s.mode = Some(m);
-            s.save(&path)?;
-            store.save()?;
-            return Ok((format!("batching mode is {}", m.label()), Value::Null));
-        }
-        Admin::MandatePause { payer, id } => {
-            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Pause(id));
-        }
-        Admin::MandateResume {
-            payer,
-            id,
-            pay_missed,
-        } => {
-            return recurring::change(
-                c,
-                ctx,
-                re,
-                &mut store,
-                &payer,
-                recurring::Op::Resume(id, pay_missed),
-            );
-        }
-        Admin::MandateCancel { payer, id } => {
-            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Cancel(id));
-        }
-        Admin::MandateRevoke { payer } => {
-            return recurring::change(c, ctx, re, &mut store, &payer, recurring::Op::Revoke);
-        }
-        Admin::RecurringFund {
-            payer,
-            deposit,
-            gas,
-        } => {
-            let eth = |s: &str, what: &str| -> Result<alloy_primitives::U256, Stop> {
-                if s.trim().is_empty() {
-                    return Ok(alloy_primitives::U256::ZERO);
-                }
-                crate::input::eth(s).map_err(|e| stop("bad_request", format!("{what}: {e:#}")))
-            };
-            let op = autopay::Op::Fund {
-                deposit: eth(&deposit, "deposit")?,
-                gas: eth(&gas, "gas")?,
-            };
-            return autopay::manage(c, ctx, re, &mut store, &payer, op);
-        }
-        Admin::RecurringWithdraw {
-            payer,
-            amount,
+    watch::by_hash(c, ctx, re, &store, &hash, action == "cancel")
+}
+
+/// `deposit` (D135): fund, withdraw from or rotate the executor of the payer's
+/// RecurringPayer, on one card (D87, D88).
+fn manage_deposit(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    payer: &str,
+    action: &str,
+    (deposit, gas, amount, sweep_gas): (Option<String>, Option<String>, Option<String>, bool),
+) -> Outcome {
+    let eth = |s: Option<String>, what: &str| -> Result<alloy_primitives::U256, Stop> {
+        s.map_or(Ok(alloy_primitives::U256::ZERO), |s| {
+            input::eth(&s).map_err(|e| stop("bad_request", format!("{what}: {e:#}")))
+        })
+    };
+    let op = match action {
+        "fund" => autopay::Op::Fund {
+            deposit: eth(deposit, "deposit")?,
+            gas: eth(gas, "gas")?,
+        },
+        "withdraw" => autopay::Op::Withdraw {
+            amount: match amount.as_deref() {
+                None | Some("all") => None,
+                Some(_) => Some(eth(amount, "amount")?),
+            },
             sweep_gas,
-        } => {
-            let amount = amount
-                .map(|a| crate::input::eth(&a))
-                .transpose()
-                .map_err(|e| stop("bad_request", format!("amount: {e:#}")))?;
-            let op = autopay::Op::Withdraw { amount, sweep_gas };
-            return autopay::manage(c, ctx, re, &mut store, &payer, op);
-        }
-        Admin::RecurringRotate { payer } => {
-            return autopay::manage(c, ctx, re, &mut store, &payer, autopay::Op::Rotate);
-        }
-        Admin::Calibrate => {
-            let path = crate::batch::state::path_for(&ctx.store_path);
-            let mut st = crate::batch::state::State::load(&path)?;
-            let p = crate::batch::calibrate::calibrate(&ctx.net)?;
-            let block = p.block_gas_limit;
-            st.set_profile(p);
-            st.save(&path)?;
-            return Ok((
-                format!("gas measured and saved (block gas limit {block})"),
-                Value::Null,
-            ));
-        }
-        Admin::NetworkUse { .. }
-        | Admin::SpeedUp { .. }
-        | Admin::Cancel { .. }
-        | Admin::RpcAdd { .. }
-        | Admin::RpcUse { .. }
-        | Admin::RpcRemove { .. } => unreachable!("handled above"),
-        // Writes to the engine's disk and store: the password, and bounded (BUG-09).
-        Admin::PayerAdd { name, keystore } => {
-            policy_password(c, re, &mut store, "add a wallet", vec![name.clone()])?;
-            let payer = add_payer(c, re, &mut store, &name, &keystore)?;
-            store.save()?;
-            return Ok((
-                format!("wallet \"{}\" added", payer.name),
-                json!({"name": payer.name, "address": payer.address}),
-            ));
-        }
+        },
+        _ => autopay::Op::Rotate,
     };
-    store.save()?;
-    Ok((message.into(), Value::Null))
+    let mut store = Store::open(&ctx.store_path)?;
+    autopay::manage(c, ctx, re, &mut store, payer, op)
 }
 
 /// Settles every pending payment on this chain that has a receipt, in both ledgers, by its
@@ -1047,6 +1297,11 @@ pub fn reconcile(
     }
     if let Err(e) = recurring::scan(net, store, history) {
         eprintln!("recurring scan: {e:#}");
+    }
+    match settle_retiring(&mut store.data, history, store::now()) {
+        Ok(true) => store.save()?,
+        Ok(false) => {}
+        Err(e) => eprintln!("retiring payees: {e:#}"),
     }
     Ok(settled)
 }
@@ -1202,4 +1457,73 @@ pub(crate) fn add_payer(
     store.data.payers.push(payer.clone());
     store.data.validate()?;
     Ok(payer)
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use crate::store::{Data, Payee};
+    use crate::types::DirectoryChange;
+
+    fn add(name: &str, byte: u8) -> DirectoryChange {
+        DirectoryChange::PayeeAdd {
+            name: name.into(),
+            address: Address::repeat_byte(byte),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+        }
+    }
+
+    #[test]
+    fn a_saved_address_or_name_is_its_own_refusal() {
+        let mut d = Data::default();
+        d.add_payee(Payee {
+            name: "bob".into(),
+            address: Address::repeat_byte(2),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+            retiring: None,
+        })
+        .unwrap();
+        let check = |changes| duplicate_payees(&d, &DirectoryRequest { changes });
+        let e = check(vec![add("alice", 2)]).unwrap_err();
+        assert_eq!(e.code, "duplicate_payee");
+        assert!(
+            e.message.contains("already saved as \"bob\""),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data["name"], "bob");
+        let e = check(vec![add("bob", 3)]).unwrap_err();
+        assert!(
+            e.message.contains("\"bob\" is already saved"),
+            "{}",
+            e.message
+        );
+        assert!(check(vec![add("alice", 3)]).is_ok());
+        // Removed first in the same request: no clash.
+        let again = vec![
+            DirectoryChange::PayeeRemove { name: "bob".into() },
+            add("bob", 2),
+        ];
+        assert!(check(again).is_ok());
+        // bob's address freed, but the name belongs to carol: still her clash.
+        d.add_payee(Payee {
+            name: "carol".into(),
+            address: Address::repeat_byte(4),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            ens: None,
+            retiring: None,
+        })
+        .unwrap();
+        let changes = vec![
+            DirectoryChange::PayeeRemove { name: "bob".into() },
+            add("carol", 2),
+        ];
+        let e = duplicate_payees(&d, &DirectoryRequest { changes }).unwrap_err();
+        assert_eq!(e.data["name"], "carol");
+    }
 }

@@ -222,8 +222,8 @@ pub fn id_of(m: &ToEngine) -> &str {
         | ToEngine::Submit { id, .. }
         | ToEngine::Sequence { id, .. }
         | ToEngine::Query { id, .. }
-        | ToEngine::Admin { id, .. }
-        | ToEngine::Answer { id, .. } => id,
+        | ToEngine::Answer { id, .. }
+        | ToEngine::Strike { id, .. } => id,
     }
 }
 

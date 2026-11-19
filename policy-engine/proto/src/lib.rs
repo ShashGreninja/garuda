@@ -10,7 +10,8 @@ pub mod sql;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const VERSION: u32 = 1;
+/// 2 since D135: no `admin` message; every change is a `submit` intent.
+pub const VERSION: u32 = 2;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
@@ -55,6 +56,29 @@ pub fn loopback(url: &str) -> bool {
         )
 }
 
+/// Most rows one `log` query answers. The answer is also trimmed to fit one line (`MAX_LINE`).
+pub const MAX_LOG_ROWS: u32 = 1000;
+
+/// How a `log` query answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// A JSON array of rows, for showing them (the default).
+    #[default]
+    Rows,
+    /// For saving to a file: `{"format": "csv", "rows": n, "truncated": bool, "csv": "<text>"}`,
+    /// a header row and one line per payment.
+    Csv,
+    /// For saving to a file: `{"format": "json", "rows": n, "truncated": bool, "data": [rows]}`.
+    Json,
+}
+
+impl LogFormat {
+    pub fn is_rows(&self) -> bool {
+        *self == LogFormat::Rows
+    }
+}
+
 /// Client → engine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -80,19 +104,25 @@ pub enum ToEngine {
         steps: Vec<Step>,
     },
     /// Read-only; answered only while the user has allowed pipeline reads.
+    /// There is no `admin` message (D135): every change is a `submit` intent.
     Query {
         id: String,
         query: Query,
-    },
-    Admin {
-        id: String,
-        op: Admin,
     },
     /// Answers the prompt whose `id` is `re`.
     Answer {
         id: String,
         re: String,
         answer: Answer,
+    },
+    /// The client's prompt guard refused a prompt, or the model called it an attempt on the
+    /// rules (D138). Not a change the user asks for, so not an intent: the pipeline can never
+    /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
+    /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
+    /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
+    Strike {
+        id: String,
+        why: String,
     },
 }
 
@@ -146,6 +176,10 @@ pub enum Query {
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
     /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
     /// (absent).
+    /// The answer is limited to `MAX_LOG_ROWS`; `format` selects its shape.
+    /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
+    /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
+    /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -163,6 +197,8 @@ pub enum Query {
         limit: u32,
         #[serde(default)]
         direction: Option<String>,
+        #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
+        format: LogFormat,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },
@@ -184,125 +220,12 @@ pub enum Query {
         #[serde(default)]
         results: bool,
     },
-    /// The latest answers the daemon sent for `submit`, `sequence` and `admin` messages, newest
-    /// first: who asked, the code and the message, not `data` (D103). `limit` 0 = 20, at most 200.
+    /// The latest answers the daemon sent for `submit` and `sequence` messages (and, in rows
+    /// from before D135, `admin`), newest first: who asked, the code and the message, not
+    /// `data` (D103). `limit` 0 = 20, at most 200.
     Responses {
         #[serde(default)]
         limit: u32,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Admin {
-    /// Adds a wallet from a Foundry keystore file's JSON (still encrypted).
-    PayerAdd {
-        name: String,
-        keystore: Value,
-    },
-    /// Sets the policy password, or changes it (the old one is asked first).
-    PasswordSet,
-    /// Lets `Query` answer. Needs the policy password.
-    PipelineAllow,
-    PipelineDeny,
-    /// Hides a tag from new payments; past payments keep it.
-    TagRemove {
-        name: String,
-    },
-    /// Settles what the chain can answer, then asks about each payment still pending:
-    /// `Yes` marks it not paid (the policy password), `No` leaves it.
-    ClearPending,
-    /// Sets the saved batching mode for multi-payee payments: `A`, `B`, `B.1` or `B.2`.
-    /// Needs the policy password (D47).
-    BatchMode {
-        mode: String,
-    },
-    /// Re-signs a pending transaction at its nonce with higher fees (keystore password on a
-    /// card). `hash` is any hash the payment was sent under.
-    SpeedUp {
-        hash: String,
-    },
-    /// Replaces a pending transaction with a 0 ETH send to the payer at its nonce.
-    Cancel {
-        hash: String,
-    },
-    /// Turns the watchdog on or off: whether a stuck payment brings up a `Stuck` prompt.
-    Watchdog {
-        on: bool,
-    },
-    /// Stops a payee collecting mandate `id` of wallet `payer` until it is resumed (a card,
-    /// the keystore password).
-    MandatePause {
-        payer: String,
-        id: u64,
-    },
-    /// Lets the payee collect again. Cycles that fell due while paused are skipped unless
-    /// `pay_missed`.
-    MandateResume {
-        payer: String,
-        id: u64,
-        #[serde(default)]
-        pay_missed: bool,
-    },
-    /// Ends mandate `id` for good.
-    MandateCancel {
-        payer: String,
-        id: u64,
-    },
-    /// Cancels every mandate of `payer` and removes the wallet's EIP-7702 delegation.
-    MandateRevoke {
-        payer: String,
-    },
-    /// Adds ETH (decimal strings, empty for none) to `payer`'s RecurringPayer deposit and/or
-    /// its executor's gas money (a card, the keystore password).
-    RecurringFund {
-        payer: String,
-        #[serde(default)]
-        deposit: String,
-        #[serde(default)]
-        gas: String,
-    },
-    /// Takes `amount` ETH of the deposit back (all of it when absent); with `sweep_gas` the
-    /// executor also returns its gas money.
-    RecurringWithdraw {
-        payer: String,
-        #[serde(default)]
-        amount: Option<String>,
-        #[serde(default)]
-        sweep_gas: bool,
-    },
-    /// Replaces `payer`'s executor key with a new one.
-    RecurringRotate {
-        payer: String,
-    },
-    /// Measures this chain's gas costs on an anvil fork and saves them for the executor's
-    /// run limits. Takes minutes.
-    Calibrate,
-    /// Switches the daemon to the pinned network `network` (`sepolia`, `ephemery`, `hoodi`,
-    /// `anvil`), once its provider's chain ID checks out. No password (D92).
-    NetworkUse {
-        network: String,
-    },
-    /// Adds an RPC provider to `network`. `url` is http(s) and may hold an API key; the
-    /// engine never shows more than its scheme and host. Needs the policy password, and the
-    /// provider's chain ID must be the network's.
-    RpcAdd {
-        network: String,
-        name: String,
-        url: String,
-    },
-    /// Picks the provider `network` (absent: the active one) goes through, once its chain
-    /// ID checks out. No password.
-    RpcUse {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        network: Option<String>,
-        name: String,
-    },
-    /// Removes a provider the user added; the presets can't be removed.
-    RpcRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        network: Option<String>,
-        name: String,
     },
 }
 
@@ -329,11 +252,18 @@ pub enum Answer {
         secret: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<TagEdit>,
+        /// The speed the user picked on a card that offers one (`Card::speed`), one of
+        /// `SPEEDS`. Absent: the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<String>,
     },
     Cancel,
-    /// One of a `Stuck` prompt's `choices`.
+    /// One of a `Stuck` prompt's `choices`, or a `Mode` option's `code`. `remember` (a `Mode`
+    /// answer only) saves it as the default, behind the policy password.
     Choice {
         choice: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
     /// The keystore file the user picked for a `KeystoreFile` prompt, still encrypted.
     Keystore {
@@ -373,6 +303,13 @@ pub enum FromEngine {
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
+        /// Mandates of retired payees on this network the user still has to cancel (D137):
+        /// the client offers each one's cancel card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cancel_due: Vec<DueCancel>,
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D138).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flagged: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -391,6 +328,8 @@ pub enum FromEngine {
     },
 }
 
+// One prompt is in flight at a time, so the card's size costs nothing worth a Box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Prompt {
@@ -403,6 +342,11 @@ pub enum Prompt {
         reason: String,
         details: Vec<String>,
         wrong_tries: u32,
+        /// For a payment over its cap: the payment as its card will show it (resolved data
+        /// only), the over-cap ones marked, so the user sees what they unlock (D117). The
+        /// fee is the preflight estimate, before any batching. Absent for everything else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<Box<Card>>,
     },
     /// The keystore password for a wallet being added; it proves which address it holds.
     KeystorePassword { wallet: String, wrong_tries: u32 },
@@ -411,8 +355,8 @@ pub enum Prompt {
     KeystoreFile { wallet: String },
     /// No policy password is set yet: choose one (`Secret`, at least `MIN_POLICY_PASSWORD` characters).
     NewPassword,
-    /// A proposed config change (or, for `ClearPending`, one stuck payment): `Yes` applies it,
-    /// `No` drops it.
+    /// A proposed change (a `directory` request, `preferences`, ...; or, for `tx_control`
+    /// `clear_pending`, one stuck payment): `Yes` applies it, `No` drops it.
     Confirm { lines: Vec<ConfigLine> },
     /// The watchdog: a sent payment isn't mined. Answer `Choice` with one of `choices`
     /// (`wait`, `speed_up`, `cancel`, `stop`); speed up and cancel then show a card.
@@ -420,6 +364,50 @@ pub enum Prompt {
         lines: Vec<String>,
         choices: Vec<String>,
     },
+    /// Before the card, how to send it (D123): the batching mode for several payees, or how
+    /// a schedule is paid. Every option shows, the saved default marked; none is assumed.
+    /// Also a pick, `remember` ignored (D135): which mandates a reference means, or which
+    /// stuck payment to speed up or cancel. Answer `Choice` with an option's `code`, or `Cancel`.
+    Mode {
+        title: String,
+        options: Vec<ModeOption>,
+        /// The saved default's `code`; absent until the user saves one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeOption {
+    pub code: String,
+    pub label: String,
+    /// One worked example, so the choice is about outcomes.
+    pub example: String,
+    /// What this option would cost these payments (D133). Only on the batching-mode prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<ModeEstimate>,
+}
+
+/// The gas one batching mode would use for the payments in hand, worked out before the card
+/// from the same estimates the card uses. Engine-written; nothing comes from a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeEstimate {
+    /// Transactions this mode sends, the one-time setup included.
+    pub transactions: u32,
+    /// Gas for all of them, setup included. Absent when the batch can't be estimated yet
+    /// (no BatchPayer and no gas profile): it is estimated on the card after the setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gas: Option<u64>,
+    /// The most that gas can cost, in ETH: `gas` x the max fee, as on the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fee_eth: Option<String>,
+    /// Gas of the one-time BatchPayer deploy a first batch needs, if this mode batches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_gas: Option<u64>,
+    /// False when part of `gas` comes from the saved gas profile, not a live estimate.
+    pub live: bool,
 }
 
 /// Built by the engine from resolved data only; no pipeline or model text.
@@ -444,7 +432,24 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
+    /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
+
+/// A mandate to cancel, from `Ready::cancel_due` (D137).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DueCancel {
+    /// The wallet's name, as the `mandate` intent's `payer` takes it.
+    pub payer: String,
+    pub id: u64,
+    pub payee: String,
+}
+
+/// The speeds a card can offer, slowest first (D136).
+pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -560,6 +565,13 @@ mod tests {
         assert!(
             serde_json::from_value::<ToEngine>(json!({
                 "type": "hello", "id": "c1", "version": 1, "extra": true
+            }))
+            .is_err()
+        );
+        // `admin` is gone (D135): it is an unknown message now.
+        assert!(
+            serde_json::from_value::<ToEngine>(json!({
+                "type": "admin", "id": "c5", "op": {"op": "pipeline_allow"}
             }))
             .is_err()
         );

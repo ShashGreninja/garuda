@@ -4,13 +4,15 @@
 //! Dates are whole UTC days. A cycle is one due date of one mandate.
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
 
+#[cfg(test)]
 use crate::input;
-use crate::types::{PayeeRef, RecurringRequest, Request};
+#[cfg(test)]
+use crate::types::Request;
+use crate::types::{PayeeRef, RecurringRequest};
 
 /// Upper bound on payments per payee, so a typo (or an LLM) can't plan millions of them.
 pub const MAX_CYCLES: u32 = 1_000;
@@ -40,6 +42,7 @@ pub enum Every {
     Days(u32),
     /// Same day of the month as `start`, clamped to the month's last day (31 Jan -> 28 Feb -> 31 Mar).
     Monthly,
+    Months(u32),
 }
 
 impl Mandate {
@@ -47,62 +50,17 @@ impl Mandate {
     pub fn due(&self, n: u32) -> i64 {
         match self.every {
             Every::Days(d) => self.start + i64::from(n) * i64::from(d),
-            Every::Monthly => {
+            Every::Monthly | Every::Months(_) => {
                 let (y, m, d) = civil(self.start);
-                let months = i64::from(m) - 1 + i64::from(n);
+                let step = match self.every {
+                    Every::Months(step) => step,
+                    _ => 1,
+                };
+                let months = i64::from(m) - 1 + i64::from(n) * i64::from(step);
                 let y = y + months.div_euclid(12);
                 let m = (months.rem_euclid(12) + 1) as u32;
                 days(y, m, d.min(month_len(y, m)))
             }
-        }
-    }
-
-    /// Identity of a mandate's schedule. Progress recorded against one fingerprint is
-    /// refused for a mandate whose payee, amount, start or interval changed under the same id.
-    /// The cycle count is left out so a mandate can be extended (or shortened down to what
-    /// was already paid).
-    pub fn fingerprint(&self) -> String {
-        let payee = match &self.payee {
-            PayeeRef::Name(n) => format!("name:{n}"),
-            PayeeRef::Address(a) => format!("addr:{a}"),
-            PayeeRef::Ens(n) => format!("ens:{n}"),
-        };
-        let every = match self.every {
-            Every::Days(d) => format!("{d}d"),
-            Every::Monthly => "monthly".to_string(),
-        };
-        let base = format!(
-            "{payee}|{}|{}|{every}",
-            self.amount_wei,
-            fmt_day(self.start)
-        );
-        // A cap is part of the schedule: raising it under the same id is refused like any
-        // other change. Mandates without one keep their old fingerprint.
-        match self.cap_wei {
-            Some(cap) => format!("{base}|cap:{cap}"),
-            None => base,
-        }
-    }
-}
-
-pub fn load(path: &Path) -> Result<MandateFile> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&text).with_context(|| format!("invalid {}", path.display()))
-}
-
-/// A pipeline output with `intent: "recurring"`, validated by `input::parse` first.
-pub fn parse(json: &str) -> Result<MandateFile> {
-    match input::parse(json)? {
-        Request::Recurring(r) => from_recurring(&r),
-        Request::Pay(_) => {
-            bail!("this is a one-off `pay` request: run it with `policy-engine run`, not `batch`")
-        }
-        Request::Config(_) => {
-            bail!("this is a `config` request: claim it with `policy-engine next`, not `batch`")
-        }
-        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
-            bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
         }
     }
 }
@@ -139,6 +97,9 @@ pub fn from_recurring(r: &RecurringRequest) -> Result<MandateFile> {
                 crate::types::Every::Day => Every::Days(1),
                 crate::types::Every::Week => Every::Days(7),
                 crate::types::Every::Month => Every::Monthly,
+                crate::types::Every::Days(n) => Every::Days(n),
+                crate::types::Every::Months(1) => Every::Monthly,
+                crate::types::Every::Months(n) => Every::Months(n),
             },
             cycles: p.count,
             cap_wei: Some(p.cap_wei),
@@ -216,6 +177,23 @@ fn civil(z: i64) -> (i64, u32, u32) {
 }
 
 #[cfg(test)]
+/// A pipeline output with `intent: "recurring"`, validated by `input::parse` first.
+pub fn parse(json: &str) -> Result<MandateFile> {
+    match input::parse(json)? {
+        Request::Recurring(r) => from_recurring(&r),
+        Request::Pay(_) => {
+            bail!("this is a one-off `pay` request, not a `recurring` one")
+        }
+        Request::Directory(_) => {
+            bail!("this is a `directory` request, not a `recurring` one")
+        }
+        Request::Declared(_) | Request::Read(_) | Request::PaymentRequest(_) => {
+            bail!("this isn't a recurring request; send it to the daemon (`wallet`)")
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -274,7 +252,10 @@ mod tests {
         let old = r#"{"payer":"savings","mandates":[{"id":"m","payee":"alice","amount":"0.1",
             "start":"2026-12-01","every":"monthly","cycles":1}]}"#;
         assert!(parse(old).is_err(), "the old mandates.json format is gone");
-        assert!(parse(&one("14d", "2026-12-01", 1)).is_err());
+        assert_eq!(
+            parse(&one("14d", "2026-12-01", 1)).unwrap().mandates[0].every,
+            Every::Days(14)
+        );
         assert!(parse(&one("day", "2026-12-01", MAX_CYCLES + 1)).is_err());
     }
 
@@ -295,9 +276,6 @@ mod tests {
         assert_eq!((f.mandates[0].cycles, f.mandates[1].cycles), (4, 6));
         assert_eq!(fmt_day(f.mandates[1].due(1)), "2027-01-15");
         assert_eq!(f.mandates[1].cap_wei, Some(input::eth("0.3").unwrap()));
-        let mut raised = f.mandates[1].clone();
-        raised.cap_wei = Some(input::eth("0.4").unwrap());
-        assert_ne!(raised.fingerprint(), f.mandates[1].fingerprint());
         // The pipeline's own rules still apply: unequal lists, a repeated payee, a pay request.
         let bad = r#"{"intent":"recurring","requested_at":1,"payer":"savings","payees":["alice"],"amounts":["1","2"],
             "starts":["2026-12-01"],"every":["week"],"counts":[1],"caps":["1"]}"#;
@@ -307,17 +285,8 @@ mod tests {
             parse(pay)
                 .unwrap_err()
                 .to_string()
-                .contains("policy-engine run")
+                .contains("one-off `pay` request")
         );
-    }
-
-    #[test]
-    fn fingerprint_ignores_cycle_count_only() {
-        let a = parse(&one("month", "2026-12-01", 3)).unwrap().mandates[0].fingerprint();
-        let b = parse(&one("month", "2026-12-01", 9)).unwrap().mandates[0].fingerprint();
-        let c = parse(&one("month", "2026-12-02", 3)).unwrap().mandates[0].fingerprint();
-        assert_eq!(a, b);
-        assert_ne!(a, c);
     }
 
     /// The numbers `contracts/test/Mandate.t.sol` asserts for `MandateExecutor.dueDay`.
@@ -338,5 +307,8 @@ mod tests {
             [20_877, 20_908, 20_938, 21_243]
         );
         assert_eq!(m(20_788, Every::Days(7), 6).due(5), 20_823);
+        let every_two_months = m(parse_day("2026-01-31").unwrap(), Every::Months(2), 5);
+        assert_eq!(fmt_day(every_two_months.due(1)), "2026-03-31");
+        assert_eq!(fmt_day(every_two_months.due(2)), "2026-05-31");
     }
 }

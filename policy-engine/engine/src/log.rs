@@ -1,115 +1,90 @@
-//! f030201. `policy-engine log`, `policy-engine reconcile`.
-//!
-//! Every read goes through [`storage::Reader`], which opens the database read-only. The one
-//! exception is `reconcile`: it genuinely updates `pending` rows, so it is a separate command
-//! with its own [`storage::Writer`].
-
-use std::collections::BTreeSet;
-use std::path::Path;
+//! f030201. History filters for the daemon's `log` query, payment summaries in a sentence, and
+//! receipts and node errors as engine-written lines. Every read goes through
+//! [`storage::Reader`], which opens the database read-only.
 
 use alloy_primitives::U256;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::input::{fmt_eth, fmt_units};
-use crate::storage::{self, AttachmentRow, Filter, NodeError, Reader, TxRow};
-use crate::{cast, password, store};
+use crate::storage::{Filter, NodeError, Reader, TxRow};
 
-#[derive(clap::Args, Debug)]
+/// The columns of a history export (`query log` with `format: "csv"`, D132).
+pub const CSV_HEADER: &str = "tx_id,occurred_utc,occurred_at,status,chain_id,network,payer_name,payer_address,payee_name,payee_address,tags,amount,asset,tx_hash,block_number,gas_used,gas_cost_wei,total_cost_wei,overridden";
+
+/// History rows as CSV: the header, then one line per payment (`\n` endings, RFC 4180
+/// quoting). Tags are joined with `|`.
+pub fn csv(rows: &[TxRow]) -> String {
+    let mut out = String::with_capacity(64 + rows.len() * 320);
+    out.push_str(CSV_HEADER);
+    out.push('\n');
+    for r in rows {
+        let fields = [
+            r.tx_id.clone(),
+            r.occurred_utc.clone(),
+            r.occurred_at.to_string(),
+            r.status.clone(),
+            r.chain_id.to_string(),
+            r.network_name.clone(),
+            r.payer_wallet_name.clone(),
+            r.payer_address.clone(),
+            r.payee_name.clone().unwrap_or_default(),
+            r.payee_address.clone(),
+            r.tags.join("|"),
+            r.amount_display.clone(),
+            r.asset_type.clone(),
+            r.tx_hash.clone().unwrap_or_default(),
+            r.block_number.map_or_else(String::new, |v| v.to_string()),
+            r.gas_used.map_or_else(String::new, |v| v.to_string()),
+            r.gas_cost_wei.clone().unwrap_or_default(),
+            r.total_cost_wei.clone().unwrap_or_default(),
+            if r.overridden { "true" } else { "false" }.to_string(),
+        ];
+        let line: Vec<String> = fields.iter().map(|f| csv_field(f)).collect();
+        out.push_str(&line.join(","));
+        out.push('\n');
+    }
+    out
+}
+
+/// One CSV field. A field a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab or
+/// carriage return first) gets a leading `'`: payee names and tags can come from documents.
+/// Then RFC 4180 quoting for commas, quotes and line breaks.
+pub fn csv_field(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+/// The daemon's `log` query filters (`query.rs`).
+#[derive(Debug)]
 pub struct LogArgs {
     /// Lower bound: `7d`, `24h`, `2026-06-01`, `2026-06` or `2026`. Inclusive.
-    #[arg(long)]
     pub since: Option<String>,
 
     /// Upper bound, exclusive: `2026-07-01`, `2026-06` or `2026`.
-    #[arg(long)]
     pub until: Option<String>,
 
     /// Whole month shorthand: `2026-06`.
-    #[arg(long)]
     pub month: Option<String>,
 
     /// Only transactions carrying this tag. Repeat for "all of these tags".
-    #[arg(long = "tag")]
     pub tags: Vec<String>,
 
     /// Payee name or full address.
-    #[arg(long)]
     pub payee: Option<String>,
 
     /// pending, sent, reverted, confirmed, abandoned or dropped.
-    #[arg(long)]
     pub status: Option<String>,
 
-    /// Show the full row and its attachments for one transaction hash.
-    #[arg(long)]
-    pub tx: Option<String>,
-
-    #[arg(long, default_value_t = 20)]
     pub limit: u32,
-
-    /// One JSON object per row (an array for a list, an object for --tx).
-    #[arg(long)]
-    pub json: bool,
-
-    /// CSV with a header row.
-    #[arg(long)]
-    pub csv: bool,
-}
-
-pub fn run(args: LogArgs, db: &Path) -> Result<()> {
-    if !db.exists() {
-        println!("No transaction history yet.");
-        return Ok(());
-    }
-    let reader = Reader::open(db)?;
-    let now = store::now() as i64;
-
-    if let Some(hash) = &args.tx {
-        let Some(row) = reader.by_hash(hash)? else {
-            println!("No transaction with hash {hash}.");
-            return Ok(());
-        };
-        let attachments = reader.attachments(&row.tx_id)?;
-        let (receipt, errors) = outcome(&reader, row.tx_hash.as_deref().unwrap_or(hash))?;
-        if args.json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
-                    "transaction": row,
-                    "attachments": attachments,
-                    "receipt": receipt,
-                    "node_errors": errors,
-                }))?
-            );
-        } else {
-            print_story(&row, &attachments);
-            if !receipt.is_empty() {
-                println!("  receipt");
-                for l in &receipt {
-                    println!("    {l}");
-                }
-            }
-            if !errors.is_empty() {
-                println!("  node errors");
-                for e in &errors {
-                    println!("    {}", error_line(e));
-                }
-            }
-        }
-        return Ok(());
-    }
-
-    let rows = reader.query(&filter(&args, &reader, now)?)?;
-
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-    } else if args.csv {
-        print_csv(&rows);
-    } else {
-        print_table(&rows);
-    }
-    Ok(())
 }
 
 /// `args`' time, status, tag and payee filters as a [`Filter`]; also the daemon's `log` query.
@@ -172,178 +147,6 @@ pub fn filter(args: &LogArgs, reader: &Reader, now: i64) -> Result<Filter> {
         tx_hash: None,
         limit: args.limit,
     })
-}
-
-/// Resolves `pending` rows against the chain. Only rows that already have a hash can be
-/// reconciled; a run that died before broadcast has nothing to look up and stays pending.
-///
-/// A `reverted` receipt removes a row from the weekly cap, so accepting one is a policy
-/// loosening: it needs the policy password, and only happens with `--accept-reverted`.
-pub fn reconcile(
-    db: &Path,
-    store_path: &Path,
-    network: &str,
-    older_than_secs: u64,
-    accept_reverted: bool,
-) -> Result<()> {
-    let net = cast::network(network)?;
-    if accept_reverted {
-        let store = store::Store::open(store_path)?;
-        password::check(&store)?;
-    }
-    let mut writer = storage::Writer::open(db)?;
-    let pending = writer.pending(net.chain_id, older_than_secs)?;
-    if pending.is_empty() {
-        println!("No pending transactions to reconcile.");
-        return Ok(());
-    }
-
-    let mut changed = 0usize;
-    let mut held = 0usize;
-    for p in &pending {
-        match cast::receipt(&net, &p.tx_hash) {
-            Ok(receipt) if receipt.success => {
-                writer.settle(&p.tx_id, &receipt, None, None)?;
-                changed += 1;
-                println!("{}: sent", p.tx_hash);
-            }
-            Ok(receipt) if accept_reverted => {
-                writer.settle(&p.tx_id, &receipt, None, None)?;
-                changed += 1;
-                println!("{}: reverted", p.tx_hash);
-            }
-            Ok(_) => {
-                held += 1;
-                eprintln!(
-                    "{}: reverted on chain; still counting. Re-run with --accept-reverted and the policy password to clear it.",
-                    p.tx_hash
-                );
-            }
-            Err(e) => eprintln!("{}: still pending ({e})", p.tx_hash),
-        }
-    }
-    println!(
-        "Reconciled {changed} of {} pending; {held} reverted held for confirmation.",
-        pending.len()
-    );
-    Ok(())
-}
-
-fn print_table(rows: &[TxRow]) {
-    if rows.is_empty() {
-        println!("No transactions match.");
-        return;
-    }
-    for (i, r) in rows.iter().enumerate() {
-        if i > 0 {
-            println!();
-        }
-        let payee = match &r.payee_name {
-            Some(name) => format!("{name} {}", r.payee_address),
-            None => r.payee_address.clone(),
-        };
-        let tags = if r.tags.is_empty() {
-            String::new()
-        } else {
-            format!("  [{}]", r.tags.join(", "))
-        };
-        println!(
-            "{}  {:<9} {} -> {}{}",
-            r.occurred_utc, r.status, r.payer_wallet_name, payee, tags
-        );
-        let hash = r.tx_hash.as_deref().unwrap_or("-");
-        println!(
-            "    {}   {}   tx {}",
-            r.amount_display, r.network_name, hash
-        );
-        if r.overridden {
-            println!("    ! cap overridden with the policy password");
-        }
-    }
-}
-
-fn print_story(row: &TxRow, attachments: &[AttachmentRow]) {
-    println!("{}  {}", row.occurred_utc, row.status);
-    println!("  from    {} {}", row.payer_wallet_name, row.payer_address);
-    println!(
-        "  to      {} {}",
-        row.payee_name.as_deref().unwrap_or("one-off payee"),
-        row.payee_address
-    );
-    println!("  amount  {}", row.amount_display);
-    if let Some(gas) = &row.gas_cost_wei {
-        println!("  gas     {gas} wei");
-    }
-    if let Some(total) = &row.total_cost_wei {
-        println!("  total   {total} wei");
-    }
-    println!("  network {} ({})", row.network_name, row.chain_id);
-    println!(
-        "  tags    {}",
-        if row.tags.is_empty() {
-            "-".to_string()
-        } else {
-            row.tags.join(", ")
-        }
-    );
-    println!("  tx      {}", row.tx_hash.as_deref().unwrap_or("-"));
-    if row.overridden {
-        println!("  ! cap overridden with the policy password");
-    }
-    if let Some(memo) = &row.memo {
-        println!("  memo    {memo}");
-    }
-    if !attachments.is_empty() {
-        println!("  files");
-        for a in attachments {
-            println!("    {} ({}) {}", a.filename, a.filetype, a.path);
-        }
-    }
-}
-
-fn print_csv(rows: &[TxRow]) {
-    println!(
-        "tx_id,occurred_utc,occurred_at,status,chain_id,network,payer_name,payer_address,payee_name,payee_address,tags,amount,asset,tx_hash,block_number,gas_used,gas_cost_wei,total_cost_wei,overridden"
-    );
-    for r in rows {
-        let fields = [
-            r.tx_id.clone(),
-            r.occurred_utc.clone(),
-            r.occurred_at.to_string(),
-            r.status.clone(),
-            r.chain_id.to_string(),
-            r.network_name.clone(),
-            r.payer_wallet_name.clone(),
-            r.payer_address.clone(),
-            r.payee_name.clone().unwrap_or_default(),
-            r.payee_address.clone(),
-            r.tags.join("|"),
-            r.amount_display.clone(),
-            r.asset_type.clone(),
-            r.tx_hash.clone().unwrap_or_default(),
-            r.block_number.map_or_else(String::new, |v| v.to_string()),
-            r.gas_used.map_or_else(String::new, |v| v.to_string()),
-            r.gas_cost_wei.clone().unwrap_or_default(),
-            r.total_cost_wei.clone().unwrap_or_default(),
-            if r.overridden { "true" } else { "false" }.to_string(),
-        ];
-        println!(
-            "{}",
-            fields
-                .iter()
-                .map(|f| csv_field(f))
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-    }
-}
-
-fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
-    } else {
-        s.to_string()
-    }
 }
 
 fn month_bounds(reader: &Reader, month: &str) -> Result<(i64, i64)> {
@@ -561,21 +364,25 @@ fn grouped(n: U256) -> String {
     out
 }
 
-/// Used by `tag list` output and tests.
-pub fn sorted_tags(tags: &[String]) -> Vec<String> {
-    tags.iter()
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{NewTx, SCHEMA_VERSION, Writer};
+    use crate::storage::{self, NewTx, SCHEMA_VERSION, Writer};
     use alloy_primitives::{Address, U256};
+    use std::path::Path;
     use std::path::PathBuf;
+
+    #[test]
+    fn csv_quotes_and_defuses_formulas() {
+        assert_eq!(csv_field("plain"), "plain");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_field("line\nbreak"), "\"line\nbreak\"");
+        assert_eq!(csv_field("=HYPERLINK(\"x\")"), "\"'=HYPERLINK(\"\"x\"\")\"");
+        assert_eq!(csv_field("+1"), "'+1");
+        assert_eq!(csv_field("@sum"), "'@sum");
+        assert_eq!(csv_field("0xAbC"), "0xAbC");
+    }
 
     #[test]
     fn summaries_read_as_sentences() {
@@ -703,21 +510,6 @@ mod tests {
             .unwrap()
             .len(),
             0
-        );
-    }
-
-    #[test]
-    fn csv_quotes_commas_and_quotes() {
-        assert_eq!(csv_field("plain"), "plain");
-        assert_eq!(csv_field("a,b"), "\"a,b\"");
-        assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
-    }
-
-    #[test]
-    fn tags_are_sorted_and_deduped() {
-        assert_eq!(
-            sorted_tags(&["b".into(), "a".into(), "b".into()]),
-            vec!["a".to_string(), "b".to_string()]
         );
     }
 

@@ -837,6 +837,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            retiring: None,
         });
         d
     }

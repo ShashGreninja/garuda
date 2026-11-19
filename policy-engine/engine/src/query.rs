@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::input::fmt_eth;
 use crate::storage;
 use crate::store::{self, Data};
-use engine_proto::Query;
+use engine_proto::{LogFormat, MAX_LOG_ROWS, Query};
 
 /// Tables a query may read. `attachments` (file paths), `meta` and `request_meta_derived` are
 /// left out: `derived` metadata never goes back to the model (PIPELINE-OUTPUT section 9,
@@ -157,7 +157,7 @@ What the chain and the engine answered: receipts holds each mined transaction's 
 tx_hash (raw text as the node printed it; JSON functions aren't available, so join on tx_hash and use \
 the transactions columns for figures). node_errors holds what the node said when it refused a \
 broadcast (tx_hash, run_id, stage, message, at). responses holds every answer the engine sent for a \
-request (re, kind submit/sequence/admin, run_ids as a JSON array of requests.run_id, ok, code, message, \
+request (re, kind submit or sequence; admin only in rows from before D135, run_ids as a JSON array of requests.run_id, ok, code, message, \
 data as JSON text or NULL when truncated, at).";
 
 /// The answer to `q`, or an error when pipeline reads are off or the query is refused.
@@ -219,6 +219,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             status,
             limit,
             direction,
+            format,
         } => {
             // `in`: money received, which only the chain rows hold (the engine records the
             // payments it makes). `out`: payments, the engine's and the chain's.
@@ -235,12 +236,15 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 tags: tags.clone(),
                 payee: payee.clone(),
                 status: status.clone(),
-                tx: None,
-                limit: *limit,
-                json: true,
-                csv: false,
+                limit: 0,
             };
-            let f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            let mut f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            let want = if *limit == 0 {
+                20
+            } else {
+                (*limit).min(MAX_LOG_ROWS)
+            };
+            f.limit = want + 1;
             let mine = if direction == Some("in") {
                 vec![]
             } else {
@@ -257,8 +261,9 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             rows.extend(chain_log(&reader, &data, chain_id, &f, direction)?);
             // Newest first across both, then the limit.
             rows.sort_by_key(|r| std::cmp::Reverse(r["occurredAt"].as_i64().unwrap_or(0)));
-            rows.truncate(if f.limit == 0 { 20 } else { f.limit } as usize);
-            Value::Array(rows)
+            let more = rows.len() > want as usize;
+            rows.truncate(want as usize);
+            merged_log_answer(rows, *format, more)?
         }
         Query::Tx { hash } => {
             let reader = storage::Reader::open(db_path)?;
@@ -296,13 +301,46 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
         }
         Query::Pending => {
-            serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
-                status: Some("pending".into()),
-                limit: MAX_ROWS as u32,
-                ..Default::default()
-            })?)?
+            let mut rows =
+                serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
+                    status: Some("pending".into()),
+                    limit: MAX_ROWS as u32,
+                    ..Default::default()
+                })?)?;
+            // Pending this long counts as stuck, watchdog on or off (D139).
+            let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
+            for r in rows.as_array_mut().into_iter().flatten() {
+                let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
+                r["stuck"] = json!(stuck);
+            }
+            rows
         }
     })
+}
+
+fn merged_log_answer(mut rows: Vec<Value>, format: LogFormat, more: bool) -> Result<Value> {
+    if format == LogFormat::Csv {
+        let typed = rows
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<Vec<storage::TxRow>, _>>()?;
+        return log_answer(typed, format, more);
+    }
+    let mut truncated = more;
+    loop {
+        let value = if format == LogFormat::Rows {
+            json!(rows)
+        } else {
+            json!({"format": "json", "rows": rows.len(), "truncated": truncated, "data": rows})
+        };
+        if rows.is_empty()
+            || serde_json::to_vec(&value)?.len() <= engine_proto::MAX_LINE - 16 * 1024
+        {
+            return Ok(value);
+        }
+        rows.truncate(rows.len() * 9 / 10);
+        truncated = true;
+    }
 }
 
 /// Stored chain transfers the engine's own history lacks (D114), as history rows: the same
@@ -558,8 +596,10 @@ pub fn status(
                 "network": ctx.net.name,
                 "rpc": crate::daemon::net::rpc_name(data, &ctx.net),
                 "chain_id": chain_id,
-                "batch_mode": s.mode().code(),
+                "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
+                "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),
@@ -578,10 +618,26 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "tag": r.linked_tag(p.address)?,
+                    "status": if p.retiring.is_some() { "retiring" } else { "active" },
                 }))
             })
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
+    }
+    // Retired payees are kept (D137); the client shows them on request.
+    if want("retired") {
+        let retired: Vec<Value> = (data.retired.iter())
+            .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "status": "retired",
+                    "retired_on": crate::batch::mandate::fmt_day((p.retired_at / 86_400) as i64),
+                })
+            })
+            .collect();
+        out.insert("retired".into(), Value::Array(retired));
     }
     Ok(Value::Object(out))
 }
@@ -609,6 +665,9 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
                 0 => "month".to_string(),
                 1 => "day".to_string(),
                 7 => "week".to_string(),
+                d if d & crate::batch::abi::MONTHS_FLAG != 0 => {
+                    format!("{} months", d & !crate::batch::abi::MONTHS_FLAG)
+                }
                 d => format!("{d} days"),
             };
             format!(
@@ -760,6 +819,37 @@ fn caps(
     json!({ "chain_id": chain_id, "payees": payees })
 }
 
+/// A `log` answer that fits one line on the socket (`MAX_LINE`, with room for the `done`
+/// around it): rows as a JSON array, or an export envelope (`LogFormat`, D132). Rows that
+/// don't fit are dropped from the oldest end; an export says so in `truncated`.
+fn log_answer(mut rows: Vec<storage::TxRow>, format: LogFormat, more: bool) -> Result<Value> {
+    const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
+    let mut truncated = more;
+    loop {
+        let v = match format {
+            LogFormat::Rows => serde_json::to_value(&rows)?,
+            LogFormat::Csv => json!({
+                "format": "csv",
+                "rows": rows.len(),
+                "truncated": truncated,
+                "csv": crate::log::csv(&rows),
+            }),
+            LogFormat::Json => json!({
+                "format": "json",
+                "rows": rows.len(),
+                "truncated": truncated,
+                "data": rows,
+            }),
+        };
+        if rows.is_empty() || serde_json::to_vec(&v)?.len() <= BUDGET {
+            return Ok(v);
+        }
+        // Newest first, so the oldest go.
+        rows.truncate(rows.len() * 9 / 10);
+        truncated = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,6 +869,40 @@ mod tests {
         let mut c = plain(tag);
         sandbox(&mut c).unwrap();
         c
+    }
+
+    fn rows(n: usize, payee: &str) -> Vec<storage::TxRow> {
+        (0..n)
+            .map(|i| storage::TxRow {
+                tx_id: format!("t{i}"),
+                payee_name: Some(payee.to_string()),
+                payer_wallet_name: "w".repeat(800),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn log_answers_fit_one_line_and_say_when_cut() {
+        let line = |v: &Value| serde_json::to_vec(v).unwrap().len();
+        let csv = log_answer(rows(2, "=cmd"), LogFormat::Csv, false).unwrap();
+        assert_eq!(
+            (csv["rows"].as_u64(), csv["truncated"].as_bool()),
+            (Some(2), Some(false))
+        );
+        let text = csv["csv"].as_str().unwrap();
+        assert!(text.starts_with(crate::log::CSV_HEADER) && text.contains(",'=cmd,"));
+        let more = log_answer(rows(1, "a"), LogFormat::Json, true).unwrap();
+        assert_eq!(more["truncated"], true);
+        assert_eq!(more["data"][0]["txId"], "t0");
+        // 1,500 rows of about 1 KiB each don't fit 1 MiB: the answer shrinks to fit.
+        for format in [LogFormat::Rows, LogFormat::Csv, LogFormat::Json] {
+            let v = log_answer(rows(1500, "a"), format, false).unwrap();
+            assert!(line(&v) < engine_proto::MAX_LINE, "{format:?}");
+            if format != LogFormat::Rows {
+                assert_eq!(v["truncated"], true, "{format:?}");
+            }
+        }
     }
 
     #[test]
@@ -938,6 +1062,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            retiring: None,
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {

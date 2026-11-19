@@ -6,13 +6,13 @@ Instructions for any coding agent (Claude Code, Codex, Cursor, Copilot, ...) and
 
 A CLI-based, AI-assisted wallet in two parts, connected by a Unix socket:
 
-1. **Pipeline** (`f01_pipeline`, not in the repo yet; `policy-engine/wallet/` has a mock): turns a natural-language request into a request in the `output.json` format. An LLM is involved, so its output is untrusted.
+1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. The `wallet` front end runs it as a sandboxed child process, `python -I -m pipeline.serve` (policy-engine D94, D110; pipeline D49, D59); `policy-engine/wallet/` also has a rule-based mock.
 2. **Policy engine** (`policy-engine/`, Rust + Cedar), a daemon under its own OS user:
    - Resolves names to addresses from the user's payer and payee lists.
    - Enforces per-transaction and weekly caps, with an override through the policy password.
    - Asks the user through its client: an approval card answered with the keystore password, then signs in its own process and sends with Foundry's `cast` on a testnet.
 
-The contract between the two is the pipeline output format in `docs/PIPELINE-OUTPUT.md` and the socket protocol in `docs/ENGINE-SOCKET.md` ("contract" here never means a smart contract).
+The contract between the parts is the pipeline output format in `docs/PIPELINE-OUTPUT.md`, the socket protocol in `docs/ENGINE-SOCKET.md` and the wallet ↔ pipeline protocol in `docs/PIPELINE-STDIO.md` ("contract" here never means a smart contract).
 
 ## Layout
 
@@ -24,12 +24,23 @@ The contract between the two is the pipeline output format in `docs/PIPELINE-OUT
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
 | `docs/ENGINE-SOCKET.md` | The `engine.sock` protocol: messages, prompts, result codes |
+| `docs/PIPELINE-STDIO.md` | The wallet ↔ pipeline protocol: JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
-| `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, PLAN-<branch> |
-| `docs/pipeline/` | The same set for the pipeline, created with its first change |
-| `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
-| `docs/contracts/` | The same set for `contracts/` |
+| `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES |
+| `docs/pipeline/` | The same set for the pipeline, plus PLAN-<branch> and `new/` (per-module notes) |
+| `pipeline/` | Pipeline code: `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `tests/` |
+| `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `.agents/skills/` | Workflows every agent must follow (below) |
+
+## Build and test (pipeline)
+
+```sh
+uv sync
+uv run pytest                                                   # offline: fake models, fake engine
+PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # real models (Ollama, or OpenRouter with a key)
+```
+
+Always go through `uv` (never call `python` directly); add dependencies with `uv add`, then re-export `pipeline/requirements.txt`.
 
 ## Build and test (policy engine)
 
@@ -41,6 +52,10 @@ scripts/demo.sh        # the daemon and the wallet on a local anvil, no root
 
 You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry (`cast`, `anvil`). Integration tests use `anvil`, which needs no faucet.
 
+## Seeing what each part sends the next
+
+`FLOWTRACE=1 policy-engine/scripts/demo.sh` (dev mode only) logs every message between the wallet, the pipeline, its interpreter child and the engine in a real run; `uv run python -m pipeline.devtools.flowtrace --open` shows it. When you add a function, intent, tool or reader, make sure it is logged: `@trace("stage")`, `point(...)` or `watch(...)` (see `docs/pipeline/new/FLOWTRACE.md`). The tests in `pipeline/tests/devtools` fail if a hook target moved.
+
 ## Workflows: read the skill before acting
 
 | When | Read |
@@ -49,6 +64,7 @@ You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry
 | Opening a PR (only to request a merge) | `.agents/skills/create-pr/SKILL.md` |
 | Reviewing or merging a PR | `.agents/skills/merge-pr/SKILL.md` |
 | Changing docs or a README | `.agents/skills/updating-docs/SKILL.md` |
+| Adding a pipeline capability (intent, interpreter tool or reader) | `.agents/skills/adding-a-utility/SKILL.md` |
 
 Claude Code loads these automatically as skills. Other agents must open and follow the file.
 

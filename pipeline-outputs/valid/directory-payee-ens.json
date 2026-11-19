@@ -1,0 +1,7 @@
+{
+  "intent": "directory",
+  "requested_at": 1794571200,
+  "changes": [
+    { "change": "payee_add", "ens": "alice.eth", "weekly_cap": "0.5" }
+  ]
+}

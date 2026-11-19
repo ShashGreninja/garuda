@@ -77,36 +77,6 @@ impl GasProfile {
             0
         }
     }
-
-    /// The part of a batched payment that counts toward the per-transaction cap.
-    pub fn regular_part(&self, costs: &BatchCosts, new: bool) -> u64 {
-        if new {
-            costs
-                .per_new
-                .saturating_sub(self.account_creation_state_gas())
-        } else {
-            costs.per_existing
-        }
-    }
-
-    pub fn plain(&self, new: bool) -> u64 {
-        if new {
-            self.plain_new
-        } else {
-            self.plain_existing
-        }
-    }
-
-    /// What a contract's value call pays on top to create the payee's account.
-    pub fn contract_new_account_surcharge(&self) -> u64 {
-        self.batch_payer
-            .per_new
-            .saturating_sub(self.batch_payer.per_existing)
-    }
-
-    pub fn age_days(&self, now: u64) -> u64 {
-        now.saturating_sub(self.measured_at) / 86_400
-    }
 }
 
 /// Least-squares-free fit for a cost that is linear in k: two points give the line, a
@@ -205,6 +175,20 @@ pub fn sepolia() -> GasProfile {
             per_existing: 12_850,
             per_new: 196_450,
         },
+    }
+}
+
+#[cfg(test)]
+impl GasProfile {
+    /// The part of a batched payment that counts toward the per-transaction cap.
+    pub fn regular_part(&self, costs: &BatchCosts, new: bool) -> u64 {
+        if new {
+            costs
+                .per_new
+                .saturating_sub(self.account_creation_state_gas())
+        } else {
+            costs.per_existing
+        }
     }
 }
 

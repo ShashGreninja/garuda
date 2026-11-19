@@ -19,10 +19,12 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
-| Watchdog on or off | Live | `admin watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
-| Batching mode | Live | `admin batch_mode`; typed `batch mode` | A, B, B.1, B.2; policy password (D81) |
-| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `admin clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
-| Speed up or cancel from a prompt | Declared | `tx_control` intent | Handlers exist (`watch::by_hash`) |
+| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90); off still reports stuck payments (D139) |
+| Speed-up limit | Live | `preferences` `speedup_limit`; typed `speedup limit`; Preferences card | Economy, normal or express (2x, 4x, 8x the first fee); raising needs the policy password; cancels are never capped (D139) |
+| Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
+| Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
+| Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
+| Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel` | A hash only through the typed command: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
 | See transfers on chain, including ones not in history | Live (Ephemery) | `activity` intent; `history` and `insight` include them; `daemon/activity.rs`, `daemon/indexer.rs`, `chain_transfers` (schema v10) | Fetched from the Ephemery chain indexer and stored; history lists them with the wallet's own payments; marks which open request an incoming transfer fits (D112, D114) |
@@ -36,38 +38,39 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | One or several recurring payments, collected by payees (EIP-7702) | Live | `recurring` intent; `daemon/recurring.rs` | D85 |
 | One or several recurring payments, paid from a deposit | Live | `recurring` with `method: "batch_payer"`; `daemon/autopay.rs` | Executor key, D87, D88 |
-| Pause, resume, cancel, revoke | Live (typed, extension buttons) / Declared (prompt) | `admin mandate_*` / `mandate` intent | Extension: Recurring page, keystore password on a card |
-| Fund or withdraw the deposit | Live (typed, extension buttons) / Declared (prompt) | `admin recurring_fund`, `recurring_withdraw` / `deposit` intent | Extension: Recurring page, keystore password on a card |
+| Pause, resume, cancel, revoke | Live | `mandate` intent, by payee name, address, ENS name or `#<id>`; typed commands by `#<id>` | Several matches: the user picks (D135) |
+| Fund or withdraw the deposit, rotate the executor key | Live | `deposit` intent (`fund`, `withdraw`, `rotate`) | D87, D88, D135 |
 | Tags on recurring payments | Declared | `recurring.tags[]` | INADEQUACIES #55 |
 
 ## Payees, allow-list and caps
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Add or remove a payee | Live | `config` `payee_add`, `payee_remove` | Policy password (D69, D71) |
+| Add or remove a payee | Live | `directory` `payee_add`, `payee_remove` | Policy password (D69, D71) |
 | Pay or save a payee by ENS name | Live | `payees[]` and `payee_add.ens`; `ens.rs` | ASCII `.eth` only (INADEQUACIES #63); looked up on Sepolia only; a saved one keeps its address (D106) |
 | Add a wallet from a prompt | Live | `wallet` intent; `daemon/wallet.rs` | Only the name comes from the prompt; the user picks the keystore file. The engine never creates a wallet (D105) |
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
-| Change a payee's caps | Live | `config` `payee_set_cap` | Password when loosening |
-| Rename a payee | Declared | `config` `payee_rename` | |
-| Wallet-wide caps | Declared | `config` `wallet_set_cap` | |
+| Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
+| Rename a payee | Declared | `directory` `payee_rename` | |
+| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
 
 ## Tags
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Tag suggested per payment, decided on the card | Live | `pay.tags[]`; `daemon/tags.rs` | Linked tag, else suggestion, else `uncategorized`; editable on the card (D91) |
-| Link a payee to a tag | Live | On the card, or `config` `tag_link` / `tag_unlink` | |
-| Add a tag | Live | `config` `tag_add`, or a new name on the card | |
-| Hide a tag | Live (typed) / Declared (prompt) | `admin tag_remove` / `config` `tag_remove` | |
-| Rename a tag | Declared | `config` `tag_rename` | |
+| Link a payee to a tag | Live | On the card, or `directory` `tag_link` / `tag_unlink` | |
+| Add a tag | Live | `directory` `tag_add`, or a new name on the card | |
+| Hide a tag | Live | `directory` `tag_remove` | D135 |
+| Rename a tag | Declared | `directory` `tag_rename` | |
 
 ## Reads and insights
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Wallet status (wallets and balances, caps, mandates, deposits, pending, settings, tags, payees, requests) | Live | `status` intent; `query::status` | Sections selectable |
-| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86); the CLI's multi-payee `run` and `batch run` still don't (I34) |
+| Payment history with filters | Live | `history` intent, `query log` | The daemon writes a row for every payment, batches and collected cycles included (D81, D86) |
+| Export history to CSV or JSON | Live | `query log` `format: csv \| json`; `log::csv`; typed `export history` and `/export` in the wallet (`wallet/src/export.rs`) | The engine writes the CSV; the wallet saves a new `0600` file in `~/wallet-exports`. At most 1000 rows per export, `truncated` when more match (D132) |
 | Questions answered with SQL | Live | `insight` intent, `query sql` | Read-only sandbox; rows never go back to the model |
 | Grounding for the model | Live | `query context` | Names only |
 | Recent prompts and their metadata | Live | `query recent` | `user`-trust meta only |
@@ -80,8 +83,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Declared | `rate` intent | Planned: Uniswap v3 QuoterV2 on Sepolia through `cast call` |
-| Exchange rate (pipeline side) | Branch | f04 `offchain/rates.py` | Uniswap Trading API; pipeline-only, may travel as meta 5xx |
+| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D136) |
+| Exchange rate (old pipeline helper) | Superseded | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing calls it. The engine's `rate` replaces it (pipeline D66) |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC
@@ -100,17 +103,23 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
-| Pipeline behind the front end, queries relayed | Planned | D94, pipeline I7 | The launcher and the sandbox aren't built (pipeline INADEQUACIES 4) |
 | Chrome side panel and approval window | Branch | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs` | Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the pipeline as a child with no socket, network or key. Several saved chats with pinning, rename, search and date groups (D121); a step-by-step working indicator from the real stages of a request; light and dark themes. Attach-a-document button (up to 8 files, 600 KB) sends the files on the `pay` the assistant makes (D120). A stand-in pipeline (`mock_pipeline.py`) until `f01_pipeline` lands |
-| Pipeline-reads gate | Live | `admin pipeline_allow` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
+| Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
+| Pipeline-reads gate | Live | `settings` `allow_reads` / `deny_reads`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
+| Command line limited to `daemon`, `password set`, `access-mode` | Live | `engine/src/main.rs` | Everything else goes over `engine.sock` from the wallet (D131) |
 
 ## Natural language (the pipeline)
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Groq model turning a prompt into intents | Stub | `wallet/src/llm.rs` (D75) | Test-only, sends data to Groq; stands in for the real pipeline |
-| Rule-based phrases | Stub | `wallet/src/pipeline.rs` | Used when no Groq key is set |
-| Several requests from one prompt | Live (stub side) | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
-| If/else in a prompt | Live (stub side) | `if` plan items; `pipeline::Cond` (pipeline D7) | Reads a balance, cap left or SQL value; the model never sees it. Groq only, not the rule-based mock |
-| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Planned | `f01_pipeline` | Not merged (I1, I40; pipeline I5, I6) |
+| Rule-based phrases | Live | `wallet/src/pipeline.rs` | Answers first; what it can't place goes to the real pipeline (D110) |
+| Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
+| If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The wallet reads a balance, cap left or SQL value; the model never sees it. Real pipeline only, not the rule-based mock |
+| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the `wallet`'s child (pipeline D59) | Sandboxed by Landlock (D110); no CLI of its own |
+| Local or remote P-LLM (Planner) and Q-LLM (Extractor) | Live | Preferences card, `models.json` and `<provider>.key`; pipeline D58, D136 | groq, openai, openrouter, ollama or a custom OpenAI-compatible URL; no fallback from the wallet; badge on the status line |
+| Getting started list on Home and guided onboarding | Live | `wallet/src/home.rs`, `onboard.rs` (D112, D136) | Models first; fixed questions, natural-language answers; indexers not yet (pipeline I45) |
+| Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, pipeline D36-D40; the wallet's `attach` and `safety` | Needs the injection classifier and Tesseract installed |
+| Document provenance in meta (405, 601, 604, 605) | Live (stored) / Planned (card) | `pipeline/gate/release.py`; pipeline D40, policy-engine D108 | The pipeline sends them and the engine stores them; showing them on the card is I41 ([handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
+| Web pages named in a message | Live | `pipeline/readers/web/` (`$webN`, WEB.md); pipeline D47, D48 | HTTPS only; checked like a document (hidden text, injection scan) before any model reads it. Needs Playwright's Chromium |
+| Pasted text kept apart from typed text | Live | bracketed paste in the wallet → `paste` segment; `pipeline/readers/paste/` (PASTE.md) | Pasted text is data, never the user's instruction, and is checked like a document |
