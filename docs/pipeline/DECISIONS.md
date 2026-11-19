@@ -355,3 +355,13 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Nothing else changes here:** the rate is produced and trusted by the engine (policy engine D136), shown to the user, and never fed back to a model: it travels the same relay-query route as other reads (`pipeline/engine/client.py`). The engine's payload field is `effective_rate`, not `rate`.
 - **`offchain/rates.py` is superseded** by the engine's `rates.rs` for the wallet. It stays until its owner removes it; it still uses the Trading API, an API key and the field name `rate`.
 - **Why:** the planner should offer `rate` now that it works, and a request the engine would refuse should fail at the model first.
+
+### D68. Support the extension's chain-activity read (2026-11-20)
+
+- **Choice:** expose `activity` and `history.direction` in the pipeline catalog, with the existing wallet and payee grounding rules and no document-derived fields.
+- **Reason:** the extension's indexer integration needs the same validated read contract; the engine remains responsible for its execution and the model does not receive the read results.
+
+### D69. Pin validated web addresses and refuse compressed bodies (2026-11-20)
+
+- Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
+- Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.

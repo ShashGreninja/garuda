@@ -162,7 +162,16 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payee", "payee", "name or <ADDR_n>", required=False),
         FieldSpec("status", "free", "pending, sent, reverted, ...", required=False),
         FieldSpec("limit", "free", "max rows (0 = 20)", required=False),
+        FieldSpec("direction", "free", "in, out, or all", required=False),
     ), 'history(since="7d", tags=["rent"])'),
+    IntentSpec("activity", "read", "live", "Transfers seen by the Ephemery chain indexer, including received transfers.", (
+        FieldSpec("wallets", "payer", "saved wallet names; omit for all", required=False, many=True),
+        FieldSpec("direction", "free", "in, out, or all", required=False),
+        FieldSpec("counterparty", "payee", "saved name or typed address", required=False),
+        FieldSpec("unsynced", "free", "only transfers missing from engine history", required=False),
+        FieldSpec("since", "free", "duration such as 7d or UTC date", required=False),
+        FieldSpec("limit", "free", "at most 500", required=False),
+    ), 'activity(direction="in")'),
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),

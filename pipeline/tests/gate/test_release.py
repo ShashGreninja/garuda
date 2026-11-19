@@ -43,6 +43,20 @@ def test_typed_amounts_with_units():
     assert __import__("decimal").Decimal("2") in s and __import__("decimal").Decimal("0.5") in s
 
 
+def test_activity_grounding_and_limits():
+    rel, _ = release('activity(wallets=["savings"], counterparty="alice", direction="in")',
+                     "show incoming activity with alice from savings")
+    assert rel.requests[0]["intent"] == "activity"
+    with pytest.raises(PipelineError):
+        release('activity(wallets=["invented"])', "show activity")
+    with pytest.raises(PipelineError):
+        release('activity(counterparty="mallory")', "show activity with alice")
+    with pytest.raises(PipelineError):
+        release('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\nactivity(counterparty=i.payee)',
+                "show activity with alice", schemas=INVOICE,
+                records=[{"payee": "alice", "amount": "1"}])
+
+
 def test_simple_pay_is_released_with_envelope_and_meta():
     rel, ui = release('pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', "pay alice 0.01 eth for rent")
     [r] = rel.requests

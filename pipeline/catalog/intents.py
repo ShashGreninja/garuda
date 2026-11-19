@@ -583,6 +583,7 @@ class HistoryOutput(_Envelope):
     payee: StrictStr | None = None
     status: StrictStr | None = None
     limit: StrictInt | None = Field(default=None, ge=0, le=1000)
+    direction: Literal["in", "out", "all"] | None = None
 
     @model_validator(mode="after")
     def _check(self):
@@ -598,6 +599,26 @@ class HistoryOutput(_Envelope):
             _at("payee", check_payee, self.payee)
         if self.status is not None and not re.fullmatch(r"[a-z_]{1,20}", self.status):
             raise ValueError("status is a word like pending or sent")
+        return self
+
+
+class ActivityOutput(_Envelope):
+    intent: Literal["activity"]
+    wallets: list[StrictStr] | None = Field(default=None, max_length=32)
+    direction: Literal["in", "out", "all"] | None = None
+    counterparty: StrictStr | None = None
+    unsynced: StrictBool | None = None
+    since: StrictStr | None = None
+    limit: StrictInt | None = Field(default=None, ge=0, le=500)
+
+    @model_validator(mode="after")
+    def _check(self):
+        for i, wallet in enumerate(self.wallets or []):
+            _at(f"wallets[{i}]", check_name, wallet)
+        if self.counterparty is not None:
+            _at("counterparty", check_payee, self.counterparty)
+        if self.since is not None and not re.fullmatch(r"(?:[1-9][0-9]{0,3}[mhdw]|[0-9]{4}-[0-9]{2}-[0-9]{2})", self.since):
+            raise ValueError("since must be a duration or YYYY-MM-DD")
         return self
 
 
@@ -633,7 +654,7 @@ class RateOutput(_Envelope):
 PipelineOutput = Annotated[
     Union[PayOutput, RecurringOutput, DirectoryOutput, SwapOutput, MandateOutput, DepositOutput,
           TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, SettingsOutput, PreferencesOutput,
-          StatusOutput, HistoryOutput, InsightOutput, RateOutput],
+          StatusOutput, HistoryOutput, ActivityOutput, InsightOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
@@ -641,7 +662,7 @@ MODELS: dict[str, type[_Envelope]] = {
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
     "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput,
     "settings": SettingsOutput, "preferences": PreferencesOutput, "status": StatusOutput, "history": HistoryOutput,
-    "insight": InsightOutput, "rate": RateOutput,
+    "activity": ActivityOutput, "insight": InsightOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)
 

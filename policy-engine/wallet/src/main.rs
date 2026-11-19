@@ -742,6 +742,7 @@ impl App {
                 payee: None,
                 status: None,
                 limit: panel::ROWS,
+                direction: None,
                 format: LogFormat::Rows,
             },
         });

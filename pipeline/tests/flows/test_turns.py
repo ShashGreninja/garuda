@@ -43,6 +43,15 @@ def test_chat_reply_sends_nothing(daemon):
     assert "saved payees: alice [rent], bob" in call["system"] and "INTENTS" in call["system"]
 
 
+def test_activity_turn_releases_a_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", wallets=["savings"])'))
+    state = run_turn(graph, s, "show incoming activity for savings")
+    assert not state.get("error"), state.get("error")
+    [request] = sent(state)
+    assert request["intent"] == "activity" and request["wallets"] == ["savings"]
+
+
 def test_payment_end_to_end(daemon):
     g, s, graph = setup(daemon)
     g.push("pllm", program('pay(payees=["alice"], amounts=["0.01"], tags=["rent"])'))

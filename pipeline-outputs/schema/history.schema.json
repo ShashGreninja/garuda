@@ -1,6 +1,23 @@
 {
   "additionalProperties": false,
   "properties": {
+    "direction": {
+      "anyOf": [
+        {
+          "enum": [
+            "in",
+            "out",
+            "all"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Direction"
+    },
     "intent": {
       "const": "history",
       "title": "Intent",
