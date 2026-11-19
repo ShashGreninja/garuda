@@ -1667,6 +1667,16 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
+    /// How many cycles of a mandate were collected or paid (D137).
+    pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 \
+             AND schedule_id = ?3 AND status IN ('sent','confirmed')",
+            params![chain_id as i64, payer, mandate as i64],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -2865,6 +2875,102 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM mandate_events", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 6);
+    }
+
+    /// D137: a retiring payee with a short mandate waits for its last payment; one with more
+    /// than `RETIRE_WAIT_CYCLES` left retires after one more and its mandate is due a cancel,
+    /// dropped once the mandate is cancelled.
+    #[test]
+    fn retiring_payees_wait_for_their_mandates() {
+        use crate::daemon::{retiring_mandates, settle_retiring};
+        use crate::store::{Data, Payee, Retiring};
+        let path = temp_path("retiring");
+        let mut w = Writer::open(&path).unwrap();
+        let (alice, bob) = (Address::repeat_byte(0xa), Address::repeat_byte(0xb));
+        let long = mandate(1);
+        let mut short = mandate(2);
+        short.payee_address = format!("{bob:#x}");
+        short.payee_name = Some("bob".into());
+        short.count = 3;
+        w.add_mandate(&long).unwrap();
+        w.add_mandate(&short).unwrap();
+        let mut d = Data::default();
+        for (name, address) in [("alice", alice), ("bob", bob)] {
+            let live = retiring_mandates(&w, 31337, address).unwrap();
+            assert_eq!(live.len(), 1);
+            d.payees.push(Payee {
+                name: name.into(),
+                address,
+                tx_cap_wei: None,
+                weekly_cap_wei: None,
+                ens: None,
+                retiring: Some(Retiring {
+                    since: 1,
+                    mandates: live,
+                }),
+            });
+        }
+        assert!(
+            d.payees[0].retiring.as_ref().unwrap().mandates[0].stop,
+            "12 left"
+        );
+        assert!(
+            !d.payees[1].retiring.as_ref().unwrap().mandates[0].stop,
+            "3 left"
+        );
+        assert!(!settle_retiring(&mut d, &w, 5).unwrap(), "nothing paid yet");
+
+        // One more payment on the long mandate: alice retires, its mandate is due a cancel.
+        w.record_cycle(&cycle(&long, 0, "0xc1")).unwrap();
+        assert!(settle_retiring(&mut d, &w, 5).unwrap());
+        assert_eq!(d.retired_by_address(alice).unwrap().retired_at, 5);
+        assert!(d.payee_by_name("alice").is_none());
+        assert_eq!((d.cancel_due.len(), d.cancel_due[0].id), (1, 1));
+        // Bob waits for all three.
+        w.record_cycle(&cycle(&short, 0, "0xd1")).unwrap();
+        w.record_cycle(&cycle(&short, 1, "0xd2")).unwrap();
+        assert!(!settle_retiring(&mut d, &w, 6).unwrap());
+        assert!(d.payee_by_name("bob").is_some());
+        w.record_cycle(&cycle(&short, 2, "0xd3")).unwrap();
+        assert!(settle_retiring(&mut d, &w, 7).unwrap());
+        assert!(d.payee_by_name("bob").is_none());
+        assert_eq!(d.cancel_due.len(), 1, "bob's mandate ended on its own");
+        // Once alice's mandate is cancelled, nothing is due.
+        w.conn
+            .execute(
+                "UPDATE mandates SET status = 'cancelled' WHERE mandate_id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(settle_retiring(&mut d, &w, 8).unwrap());
+        assert!(d.cancel_due.is_empty());
+        // A payee with no live mandate retires at once: nothing to wait for.
+        assert!(retiring_mandates(&w, 31337, alice).unwrap().is_empty());
+    }
+
+    /// D138: three strikes in ten minutes flag the session for 24 hours; older strikes are
+    /// forgotten; a flag is set once and cleared by `unflag`.
+    #[test]
+    fn guard_strikes_flag_the_session_for_a_day() {
+        use crate::daemon::guard::{FLAG_SECS, WINDOW, flagged, strike, unflag};
+        let path = temp_path("guard");
+        let mut w = Writer::open(&path).unwrap();
+        let t0 = 1_700_000_000;
+        assert!(!strike(&mut w, t0).unwrap());
+        assert!(!strike(&mut w, t0 + 60).unwrap());
+        // The first has expired: still two.
+        assert!(!strike(&mut w, t0 + WINDOW + 1).unwrap());
+        assert!(!flagged(&path, t0 + WINDOW + 1));
+        assert!(strike(&mut w, t0 + WINDOW + 2).unwrap());
+        assert!(!strike(&mut w, t0 + WINDOW + 3).unwrap(), "flags once");
+        assert!(flagged(&path, t0 + WINDOW + 3));
+        assert!(flagged(&path, t0 + WINDOW + 2 + FLAG_SECS - 1));
+        assert!(
+            !flagged(&path, t0 + WINDOW + 2 + FLAG_SECS),
+            "a day later it is gone"
+        );
+        unflag(&mut w).unwrap();
+        assert!(!flagged(&path, t0 + WINDOW + 4));
     }
 
     #[test]

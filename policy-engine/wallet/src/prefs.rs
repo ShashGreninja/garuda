@@ -34,6 +34,8 @@ pub enum Row {
     Batch,
     Recurring,
     Watchdog,
+    /// How far a speed-up or cancel may raise the fee (D139).
+    SpeedupLimit,
     Reads,
     /// The Planner's (0, P-LLM) or the Extractor's (1, Q-LLM) model.
     Model(usize),
@@ -43,11 +45,12 @@ pub enum Row {
     Setup,
 }
 
-pub const ROWS: [Row; 9] = [
+pub const ROWS: [Row; 10] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
+    Row::SpeedupLimit,
     Row::Reads,
     Row::Model(0),
     Row::Same,
@@ -74,6 +77,7 @@ impl Row {
             Row::Batch => "Batching mode",
             Row::Recurring => "Recurring method",
             Row::Watchdog => "Watchdog",
+            Row::SpeedupLimit => "Speed-up limit",
             Row::Reads => "Pipeline reads",
             Row::Model(0) => "Planner",
             Row::Model(_) => "Extractor",
@@ -110,6 +114,7 @@ impl App {
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
             Row::Watchdog | Row::Reads => list(&["on", "off"]),
+            Row::SpeedupLimit => list(&["economy", "normal", "express"]),
             Row::Same => list(&[SAME, OWN]),
             Row::Model(_) | Row::Setup => vec![],
         }
@@ -132,6 +137,7 @@ impl App {
             Row::Batch => s("batch_mode"),
             Row::Recurring => s("recurring_method"),
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
+            Row::SpeedupLimit => s("speedup_limit"),
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
             Row::Model(r) => self.primary(r).map_or("not set up yet".into(), spec),
             Row::Same if self.same() => SAME.into(),
@@ -161,6 +167,7 @@ impl App {
             "batch_mode" => Row::Batch,
             "recurring_method" => Row::Recurring,
             "watchdog" => Row::Watchdog,
+            "speedup_limit" => Row::SpeedupLimit,
             "reads" => Row::Reads,
             "planner_model" => Row::Model(0),
             "extractor_model" if value == "same" => Row::Same,
@@ -294,6 +301,7 @@ impl App {
             Row::Batch => return self.run_command(&format!("batch mode {v}")),
             Row::Recurring => return self.run_command(&format!("recurring method {v}")),
             Row::Watchdog => return self.run_command(&format!("watchdog {v}")),
+            Row::SpeedupLimit => return self.run_command(&format!("speedup limit {v}")),
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }
@@ -507,10 +515,10 @@ mod tests {
             let s = app.models.settings.as_ref().unwrap();
             spec(&s.role("qllm").unwrap().primary)
         };
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Down);
+        // Past the recurring method, watchdog, speed-up limit (D139) and reads rows.
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Down);
+        }
         assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Model(0));
         assert_eq!(app.current(Row::Same), SAME);
         press(&mut app, KeyCode::Enter);

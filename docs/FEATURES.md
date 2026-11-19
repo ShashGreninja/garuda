@@ -19,7 +19,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
-| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90); off still reports stuck payments (D139) |
+| Speed-up limit | Live | `preferences` `speedup_limit`; typed `speedup limit`; Preferences card | Economy, normal or express (2x, 4x, 8x the first fee); raising needs the policy password; cancels are never capped (D139) |
 | Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
 | Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
 | Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |

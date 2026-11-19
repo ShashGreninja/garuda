@@ -240,11 +240,19 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
         }
         Query::Pending => {
-            serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
-                status: Some("pending".into()),
-                limit: MAX_ROWS as u32,
-                ..Default::default()
-            })?)?
+            let mut rows =
+                serde_json::to_value(storage::Reader::open(db_path)?.query(&storage::Filter {
+                    status: Some("pending".into()),
+                    limit: MAX_ROWS as u32,
+                    ..Default::default()
+                })?)?;
+            // Pending this long counts as stuck, watchdog on or off (D139).
+            let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
+            for r in rows.as_array_mut().into_iter().flatten() {
+                let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
+                r["stuck"] = json!(stuck);
+            }
+            rows
         }
     })
 }
@@ -406,6 +414,7 @@ pub fn status(
                 "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
                 "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),
@@ -424,10 +433,26 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "tag": r.linked_tag(p.address)?,
+                    "status": if p.retiring.is_some() { "retiring" } else { "active" },
                 }))
             })
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
+    }
+    // Retired payees are kept (D137); the client shows them on request.
+    if want("retired") {
+        let retired: Vec<Value> = (data.retired.iter())
+            .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "address": p.address,
+                    "status": "retired",
+                    "retired_on": crate::batch::mandate::fmt_day((p.retired_at / 86_400) as i64),
+                })
+            })
+            .collect();
+        out.insert("retired".into(), Value::Array(retired));
     }
     Ok(Value::Object(out))
 }
@@ -852,6 +877,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            retiring: None,
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {

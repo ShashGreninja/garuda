@@ -9,6 +9,7 @@ use crate::types::{ReadRequest, Request};
 /// `status.sections` values; absent or empty means all of them.
 pub const SECTIONS: &[&str] = &[
     "wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees", "requests",
+    "retired",
 ];
 
 #[derive(Deserialize)]

@@ -56,7 +56,7 @@ _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
 # What each `settings` action does, for the refusal when it isn't alone (D65).
 _SETTINGS_CHANGE = {"change_password": "changing the policy password", "allow_reads": "turning on pipeline reads",
-                    "deny_reads": "turning off pipeline reads"}
+                    "deny_reads": "turning off pipeline reads", "unflag": "clearing the session flag"}
 
 
 @dataclass

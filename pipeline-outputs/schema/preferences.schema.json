@@ -95,6 +95,23 @@
       "title": "Requested At",
       "type": "integer"
     },
+    "speedup_limit": {
+      "anyOf": [
+        {
+          "enum": [
+            "economy",
+            "normal",
+            "express"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Speedup Limit"
+    },
     "watchdog": {
       "anyOf": [
         {
