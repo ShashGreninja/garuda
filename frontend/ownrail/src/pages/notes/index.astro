@@ -1,0 +1,43 @@
+---
+import PaymentSlip from '../../components/PaymentSlip.astro';
+import ProofSlip from '../../components/ProofSlip.astro';
+import InnerHero from '../../components/InnerHero.astro';
+import { notes } from '../../data/catalog';
+import Layout from '../../layouts/Layout.astro';
+---
+
+<Layout title="Field notes">
+  <InnerHero
+    title="Field notes."
+    lead="Engineering notes on self-custody and private inference billing."
+  />
+  <section class="journal paper">
+    <div class="filters" aria-label="Filter notes">
+      <button type="button" aria-pressed="true" data-filter="All">
+        All
+      </button>
+      <button type="button" aria-pressed="false" data-filter="Architecture">
+        Architecture
+      </button>
+      <button type="button" aria-pressed="false" data-filter="Research">
+        Research
+      </button>
+    </div>
+    {notes.map((note) => (
+      <a
+        class="journal-entry"
+        data-category={note.category}
+        href={`/notes/${note.slug}/`}
+      >
+        <div class="prop">
+          {note.category === 'Research' ? <ProofSlip /> : <PaymentSlip />}
+        </div>
+        <div>
+          <p>{note.category}</p>
+          <h2>{note.title} ↗</h2>
+          <p>{note.lead}</p>
+        </div>
+      </a>
+    ))}
+  </section>
+</Layout>
