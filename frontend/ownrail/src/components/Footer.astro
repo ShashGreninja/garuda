@@ -1,0 +1,34 @@
+---
+import Navigation from './Navigation.astro';
+import { networks } from '../data/catalog';
+---
+
+<footer class="footer paper">
+  <Navigation label="Footer" />
+  <h2>
+    Your keys.
+    <br />
+    Your call.
+  </h2>
+  <div class="tray" aria-label="Draggable coins">
+    {networks.map((r, i) => (
+      <button
+        type="button"
+        class="loose"
+        style={`--n:${i}`}
+        aria-label={`Toss ${r.name} coin`}
+      >
+        <img
+          src={`/assets/${r.coin}.png`}
+          width="560"
+          height="560"
+          alt=""
+          draggable="false"
+        />
+      </button>
+    ))}
+  </div>
+  <a class="back" href="#top">
+    Back to top ↑
+  </a>
+</footer>
