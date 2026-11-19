@@ -366,6 +366,21 @@ fn parse_receipt(text: &str) -> Result<Receipt> {
     })
 }
 
+/// `cast call`: a read-only contract call (`eth_call`, nothing is signed or sent). Returns
+/// what cast prints, one line per returned value. `to`, `sig` and `args` are built by the
+/// engine from pinned addresses and numbers, never from request text.
+pub fn call(net: &Network, to: &str, sig: &str, args: &[&str]) -> Result<String> {
+    let mut argv = vec!["call", to, sig];
+    argv.extend_from_slice(args);
+    let out = cast(net, &argv).context("calling a contract")?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether a failed `call` was the contract reverting, not the RPC or `cast` failing.
+pub fn is_revert(e: &anyhow::Error) -> bool {
+    format!("{e:#}").to_ascii_lowercase().contains("revert")
+}
+
 /// Reads one receipt over RPC.
 pub fn receipt(net: &Network, hash: &str) -> Result<Receipt> {
     let out = cast(net, &["receipt", hash, "--json"]).context("reading the receipt")?;
