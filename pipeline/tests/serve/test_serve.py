@@ -107,10 +107,10 @@ def test_add_then_pay_comes_back_as_steps():
     addr = "0x52908400098527886E0F7030069857D2E4169EE7"
     w = FakeWallet().send(hello()).send(turn(f"add payee rahul {addr} and pay rahul 2 eth"))
     run(w, ScriptedGateway().push("pllm", program(
-        'config(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
+        'directory(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
         'pay(payees=["rahul"], amounts=["2"])')))
     [r] = w.of("reply")
-    assert [s["intent"] for s in r["reply"]["steps"]] == ["config", "pay"]
+    assert [s["intent"] for s in r["reply"]["steps"]] == ["directory", "pay"]
     assert r["reply"]["steps"][0]["changes"][0]["address"] == addr
 
 

@@ -2,15 +2,15 @@
 
 The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it on one of four pinned testnets: Sepolia, Ephemery, Hoodi or a local anvil chain. The daemon signs in its own process. It uses Foundry's `cast` only to read the chain and to broadcast the signed transaction (`cast publish`).
 
-The engine runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want, such as "pay vinay 0.01". A rule-based mock inside `wallet` turns simple commands into requests. Anything it doesn't understand goes to the pipeline, which `wallet` starts as a sandboxed child process. The engine answers with an approval card. To approve a payment, type the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, then wipes it.
+The engine runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want, such as "pay vinay 0.01". The wallet handles commands that start with `/` itself. It sends everything else to the pipeline, which it runs as a sandboxed child process. The engine answers with an approval card. To approve a payment, type the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, then wipes it.
 
-Each request is one JSON object, and its `intent` field says what kind of request it is. The daemon runs `pay`, `config`, `recurring`, `request`, `wallet` and `network`, and answers the reads `status`, `history` and `insight`. It checks the other intents against the format and answers `unsupported`. [FEATURES.md](../docs/FEATURES.md) lists them. A `pay` request looks like this:
+Each request is one JSON object, and its `intent` field says what kind of request it is. The daemon runs `pay`, `config`, `recurring`, `request`, `wallet` and `/network`, and answers the reads `/status`, `/history` and `insight`. It checks the other intents against the format and answers `unsupported`. [FEATURES.md](../docs/FEATURES.md) lists them. A `/pay` request looks like this:
 
 ```json
 { "intent": "pay", "requested_at": 1794571200, "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A file can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a file with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A request can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a request with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -58,39 +58,66 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 It seeds the same payees and tags, pays rahul 0.0001 ETH and prints the transaction hash. Set `RAHUL`, `ANSHIKA`, `PARTH`, `KABIR` and `STRANGER` to change the payee addresses (by default anvil's public dev accounts), and `POLICY_RPC_URL` to set the Sepolia RPC.
 
-`demo.sh ephemery` (or `hoodi`) works the same way on that network, with a keystore funded there. In the wallet, `network sepolia` switches networks, `rpcs` lists the RPC providers, and `rpc add <network> <name> <url>` adds your own provider with the policy password.
+`demo.sh ephemery` (or `hoodi`) works the same way on that network, with a keystore funded there. In the wallet, `/network sepolia` switches networks, `/rpcs` lists the RPC providers, and `/rpc add <network> <name> <url>` adds your own provider with the policy password.
 
-You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `set password` in the wallet changes it. It needs at least 4 characters. The engine mixes a secret from the `pepper` file next to the store into its hash, so move or back up that file along with the store. `add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. You can also type `add wallet travel` and pick the keystore file from a list. The engine does not create wallets. Make a new key with `cast wallet new`, which keeps your own copy, and then add it. Adding a payee shows the change and asks for the policy password. `pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. In dev mode, questions like "how much did I spend" only work after `allow reads`. The wallet shows the SQL next to the answer. With the mock, the rows never go back to the pipeline. Type `help` for everything else.
+You need the policy password to add a wallet or a payee, go over a cap or loosen policy. The wallet can't set the first one: anything you run can talk to the daemon, so whichever program asked first would choose it. Later, `/set password` in the wallet changes it. The engine needs at least 4 characters. When you choose one in the wallet, it lists what makes a good password and rates yours as you type, and it won't take one rated below Fair. Going over a cap opens a popup with the payment, its fee and the total, and asks for the policy password there. The engine mixes a secret from the `pepper` file next to the store into its hash, so move or back up that file along with the store. `/add wallet` asks for the policy password, then for the keystore password to check which address the file holds, and hands the engine the file, still encrypted. You can also type `/add wallet travel` and pick the keystore file from a list. The engine does not create wallets. Make a new key with `cast wallet new`, which keeps your own copy, and then add it. Adding a payee shows the change and asks for the policy password. `/pay` shows the card; type the keystore password and press Enter to sign and send, or press Esc to decline. In dev mode, questions like "how much did I spend" only work after `/allow reads`. Type `/debug on` to see the SQL behind an answer. With a `/` command, the rows never go back to the pipeline. Type `/help` for a list of topics. Type `/help pay`, or any other topic, for its commands. The card's fee line shows the total network fee in gwei, with the same amount in ETH beside it. `/history` shows the gas each payment paid, in gwei. The Home screen lists your schedules beside the latest payments.
 
-For anything the mock doesn't understand, the wallet asks the pipeline. The pipeline is the Python program in `pipeline/`. The wallet starts it as a child process and talks to it over stdin and stdout ([PIPELINE-STDIO.md](../docs/PIPELINE-STDIO.md)). It uses the models you pick in the model setup, described below. In dev mode the wallet runs `<repo>/.venv/bin/python`, so run `uv sync --extra cpu` in the repo first. Pass `--pipeline <repo>` or set `EF_PIPELINE_DIR` to point it at another checkout. The child runs under Landlock. It can read its own install and the system directories, and it can write only to a private session directory, which is removed when the wallet exits. It can connect only to port 443, the Ollama port, and the port of any remote endpoint running on this machine. It never sees the socket, a prompt or a password. When it needs your names, it asks the wallet, which forwards only `context`, `schema` and `recent` queries to the engine. Text you paste, and any message with a link, goes to the pipeline. The pipeline treats pasted text as data, not as your instructions. If the pipeline isn't installed, crashes or sends something the wallet doesn't accept, the wallet says so and the mock answers. The next message that needs the pipeline starts it again. Its log is `pipeline.log` in the session directory. Some commands never reach the pipeline, so you type these yourself: `set password`, `allow reads`, `deny reads`, `add wallet <name> <file>`, `clear pending`, `remove tag`, `batch mode`, `speed up`, `cancel`, `watchdog`, `network`, the `rpc` commands, `history`, `tx`, `tags`, `pending`, `mandates`, the `pause`, `resume`, `cancel` and `revoke` mandate commands, `fund`, `withdraw`, `rotate executor`, `calibrate`, `responses`, `recent`, `context`, `onboard`, `model` and `setup models`. Type `help` to see the full list. The short form `add wallet travel` becomes a `wallet` request, but you still pick the file and type both passwords.
+Anything you type without a leading `/` goes to the pipeline. The pipeline is the Python program in `pipeline/`. The wallet starts it as a child process and talks to it over stdin and stdout ([PIPELINE-STDIO.md](../docs/PIPELINE-STDIO.md)). It uses the models you pick in the Preferences card, described below. In dev mode the wallet runs `<repo>/.venv/bin/python`, so run `uv sync --extra cpu` in the repo first. Pass `--pipeline <repo>` or set `EF_PIPELINE_DIR` to point it at another checkout. The child runs under Landlock. It can read its own install and the system directories, and it can write only to a private session directory, which is removed when the wallet exits. It can connect only to port 443, the Ollama port, and the port of any remote endpoint running on this machine. It never sees the socket, a prompt or a password. When it needs your names, it asks the wallet, which forwards only `context`, `schema` and `recent` queries to the engine. Text you paste, and any message with a link, goes to the pipeline. The pipeline treats pasted text as data, not as your instructions. If the pipeline is missing, crashes, or sends something the wallet won't accept, the wallet says so. `/` commands keep working. Your next message restarts the pipeline. Its log is `pipeline.log` in the session directory. Some commands never reach the pipeline, so you type these yourself: `/set password`, `/allow reads`, `/deny reads`, `/add wallet <name> <file>`, `/clear pending`, `/remove tag`, `/batch mode`, `/speed up`, `/cancel`, `/watchdog`, `/network`, the `/rpc` commands, `/history`, `/export history`, `/tx`, `/tags`, `/pending`, `/mandates`, the `/pause`, `/resume` and `/cancel` mandate commands, `/fund`, `/withdraw`, `/calibrate` and `/onboard`. Type `/help` to see the full list. The short form `/add wallet travel` becomes a `wallet` request, but you still pick the file and type both passwords.
 
-The pipeline uses two models. The P-LLM plans what each message asks for, and the Q-LLM reads attached files and web pages. The first time the wallet starts, it asks which model each one uses: a local Ollama model or a remote OpenAI-compatible endpoint, such as OpenRouter. You can also pick an optional fallback for when that model fails, and choose whether to use the fallback without asking, ask each time, or only report the failure. For a remote endpoint, the wallet asks for the base URL and the API key, which you type hidden. It then sends each model one short test call and saves the answers to `~/.config/wallet/models.json` (mode 0600). Until you finish setup, the mock answers. Esc postpones setup, and `setup models` starts it again. `PLLM_MODEL`, `QLLM_MODEL`, `OLLAMA_HOST` and `OPENROUTER_API_KEY` only fill in the defaults. Before a model goes remote, the wallet names the host and asks you to allow it. Names and addresses are masked before any remote call. The status line shows both models, in red when one may go remote.
+Two models do the pipeline's work. The Planner (the P-LLM) works out what each message asks for, and the Extractor (the Q-LLM) reads attached files and web pages. Pick them in the Preferences card (F6 or `/prefs`). For each one, ←/→ chooses the provider: `ollama` (a local model, no key), `groq`, `openai`, `openrouter`, or `custom` with a URL you type (`https://`, or `http://` to this machine). Press Enter on Model or API key to type it. The key is masked and saved to `~/.config/wallet/<provider>.key` (mode 0600). The environment variables `GROQ_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `CUSTOM_API_KEY` take priority over the file. The models are saved to `~/.config/wallet/models.json` (mode 0600). The wallet converts a `models.json` from an older version the first time it reads it, and moves any key inside it to a key file. Until both models can run, the pipeline stays off. The wallet points you to the Preferences card and `/help` instead. Home shows a Getting started list that begins with the models. A remote provider receives your prompts, with names and addresses masked first. The status line shows the models, in red when one is remote.
+`remove payee vinay` retires the payee, and the engine keeps it. A retired payee can't be paid by name any more; pay its old address and the card warns you whose it was. You can save the name again for a new address. While a recurring mandate still pays the payee, it is "retiring": with four payments or fewer left, they are all paid first; with more, it gets one more payment, and the next time you open the wallet it asks you to cancel the mandate. Paying a retiring payee by name is refused unless you type the policy password. `/contacts` marks retiring payees, and `/contacts --a` adds the retired ones.
 
-`model` shows the settings, with keys only as set or unset. To change a model, run `model pllm local:qwen2.5:7b-instruct` or `model qllm remote:openrouter:meta-llama/llama-3.3-70b-instruct`. `model pllm fallback none` drops a fallback, and `model pllm on_fail auto` changes what happens on a failure. `model remote openrouter url <url>` and `model remote openrouter key` set an endpoint. `model local host http://127.0.0.1:11434` moves Ollama, and it must stay on this machine. `model ping` tests the models. When a model fails mid-message and you answer "always" or "never" to the fallback question, that choice is saved too.
+`/model` shows the settings, with keys only as set or unset. To change a model, run `/model pllm local:qwen2.5:7b-instruct` or `/model qllm remote:openrouter:meta-llama/llama-3.3-70b-instruct`. `/model pllm fallback none` drops a fallback, and `/model pllm on_fail auto` changes what happens on a failure. `/model remote openrouter url <url>` and `/model remote openrouter key` set an endpoint. `/model local host http://127.0.0.1:11434` moves Ollama, and it must stay on this machine. `/model ping` tests the models. When a model fails mid-message and you answer "always" or "never" to the fallback question, that choice is saved too.
 
-On a fresh install (no wallet yet, or no policy password), the wallet walks you through setup once the pipeline is running. Type `onboard` to start it again at any time. Type `onboard stop`, or press Esc, to leave it. The questions are fixed in the wallet's code, never written by a model. They cover the policy password, which keystores to add, who you pay, any caps, and which network and RPC provider to use. The wallet can't set the first policy password, so that step shows the command to run as the engine's user and waits for `done` or `skip`. Don't type the password into the wallet.
+On a fresh install (no wallet yet, or no policy password), the wallet walks you through setup once the pipeline is running. Type `/onboard` to start it again at any time. Type `/onboard stop`, or press Esc, to leave it. The questions are fixed in the wallet's code, never written by a model. They cover the policy password, which keystores to add, who you pay, any caps, and which network and RPC provider to use. The wallet can't set the first policy password, so that step shows the command to run as the engine's user and waits for `done` or `skip`. Don't type the password into the wallet.
 
-You answer the other questions in your own words, for example "alice is 0x… and bob is bob.eth". Each answer is a normal message. The mock tries it first. If the mock doesn't handle it, the answer goes to the pipeline with the question attached as context, so the model knows what you're answering. Whatever the pipeline plans goes through the engine's usual cards and prompts. After each answer, type `more` to answer again, or `next` or `skip` to move on. Type an RPC URL only as `rpc add <network> <name> <url>`, which keeps it in the wallet. At the end, the wallet reads your wallet and payee names from the engine and shows example prompts that use them.
+You answer the other questions in your own words, for example "alice is 0x… and bob is bob.eth". Your answer goes to the pipeline as a normal message, with the question attached so the model knows what you are answering. Whatever the pipeline plans goes through the engine's usual cards and prompts. After each answer, type `more` to answer again, or `next` or `skip` to move on. Type an RPC URL only as `/rpc add <network> <name> <url>`, which keeps it in the wallet. At the end, the wallet reads your wallet and payee names from the engine and shows example prompts that use them.
 
-To file a payment under a tag, add it to the pay: `pay vinay 0.01 tag rent`. The tag has to exist already; the engine refuses one it doesn't know. If you say what a payment is for and none of your tags fit, the model suggests a new one and waits for your answer. Say yes and it adds the tag, then pays. To add one yourself, type `add tag rent`. With reads on, `history` lists payments (`history 7d`, `history 2026-06 tag rent to vinay`). `tx <hash>` shows one payment with its receipt, and anything the node said when it refused a broadcast. `tags` lists your tags. `pending` shows payments whose outcome isn't known yet. `responses` lists the engine's latest answers to your requests. `remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password. A payment whose nonce hasn't been used by another transaction can still be mined, so `clear pending` won't offer to mark it not paid.
+Some commands never go to a model, so you always type them yourself: `/set password`, `/allow reads`, `/deny reads`, `/add wallet <name> <file>`, `/clear pending`, `/remove tag`, `/batch mode`, `/recurring method`, `/use wallet`, `/speed up`, `/cancel`, `/watchdog`, `/network`, the `/rpc` commands, `/mandates`, `/fund`, `/withdraw` and `/calibrate`. `/help` lists them all. The wallet doesn't run a command that `/help` doesn't list, including forms older versions accepted, such as `/swap` or `/recent`. Instead, it tells you to use `/help` to see the available commands. The short form `/add wallet travel` goes to the pipeline, which turns it into a `wallet` request. You still pick the file and type both passwords.
 
-One line can hold several requests. The pipeline turns "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" into two steps. With the mock, you separate the requests with `;` or `then`. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
+Press F6, or type `/prefs`, to open Preferences. You can also click ⚙ at the top. It holds the default wallet, the batching mode, the recurring method, the watchdog, the speed-up limit, pipeline reads and the models. Use ↑/↓ to pick a row, ←/→ to change its value, and Enter to apply it. Settings the engine keeps ask for the policy password. `/batch mode ask` and `/recurring method ask` clear a saved default, so the wallet asks each time. `/recurring method 7702` or `/recurring method batch_payer` saves one.
 
-On Sepolia you can pay an ENS name: `pay alice.eth 0.01`. The engine looks it up, and the card shows the address it found and whether that address's primary name agrees. Only plain `.eth` names work. `add payee alice alice.eth` saves the payee with that address, and later payments to `alice` or `alice.eth` use it on any network without looking the name up again.
+The Extractor can use the Planner's provider and model ("same as Planner") or its own. The card shows why a model can't run, such as a missing key.
 
-To pay several people at once, put them in one request: `pay vinay 0.01 and rahul 0.02` (the pipeline also accepts other wordings). Your batching mode decides how they go out. In mode B, the default, they all go in one transaction, so either everyone is paid or no one is. Mode B.2 also batches them, but a payment that fails is skipped and its ETH refunded while the rest go through. Mode B.1 fails per chunk, and through the daemon everything fits in one chunk, so it acts like B. In mode A each payment is its own transaction and fails on its own. A payee whose address holds contract code always gets its own transaction. The first batch from a wallet deploys a small BatchPayer contract that only that wallet can call; you approve the deploy on its own card, and then the payments' card shows the mode and which payments share a transaction. `batch mode A` (or B, B.1, B.2) changes the mode and asks for the policy password.
+The wallet can also take a preference asked in words, such as "always ask me how to batch" or "use my travel wallet", once the pipeline sends it as a preference answer (pipeline I47). Even then, it only opens Preferences with that value already picked. Nothing changes until you press Enter. A URL or a key can never be set this way.
 
-If a payment isn't mined within 3 blocks, or its fee drops below the network's base fee, the wallet asks what to do: wait 3 more blocks, speed it up, cancel it or stop watching. Speeding up sends the same payment again at the same nonce with higher fees. Cancelling sends 0 ETH to your own wallet at that nonce, so the payment can't go through. Either way you see a card first and approve it with your keystore password, and the daemon records whichever transaction gets mined. For a payment that was already left pending, type `speed up <hash>` or `cancel <hash>`. `watchdog off` stops the questions and asks for the policy password; `watchdog on` brings them back.
+A deposit schedule's card also asks for a speed: Economy, Normal or Express. Click one, or press Tab and pick it with the arrow keys. The speed sets what the engine does when a run isn't mined: it re-sends the run with higher fees every 30, 10 or 5 minutes, up to 2, 4 or 8 times the first fee and never more than 0.5% of what the run pays, then waits. `mandates` warns you about a run that has been pending for half an hour.
 
-To pay someone on a schedule, type `every week pay vinay 0.01 4 times` (`every day` and `every month` work too; add `start 2026-12-01` to begin later). You approve the whole schedule once, on one card, with your keystore password. The first time, your wallet gets an EIP-7702 delegation to the engine's MandateExecutor contract, and on a network that doesn't have the contract yet the same card deploys it. From then on each payee collects their own payments as they fall due, from any wallet, by calling `collect(id)` on your wallet's address, and you aren't asked again. A payment the payee doesn't collect stays collectable, so a payee who waits three weeks takes three payments at once. `mandates` lists your schedules and what each payee can collect now. `pause mandate 3`, `resume mandate 3` and `cancel mandate 3` each show a card; add `pay missed` to the resume to keep the payments that fell due while it was paused. `revoke mandates` cancels them all and removes the delegation. Each collected payment shows up in `history` as `recurring: vinay #3 2/4` and counts toward the payee's weekly cap in the week it was due. What a schedule can still collect this week counts against the cap too.
+To file a payment under a tag, add it to the pay: `/pay vinay 0.01 tag rent`. The tag has to exist already; the engine refuses one it doesn't know. If you say what a payment is for and none of your tags fit, the model suggests a new one and waits for your answer. Say yes and it adds the tag, then pays. To add one yourself, type `/add tag rent`. With reads on, `/history` lists payments (`/history 7d`, `/history 2026-06 tag rent to vinay`). `/tx <hash>` shows one payment with its receipt, and anything the node said when it refused a broadcast. `/tags` lists your tags. `/pending` shows payments whose outcome isn't known yet. `responses` lists the engine's latest answers to your requests. `/remove tag rent` hides a tag from new payments. The daemon checks pending payments against the chain when it starts and every 5 minutes. `/clear pending` runs that check right away, then asks about each payment still stuck. Marking one not paid frees room under the weekly cap, so it needs the policy password. A payment whose nonce hasn't been used by another transaction can still be mined, so `/clear pending` won't offer to mark it not paid.
 
-If you'd rather the engine paid than wait for the payee to collect, add `by deposit`: `every week pay vinay 0.01 4 times by deposit`. The card then deploys a RecurringPayer contract for your wallet holding the schedule and a deposit for all of it (`deposit 2` deposits two payments per payee instead), and sends a small gas budget to an executor key the engine keeps for your wallet. Every few minutes the daemon checks what is due and has that key pay it from the deposit. You aren't asked again. The key can only pay what is due: it can't withdraw, add a payee or change an amount. `align 3` lets a payment go up to three days early so nearby payments share a transaction, and `skip missed` pays only the latest of several overdue payments. `mandates` shows the deposit and the executor's gas money, with a warning when either runs short. `fund deposit 0.1 gas 0.01` tops them up, `withdraw all and gas` takes everything back, and `rotate executor` swaps in a new key. If the deposit can't cover a payment, it's logged as unpaid and paid on the next run after you top it up.
+One line can hold several requests. The pipeline turns "add rahul 0x… as a payee with a 5 ETH cap and send him 2 ETH" into two steps. Put `;` or `then` between requests in a `/` command. The engine runs the steps in order, asks about each one as usual, and stops at the first one you decline.
 
-To keep a file with a payment, type `attach ~/invoice.pdf` before you ask. Pasting or dragging the path in also works. The wallet copies the file into its session directory, and the pipeline checks it for hidden instructions. `safety easy`, `safety medium` or `safety hard` sets how strict that check is for files attached afterwards. While a file is attached, your messages go to the pipeline, which decides which payment the file belongs to. For example, "pay this invoice" works. The card lists each file with its size and the start of its SHA-256. The engine stores the files only if you approve. `tx <hash>` lists them later, and `detach` drops attached files. You can attach up to 512 KB in all.
+On Sepolia you can pay an ENS name: `/pay alice.eth 0.01`. The engine looks it up, and the card shows the address it found and whether that address's primary name agrees. Only plain `.eth` names work. `/add payee alice alice.eth` saves the payee with that address, and later payments to `alice` or `alice.eth` use it on any network without looking the name up again.
 
-To ask someone to pay you, type `request 0.5 eth from alice` (or `ask alice for 0.5`). To receive in another wallet, add `into savings`. You confirm a card, and the engine gives you an `ethereum:` link to send them. Nothing leaves your wallet. The engine doesn't watch the chain, so once alice has paid, type `mark request 3 paid`. To close a request that won't be paid, type `cancel request 3`. Both ask you to confirm. `requests` lists them all with their status.
+To pay several people at once, put them in one request: `/pay vinay 0.01 and rahul 0.02` (the pipeline also accepts other wordings). Before the card, the wallet asks how to send them. In mode B they all go in one transaction, so either everyone is paid or no one is. Mode B.2 also batches them, but a payment that fails is skipped and its ETH refunded while the rest go through. Mode B.1 fails per chunk, and through the daemon everything fits in one chunk, so it acts like B. In mode A each payment is its own transaction and fails on its own. A payee whose address holds contract code always gets its own transaction. The first batch from a wallet deploys a small BatchPayer contract that only that wallet can call; you approve the deploy on its own card, and then the payments' card shows the mode and which payments share a transaction. The popup marks your saved default and opens on it. To make your pick the new default, press `r` before Enter. That asks for the policy password. A pick for just this payment needs none. `/batch mode A` (or B, B.1, B.2) also changes the default, and it asks for the policy password.
 
-In a terminal at least 100 columns wide, a side panel sits next to the chat. It shows either the card (the one waiting for your approval, or the last one and how it ended) or your latest 20 payments, with pending ones in yellow and a batch's payments grouped under the first. F2 hides or shows it, F3 or Tab switches between card and history, and the arrow keys scroll the history; typing `panel on`, `panel off`, `panel card` or `panel history` does the same. The history needs pipeline reads on (`allow reads`). Cards and passwords still open in the popup, so the panel can't hide a card that's waiting for you.
+If a payment isn't mined within 3 blocks, or its fee drops below the network's base fee, the wallet asks what to do: wait 3 more blocks, speed it up, cancel it or stop watching. Speeding up sends the same payment again at the same nonce with higher fees. Cancelling sends 0 ETH to your own wallet at that nonce, so the payment can't go through. Either way you see a card first and approve it with your keystore password, and the daemon records whichever transaction gets mined. For a payment that was already left pending, type `/speed up <hash>` or `cancel <hash>`. `/watchdog off` stops the questions and asks for the policy password; `/watchdog on` brings them back.
+
+With `/watchdog off`, the wallet stops asking but still tells you about a stuck payment. The payment's answer says why it isn't mined, `/pending` marks it `⚠ stuck` after three minutes, Home counts stuck payments, and the next card from that wallet warns that the new payment will wait behind it.
+
+`/speedup limit economy|normal|express` caps how far a speed-up can raise the fee: 2, 4 or 8 times the payment's first fee. Normal is the default. Lowering the limit only asks you to confirm; raising it needs the policy password. If a speed-up would go past the limit, the wallet refuses it and tells you to wait, cancel or raise the limit. Cancelling has no limit, since it's the only way to free the payments queued behind a stuck one. Preferences has a row for it too.
+
+To pay someone on a schedule, type `/recurring every week pay vinay 0.01 4 times` (`/recurring every day pay vinay 0.01 4 times` and `/recurring every month pay vinay 0.01 4 times` work too; add `start 2026-12-01` to begin later). You approve the whole schedule once, on one card, with your keystore password. Before the card, the wallet asks how to pay it. Each payee can collect from your wallet (EIP-7702). Or you can deposit the payments now, and the engine pays each one when it is due. Your saved choice is marked, and `r` saves a new one. If each payee collects, your wallet gets an EIP-7702 delegation to the engine's MandateExecutor contract the first time. On a network that does not have the contract yet, the same card deploys it. From then on each payee collects their own payments as they fall due, from any wallet, by calling `collect(id)` on your wallet's address, and you aren't asked again. A payment the payee doesn't collect stays collectable, so a payee who waits three weeks takes three payments at once. `/mandates` lists your schedules and what each payee can collect now. `/pause mandate 3`, `/resume mandate 3` and `/cancel mandate 3` each show a card; add `pay missed` to the resume to keep the payments that fell due while it was paused. `revoke mandates` cancels them all and removes the delegation. Each collected payment shows up in `/history` as `recurring: vinay #3 2/4` and counts toward the payee's weekly cap in the week it was due. What a schedule can still collect this week counts against the cap too.
+
+If you'd rather the engine paid than wait for the payee to collect, add `by deposit`: `/recurring every week pay vinay 0.01 4 times by deposit`. The card then deploys a RecurringPayer contract for your wallet holding the schedule and a deposit for all of it (`deposit 2` deposits two payments per payee instead), and sends a small gas budget to an executor key the engine keeps for your wallet. Every few minutes the daemon checks what is due and has that key pay it from the deposit. You aren't asked again. The key can only pay what is due: it can't withdraw, add a payee or change an amount. `align 3` lets a payment go up to three days early so nearby payments share a transaction, and `skip missed` pays only the latest of several overdue payments. `/mandates` shows the deposit and the executor's gas money, with a warning when either runs short. `/fund deposit 0.1 gas 0.01` tops them up, `/withdraw all and gas` takes everything back, and `rotate executor` swaps in a new key. If the deposit can't cover a payment, it's logged as unpaid and paid on the next run after you top it up.
+
+To attach a file to a payment, press Ctrl+O before you ask and type, paste or drag in its path. Tab completes the path, and Enter attaches the file. Typing `/attach ~/invoice.pdf` does the same. The wallet copies the file into its session directory, and the pipeline checks it for hidden instructions. `/safety easy`, `/safety medium` or `/safety hard` sets how strict that check is for files attached afterwards. While a file is attached, your messages go to the pipeline, which decides which payment the file belongs to, so "pay this invoice" works. The input box shows what is attached. Ctrl+D (or `/detach`) drops all of it. The card lists each file with its size and the start of its SHA-256. The engine stores the files only if you approve. `/tx <hash>` lists them later. You can attach up to 512 KB in total.
+
+To ask someone to pay you, type `/request 0.5 eth from alice`. To receive in another wallet, add `into savings`. You confirm a card, and the engine gives you an `ethereum:` link to send them. Nothing leaves your wallet. The engine doesn't watch the chain, so once alice has paid, type `/mark request 3 paid`. To close a request that won't be paid, type `/cancel request 3`. Both ask you to confirm. `/requests` lists them all with their status.
+
+In a terminal at least 100 columns wide, a side panel sits next to the chat. It shows either the card (the one waiting for your approval, or the last one and how it ended) or your latest 20 payments, with pending ones in yellow and a batch's payments grouped under the first. F2 hides or shows it, F3 or Tab switches between card and history, and Shift+↑/↓ scroll the history; typing `/panel on`, `/panel off`, `/panel card` or `/panel history` does the same. The history needs pipeline reads on (`/allow reads`). Cards and passwords still open in the popup, so the panel can't hide a card that's waiting for you.
+
+You can edit what you type in the prompt box. ←/→ move the cursor, and holding Ctrl jumps a word. Home and End go to the start and end of the line. Alt+Enter or Ctrl+J starts a new line, and so does Shift+Enter if your terminal supports it. Enter sends. ↑ and ↓ bring back earlier prompts, which the wallet keeps in memory and doesn't write to disk. PgUp and PgDn scroll the chat. Esc clears the box, and Ctrl+C or `/quit` exits. Press `?` in an empty prompt box to see every shortcut; any key closes the list. While a popup is open, the bar at the bottom shows that popup's keys. The chat and the panel round amounts to 6 decimals and shorten addresses to `0xC511…37f7`. The approval card always shows the exact amount and the full address.
+
+The wallet opens on Home. The top bar always shows the wallet you pay from, its balance and a badge for the network: green `LOCAL · test funds` on anvil, yellow `TESTNET` on Sepolia, Ephemery and Hoodi. Home has tiles for your balance, today and the last 7 days, a chart of what you sent each day, your spending by tag, your latest payments and the last few chat lines. Its numbers need pipeline reads (`/allow reads`). They come from fixed queries the wallet writes itself, and the model plays no part in them. Send anything, or press Enter on an empty box, to open the chat. F1 or `/home` goes back to Home. Alt+← and Alt+→ move back and forward like a browser, and Esc on an empty box goes back too. `/chart` puts the same charts in the chat. While the wallet works on a request, a line above the box says what it's doing: reading your request, checking it against your security rules or fetching wallet data.
+
+On the approval card, F4 opens a tag picker for the selected payment. It lists the current tag, the suggested one and your other tags, narrows them as you type, and offers a new tag when nothing matches. ↑/↓ choose and Enter picks. F5 links the payee to its tag.
+
+When the engine's policy refuses something, the chat shows a red POLICY BLOCK. Security warnings are amber. A message that tries to get around the wallet's rules isn't sent, and three of those in ten minutes flag the session: FLAGGED appears in the top bar and every card comes with a reminder. The engine keeps the flag for 24 hours, so restarting the wallet doesn't clear it. `/unflag` and the policy password clear it sooner. If you add a contact whose address or name is already saved, the wallet stops before anything is asked and says what you can do instead. The guard is only a list of phrases. The engine still checks every request, and you still approve every card.
+
+The chat and the side panel shorten every address to `0xC511…37f7`. Transaction hashes are shortened the same way. Point the mouse at one to see it in full, or click it to copy it. The wallet asks the terminal to copy it. It also uses `wl-copy`, `xsel` or `xclip` if one is installed, because GNOME Terminal and other VTE terminals ignore that request. Popups keep addresses whole, the approval card included. Clicks also work on popup buttons, on the Home and Chat tabs at the top, on the panel's Card and History tabs, on a payment in a card to select it, and in the prompt box to move the cursor. The wheel scrolls the chat. Drag to select text inside the box where you started, whether that is the chat, the side panel or a Home tile. Let go and the selection is copied, with shortened addresses and hashes written out in full. To select across the whole width and into the side panel, use your terminal's own selection: hold Shift, or run `/mouse off` first. Type `/mouse off` to give the mouse back and `/mouse on` to take it again, or start the wallet with `WALLET_MOUSE=off`. Set `NO_COLOR` to draw without colours (badges and banners show reversed instead), and `WALLET_ASCII=1` to draw only plain ASCII characters.
+
+Some requests skip the model and go straight to the engine, so the answer comes back at once: `/balance`, `/caps`, `/contacts`, `/history 5`, `/tags`, `/pending`, `/requests` and `/status`. Plain phrases like "balance", "my contacts" or "show me the last 5 transactions" go to the assistant instead. Type `/` to see the list at the bottom of the screen, and press Tab to complete a name. Answers show up as tables. Contacts list their tag and caps. Payments list the amount, gas and status, and the newest payment sits last, just above the prompt. `/debug on` also shows the JSON the pipeline sent and the SQL it ran, and `/debug off` hides them again. Click the network badge at the top to choose a different network from the list. The engine still asks you to confirm before it switches. `/clear` empties the chat, and the model forgets it too. Click the wallet name at the top, or type `/use wallet travel`, to make another wallet the default until you close the wallet. Home then shows that wallet's numbers. After a network switch, the balance shows `… ETH` until the new chain's balance arrives.
 
 ## Create a keystore account
 
@@ -110,108 +137,27 @@ cast wallet import savings --interactive
 
 Both commands ask for a keystore password. Do not pass `--private-key`. The interactive prompt keeps the key out of your shell history and the process list.
 
-## Use the command line
+## Use the wallet
 
-The rest of this section covers the older command-line path. It handles what the daemon doesn't do yet: batching through an EIP-7702 delegation, splitting a batch into several chunks, and switching the batching mode on the approval screen. The commands work on whatever store you point them at. Run them from `policy-engine/engine/`, which the paths below assume. Once the engine runs as a service, only its own user can open that store.
+After setup you do everything in the wallet, which talks to the daemon over its socket. The `policy-engine` binary has only three commands: `daemon` starts the engine, `password set` sets the first policy password, and `access-mode` chooses who may connect. Commands start with `/`. Anything else is a message for the assistant. Type `/help` in the wallet to see every command. The common ones:
 
-## Add a payer and a payee
+| Type in the wallet | To |
+|---|---|
+| `/add wallet savings ~/.foundry/keystores/savings` | Add a wallet. The keystore stays where it is |
+| `/add payee alice 0x… weekly cap 1` | Save a payee. Asks for the policy password |
+| `/set alice tx cap 0.5` | Change a cap. Loosening one asks for the policy password |
+| `/pay alice 0.01 tag food` | Send one payment |
+| `/pay alice 0.01 and bob 0.02` | Send several; the wallet asks how to batch them first |
+| `/history 7d tag food` | See past payments |
+| `/export history 7d csv` | Save the matching payments to a file in `~/wallet-exports` (use `json` instead of `csv` for JSON) |
+| `/pending` / `/clear pending` | See payments not mined yet, and settle them |
+| `/add tag food` / `/remove tag food` | Manage tags |
 
-A payer is a wallet name, its address and the keystore account that signs for it:
+Every payment shows an approval card built only from data the engine resolved itself: both full addresses, the amounts, the most gas can cost, cap usage and the network. Nothing is sent until you type the keystore password on the card.
 
-```sh
-cargo run -- payer add savings 0xYourAddress savings
-```
+If a payment isn't mined, the watchdog asks whether to wait, speed it up with fees 12.5% higher, or cancel it. A payment that never settles still counts toward the payee's weekly cap until you run `/clear pending`. Marking one as not paid needs the policy password.
 
-A payee is a name, its address and optional caps:
-
-```sh
-cargo run -- payee add alice 0xAliceAddress --tx-cap 0.5 --weekly-cap 1
-```
-
-Caps are in ETH. Adding a payee asks for the policy password, or asks you to create one if you haven't yet. That password is separate from the keystore password and is used to add payees, override a cap or loosen policy.
-
-List what is saved:
-
-```sh
-cargo run -- payer list
-cargo run -- payee list
-```
-
-## Run a payment
-
-```sh
-cargo run -- run ../../pipeline-outputs/valid/pay.json --network sepolia --tag food
-```
-
-`--tag` is the category the user picked before the payment. If the tag does not exist, a
-terminal run offers to create it. A script must add it first with `tag add`. Without `--tag`,
-the payment is recorded under `uncategorized`.
-
-The engine resolves the names, checks the caps, runs preflight, and prints the approval screen. The screen shows both full addresses, the balance before and after, the most that gas and the whole payment can cost, cap usage, and a testnet notice. Nothing is sent until you answer `y`, and the default answer is cancel. The prompt needs a terminal on both stdin and stdout, so a non-interactive or redirected run sends nothing.
-
-With several payees, the screen starts with a reminder of your batching mode. Then it lists every transaction with its payments, amounts and cap usage, followed by the totals. When more than one payee is over a cap, a single policy password covers all of them. Use the arrow keys and Page Up/Down to scroll. Nothing is sent until you press `y`. Press `m` to use another mode for this run; it asks for the policy password, and three wrong tries cancel the run.
-
-After `y`, the engine sends every transaction and watches them. If one isn't mined after 3 blocks, it tells you what's waiting behind it and asks what to do: wait, speed it up with fees 12.5% higher, cancel it, or stop watching. At the end it lists every payment by id (like `R-bec6155f-C1-P3`) with its address, amount and outcome, then the ones that weren't paid.
-
-When a send fails, or you stop watching, the payment stays pending and still counts toward the payee's weekly cap. Settle it with:
-
-```sh
-cargo run -- clear-pending --network sepolia
-```
-
-The command looks up each pending payment's transaction hash, or a hash you give it. If there's no receipt, you say whether it was paid. Answering "not paid" needs the policy password.
-
-## History and tags
-
-A single-payment `run` is written to SQLite before it is broadcast, then updated from the
-receipt. The default file is
-`$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to
-`~/.local/state/policy-engine/policy-engine.db`. Use `--db <path>` for another file.
-
-The weekly cap still counts the ledger in `store.json` for every command, so it also covers
-multi-payee and batch payments, which do not write a history row yet (D66, I34).
-
-Tags are a flat list owned by the user. Add one before a payment:
-
-```sh
-cargo run -- tag add food
-cargo run -- tag list
-cargo run -- tag remove food
-```
-
-`tag remove` hides the tag and keeps it on past payments. If you pass `run --tag` a tag that
-doesn't exist yet, the engine asks at the terminal whether to create it, and saves it only if
-you approve the payment.
-
-Read the history:
-
-```sh
-cargo run -- log
-cargo run -- log --since 7d --tag food
-cargo run -- log --month 2026-06
-cargo run -- log --payee alice --status pending
-cargo run -- log --tx 0x...
-cargo run -- log --json
-cargo run -- log --csv
-```
-
-`--since` and `--until` accept a span (`7d`, `24h`, `30m`), a date (`2026-06-30`), a month
-(`2026-06`) or a year (`2026`). `--until` is exclusive. Times are stored in UTC, so convert
-the user's local window to UTC before you pass it in.
-
-`log` opens the database read-only, so it cannot change a payment or a cap. `reconcile` is the
-only command in the history database outside `run` that writes:
-
-```sh
-cargo run -- reconcile --network sepolia
-cargo run -- reconcile --network sepolia --accept-reverted
-```
-
-It checks pending payments that have a transaction hash and leaves the rest alone. A pending
-row has a hash when `cast send` failed after printing a receipt. A reverted receipt changes the
-row only with `--accept-reverted`, which asks for the policy password, because one RPC provider
-must not be able to rewrite the record by itself. `reconcile` writes to the history and nothing
-else, so to settle the pending entry that still counts toward the cap, use `clear-pending`.
+The daemon writes a history row for every payment, batch and collected cycle. "Store and history" below says where the file lives. Read it with `/history`, or save it to a CSV or JSON file with `/export history`. Once `/allow reads` is on, you can also ask in words: "how much did I spend on food in June". The engine writes the CSV. An export holds at most 1,000 payments and says when more matched.
 
 ## Run the engine as a service
 
@@ -229,7 +175,7 @@ The mode decides who can open the engine's socket:
 
 | Mode | Who can connect | Reads (history, caps, questions) |
 |---|---|---|
-| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `allow reads` |
+| `dev` (default) | You and anything you run: the script adds you to `pe-clients` | Only after `/allow reads` |
 | `setgid` | Only `wallet`, installed setgid `pe-clients` and runnable by you alone; the script takes you out of the group | Open to the wallet |
 
 Use `dev` while you work on the code, because every `cargo build` makes a wallet without the setgid bit. `setgid` needs `setfacl` (from the `acl` package). It also installs the pipeline under `/opt/ef-pipeline`, owned by root: a copy of this checkout, a Python 3.14 venv, Chromium and the injection model, which needs `uv` and network access. The pipeline runs as you, without the group. The wallet refuses to start it unless every directory from the interpreter up to `/` is owned by root and writable only by root. Root ownership stops the pipeline, and anything else you run, from rewriting those files. After you pull pipeline changes, run the script again. Switch back with `--mode dev`.
@@ -266,7 +212,7 @@ grep Gid /proc/$(pgrep -n wallet)/status   # with the wallet open: four times yo
 
 ## Batching mode
 
-A request with several payees runs in the mode you saved:
+Before the card for a request with several payees, the wallet asks which mode to use and marks your saved default. Each option shows the gas it would use for these payments and the most that gas can cost:
 
 | Mode | How it sends | If one payment fails |
 |---|---|---|
@@ -275,15 +221,9 @@ A request with several payees runs in the mode you saved:
 | B.1 | Batches in chunks | Only that payment's chunk goes unpaid |
 | B.2 | Batches in chunks | Only that payment is skipped, and its ETH comes back in the same transaction |
 
-Choose the mode, and each wallet's batching method, with:
+Choose the mode with `/batch mode A`, `B`, `B.1` or `B.2` in the wallet, or in the Preferences card (`/prefs` or F6). It asks for the policy password.
 
-```sh
-cargo run -- settings
-```
-
-Every change asks for the policy password. If you don't have one yet, it asks you to create one first.
-
-The first time a wallet sends a batch, the engine asks how it should batch: through a BatchPayer contract you deploy once, or through an EIP-7702 delegation of the wallet itself. Each setup has its own approval screen. Payees that are contracts are always paid in separate transactions. The approval screen also says when mode A would cost less gas for that run.
+Batches go through the wallet's BatchPayer contract, which the first batch deploys on its own approval card. One-off payments can't batch through an EIP-7702 delegation yet (I38). Payees that are contracts are always paid in separate transactions, and the card says when mode A would cost less gas.
 
 ## Networks and RPC
 
@@ -296,9 +236,9 @@ The engine knows four networks, and no RPC provider can send it anywhere else.
 | `hoodi` | 560048 | `publicnode` (`https://ethereum-hoodi-rpc.publicnode.com`) |
 | `anvil` | 31337 | `local` (`http://127.0.0.1:8545`) |
 
-In the wallet, `network ephemery` moves the daemon to Ephemery. `rpcs` lists every network with its providers and marks the ones in use. `rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `rpc use ours` routes the active network through it, and `rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
+In the wallet, `/network ephemery` moves the daemon to Ephemery. `/rpcs` lists every network with its providers and marks the ones in use. `/rpc add ephemery ours https://node.example/<key>` adds your own provider and asks for the policy password. `/rpc use ours` routes the active network through it, and `/rpc remove ours` deletes it. The built-in providers can't be removed. Before the engine adds or switches to a provider, and before every payment, it asks the provider for its chain ID and refuses one that doesn't match the network. A URL can hold an API key, so the engine keeps it in its own `store.json` and only ever shows `https://host`. You type these commands yourself. They never go to the model.
 
-The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. The CLI commands take `--network` with any of the four names, and they use the first built-in provider. On Sepolia, `POLICY_RPC_URL` replaces it if set. Do not commit a URL that contains an API key.
+The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` replaces Sepolia's URL at startup. The value must start with `http://` or `https://`. A network you pick in the wallet takes precedence over `--network`, including after a restart. Do not commit a URL that contains an API key.
 
 Any other network name is rejected, so the engine cannot reach mainnet.
 
@@ -308,68 +248,18 @@ Sepolia faucets are listed in the [eth-clients/sepolia README](https://github.co
 
 Anvil needs no faucet. Its default accounts are funded, and `anvil_setBalance` can fund any address for a test.
 
-## Run against anvil
-
-Start a local chain:
-
-```sh
-anvil
-```
-
-In another terminal, add the anvil payer and payee, then run:
-
-```sh
-cargo run -- payer add savings <anvil-address> savings
-cargo run -- payee add alice <anvil-address> --tx-cap 0.5 --weekly-cap 1
-cargo run -- run ../../pipeline-outputs/valid/pay.json --network anvil
-```
-
-The keystore account passed to `payer add` must exist. Import one of anvil's printed dev keys with `cast wallet import`, and use it only on the local chain.
-
 ## Recurring payments
 
-`batch` reads the pipeline's `recurring` output, such as [`pipeline-outputs/valid/recurring.json`](../pipeline-outputs/valid/recurring.json):
+Ask for a schedule in the wallet, in words or typed: `/recurring every week pay vinay 0.01 4 times`, optionally with `start 2026-12-01` or `from savings`. Each payee becomes one mandate. It pays that amount every day, week or month from its start date, a set number of times, and never more than its cap. Dates are UTC.
 
-```json
-{
-  "intent": "recurring",
-  "requested_at": 1794571200,
-  "payer": "savings",
-  "payees": ["alice", "0x0000000000000000000000000000000000000002"],
-  "amounts": ["0.1", "0.25"],
-  "starts": ["2026-12-01", "2026-12-15"],
-  "every": ["week", "month"],
-  "counts": [4, 6],
-  "caps": ["0.15", "0.25"]
-}
-```
+A schedule is paid in one of two ways. Pick one each time, or save a default with `/recurring method 7702` or `/recurring method batch_payer`:
 
-Each payee becomes one mandate. It pays that amount every `day`, `week` or `month` from its start date, `counts` times, and never more than its cap. The mandate's id, which `pause`, `resume` and `clear-pending` take as `<id>`, is the payee name with spaces turned into `_`. For an address it's `addr-` plus the first 8 and last 4 hex digits. Dates are UTC, and a start date can't be earlier than the day of the first `batch run`. Payee names must already be in your payee list.
+| Method | How it works |
+|---|---|
+| `7702` | You sign once. Your wallet is delegated to the shared `MandateExecutor` contract, and each payee collects its own cycles |
+| `batch_payer` | One card deploys your own `RecurringPayer` contract with the mandates and a deposit. The engine's executor key pays each cycle when it is due. That key holds gas money only and can't add mandates, change a payee or withdraw |
 
-### Should you batch?
-
-```sh
-cargo run -- batch plan recurring.json --network sepolia
-```
-
-This sends nothing. It measures gas on a local anvil fork of the network and prices the whole schedule four ways: separate transfers, one recurring contract per mandate, a BatchPayer contract, and an EIP-7702 delegated wallet. It recommends batching only when that beats the cheaper of the first two, and it names the execution day where batching breaks even. Payments due on different days batch together only if you let them go a few days early with `--align-days`.
-
-Sepolia uses Glamsterdam gas pricing, where deploying a contract is expensive, so batching there usually needs many payees a day or many cycles. The plan prints the numbers for your schedule.
-
-### Set it up and pay
-
-```sh
-cargo run -- batch setup recurring.json --network sepolia
-cargo run -- batch run recurring.json --network sepolia
-```
-
-`setup` explains both batching methods and their risks, then lets you pick one or cancel. The BatchPayer contract is the safer choice. The EIP-7702 delegation costs less, but it lets code act for your whole wallet until you run `batch revoke`.
-
-`run` pays every cycle that's due. It checks the caps for each payment, shows one approval screen with every payment and full addresses, and sends nothing until you answer `y`. If a send fails and the outcome is unknown, those cycles stay blocked until you run `batch clear-pending`.
-
-Missed a few cycles? `batch run --skip-missed` pays only the latest overdue cycle of each mandate. The earlier ones are listed on the approval screen and never paid. `batch pause <file> <id>` stops one mandate. `batch resume <file> <id>` starts it again and skips the cycles it missed while paused, unless you add `--pay-missed`.
-
-`batch calibrate` measures gas again. Progress and the gas measurements live in `batch.json`, next to `store.json`. Don't commit it.
+`/mandates` lists your schedules. `/pause mandate 3`, `/resume mandate 3` and `/cancel mandate 3` change one. `/fund` tops up a deposit and `/withdraw` takes it back. `/calibrate` measures gas again; the measurements live in `batch.json` next to `store.json`. Don't commit it.
 
 ## Tests
 
@@ -378,15 +268,11 @@ cd policy-engine
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-`tests/render.rs` holds the approval-screen snapshots. `tests/anvil.rs` starts a local chain, creates a throwaway keystore, and checks a transfer, a chain-ID mismatch, insufficient funds, and a mismatched `--from`. The anvil test needs `cast` and `anvil` on `PATH`. The `storage` and `log` unit tests use a temporary database and need no chain.
-
-`tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, and that the history answers a SQL query.
-
-`tests/multi_anvil.rs` sends multi-payee runs on a local chain: a B.2 refund, a reverted chunk that doesn't block the next one, a failed broadcast whose nonce is reused, a stuck transaction that is sped up, and one that is cancelled.
+`tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, that the history answers a SQL query, and it covers batching, the watchdog and recurring payments.
 
 `tests/networks.rs` checks the network rules. It refuses a provider on the wrong chain, rejects an unpinned network, keeps the built-in providers from being removed, and confirms that switching networks works.
 
-`tests/batch_anvil.rs` runs batching on two local chains, one with mainnet's current rules (`--hardfork osaka`) and one with Sepolia's (`--hardfork amsterdam`). It also checks that the embedded contract bytecode matches what `forge` builds, so it needs `forge` on `PATH` too. The contracts have their own tests:
+`tests/bytecode.rs` checks that the contract bytecode embedded in the engine matches what `forge` builds, so it needs `forge` on `PATH`. The anvil tests need `cast` and `anvil`. The `storage` and `log` unit tests use a temporary database and need no chain. The contracts have their own tests:
 
 ```sh
 cd contracts && forge test

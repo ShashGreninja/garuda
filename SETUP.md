@@ -244,7 +244,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Pick a backend for each of the two models (the P-LLM plans, the Q-LLM reads files and pages): local Ollama (default `qwen2.5:7b-instruct`) or a remote OpenAI-compatible endpoint (OpenRouter by default, model `meta-llama/llama-3.3-70b-instruct`, with your API key). Each can have a fallback. Before a model goes remote, the wallet asks you to allow it. Saved in `~/.config/wallet/models.json` (mode `0600`; it holds your API keys).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later: `model` shows the settings, `model ping` tests them, `setup models` reruns the model setup and `onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
+Later: `/model` shows the settings, `/model ping` tests them, `/setup models` reruns the model setup and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
 
 ## 7. Where things live
 
@@ -260,8 +260,10 @@ Later: `model` shows the settings, `model ping` tests them, `setup models` rerun
 | Binaries | `policy-engine/target/release/` | `/usr/local/bin/{policy-engine,wallet,cast}` |
 | Pipeline | this checkout's `.venv` | `.venv` (`dev`) or `/opt/ef-pipeline` (`setgid`) |
 | Pipeline log | `pipeline.log` in the wallet's session folder `/tmp/wallet-<pid>-*`, removed when the wallet exits | same |
+| Flow trace (only with `FLOWTRACE=1`, `dev` mode) | `~/.local/state/ethereum-wallet/flowtrace/run-*.jsonl` and `.html` | same |
 | Model settings and API keys | `~/.config/wallet/models.json` | same |
-| Command-line store (`cargo run -- ...` in `policy-engine/engine/`) | `~/.config/policy-engine/`, `~/.local/state/policy-engine/` | not used |
+| Store of `policy-engine password set` / `access-mode` run without `--store` | `~/.config/policy-engine/` | not used: the service's store is under `/var/lib/policy-engine` |
+| History exports (`export history`) | `~/wallet-exports/history-*.csv` / `.json` | same |
 
 ## 8. When something goes wrong
 
@@ -285,6 +287,7 @@ Later: `model` shows the settings, `model ping` tests them, `setup models` rerun
 | Forgot the policy password | It can't be reset in place | Reset the engine's data (level 3 below) |
 | Odd Rust build errors after a pull | Stale build | `(cd policy-engine && cargo clean && cargo build --release)` |
 | Odd Python errors after a pull | Stale environment | Reset the pipeline (level 2 below) |
+| You don't understand what the wallet did with a message | Nothing shows what each part sent the next | Trace the run: [section 10](#10-trace-a-run-see-what-each-part-sends) |
 
 ## 9. Start over with a clean slate
 
@@ -386,3 +389,75 @@ git reset --hard origin/MVP      # drops local commits and changes on this branc
 ```
 
 Both `git clean -xdf` and `git reset --hard` permanently delete work, so read the dry run first. If in doubt, clone again into a new folder (section 2) and delete the old one once you've copied what you need.
+
+## 10. Trace a run: see what each part sends
+
+The flow trace records every message that crosses a boundary while you use the real wallet: wallet to pipeline, pipeline to its interpreter child, wallet to engine and back, the model prompts and replies, and what the wallet showed you. Use it when you want to know why the wallet answered the way it did. It is for developers and only works in `dev` mode. The `setgid` wallet ignores it.
+
+### Turn it on
+
+Start the wallet with `FLOWTRACE=1`. Use the wallet as usual.
+
+```sh
+FLOWTRACE=1 policy-engine/scripts/demo.sh
+```
+
+For the service in `dev` mode, set it on the `wallet` command instead:
+
+```sh
+FLOWTRACE=1 wallet
+```
+
+The wallet prints `Flowtrace is on:` and the file it writes. Nothing else changes, and nothing is traced when `FLOWTRACE` is not set.
+
+### Read it
+
+Run these in the checkout, in another terminal if you like:
+
+```sh
+uv run python -m pipeline.devtools.flowtrace --open     # HTML report of the latest run
+uv run python -m pipeline.devtools.flowtrace --follow   # watch events live in the terminal
+uv run python -m pipeline.devtools.flowtrace --term     # print the latest run in the terminal
+uv run python -m pipeline.devtools.flowtrace list       # all runs
+uv run python -m pipeline.devtools.flowtrace -n 2       # the run before the latest
+```
+
+`--open` writes `run-<time>.html` next to the trace and opens it in your browser. On WSL, open the file path it prints from Windows if no browser starts. The report has one section per message you typed. Each section lists the events in time order: what the wallet and the pipeline exchanged, the P-LLM's prompt, its script and its schemas, each interpreter line, the Q-LLM calls, the gate's final payloads, and every `engine.sock` message.
+
+### What it keeps, and what it leaves out
+
+| Item | In the trace |
+|---|---|
+| Addresses, amounts, document and web page text | Yes, in full |
+| What you typed | Yes, but only after the pipeline's secret scan accepted it. A rejected message shows as rejected |
+| Passwords (keystore and policy) | Never. A password answer to the engine is noted, not logged |
+| API keys and anything named like a secret | Masked |
+| Large base64 attachments | Cut short |
+
+Files are in `~/.local/state/ethereum-wallet/flowtrace/`. The folder is `0700` and each file `0600`. They hold real data, so keep them on your machine and don't attach them to an issue. Delete old runs with `rm ~/.local/state/ethereum-wallet/flowtrace/run-*`.
+
+### Log new code
+
+When you add a function, intent, tool or reader, make sure it shows up in the trace. New intents and interpreter tools (`_tool_*` methods) are logged already. For anything else, add one line:
+
+```python
+from pipeline.devtools.flowtrace import trace, point, watch
+
+@trace("gate", "Cap check")               # logs the arguments, the result, the time and any error
+def cap_check(amount): ...
+
+point("gate", "Chosen route", {"route": r})   # logs a value from inside a function
+
+watch("pipeline.x.y:Class.method", "qllm")    # logs a function without editing it
+```
+
+Put `watch(...)` lines in a file under `pipeline/devtools/flowtrace/hooks/`. All of these do nothing while `FLOWTRACE` is off. `uv run pytest pipeline/tests/devtools` fails if a hooked function was moved or renamed, so fix the hook in the same change. The full guide is `docs/pipeline/new/FLOWTRACE.md`.
+
+### If it doesn't work
+
+| Symptom | Fix |
+|---|---|
+| No `Flowtrace is on:` line | `FLOWTRACE` wasn't set for the wallet, or the wallet runs in `setgid` mode. Use `--mode dev` |
+| `No runs in ...` from the viewer | You haven't run the wallet with `FLOWTRACE=1` yet, or it used another `XDG_STATE_HOME` |
+| The trace has wallet and engine events but no pipeline stages | The pipeline child isn't running (the mock answers). Fix that first: see section 8 |
+| `flowtrace: cannot hook ...` in `pipeline.log` | A hooked function was moved. Update the hook in `pipeline/devtools/flowtrace/hooks/` |

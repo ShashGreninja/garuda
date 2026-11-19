@@ -200,6 +200,9 @@ impl Launch {
             .env("INJECTION_MODEL_DIR", models)
             .env("HF_HUB_OFFLINE", "1")
             .current_dir(session);
+        if crate::trace::enabled() {
+            cmd.env("FLOWTRACE", "1"); // dev mode only: the wallet turns tracing on only there
+        }
         Ok(cmd)
     }
 }
@@ -645,9 +648,20 @@ impl Helper {
             .mode(0o600)
             .open(log)
             .with_context(|| format!("opening {}", log.display()))?;
+        // Tracing: the pipeline's stderr is read here, so its `FT ` lines go to the trace file and
+        // the rest to `pipeline.log` as before.
+        let tee = if crate::trace::enabled() {
+            Some(log.try_clone()?)
+        } else {
+            None
+        };
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(log)
+            .stderr(if tee.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::from(log)
+            })
             // Its own process group: the terminal's signals are the wallet's.
             .process_group(0);
         // SAFETY: one async-signal-safe syscall, no allocation. With no_new_privs the
@@ -662,6 +676,9 @@ impl Helper {
         }
         let mut child = cmd.spawn().context("starting the pipeline")?;
         let out = child.stdout.take().context("the pipeline's stdout")?;
+        if let (Some(err), Some(log)) = (child.stderr.take(), tee) {
+            std::thread::spawn(move || tee_stderr(err, log));
+        }
         std::thread::spawn(move || read_lines(out, epoch, tx));
         Ok(Helper {
             epoch,
@@ -687,6 +704,7 @@ impl Helper {
         line.push(b'\n');
         let stdin = self.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
         stdin.write_all(&line)?;
+        crate::trace::pipe_out(&msg);
         stdin.flush()
     }
 
@@ -731,6 +749,24 @@ impl Drop for Helper {
     }
 }
 
+/// The pipeline's stderr when tracing: `FT ` lines to the trace file, everything else to its log.
+fn tee_stderr(err: impl Read, mut log: std::fs::File) {
+    let mut r = BufReader::new(err);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if buf.starts_with(b"FT ") {
+            crate::trace::raw_ft(&String::from_utf8_lossy(&buf));
+        } else {
+            let _ = log.write_all(&buf);
+        }
+    }
+}
+
 fn read_lines(out: impl Read, epoch: u64, tx: Sender<Ev>) {
     let mut r = BufReader::new(out);
     let max = engine_proto::MAX_LINE;
@@ -750,6 +786,7 @@ fn read_lines(out: impl Read, epoch: u64, tx: Sender<Ev>) {
                 .map_err(|_| "a line that is not UTF-8".to_string())
                 .and_then(parse)
         };
+        crate::trace::pipe_in(&buf);
         let bad = msg.is_err();
         if tx.send(Ev::Pipe(epoch, msg)).is_err() || bad {
             return;

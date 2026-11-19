@@ -5,6 +5,7 @@ Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from
 | File | What |
 |---|---|
 | [RUN-E2E.md](RUN-E2E.md) | Run the whole system yourself: anvil + policy-engine daemon + the wallet, with the pipeline as its child (`policy-engine/scripts/demo.sh`) |
+| [FLOWTRACE.md](FLOWTRACE.md) | `FLOWTRACE=1`: log what every part sends the next in a real run, and how to add logging for new code (D61) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The whole system: flow of one message, layout, configuration, how to run it |
 | [MODELS.md](MODELS.md) | The two model roles: local or remote, primary and fallback, `on_fail`, ping, settings from the wallet (D58) |
 | [PLLM.md](PLLM.md) | The planner model: what it sees, what it returns, its prompt |
@@ -19,4 +20,3 @@ Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from
 | [WEB.md](WEB.md) | Web pages: finding addresses, fetch rules, the browser check, lines, the decision, measurements |
 | [PASTE.md](PASTE.md) | Pasted text: detection, routing, lines, the decision |
 | [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) | For whoever builds a front end: `pipeline.serve` and its messages, UI moments, a checklist |
-| [CHANGES.md](CHANGES.md) | What was added, removed and imported compared with `f0101_base_pipeline` |

@@ -113,3 +113,20 @@ def test_a_pasted_secret_is_refused_before_anything(daemon):
     words = "abandon ability able about above absent absorb abstract absurd abuse access accident"
     state = run_turn(graph, s, [Segment("typed", "keep this "), Segment("paste", (words + "\n") * 3)])
     assert state["error"]["code"] == "E_SENSITIVE_INPUT" and not g.calls
+
+
+def test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add(daemon):
+    g, s, graph, web, _ = setup(daemon, {})
+    state = run_turn(graph, s, "add rpc mynode on sepolia https://rpc.example.org/v2/sk-or-v1-" + "a" * 40)
+    err = state["error"]
+    assert err["code"] == "E_SENSITIVE_INPUT" and "/rpc add" in err["message"]
+    assert not g.calls and not web.fetched
+
+
+def test_add_rpc_from_chat_sends_the_url_the_user_typed(daemon):
+    url = "https://rpc.example.org/v1/node"
+    g, s, graph, _, _ = setup(daemon, {url: [("verified", "ok")]})
+    g.push("pllm", program('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web1")'))
+    state = run_turn(graph, s, f"add rpc mynode on sepolia {url}")
+    assert not state.get("error"), state.get("error")
+    assert sent(state)[0]["url"] == url and url not in str(g.calls)

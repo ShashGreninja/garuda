@@ -13,12 +13,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::{Algorithm, Argon2, Params, Version};
-use dialoguer::{Password, Select};
+use dialoguer::Password;
 use zeroize::Zeroizing;
 
 use crate::store::Store;
 
-const TRIES: u32 = 3;
 /// The shortest policy password (D104). Short on purpose: the backoff (`daemon::tries`) holds
 /// online guessing to about 100 a day, and the pepper stops offline guessing.
 pub const MIN_LEN: usize = engine_proto::MIN_POLICY_PASSWORD;
@@ -33,12 +32,6 @@ pub enum Verified {
     /// The right password, but the hash is from before the pepper: hash it again.
     Legacy,
     Wrong,
-}
-
-impl Verified {
-    pub fn ok(self) -> bool {
-        self != Verified::Wrong
-    }
 }
 
 /// `pepper`, next to the store.
@@ -141,12 +134,6 @@ fn require_terminal() -> Result<()> {
     Ok(())
 }
 
-fn ask(prompt: &str) -> Result<Zeroizing<String>> {
-    Ok(Zeroizing::new(
-        Password::new().with_prompt(prompt).interact()?,
-    ))
-}
-
 /// Sets a new password (asks twice). Caller saves the store.
 pub fn create(store: &mut Store) -> Result<()> {
     require_terminal()?;
@@ -167,45 +154,11 @@ pub fn create(store: &mut Store) -> Result<()> {
     Ok(())
 }
 
-/// Up to 3 tries. True only for the right password. A hash from before the pepper is
-/// accepted here and upgraded by the daemon at its next check.
-fn prompt_and_verify(store_path: &Path, phc: &str) -> Result<bool> {
-    require_terminal()?;
-    for attempt in 1..=TRIES {
-        if verify(store_path, phc, &ask("Policy password")?)?.ok() {
-            return Ok(true);
-        }
-        eprintln!("Wrong password ({attempt}/{TRIES}).");
+#[cfg(test)]
+impl Verified {
+    pub fn ok(self) -> bool {
+        self != Verified::Wrong
     }
-    Ok(false)
-}
-
-/// For changes that loosen policy (raise/remove a cap, remove a capped payee, change password).
-pub fn check(store: &Store) -> Result<()> {
-    let phc = store
-        .data
-        .password_hash
-        .as_deref()
-        .ok_or_else(|| anyhow!("no policy password is set, so this change isn't allowed"))?;
-    if !prompt_and_verify(store.path(), phc)? {
-        bail!("wrong policy password");
-    }
-    Ok(())
-}
-
-/// Over-cap menu: [Enter policy password] / [Cancel transaction]. True only on a correct password.
-pub fn authorize_override(store: &Store) -> Result<bool> {
-    let Some(phc) = store.data.password_hash.as_deref() else {
-        eprintln!("No policy password is set, so the cap can't be overridden.");
-        return Ok(false);
-    };
-    require_terminal()?;
-    let choice = Select::new()
-        .with_prompt("Go over the cap?")
-        .items(["Enter policy password", "Cancel transaction"])
-        .default(1)
-        .interact()?;
-    Ok(choice == 0 && prompt_and_verify(store.path(), phc)?)
 }
 
 #[cfg(test)]

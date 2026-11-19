@@ -16,10 +16,11 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
 - then tokens become real addresses (vault), the envelope and meta are added, and the
   request is validated one last time with the pipeline-output models.
 
-Several requests: a `config` followed by anything else is sent as one `sequence`
-(the payee must exist before the payment; a `network` request can't be in one, so
-that is refused); otherwise each request is its own `submit`, sharing meta 200
-(prompt id) with 201/202 (part, parts).
+Several requests: a `directory` change followed by anything else is sent as one
+`sequence` (the payee must exist before the payment; a `network` request can't be in
+one, so that is refused); otherwise each request is its own `submit`, sharing meta 200
+(prompt id) with 201/202 (part, parts). A `settings` request must be the prompt's only
+request, in any mode (D65): a plan that queues anything else with it is refused.
 
 Conditions (D50): when the program queued requests inside an `if` on a read handle,
 the mode is `plan` and `requests` holds plan items: requests, and
@@ -41,7 +42,7 @@ from decimal import Decimal, InvalidOperation
 from eth_utils import to_checksum_address
 
 from ..catalog import intents as models
-from ..catalog.spec import CONDITION_ARGS, CONFIG_CHANGE_FIELDS, INTENTS
+from ..catalog.spec import CONDITION_ARGS, DIRECTORY_CHANGE_FIELDS, INTENTS
 from ..core.errors import PipelineError
 from ..core.security.vault import TOKEN, Vault
 from ..core.doc_contract import Reliability, worst
@@ -53,6 +54,9 @@ _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|e
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
+# What each `settings` action does, for the refusal when it isn't alone (D65).
+_SETTINGS_CHANGE = {"change_password": "changing the policy password", "allow_reads": "turning on pipeline reads",
+                    "deny_reads": "turning off pipeline reads", "unflag": "clearing the session flag"}
 
 
 @dataclass
@@ -114,6 +118,7 @@ class Gate:
         reqs = g.result.get("requests") or []
         if not reqs:
             raise PipelineError("E_PLAN_REJECTED", detail="the program queued no request")
+        _settings_alone(reqs)
         docs = g.result.get("docs") or {}
         conds = g.result.get("conds") or {}
         choose = self._picks(g.result.get("groups") or {}, reqs, docs)
@@ -136,10 +141,10 @@ class Gate:
             mode = "plan"
         else:
             mode = "single" if len(plains) == 1 else (
-                "sequence" if any(p["intent"] == "config" for p in plains[:-1]) else "parts")
+                "sequence" if any(p["intent"] == "directory" for p in plains[:-1]) else "parts")
         if mode == "sequence" and any(p["intent"] == "network" for p in plains):
             raise PipelineError("E_PLAN_REJECTED", detail="a network change can't run in one sequence with a "
-                                                          "config change; ask for it on its own")
+                                                          "directory change; ask for it on its own")
         prompt_id = f"p-{uuid.uuid4().hex[:8]}"
         out = []
         for i, (plain, req) in enumerate(zip(plains, reqs), start=1):
@@ -207,9 +212,9 @@ class Gate:
                       confirm: list[str]) -> None:
         spec = INTENTS[intent]
         for name, wire in args.items():
-            if intent == "config" and name == "changes":
+            if intent == "directory" and name == "changes":
                 for i, ch in enumerate(wire if isinstance(wire, list) else []):
-                    kinds = CONFIG_CHANGE_FIELDS.get(project(ch.get("change"), {}) if isinstance(ch, dict) else None, {})
+                    kinds = DIRECTORY_CHANGE_FIELDS.get(project(ch.get("change"), {}) if isinstance(ch, dict) else None, {})
                     for k, v in (ch.items() if isinstance(ch, dict) else []):
                         if k == "change":
                             continue
@@ -313,7 +318,10 @@ class Gate:
         for f in spec.fields:
             if f.kind in ("payee", "payer") and f.name in out:
                 out[f.name] = _canon(out[f.name])
-        if intent == "config":
+        if intent == "network" and isinstance(out.get("url"), str):
+            # The URL the user typed became a $webN handle at intake; the model names the handle.
+            out["url"] = g.sources.get(out["url"].strip(), out["url"])
+        if intent == "directory":
             for ch in out.get("changes", []):
                 for k in ("name", "payee", "address", "ens", "tag", "new_name"):
                     if isinstance(ch.get(k), str):
@@ -361,6 +369,18 @@ class Gate:
                     for path, lf in src)[:8000]
                 meta["601"] = worst(lf.get("r") or Reliability.UNRELIABLE_UNVERIFIED for _, lf in src).value
         return meta
+
+
+def _settings_alone(reqs: list[dict]) -> None:
+    """D65: a `settings` request is the prompt's only request (no other submit, sequence step or branch)."""
+    if len(reqs) == 1 and not reqs[0].get("path"):
+        return
+    for req in reqs:
+        if req["intent"] == "settings":
+            action = project(req["args"].get("action"), {})
+            what = _SETTINGS_CHANGE.get(action, "a settings change")
+            raise PipelineError("E_PLAN_REJECTED", detail=f"{what} has to be sent on its own, as a message with "
+                                                          "nothing else in it")
 
 
 def _sources(wire, choose: dict, path: str = ""):

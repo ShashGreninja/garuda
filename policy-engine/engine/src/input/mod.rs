@@ -1,17 +1,15 @@
 //! Parses a pipeline output (`docs/PIPELINE-OUTPUT.md`). The required `intent` field picks
 //! the strict per-intent parser; the name/address/ETH parsers below are shared by every
-//! intent and by the other input paths (prompts, admin).
+//! intent and by the other input paths (prompts, the CLI).
 
-mod config;
 mod declared;
+mod directory;
 mod pay;
 mod read;
 mod recurring;
 mod request;
 
 pub use recurring::MAX_ALIGN_DAYS;
-
-use std::path::Path;
 
 use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, bail};
@@ -21,12 +19,6 @@ use crate::types::{Parsed, PayeeRef, Payment, Request};
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
 /// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
 pub const MAX_PAYEES: usize = 100;
-
-pub fn load(path: &Path) -> Result<Request> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse(&text).with_context(|| format!("invalid {}", path.display()))
-}
 
 /// The request alone, for paths that keep no request record (the legacy CLI, tests).
 pub fn parse(json: &str) -> Result<Request> {
@@ -68,11 +60,11 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
     let request = match intent.as_str() {
         "pay" => pay::parse(&rest)?,
         "recurring" => recurring::parse(&rest)?,
-        "config" => config::parse(&rest)?,
+        // `config` was renamed `directory` with no alias (D135): it is an unknown intent.
+        "directory" => directory::parse(&rest)?,
         "request" => request::parse(&rest)?,
-        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" => {
-            Request::Declared(declared::parse(&intent, &rest)?)
-        }
+        "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" | "settings"
+        | "preferences" => Request::Declared(declared::parse(&intent, &rest)?),
         "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
     };
@@ -289,6 +281,11 @@ pub fn fmt_eth(wei: U256) -> String {
     fmt_units(wei, 18)
 }
 
+/// wei -> gwei, exact ("1.5" for 1.5 gwei).
+pub fn fmt_gwei(wei: U256) -> String {
+    fmt_units(wei, 9)
+}
+
 /// Exact fixed-point formatting of `wei` in units of 10^decimals (decimals <= 19).
 pub fn fmt_units(wei: U256, decimals: usize) -> String {
     let (whole, frac) = wei.div_rem(U256::from(10u64).pow(U256::from(decimals)));
@@ -309,7 +306,7 @@ mod tests {
     const CHECKSUMMED: &str = "0x52908400098527886E0F7030069857D2E4169EE7";
 
     fn examples(dir: &str) -> Vec<(std::path::PathBuf, String)> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../pipeline-outputs")
             .join(dir);
         let mut out: Vec<_> = std::fs::read_dir(&dir)
@@ -341,7 +338,12 @@ mod tests {
             "pay-tags-length.json" => "tags",
             "wallet-with-keystore-path.json" => "unknown field `keystore`",
             "pay-ens-not-eth.json" => "only .eth",
-            "config-payee-address-and-ens.json" => "exactly one",
+            "directory-payee-address-and-ens.json" => "exactly one",
+            "directory-unknown-change.json" => "unknown variant",
+            "config-retired.json" => "unknown intent",
+            "settings-with-password.json" => "unknown field `password`",
+            "preferences-empty.json" => "at least one",
+            "tx_control-clear-pending-with-target.json" => "no target",
             "request-bad-amount.json" => "18 decimals",
             "request-unknown-field.json" => "unknown field",
             "request-missing-wallet.json" => "missing field",

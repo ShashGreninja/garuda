@@ -30,8 +30,6 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/pipeline/` | The same set for the pipeline, plus PLAN-<branch> and `new/` (per-module notes) |
 | `pipeline/` | Pipeline code: `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `tests/` |
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
-| `contracts/` | Foundry project: `RecurringPayments` and its EIP-7702 delegate, tests, deploy script, keeper bot |
-| `docs/contracts/` | The same set for `contracts/` |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 
 ## Build and test (pipeline)
@@ -53,6 +51,10 @@ scripts/demo.sh        # the daemon and the wallet on a local anvil, no root
 ```
 
 You need Rust (`rustup`, with the `rustfmt` and `clippy` components) and Foundry (`cast`, `anvil`). Integration tests use `anvil`, which needs no faucet.
+
+## Seeing what each part sends the next
+
+`FLOWTRACE=1 policy-engine/scripts/demo.sh` (dev mode only) logs every message between the wallet, the pipeline, its interpreter child and the engine in a real run; `uv run python -m pipeline.devtools.flowtrace --open` shows it. When you add a function, intent, tool or reader, make sure it is logged: `@trace("stage")`, `point(...)` or `watch(...)` (see `docs/pipeline/new/FLOWTRACE.md`). The tests in `pipeline/tests/devtools` fail if a hook target moved.
 
 ## Workflows: read the skill before acting
 

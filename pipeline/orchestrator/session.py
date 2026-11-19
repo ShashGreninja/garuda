@@ -98,10 +98,11 @@ class Session:
             return None
         if len(text) > self.settings.max_message_chars:
             raise PipelineError("E_TOO_LONG", length=len(text), limit=self.settings.max_message_chars)
-        for chunk in [text] + [p for _, p in intake.pastes]:
+        # The web addresses too: intake swapped them for $webN, so a key in one isn't in `text`.
+        for chunk in [text] + [p for _, p in intake.pastes] + list(intake.sources.values()):
             finding = secrets.scan(chunk)
             if finding is not None:
-                raise PipelineError("E_SENSITIVE_INPUT", kind=finding.kind)
+                raise PipelineError("E_SENSITIVE_INPUT", kind=finding.kind, hint=secrets.hint(chunk))
         for handle, paste in intake.pastes:
             self._pastes += 1
             lines = sum(1 for ln in paste.splitlines() if ln.strip())

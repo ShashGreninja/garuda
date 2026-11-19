@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use engine_proto::{Admin, Answer, FromEngine, Query, ToEngine};
+use engine_proto::{Answer, FromEngine, Prompt, Query, ToEngine};
 use policy_engine::types::Network;
 use policy_engine::{daemon, password, store};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const POLICY_PASSWORD: &str = "policy-pass-1";
 
@@ -95,8 +95,49 @@ impl Client {
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
     }
 
-    fn admin(&mut self, op: Admin) -> FromEngine {
-        self.send(|id| ToEngine::Admin { id, op })
+    /// A `network` intent (D135: the `admin` network ops are gone). A confirm is answered
+    /// yes and a password prompt with the policy password, so this returns the `done`.
+    fn net(
+        &mut self,
+        action: &str,
+        network: &str,
+        rpc: Option<&str>,
+        url: Option<&str>,
+    ) -> FromEngine {
+        let mut request = json!({"intent": "network", "requested_at": now(),
+            "action": action, "network": network});
+        if let Some(r) = rpc {
+            request["rpc"] = json!(r);
+        }
+        if let Some(u) = url {
+            request["url"] = json!(u);
+        }
+        let mut m = self.send(|id| ToEngine::Submit {
+            id,
+            request,
+            attachments: vec![],
+        });
+        loop {
+            m = match &m {
+                FromEngine::Prompt {
+                    id: re,
+                    prompt: Prompt::Confirm { .. },
+                    ..
+                } => {
+                    let re = re.clone();
+                    self.send(|id| ToEngine::Answer {
+                        id,
+                        re,
+                        answer: Answer::Yes,
+                    })
+                }
+                FromEngine::Prompt {
+                    prompt: Prompt::Password { .. },
+                    ..
+                } => self.password(&m),
+                _ => return m,
+            };
+        }
     }
 
     /// Answers a password prompt with the policy password.
@@ -147,6 +188,13 @@ fn done(m: FromEngine) -> (bool, String, Value) {
     }
 }
 
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
 fn code(m: FromEngine) -> String {
     done(m).1
 }
@@ -195,45 +243,25 @@ fn networks_and_providers() {
     assert_eq!(c.caps_chain(), 31337);
 
     // Unpinned networks are refused, before any password.
-    for op in [
-        Admin::NetworkUse {
-            network: "mainnet".into(),
-        },
-        Admin::RpcAdd {
-            network: "mainnet".into(),
-            name: "x".into(),
-            url: sepolia_url.clone(),
-        },
-    ] {
-        assert_eq!(code(c.admin(op)), "bad_request");
-    }
+    assert_eq!(code(c.net("use", "mainnet", None, None)), "bad_request");
+    assert_eq!(
+        code(c.net("add_rpc", "mainnet", Some("x"), Some(&sepolia_url))),
+        "bad_request"
+    );
 
     // A provider on the wrong chain is refused at `rpc_add`, after the password: nothing saved.
-    let p = c.admin(Admin::RpcAdd {
-        network: "sepolia".into(),
-        name: "wrong".into(),
-        url: anvil_url.clone(),
-    });
-    let (ok, code_, _) = done(c.password(&p));
+    let (ok, code_, _) = done(c.net("add_rpc", "sepolia", Some("wrong"), Some(&anvil_url)));
     assert!(!ok && code_ == "bad_rpc", "{code_}");
     assert!(store::load(&store_path).unwrap().rpcs.is_empty());
     // A URL that isn't http(s) never gets that far.
     assert_eq!(
-        code(c.admin(Admin::RpcAdd {
-            network: "sepolia".into(),
-            name: "ftp".into(),
-            url: "ftp://x".into(),
-        })),
+        code(c.net("add_rpc", "sepolia", Some("ftp"), Some("ftp://x"))),
         "bad_request"
     );
 
     // The right chain is added; the URL's path never comes back.
-    let p = c.admin(Admin::RpcAdd {
-        network: "sepolia".into(),
-        name: "Local Sepolia".into(),
-        url: format!("{sepolia_url}/SECRETKEY"),
-    });
-    let m = c.password(&p);
+    let secret = format!("{sepolia_url}/SECRETKEY");
+    let m = c.net("add_rpc", "sepolia", Some("Local Sepolia"), Some(&secret));
     let FromEngine::Done {
         code: got, message, ..
     } = &m
@@ -243,12 +271,12 @@ fn networks_and_providers() {
     // anvil answers 404 on any path.
     assert_eq!(got, "bad_rpc");
     assert!(!message.contains("SECRETKEY"), "{message}");
-    let p = c.admin(Admin::RpcAdd {
-        network: "sepolia".into(),
-        name: "Local Sepolia".into(),
-        url: sepolia_url.clone(),
-    });
-    let (ok, code_, _) = done(c.password(&p));
+    let (ok, code_, _) = done(c.net(
+        "add_rpc",
+        "sepolia",
+        Some("Local Sepolia"),
+        Some(&sepolia_url),
+    ));
     assert!(ok, "{code_}");
 
     // Picking a provider checks its chain too: one saved on the wrong chain (a hand edit, or
@@ -263,17 +291,11 @@ fn networks_and_providers() {
         s.save().unwrap();
     }
     assert_eq!(
-        code(c.admin(Admin::RpcUse {
-            network: Some("sepolia".into()),
-            name: "moved".into(),
-        })),
+        code(c.net("use", "sepolia", Some("moved"), None)),
         "bad_rpc"
     );
     assert_eq!(
-        code(c.admin(Admin::RpcUse {
-            network: Some("sepolia".into()),
-            name: "nobody".into(),
-        })),
+        code(c.net("use", "sepolia", Some("nobody"), None)),
         "not_found"
     );
     assert_eq!(store::load(&store_path).unwrap().active, None);
@@ -281,23 +303,19 @@ fn networks_and_providers() {
     // Presets can't be removed.
     for (network, name) in [("sepolia", "publicnode"), ("anvil", "startup")] {
         assert_eq!(
-            code(c.admin(Admin::RpcRemove {
-                network: Some(network.into()),
-                name: name.into(),
-            })),
+            code(c.net("remove_rpc", network, Some(name), None)),
             "bad_request"
         );
     }
 
+    // Calibrating measures the active network only.
+    assert_eq!(
+        code(c.net("calibrate", "sepolia", None, None)),
+        "bad_request"
+    );
+
     // Switching: the next request runs on the new chain, through the picked provider.
-    let (ok, _, _) = done(c.admin(Admin::RpcUse {
-        network: Some("sepolia".into()),
-        name: "local sepolia".into(),
-    }));
-    assert!(ok);
-    let (ok, _, data) = done(c.admin(Admin::NetworkUse {
-        network: "Sepolia".into(),
-    }));
+    let (ok, _, data) = done(c.net("use", "Sepolia", Some("local sepolia"), None));
     assert!(ok);
     assert_eq!(data["chain_id"], 11_155_111);
     let (network, chain_id, rpc, _) = c.ready();
@@ -308,12 +326,7 @@ fn networks_and_providers() {
     assert_eq!(c.caps_chain(), 11_155_111);
 
     // Back to anvil, which still goes through the URL the daemon started with.
-    assert!(
-        done(c.admin(Admin::NetworkUse {
-            network: "anvil".into()
-        }))
-        .0
-    );
+    assert!(done(c.net("use", "anvil", None, None)).0);
     assert_eq!(c.caps_chain(), 31337);
     assert_eq!(c.ready().2, "startup");
 
@@ -391,13 +404,7 @@ fn networks_and_providers() {
     assert_eq!(c.caps_chain(), 31337);
 
     // Removing the picked provider drops the pick; sepolia goes back to its first preset.
-    assert!(
-        done(c.admin(Admin::RpcRemove {
-            network: Some("sepolia".into()),
-            name: "local sepolia".into(),
-        }))
-        .0
-    );
+    assert!(done(c.net("remove_rpc", "sepolia", Some("local sepolia"), None)).0);
     let d = store::load(&store_path).unwrap();
     assert!(d.active.unwrap().rpc.is_empty());
     let nets = c.ready().3;

@@ -7,7 +7,7 @@ to print and to keep in (masked) conversation memory.
 from __future__ import annotations
 
 TEMPLATES: dict[str, str] = {
-    "E_SENSITIVE_INPUT": "That looks like {kind}. I never need it and didn't keep it. If it is real, treat it as exposed.",
+    "E_SENSITIVE_INPUT": "That looks like {kind}. I never need it and didn't keep it. If it is real, treat it as exposed.{hint}",
     "E_TOO_LONG": "That's too long ({length} characters). Please keep a message under {limit}.",
     "E_BAD_ADDRESS": "'{value}' isn't a valid address. An address is 0x followed by 40 hex characters.",
     "E_BAD_CHECKSUM": "That address fails its EIP-55 checksum, so it probably has a typo. Please check it and type it again.",

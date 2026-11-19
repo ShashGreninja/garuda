@@ -26,6 +26,9 @@ STRANGER = os.environ.get("STRANGER", "0x9965507D1a55bcC2695C58ba16FB37d819B0A4d
 
 policy = getpass.getpass("Policy password (the one you just set): ")
 keystore = getpass.getpass("Keystore password (the demo wallet's): ")
+# The keystore file's JSON, still encrypted: the answer to the engine's `keystore_file` prompt.
+with open(KEYSTORE) as f:
+    keystore_json = json.load(f)
 
 s = socket.socket(socket.AF_UNIX)
 s.connect(SOCK)
@@ -52,10 +55,18 @@ def call(msg, tags=None):
         answer = {
             "approve": {"kind": "approve", "secret": keystore, "tags": edits},
             "keystore_password": {"kind": "secret", "secret": keystore},
+            "keystore_file": {"kind": "keystore", "keystore": keystore_json},
             "password": {"kind": "secret", "secret": policy},
             "confirm": {"kind": "yes"},
             "stuck": {"kind": "choice", "choice": "wait"},
         }.get(p["kind"])
+        if p["kind"] == "mode":
+            options = {option["code"] for option in p["options"]}
+            requested = msg.get("request", {}).get("method")
+            choice = next((code for code in (requested, p.get("saved"), "B", "7702")
+                           if code in options), None)
+            if choice is not None:
+                answer = {"kind": "choice", "choice": choice, "remember": False}
         if answer is None:
             sys.exit(f"unexpected prompt {p['kind']}")
         n += 1
@@ -77,14 +88,14 @@ def submit(prompt, request, must=True):
     return step(prompt, {"type": "submit", "request": request}, must, request.get("tags"))
 
 
-call({"type": "hello", "version": 1})
+if call({"type": "hello", "version": 2})["type"] != "ready":
+    sys.exit("this engine speaks another protocol version")
 print("Seeding the demo engine:")
-with open(KEYSTORE) as f:
-    step("add wallet savings", {"type": "admin", "op": {"op": "payer_add", "name": "savings",
-                                                        "keystore": json.load(f)}})
-step("allow reads", {"type": "admin", "op": {"op": "pipeline_allow"}})
+# Every change is a `submit` intent (D135): the engine asks for the passwords as for the wallet.
+submit("add wallet savings", {"intent": "wallet", "action": "add", "name": "savings"})
+submit("allow reads", {"intent": "settings", "action": "allow_reads"})
 submit("add rahul, anshika and parth with caps, and my usual tags", {
-    "intent": "config", "changes": [
+    "intent": "directory", "changes": [
         {"change": "payee_add", "name": "rahul", "address": RAHUL, "tx_cap": "0.5", "weekly_cap": "1"},
         {"change": "payee_add", "name": "anshika", "address": ANSHIKA, "tx_cap": "0.2", "weekly_cap": "0.4"},
         {"change": "payee_add", "name": "parth", "address": PARTH, "tx_cap": "0.05", "weekly_cap": "0.1"},
@@ -140,7 +151,7 @@ else:
         "starts": [today], "every": ["day"], "counts": [3], "caps": ["0.01"],
         "method": "batch_payer"}, must=False)
     # Reconciling runs the deposit's autopay now instead of within 5 minutes.
-    step("pay what is due now", {"type": "admin", "op": {"op": "clear_pending"}}, must=False)
+    submit("pay what is due now", {"intent": "tx_control", "action": "clear_pending"}, must=False)
     submit("swap 0.1 eth to usdc", {"intent": "swap", "payer": "savings", "sell": "ETH",
                                     "buy": "USDC", "exact": "sell", "amount": "0.1"}, must=False)
 print("Done.")

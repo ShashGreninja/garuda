@@ -1,7 +1,0 @@
-{
-  "intent": "config",
-  "requested_at": 1794571200,
-  "changes": [
-    { "change": "password_set", "name": "hunter2" }
-  ]
-}

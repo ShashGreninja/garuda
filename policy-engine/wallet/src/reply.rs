@@ -21,6 +21,19 @@ fn parse(v: &Value, payer: Option<&str>) -> Result<Reply> {
     if let Some(text) = v.get("chat") {
         return Ok(Reply::Chat(text.as_str().unwrap_or_default().to_string()));
     }
+    if let Some(why) = v.get("blocked") {
+        // The model's words, shown only as the reason of a refusal; cut short.
+        let why: String = why
+            .as_str()
+            .unwrap_or("no reason given")
+            .chars()
+            .take(200)
+            .collect();
+        return Ok(Reply::Blocked(why));
+    }
+    if v["intent"] == "preference" {
+        return pref(v);
+    }
     if let Some(list) = v.get("steps") {
         let mut reqs = list
             .as_array()
@@ -56,6 +69,45 @@ fn parse(v: &Value, payer: Option<&str>) -> Result<Reply> {
         });
     }
     Ok(Reply::Submit(request(v, payer)?))
+}
+
+/// What a `preference` may name. A URL or key never: only keystrokes set those.
+pub const PREFS: &[&str] = &[
+    "default_wallet",
+    "batch_mode",
+    "recurring_method",
+    "watchdog",
+    "reads",
+    "planner_provider",
+    "extractor_provider",
+    "planner_model",
+    "extractor_model",
+];
+
+/// A `preference` intent: only staged in the Preferences card (D129), so the user still
+/// applies it.
+fn pref(v: &Value) -> Result<Reply> {
+    let name = v["name"]
+        .as_str()
+        .context("a preference needs a \"name\"")?;
+    if !PREFS.contains(&name) {
+        bail!("{name:?} is not a preference the wallet has");
+    }
+    let value = v["value"]
+        .as_str()
+        .context("a preference needs a \"value\"")?
+        .trim();
+    if value.is_empty()
+        || value.len() > 64
+        || value.contains("://")
+        || value.chars().any(char::is_control)
+    {
+        bail!("that value can't be a preference");
+    }
+    Ok(Reply::Pref {
+        name: name.into(),
+        value: value.into(),
+    })
 }
 
 /// A plan's items: requests, and `if` items with their branches.
@@ -119,6 +171,9 @@ fn request(v: &Value, payer: Option<&str>) -> Result<Value> {
         .and_then(Value::as_str)
         .context("no intent")?
         .to_string();
+    if intent == "preference" {
+        bail!("a preference can't be part of steps or a plan");
+    }
     o.retain(|_, x| !x.is_null());
     if PAYER_INTENTS.contains(&intent.as_str()) && !o.contains_key("payer") {
         let p =
@@ -199,7 +254,7 @@ mod tests {
         );
         engine_accepts(&v);
         for ok in [
-            r#"{"intent":"config","changes":[{"change":"tag_add","name":"rent"},{"change":"tag_link","payee":"vinay","tag":"rent"}]}"#,
+            r#"{"intent":"directory","changes":[{"change":"tag_add","name":"rent"},{"change":"tag_link","payee":"vinay","tag":"rent"}]}"#,
             r#"{"intent":"status","sections":["caps"]}"#,
             r#"{"intent":"history","since":"7d","month":null,"tags":["rent"],"payee":null,"status":null}"#,
             r#"{"intent":"insight","sql":"SELECT 1"}"#,
@@ -224,7 +279,7 @@ mod tests {
     fn several_requests_become_a_sequence_or_parts() {
         let Reply::Sequence(steps) = r(
             r#"{"steps":[
-                {"intent":"config","changes":[{"change":"payee_add","name":"rahul","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","tx_cap":"5","weekly_cap":null}]},
+                {"intent":"directory","changes":[{"change":"payee_add","name":"rahul","address":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","tx_cap":"5","weekly_cap":null}]},
                 {"intent":"pay","payer":null,"payees":["rahul"],"amounts":["2"]}]}"#,
             Some("savings"),
         ) else {
@@ -289,5 +344,32 @@ mod tests {
         ] {
             assert!(matches!(r(bad, None), Reply::Chat(_)), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_preference_is_only_staged_and_a_refusal_is_kept() {
+        assert_eq!(
+            r(
+                r#"{"intent":"preference","name":"batch_mode","value":"ask"}"#,
+                None
+            ),
+            Reply::Pref {
+                name: "batch_mode".into(),
+                value: "ask".into()
+            }
+        );
+        // Never a URL or a key, never something the wallet doesn't have, never in a plan.
+        for bad in [
+            r#"{"intent":"preference","name":"planner_url","value":"https://x.example"}"#,
+            r#"{"intent":"preference","name":"planner_model","value":"https://x.example"}"#,
+            r#"{"intent":"preference","name":"api_key","value":"sk-1"}"#,
+            r#"{"plan":[{"intent":"preference","name":"watchdog","value":"off"},{"intent":"status"}]}"#,
+        ] {
+            assert!(matches!(r(bad, None), Reply::Chat(_)), "{bad}");
+        }
+        assert_eq!(
+            r(r#"{"blocked":"asks for the seed phrase"}"#, None),
+            Reply::Blocked("asks for the seed phrase".into())
+        );
     }
 }

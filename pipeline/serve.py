@@ -29,6 +29,7 @@ from .core.errors import PipelineError
 from .core.models import ModelGateway
 from .core.progress import Event, Phase, Status
 from .core.security import logging as safe_logging
+from .devtools import install_flowtrace
 from .engine.client import RelayEngine
 from .orchestrator.graph import build, run_turn
 from .orchestrator.session import Session, make_session
@@ -300,6 +301,8 @@ class Server:
             raise BadMessage("hello was already sent", rid)
         if msg["version"] != VERSION:
             raise BadMessage(f"protocol version {VERSION} only", rid)
+        if msg.get("mode") == "dev":                       # flowtrace is a dev-mode tool only (FLOWTRACE=1)
+            install_flowtrace()
         settings = settings_from(msg.get("config"))
         self.engine.ready = msg.get("ready")
         session = self.new_session(settings, self.ui, self.engine, self._gateway(settings))

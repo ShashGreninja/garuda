@@ -75,7 +75,7 @@ hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or 
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpcore2==2.16.0 ; sys_platform != 'emscripten'
     # via httpx2
 httpx==0.28.1
     # via
@@ -84,7 +84,7 @@ httpx==0.28.1
     #   langchain-core
     #   langgraph-sdk
     #   ollama
-httpx2==2.16.2
+httpx2==2.16.0
     # via
     #   langsmith
     #   openai
@@ -93,7 +93,6 @@ httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
 huggingface-hub==1.33.0
     # via
     #   ethereum-foundation-pipeline
-    #   langchain-huggingface
     #   tokenizers
     #   transformers
 idna==3.20
@@ -115,36 +114,30 @@ jsonschema==4.26.0
     # via ethereum-foundation-pipeline
 jsonschema-specifications==2025.9.1
     # via jsonschema
-langchain-core==1.8.1
+langchain-core==1.8.0
     # via
     #   ethereum-foundation-pipeline
-    #   langchain-huggingface
     #   langchain-ollama
     #   langchain-openai
-    #   langchain-text-splitters
     #   langgraph
     #   langgraph-checkpoint
     #   langgraph-prebuilt
     #   langgraph-sdk
-langchain-huggingface==1.2.3
-    # via ethereum-foundation-pipeline
 langchain-ollama==1.1.0
     # via ethereum-foundation-pipeline
-langchain-openai==1.8.0
+langchain-openai==1.7.4
     # via ethereum-foundation-pipeline
 langchain-protocol==0.0.21
     # via
     #   langchain-core
     #   langgraph-sdk
-langchain-text-splitters==1.1.3
+langgraph==1.2.20
     # via ethereum-foundation-pipeline
-langgraph==1.2.22
-    # via ethereum-foundation-pipeline
-langgraph-checkpoint==4.3.2
+langgraph-checkpoint==4.3.1
     # via
     #   langgraph
     #   langgraph-prebuilt
-langgraph-prebuilt==1.1.2
+langgraph-prebuilt==1.1.1
     # via langgraph
 langgraph-sdk==0.4.14
     # via langgraph
@@ -166,11 +159,11 @@ mpmath==1.3.0
     # via sympy
 networkx==3.7
     # via torch
-numpy==2.5.5
+numpy==2.5.4
     # via transformers
 ollama==0.6.3
     # via langchain-ollama
-openai==3.51.0
+openai==3.49.0
     # via langchain-openai
 openpyxl==3.1.5
     # via ethereum-foundation-pipeline
@@ -227,7 +220,7 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.11.15
+regex==2026.11.9
     # via
     #   tiktoken
     #   transformers
@@ -272,9 +265,7 @@ tiktoken==0.14.0
 tldextract==5.4.0
     # via ethereum-foundation-pipeline
 tokenizers==0.23.3
-    # via
-    #   langchain-huggingface
-    #   transformers
+    # via transformers
 toolz==1.2.0 ; implementation_name == 'cpython' or implementation_name == 'pypy'
     # via
     #   cytoolz
@@ -287,7 +278,7 @@ tqdm==4.70.1
     # via
     #   huggingface-hub
     #   transformers
-transformers==5.23.0
+transformers==5.22.2
     # via ethereum-foundation-pipeline
 truststore==0.10.5 ; sys_platform != 'emscripten'
     # via

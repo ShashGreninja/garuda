@@ -71,42 +71,45 @@ python3 -I "$HERE/scripts/seed.py" "$DEMO/engine.sock" "$KEYSTORE" "$NET"
 
 tee "$DEMO/checklist.txt" <<'EOF'
 
-Things to try (type these in the wallet; `help` lists everything). The mock answers what it
-understands; other sentences go to the pipeline, which needs Ollama running with
+Things to try (type these in the wallet; commands start with `/` and `/help` lists them).
+The mock answers commands; other sentences go to the pipeline, which needs Ollama running with
 qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth of an eth".
 
- 1. status                          every section: balances, caps and cap left, mandates, tags,
-    status caps payees              payees with their linked tag; or only the sections you name
- 2. pay parth 0.03 tag gifts        the card's tag is food (parth is linked), "suggested: gifts"
- 3. pay anshika 0.02 tag books      tag "books" marked new; approving creates it
- 4. pay anshika 0.01                on the card: F4, type travel, Enter (change the tag), F5 (link
-                                    anshika); approve. Then pay anshika 0.01 again: travel, linked
- 5. pay parth 0.06                  over both of parth's caps: the policy password is asked
- 6. link rahul to food              a confirm, no password;  unlink rahul
- 7. swap 0.1 eth to usdc            not supported yet (declared);  rate eth usdc  likewise
- 8. status & pay rahul 0.01 & swap 0.1 eth to usdc
+ 1. /status                         every section: balances, caps and cap left, mandates, tags,
+    /status caps payees             payees with their linked tag; or only the sections you name
+ 2. /pay parth 0.03 tag gifts       the card's tag is food (parth is linked), "suggested: gifts"
+ 3. /pay anshika 0.02 tag books     tag "books" marked new; approving creates it
+ 4. /pay anshika 0.01               on the card: F4, type travel, Enter (change the tag), F5 (link
+                                    anshika); approve. Then /pay anshika 0.01 again: travel, linked
+ 5. /pay parth 0.06                 over both of parth's caps: the policy password is asked
+ 6. /link rahul to food             a confirm, no password;  /unlink rahul
+ 7. /swap 0.1 eth to usdc           not supported yet (declared);  /rate eth usdc  likewise
+ 8. /status & pay rahul 0.01 & swap 0.1 eth to usdc
                                     three separate requests from one prompt (meta 200-202)
- 9. recent                          your last prompts with their metadata, never results
-    context                         the names the model gets: wallets, payees, tags, mandates
-10. {"intent":"status","requested_at":1}            refused: stale
-    {"intent":"status","meta":{"99":"x"}}            refused: meta ids are 100-999
-    {"intent":"status","meta":{"901":"anything"}}    accepted and stored, never acted on
-11. {"intent":"insight","sql":"SELECT r.intent, r.code, m.meta_id, m.value FROM requests r JOIN request_meta m USING (run_id) ORDER BY r.received_at DESC LIMIT 15"}
-    {"intent":"insight","sql":"SELECT r.requested_at, r.received_at, r.decided_at, t.occurred_at, t.block_time, t.settled_at FROM requests r JOIN transactions t USING (run_id)"}
+ 9. /recent                         your last prompts with their metadata, never results
+    /context                        the names the model gets: wallets, payees, tags, mandates
+10. /{"intent":"status","requested_at":1}           refused: stale
+    /{"intent":"status","meta":{"99":"x"}}           refused: meta ids are 100-999
+    /{"intent":"status","meta":{"901":"anything"}}   accepted and stored, never acted on
+11. /{"intent":"insight","sql":"SELECT r.intent, r.code, m.meta_id, m.value FROM requests r JOIN request_meta m USING (run_id) ORDER BY r.received_at DESC LIMIT 15"}
+    /{"intent":"insight","sql":"SELECT r.requested_at, r.received_at, r.decided_at, t.occurred_at, t.block_time, t.settled_at FROM requests r JOIN transactions t USING (run_id)"}
                                     what was asked, and each payment's timeline
-12. history   history tag food   mandates   tags
+12. /history   /history tag food   /mandates   /tags
                                     each payment as a sentence (the engine's
                                     template, no model), e.g. "Sent 0.4 ETH to rahul ..."
+    /export history                 the same payments saved as a CSV in ~/wallet-exports
+                                    (/export history json for JSON)
+    /pay rahul 0.01 and parth 0.02  the mode prompt shows each mode's gas and most fee
 Through the pipeline (Ollama running; the mock doesn't understand these):
 13. every week pay anshika 0.01 until the end of next month      starts today; counts worked out
 14. if my balance is above 1 eth pay rahul 0.05, otherwise pay parth 0.01
                                     "checking: is savings's balance > 1?", the value, then one card
 15. if I spent less than 0.1 eth on food this week pay parth 0.02
                                     the condition is an SQL read; the model never sees its value
-16. attach ~/invoice.pdf   then   pay this invoice
+16. /attach ~/invoice.pdf   then   pay this invoice
                                     the pipeline checks the file; the card lists it, and it is
                                     stored with the payment
-    safety hard                     stricter document checks for files attached after it
+    /safety hard                    stricter document checks for files attached after it
 EOF
 echo "The wallet fills the screen, so this list is also in $DEMO/checklist.txt:"
 echo "open it in another terminal with: less $DEMO/checklist.txt"

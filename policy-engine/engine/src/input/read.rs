@@ -9,6 +9,7 @@ use crate::types::{ReadRequest, Request};
 /// `status.sections` values; absent or empty means all of them.
 pub const SECTIONS: &[&str] = &[
     "wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees", "requests",
+    "retired",
 ];
 
 #[derive(Deserialize)]
@@ -91,6 +92,7 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
                 payee: r.payee,
                 status: r.status,
                 limit: r.limit,
+                format: engine_proto::LogFormat::Rows,
             })
         }
         "insight" => {
@@ -102,9 +104,16 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
         }
         "rate" => {
             let r: Rate = serde_json::from_str(json)?;
+            let (base, quote) = (
+                super::asset(&r.base).context("base")?,
+                super::asset(&r.quote).context("quote")?,
+            );
+            if base == quote {
+                bail!("base and quote are both {base}");
+            }
             ReadRequest::Rate {
-                base: super::asset(&r.base).context("base")?,
-                quote: super::asset(&r.quote).context("quote")?,
+                base,
+                quote,
                 amount: r
                     .amount
                     .as_deref()

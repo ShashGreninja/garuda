@@ -60,6 +60,7 @@ _ALLOWED = (
 )
 _BUILTINS = {"len"}
 _TOKEN = re.compile(r"<ADDR_([0-9]{1,3})>")
+_WEB = re.compile(r"\$web[0-9]{1,3}")
 _COND_OPS = {ast.Gt: ">", ast.GtE: ">=", ast.Lt: "<", ast.LtE: "<=", ast.Eq: "==", ast.NotEq: "!="}
 _FLIP = {">": "<", ">=": "<=", "<": ">", "<=": ">=", "==": "==", "!=": "!="}
 _DECIMAL = re.compile(r"^-?[0-9]+(?:\.[0-9]{1,18})?$")
@@ -483,7 +484,7 @@ class Interpreter:
         kwargs = {k: v for k, v in kwargs.items() if not (isinstance(v, Tracked) and v.value is None)}
         for k in AMOUNT_FIELDS & set(kwargs):
             kwargs[k] = _amount_text(kwargs[k])
-        if intent == "config" and isinstance(kwargs.get("changes"), list):
+        if intent == "directory" and isinstance(kwargs.get("changes"), list):
             kwargs["changes"] = [{ck: (_amount_text(cv) if ck in ("tx_cap", "weekly_cap") else cv)
                                   for ck, cv in c.items()} if isinstance(c, dict) else c
                                  for c in kwargs["changes"]]
@@ -526,9 +527,11 @@ def _validate(intent: str, wire: dict, groups: dict, line: int) -> None:
 
 
 def _stand_in(value):
-    """<ADDR_n> tokens -> a distinct placeholder address, for shape checks only.
-    The interpreter never sees real user-typed addresses; the gate swaps them in."""
+    """<ADDR_n> tokens -> a distinct placeholder address, $webN -> a placeholder URL, for shape
+    checks only. The interpreter never sees what the user typed; the gate swaps it in."""
     if isinstance(value, str):
+        if _WEB.fullmatch(value.strip()):
+            return "https://stand-in.invalid/"
         m = _TOKEN.fullmatch(value.strip())
         return "0x" + format(int(m.group(1)), "x").rjust(40, "0") if m else value
     if isinstance(value, list):

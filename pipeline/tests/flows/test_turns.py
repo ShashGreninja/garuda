@@ -135,11 +135,11 @@ def test_a_read_is_released_and_only_its_code_comes_back(daemon):
 def test_add_payee_then_pay_is_a_sequence(daemon):
     addr = "0x52908400098527886E0F7030069857D2E4169EE7"
     g, s, graph = setup(daemon)
-    g.push("pllm", program('config(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
+    g.push("pllm", program('directory(changes=[{"change": "payee_add", "name": "rahul", "address": "<ADDR_1>"}])\n'
                            'pay(payees=["rahul"], amounts=["2"])'))
     state = run_turn(graph, s, f"add payee rahul {addr} and pay rahul 2 eth")
     assert not state.get("error"), state.get("error")
-    assert state["released"].mode == "sequence" and [r["intent"] for r in sent(state)] == ["config", "pay"]
+    assert state["released"].mode == "sequence" and [r["intent"] for r in sent(state)] == ["directory", "pay"]
 
 
 def test_memory_keeps_replies_not_results(daemon):
@@ -260,3 +260,12 @@ def test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun(daemon):
     assert not state.get("error"), state.get("error")
     assert ui.fallbacks == [("qllm", "timed out")]
     assert jobs[1]["config"]["qllm"]["on_fail"] == "auto" and s.config["qllm"]["on_fail"] == "auto"
+
+
+def test_settings_with_another_request_is_refused_with_a_reason(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('settings(action="deny_reads")\npay(payees=["alice"], amounts=["1"])'))
+    state = run_turn(graph, s, "turn off reads and pay alice 1")
+    err = state["error"]
+    assert err["code"] == "E_PLAN_REJECTED" and "turning off pipeline reads has to be sent on its own" in err["message"]
+    assert not sent(state)

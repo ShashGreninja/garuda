@@ -11,11 +11,12 @@ use serde::Serialize;
 pub enum Request {
     Pay(PayRequest),
     Recurring(RecurringRequest),
-    Config(ConfigRequest),
+    /// `directory` (named `config` before D135): saved payees, their caps and tags.
+    Directory(DirectoryRequest),
     /// `request`: ask someone to pay the user. Sends and signs nothing.
     PaymentRequest(PaymentRequest),
-    /// Declared intents (PIPELINE-OUTPUT section 3, status Parsed): validated in full, then
-    /// answered `unsupported` until the engine implements them.
+    /// The intents in `Declared`: Parsed ones (validated in full, then answered `unsupported`
+    /// until the engine implements them) and the ones the daemon runs from their raw fields.
     Declared(Declared),
     /// Reads: answered without a card or the busy lock.
     Read(ReadRequest),
@@ -32,9 +33,10 @@ pub struct Parsed {
     pub meta: Vec<(u16, String)>,
 }
 
-/// Intents whose shape is fixed but which the engine doesn't run yet. The fields are kept
-/// so the handler that makes one live starts from validated data.
-#[allow(dead_code)] // read when each intent goes live
+/// Intents parsed into their validated fields. `swap` and the `unsupported` markers below
+/// aren't run yet; `mandate`, `deposit`, `tx_control`, `network`, `wallet`, `settings` and
+/// `preferences` are Live (the `admin` ops before D135).
+#[allow(dead_code)] // `swap`'s fields are read when it goes live
 #[derive(Debug, Clone, PartialEq)]
 pub enum Declared {
     Swap {
@@ -54,6 +56,7 @@ pub enum Declared {
     },
     Deposit {
         payer: String,
+        /// `fund`, `withdraw` or `rotate`.
         action: String,
         deposit: Option<String>,
         gas: Option<String>,
@@ -62,9 +65,10 @@ pub enum Declared {
         sweep_gas: bool,
     },
     TxControl {
+        /// `speed_up`, `cancel` or `clear_pending`.
         action: String,
-        /// `stuck` or a transaction hash.
-        target: String,
+        /// `stuck` or a transaction hash; `None` for `clear_pending` only.
+        target: Option<String>,
     },
     Network {
         action: String,
@@ -75,8 +79,20 @@ pub enum Declared {
     /// Add a wallet from a keystore the user picks, or create one (D105). Only the name comes
     /// from the request: the file, the passwords and the key never do.
     Wallet { action: String, name: String },
-    /// A `config` request holding a change kind that is declared but not live.
-    ConfigChange { change: &'static str },
+    /// `change_password`, `allow_reads` or `deny_reads` (D135). Never a `sequence` step.
+    Settings { action: String },
+    /// Saved defaults (D135); `None` leaves one as it is, at least one is `Some`.
+    Preferences {
+        /// `A`, `B`, `B.1`, `B.2` or `ask`.
+        batch_mode: Option<String>,
+        /// `7702`, `batch_payer` or `ask`.
+        recurring_method: Option<String>,
+        watchdog: Option<bool>,
+        /// `economy`, `normal` or `express` (D139).
+        speedup_limit: Option<String>,
+    },
+    /// A `directory` request holding a change kind that is declared but not live.
+    DirectoryChange { change: &'static str },
     /// A payment in an asset other than ETH.
     Asset { asset: String },
     /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
@@ -95,7 +111,9 @@ impl Declared {
             Declared::TxControl { .. } => "tx_control",
             Declared::Network { .. } => "network",
             Declared::Wallet { .. } => "wallet",
-            Declared::ConfigChange { .. } => "config",
+            Declared::Settings { .. } => "settings",
+            Declared::Preferences { .. } => "preferences",
+            Declared::DirectoryChange { .. } => "directory",
             Declared::Asset { .. } => "pay",
             Declared::RecurringTags => "recurring",
             Declared::RequestAsset { .. } => "request",
@@ -105,8 +123,8 @@ impl Declared {
     /// What isn't supported yet, written by the engine from validated fields.
     pub fn message(&self) -> String {
         match self {
-            Declared::ConfigChange { change } => {
-                format!("the config change \"{change}\" is not supported yet")
+            Declared::DirectoryChange { change } => {
+                format!("the directory change \"{change}\" is not supported yet")
             }
             Declared::Asset { asset } => {
                 format!("paying in {asset} is not supported yet; only ETH")
@@ -142,15 +160,15 @@ pub enum ReadRequest {
     },
 }
 
-/// `intent: "config"`: changes the pipeline proposes to saved payees and tags. Nothing is
-/// applied until the user approves them at `next` (D71).
+/// `intent: "directory"` (`config` before D135): changes the pipeline proposes to saved
+/// payees and tags. Nothing is applied until the user approves them on a confirm (D71).
 #[derive(Debug, Clone, PartialEq)]
-pub struct ConfigRequest {
-    pub changes: Vec<ConfigChange>,
+pub struct DirectoryRequest {
+    pub changes: Vec<DirectoryChange>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ConfigChange {
+pub enum DirectoryChange {
     PayeeAdd {
         name: String,
         address: Address,
@@ -186,6 +204,10 @@ pub enum ConfigChange {
     },
     TagUnlink {
         payee: PayeeRef,
+    },
+    /// Hides a tag from new payments; past payments keep it (D135; an `admin` op before).
+    TagRemove {
+        name: String,
     },
 }
 
@@ -266,6 +288,8 @@ pub enum Every {
     Day,
     Week,
     Month,
+    Days(u32),
+    Months(u32),
 }
 
 /// The single `payee` field, classified: `0x...` is an address, anything else a name.
@@ -278,7 +302,7 @@ pub enum PayeeRef {
 }
 
 /// A transaction with every name resolved and every cap number filled in.
-/// This is the only thing `cast.rs` and `approval.rs` ever see.
+/// This is the only thing `cast.rs` and the daemon's card builder ever see.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTx {
     pub payer_name: String,

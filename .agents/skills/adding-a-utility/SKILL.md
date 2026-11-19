@@ -46,7 +46,7 @@ Follow `readers/document/`, `readers/web/` or `readers/paste/`: produce tagged l
 1. Models never see secrets or user-typed addresses (`<ADDR_n>` tokens only). The P-LLM never sees document content, file names or results.
 2. The program language stays a parsed subset run by our evaluator. Never `exec`, `eval` or import model text.
 3. No branching, filtering or indexing on untrusted values.
-4. Every untrusted value is `never` unless a field explicitly allows `confirm`; nothing from a document may reach `config`, payer, hashes or URLs.
+4. Every untrusted value is `never` unless a field explicitly allows `confirm`; nothing from a document may reach `directory`, `settings`, `preferences`, `mandate`, `deposit`, `tx_control`, payer, hashes or URLs (pipeline D65).
 5. Every P-LLM literal in a `payer`/`payee`/`amount`/`typed` field is grounded by the gate.
 6. Effects happen only through the engine daemon; its prompts are answered by the user only, and read results never go back to a model.
 7. A failure stops the program with a typed error and a template; later requests don't run.

@@ -20,9 +20,6 @@ It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decid
 | `DECISIONS.md` | Append-only decision log |
 | `ISSUES.md` | Open items with owners |
 | `INADEQUACIES.md` | Known limits and what would fix them |
-| `PLAN-f0101_pllm.md` | Design of the previous rebuild (router/planner); superseded by D29 |
-| `PLAN-f04_exchangeratefetch.md` | Off-chain quote provider |
-| `E2E-SETUP.md` | Reference for the old `policy-engine run` hand-off (superseded by D33; the run today is `new/RUN-E2E.md`) |
 
 Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
@@ -53,7 +50,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines, then the document decision (WEB.md, D41-D44) |
 | `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines, then the document decision (PASTE.md, D45) |
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
-| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D61) |
+| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the wallet relays), `context.py`; no socket |
 | `pipeline/core/` | config (per-role primary/fallback, D58), model gateway, errors, progress, schemas, security, `nodump.py` |
@@ -93,6 +90,8 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
 
 ## Off-chain quote provider (`offchain/`, from f04_exchangeratefetch)
+
+> **Superseded for the wallet (pipeline D66, policy engine D136):** the engine now answers the `rate` intent itself from Uniswap V3's QuoterV2, so the pipeline no longer needs this provider. It is kept until its owner removes it.
 
 The off-chain quote provider fetches indicative ETH/USDC exchange rates from the Uniswap Trading API. It is a data source only: it does not build, sign or broadcast a transaction.
 

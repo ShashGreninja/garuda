@@ -87,9 +87,9 @@ pub fn examples(context: &Value, ready: &Value) -> Vec<String> {
     let p = payees.first().map_or("alice", String::as_str);
     let q = payees.get(1).map_or(p, String::as_str);
     vec![
-        format!("pay {p} 0.01 from {w} for coffee"),
-        format!("every month pay {q} 0.05 from {w}, 6 times"),
-        format!("ask {p} for 0.02 into {w}"),
+        format!("pay {p} 0.01 for coffee"),
+        format!("recurring every month pay {q} 0.05 6 times"),
+        format!("request 0.02 from {p} into {w}"),
         format!("how much did I send {p} this month?"),
         format!("if {w} has more than 0.5 ETH pay {q} 0.1, otherwise pay {q} 0.01"),
         format!("show my last 5 payments to {p}"),
@@ -97,11 +97,11 @@ pub fn examples(context: &Value, ready: &Value) -> Vec<String> {
 }
 
 impl App {
-    /// The automatic start: once, on a fresh install, while the pipeline runs. The first-run
-    /// model wizard calls this when it finishes; until then the first `ready` does.
+    /// The automatic start: once, on a fresh install, while the pipeline runs. The first
+    /// `ready` calls this, and so does saving models that can run (Preferences, D136).
     pub(crate) fn maybe_start_onboarding(&mut self) {
-        // Not while the model wizard is open: it calls this again when it finishes.
-        if self.onboard.offered || self.onboard.step.is_some() || !self.wizard_done() {
+        // Not before the models can run: saving them calls this again.
+        if self.onboard.offered || self.onboard.step.is_some() || self.models.ready().is_err() {
             return;
         }
         let Some(ready) = &self.last_ready else {
@@ -225,7 +225,7 @@ impl App {
     /// typed at the password step, which never reaches a model).
     pub(crate) fn onboard_input(&mut self, text: &str) -> bool {
         let lower = text.trim().to_lowercase();
-        if lower == "onboard" {
+        if lower == "onboard" || lower == "/onboard" {
             self.onboard_start();
             return true;
         }
@@ -279,7 +279,10 @@ impl App {
             || self.modal.is_some()
             || self.ask.is_some()
             || !self.queue.is_empty()
-            || self.pending.values().any(|k| !matches!(k, Kind::History));
+            || self
+                .pending
+                .values()
+                .any(|k| !matches!(k, Kind::Context(_)));
         let Some(step) = self.onboard.step else {
             return;
         };
@@ -367,7 +370,11 @@ mod tests {
             json!({"wallets": ["travel"], "payees": [{"name": "rahul", "tag": null}]}),
         ));
         assert_eq!(app.onboard.step, None);
-        assert!(logged(&app, Who::Wallet, "pay rahul 0.01 from travel"));
+        assert!(logged(
+            &app,
+            Who::Wallet,
+            "request 0.02 from rahul into travel"
+        ));
 
         // Esc leaves onboarding without quitting; `onboard stop` too.
         type_in(&mut app, "onboard");
@@ -377,8 +384,8 @@ mod tests {
         type_in(&mut app, "onboard stop");
         assert_eq!(app.onboard.step, None);
         assert!(
-            !app.key(KeyEvent::from(KeyCode::Esc)).unwrap(),
-            "Esc quits again"
+            app.key(KeyEvent::from(KeyCode::Esc)).unwrap(),
+            "Esc never quits: Ctrl+C or /quit do"
         );
     }
 
@@ -431,9 +438,9 @@ mod tests {
             "payees": [{"name": "vinay", "tag": "rent"}, {"name": "rahul", "tag": null}]});
         let e = examples(&ctx, &Value::Null).join("\n");
         for want in [
-            "pay vinay 0.01 from savings",
-            "every month pay rahul 0.05 from savings",
-            "ask vinay for 0.02 into savings",
+            "pay vinay 0.01 for coffee",
+            "recurring every month pay rahul 0.05 6 times",
+            "request 0.02 from vinay into savings",
             "how much did I send vinay",
             "if savings has more than 0.5 ETH pay rahul 0.1, otherwise pay rahul 0.01",
         ] {
@@ -441,7 +448,7 @@ mod tests {
         }
         // Reads off: the wallets from `ready`, a stand-in payee.
         let e = examples(&Value::Null, &json!({"payers": ["mine"]})).join("\n");
-        assert!(e.contains("pay alice 0.01 from mine"));
+        assert!(e.contains("request 0.02 from alice into mine"));
     }
 
     /// An answer at the payees step: a `turn` with the question as its hint, the reply runs

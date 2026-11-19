@@ -49,8 +49,93 @@ use super::{Ctx, pay, sign};
 /// rounded up: the transaction, then each cycle as if it were a mandate of its own.
 const RUN_TX_GAS: u64 = 21_000;
 const RUN_CYCLE_GAS: u64 = 60_000;
-/// A run not mined after this long is re-sent at higher fees (the executor has no one to ask).
-const STUCK_SECS: u64 = 600;
+/// A run's fee may never go above this share of the ETH it pays, in basis points (D136).
+const VALUE_CAP_BPS: u64 = 50;
+/// A run pending this long is reported in `mandates`' warnings.
+const WARN_PENDING_SECS: u64 = 30 * 60;
+
+/// How hard the executor pushes a run that isn't mined (D136): how long it waits before
+/// re-sending at +25% fees, and how far above the first send's max fee it may go. The user
+/// picks it on the setup card; the pipeline never sets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Speed {
+    Economy,
+    Normal,
+    Express,
+}
+
+impl Speed {
+    pub fn parse(s: &str) -> Speed {
+        match s {
+            "economy" => Speed::Economy,
+            "express" => Speed::Express,
+            _ => Speed::Normal,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Speed::Economy => "economy",
+            Speed::Normal => "normal",
+            Speed::Express => "express",
+        }
+    }
+
+    /// A run not mined after this long is re-sent (the executor has no one to ask).
+    pub fn resend_secs(self) -> u64 {
+        match self {
+            Speed::Economy => 30 * 60,
+            Speed::Normal => 10 * 60,
+            Speed::Express => 5 * 60,
+        }
+    }
+
+    /// The most a re-send's max fee may be, as a multiple of the first send's.
+    pub fn ceiling(self) -> u64 {
+        match self {
+            Speed::Economy => 2,
+            Speed::Normal => 4,
+            Speed::Express => 8,
+        }
+    }
+}
+
+/// The card's line about the speeds, the same whichever the user picks.
+fn speed_note() -> String {
+    format!(
+        "Speed (pick on this card): a run that isn't mined is re-sent at higher fees, every 30 minutes up to 2x the first fee (Economy), every 10 up to 4x (Normal), or every 5 up to 8x (Express); never above {}% of what the run pays.",
+        VALUE_CAP_BPS as f64 / 100.0
+    )
+}
+
+/// The highest max fee a run's re-sends may use: the speed's multiple of the first send's,
+/// and no more than `VALUE_CAP_BPS` of the value the run pays spread over its gas; never
+/// below the first send's own fee, so a tiny payment can still be sent.
+fn fee_ceiling(first: U256, speed: Speed, value: Option<U256>, gas: u64) -> U256 {
+    let mut cap = first.saturating_mul(U256::from(speed.ceiling()));
+    if let Some(v) = value
+        && gas > 0
+    {
+        let by_value =
+            v.saturating_mul(U256::from(VALUE_CAP_BPS)) / U256::from(10_000u64) / U256::from(gas);
+        cap = cap.min(by_value);
+    }
+    cap.max(first)
+}
+
+/// The next re-send's max fee: 25% above the last, or today's fee if that is higher, held at
+/// the ceiling. None when the last send is already at the ceiling: nothing to gain.
+fn next_fee(last: U256, today: U256, ceiling: U256) -> Option<U256> {
+    let fee = today
+        .max(last.saturating_mul(U256::from(5u64)) / U256::from(4u64))
+        .min(ceiling);
+    (fee > last).then_some(fee)
+}
+
+/// `rp_speed:<chain>:<wallet>:<mandate>`: the speed picked for a mandate on its setup card.
+fn speed_key(chain_id: u64, payer: Address, mandate: u64) -> String {
+    format!("rp_speed:{chain_id}:{payer:#x}:{mandate}")
+}
 /// How long `tick` waits for a run it just sent (250 ms a try).
 const RECEIPT_TRIES: u32 = 40;
 const EXECUTOR_SIG: &str = "executor()";
@@ -416,12 +501,15 @@ pub fn create(
         "{} ETH over the whole schedule. Pause or cancel any time (`mandates`).",
         fmt_eth(s.lifetime)
     ));
+    notes.push(speed_note());
     let mut card = card(net, payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(out);
     card.payments = s.payments;
-    let raws = pay::approve_with_key(c, (re, &ctx.store_path), payer, card, |key| {
+    card.speed = Some(Speed::Normal.name().into());
+    let (raws, _, picked) = pay::approve_choices(c, (re, &ctx.store_path), payer, card, |key| {
         plan.sign_all(key, net.chain_id)
     })?;
+    let speed = Speed::parse(picked.as_deref().unwrap_or("normal"));
 
     // Recorded before anything is sent, so the scan finds the mandates whatever happens next.
     history.set_meta(
@@ -460,14 +548,21 @@ pub fn create(
             ),
         ));
     }
+    for m in &rows {
+        history.set_meta(
+            &speed_key(net.chain_id, payer.address, m.mandate_id),
+            speed.name(),
+        )?;
+    }
     let ids: Vec<String> = rows.iter().map(|m| m.mandate_id.to_string()).collect();
     Ok((
         format!(
-            "{} recurring payment(s) set up (ids {}); the executor pays them from the deposit as they fall due",
+            "{} recurring payment(s) set up (ids {}, speed {}); the executor pays them from the deposit as they fall due",
             ids.len(),
-            ids.join(", ")
+            ids.join(", "),
+            speed.name()
         ),
-        json!({ "tx_hash": setup, "contract": contract, "executor": exec, "mandates": rows }),
+        json!({ "tx_hash": setup, "contract": contract, "executor": exec, "mandates": rows, "speed": speed.name() }),
     ))
 }
 
@@ -536,8 +631,23 @@ fn settle_runs(
             // Its nonce went to another transaction: nothing more to wait for.
             continue;
         }
-        if at.saturating_sub(r["at"].as_u64().unwrap_or(at)) >= STUCK_SECS {
-            let fee = max_fee(&chain(net))?.max(p.max_fee * U256::from(5u64) / U256::from(4u64));
+        // Runs sent before D136 have no speed, first fee or value: normal, from their fee.
+        let speed = Speed::parse(r["speed"].as_str().unwrap_or("normal"));
+        let first = (r["first_fee"].as_str())
+            .and_then(|f| U256::from_str_radix(f, 10).ok())
+            .unwrap_or(p.max_fee);
+        let value = (r["value_wei"].as_str()).and_then(|v| U256::from_str_radix(v, 10).ok());
+        let ceiling = fee_ceiling(first, speed, value, r["gas"].as_u64().unwrap_or(0));
+        let due = at.saturating_sub(r["at"].as_u64().unwrap_or(at)) >= speed.resend_secs();
+        let next = if due {
+            next_fee(p.max_fee, max_fee(&chain(net))?, ceiling)
+        } else {
+            None
+        };
+        if due && next.is_none() {
+            r["at_ceiling"] = json!(true);
+        }
+        if let Some(fee) = next {
             let tip = cast::priority_fee(net, fee)?
                 .max(p.tip * U256::from(5u64) / U256::from(4u64))
                 .min(fee);
@@ -554,6 +664,7 @@ fn settle_runs(
             }
             r["raw"] = json!(signed);
             r["at"] = json!(at);
+            r["at_ceiling"] = json!(fee >= ceiling);
         }
         left.push(r);
     }
@@ -592,6 +703,7 @@ fn run_wallet(
     let mut left = ch.balance(contract)?;
     let deposit = left;
     let (mut ids, mut short) = (Vec::new(), Vec::new());
+    let mut owed: HashMap<u64, U256> = HashMap::new();
     for m in &live {
         let d = ch.call(
             contract,
@@ -601,6 +713,7 @@ fn run_wallet(
         if cycles == 0 {
             continue;
         }
+        owed.insert(m.mandate_id, total);
         let one = total / U256::from(cycles);
         if left >= one {
             ids.push(m.mandate_id);
@@ -655,8 +768,26 @@ fn run_wallet(
         )?;
         let signed = sign::sign(&key, &unsigned)?;
         let hash = cast::raw_tx_hash(&signed)?;
+        // The fastest speed among the run's mandates, and what it pays (D136).
+        let mut speed = Speed::Economy;
+        let mut value = U256::ZERO;
+        for id in chunk {
+            let picked = history.meta(&speed_key(net.chain_id, wallet, *id))?;
+            speed = speed.max(Speed::parse(picked.as_deref().unwrap_or("normal")));
+            value = value.saturating_add(owed.get(id).copied().unwrap_or_default());
+        }
         // Recorded before it is sent, like a payment (D83).
-        runs.push(json!({ "hashes": [hash], "raw": signed, "at": store::now() }));
+        let now = store::now();
+        runs.push(json!({
+            "hashes": [hash],
+            "raw": signed,
+            "at": now,
+            "since": now,
+            "first_fee": fee.to_string(),
+            "speed": speed.name(),
+            "value_wei": value.to_string(),
+            "gas": gas,
+        }));
         history.set_meta(
             &run_key(net.chain_id, wallet),
             &Value::Array(runs.clone()).to_string(),
@@ -981,6 +1112,10 @@ pub fn wallets(ctx: &Ctx, rows: &[storage::MandateRow]) -> anyhow::Result<Vec<Va
                 days.len()
             ));
         }
+        for (_, v) in r.meta_like(&run_key(ctx.net.chain_id, wallet))? {
+            let runs: Vec<Value> = serde_json::from_str(&v).unwrap_or_default();
+            warnings.extend(stuck_warnings(&runs, store::now()));
+        }
         out.push(json!({
             "payer_address": format!("{wallet:#x}"),
             "contract": contract_hex,
@@ -994,9 +1129,96 @@ pub fn wallets(ctx: &Ctx, rows: &[storage::MandateRow]) -> anyhow::Result<Vec<Va
     Ok(out)
 }
 
+/// A warning for each run pending over `WARN_PENDING_SECS`, saying when it was first sent
+/// and whether its re-sends have reached the fee ceiling.
+fn stuck_warnings(runs: &[Value], now: u64) -> Vec<String> {
+    runs.iter()
+        .filter_map(|r| {
+            let since = r["since"].as_u64().or(r["at"].as_u64())?;
+            (now.saturating_sub(since) >= WARN_PENDING_SECS).then(|| {
+                let hash = r["hashes"][0].as_str().unwrap_or("?");
+                let mins = now.saturating_sub(since) / 60;
+                if r["at_ceiling"].as_bool() == Some(true) {
+                    format!("a run ({hash}) has been pending for {mins} minutes and is at its fee ceiling; it waits for fees to fall")
+                } else {
+                    format!("a run ({hash}) has been pending for {mins} minutes; it is re-sent at higher fees")
+                }
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn re_sends_stop_at_the_speed_ceiling() {
+        let gwei = |n: u64| U256::from(n) * U256::from(1_000_000_000u64);
+        let first = gwei(10);
+        let ceiling = fee_ceiling(first, Speed::Normal, None, 100_000);
+        assert_eq!(ceiling, gwei(40));
+        assert_eq!(fee_ceiling(first, Speed::Economy, None, 1), gwei(20));
+        assert_eq!(fee_ceiling(first, Speed::Express, None, 1), gwei(80));
+        // +25% each time, today's fee when higher, held at the ceiling, then nothing.
+        let mut fee = first;
+        let mut sends = 0;
+        while let Some(f) = next_fee(fee, gwei(1), ceiling) {
+            assert!(f > fee && f <= ceiling);
+            fee = f;
+            sends += 1;
+        }
+        assert_eq!(fee, ceiling);
+        assert_eq!(sends, 7, "10 -> 12.5 -> ... -> 40 gwei");
+        assert_eq!(next_fee(first, gwei(30), ceiling), Some(gwei(30)));
+    }
+
+    #[test]
+    fn the_value_cap_bites_but_never_below_the_first_fee() {
+        let gwei = |n: u64| U256::from(n) * U256::from(1_000_000_000u64);
+        let eth = U256::from(10u64).pow(U256::from(18u64));
+        // 1 ETH over 100 000 gas: 0.5% is 0.005 ETH, 50 gwei a gas.
+        assert_eq!(
+            fee_ceiling(gwei(10), Speed::Express, Some(eth), 100_000),
+            gwei(50)
+        );
+        assert_eq!(
+            fee_ceiling(gwei(10), Speed::Normal, Some(eth), 100_000),
+            gwei(40)
+        );
+        // A tiny payment: the cap would be under the first fee, so the first fee stands.
+        assert_eq!(
+            fee_ceiling(gwei(10), Speed::Express, Some(U256::from(1u64)), 100_000),
+            gwei(10)
+        );
+    }
+
+    #[test]
+    fn speeds_parse_and_order() {
+        assert_eq!(Speed::parse("express"), Speed::Express);
+        assert_eq!(Speed::parse("bogus"), Speed::Normal);
+        assert!(Speed::Express > Speed::Normal && Speed::Normal > Speed::Economy);
+        for s in engine_proto::SPEEDS {
+            assert_eq!(Speed::parse(s).name(), s);
+        }
+    }
+
+    #[test]
+    fn long_pending_runs_are_reported() {
+        let now = 10_000;
+        let runs = vec![
+            json!({ "hashes": ["0xaa"], "at": now - 60, "since": now - 3_600 }),
+            json!({ "hashes": ["0xbb"], "at": now - 60, "since": now - 3_600, "at_ceiling": true }),
+            json!({ "hashes": ["0xcc"], "at": now - 60, "since": now - 60 }),
+            // Before D136: no `since`, so `at`.
+            json!({ "hashes": ["0xdd"], "at": now - 2_400 }),
+        ];
+        let w = stuck_warnings(&runs, now);
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(w[0].contains("0xaa") && w[0].contains("re-sent"));
+        assert!(w[1].contains("0xbb") && w[1].contains("fee ceiling"));
+        assert!(w[2].contains("0xdd"));
+    }
 
     #[test]
     fn the_deploy_moves_the_list_one_word_down() {

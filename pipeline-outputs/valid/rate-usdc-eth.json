@@ -1,0 +1,7 @@
+{
+  "intent": "rate",
+  "requested_at": 1794571200,
+  "base": "USDC",
+  "quote": "ETH",
+  "amount": "10"
+}

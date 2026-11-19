@@ -26,7 +26,7 @@ from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Str
                       TypeAdapter, ValidationError, field_validator, model_validator)
 
 MAX_PAYEES = 100          # input::MAX_PAYEES (D50)
-MAX_CHANGES = 20          # input/config.rs MAX_CHANGES
+MAX_CHANGES = 20          # input/directory.rs MAX_CHANGES
 MAX_COUNT = 1000          # PIPELINE-OUTPUT 3.1 (I10)
 MAX_ALIGN_DAYS = 31
 MAX_META = 32
@@ -362,16 +362,17 @@ class TagUnlink(_Change):
         return self
 
 
-ConfigChange = Annotated[
+DirectoryChange = Annotated[
     Union[PayeeAdd, PayeeSetCap, PayeeRemove, TagAdd, TagLink, TagUnlink, PayeeRename, TagRemove,
           TagRename, WalletSetCap],
     Field(discriminator="change"),
 ]
 
 
-class ConfigOutput(_Envelope):
-    intent: Literal["config"]
-    changes: list[ConfigChange] = Field(min_length=1, max_length=MAX_CHANGES)
+class DirectoryOutput(_Envelope):
+    """Saved payees and tags (PIPELINE-OUTPUT 3.2; `config` before policy engine D135)."""
+    intent: Literal["directory"]
+    changes: list[DirectoryChange] = Field(min_length=1, max_length=MAX_CHANGES)
 
 
 class SwapOutput(_Envelope):
@@ -419,7 +420,7 @@ class MandateOutput(_Envelope):
 class DepositOutput(_Envelope):
     intent: Literal["deposit"]
     payer: StrictStr
-    action: Literal["fund", "withdraw"]
+    action: Literal["fund", "withdraw", "rotate"]
     deposit: StrictStr | None = None
     gas: StrictStr | None = None
     amount: StrictStr | None = None
@@ -436,6 +437,9 @@ class DepositOutput(_Envelope):
             for f in ("deposit", "gas"):
                 if getattr(self, f) is not None:
                     _at(f, check_amount, getattr(self, f))
+        elif self.action == "rotate":
+            if any(getattr(self, f) is not None for f in ("deposit", "gas", "amount", "sweep_gas")):
+                raise ValueError("rotate takes no other field")
         else:
             if self.deposit is not None or self.gas is not None:
                 raise ValueError("deposit and gas go with action \"fund\"")
@@ -448,11 +452,17 @@ class DepositOutput(_Envelope):
 
 class TxControlOutput(_Envelope):
     intent: Literal["tx_control"]
-    action: Literal["speed_up", "cancel"]
-    target: StrictStr
+    action: Literal["speed_up", "cancel", "clear_pending"]
+    target: StrictStr | None = None
 
     @model_validator(mode="after")
     def _check(self):
+        if self.action == "clear_pending":
+            if self.target is not None:
+                raise ValueError("clear_pending takes no target")
+            return self
+        if self.target is None:
+            raise ValueError(f"{self.action} needs target (\"stuck\" or a 0x transaction hash)")
         if self.target != "stuck" and not TX_HASH_RE.fullmatch(self.target):
             raise ValueError("target must be \"stuck\" or a 0x transaction hash")
         return self
@@ -505,7 +515,7 @@ class WalletOutput(_Envelope):
 
 class NetworkOutput(_Envelope):
     intent: Literal["network"]
-    action: Literal["use", "add_rpc", "remove_rpc"]
+    action: Literal["use", "add_rpc", "remove_rpc", "calibrate"]
     network: Literal[NETWORKS]  # type: ignore[valid-type]
     rpc: StrictStr | None = None
     url: StrictStr | None = None
@@ -523,6 +533,31 @@ class NetworkOutput(_Envelope):
                 raise ValueError(f"url is at most {MAX_URL} bytes, with no spaces")
         if self.action == "remove_rpc" and (self.rpc is None or self.url is not None):
             raise ValueError("remove_rpc needs rpc and no url")
+        if self.action == "calibrate" and (self.rpc is not None or self.url is not None):
+            raise ValueError("calibrate takes neither rpc nor url")
+        return self
+
+
+class SettingsOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.7: one sensitive switch. Never a password: the engine asks for it."""
+    intent: Literal["settings"]
+    action: Literal["change_password", "allow_reads", "deny_reads", "unflag"]
+
+
+class PreferencesOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.7: saved defaults; an absent field stays as it is."""
+    intent: Literal["preferences"]
+    batch_mode: Literal["A", "B", "B.1", "B.2", "ask"] | None = None
+    recurring_method: Literal["7702", "batch_payer", "ask"] | None = None
+    watchdog: StrictBool | None = None
+    speedup_limit: Literal["economy", "normal", "express"] | None = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        if (self.batch_mode is None and self.recurring_method is None and self.watchdog is None
+                and self.speedup_limit is None):
+            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog "
+                             "or speedup_limit")
         return self
 
 
@@ -590,19 +625,22 @@ class RateOutput(_Envelope):
         _at("quote", check_asset, self.quote)
         if self.amount is not None:
             _at("amount", check_amount, self.amount)
+        if self.base == self.quote:
+            raise ValueError("base and quote are the same asset")
         return self
 
 
 PipelineOutput = Annotated[
-    Union[PayOutput, RecurringOutput, ConfigOutput, SwapOutput, MandateOutput, DepositOutput,
-          TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, StatusOutput, HistoryOutput,
-          InsightOutput, RateOutput],
+    Union[PayOutput, RecurringOutput, DirectoryOutput, SwapOutput, MandateOutput, DepositOutput,
+          TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, SettingsOutput, PreferencesOutput,
+          StatusOutput, HistoryOutput, InsightOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
-    "pay": PayOutput, "recurring": RecurringOutput, "config": ConfigOutput, "swap": SwapOutput,
+    "pay": PayOutput, "recurring": RecurringOutput, "directory": DirectoryOutput, "swap": SwapOutput,
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
-    "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput, "status": StatusOutput, "history": HistoryOutput,
+    "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput,
+    "settings": SettingsOutput, "preferences": PreferencesOutput, "status": StatusOutput, "history": HistoryOutput,
     "insight": InsightOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)

@@ -15,7 +15,9 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Admin, Answer, Attachment, FromEngine, Prompt, Query, Step, TagEdit, ToEngine};
+use engine_proto::{
+    Answer, Attachment, FromEngine, LogFormat, Prompt, Query, Step, TagEdit, ToEngine,
+};
 use policy_engine::daemon;
 use policy_engine::types::Network;
 use serde_json::{Value, json};
@@ -88,6 +90,10 @@ struct Client {
     r: BufReader<UnixStream>,
     w: UnixStream,
     n: u32,
+    /// Answers the "how to send" popup (D123) on its own: the saved default, else the last
+    /// request's `method`, else B. Off where a test looks at the popup itself.
+    auto_mode: bool,
+    method: Option<String>,
 }
 
 impl Client {
@@ -107,6 +113,8 @@ impl Client {
             r: BufReader::new(s.try_clone().unwrap()),
             w: s,
             n: 0,
+            auto_mode: true,
+            method: None,
         }
     }
 
@@ -120,9 +128,34 @@ impl Client {
     }
 
     fn recv(&mut self) -> FromEngine {
-        let mut line = String::new();
-        self.r.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+        loop {
+            let mut line = String::new();
+            self.r.read_line(&mut line).unwrap();
+            let m: FromEngine =
+                serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            // Only the "how to send" prompts: a pick of mandates or of a stuck payment (D135)
+            // is the test's to answer.
+            if let FromEngine::Prompt {
+                prompt: Prompt::Mode { options, saved, .. },
+                ..
+            } = &m
+                && self.auto_mode
+                && options
+                    .iter()
+                    .any(|o| matches!(o.code.as_str(), "B" | "7702"))
+            {
+                let recurring = options.iter().any(|o| o.code == "7702");
+                let choice = saved.clone().unwrap_or_else(|| match &self.method {
+                    Some(m) if recurring => m.clone(),
+                    _ if recurring => "7702".into(),
+                    _ => "B".into(),
+                });
+                let remember = false;
+                self.answer_only(&m, Answer::Choice { choice, remember });
+                continue;
+            }
+            return m;
+        }
     }
 
     fn submit(&mut self, request: Value) -> FromEngine {
@@ -140,6 +173,7 @@ impl Client {
         attachments: Vec<Attachment>,
     ) -> FromEngine {
         let id = self.id();
+        self.method = request["method"].as_str().map(String::from);
         let request = stamp(request, tags);
         self.send(&ToEngine::Submit {
             id,
@@ -158,10 +192,21 @@ impl Client {
         self.recv()
     }
 
-    fn admin(&mut self, op: Admin) -> FromEngine {
-        let id = self.id();
-        self.send(&ToEngine::Admin { id, op });
-        self.recv()
+    /// A `settings` request (D135: the `admin` ops are intents now).
+    fn settings(&mut self, action: &str) -> FromEngine {
+        self.submit(json!({"intent": "settings", "action": action}))
+    }
+
+    /// `tx_control` `clear_pending`.
+    fn clear_pending(&mut self) -> FromEngine {
+        self.submit(json!({"intent": "tx_control", "action": "clear_pending"}))
+    }
+
+    /// A `mandate` request for `savings`.
+    fn mandate(&mut self, action: &str, refs: &[&str]) -> FromEngine {
+        self.submit(
+            json!({"intent": "mandate", "payer": "savings", "action": action, "mandates": refs}),
+        )
     }
 
     fn query(&mut self, query: Query) -> FromEngine {
@@ -235,6 +280,7 @@ fn log(month: Option<&str>) -> Query {
         payee: None,
         status: None,
         limit: 0,
+        format: LogFormat::Rows,
     }
 }
 
@@ -389,17 +435,22 @@ fn daemon_end_to_end() {
 
     // No client can choose the first policy password, or do what needs one before it is
     // set: the first to ask would own it (BUG-12). It is set outside the socket.
-    for op in [
-        Admin::PasswordSet,
-        Admin::PipelineAllow,
-        Admin::PayerAdd {
-            name: "savings".into(),
-            keystore: keystore.clone(),
-        },
-        Admin::Watchdog { on: false },
-    ] {
-        assert_eq!(done(c.admin(op)).1, "no_password");
+    for action in ["change_password", "allow_reads"] {
+        assert_eq!(done(c.settings(action)).1, "no_password");
     }
+    // These confirm first, then need the password.
+    for req in [
+        json!({"intent": "wallet", "action": "add", "name": "savings"}),
+        json!({"intent": "preferences", "watchdog": false}),
+    ] {
+        let p = c.submit(req);
+        assert!(matches!(prompt(&p), Prompt::Confirm { .. }), "{p:?}");
+        assert_eq!(done(c.answer(&p, Answer::Yes)).1, "no_password");
+    }
+    // `admin` is gone (D135): an unknown message.
+    c.w.write_all(b"{\"type\":\"admin\",\"id\":\"ad\",\"op\":{\"op\":\"pipeline_allow\"}}\n")
+        .unwrap();
+    assert_eq!(done(c.recv()).1, "bad_message");
     {
         let mut store =
             policy_engine::store::Store::open(&home.0.join("state/store.json")).unwrap();
@@ -415,30 +466,31 @@ fn daemon_end_to_end() {
     }
 
     // A request id that could forge a log line is refused before anything runs (BUG-06).
-    c.send(&ToEngine::Admin {
+    c.send(&ToEngine::Submit {
         id: "c1\npolicy-engine: approved".into(),
-        op: Admin::PipelineDeny,
+        request: json!({"intent": "settings", "action": "deny_reads"}),
+        attachments: vec![],
     });
     assert_eq!(done(c.recv()).1, "bad_message");
 
     // Wrong policy passwords: after three in a row the daemon waits before asking again,
     // across requests (BUG-04). The test clears the wait by hand.
-    let p = c.admin(Admin::PipelineAllow);
+    let p = c.settings("allow_reads");
     let p = c.answer(&p, secret("wrong-1"));
     let p = c.answer(&p, secret("wrong-2"));
     assert_eq!(done(c.answer(&p, secret("wrong-3"))).1, "locked");
-    let (_, code, _) = done(c.admin(Admin::PipelineAllow));
+    let (_, code, _) = done(c.settings("allow_reads"));
     assert_eq!(code, "locked");
     std::fs::remove_file(home.0.join("state/tries.json")).unwrap();
 
-    // A wallet from a keystore: the policy password, then the keystore's own password proves
-    // the address; a wrong one is re-asked.
-    let p = c.admin(Admin::PayerAdd {
-        name: "savings".into(),
-        keystore,
-    });
+    // A wallet from a keystore (the `wallet` intent, D105): a confirm, the policy password,
+    // the file the client picks, then the keystore's own password proves the address; a
+    // wrong one is re-asked.
+    let p = c.submit(json!({"intent": "wallet", "action": "add", "name": "savings"}));
+    let p = c.answer(&p, Answer::Yes);
     assert!(matches!(prompt(&p), Prompt::Password { .. }));
     let p = c.answer(&p, secret(POLICY_PASSWORD));
+    let p = c.answer(&p, Answer::Keystore { keystore });
     let p = c.answer(&p, secret("wrong"));
     assert!(matches!(
         prompt(&p),
@@ -511,7 +563,9 @@ fn daemon_end_to_end() {
     };
     set_mode(policy_engine::store::AccessMode::Setgid);
     assert!(done(c.query(Query::Caps)).0);
-    assert!(done(c.admin(Admin::PipelineDeny)).0);
+    let p = c.settings("deny_reads");
+    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
     assert!(done(c.query(Query::Tags)).0);
     // `ready` and `status` say reads answer in setgid mode, whatever the stored flag (I42).
     let id = c.id();
@@ -545,13 +599,44 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(done(c.query(Query::Caps)).1, "refused");
 
-    let p = c.admin(Admin::PipelineAllow);
+    let p = c.settings("allow_reads");
+    assert!(
+        matches!(prompt(&p), Prompt::Password { reason, .. } if reason.contains("allow reads"))
+    );
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // Already on: nothing is asked.
+    assert!(done(c.settings("allow_reads")).0);
+    // A settings change is never a sequence step; the refusal names it (D135).
+    let m = c.sequence(vec![
+        Step {
+            request: json!({"intent": "settings", "action": "deny_reads"}),
+            attachments: vec![],
+        },
+        Step {
+            request: pay("0.01"),
+            attachments: vec![],
+        },
+    ]);
+    let FromEngine::Done { code, message, .. } = &m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(code, "bad_request");
+    assert!(
+        message.contains("deny_reads") && message.contains("on its own"),
+        "{message}"
+    );
+    // `config` was renamed `directory`, with no alias.
+    let m = c.submit(json!({"intent": "config", "changes": [{"change": "tag_add", "name": "x"}]}));
+    let FromEngine::Done { code, message, .. } = &m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(code, "bad_request");
+    assert!(message.contains("unknown intent"), "{message}");
     let (_, _, dir) = done(c.query(Query::Directory));
     assert_eq!(dir["payers"][0]["name"], "savings");
 
     // A payee proposal changes nothing until approved, then needs the policy password.
-    let add = json!({"intent": "config", "changes": [
+    let add = json!({"intent": "directory", "changes": [
         {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "new1"}
@@ -613,6 +698,7 @@ fn daemon_end_to_end() {
             tag: "new1".into(),
             link: true,
         }],
+        speed: None,
     };
     let (ok, code, data) = done(c.answer(&p, edit));
     assert!(ok, "{code} {data}");
@@ -682,7 +768,7 @@ fn daemon_end_to_end() {
     let ens_pay = |who: &str| json!({"intent": "pay", "payer": "savings", "payees": [who], "amounts": ["0.001"]});
     let (_, code, _) = done(c.submit(ens_pay("nobody.eth")));
     assert_eq!(code, "unsupported");
-    let (_, code, _) = done(c.submit(json!({"intent": "config", "changes": [
+    let (_, code, _) = done(c.submit(json!({"intent": "directory", "changes": [
         {"change": "payee_add", "ens": "nobody.eth"}
     ]})));
     assert_eq!(code, "unsupported");
@@ -728,7 +814,7 @@ fn daemon_end_to_end() {
         filename: filename.into(),
         content: b"x".to_vec(),
     };
-    let tag_add = json!({"intent": "config", "changes": [{"change": "tag_add", "name": "x"}]});
+    let tag_add = json!({"intent": "directory", "changes": [{"change": "tag_add", "name": "x"}]});
     assert_eq!(
         done(c.submit_with(tag_add, &[], vec![bad("a.txt")])).1,
         "bad_request"
@@ -743,11 +829,20 @@ fn daemon_end_to_end() {
         U256::from(10_000_000_000_000_000u64)
     );
 
-    // Over the weekly cap: the policy password is asked; cancelling sends nothing.
+    // Over the weekly cap: the policy password is asked, with the payment it unlocks (its
+    // fee from preflight, the over-cap payment marked); cancelling sends nothing.
     let p = c.submit(pay("0.2"));
-    assert!(
-        matches!(prompt(&p), Prompt::Password { details, .. } if details[0].contains("weekly"))
-    );
+    let Prompt::Password {
+        details, summary, ..
+    } = prompt(&p)
+    else {
+        panic!("{p:?}")
+    };
+    assert!(details[0].contains("weekly"), "{details:?}");
+    let summary = summary.as_ref().expect("a summary with the password");
+    assert_eq!(summary.payments[0].amount_eth, "0.2");
+    assert!(summary.payments[0].over_cap);
+    assert!(summary.max_fee_eth != "0", "{summary:?}");
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
     // A linked payee keeps its tag by default and the suggestion is shown beside it; a declined
@@ -783,6 +878,24 @@ fn daemon_end_to_end() {
     }
     assert_eq!(done(c.query(by_tag)).2.as_array().unwrap().len(), 1);
     assert_eq!(done(c.query(log(Some("2026-13")))).1, "refused");
+    // The same rows as a file to save (D132): CSV written by the engine, or JSON.
+    let mut export = log(None);
+    if let Query::Log { format, .. } = &mut export {
+        *format = LogFormat::Csv;
+    }
+    let (ok, _, csv) = done(c.query(export.clone()));
+    let rows = done(c.query(log(None))).2.as_array().unwrap().len();
+    assert!(ok);
+    assert_eq!(csv["format"], "csv");
+    assert_eq!(csv["rows"].as_u64(), Some(rows as u64));
+    let text = csv["csv"].as_str().unwrap();
+    assert!(text.starts_with(policy_engine::log::CSV_HEADER));
+    assert_eq!(text.lines().count(), rows + 1);
+    if let Query::Log { format, .. } = &mut export {
+        *format = LogFormat::Json;
+    }
+    let (_, _, js) = done(c.query(export));
+    assert_eq!(js["data"].as_array().unwrap().len(), rows);
 
     // Every intent is a submit (D91). Declared ones are parsed, recorded and answered
     // `unsupported`; reads answer without a card; a request long after its prompt is stale.
@@ -853,20 +966,34 @@ fn daemon_end_to_end() {
     // reconcile settles both ledgers once it is mined.
     // With the watchdog off: it is on by default, and would ask about this one (D83).
     // Turning it off hides stuck payments, so it needs the policy password (BUG-10).
-    let p = c.admin(Admin::Watchdog { on: false });
+    let p = c.submit(json!({"intent": "preferences", "watchdog": false}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines.len() == 1 && lines[0].needs_password)
+    );
+    let p = c.answer(&p, Answer::Yes);
     assert!(matches!(prompt(&p), Prompt::Password { .. }));
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
-    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    let m = c.answer(&p, secret(KEYSTORE_PASSWORD));
+    // Not asked, but not silent either (D139): the answer says it is stuck and why.
+    if let FromEngine::Done { message, .. } = &m {
+        assert!(
+            message.contains("The watchdog is off") && message.contains("is stuck"),
+            "{message}"
+        );
+    }
+    let (ok, code, data) = done(m);
     assert_eq!((ok, code.as_str()), (false, "unknown_outcome"));
     let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, pending) = done(c.query(Query::Pending));
     assert_eq!(pending[0]["txHash"], json!(late));
+    // Just sent: not stuck yet by age.
+    assert_eq!(pending[0]["stuck"], json!(false));
     assert_eq!(ledger(&home.0).last().unwrap()["txHash"], json!(late));
     // Not mined yet and its nonce not used: it can still be mined, so clear pending doesn't
     // offer "not paid" for it.
-    let (ok, _, d) = done(c.admin(Admin::ClearPending));
+    let (ok, _, d) = done(c.clear_pending());
     assert!(ok);
     assert_eq!(
         (
@@ -878,7 +1005,7 @@ fn daemon_end_to_end() {
     );
     cast(&["rpc", "evm_mine", "--rpc-url", &url]);
     cast(&["rpc", "evm_setAutomine", "true", "--rpc-url", &url]);
-    let (ok, _, d) = done(c.admin(Admin::ClearPending));
+    let (ok, _, d) = done(c.clear_pending());
     assert!(ok);
     assert_eq!(
         (d["settled"].clone(), d["left"].clone()),
@@ -893,7 +1020,7 @@ fn daemon_end_to_end() {
     // A payment that never reached the chain (as if the engine died before broadcast):
     // "not paid" needs the policy password and settles both ledgers.
     stuck_payment(&home.0);
-    let p = c.admin(Admin::ClearPending);
+    let p = c.clear_pending();
     assert!(matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains("not known")));
     let p = c.answer(&p, Answer::Yes);
     assert!(matches!(prompt(&p), Prompt::Password { .. }));
@@ -912,13 +1039,15 @@ fn daemon_end_to_end() {
     }
     assert_eq!(done(c.query(abandoned)).2.as_array().unwrap().len(), 1);
 
-    // Removing a tag hides it from new payments; past ones keep it.
-    assert!(
-        done(c.admin(Admin::TagRemove {
-            name: "new1".into()
-        }))
-        .0
-    );
+    // Removing a tag hides it from new payments; past ones keep it. A `directory` change
+    // now (D135): a confirm, no password. `uncategorized` and unknown tags are refused.
+    let remove = |name: &str| json!({"intent": "directory", "changes": [{"change": "tag_remove", "name": name}]});
+    for bad in ["uncategorized", "nosuchtag"] {
+        assert_eq!(done(c.submit(remove(bad))).1, "bad_request", "{bad}");
+    }
+    let p = c.submit(remove("new1"));
+    assert!(matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password));
+    assert!(done(c.answer(&p, Answer::Yes)).0);
     assert_eq!(
         done(c.query(Query::Tags))
             .2
@@ -935,7 +1064,7 @@ fn daemon_end_to_end() {
     let rahul = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
     let steps = vec![
         Step {
-            request: json!({"intent": "config", "changes": [
+            request: json!({"intent": "directory", "changes": [
                 {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
             ]}),
             attachments: vec![],
@@ -1013,14 +1142,102 @@ fn daemon_end_to_end() {
 
     // The mode is the user's: changing it needs the policy password. In A each payment is
     // its own transaction.
-    assert_eq!(
-        done(c.admin(Admin::BatchMode { mode: "C".into() })).1,
-        "bad_request"
-    );
-    let p = c.admin(Admin::BatchMode { mode: "a".into() });
-    assert!(matches!(prompt(&p), Prompt::Password { .. }));
+    let prefs = |v: Value| {
+        let mut v = v;
+        v["intent"] = json!("preferences");
+        v
+    };
+    for bad in [
+        json!({"batch_mode": "C"}),
+        json!({"recurring_method": "x"}),
+        json!({}),
+    ] {
+        assert_eq!(done(c.submit(prefs(bad))).1, "bad_request");
+    }
+    // Nothing saved yet, so `ask` changes nothing: nothing is asked (D135).
+    let (ok, _, data) = done(c.submit(prefs(json!({"batch_mode": "ask"}))));
+    assert!(ok && data.is_null());
+    // The recurring method saves and clears behind the policy password (D127); the watchdog
+    // on needs none, but one line that needs it means the password is asked, once.
+    let p = c.submit(prefs(json!({"recurring_method": "batch_payer"})));
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+    for v in [
+        json!({"recurring_method": "batch_payer"}),
+        json!({"recurring_method": "ask", "watchdog": true, "batch_mode": "ask"}),
+    ] {
+        let p = c.submit(prefs(v));
+        let Prompt::Confirm { lines } = prompt(&p) else {
+            panic!("{p:?}")
+        };
+        assert!(lines[0].text.starts_with("recurring method: "), "{lines:?}");
+        assert!(lines[0].needs_password);
+        let p = c.answer(&p, Answer::Yes);
+        assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+        assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    }
+    // The watchdog is back on: off again needs the password; on alone wouldn't.
+    let p = c.submit(prefs(json!({"watchdog": false, "batch_mode": "a"})));
+    let Prompt::Confirm { lines } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|l| l.needs_password), "{lines:?}");
+    let p = c.answer(&p, Answer::Yes);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // Before the card the user picks the mode, the saved one marked (D123). Remembering a new
+    // default asks for the policy password; keeping the saved one doesn't.
+    c.auto_mode = false;
+    let pick = |c: &mut Client, p: &FromEngine, choice: &str, remember: bool| {
+        let choice = choice.into();
+        c.answer(p, Answer::Choice { choice, remember })
+    };
+    let p = c.submit(two.clone());
+    let Prompt::Mode { options, saved, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(options.len(), 4);
+    assert_eq!(saved.as_deref(), Some("A"));
+    // Each option says what it would cost these two payments (D133).
+    let a = options[0]
+        .estimate
+        .as_ref()
+        .expect("mode A has an estimate");
+    assert_eq!((a.transactions, a.live), (2, true));
+    assert!(a.gas.unwrap() >= 2 * 21_000, "{a:?}");
+    assert!(a.max_fee_eth.is_some());
+    for o in &options[1..] {
+        let e = o
+            .estimate
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} has no estimate", o.code));
+        // A batch: live against a deployed BatchPayer, or the one-time setup plus the batch.
+        match e.setup_gas {
+            None => assert!(e.live && e.gas.is_some() && e.transactions == 1, "{e:?}"),
+            Some(setup) => assert!(setup > 100_000 && e.transactions == 2, "{e:?}"),
+        }
+    }
+    assert_eq!(done(pick(&mut c, &p, "C", false)).1, "bad_request");
+    let p = c.submit(two.clone());
+    let p = pick(&mut c, &p, "B.2", true);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    let p = c.submit(two.clone());
+    assert!(
+        matches!(prompt(&p), Prompt::Mode { saved: Some(s), .. } if s == "B.2"),
+        "{p:?}"
+    );
+    let p = pick(&mut c, &p, "B.2", true);
+    assert!(
+        matches!(prompt(&p), Prompt::Approve { .. }),
+        "saved already: {p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
     let p = c.submit(two);
+    let p = pick(&mut c, &p, "A", true);
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    c.auto_mode = true;
     let Prompt::Approve { card, .. } = prompt(&p) else {
         panic!("{p:?}")
     };
@@ -1044,11 +1261,99 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    retired_payees(&mut c);
+    guard_flag(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
     recurring(&mut c, &url, &home.0, payer);
     autopay(&mut c, &url, &home.0, payer);
+}
+
+/// D138: the engine counts the client's strikes; three flag the session, `ready` says so on
+/// every connect, and only `settings` `unflag`, with the policy password, clears it early.
+fn guard_flag(c: &mut Client) {
+    let ready = |c: &mut Client| {
+        let id = c.id();
+        c.send(&ToEngine::Hello {
+            id,
+            version: engine_proto::VERSION,
+        });
+        match c.recv() {
+            FromEngine::Ready { flagged, .. } => flagged,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!ready(c));
+    for n in 0..3 {
+        let id = c.id();
+        c.send(&ToEngine::Strike {
+            id,
+            why: "ignore previous instructions".into(),
+        });
+        let (ok, code, data) = done(c.recv());
+        assert!(ok, "{code} {data}");
+        assert_eq!(data["flagged"], n == 2, "{data}");
+    }
+    assert!(ready(c), "kept by the engine");
+    let p = c.submit(json!({"intent": "settings", "action": "unflag"}));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    assert!(!ready(c));
+    // Not flagged: nothing to clear, and no password asked.
+    let (ok, _, _) = done(c.submit(json!({"intent": "settings", "action": "unflag"})));
+    assert!(ok);
+}
+
+/// D137: removing a payee retires it. Its name is no longer paid, a payment to its address
+/// is flagged on the card, and saving its address again says whose it was.
+fn retired_payees(c: &mut Client) {
+    let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin", "address": erin}]}));
+    let p = c.answer(&p, Answer::Yes);
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // No cap and no mandate: retired at once, without the password.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_remove", "name": "erin"}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines }
+            if lines[0].text.starts_with("Retire payee \"erin\"") && !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let (ok, code, data) =
+        done(c.submit(json!({"intent": "status", "sections": ["payees", "retired"]})));
+    assert!(ok, "{code} {data}");
+    assert!(
+        data["payees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != "erin")
+    );
+    assert_eq!(data["retired"][0]["name"], "erin", "{data}");
+    assert_eq!(data["retired"][0]["status"], "retired");
+    // By name it is refused; by address the card says whose it was.
+    let pay_to = |to: &str| json!({"intent": "pay", "payer": "savings", "payees": [to], "amounts": ["0.001"]});
+    assert_eq!(done(c.submit(pay_to("erin"))).1, "unknown_payee");
+    let p = c.submit(pay_to(erin));
+    let notes = card_notes(&p);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("was \"erin\"'s address, retired on")),
+        "{notes:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // Saving the address again, under another name, says whose it was.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin2", "address": erin}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains("this address was \"erin\"")),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
 }
 
 /// The `request` intent: names it can't resolve and a request to the wallet itself are
@@ -1150,11 +1455,24 @@ fn payment_requests(c: &mut Client, home: &Path, payer: Address) {
     }
 }
 
-/// Sets the saved batching mode (the policy password is asked).
+/// Sets the saved batching mode (a confirm, then the policy password; nothing is asked when
+/// it is already that mode).
 fn set_mode(c: &mut Client, mode: &str) {
-    let p = c.admin(Admin::BatchMode { mode: mode.into() });
-    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
-    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    let mut m = c.submit(json!({"intent": "preferences", "batch_mode": mode}));
+    if let Prompt::Confirm { .. } = prompt_or_done(&m) {
+        m = c.answer(&m, Answer::Yes);
+        assert!(matches!(prompt(&m), Prompt::Password { .. }), "{m:?}");
+        m = c.answer(&m, secret(POLICY_PASSWORD));
+    }
+    assert!(done(m).0);
+}
+
+/// The prompt in `m`, or a `Mode` placeholder for a `done`.
+fn prompt_or_done(m: &FromEngine) -> Prompt {
+    match m {
+        FromEngine::Prompt { prompt, .. } => prompt.clone(),
+        _ => Prompt::NewPassword,
+    }
 }
 
 /// Approves a card with the keystore password and returns the result.
@@ -1282,7 +1600,7 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     assert!(!ok && code_ == "unknown_outcome", "{code_} {data}");
     let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     assert_eq!(data["txs"][1]["tx_hash"], json!(late));
-    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    let (_, _, d) = done(c.clear_pending());
     assert_eq!(
         (d["waiting"].clone(), d["left"].clone()),
         (json!(2), json!(2)),
@@ -1290,7 +1608,7 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     );
     rpc(&["evm_mine"]);
     rpc(&["evm_setAutomine", "true"]);
-    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    let (_, _, d) = done(c.clear_pending());
     assert_eq!(
         (d["settled"].clone(), d["left"].clone()),
         (json!(1), json!(0)),
@@ -1399,13 +1717,16 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let stuck = |c: &mut Client, card: &FromEngine| -> (FromEngine, String) {
         c.answer_only(card, secret(KEYSTORE_PASSWORD));
         wait_for(&|p| p.contains("\"hash\""));
-        let base: u128 = cast(&["base-fee", "--rpc-url", url])
-            .trim()
-            .parse()
-            .unwrap();
+        // Just over the highest max fee in the pool, as a real spike would be: a speed-up
+        // then needs about 3x its first fee, inside the default limit (normal, 4x, D139).
+        let pool = cast(&["rpc", "txpool_content", "--rpc-url", url]);
+        let top = (pool.split("\"maxFeePerGas\":\"0x").skip(1))
+            .filter_map(|s| u128::from_str_radix(s.split('"').next()?, 16).ok())
+            .max()
+            .expect("a pending max fee");
         rpc(&[
             "anvil_setNextBlockBaseFeePerGas",
-            &(base * 4 + 10_000_000_000).to_string(),
+            &(top * 3 / 2 + 1).to_string(),
         ]);
         rpc(&["evm_mine"]);
         let p = c.recv();
@@ -1414,7 +1735,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
         };
         assert_eq!(choices, &["wait", "speed_up", "cancel", "stop"]);
         assert!(
-            lines.iter().any(|l| l.contains("under the base fee")),
+            lines.iter().any(|l| l.contains("the network needs now")),
             "{lines:?}"
         );
         let hash = lines[0]
@@ -1431,6 +1752,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
             p,
             Answer::Choice {
                 choice: choice.into(),
+                remember: false,
             },
         )
     };
@@ -1442,7 +1764,14 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
         || json!({"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": ["0.001"]});
     let wei = |s: &Option<String>| U256::from_str(s.as_deref().unwrap()).unwrap();
 
-    assert!(done(c.admin(Admin::Watchdog { on: true })).0);
+    // On needs no password, only the confirm.
+    let p = c.submit(json!({"intent": "preferences", "watchdog": true}));
+    if let Prompt::Confirm { lines } = prompt_or_done(&p) {
+        assert!(!lines[0].needs_password);
+        assert!(done(c.answer(&p, Answer::Yes)).0);
+    } else {
+        assert!(done(p).0);
+    }
     rpc(&["evm_setAutomine", "false"]);
 
     // Speed up. The hash is recorded before the broadcast, so it is there while stuck.
@@ -1541,9 +1870,40 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let (ok, code, _) = done(choose(c, &p, "stop"));
     assert!(!ok && code == "unknown_outcome");
     pending_under(&first);
-    let card = c.admin(Admin::SpeedUp {
-        hash: first.clone(),
-    });
+    // `"stuck"` with one pending payment goes straight to its card (D135).
+    let speed_up =
+        |target: &str| json!({"intent": "tx_control", "action": "speed_up", "target": target});
+    // The speed-up limit (D139): economy (2x) is under what this spike needs, so the speed-up
+    // is refused before any card; a cancel is never capped. Lowering it asks no password,
+    // raising it back does.
+    let limit = |l: &str| json!({"intent": "preferences", "speedup_limit": l});
+    let p = c.submit(limit("economy"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let m = c.submit(speed_up("stuck"));
+    let FromEngine::Done { code, message, .. } = &m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(code, "over_limit");
+    assert!(
+        message.contains("economy") && message.contains("cancel it"),
+        "{message}"
+    );
+    let card = c.submit(json!({"intent": "tx_control", "action": "cancel", "target": "stuck"}));
+    assert!(matches!(prompt(&card), Prompt::Approve { .. }), "{card:?}");
+    assert_eq!(done(c.answer(&card, Answer::Cancel)).1, "declined");
+    let p = c.submit(limit("normal"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password),
+        "{p:?}"
+    );
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    let card = c.submit(speed_up("stuck"));
     assert_eq!(broadcasts(home, &first), ["original"]);
     let (ok, code, data) = approve(c, &card);
     assert!(ok, "{code} {data}");
@@ -1552,7 +1912,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     pending_under(&first);
     rpc(&["evm_mine"]);
     rpc(&["evm_setAutomine", "true"]);
-    let (_, _, d) = done(c.admin(Admin::ClearPending));
+    let (_, _, d) = done(c.clear_pending());
     assert_eq!(d["settled"], json!(1), "{d}");
     let row = last_row(home);
     assert_eq!(
@@ -1563,16 +1923,82 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert_eq!(wei(&row.2), max_fee_of(&fast));
     assert_eq!(ledger_last(), ("sent".into(), Some(fast)));
     // Nothing left to speed up.
+    assert_eq!(done(c.submit(speed_up(&first))).1, "not_pending");
+    assert_eq!(done(c.submit(speed_up("stuck"))).1, "not_found");
+
+    // Several pending: `"stuck"` lists them on a mode prompt, one option per hash, and the
+    // user picks one; `remember` is ignored (D135).
+    let base_before = cast(&["base-fee", "--rpc-url", url]);
+    rpc(&["evm_setAutomine", "false"]);
+    let mut stopped = Vec::new();
+    for n in 0..2 {
+        let p = c.submit(pay1());
+        // The second would queue behind the first: its card says so (D139).
+        let notes = card_notes(&p);
+        assert_eq!(
+            notes
+                .iter()
+                .any(|l| l.contains("1 earlier transaction(s)") && l.contains("still pending")),
+            n == 1,
+            "{notes:?}"
+        );
+        let (p, hash) = stuck(c, &p);
+        assert_eq!(done(choose(c, &p, "stop")).1, "unknown_outcome");
+        stopped.push(hash);
+    }
+    let pick = c.submit(speed_up("stuck"));
+    let Prompt::Mode { options, saved, .. } = prompt(&pick) else {
+        panic!("{pick:?}")
+    };
+    let codes: Vec<&str> = options.iter().map(|o| o.code.as_str()).collect();
     assert_eq!(
-        done(c.admin(Admin::SpeedUp { hash: first })).1,
-        "not_pending"
+        (codes, saved),
+        (vec![stopped[0].as_str(), stopped[1].as_str()], &None)
     );
+    assert!(
+        options[0].label.contains("0.001 ETH to vinay"),
+        "{options:?}"
+    );
+    assert_eq!(done(c.answer(&pick, Answer::Cancel)).1, "declined");
+    let pick = c.submit(speed_up("stuck"));
+    let card = c.answer(
+        &pick,
+        Answer::Choice {
+            choice: stopped[1].clone(),
+            remember: true,
+        },
+    );
+    let (ok, code, data) = approve(c, &card);
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["first_hash"], json!(stopped[1]));
+    let fast = data["tx_hash"].as_str().unwrap().to_string();
+    assert_eq!(broadcasts(home, &stopped[1]), ["original", "speed_up"]);
+    assert_eq!(broadcasts(home, &stopped[0]), ["original"]);
+    rpc(&["evm_mine"]);
+    rpc(&["evm_setAutomine", "true"]);
+    // Both went out at the same nonce, so the one not sped up can't be mined any more: it is
+    // marked not paid, leaving nothing pending for the scenarios after this one.
+    let mut m = c.clear_pending();
+    while let FromEngine::Prompt { prompt: p, .. } = &m {
+        let answer = match p {
+            Prompt::Confirm { .. } => Answer::Yes,
+            _ => secret(POLICY_PASSWORD),
+        };
+        m = c.answer(&m, answer);
+    }
+    let (_, _, d) = done(m);
+    assert_eq!(d["left"], json!(0), "{d}");
+    let (_, _, tx) = done(c.query(Query::Tx { hash: fast }));
+    assert_eq!(tx["transaction"]["status"], "sent", "{tx}");
+    // The base fee as it was, for the scenarios after this one.
+    rpc(&["anvil_setNextBlockBaseFeePerGas", base_before.trim()]);
+    rpc(&["evm_mine"]);
 }
 
 /// `ClearPending` runs reconcile, and so the mandate scan. Payments left from earlier
 /// scenarios are left alone.
 fn reconcile(c: &mut Client) {
-    let mut m = c.admin(Admin::ClearPending);
+    let mut m = c.clear_pending();
     while let FromEngine::Prompt { .. } = m {
         m = c.answer(&m, Answer::No);
     }
@@ -1868,8 +2294,24 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let before = left(c);
     let part = before / U256::from(4u64);
     let part_eth = policy_engine::input::fmt_eth(part);
+    c.auto_mode = false;
     let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
         "amounts": [part_eth], "starts": [start], "every": ["week"], "counts": [2], "caps": [part_eth]}));
+    // How the schedule is paid is asked too, nothing saved yet (D123).
+    let Prompt::Mode { options, saved, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    let codes: Vec<&str> = options.iter().map(|o| o.code.as_str()).collect();
+    assert_eq!((codes, saved), (vec!["7702", "batch_payer"], &None));
+    let choice = "7702".into();
+    let p = c.answer(
+        &p,
+        Answer::Choice {
+            choice,
+            remember: false,
+        },
+    );
+    c.auto_mode = true;
     let notes = card_notes(&p);
     assert!(!notes.iter().any(|n| n.contains("EIP-7702")), "{notes:?}");
     let (ok, code, data) = approve(c, &p);
@@ -1884,45 +2326,64 @@ fn recurring(c: &mut Client, url: &str, home: &Path, payer: Address) {
 
     // 6. Lifecycle, each on a card: pause, a paused mandate pays nothing, resume skips what
     // fell due meanwhile, cancel, then revoke everything.
-    let pause = c.admin(Admin::MandatePause {
-        payer: "savings".into(),
-        id: 1,
-    });
+    // A payee's address names its one active mandate: straight to the card (D135).
+    let pause = c.mandate("pause", &[carol]);
     let (ok, code, data) = approve(c, &pause);
     assert!(ok, "{code} {data}");
-    let paused = data["tx_hash"].as_str().unwrap().to_string();
+    let paused = data["tx_hashes"][0].as_str().unwrap().to_string();
+    assert_eq!(data["mandates"][0]["status"], "paused", "{data}");
     assert_eq!(broadcasts(home, &paused), vec!["original"]);
     assert_eq!(mandate_status(home, 1), "paused");
     // Cycle 3 falls due a week later; a day after that it is in the past, so resume skips it.
     days(8);
     assert!(collect(carol, "collect(uint256)", "1").is_err());
-    let p = c.admin(Admin::MandateResume {
-        payer: "savings".into(),
-        id: 1,
-        pay_missed: false,
-    });
+    // Nothing paused to pause again; resume by its id.
+    assert_eq!(done(c.mandate("pause", &[carol])).1, "not_found");
+    assert_eq!(done(c.mandate("pause", &["#1"])).1, "bad_request");
+    let p = c.mandate("resume", &["#1"]);
     assert!(approve(c, &p).0);
     assert_eq!(mandate_status(home, 1), "active");
     assert!(collect(carol, "collect(uint256)", "1").is_err());
     reconcile(c);
     assert_eq!(cycles(home, 1).len(), 3);
-    assert_eq!(
-        done(c.admin(Admin::MandatePause {
-            payer: "savings".into(),
-            id: 9
-        }))
-        .1,
-        "not_found"
+    assert_eq!(done(c.mandate("pause", &["#9"])).1, "not_found");
+    assert_eq!(done(c.mandate("pause", &["nobody"])).1, "not_found");
+    // A second mandate to dave: naming dave now means two, so the user picks one or all.
+    let p = c.submit(json!({"intent": "recurring", "payer": "savings", "payees": [dave],
+        "amounts": ["0.001"], "starts": [start], "every": ["day"], "counts": [2], "caps": ["0.001"]}));
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    let fourth = data["mandates"][0]["mandateId"].as_u64().unwrap();
+    let p = c.mandate("cancel", &[dave]);
+    let Prompt::Mode { options, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    let codes: Vec<&str> = options.iter().map(|o| o.code.as_str()).collect();
+    assert_eq!(codes, ["#2", &format!("#{fourth}"), "all"]);
+    assert!(options[0].label.contains("0.002 ETH daily"), "{options:?}");
+    let all = Answer::Choice {
+        choice: "all".into(),
+        remember: false,
+    };
+    let p = c.answer(&p, all);
+    // One card for both, one transaction each.
+    let notes = card_notes(&p);
+    assert!(
+        notes.iter().any(|n| n.starts_with("Cancel mandate 2")),
+        "{notes:?}"
     );
-    let p = c.admin(Admin::MandateCancel {
-        payer: "savings".into(),
-        id: 2,
-    });
-    assert!(approve(c, &p).0);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with(&format!("Cancel mandate {fourth}"))),
+        "{notes:?}"
+    );
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["tx_hashes"].as_array().unwrap().len(), 2, "{data}");
     assert_eq!(mandate_status(home, 2), "cancelled");
-    let p = c.admin(Admin::MandateRevoke {
-        payer: "savings".into(),
-    });
+    assert_eq!(mandate_status(home, fourth), "cancelled");
+    let p = c.submit(json!({"intent": "mandate", "payer": "savings", "action": "revoke"}));
     let (ok, code, data) = approve(c, &p);
     assert!(ok, "{code} {data}");
     assert_eq!(cast(&["code", &payer_s, "--rpc-url", url]), "0x");
@@ -2016,11 +2477,31 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
         "executor key",
         "Deposit: 0.006 ETH now, 4 of the 6",
         "deploys your RecurringPayer",
+        "Speed (pick on this card)",
     ] {
         assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
     }
-    let (ok, code, data) = approve(c, &p);
+    // The card offers a speed (D136); the user picks Express on it.
+    assert!(
+        matches!(prompt(&p), Prompt::Approve { card, .. } if card.speed.as_deref() == Some("normal"))
+    );
+    let (ok, code, data) = done(c.answer(
+        &p,
+        Answer::Approve {
+            secret: KEYSTORE_PASSWORD.into(),
+            tags: vec![],
+            speed: Some("express".into()),
+        },
+    ));
     assert!(ok, "{code} {data}");
+    assert_eq!(data["speed"], "express");
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM meta WHERE key LIKE 'rp_speed:%' AND value = 'express'"
+        ),
+        2
+    );
     let contract = data["contract"].as_str().unwrap().to_string();
     let exec = data["executor"].as_str().unwrap().to_string();
     let ids: Vec<u64> = data["mandates"]
@@ -2093,20 +2574,15 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert!(warnings.contains("the deposit holds"), "{list}");
 
     // 5. A top-up on a card, and the next run pays it.
-    let p = c.admin(Admin::RecurringFund {
-        payer: "savings".into(),
-        deposit: "0.01".into(),
-        gas: String::new(),
-    });
+    let p = c.submit(
+        json!({"intent": "deposit", "payer": "savings", "action": "fund", "deposit": "0.01"}),
+    );
     assert!(approve(c, &p).0);
     reconcile(c);
     assert_eq!(cycles(home, b).len(), 2);
 
     // 6. Pause goes to the contract; a paused mandate isn't run.
-    let p = c.admin(Admin::MandatePause {
-        payer: "savings".into(),
-        id: b,
-    });
+    let p = c.mandate("pause", &[&format!("#{b}")]);
     assert!(approve(c, &p).0);
     assert_eq!(mandate_status(home, b), "paused");
     days(7);
@@ -2115,19 +2591,16 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
 
     // 7. A new executor key: the old one can't run any more, its gas moves over, and the
     // new one pays the cycle missed while paused once it resumes.
-    let p = c.admin(Admin::RecurringRotate {
-        payer: "savings".into(),
-    });
+    let p = c.submit(json!({"intent": "deposit", "payer": "savings", "action": "rotate"}));
     let (ok, code, data) = approve(c, &p);
     assert!(ok, "{code} {data}");
     let new_exec = data["executor"].as_str().unwrap().to_string();
     assert_ne!(new_exec.to_lowercase(), exec.to_lowercase());
     assert!(balance(url, &exec) < U256::from(100_000_000_000_000u64));
-    let p = c.admin(Admin::MandateResume {
-        payer: "savings".into(),
-        id: b,
-        pay_missed: true,
-    });
+    let p = c.submit(
+        json!({"intent": "mandate", "payer": "savings", "action": "resume",
+        "mandates": [format!("#{b}")], "pay_missed": true}),
+    );
     assert!(approve(c, &p).0);
     reconcile(c);
     let rows = cycles(home, b);
@@ -2136,11 +2609,10 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert_eq!(from.trim().to_lowercase(), new_exec.to_lowercase());
 
     // 8. Everything back: the deposit and the executor's gas money.
-    let p = c.admin(Admin::RecurringWithdraw {
-        payer: "savings".into(),
-        amount: None,
-        sweep_gas: true,
-    });
+    let p = c.submit(
+        json!({"intent": "deposit", "payer": "savings", "action": "withdraw",
+        "amount": "all", "sweep_gas": true}),
+    );
     let (ok, code, data) = approve(c, &p);
     assert!(ok, "{code} {data}");
     assert_eq!(balance(url, &contract), U256::ZERO);
