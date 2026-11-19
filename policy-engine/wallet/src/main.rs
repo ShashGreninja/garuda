@@ -106,7 +106,7 @@ fn main() -> Result<()> {
     });
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
-    app.models_start(models::path());
+    app.models_start(models::config_dir());
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
@@ -516,8 +516,7 @@ struct App {
     restart: bool,
     /// The engine's latest `ready`, as sent, for the child's `hello`.
     last_ready: Option<Value>,
-    /// The text of the message the pipeline is working on: the mock answers it if the
-    /// pipeline stops.
+    /// The text of the message the pipeline is working on (dropped if the pipeline stops).
     turn: Option<String>,
     ask: Option<Ask>,
     /// A `ui show` panel: title, text, scroll.
@@ -566,9 +565,7 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let config = (models.settings.as_ref())
-            .map(|s| s.to_config("medium", &json!(payer)))
-            .unwrap_or_default();
+        let config = models.models.to_config(None, "medium", &json!(payer));
         App {
             w,
             n: 0,
@@ -835,10 +832,6 @@ impl App {
             self.ask_key(k.code);
             return Ok(true);
         }
-        if self.models.open.is_some() {
-            self.setup_key(k.code);
-            return Ok(true);
-        }
         if let Some((_, _, scroll)) = &mut self.shown {
             match k.code {
                 KeyCode::Up => *scroll = scroll.saturating_sub(1),
@@ -1026,7 +1019,7 @@ impl App {
     }
 
     /// Bracketed paste: into an open engine prompt's field (a password or a path), the
-    /// attach popup, the model wizard or the Preferences card's field; else a paste segment
+    /// attach popup or the Preferences card's field; else a paste segment
     /// of the next message.
     fn paste(&mut self, text: String) {
         if let Some(m) = &mut self.modal {
@@ -1044,9 +1037,6 @@ impl App {
             return;
         }
         if self.ask.is_some() || self.shown.is_some() || self.prefs.is_some() {
-            return;
-        }
-        if self.setup_paste(&text) {
             return;
         }
         self.pastes.push(text);
@@ -1495,10 +1485,6 @@ impl App {
             );
             return true;
         }
-        // Typed or sent by `run_command` with its `/` (Preferences, the menus).
-        if self.model_command(text.strip_prefix('/').unwrap_or(text)) {
-            return true;
-        }
         let lower = text.to_lowercase();
         match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["/quit"] => return false,
@@ -1577,34 +1563,6 @@ impl App {
             );
             return true;
         }
-        let command_word = text.split_whitespace().next().unwrap_or("").to_lowercase();
-        let command_form = matches!(
-            command_word.as_str(),
-            "pay"
-                | "send"
-                | "request"
-                | "every"
-                | "add"
-                | "set"
-                | "remove"
-                | "link"
-                | "unlink"
-                | "status"
-                | "history"
-                | "rpc"
-                | "network"
-        );
-        if pipeline::is_command(text)
-            || command_form
-                && pipeline::slash(&format!("/{text}"), self.payer.as_deref())
-                    .is_some_and(|reply| !matches!(reply, Reply::Chat(_)))
-        {
-            self.say(
-                Who::Error,
-                "Commands start with `/`. See /help for the exact form.",
-            );
-            return true;
-        }
         if let Some(why) = guard::check(text) {
             self.strike(format!("This message {why}, so it was not sent."));
             return true;
@@ -1614,16 +1572,12 @@ impl App {
         true
     }
 
-    /// The mock first, then the pipeline for what the mock doesn't understand. Fixed
-    /// commands never reach a model (D75): passwords, reads, wallets, providers, models.
+    /// A message without `/` (D137): always the model's, never the parser's. The pipeline's
+    /// secret scan drops it before any model call if it holds a key it recognises. With no
+    /// models running the wallet says how to start.
     fn message(&mut self, text: &str, segments: Vec<Value>) {
-        if pipeline::is_command(text) {
-            return self.act(pipeline::interpret(text, self.payer.as_deref()));
-        }
-        let reply = pipeline::interpret(text, self.payer.as_deref());
-        let pasted = segments.iter().any(|s| s["kind"] == "paste");
-        if !wants_pipeline(text, &reply, pasted, !self.docs.is_empty()) || !self.pipe_ready() {
-            return self.act(reply);
+        if !self.pipe_ready() {
+            return self.say(Who::Wallet, NO_ASSISTANT);
         }
         if has_url(text) && self.caps().is_some_and(|(_, web)| !web) {
             self.say(
@@ -1633,7 +1587,7 @@ impl App {
                     self.mode().install_hint()
                 ),
             );
-            return self.act(reply);
+            return;
         }
         let id = self.id();
         self.turn = Some(text.to_string());
@@ -1737,8 +1691,8 @@ impl App {
         if self.pipe.is_some() {
             return true;
         }
-        // Not before the model settings are set (the first-run wizard).
-        if self.models.settings.is_none() {
+        // Not before the user has picked models that can run (Preferences, D136).
+        if self.models.ready().is_err() {
             return false;
         }
         let Some(launch) = &self.launch else {
@@ -1821,8 +1775,8 @@ impl App {
         }
     }
 
-    /// The child sent a bad line, died or stopped reading: it is stopped, the user is told,
-    /// and the mock answers the message it was working on.
+    /// The child sent a bad line, died or stopped reading: it is stopped and the user is told.
+    /// The next message starts it again.
     fn pipe_lost(&mut self, why: String) {
         self.pipe = None;
         self.ask = None;
@@ -1834,12 +1788,10 @@ impl App {
         self.say(
             Who::Error,
             format!(
-                "The pipeline stopped: {why}.{log} The mock answers until a message needs the pipeline again."
+                "The pipeline stopped: {why}.{log} Your next message starts it again; /help lists the commands that work without it."
             ),
         );
-        if let Some(text) = self.turn.take() {
-            self.act(pipeline::interpret(&text, self.payer.as_deref()));
-        }
+        self.turn = None;
     }
 
     /// The final answer to a message with an id: the next one may go out.
@@ -1963,7 +1915,6 @@ impl App {
                 let who = if ok { Who::Note } else { Who::Error };
                 self.say(who, format!("{backend} {model}: {message}"));
                 self.pipe_answered(&re);
-                self.setup_pong(&re, ok);
             }
             FromPipe::Ok { re } => self.pipe_answered(&re),
             FromPipe::Error { re, code, message } => {
@@ -1972,7 +1923,6 @@ impl App {
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
                 self.pipe_answered(&re);
-                self.setup_pong(&re, false);
             }
         }
     }
@@ -2014,12 +1964,6 @@ impl App {
         };
         let Some(a) = self.ask.take() else { return };
         self.pipe_send(json!({"type": "answer", "re": a.id, "value": value}));
-        // always / never: saved for that role, and a new `config` goes after the turn.
-        if let AskKind::Fallback { role, .. } = &a.kind
-            && value != "once"
-        {
-            self.persist_on_fail(role, value == "always");
-        }
     }
 
     /// The pipeline's `query`: forwarded on `engine.sock` under the wallet's own id when it
@@ -2081,6 +2025,7 @@ impl App {
                 Who::Wallet,
                 "I didn't get that, and the pipeline isn't running to try. Try /help.",
             ),
+            Reply::Stale => self.say(Who::Wallet, pipeline::STALE),
             Reply::Table(text) => self.say(Who::Table, text),
             Reply::Blocked(why) => {
                 self.strike(format!("The assistant refused this request: {why}"))
@@ -2842,12 +2787,6 @@ impl App {
         line.zeroize();
     }
 
-    /// Runs once when the model wizard ends with its settings saved; `first_run` when it
-    /// started because there was no `models.json`. Onboarding starts here on a fresh install.
-    fn after_wizard(&mut self, _first_run: bool) {
-        self.maybe_start_onboarding();
-    }
-
     fn draw(&self, f: &mut Frame) {
         {
             let mut h = self.hits.borrow_mut();
@@ -2947,6 +2886,11 @@ impl App {
                 mandates: &self.mandates,
                 chat,
                 now: now(),
+                start: home::getting_started(
+                    self.models.ready(),
+                    self.last_ready.as_ref(),
+                    &self.directory,
+                ),
             };
             let tiles = home::draw(f, body, &h);
             (self.hits.borrow_mut().boxes).extend(tiles.map(inside));
@@ -3188,7 +3132,6 @@ impl App {
             || self.attach.is_some()
             || self.keys_help
             || self.ask.is_some()
-            || self.models.open.is_some()
             || self.shown.is_some();
         let top = row.saturating_sub(INPUT_ROWS - 1);
         {
@@ -3324,7 +3267,6 @@ impl App {
                 area,
             );
         }
-        self.draw_setup(f);
         if let Some(a) = &self.ask {
             draw_ask(f, a);
         }
@@ -3963,12 +3905,9 @@ fn collect_files(
     }
 }
 
-/// Mock first (after the fixed commands, which never get here): the pipeline gets what the
-/// mock doesn't understand (`Unknown`, or a hint on what to say), and every message with a
-/// paste, a URL or attached files.
-fn wants_pipeline(text: &str, mock: &Reply, pasted: bool, docs: bool) -> bool {
-    matches!(mock, Reply::Chat(_) | Reply::Unknown) || pasted || docs || has_url(text)
-}
+/// A message without `/` while the models can't run (D137).
+const NO_ASSISTANT: &str = "The assistant isn't running: pick its models in Preferences (F6). \
+     Until then, /help lists the commands you can type to get started without it.";
 
 fn has_url(text: &str) -> bool {
     text.split_whitespace().any(|w| {
@@ -6921,6 +6860,13 @@ code: rpc_failed",
             logged(a, Who::Note, r#"note [{"intent": "pay", "code": "ok"}]"#)
         });
 
+        // A `/` form `/help` doesn't list is never run, nor sent to the model (D138).
+        for stale in ["/send 0.02 eth to vinay", "/swap 1 eth to usdc", "/recent"] {
+            type_in(&mut app, stale);
+            assert_eq!(app.log.last().unwrap().1, pipeline::STALE, "{stale}");
+            assert!(!app.thinking, "{stale}: not sent to the pipeline");
+        }
+
         // `safety` goes to the child and into the config.
         type_in(&mut app, "safety hard");
         assert_eq!(app.config["safety"], "hard");
@@ -6961,16 +6907,16 @@ code: rpc_failed",
         app.engine(done_ok(id, json!({"txs": []})));
         assert!(app.docs.is_empty(), "stored with the payment");
 
-        // A bad line: the child is stopped, the user told, the mock answers.
+        // A bad line: the child is stopped and the user told; the parser doesn't guess.
         type_in(&mut app, "bad line");
         pump(&mut app, &rx, |a| a.pipe.is_none());
         assert!(logged(&app, Who::Error, "bad line (not JSON"));
-        assert!(logged(&app, Who::Wallet, "I didn't get that"));
         assert!(!app.thinking);
 
-        // Without a launcher (tests) it isn't restarted: the mock answers alone.
+        // Without a launcher (tests) it isn't restarted: plain words get the pointer (D137).
         type_in(&mut app, "anything at all");
         assert!(app.pipe.is_none() && !app.thinking);
+        assert_eq!(app.log.last().unwrap().1, NO_ASSISTANT);
 
         // Oversize line, and death.
         adopt_fake(&mut app);
@@ -6988,35 +6934,22 @@ code: rpc_failed",
     }
 
     #[test]
-    fn mock_first_routing() {
-        let route = |text: &str, pasted: bool, docs: bool| {
-            wants_pipeline(
-                text,
-                &pipeline::interpret(text, Some("savings")),
-                pasted,
-                docs,
-            )
-        };
-        for (text, pasted, docs, pipe) in [
-            ("pay vinay 0.01", false, false, false),
-            ("status", false, false, false),
-            ("how much did I spend this week", false, false, false),
-            ("send vinay a hundredth of an eth", false, false, true),
-            ("pay vinay", false, false, true), // a hint: the pipeline may do better
-            ("pay vinay 0.01", true, false, true),
-            ("pay vinay 0.01", false, true, true),
-            (
-                "pay what https://example.com/invoice says",
-                false,
-                false,
-                true,
-            ),
-            ("read www.example.com", false, false, true),
-        ] {
-            assert_eq!(route(text, pasted, docs), pipe, "{text}");
-        }
-        // Fixed commands never get that far, even with a URL (it may hold an API key).
-        assert!(pipeline::is_command("rpc add sepolia mine https://x/KEY"));
+    fn plain_words_go_to_the_model_only() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.models.saved = false;
+        // No models: no parser guesses, a pointer to F6 and /help.
+        type_in(&mut app, "send 1.3 eth to rahul then switch to sepolia");
+        assert_eq!(app.log.last().unwrap().1, NO_ASSISTANT);
+        type_in(&mut app, "pay vinay 0.01");
+        assert_eq!(app.log.last().unwrap().1, NO_ASSISTANT);
+        // Words are never parsed, whatever they start with.
+        type_in(
+            &mut app,
+            "rpc providers keep timing out, which should I use?",
+        );
+        assert_eq!(app.log.last().unwrap().1, NO_ASSISTANT);
     }
 
     #[test]

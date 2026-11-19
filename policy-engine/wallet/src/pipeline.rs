@@ -41,6 +41,37 @@ pub enum Reply {
     /// The model refused: the request tried to get around the wallet's rules. Its reason
     /// is shown as a security warning and counts as a strike (`guard::Strikes`).
     Blocked(String),
+    /// A form the parser still has but `/help` doesn't list (`stale`, D138): never run.
+    Stale,
+}
+
+/// What a stale form gets instead of running.
+pub const STALE: &str = "That command isn't available. Use /help for all the available commands.";
+
+/// Forms the parser once accepted that `/help` doesn't list (D138). Their code stays in
+/// `one()` and `interpret()`, but they are never run, with or without `/`, and never go to a
+/// model: only the commands in `/help` are live.
+fn stale(text: &str, w: &[&str]) -> bool {
+    text.trim_start().starts_with('{')
+        || (w.first() == Some(&"pay") && w.contains(&"from"))
+        || (w.first() == Some(&"resume") && w.contains(&"missed"))
+        || matches!(
+            w,
+            ["send", ..]
+                | ["ask", _, "for", ..]
+                | ["swap", ..]
+                | ["rate", ..]
+                | ["every", "day" | "week" | "month", "pay", ..]
+                | ["revoke", "mandates", ..]
+                | ["rotate", "executor", ..]
+                | ["set", _, "weekly", "cap", ..]
+                | ["speed", "up"]
+                | ["cancel"]
+                | ["networks"]
+                | ["status", _, ..]
+                | ["recent" | "context" | "limits" | "payees" | "wallets" | "directory"]
+                | ["responses", ..]
+        )
 }
 
 /// One item of a plan.
@@ -184,7 +215,10 @@ pub const TOPICS: &[Topic] = &[
                 "several (you pick the batching mode)",
             ),
             ("pay alice.eth 0.01", "to an ENS name (Sepolia)"),
-            ("request 0.5 from alice", "ask someone to pay you"),
+            (
+                "request 0.5 from alice [into savings]",
+                "ask someone to pay you, into which wallet",
+            ),
             (
                 "requests",
                 "your requests; mark request 3 paid, cancel request 3",
@@ -207,9 +241,16 @@ pub const TOPICS: &[Topic] = &[
                 "… [start 2026-12-01] [from savings]",
                 "when it starts, which wallet",
             ),
+            (
+                "… by deposit [deposit 4] [align 3] [skip missed]",
+                "the engine pays from a deposit: runs it holds, days to align, skip missed runs",
+            ),
             ("mandates", "your schedules"),
             ("pause | resume | cancel mandate 3", "change one"),
-            ("fund [deposit 0.1] [gas 0.01]", "top up a deposit"),
+            (
+                "fund deposit 0.1 [gas 0.01] / fund gas 0.01",
+                "top up a deposit, its gas, or both",
+            ),
             ("withdraw [0.1|all] [and gas]", "take a deposit back"),
         ],
     ),
@@ -252,8 +293,13 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("network sepolia|ephemery|hoodi|anvil", "switch network"),
             ("use wallet travel", "default wallet, this session"),
-            ("/prefs or F6", "every preference in one card"),
+            ("prefs or F6", "every preference in one card"),
             ("rpcs / rpc add <network> <name> <url>", "RPC providers"),
+            (
+                "rpc use <name> / rpc remove <name>",
+                "route the network through a provider, or delete one",
+            ),
+            ("calibrate", "measure this network's gas again"),
             ("batch mode B|ask", "saved batching mode (policy password)"),
             (
                 "recurring method 7702|batch_payer|ask",
@@ -290,21 +336,10 @@ pub const TOPICS: &[Topic] = &[
         "models",
         "the pipeline's models, guided setup",
         &[
-            ("model", "show the model settings"),
             (
-                "model pllm|qllm local:<m> | remote[:<endpoint>]:<m>",
-                "the Planner's or the Extractor's model",
+                "prefs or F6",
+                "Planner and Extractor: provider, model, API key, URL",
             ),
-            ("model pllm|qllm fallback none|<same>", "a fallback model"),
-            (
-                "model pllm|qllm on_fail auto|ask|off",
-                "when the fallback is used",
-            ),
-            ("model remote <name> url <https-url>", "a remote endpoint"),
-            ("model remote <name> key", "its key (typed hidden)"),
-            ("model local host <url>", "where the local models run"),
-            ("model ping [pllm|qllm] [fallback]", "test a model"),
-            ("setup models", "the model wizard again"),
             ("onboard", "guided setup"),
         ],
     ),
@@ -395,18 +430,26 @@ pub fn is_command(text: &str) -> bool {
             | ["recent" | "context"]
             | ["responses", ..]
             | ["onboard", ..]
-            // Model settings: a key or URL never goes to a model.
-            | ["model", ..]
-            | ["setup", "models"]
     ) || lower.starts_with('{')
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+    interpret_with(text, default_payer, true)
+}
+
+/// `live`: stale forms (D138) answer `Reply::Stale`. Tests pass false to keep checking the
+/// code those forms still have.
+fn interpret_with(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
+    let one = |p: &str| one(p, default_payer, live);
+    // `a & b` is stale (D138); the plan code below stays for when it comes back.
+    if live && text.contains(" & ") {
+        return Reply::Stale;
+    }
     // Independent parts: one submit each, sharing a prompt id (meta 200, D91).
     if text.contains(" & ") {
         let mut parts = Vec::new();
         for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
-            match one(p, default_payer) {
+            match one(p) {
                 Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
                 Reply::Submit(request) => parts.push(Item::Request(request)),
                 Reply::Unknown => return Reply::Unknown,
@@ -423,17 +466,18 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         .filter(|p| !p.is_empty())
         .collect();
     if parts.len() < 2 {
-        return one(text, default_payer);
+        return one(text);
     }
     let mut steps = Vec::new();
     for p in parts {
-        match one(p, default_payer) {
+        match one(p) {
             Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
             Reply::Submit(request) => steps.push(Step {
                 request,
                 attachments: vec![],
             }),
             Reply::Unknown => return Reply::Unknown,
+            Reply::Stale => return Reply::Stale,
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
             _ => {
                 return Reply::Chat(format!(
@@ -464,11 +508,14 @@ pub fn slash(text: &str, default_payer: Option<&str>) -> Option<Reply> {
     }
 }
 
-fn one(text: &str, default_payer: Option<&str>) -> Reply {
+fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
     let lower = text.trim().to_lowercase();
     let w: Vec<&str> = lower.split_whitespace().collect();
     // Original spelling, for addresses and paths.
     let orig: Vec<&str> = text.split_whitespace().collect();
+    if live && stale(text, &w) {
+        return Reply::Stale;
+    }
     if text.trim_start().starts_with('{') {
         return match serde_json::from_str(text) {
             Ok(v) => Reply::Submit(v),
@@ -1125,6 +1172,116 @@ fn spent(w: &[&str]) -> Reply {
 mod tests {
     use super::*;
 
+    /// The parser with the stale forms on (D138): these tests keep checking their code.
+    fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+        interpret_with(text, default_payer, false)
+    }
+
+    /// Every example `/help` shows runs as a `/` command: the help and the parser can't drift
+    /// apart (D138). Options in `[…]` are left out, `a|b` takes `a`, `x / y` is two examples;
+    /// rows the wallet itself handles (screens, files, keys) are skipped.
+    #[test]
+    fn every_help_example_runs() {
+        let mut checked = 0;
+        for (_, _, cmds) in TOPICS {
+            for (c, _) in cmds.iter() {
+                if c.starts_with(['…', 'C'])
+                    || ["use ", "prefs", "safety", "onboard"]
+                        .iter()
+                        .any(|p| c.starts_with(p))
+                {
+                    continue;
+                }
+                for example in c.replace(" | ", "|").split(" / ") {
+                    let mut words = Vec::new();
+                    let mut optional = false;
+                    for w in example.split_whitespace() {
+                        if w.starts_with('[') {
+                            optional = true;
+                        }
+                        if !optional {
+                            words.push(w.split('|').next().unwrap_or(w));
+                        }
+                        if w.ends_with(']') {
+                            optional = false;
+                        }
+                    }
+                    let typed = format!("/{}", words.join(" "));
+                    let reply = slash(&typed, Some("savings"));
+                    assert!(
+                        matches!(
+                            reply,
+                            Some(
+                                Reply::Submit(_)
+                                    | Reply::Query(_)
+                                    | Reply::Sequence(_)
+                                    | Reply::Networks
+                                    | Reply::AddWallet { .. }
+                            )
+                        ),
+                        "{typed}: {reply:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 30, "{checked}");
+        for (name, typed, _) in SLASH {
+            if !typed.is_empty() {
+                assert!(quick(name).is_some(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn stale_forms_are_never_run() {
+        for t in [
+            "send 1 eth to vinay",
+            "pay vinay 1 from savings",
+            "ask alice for 0.5",
+            "swap 1 eth to usdc",
+            "rate eth usd",
+            "every week pay vinay 0.01 4 times",
+            "resume mandate 3 missed",
+            "revoke mandates",
+            "rotate executor",
+            "set vinay weekly cap 1",
+            "speed up",
+            "cancel",
+            "networks",
+            "status caps",
+            "recent",
+            "responses 5",
+            "limits",
+            "payees",
+            "{\"intent\": \"status\"}",
+            "pay vinay 1 & pay rahul 1",
+            "pay vinay 1; send 1 to rahul",
+        ] {
+            assert_eq!(super::interpret(t, Some("savings")), Reply::Stale, "{t}");
+            assert_eq!(
+                slash(&format!("/{t}"), Some("savings")),
+                Some(Reply::Stale),
+                "/{t}"
+            );
+        }
+        // What /help lists still runs.
+        for t in [
+            "pay vinay 1",
+            "status",
+            "rpc add sepolia mine https://x.example",
+            "rpc use mine",
+            "rpc remove mine",
+            "calibrate",
+            "cancel 0xab",
+        ] {
+            assert!(
+                matches!(super::interpret(t, Some("savings")), Reply::Submit(_)),
+                "{t}"
+            );
+        }
+    }
+
     #[test]
     fn help_is_short_topics_then_one_topic() {
         let Reply::Table(all) = interpret("help", None) else {
@@ -1155,10 +1312,11 @@ mod tests {
             slash("/request 0.5 from alice", Some("savings")),
             Some(Reply::Submit(_))
         ));
-        assert!(matches!(
+        assert_eq!(
             slash("/every week pay vinay 0.01 4 times", Some("savings")),
-            Some(Reply::Submit(_))
-        ));
+            Some(Reply::Stale),
+            "not in /help (D138)"
+        );
         for (command, every, count) in [
             ("/recurring every week pay vinay 0.01 12 times", "7d", 12),
             ("/recurring every 3 days pay vinay 0.01 10 times", "3d", 10),
