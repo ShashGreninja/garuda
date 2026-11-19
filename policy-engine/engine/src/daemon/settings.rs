@@ -14,7 +14,7 @@ use super::{Ctx, new_password, policy_password};
 use crate::multi::settings::{self as saved, Mode, Settings};
 use crate::store::Store;
 
-/// `change_password`, `allow_reads` or `deny_reads`.
+/// `change_password`, `allow_reads`, `deny_reads` or `unflag`.
 pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let message = match action {
@@ -48,6 +48,16 @@ pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
             store.data.pipeline_reads = false;
             "pipeline reads are off"
         }
+        // Clears the prompt guard's flag before its 24 hours are up (D138).
+        "unflag" => {
+            if !super::guard::flagged(&ctx.db_path, crate::store::now()) {
+                return Ok(("the session isn't flagged".into(), Value::Null));
+            }
+            policy_password(c, re, &mut store, "clear the session flag", vec![])?;
+            store.save()?;
+            super::guard::unflag(&mut crate::storage::Writer::open(&ctx.db_path)?)?;
+            return Ok(("the session flag is cleared".into(), Value::Null));
+        }
         other => {
             return Err(stop(
                 "bad_request",
@@ -68,13 +78,15 @@ fn method_name(m: Option<&str>) -> &str {
 }
 
 /// One confirm listing the real changes, then the policy password once if any needs it
-/// (a saved batching mode or recurring method, any value; the watchdog off). Unchanged
+/// (a saved batching mode or recurring method, any value; the watchdog off; a higher
+/// speed-up limit). Unchanged
 /// fields are left out; with nothing left, nothing is asked.
 pub fn preferences(
     c: &mut Conn,
     ctx: &Ctx,
     re: &str,
     (batch_mode, recurring_method, watchdog): (Option<&str>, Option<&str>, Option<bool>),
+    speedup_limit: Option<&str>,
 ) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let path = saved::path_for(&ctx.store_path);
@@ -93,6 +105,10 @@ pub fn preferences(
         .map(|m| (m != "ask").then(|| m.to_string()))
         .filter(|m| *m != s.recurring);
     let watchdog = watchdog.filter(|on| *on == store.data.watchdog_off);
+    let old_limit = super::watch::limit(&store.data);
+    let limit = speedup_limit
+        .map(super::autopay::Speed::parse)
+        .filter(|l| *l != old_limit);
     let mut lines = Vec::new();
     if let Some(m) = mode {
         lines.push(ConfigLine {
@@ -124,6 +140,20 @@ pub fn preferences(
                 if on { "yes" } else { "no" }
             ),
             needs_password: !on,
+        });
+    }
+    if let Some(l) = limit {
+        // Raising it lets a stuck payment's fee grow further, so it takes the password;
+        // lowering it doesn't (D139).
+        lines.push(ConfigLine {
+            text: format!(
+                "speed-up limit: {} ({}x the first fee) -> {} ({}x)",
+                old_limit.name(),
+                old_limit.ceiling(),
+                l.name(),
+                l.ceiling()
+            ),
+            needs_password: l > old_limit,
         });
     }
     if lines.is_empty() {
@@ -159,6 +189,9 @@ pub fn preferences(
             c.peer.as_deref().unwrap_or("?")
         );
         store.data.watchdog_off = !on;
+    }
+    if let Some(l) = limit {
+        store.data.speedup_limit = Some(l.name().into());
     }
     store.save()?;
     Ok((summary.join("; "), Value::Null))

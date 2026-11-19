@@ -35,6 +35,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `admin.rs` | f010201 | The `password set` and `access-mode` subcommands; cap helpers (`cap_change`, `loosens`) |
 | `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, unsigned transactions (`mktx`), `cast publish`, receipt parsing |
 | `ens.rs` | policy-engine-daemon-features | ENS name rules and the Sepolia-only lookup with its reverse check (D106) |
+| `rates.rs`, `tokens.rs` | MVP-intent-swap | The `rate` read (D136): QuoterV2 quotes through `cast call` (`cast::call`), tier choice and spread check, the cache, `require_age` for swaps; and the pinned assets and Uniswap addresses per network |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | History filters for the `log` query, payment summaries, receipt and node-error lines |
 | `query.rs`, `config.rs`, `input/directory.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL, `log`, `tx`, `tags`, `responses`, `pending`, `recent`, `mandates`, `context`, and the `status` read) and the `directory` intent's preview (proposed payee and tag changes, tags to hide), D70, D71, D135 |
@@ -92,7 +93,7 @@ Every change is a `submit` intent (D135; there is no `admin` message any more), 
 |---|---|
 | `settings` `change_password` | the current policy password, then a new one (`prompt.new_password`). With none set: `no_password`. The first one is set only by `policy-engine password set` as the engine user, which `setup-engine-user.sh` and `demo.sh` run (D90) |
 | `settings` `allow_reads` / `deny_reads` | `allow`: the policy password (nothing when already on); `deny`: a confirm. Sets `pipelineReads` in `store.json`, which stays until changed (D70). Refused as a `sequence` step |
-| `preferences` (`batch_mode`, `recurring_method`, `watchdog`) | one confirm, a line per real change, then the policy password once: any batching-mode or recurring-method change, or `watchdog: false`. `ready.watchdog` reports the watchdog (D81, D90, D127) |
+| `preferences` (`batch_mode`, `recurring_method`, `watchdog`, `speedup_limit`) | one confirm, a line per real change, then the policy password once: any batching-mode or recurring-method change, `watchdog: false`, or a higher `speedup_limit` (D139). `ready.watchdog` reports the watchdog (D81, D90, D127) |
 | `wallet` `add` | a confirm and the policy password, then `keystore_file` and the keystore password (`prompt.keystore_password`), which proves the address; the keystore (at most 8 KiB, scrypt memory at most 256 MiB) is stored still encrypted in `~/.foundry/keystores/<name>` of the engine user; at most 32 wallets (D105) |
 | `directory` (payee add / set-cap / remove, tag add / link / unlink / remove) | `prompt.confirm`, then the policy password when a change adds a payee, loosens a cap or removes a capped payee. `uncategorized` can't be removed |
 | `tx_control` `clear_pending` | a confirm per stuck payment; the policy password once to mark one not paid (D77) |
@@ -161,7 +162,8 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
   - a progress handler that stops the query after 2 seconds;
   - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
 - **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), plus what live mandates can still collect, read from the history DB (`Reader::reserved`, D85).
-- **Not built:** `rate` is parsed and answered `unsupported`; so is `query recent` with `results: true`.
+- **`rate`** (D136) is answered by `rates.rs`: `cast call` against Uniswap V3's QuoterV2 on Sepolia, the most liquid fee tier, refused when another liquid tier is over 5% apart, an exact-integer `effective_rate`, a 15 s cache for reads only. Assets and addresses are pinned in `tokens.rs`; USDT is listed but disabled. Other networks answer `unsupported`.
+- **Not built:** `query recent` with `results: true` is answered `unsupported`.
 - **`config`** is previewed on a copy of the store (`config::preview`; any failure refuses the whole request), shown as `prompt.confirm`, then saved after the password where needed. Tags go into the history.
 - The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.
 
@@ -241,7 +243,7 @@ None of them is ever committed.
 - **On disk:** the directory is `0700` and the files are `0600`. Writes are atomic (`store.tmp` then rename). An exclusive lock on the sibling `store.lock` is held for each state-changing request, because locking `store.json` itself would be lost on rename. A second holder (another daemon, or `password set` / `access-mode` while a request runs) fails straight away instead of waiting.
 - **Payers:** `{name, address, keystore account}`. No private keys are stored. The keystore account must be a plain file name (`a-z 0-9 . _ -`, not starting with `.`) because it names a file in the engine user's `~/.foundry/keystores`.
 - **Payees:** `{name, address, txCapWei?, weeklyCapWei?, ens?}` (`ens`: the name it was saved from, D106).
-- **Switches:** `pipelineReads` (D70), `watchdogOff` (D83), `accessMode` (D93).
+- **Switches:** `pipelineReads` (D70), `watchdogOff` (D83), `speedupLimit` (D139), `accessMode` (D93).
 - **`neverAsk`:** a list of normalised names and addresses, written by the terminal path's add prompt. Nothing reads or writes it since D131; it stays in the format so older stores still load.
 - **Ledger entries:** `{id, chainId, payee, wei, timestamp, status: pending|sent|reverted, txHash?, overridden, request?, historyId?}`. `request` is the SHA-256 of the submitted request JSON the payment came from (the daemon's `submit`), for audit only. `historyId` is the daemon's history row for the same payment (D77). Pending and sent entries count toward the weekly cap; reverted entries don't. `admin clear_pending` settles pending entries by receipt or by the user (D55, D77).
 - **RPC providers (D92):** `rpcs: [{network, name, url}]` and `active: {network, rpc: {<network>: <provider>}}` ("How RPC works" below). A `url` may hold an API key, so the file stays `0600` and is never committed.

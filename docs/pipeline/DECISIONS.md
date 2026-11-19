@@ -341,3 +341,17 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Secrets in typed URLs (bug fixed):** intake replaced typed URLs with `$webN` before the secret scan, so an API key inside a URL was never scanned, was fetched, and was kept in meta 105. The scan now covers the typed URLs before anything is fetched, and when it drops a turn that holds a URL it suggests `/rpc add`, which the wallet handles without a model.
 - **Preference replies:** I47's `{"intent": "preference"}` reply stays for what lives in the wallet (the default wallet, a role's model); engine preferences and settings are now ordinary intents the engine asks about.
 - **Reason:** the user wants every change available from a prompt; the engine's prompts and this gate are the guards (policy engine D135).
+
+### Policy engine D137: removed payees are retired (2026-11-16)
+- **Contract change, from the engine side:** `payee_remove` now retires a payee instead of deleting it. `status` gains a `retired` section and a `status` on each `payees` entry (`active` or `retiring`); see `PIPELINE-OUTPUT.md` 3.5. A retired name no longer resolves (`unknown_payee`), and a recurring request for a retiring payee is refused (`payee_retiring`).
+- **For the pipeline:** nothing it sends changes shape. It should not offer a retired name as a payee, and may read `retired` to tell the user who an address used to be (ISSUES row for the pipeline).
+
+### D66. `settings` `unflag` and `preferences` `speedup_limit` (policy engine D138, D139) (`MVP-pr50-port`) (2026-11-18)
+- **Contract change, from the engine side:** `SettingsOutput.action` gains `unflag` (clears the prompt guard's session flag, policy password; the gate's "must be alone" refusal names it "clearing the session flag"), and `PreferencesOutput` gains `speedup_limit` (`economy`, `normal`, `express`). Both are in the catalog spec and in the P-LLM's settings and preferences rule; the JSON Schemas are regenerated.
+- **For the pipeline:** nothing else changes shape. The engine's strike counting (policy engine D138) is a socket message the wallet sends, never an intent, so the pipeline can't emit one.
+### D67. `rate` is Live: the engine answers it, so the catalog marks it `live` and the same-asset check moves into the model (`MVP-intent-swap`) (2026-11-18)
+
+- **Choice:** `rate` in `catalog/spec.py` is `live` (it was `parsed`, which told the planner "not built yet"). Its `amount` doc now says the default is the engine's fixed quote size (0.01 ETH, 10 USDC), not 1, and the field docs say ETH or USDC only. `RateOutput` refuses `base == quote`, as `SwapOutput` refuses `sell == buy`, so the pipeline and the engine agree (`pipeline-outputs/invalid/rate-same-asset.json`). `valid/rate-usdc-eth.json` is the second example.
+- **Nothing else changes here:** the rate is produced and trusted by the engine (policy engine D136), shown to the user, and never fed back to a model: it travels the same relay-query route as other reads (`pipeline/engine/client.py`). The engine's payload field is `effective_rate`, not `rate`.
+- **`offchain/rates.py` is superseded** by the engine's `rates.rs` for the wallet. It stays until its owner removes it; it still uses the Trading API, an API key and the field name `rate`.
+- **Why:** the planner should offer `rate` now that it works, and a request the engine would refuse should fail at the model first.

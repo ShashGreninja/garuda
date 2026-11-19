@@ -541,7 +541,7 @@ class NetworkOutput(_Envelope):
 class SettingsOutput(_Envelope):
     """PIPELINE-OUTPUT 3.7: one sensitive switch. Never a password: the engine asks for it."""
     intent: Literal["settings"]
-    action: Literal["change_password", "allow_reads", "deny_reads"]
+    action: Literal["change_password", "allow_reads", "deny_reads", "unflag"]
 
 
 class PreferencesOutput(_Envelope):
@@ -550,11 +550,14 @@ class PreferencesOutput(_Envelope):
     batch_mode: Literal["A", "B", "B.1", "B.2", "ask"] | None = None
     recurring_method: Literal["7702", "batch_payer", "ask"] | None = None
     watchdog: StrictBool | None = None
+    speedup_limit: Literal["economy", "normal", "express"] | None = None
 
     @model_validator(mode="after")
     def _check(self):
-        if self.batch_mode is None and self.recurring_method is None and self.watchdog is None:
-            raise ValueError("preferences changes nothing: give batch_mode, recurring_method or watchdog")
+        if (self.batch_mode is None and self.recurring_method is None and self.watchdog is None
+                and self.speedup_limit is None):
+            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog "
+                             "or speedup_limit")
         return self
 
 
@@ -622,6 +625,8 @@ class RateOutput(_Envelope):
         _at("quote", check_asset, self.quote)
         if self.amount is not None:
             _at("amount", check_amount, self.amount)
+        if self.base == self.quote:
+            raise ValueError("base and quote are the same asset")
         return self
 
 

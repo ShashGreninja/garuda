@@ -35,6 +35,8 @@ pub enum Row {
     Batch,
     Recurring,
     Watchdog,
+    /// How far a speed-up or cancel may raise the fee (D139).
+    SpeedupLimit,
     Reads,
     /// Of the Planner (0, P-LLM) or the Extractor (1, Q-LLM).
     Provider(usize),
@@ -43,11 +45,12 @@ pub enum Row {
     Url(usize),
 }
 
-pub const ROWS: [Row; 13] = [
+pub const ROWS: [Row; 14] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
+    Row::SpeedupLimit,
     Row::Reads,
     Row::Provider(0),
     Row::Model(0),
@@ -68,6 +71,7 @@ impl Row {
             Row::Batch => "Batching mode",
             Row::Recurring => "Recurring method",
             Row::Watchdog => "Watchdog",
+            Row::SpeedupLimit => "Speed-up limit",
             Row::Reads => "Pipeline reads",
             Row::Provider(_) => "Provider",
             Row::Model(_) => "Model",
@@ -98,6 +102,7 @@ impl App {
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
             Row::Watchdog | Row::Reads => list(&["on", "off"]),
+            Row::SpeedupLimit => list(&["economy", "normal", "express"]),
             Row::Provider(r) => {
                 let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
                 if r == 0 {
@@ -107,6 +112,8 @@ impl App {
                 }
             }
             Row::Model(_) | Row::Key(_) | Row::Url(_) => vec![],
+
+
         }
     }
 
@@ -129,6 +136,7 @@ impl App {
             Row::Batch => s("batch_mode"),
             Row::Recurring => s("recurring_method"),
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
+            Row::SpeedupLimit => s("speedup_limit"),
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
             Row::Provider(r) => self.role(r).map_or(SAME.into(), |x| x.provider.clone()),
             Row::Model(r) => role(r).map_or(String::new(), |x| x.model.clone()),
@@ -177,6 +185,7 @@ impl App {
             "batch_mode" => Row::Batch,
             "recurring_method" => Row::Recurring,
             "watchdog" => Row::Watchdog,
+            "speedup_limit" => Row::SpeedupLimit,
             "reads" => Row::Reads,
             "planner_provider" => Row::Provider(0),
             "extractor_provider" => Row::Provider(1),
@@ -311,6 +320,7 @@ impl App {
             Row::Batch => return self.run_command(&format!("batch mode {v}")),
             Row::Recurring => return self.run_command(&format!("recurring method {v}")),
             Row::Watchdog => return self.run_command(&format!("watchdog {v}")),
+            Row::SpeedupLimit => return self.run_command(&format!("speedup limit {v}")),
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }
@@ -587,10 +597,12 @@ mod tests {
         assert!(app.prefs.is_some(), "the card stays open");
 
         // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        for _ in 0..6 {
+        // Past the recurring method, watchdog, speed-up limit (D139), reads, provider and model rows.
+        for _ in 0..7 {
             press(&mut app, KeyCode::Down);
         }
         assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));
+      
         press(&mut app, KeyCode::Enter);
         for c in "sk-or-1".chars() {
             press(&mut app, KeyCode::Char(c));

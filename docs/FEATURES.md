@@ -19,7 +19,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |
-| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90) |
+| Watchdog on or off | Live | `preferences` `watchdog`; typed `watchdog` | Off needs the policy password (D83, D90); off still reports stuck payments (D139) |
+| Speed-up limit | Live | `preferences` `speedup_limit`; typed `speedup limit`; Preferences card | Economy, normal or express (2x, 4x, 8x the first fee); raising needs the policy password; cancels are never capped (D139) |
 | Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
 | Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
 | Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
@@ -81,8 +82,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Declared | `rate` intent | Planned: Uniswap v3 QuoterV2 on Sepolia through `cast call` |
-| Exchange rate (pipeline side) | Planned | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing in the pipeline calls it yet. May travel as meta 5xx |
+| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D136) |
+| Exchange rate (old pipeline helper) | Superseded | `offchain/rates.py` (merged from f04) | Uniswap Trading API helper with its tests; nothing calls it. The engine's `rate` replaces it (pipeline D66) |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC

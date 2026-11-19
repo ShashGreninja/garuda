@@ -137,16 +137,18 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("action", "free", "\"add\" (the only one)"),
         FieldSpec("name", "typed", "the new wallet's name the user typed (no spaces); never a file or path"),
     ), 'wallet(action="add", name="travel")'),
-    IntentSpec("settings", "action", "live", "Change the policy password or turn pipeline reads on or off. The "
-               "engine asks for any password itself. Must be the ONLY request in the program: never with "
+    IntentSpec("settings", "action", "live", "Change the policy password, turn pipeline reads on or off, or "
+               "clear the session flag (unflag). The engine asks for any password itself. Must be the ONLY request in the program: never with "
                "another call, in a sequence or in an if.", (
-        FieldSpec("action", "free", "\"change_password\", \"allow_reads\" or \"deny_reads\""),
+        FieldSpec("action", "free", "\"change_password\", \"allow_reads\", \"deny_reads\" or \"unflag\""),
     ), 'settings(action="allow_reads")'),
-    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog "
-               "(at least one). May share a program with other requests.", (
+    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog, "
+               "speed-up limit (at least one). May share a program with other requests.", (
         FieldSpec("batch_mode", "free", "\"A\", \"B\", \"B.1\", \"B.2\" or \"ask\" (clears it)", required=False),
         FieldSpec("recurring_method", "free", "\"7702\", \"batch_payer\" or \"ask\" (clears it)", required=False),
-        FieldSpec("watchdog", "free", "bool: watch for stuck payments", required=False),
+        FieldSpec("watchdog", "free", "bool: ask about stuck payments (off still reports them)", required=False),
+        FieldSpec("speedup_limit", "free", "\"economy\", \"normal\" or \"express\": the most a speed-up may "
+                  "raise the fee (2x, 4x or 8x the first)", required=False),
     ), 'preferences(batch_mode="B.1")'),
     IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),
@@ -164,9 +166,9 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "parsed", "Exchange rate between two assets.", (
-        FieldSpec("base", "free", "asset symbol"), FieldSpec("quote", "free", "asset symbol"),
-        FieldSpec("amount", "amount", "amount of base, default 1", required=False),
+    IntentSpec("rate", "read", "live", "Effective rate (pool fee and price impact included, indicative, testnet) between two assets, ETH and USDC only today.", (
+        FieldSpec("base", "free", "asset symbol: ETH or USDC"), FieldSpec("quote", "free", "asset symbol: ETH or USDC"),
+        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 

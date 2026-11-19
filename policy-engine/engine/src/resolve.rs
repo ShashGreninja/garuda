@@ -71,6 +71,7 @@ mod tests {
             tx_cap_wei: Some(U256::from(5u64)),
             weekly_cap_wei: Some(U256::from(9u64)),
             ens: None,
+            retiring: None,
         });
         d
     }

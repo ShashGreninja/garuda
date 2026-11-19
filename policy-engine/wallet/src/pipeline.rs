@@ -307,7 +307,14 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("set password", "change the policy password"),
             ("allow reads / deny reads", "let the pipeline read balances"),
-            ("watchdog on|off", "ask about stuck payments"),
+            (
+                "watchdog on|off",
+                "ask about stuck payments (off still reports them)",
+            ),
+            (
+                "speedup limit economy|normal|express",
+                "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
+            ),
         ],
     ),
     (
@@ -403,6 +410,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -414,6 +422,7 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["unflag"]
             | ["network", _]
             | ["rpcs" | "networks"]
             // Anything about providers stays local: a URL may hold an API key.
@@ -686,6 +695,9 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             Some(p) => Reply::Submit(json!({"intent": "mandate", "payer": p, "action": "revoke"})),
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
         },
+        ["speedup", "limit", l @ ("economy" | "normal" | "express")] => {
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": l}))
+        }
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
@@ -710,9 +722,15 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
+        // `--a` adds the retired ones (D137).
+        ["contacts", "--a" | "-a" | "--all"] => {
+            Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps", "retired"]}))
+        }
         ["set", "password"] => settings("change_password"),
         ["allow", "reads"] => settings("allow_reads"),
         ["deny", "reads"] => settings("deny_reads"),
+        // Clears the prompt guard's flag early (D138).
+        ["unflag"] => settings("unflag"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
     }
@@ -845,7 +863,7 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     (
         "/contacts",
         "contacts",
-        "saved contacts with their tags and caps",
+        "saved contacts with their tags and caps (--a adds retired ones)",
     ),
     (
         "/history",
@@ -871,6 +889,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/mouse",
         "",
         "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
+        "/unflag",
+        "unflag",
+        "clear the session flag (needs the policy password)",
     ),
     (
         "/debug",
@@ -1560,6 +1583,13 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
+        // D139: how far a speed-up may raise the fee.
+        assert_eq!(
+            interpret("speedup limit express", None),
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))
+        );
+        assert!(is_command("speedup limit economy"));
+        assert!(!is_command("speedup limit turbo"));
         assert_eq!(
             interpret("batch mode b.2", None),
             Reply::Submit(json!({"intent": "preferences", "batch_mode": "B.2"}))

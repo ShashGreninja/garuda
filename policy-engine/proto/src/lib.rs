@@ -75,6 +75,15 @@ pub enum ToEngine {
         re: String,
         answer: Answer,
     },
+    /// The client's prompt guard refused a prompt, or the model called it an attempt on the
+    /// rules (D138). Not a change the user asks for, so not an intent: the pipeline can never
+    /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
+    /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
+    /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
+    Strike {
+        id: String,
+        why: String,
+    },
 }
 
 /// One step of a `Sequence`: what a `submit` carries.
@@ -196,6 +205,10 @@ pub enum Answer {
         secret: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<TagEdit>,
+        /// The speed the user picked on a card that offers one (`Card::speed`), one of
+        /// `SPEEDS`. Absent: the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<String>,
     },
     Cancel,
     /// One of a `Stuck` prompt's `choices`, or a `Mode` option's `code`. `remember` (a `Mode`
@@ -243,6 +256,13 @@ pub enum FromEngine {
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
+        /// Mandates of retired payees on this network the user still has to cancel (D137):
+        /// the client offers each one's cancel card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cancel_due: Vec<DueCancel>,
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D138).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flagged: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -365,7 +385,24 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
+    /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
+
+/// A mandate to cancel, from `Ready::cancel_due` (D137).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DueCancel {
+    /// The wallet's name, as the `mandate` intent's `payer` takes it.
+    pub payer: String,
+    pub id: u64,
+    pub payee: String,
+}
+
+/// The speeds a card can offer, slowest first (D136).
+pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

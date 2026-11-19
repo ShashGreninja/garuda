@@ -91,6 +91,8 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 
 ## Off-chain quote provider (`offchain/`, from f04_exchangeratefetch)
 
+> **Superseded for the wallet (pipeline D66, policy engine D136):** the engine now answers the `rate` intent itself from Uniswap V3's QuoterV2, so the pipeline no longer needs this provider. It is kept until its owner removes it.
+
 The off-chain quote provider fetches indicative ETH/USDC exchange rates from the Uniswap Trading API. It is a data source only: it does not build, sign or broadcast a transaction.
 
 ### Modules
