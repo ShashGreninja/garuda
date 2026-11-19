@@ -1,0 +1,65 @@
+---
+import { networks } from '../data/catalog';
+---
+
+<section class="picker paper" id="networks" style="--field:#ffb52e">
+  <span class="pick-kicker">Explore the networks</span>
+  <h2 id="pick-name">Ephemery</h2>
+  <div class="picker-body">
+    <div class="pick-note">
+      <span id="pick-status" class="stamp">
+        Available testnet
+      </span>
+      <p id="pick-copy">
+        Test ETH on a network that resets periodically. The wallet checks the
+        current chain ID before it sends.
+      </p>
+      <a class="ticket" href="/networks/ephemery/">
+        Explore network <b aria-hidden="true">↗</b>
+      </a>
+    </div>
+    <div class="dial">
+      <div class="wheel">
+        {networks.map((r, i) => (
+          <a
+            class="dial-item"
+            href={`/networks/${r.slug}/`}
+            data-choice={i}
+            aria-label={`Select ${r.name}`}
+            style={`--slot:${i};--chip:${r.color}`}
+          >
+            <img
+              src={`/assets/${r.coin}.png`}
+              width="100"
+              height="100"
+              alt=""
+              draggable="false"
+            />
+            <span>{r.name}</span>
+          </a>
+        ))}
+      </div>
+      <div class="specimen">
+        <img
+          class=""
+          src="/assets/ephemery.png"
+          width="560"
+          height="560"
+          alt=""
+          draggable="false"
+        />
+      </div>
+    </div>
+    <div class="picker-controls">
+      <em class="scribble">Give it a spin!</em>
+      <div>
+        <button aria-label="Previous network" data-step="-1">
+          ←
+        </button>
+        <button aria-label="Next network" data-step="1">
+          →
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
