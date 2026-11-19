@@ -1,0 +1,20 @@
+---
+const pages = [
+  ['/', 'Home'],
+  ['/about/', 'Our wallet'],
+  ['/networks/', 'Networks'],
+  ['/notes/', 'Field notes'],
+  ['/demo/', 'Try the demo'],
+];
+---
+
+<nav aria-label={Astro.props.label}>
+  {pages.map(([url, label]) => (
+    <a
+      href={url}
+      aria-current={Astro.url.pathname === url ? 'page' : undefined}
+    >
+      {label}
+    </a>
+  ))}
+</nav>
