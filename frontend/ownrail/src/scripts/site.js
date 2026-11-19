@@ -39,7 +39,6 @@ const background = [
   document.querySelector('main'),
   document.querySelector('footer'),
   document.querySelector('.corner'),
-  document.querySelector('.sound'),
   document.querySelector('.skip'),
 ];
 menu.addEventListener('toggle', () => {
@@ -58,37 +57,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-const sound = document.querySelector('.sound');
-let audio;
-let audible = false;
-function chime(hz = 440) {
-  if (!audible || audio?.state !== 'running') return;
-  const tone = audio.createOscillator();
-  const gain = audio.createGain();
-  tone.frequency.setValueAtTime(hz, audio.currentTime);
-  tone.frequency.exponentialRampToValueAtTime(
-    hz * 0.72,
-    audio.currentTime + 0.1,
-  );
-  gain.gain.setValueAtTime(0.045, audio.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.14);
-  tone.connect(gain).connect(audio.destination);
-  tone.start();
-  tone.stop(audio.currentTime + 0.15);
-}
-if (window.AudioContext) {
-  sound.hidden = false;
-  sound.addEventListener('click', async () => {
-    audio ??= new AudioContext();
-    await audio.resume();
-    audible = !audible;
-    sound.textContent = audible ? 'Sound on' : 'Sound off';
-    sound.setAttribute('aria-pressed', String(audible));
-    chime(550);
-  });
-}
 initHero(reduced);
-initCoinTray(reduced, chime);
+initCoinTray(reduced);
 
 const picker = document.querySelector('.picker');
 if (picker) {
@@ -138,7 +108,6 @@ if (picker) {
       );
     }
     index = next;
-    chime(380 + index * 45);
   }
   picker.addEventListener('animationend', (e) => {
     if (e.animationName === 'curtain') picker.classList.remove('wiping');
