@@ -299,8 +299,7 @@ def _page_lines(page):
             pd, pal, pac, ph = prev
             if (d[0] * pd[0] + d[1] * pd[1] < 0.99            # direction changed
                     or abs(across - pac) > 0.5 * min(hgt, ph)  # different baseline
-                    or along < pal - 0.3 * min(hgt, ph)        # jumped back (overprint)
-                    or along - pal > 3.0 * max(hgt, ph)):      # big gap (other column)
+                    or along < pal - 0.3 * min(hgt, ph)):       # jumped back (overprint)
                 close(); cur = None
         if cur is None:
             cur = {"dir": d, "spans": [], "boxes": []}

@@ -61,7 +61,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 ```sh
 (cd policy-engine && cargo build --release)
-uv sync
+uv sync --extra cpu
 sudo policy-engine/scripts/setup-engine-user.sh --mode dev      # or --mode setgid
 ```
 

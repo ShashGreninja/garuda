@@ -931,3 +931,8 @@ The pipeline writes either a name or an address into `payee`:
 - **Result codes:** `unsupported` for an unpinned or disabled asset or another network, `bad_request` for the same asset twice or too many decimals, `refused` for no usable pool, a tier spread, or an RPC failure. No new code.
 - **Shared files:** only `lib.rs` changed (two `mod` lines). `types.rs` and `main.rs` are untouched; `ReadRequest::Rate` already carried `amount`.
 - **Changes the contract:** `rate`'s `amount` default is a fixed size, not 1 (PIPELINE-OUTPUT 3.5). The pipeline's reply to the new `data` shape is pipeline D66.
+
+### D144. Setup offers optional CUDA for the injection classifier (`MVP_fix_1`) (2026-11-17)
+
+- **Choice:** `setup-engine-user.sh` asks whether to install CUDA-enabled PyTorch for the injection classifier. Declining selects CPU-only PyTorch. In `dev` mode it syncs the checkout's `.venv`; in `setgid` mode it installs the selected extra in `/opt/ef-pipeline`. The Anvil demo uses CPU-only PyTorch.
+- **Reason:** CUDA dependencies are large and unnecessary on machines without a supported NVIDIA GPU; keep that download opt-in.

@@ -355,3 +355,8 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Nothing else changes here:** the rate is produced and trusted by the engine (policy engine D136), shown to the user, and never fed back to a model: it travels the same relay-query route as other reads (`pipeline/engine/client.py`). The engine's payload field is `effective_rate`, not `rate`.
 - **`offchain/rates.py` is superseded** by the engine's `rates.rs` for the wallet. It stays until its owner removes it; it still uses the Trading API, an API key and the field name `rate`.
 - **Why:** the planner should offer `rate` now that it works, and a request the engine would refuse should fail at the model first.
+
+### D68. CPU PyTorch is the default; CUDA is opt-in (`MVP_fix_1`) (2026-11-17)
+
+- **Choice:** `torch` is an optional `cpu` or `cuda` extra. Setup and demo install the CPU wheel by default; `setup-engine-user.sh` asks whether to use the CUDA wheel. The classifier continues to choose CUDA only when `torch.cuda.is_available()`.
+- **Reason:** most users do not have an NVIDIA GPU, and CUDA packages add a large download; CPU inference remains supported.

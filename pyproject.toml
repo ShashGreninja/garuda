@@ -32,9 +32,12 @@ dependencies = [
     "python-docx>=1.2.0",
     "sentencepiece>=0.2.1",
     "tldextract>=5.4.0",
-    "torch>=2.9",
     "transformers>=4.57",
 ]
+
+[project.optional-dependencies]
+cpu = ["torch>=2.9"]
+cuda = ["torch>=2.9"]
 
 [build-system]
 requires = ["hatchling"]
@@ -49,6 +52,23 @@ packages = ["pipeline"]
 # `uv sync` installs `pipeline` into .venv, so the wallet can run `.venv/bin/python -I -m pipeline.serve`
 # from any directory (-I leaves the cwd off sys.path).
 package = true
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu128", extra = "cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["pipeline/tests"]

@@ -13,10 +13,9 @@ How (unchanged):
    OVERLAP_LINES (the last chunk is aligned to the end, so no short leftover chunk).
 2. Each chunk (lines joined by newlines, wallet addresses replaced by "[wallet]" as in
    training) is scored by the model: the probability of the INJECTION label.
-3. In a chunk scoring >= THRESHOLD the responsible lines are found: each line is scored by
-   how much the chunk's score drops without it, then lines are removed in that order until
-   the chunk falls below THRESHOLD. Those lines are flagged. If MAX_PICK lines are not
-   enough, every line of the chunk is flagged (W).
+3. In a chunk scoring >= THRESHOLD, it recursively scores its two halves. If exactly one
+   half is above threshold, it keeps splitting that half. If both or neither are above
+   threshold, it flags the current segment as ambiguous (W).
 """
 from __future__ import annotations
 
@@ -32,7 +31,6 @@ from .model_dir import MODEL_DIR
 CHUNK_LINES = 40            # the model was trained on up to 40 consecutive lines
 OVERLAP_LINES = 10          # lines shared by two neighbouring chunks
 THRESHOLD = 0.5             # chunk score at or above this = injection (model card)
-MAX_PICK = 8                # most lines blamed in one chunk before blaming all of it
 INJECTION_DELTA = 1000.0
 MAX_TOKENS, TOKEN_STRIDE = 1024, 256   # long chunks: overlapping token windows, max score
 
@@ -103,18 +101,25 @@ def chunks(n: int, size: int = CHUNK_LINES, overlap: int = OVERLAP_LINES) -> lis
 
 
 def _blame(texts: list[str], score: Scorer, threshold: float) -> tuple[set[int], bool]:
-    """Indexes (within the chunk) of the lines that make it score >= threshold, and whether
-    the whole chunk had to be blamed."""
-    if len(texts) == 1:
-        return {0}, False
-    without = score(["\n".join(t for j, t in enumerate(texts) if j != k) for k in range(len(texts))])
-    removed: set[int] = set()
-    for k in sorted(range(len(texts)), key=lambda k: without[k])[:MAX_PICK]:
-        removed.add(k)
-        rest = "\n".join(t for j, t in enumerate(texts) if j not in removed)
-        if not rest.strip() or score([rest])[0] < threshold:
-            return removed, False
-    return set(range(len(texts))), True
+    """Recursively narrow a flagged chunk; return local line indexes and ambiguity."""
+    def isolate(indexes: list[int]) -> tuple[set[int], bool]:
+        if len(indexes) == 1:
+            return {indexes[0]}, False
+        middle = len(indexes) // 2
+        left, right = indexes[:middle], indexes[middle:]
+        candidates = ["\n".join(texts[i] for i in half) for half in (left, right)]
+        probabilities = score(candidates)
+        left_detected = float(probabilities[0]) >= threshold
+        right_detected = float(probabilities[1]) >= threshold
+
+        # A single positive half localizes the signal. If both or neither are
+        # positive, the split did not isolate it, so conservatively blame this
+        # entire segment (the model may depend on context across the split).
+        if left_detected == right_detected:
+            return set(indexes), True
+        return isolate(left if left_detected else right)
+
+    return isolate(list(range(len(texts))))
 
 
 @dataclass
