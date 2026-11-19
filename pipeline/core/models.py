@@ -104,6 +104,9 @@ def _remote(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout:
     extra = {}
     if urlsplit(ep.base_url).hostname == "openrouter.ai":
         extra["extra_body"] = {"provider": {"data_collection": "deny"}}
+    if urlsplit(ep.base_url).hostname == "api.groq.com" and role == "pllm":
+        # Groq counts the requested completion against its per-minute token budget.
+        extra["max_tokens"] = 2048
     return ChatOpenAI(
         model=ref.model,
         api_key=ep.key if ep.key.get_secret_value() else SecretStr("none"),   # local servers take any key
@@ -127,7 +130,9 @@ def describe(exc: Exception) -> str:
     code = getattr(exc, "status_code", None)
     if isinstance(code, int):
         return {401: "the key was refused (HTTP 401)", 403: "access denied (HTTP 403)",
-                404: "model or endpoint not found (HTTP 404)", 429: "rate limited (HTTP 429)"}.get(code, f"HTTP {code}")
+                404: "model or endpoint not found (HTTP 404)",
+                413: "request exceeds the provider's size limit (HTTP 413); try a new conversation or a model with a higher limit",
+                429: "rate limited (HTTP 429)"}.get(code, f"HTTP {code}")
     name = type(exc).__name__
     if isinstance(exc, TimeoutError) or "Timeout" in name:
         return "timed out"
@@ -202,7 +207,20 @@ class ModelGateway(PhaseEmitter):
             raise _Failed(describe(exc)) from None
         for attempt in range(2):
             try:
-                reply = llm.invoke(convo)
+                try:
+                    reply = llm.invoke(convo)
+                except Exception as exc:
+                    if not (remote and role == "pllm" and getattr(exc, "status_code", None) == 413):
+                        raise
+                    from ..pllm.planner import compact_prompt
+
+                    compact = compact_prompt(system)
+                    if compact == system:
+                        raise
+                    system = compact
+                    compact_text = compact + SCHEMA_INSTRUCTION + json.dumps(schema, separators=(",", ":"))
+                    convo[0] = SystemMessage(_m(mask, compact_text))
+                    reply = llm.invoke(convo)
             except Exception as exc:  # noqa: BLE001 - network, auth, rate limit, provider errors
                 log.warning("model call failed role=%s backend=%s error=%s", role, ref.backend, type(exc).__name__)
                 raise _Failed(describe(exc)) from None

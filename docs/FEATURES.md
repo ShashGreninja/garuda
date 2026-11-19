@@ -81,6 +81,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 ## Rates and swaps
 
+In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D136) |

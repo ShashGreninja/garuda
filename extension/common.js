@@ -153,6 +153,7 @@ const CODE_WORDS = {
 
 function codeWords(m) {
     let text = CODE_WORDS[m.code] || "The wallet refused this. Nothing was sent.";
+    if (m.code === "unsupported" && m.data?.intent === "rate") return "Exchange rate unavailable.";
     if (m.code === "unsupported" && m.data && m.data.intent) text = `"${m.data.intent}" isn't built yet.`;
     return text;
 }

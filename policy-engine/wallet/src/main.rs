@@ -204,6 +204,7 @@ enum Kind {
     Responses,
     /// A `status` read intent.
     Status,
+    Rate,
     /// Shown as indented JSON (`context`, `recent`).
     Json,
     Submit,
@@ -2133,6 +2134,7 @@ impl App {
                 Kind::Log(request["limit"].as_u64().and_then(|n| limit_of(n as u32)))
             }
             Some("status") => Kind::Status,
+            Some("rate") => Kind::Rate,
             _ => Kind::Submit,
         };
         self.say(Who::Debug, format!("pipeline output: {}", shown(&request)));
@@ -2603,6 +2605,7 @@ impl App {
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
+            Some(Kind::Rate) => wallet(show_rate(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
             Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
@@ -5313,6 +5316,20 @@ fn show_tags(data: &Value) -> (Who, String) {
 }
 
 /// What each step of a sequence did.
+fn show_rate(data: &Value) -> String {
+    let field = |key: &str| data[key].as_str().unwrap_or("?");
+    let base = field("base");
+    let quote = field("quote");
+    format!(
+        "{} {base} ≈ {} {quote}\nEffective rate: {} {quote} per {base}\n{} · {}",
+        field("amount_in"),
+        field("amount_out"),
+        field("effective_rate"),
+        field("source"),
+        field("fetched_at")
+    )
+}
+
 fn show_steps(steps: &Value) -> String {
     steps
         .as_array()
@@ -5328,6 +5345,9 @@ fn show_steps(steps: &Value) -> String {
             );
             if let Some(txs) = s["data"].get("txs") {
                 line += &format!("\n{}", show_txs(txs));
+            }
+            if s["data"]["effective_rate"].is_string() {
+                line += &format!("\n{}", show_rate(&s["data"]));
             }
             line
         })

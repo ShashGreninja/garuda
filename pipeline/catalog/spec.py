@@ -250,12 +250,16 @@ SCHEMA_TYPES = {
 }
 
 
-def render(available_only: bool = True) -> str:
+def render(available_only: bool = True, *, compact: bool = False) -> str:
     """The catalog as the P-LLM reads it."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
         out.append(f"- {s.name} ({s.kind}){note}: {s.summary}")
+        if compact:
+            out.append("    " + ", ".join(
+                f.name + ("[]" if f.many else "") + ("" if f.required else "?") for f in s.fields))
+            continue
         for f in s.fields:
             opt = "" if f.required else " (optional)"
             lst = " [list]" if f.many else ""

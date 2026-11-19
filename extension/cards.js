@@ -2,6 +2,7 @@
    the assistant, and nothing says a payment is approved, signed or sent unless the engine's `done` says so. */
 
 function resultCard(m) {
+    if (m.data && typeof m.data.effective_rate === "string") return rateCard(m.data);
     const txs = m.data && Array.isArray(m.data.txs) ? m.data.txs : null;
     const net = state.ready && state.ready.network;
     const c = engineCard(txs ? "Payment result" : "Done", chip(txs ? statusWord(txs) : "Done", txs ? statusKind(txs) : "ok"));
@@ -23,6 +24,17 @@ function resultCard(m) {
     return c;
 }
 
+function rateCard(d) {
+    const c = engineCard("Indicative exchange rate");
+    c.body.append(
+        row("Quote", `${d.amount_in} ${d.base} ≈ ${d.amount_out} ${d.quote}`),
+        row("Effective rate", `${d.effective_rate} ${d.quote} per ${d.base}`),
+        row("Source", d.source),
+        row("Fetched", d.fetched_at)
+    );
+    return c;
+}
+
 /** A sequence's steps, as the engine answered each one (ENGINE-SOCKET `sequence`). */
 function stepLines(body, steps) {
     const net = state.ready && state.ready.network;
@@ -30,6 +42,7 @@ function stepLines(body, steps) {
         const line = el("div", "line");
         line.append(chip(`Step ${i + 1}`, st.ok ? "ok" : "bad"), document.createTextNode(" " + (st.message || st.code || "")));
         body.append(line);
+        if (st.ok && st.data && typeof st.data.effective_rate === "string") body.append(rateCard(st.data).card);
         const txs = st.data && Array.isArray(st.data.txs) ? st.data.txs : [];
         for (const t of txs) if (t.tx_hash) body.append(txRow(t.tx_hash, net));
     });

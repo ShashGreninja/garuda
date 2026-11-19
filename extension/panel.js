@@ -455,6 +455,7 @@ function addDone(m) {
     else if (m.ok && show === "history") c = historyCard(m.data);
     else if (m.ok && show === "activity") c = activityCard(m.data);
     else if (m.ok && show === "insight") c = insightCard(m.data);
+    else if (m.ok && show === "rate") c = rateCard(m.data);
     else if (m.ok && show.startsWith("q:")) c = queryCard(show.slice(2), m.data);
     else if (m.ok) c = resultCard(m);
     else c = errorCard(m);
