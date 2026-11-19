@@ -364,3 +364,68 @@ select:focus, input[type=password]:focus, .field-input:focus { border-color: var
 .net-group[data-open="true"] .net-sub, .net-group:hover .net-sub, .net-group:focus-within .net-sub { display: block; }
 .net-row svg { transform: rotate(-90deg); }
 
+
+/* Ownrail visual theme for the panel and approval window. */
+@font-face { font-family: Bricolage; src: url("fonts/BricolageGrotesque-Regular.ttf"); font-display: swap; }
+@font-face { font-family: Bricolage; src: url("fonts/BricolageGrotesque-Bold.ttf"); font-weight: 700; font-display: swap; }
+@font-face { font-family: Shoulders; src: url("fonts/BigShoulders-Bold.ttf"); font-weight: 700; font-display: swap; }
+:root {
+    --sans: Bricolage, system-ui, sans-serif;
+    --r-lg: 6px; --r-md: 4px; --r-sm: 3px;
+    --bg: #f3efdf; --surface: #fffdf3; --surface-2: #e9e6d4; --surface-3: #dedec6;
+    --line: #cfcfbb; --line-strong: #abae97;
+    --ink: #103e2a; --ink-2: #284b38; --muted: #56664f;
+    --accent: #185433; --accent-hover: #0d4027; --accent-ink: #fffdf3;
+    --accent-soft: #e2efcb; --accent-line: #a5bd83;
+    --shadow-sm: none;
+}
+:root[data-theme="dark"] {
+    --bg: #112219; --surface: #192e22; --surface-2: #233b2b; --surface-3: #304635;
+    --line: #405442; --line-strong: #62745e;
+    --ink: #f8f5e5; --ink-2: #e0e6d4; --muted: #b6c3ac;
+    --accent: #c5ef56; --accent-hover: #dcff82; --accent-ink: #13321e;
+    --accent-soft: #344826; --accent-line: #647b43;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+    --bg: #112219; --surface: #192e22; --surface-2: #233b2b; --surface-3: #304635;
+    --line: #405442; --line-strong: #62745e;
+    --ink: #f8f5e5; --ink-2: #e0e6d4; --muted: #b6c3ac;
+    --accent: #c5ef56; --accent-hover: #dcff82; --accent-ink: #13321e;
+    --accent-soft: #344826; --accent-line: #647b43;
+}
+}
+.app, .menu, body.win { background: var(--bg); }
+.top, .win-head {
+    background: #c7ef51 url("icons/paper.png") center / 540px;
+    background-blend-mode: multiply;
+    color: #113b28; border-bottom: 2px solid #113b28; backdrop-filter: none;
+}
+.top .icon-btn, .win-head .timer { color: #244632; }
+.top .icon-btn:is(:hover, [aria-expanded="true"]) { background: #dbf69c; color: #113b28; }
+.top :focus-visible { outline-color: #113b28; }
+.brand-name, .welcome h2, .win-head h1, .menu h2 {
+    font-family: Shoulders, var(--sans); font-weight: 700;
+    text-transform: uppercase; letter-spacing: -.015em;
+}
+.brand-name { color: inherit; font-size: 20px; line-height: 1; }
+.brand-title { font-size: 12px; }
+.brand svg, .welcome-mark { background: url("icons/ether.png") center / contain no-repeat; }
+.brand svg use, .welcome-mark use { display: none; }
+.brand svg { width: 31px; height: 31px; }
+.welcome {
+    padding: 16px; background: var(--surface);
+    border-top: 3px solid var(--ink); border-bottom: 1px dashed var(--line-strong);
+}
+.welcome-mark { width: 60px; height: 60px; transform: rotate(-9deg); }
+.welcome h2 { font-size: 30px; line-height: 1.06; }
+.suggest button { min-height: 40px; }
+.win-head h1 { font-size: 23px; }
+.engine .card-foot { border-top-style: dashed; }
+.send { border-radius: 50%; }
+.needs .btn { background: var(--warn-soft); color: var(--warn); }
+.btn.danger.solid { background: var(--bad-soft); color: var(--bad); }
+/* Keep the first action distinct when the welcome sheet has five choices. */
+.suggest button:first-child { grid-column: 1 / -1; justify-content: flex-start; }
+.avatar { background: url("icons/ether.png") center / contain no-repeat; }
+.avatar use { display: none; }
