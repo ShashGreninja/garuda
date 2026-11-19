@@ -7,7 +7,7 @@ It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 ## How it works
 
 ```
- you ──▶ wallet (TUI) ──▶ mock: simple commands
+ you ──▶ wallet (TUI) ──▶ /commands: the wallet's parser
              │
              ├──stdin/stdout──▶ pipeline (Python, sandboxed child)
              │                    P-LLM plans · Q-LLM reads files and pages
@@ -20,7 +20,7 @@ It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 
 | Part | What it does |
 |---|---|
-| `wallet` | The only front end. A rule-based mock answers simple commands such as `pay rahul 0.01`. Everything else goes to the pipeline. |
+| `wallet` | The only front end. A command that starts with `/`, such as `/pay rahul 0.01`, runs in the wallet itself. Anything else you type goes to the pipeline. |
 | The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. The wallet starts the pipeline as a child process under Landlock, so it can write only to a private session folder and connect only to port 443 and the local model's port. It never sees the engine socket, a prompt or a password. |
 | The policy engine | Runs as a daemon under its own OS user. It resolves names from your payer and payee lists, enforces per-payment and weekly caps (going over one needs the policy password), and asks you through the wallet. The key is decrypted only inside its signing call and wiped when the call returns. |
 
@@ -28,12 +28,14 @@ The model output is untrusted from start to finish, and the approval card never 
 
 ## Models
 
-The pipeline uses two models, and you choose each one the first time the wallet starts:
+The pipeline uses two models. The Planner (P-LLM) works out what each message asks for. The Extractor (Q-LLM) reads attached files and web pages. You choose both in the wallet's Preferences card (F6).
 
-- **Local:** an Ollama model on this machine.
-- **Remote:** any OpenAI-compatible endpoint, OpenRouter by default, with your own API key.
+For each model, set:
 
-Each can have a fallback for when it fails. Before a model goes remote, the wallet asks you to allow it, and names and addresses are masked before every remote call. The status line shows both models and turns red when either may go remote. After model setup, the wallet walks you through adding your wallets, payees, caps and network. `model` and `setup models` change the choice later.
+- Provider: `ollama` for a model on this machine, or `groq`, `openai`, `openrouter` or `custom` (any OpenAI-compatible URL) for a remote one.
+- Model and API key: type them in the card. The key is saved to `~/.config/wallet/<provider>.key`, or read from the provider's env var.
+
+The Extractor can use the Planner's settings or its own. A remote provider receives your prompts, with names and addresses masked first. The status line shows both models and turns red when one of them is remote. Until both models can run, Home shows a Getting started list that begins with the models. Only `/` commands work until then. After that, the wallet walks you through adding your wallets, payees, caps and network.
 
 ## Try it
 
@@ -43,7 +45,7 @@ You need Linux, Rust, [Foundry](https://getfoundry.sh) and [uv](https://docs.ast
 policy-engine/scripts/demo.sh
 ```
 
-This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, the wallet still works with the mock alone.
+This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, `/` commands still work.
 
 To send one real payment on Sepolia from a funded Foundry keystore:
 

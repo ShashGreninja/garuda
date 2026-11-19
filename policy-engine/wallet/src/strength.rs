@@ -53,8 +53,8 @@ pub fn rules(p: &str) -> Vec<Rule> {
     let n = p.chars().count();
     vec![
         Rule {
-            text: "At least 8 characters (12 or more is better)",
-            met: n >= 8,
+            text: "At least 4 characters (12 or more is better)",
+            met: n >= engine_proto::MIN_POLICY_PASSWORD,
         },
         Rule {
             text: "Upper and lower case letters",
@@ -119,6 +119,10 @@ mod tests {
         assert_eq!(strength("Abcdefgh123!"), Strength::Strong);
         assert_eq!(meter(Strength::Fair), "████░░░░ Fair");
         let met: Vec<bool> = rules("Ab1!").iter().map(|r| r.met).collect();
-        assert_eq!(met, [false, true, true, true, true]);
+        assert_eq!(met, [true, true, true, true, true]);
+        assert!(
+            !rules("Ab1").first().unwrap().met,
+            "under the engine's floor"
+        );
     }
 }

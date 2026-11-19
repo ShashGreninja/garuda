@@ -187,6 +187,62 @@ pub struct Home<'a> {
     /// The latest chat lines.
     pub chat: Vec<Line<'static>>,
     pub now: u64,
+    /// `getting_started`: drawn on top while any item is left.
+    pub start: Vec<(bool, String)>,
+}
+
+/// The Getting started list (D136): each step, whether it is done, and how to do it. Fixed
+/// text, no model involved. `models`: why the models can't run yet; `ready`: the engine's
+/// last `ready`; `directory`: `query directory` (Null while reads are off, so payees aren't
+/// listed).
+pub fn getting_started(
+    models: Result<(), String>,
+    ready: Option<&Value>,
+    directory: &Value,
+) -> Vec<(bool, String)> {
+    let mut out = vec![match models {
+        Ok(()) => (true, "Models: set (F6 to change)".to_string()),
+        Err(e) => (
+            false,
+            format!(
+                "Models ({e}): F6 → Planner: ←/→ picks the provider, Enter types the model and \
+                 API key. Until then, /help lists the commands you can type."
+            ),
+        ),
+    }];
+    let Some(r) = ready else { return out };
+    out.push(if r["password_set"] == true {
+        (true, "Policy password: set".into())
+    } else {
+        (
+            false,
+            "Policy password: set it in another terminal with `policy-engine password set` \
+             (`onboard` shows the exact command)"
+                .into(),
+        )
+    });
+    out.push(if r["payers"].as_array().is_some_and(|p| !p.is_empty()) {
+        (true, "A wallet: added".into())
+    } else {
+        (
+            false,
+            "A wallet: `add wallet <name> <keystore file>` (make one with `cast wallet new`)"
+                .into(),
+        )
+    });
+    if let Some(p) = directory["payees"].as_array() {
+        out.push(if p.is_empty() {
+            (
+                false,
+                "Payees: say who you pay, e.g. `alice is 0x…` or `bob is bob.eth`".into(),
+            )
+        } else {
+            (true, "Payees: saved".into())
+        });
+    }
+    let net = r["network"].as_str().unwrap_or("?");
+    out.push((true, format!("Network: {net} (`use <network>` to switch)")));
+    out
 }
 
 fn tile<'a>(title: &'a str, lines: Vec<Line<'a>>) -> Paragraph<'a> {
@@ -251,6 +307,29 @@ fn dim(text: impl Into<String>) -> Line<'static> {
 
 /// Draws Home and returns the boxes it drew, for the mouse to select within.
 pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
+    let area = if h.start.iter().all(|(done, _)| *done) {
+        area
+    } else {
+        let lines: Vec<Line> = (h.start.iter())
+            .map(|(done, text)| {
+                let (mark, colour) = if *done {
+                    ("✓ ", Color::Green)
+                } else {
+                    ("✗ ", Color::Red)
+                };
+                Line::from(vec![
+                    Span::styled(mark, Style::new().fg(colour)),
+                    Span::raw(text.clone()),
+                ])
+            })
+            .collect();
+        // Room for each item, and for one wrapped line each on a narrow screen.
+        let rows = (2 * lines.len() as u16 + 2).min(area.height / 2);
+        let [top, rest] =
+            Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(area);
+        f.render_widget(tile("Getting started", lines), top);
+        rest
+    };
     let [tiles, charts, lists, chat] = Layout::vertical([
         Constraint::Length(5),
         Constraint::Length(8),
@@ -424,6 +503,28 @@ mod tests {
     }
 
     #[test]
+    fn getting_started_lists_what_is_left() {
+        let fresh = json!({"password_set": false, "payers": [], "network": "sepolia"});
+        let l = getting_started(
+            Err("no openrouter API key".into()),
+            Some(&fresh),
+            &Value::Null,
+        );
+        assert_eq!(
+            l.iter().map(|x| x.0).collect::<Vec<_>>(),
+            [false, false, false, true]
+        );
+        assert!(l[0].1.contains("no openrouter API key") && l[0].1.contains("F6"));
+        assert!(l[3].1.contains("sepolia"));
+        let set = json!({"password_set": true, "payers": ["savings"], "network": "anvil"});
+        let l = getting_started(Ok(()), Some(&set), &json!({"payees": [{"name": "alice"}]}));
+        assert!(l.iter().all(|x| x.0), "{l:?}");
+        let l = getting_started(Ok(()), Some(&set), &json!({"payees": []}));
+        assert!(!l[3].0, "no payees yet");
+        assert_eq!(getting_started(Ok(()), None, &Value::Null).len(), 1);
+    }
+
+    #[test]
     fn home_draws_with_and_without_reads() {
         let stats = json!({"rows": [[1, 10_000_000, 3, 50_000_000, 20_000_000]]});
         let mandates = json!({"mandates": [{"id": 1000001, "payee": "vinay", "amount_eth": "0.01",
@@ -443,6 +544,7 @@ mod tests {
                 mandates: &mandates,
                 chat: vec![],
                 now: NOW,
+                start: vec![],
             };
             t.draw(|f| {
                 draw(f, f.area(), &h);

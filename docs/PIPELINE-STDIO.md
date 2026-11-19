@@ -2,7 +2,7 @@
 
 The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
 
-Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The wallet's settings file, model wizard and `model` commands (policy engine D111) and the onboarding `hint` (D112) are built on `MVP04`.
+Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The onboarding `hint` (policy engine D112) is built on `MVP04`; the wallet's model settings are picked in its Preferences card (D136, `MVP-model-selection-fix`).
 
 ## 1. Process
 
@@ -11,7 +11,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME` and `TMPDIR` (both the session dir below), and the variables in section 6 |
 | Sandbox | Landlock applied by the wallet before `exec` (section 6). The child calls `prctl(PR_SET_DUMPABLE, 0)` as its first statement, so no other process of the user can attach to it |
 | Session dir | The wallet makes a private `0700` temp dir per run and passes it as `TMPDIR`. Attached files are copied into it before `attach` names them; it is the only place the child may write |
-| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so, falls back to the mock, and restarts it on the next message that needs it |
+| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so and restarts it on the next message (policy engine D137); the message it was working on is not re-run |
 | stderr | Logs only. The wallet writes it to `$TMPDIR/pipeline.log`, never to the screen |
 | Order | One `turn`, `attach`, `ping` or `config` at a time. The wallet sends the next only after the current one's final answer (`reply`, `attached`, `pong`, `ok` or `error`) |
 
@@ -61,7 +61,7 @@ Parsed by the wallet's `reply.rs` (`parse`), the same shapes the removed Groq st
 |---|---|
 | `{"chat": "<text>"}` | `Reply::Chat`; shown labelled as the assistant (model text, never on a card) |
 | `{"blocked": "<why>"}` | `Reply::Blocked`; the request is refused: a security warning with the reason (cut to 200 characters) and one strike (policy engine D118) |
-| `{"intent": "preference", "name": n, "value": v}` | `Reply::Pref`; only opens the Preferences card with `v` staged, and the user applies it with Enter (policy engine D129, D130). `n` is one of `default_wallet`, `batch_mode`, `recurring_method`, `watchdog`, `reads`, `planner_model`, `extractor_model`; `v` is at most 64 characters with no `://` or control characters. Never inside `steps` or a `plan`; never sent to the engine |
+| `{"intent": "preference", "name": n, "value": v}` | `Reply::Pref`; only opens the Preferences card with `v` staged, and the user applies it with Enter (policy engine D129, D130). `n` is one of `default_wallet`, `batch_mode`, `recurring_method`, `watchdog`, `reads`, `planner_provider`, `extractor_provider`, `planner_model`, `extractor_model`; `v` is at most 64 characters with no `://` or control characters. Never inside `steps` or a `plan`; never sent to the engine |
 | a single request object (`{"intent": ...}`) | `Reply::Submit` |
 | `{"steps": [request, ...]}` | `Reply::Sequence` (dependent requests, one engine lock) |
 | `{"plan": [item, ...]}` | `Reply::Plan`; an item is a request or `{"if": {"read": "balance", "wallet": w} \| {"read": "weekly_left", "payee": p} \| {"read": "sql", "sql": s}, plus "op", "value"}, "then": [items], "else": [items]}`. The wallet reads the value and runs one branch (pipeline D50); the value never goes back to the pipeline |
@@ -70,7 +70,7 @@ Requests arrive as the release gate built them: `requested_at` and meta set, nam
 
 ## 5. `config`: model settings
 
-Written by the wallet from the user's model settings (`~/.config/wallet/models.json`, `0600`, policy engine D111), so the child reads no files from the user's home. Only the endpoints a role uses are sent. The file's `remote_ok` (the roles the user allowed to go remote) is not part of `config`.
+Written by the wallet from the user's model settings (`~/.config/wallet/models.json` plus one `<provider>.key` per provider or the provider's env var, all `0600`, policy engine D136), so the child reads no files from the user's home. Each role is a provider (`groq`, `openai`, `openrouter`, `custom`: a `remote` endpoint named after it, `custom-planner` / `custom-extractor` for custom; `ollama`: `local`) and a model. The wallet always sends `fallback: null` and `on_fail: "off"`, so it never sees a `ui` `fallback` or sends `ping` today; both stay in the protocol.
 
 ```json
 {
@@ -94,7 +94,7 @@ Written by the wallet from the user's model settings (`~/.config/wallet/models.j
 | `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |
 | defaults | `fallback` null, `on_fail` `off`, `local` `http://127.0.0.1:11434` / 60 s |
-| remote consent | The wallet sends a `remote` role only after the user confirmed it once (ENGINE-SOCKET section 4); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
+| remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
 
