@@ -11,6 +11,7 @@ pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod graphql;
 pub mod indexer;
 pub mod net;
 pub mod pay;
@@ -572,14 +573,14 @@ fn refresh_chain(ctx: &Ctx) {
     {
         return;
     }
-    let ix = match indexer::Indexer::from_env() {
+    let ix = match indexer::connect() {
         Ok(ix) => ix,
         Err(e) => return eprintln!("chain sync skipped: {e:#}"),
     };
     let wallets: Vec<_> = (data.payers.iter())
         .map(|p| (p.name.clone(), p.address))
         .collect();
-    if let Err(e) = activity::sync(&ix, &ctx.net, &data, &wallets, &ctx.db_path, true) {
+    if let Err(e) = activity::sync(&*ix, &ctx.net, &data, &wallets, &ctx.db_path, true) {
         SYNC_FAILED_AT.store(now, Ordering::Relaxed);
         eprintln!("chain sync: {e:#} (not retried for {SYNC_RETRY_SECS} s)");
     }
@@ -624,10 +625,10 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             limit,
         } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
-            let ix = indexer::Indexer::from_env()
-                .map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
+            let ix =
+                indexer::connect().map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
             activity::answer(
-                &ix,
+                &*ix,
                 &ctx.net,
                 &data,
                 &ctx.db_path,

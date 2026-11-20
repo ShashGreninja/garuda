@@ -250,6 +250,8 @@ The engine also saves these transfers in its history database, in the `chain_tra
 
 The data comes from the Ephemery indexer at `https://rpc.tanishq.fyi/apps/indexer/`, which is behind Cloudflare Access. The daemon needs a service token in `CF_ID` and `CF_SECRET`. The indexer's API manual calls them `CF_CLIENT_ID` and `CF_CLIENT_SECRET`, and those names work too. Under systemd, put both lines in `/etc/policy-engine/env` and restart the daemon. With `scripts/demo.sh`, export them before running it. `POLICY_INDEXER_URL` replaces the URL and must be `https://`. On the indexer's own host, `http://127.0.0.1:9301` works too, with no token. With no token or a wrong one, `activity` answers `indexer_unavailable`. Do not commit the token.
 
+The same indexer also answers GraphQL at `https://rpc.tanishq.fyi/apps/graphql/`. To read through it instead of JSON-RPC, set `POLICY_INDEXER_API=graphql` in the daemon's environment. Without it the engine uses JSON-RPC (`jsonrpc`). The GraphQL endpoint takes the same `CF_ID` and `CF_SECRET`. `POLICY_INDEXER_GRAPHQL_URL` replaces its URL, with the same rules as `POLICY_INDEXER_URL`. Either way you get the same transfers in the history.
+
 ```sh
 export CF_ID=<client id> CF_SECRET=<client secret>
 KEYSTORE=~/.foundry/keystores/savings scripts/demo.sh ephemery

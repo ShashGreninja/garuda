@@ -327,3 +327,68 @@ activity = call_indexer("idx_addressActivity", [
 ])
 print(activity["items"])
 ```
+
+---
+
+## 12. GraphQL endpoint
+
+> **URL:** `https://rpc.tanishq.fyi/apps/graphql/` (`POST`, `{"query", "variables"}`; a browser `GET` shows a GraphiQL page)  
+> **Auth:** the same Cloudflare Access service token as above. Without it the answer is a 302 to the Access login page.  
+> **Engine use:** the GraphQL backend (`daemon/graphql.rs`, D153), picked with `POLICY_INDEXER_API=graphql`; JSON-RPC stays the default. Read from the live schema by introspection on 2026-11-20 (schema version 3, chain ID 39438166).
+
+The same database as the JSON-RPC methods. Queries only: no mutations, no subscriptions.
+
+### Conventions
+* **Scalars:** `Address` (0x hex; any case in, EIP-55 checksummed out), `Hash` (32 bytes, 0x hex), `Wei` (exact decimal string).
+* **Paging:** `first` (1 to 1000) and `after`; every connection has `items` and `pageInfo { nextCursor hasNextPage }`. Cursors look like `"4816:0"` (block, position).
+* **`Range` input:** `fromBlock`, `toBlock`, `fromTime`, `toTime`, `windowSecs`, `finality` (`LATEST`, `SAFE`, `FINALIZED`). Block bounds and time bounds can't be mixed. Omitted: the whole indexed chain.
+* **Enums are upper case:** `Order` `ASC`/`DESC`; `Direction` `IN`/`OUT`/`ANY`; `ActivityKind` `TX`/`TOKEN`/`WITHDRAWAL`/`CREATED`; `StatusFilter` `SUCCESS`/`FAILED`/`ANY`; `TokenKind` `ERC20`/`ERC721`.
+* **Errors:** always HTTP 200. `errors[]` with `message`, `path` and `extensions.code` (`BAD_INPUT` for a bad argument, none for a query the schema rejects), **next to a partial `data`**, e.g. `{"data":{"account":null},"errors":[{"message":"limit must be between 1 and 1000",...}]}`. A client must treat any error as a failure.
+* **No batching:** an array of queries is refused (`UnsupportedBatch`); several root fields with aliases in one query work.
+
+### Root fields
+| Field | Returns |
+| :--- | :--- |
+| `account(address)` | `Account` (any address, wallet or contract) |
+| `transaction(hash)` | `Transaction` or null |
+| `block(number \| at)` | `Block` by number, or the last block at or before a Unix time |
+| `token(address)` | `Token` (`info`, `transfers`, `balanceOf`) |
+| `pair(from, to)` | `Pair`: `forward` and `reverse` stats, `transactions` |
+| `network` | `daily`, `topAccounts`, `topTokens`, `newContracts`, `gasPriceStats`, `mostExpensiveTransaction`, `stats` |
+| `syncStatus` | `chainId indexedBlock nodeHead safeBlock finalizedBlock blocksBehind backfillDone secondsSinceLastBlock lastReorg { at depth forkBlock }` |
+
+### `Account` fields (and their JSON-RPC method)
+| Field | JSON-RPC |
+| :--- | :--- |
+| `summary` | `idx_addressSummary` |
+| `activity(range, direction, kinds, status, counterparty, token, minValueWei, first, after, order)` | `idx_addressActivity` |
+| `txCount(range)` | `idx_txCount` |
+| `daily(days, fromTime, toTime, fillEmpty)` | `idx_addressDaily` |
+| `counterparties(direction: Flow, sort, first, after)` | `idx_counterparties` |
+| `spent(to, includeFees, range)` / `received(from, includeWithdrawals, range)` | `idx_spent` / `idx_received` |
+| `spendByCounterparty(range, first, after)` | `idx_spendByCounterparty` |
+| `wouldExceed(capWei, amountWei, to, range)` | `idx_wouldExceed` (default window 7 days) |
+| `hasSentTo(to)` | `idx_hasSentTo` |
+| `feesPaid(range)` / `mostExpensiveTransaction(range)` | `idx_feesPaid` / `idx_mostExpensiveTx` |
+| `transaction(nonce)` | `idx_txByNonce` |
+| `tokenTransfers(...)` / `tokenBalance(token, range)` | `idx_tokenTransfers` / `idx_tokenBalance` |
+| `calls(selector, caller, status, ...)` / `contractsCreated(...)` | `idx_contractCalls` / (none) |
+
+### Activity items
+`activity.items` is a union: `TxActivity { direction roles transaction transfers }` (`direction` `IN`/`OUT`/`SELF`/`OTHER`; `roles` among `sender`, `recipient`, `created`, `token_sender`, `token_recipient`, `token_contract`; `transfers` are the account's token transfers in that transaction) or `WithdrawalActivity { withdrawal { blockNumber index timestamp validator amountWei account } }`. As in JSON-RPC, every ETH transfer is also listed as an ERC-20 transfer from `0xfffffffffffffffffffffffffffffffffffffffe` (EIP-7708).
+
+The engine's query (`daemon/graphql.rs`), reshaped there into `idx_addressActivity`'s layout:
+```graphql
+query Activity($address: Address!, $range: Range, $kinds: [ActivityKind!], $first: Int, $after: String, $order: Order) {
+  account(address: $address) {
+    activity(range: $range, kinds: $kinds, first: $first, after: $after, order: $order) {
+      items { __typename
+        ... on TxActivity { direction roles
+          transaction { hash blockNumber txIndex timestamp nonce valueWei type gasUsed gasPriceWei
+                        priorityFeeWei feeWei status selector from { address } to { address }
+                        createdContract { address } }
+          transfers { blockNumber txIndex logIndex txHash timestamp kind amount nftId mint burn
+                      token { address } from { address } to { address } } } }
+      pageInfo { nextCursor hasNextPage } } } }
+```
+with `{"address": "0x…", "kinds": ["TX", "TOKEN"], "order": "ASC", "range": {"fromBlock": 64}, "first": 1000}`.
