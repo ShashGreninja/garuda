@@ -75,6 +75,17 @@ def test_planner_retries_oversized_prompt_without_losing_history_or_context():
     assert len(compact[0]) < len(full[0])
     assert "network: sepolia" in compact[0] and "JSON Schema" in compact[0]
     assert compact[1:] == full[1:] == ["previous turn", "hello"]
+    assert "amount of base to quote" in compact[0] and "\nEXAMPLES\n" not in compact[0]
+
+
+def test_compact_catalog_keeps_every_field_doc():
+    from pipeline.catalog.spec import INTENTS, render
+
+    compact = render(compact=True)
+    assert len(compact) < len(render()) and "    e.g. " not in compact
+    for s in INTENTS.values():
+        for f in s.fields:
+            assert f"    {f.name}" in compact and f.doc in compact, (s.name, f.name)
 
 
 # ---- from_config -----------------------------------------------------------------
