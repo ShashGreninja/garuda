@@ -204,6 +204,8 @@ enum Kind {
     Responses,
     /// A `status` read intent.
     Status,
+    /// An `activity` read intent: transfers the chain indexer saw.
+    Activity,
     /// Shown as indented JSON (`context`, `recent`).
     Json,
     Submit,
@@ -743,6 +745,7 @@ impl App {
                 status: None,
                 limit: panel::ROWS,
                 format: LogFormat::Rows,
+                direction: None,
             },
         });
         let chain = self.ready.as_ref().map_or(0, |r| r.chain_id);
@@ -2132,6 +2135,7 @@ impl App {
                 Kind::Log(request["limit"].as_u64().and_then(|n| limit_of(n as u32)))
             }
             Some("status") => Kind::Status,
+            Some("activity") => Kind::Activity,
             _ => Kind::Submit,
         };
         self.say(Who::Debug, format!("pipeline output: {}", shown(&request)));
@@ -2602,6 +2606,7 @@ impl App {
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
+            Some(Kind::Activity) => wallet(show_activity(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
             Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
@@ -4969,12 +4974,26 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 .filter_map(Value::as_str)
                 .map(|t| format!("#{t}"))
                 .collect();
-            vec![
-                when,
+            // A transfer from the chain indexer (policy engine D147): which way, and the other side.
+            let who = if r["source"] == "chain" {
+                let other = r["counterpartyName"].as_str().map_or_else(
+                    || fmt::short_addr(r["counterpartyAddress"].as_str().unwrap_or("-")),
+                    str::to_string,
+                );
+                match r["direction"].as_str() {
+                    Some("in") => format!("[chain] in from {other}"),
+                    Some("out") => format!("[chain] out to {other}"),
+                    _ => format!("[chain] {} to itself", str_cell(&r["wallet"])),
+                }
+            } else {
                 r["payeeName"].as_str().map_or_else(
                     || fmt::short_addr(r["payeeAddress"].as_str().unwrap_or("-")),
                     str::to_string,
-                ),
+                )
+            };
+            vec![
+                when,
+                who,
                 fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
                 gas,
                 total,
@@ -5264,6 +5283,51 @@ fn title_case(k: &str) -> String {
     c.next().map_or_else(String::new, |f| {
         f.to_uppercase().collect::<String>() + c.as_str()
     })
+}
+
+/// `activity` rows: the engine's fixed-template summary, when, and the hash. The rows come
+/// from the chain indexer; the summary says which ones the engine's history lacks.
+fn show_activity(data: &Value) -> String {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(w) = data["warning"].as_str() {
+        out.push(format!("Note: {w}"));
+    }
+    for r in data["rows"].as_array().into_iter().flatten() {
+        let mark = match r["direction"].as_str() {
+            Some("in") => "<-",
+            Some("out") => "->",
+            _ => "<>",
+        };
+        let block = r["block"]
+            .as_u64()
+            .map_or(String::new(), |b| format!("  block {b}"));
+        out.push(format!(
+            "{mark} {}{block}  tx {}",
+            r["summary"].as_str().unwrap_or("-"),
+            r["tx_hash"].as_str().unwrap_or("-")
+        ));
+    }
+    if out.iter().all(|l| l.starts_with("Note:")) {
+        out.push("No transfers match.".into());
+    }
+    let rows = data["rows"].as_array().map_or(0, Vec::len);
+    let mut tail = format!(
+        "{rows} shown from the Ephemery indexer (block {}); {} not in the engine's history",
+        data["indexer"]["indexed_block"], data["unsynced"]
+    );
+    if data["truncated"] == true {
+        tail.push_str("; more with `last <n>`");
+    }
+    out.push(tail);
+    for m in data["requests_matched"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "Payment request #{} looks paid by tx {}; if so: mark request {} paid",
+            m["id"],
+            m["tx_hash"].as_str().unwrap_or("?"),
+            m["id"]
+        ));
+    }
+    out.join("\n")
 }
 
 /// The `requests` section: one line per payment request, its link while it is open.

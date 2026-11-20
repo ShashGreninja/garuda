@@ -112,8 +112,6 @@ impl App {
                 }
             }
             Row::Model(_) | Row::Key(_) | Row::Url(_) => vec![],
-
-
         }
     }
 
@@ -602,7 +600,7 @@ mod tests {
             press(&mut app, KeyCode::Down);
         }
         assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));
-      
+
         press(&mut app, KeyCode::Enter);
         for c in "sk-or-1".chars() {
             press(&mut app, KeyCode::Char(c));

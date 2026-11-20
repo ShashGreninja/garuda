@@ -1,5 +1,5 @@
-//! Read intents: `status`, `history`, `insight` (live) and `rate` (declared). They are
-//! answered without a card, under the same read gate as `query`.
+//! Read intents: `status`, `history`, `insight`, `activity` (live) and `rate` (declared).
+//! They are answered without a card, under the same read gate as `query`.
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -42,6 +42,8 @@ struct History {
     status: Option<String>,
     #[serde(default)]
     limit: u32,
+    #[serde(default)]
+    direction: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,30 @@ struct Rate {
     quote: String,
     #[serde(default)]
     amount: Option<String>,
+}
+
+/// `activity.direction` and `history.direction` values; absent means `all`.
+pub const DIRECTIONS: &[&str] = &["in", "out", "all"];
+/// Most rows an `activity` answer holds.
+pub const MAX_ACTIVITY: u32 = 500;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Activity {
+    #[allow(dead_code)]
+    intent: String,
+    #[serde(default)]
+    wallets: Vec<String>,
+    #[serde(default)]
+    direction: Option<String>,
+    #[serde(default)]
+    counterparty: Option<String>,
+    #[serde(default)]
+    unsynced: bool,
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    limit: u32,
 }
 
 pub fn parse(intent: &str, json: &str) -> Result<Request> {
@@ -84,6 +110,11 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
         }
         "history" => {
             let r: History = serde_json::from_str(json)?;
+            if let Some(d) = &r.direction
+                && !DIRECTIONS.contains(&d.as_str())
+            {
+                bail!("direction: {d:?} is not one of {}", DIRECTIONS.join(", "));
+            }
             ReadRequest::History(engine_proto::Query::Log {
                 since: r.since,
                 until: r.until,
@@ -93,6 +124,7 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
                 status: r.status,
                 limit: r.limit,
                 format: engine_proto::LogFormat::Rows,
+                direction: r.direction,
             })
         }
         "insight" => {
@@ -120,6 +152,43 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
                     .map(super::decimal)
                     .transpose()
                     .context("amount")?,
+            }
+        }
+        "activity" => {
+            let r: Activity = serde_json::from_str(json)?;
+            let direction = r.direction.unwrap_or_else(|| "all".into());
+            if !DIRECTIONS.contains(&direction.as_str()) {
+                bail!(
+                    "direction: {direction:?} is not one of {}",
+                    DIRECTIONS.join(", ")
+                );
+            }
+            if r.limit > MAX_ACTIVITY {
+                bail!("limit: at most {MAX_ACTIVITY}");
+            }
+            if r.wallets.len() > 32 {
+                bail!("wallets: at most 32");
+            }
+            ReadRequest::Activity {
+                wallets: (r.wallets.iter().enumerate())
+                    .map(|(i, w)| super::name(w).with_context(|| format!("wallets[{i}]")))
+                    .collect::<Result<_>>()?,
+                direction,
+                counterparty: r
+                    .counterparty
+                    .as_deref()
+                    .map(super::payee)
+                    .transpose()
+                    .context("counterparty")?,
+                unsynced: r.unsynced,
+                since: match r.since {
+                    Some(s) => {
+                        crate::daemon::activity::since_secs(&s, 0)?;
+                        Some(s.trim().to_string())
+                    }
+                    None => None,
+                },
+                limit: r.limit,
             }
         }
         other => bail!("unknown intent {other:?}"),

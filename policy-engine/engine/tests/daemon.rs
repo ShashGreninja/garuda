@@ -281,6 +281,7 @@ fn log(month: Option<&str>) -> Query {
         status: None,
         limit: 0,
         format: LogFormat::Rows,
+        direction: None,
     }
 }
 

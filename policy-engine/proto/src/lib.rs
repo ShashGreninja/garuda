@@ -5,6 +5,8 @@
 //! handles one request at a time; while it waits on a prompt, other requests are refused
 //! with `busy`.
 
+pub mod sql;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,6 +39,44 @@ impl LogFormat {
     pub fn is_rows(&self) -> bool {
         *self == LogFormat::Rows
     }
+}
+
+/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: this machine. The one check both
+/// the engine (the indexer URL) and the wallet (a local model's URL) use before plain HTTP:
+/// the host is the whole authority, so a URL with userinfo (`http://127.0.0.1:9301@evil.example/`,
+/// whose real host is `evil.example`), a longer host (`127.0.0.1.evil.example`) or a port that
+/// isn't digits is not loopback.
+pub fn loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(p) => (h, Some(p)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 /// Client → engine.
@@ -135,6 +175,8 @@ pub enum Query {
     /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
     /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
+    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
+    /// (absent).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -152,6 +194,8 @@ pub enum Query {
         limit: u32,
         #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
         format: LogFormat,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },
