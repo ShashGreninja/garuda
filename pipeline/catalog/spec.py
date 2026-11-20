@@ -162,16 +162,18 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payee", "payee", "name or <ADDR_n>", required=False),
         FieldSpec("status", "free", "pending, sent, reverted, ...", required=False),
         FieldSpec("limit", "free", "max rows (0 = 20)", required=False),
-        FieldSpec("direction", "free", "in, out, or all", required=False),
+        FieldSpec("direction", "free", "\"out\" (payments, spending), \"in\" (money received), \"all\" (default)", required=False),
     ), 'history(since="7d", tags=["rent"])'),
-    IntentSpec("activity", "read", "live", "Transfers seen by the Ephemery chain indexer, including received transfers.", (
-        FieldSpec("wallets", "payer", "saved wallet names; omit for all", required=False, many=True),
-        FieldSpec("direction", "free", "in, out, or all", required=False),
-        FieldSpec("counterparty", "payee", "saved name or typed address", required=False),
-        FieldSpec("unsynced", "free", "only transfers missing from engine history", required=False),
-        FieldSpec("since", "free", "duration such as 7d or UTC date", required=False),
-        FieldSpec("limit", "free", "at most 500", required=False),
-    ), 'activity(direction="in")'),
+    IntentSpec("activity", "read", "live", "Transfers the chain saw for the user's wallets (Ephemery only): money "
+               "received, payments sent from another app, transfers missing from history. \"Did X pay me\" is "
+               "direction \"in\" with counterparty X; \"not in my history\" is unsynced=True.", (
+        FieldSpec("wallets", "payer", "the user's wallet names; leave it out for all", required=False, many=True),
+        FieldSpec("direction", "free", "\"in\", \"out\" or \"all\" (default)", required=False),
+        FieldSpec("counterparty", "payee", "the other side: a saved payee or wallet name, or <ADDR_n>", required=False),
+        FieldSpec("unsynced", "free", "bool: only transfers the engine's history lacks", required=False),
+        FieldSpec("since", "free", "7d, 24h, 30m, 2w or YYYY-MM-DD", required=False),
+        FieldSpec("limit", "free", "max rows (default 50, at most 500)", required=False),
+    ), 'activity(direction="in", counterparty="rahul")'),
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),

@@ -42,6 +42,10 @@ ASSET_RE = re.compile(r"^[A-Z0-9]{1,11}$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[dh]|[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?)$")
+# `activity.since` (daemon/activity.rs `since_secs`): a span back from now, or a UTC day.
+ACTIVITY_SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[mhdw]|[0-9]{4}-[0-9]{2}-[0-9]{2})$")
+DIRECTIONS = ("in", "out", "all")   # input/read.rs DIRECTIONS
+MAX_ACTIVITY = 500                  # input/read.rs MAX_ACTIVITY
 TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 MANDATE_ID_RE = re.compile(r"^#[0-9]{1,12}$")
 ENS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -583,7 +587,7 @@ class HistoryOutput(_Envelope):
     payee: StrictStr | None = None
     status: StrictStr | None = None
     limit: StrictInt | None = Field(default=None, ge=0, le=1000)
-    direction: Literal["in", "out", "all"] | None = None
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
 
     @model_validator(mode="after")
     def _check(self):
@@ -603,22 +607,23 @@ class HistoryOutput(_Envelope):
 
 
 class ActivityOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.9: transfers the Ephemery chain indexer saw for the user's wallets."""
     intent: Literal["activity"]
     wallets: list[StrictStr] | None = Field(default=None, max_length=32)
-    direction: Literal["in", "out", "all"] | None = None
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
     counterparty: StrictStr | None = None
     unsynced: StrictBool | None = None
     since: StrictStr | None = None
-    limit: StrictInt | None = Field(default=None, ge=0, le=500)
+    limit: StrictInt | None = Field(default=None, ge=0, le=MAX_ACTIVITY)
 
     @model_validator(mode="after")
     def _check(self):
-        for i, wallet in enumerate(self.wallets or []):
-            _at(f"wallets[{i}]", check_name, wallet)
+        for i, w in enumerate(self.wallets or []):
+            _at(f"wallets[{i}]", check_name, w)
         if self.counterparty is not None:
             _at("counterparty", check_payee, self.counterparty)
-        if self.since is not None and not re.fullmatch(r"(?:[1-9][0-9]{0,3}[mhdw]|[0-9]{4}-[0-9]{2}-[0-9]{2})", self.since):
-            raise ValueError("since must be a duration or YYYY-MM-DD")
+        if self.since is not None and not ACTIVITY_SINCE_RE.fullmatch(self.since.strip()):
+            raise ValueError("since is 7d, 24h, 30m, 2w or YYYY-MM-DD")
         return self
 
 
@@ -654,7 +659,7 @@ class RateOutput(_Envelope):
 PipelineOutput = Annotated[
     Union[PayOutput, RecurringOutput, DirectoryOutput, SwapOutput, MandateOutput, DepositOutput,
           TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, SettingsOutput, PreferencesOutput,
-          StatusOutput, HistoryOutput, ActivityOutput, InsightOutput, RateOutput],
+          StatusOutput, HistoryOutput, InsightOutput, ActivityOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
@@ -662,7 +667,7 @@ MODELS: dict[str, type[_Envelope]] = {
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
     "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput,
     "settings": SettingsOutput, "preferences": PreferencesOutput, "status": StatusOutput, "history": HistoryOutput,
-    "activity": ActivityOutput, "insight": InsightOutput, "rate": RateOutput,
+    "insight": InsightOutput, "activity": ActivityOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)
 

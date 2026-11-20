@@ -1,4 +1,4 @@
-//! D114 end to end below the daemon: a JSON-RPC indexer on loopback (the real `curl` client
+//! D147 end to end below the daemon: a JSON-RPC indexer on loopback (the real `curl` client
 //! talks to it through `POLICY_INDEXER_URL`, no token, as on the indexer's own host), a real
 //! history database, and the answers `activity`, `history` (`query log`) and `insight`
 //! (`query sql`) give from it. The daemon calls the same `activity::sync` before a read.
@@ -226,8 +226,8 @@ fn received_and_outside_transfers_are_stored_and_shown_with_history() {
             payee: None,
             status: None,
             limit: 5,
-            direction: None,
             format: engine_proto::LogFormat::Rows,
+            direction: None,
         },
         &store_path,
         &db,
@@ -268,8 +268,8 @@ fn received_and_outside_transfers_are_stored_and_shown_with_history() {
             payee: Some("rahul".into()),
             status: None,
             limit: 0,
-            direction: None,
             format: engine_proto::LogFormat::Rows,
+            direction: None,
         },
         &store_path,
         &db,

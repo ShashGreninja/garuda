@@ -11,6 +11,7 @@ pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod graphql;
 pub mod indexer;
 pub mod net;
 pub mod pay;
@@ -27,7 +28,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -547,12 +548,14 @@ fn run_parsed(
 }
 
 /// On Ephemery, with the indexer's token set and reads allowed, stores the wallets' new chain
-/// transfers before a history or SQL read answers (D114), so "my last 5 transactions" includes
+/// transfers before a history or SQL read answers (D147), so "my last 5 transactions" includes
 /// money received and payments made outside the wallet. Best effort: a wallet synced in the
 /// last 30 s is skipped, and a failure is logged and the read answers from what is stored.
-/// After a failure the indexer isn't asked again for [`SYNC_RETRY_SECS`], so reads don't each
-/// wait out its timeout while it is down. The stored rows' names are brought up to date with
-/// the store first, whether or not the indexer is asked.
+/// The sync runs on its own thread and the read waits for it at most [`SYNC_WAIT`], so a slow
+/// indexer never holds a read for its 20 s timeouts; one sync runs at a time, and a read that
+/// finds one running answers at once. After a failure the indexer isn't asked again for
+/// [`SYNC_RETRY_SECS`]. The stored rows' names are brought up to date with the store first,
+/// whether or not the indexer is asked.
 fn refresh_chain(ctx: &Ctx) {
     let Ok(data) = store::load(&ctx.store_path) else {
         return;
@@ -569,26 +572,43 @@ fn refresh_chain(ctx: &Ctx) {
     if ctx.net.name != "ephemery"
         || data.payers.is_empty()
         || now < SYNC_FAILED_AT.load(Ordering::Relaxed) + SYNC_RETRY_SECS
+        || SYNCING.swap(true, Ordering::AcqRel)
     {
         return;
     }
-    let ix = match indexer::Indexer::from_env() {
-        Ok(ix) => ix,
-        Err(e) => return eprintln!("chain sync skipped: {e:#}"),
-    };
-    let wallets: Vec<_> = (data.payers.iter())
-        .map(|p| (p.name.clone(), p.address))
-        .collect();
-    if let Err(e) = activity::sync(&ix, &ctx.net, &data, &wallets, &ctx.db_path, true) {
-        SYNC_FAILED_AT.store(now, Ordering::Relaxed);
-        eprintln!("chain sync: {e:#} (not retried for {SYNC_RETRY_SECS} s)");
-    }
+    let (net, db_path) = (ctx.net.clone(), ctx.db_path.clone());
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let wallets: Vec<_> = (data.payers.iter())
+            .map(|p| (p.name.clone(), p.address))
+            .collect();
+        // Caught so a panic can't leave SYNCING set and stop every later sync.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ix = indexer::connect().context("connecting")?;
+            activity::sync(&*ix, &net, &data, &wallets, &db_path, true)
+        }));
+        SYNCING.store(false, Ordering::Release);
+        if !matches!(r, Ok(Ok(_))) {
+            SYNC_FAILED_AT.store(now, Ordering::Relaxed);
+            let why = match r {
+                Ok(Err(e)) => format!("{e:#}"),
+                _ => "panicked".into(),
+            };
+            eprintln!("chain sync: {why} (not retried for {SYNC_RETRY_SECS} s)");
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(SYNC_WAIT);
 }
 
 /// How long `refresh_chain` leaves the indexer alone after a failed sync.
 const SYNC_RETRY_SECS: u64 = 60;
+/// How long a read waits for `refresh_chain`'s sync before answering from the stored rows.
+const SYNC_WAIT: Duration = Duration::from_secs(3);
 /// When `refresh_chain`'s last sync failed, in unix seconds.
 static SYNC_FAILED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether a `refresh_chain` sync is running.
+static SYNCING: AtomicBool = AtomicBool::new(false);
 
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
@@ -624,10 +644,11 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             limit,
         } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
-            let ix = indexer::Indexer::from_env()
-                .map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
+            activity::on_ephemery(&ctx.net)?;
+            let ix =
+                indexer::connect().map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
             activity::answer(
-                &ix,
+                &*ix,
                 &ctx.net,
                 &data,
                 &ctx.db_path,

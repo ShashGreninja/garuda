@@ -423,7 +423,7 @@ fn split_meta() -> String {
 }
 
 /// v10: transfers into and out of the user's wallets as the chain indexer reported them
-/// (D114), including ones the engine never sent. Nothing here counts toward a cap or is
+/// (D147), including ones the engine never sent. Nothing here counts toward a cap or is
 /// settled: `transactions` stays the engine's own record. Addresses and hashes are lowercase
 /// `0x` hex; `token_address` and `to_address` are '' for ETH and for a contract creation.
 /// One row per wallet: a transfer between two of the user's wallets is stored for both.
@@ -456,11 +456,13 @@ CREATE INDEX IF NOT EXISTS ix_chain_hash   ON chain_transfers (tx_hash);
 CREATE INDEX IF NOT EXISTS ix_tx_hash_lower ON transactions (lower(tx_hash));
 "#;
 
-/// Every transfer of the user's addresses once (D114): the engine's own payments, and the
+/// Every transfer of the user's addresses once (D147): the engine's own payments, and the
 /// chain's transfers the engine didn't send (received, or sent from another app with the
-/// same address). A chain row is the engine's own only on the sending wallet's side: when
-/// the engine pays one of the user's wallets, the receiving wallet's `in` row stays (D117).
-/// A chain row without a block time has `at` NULL, so no time range counts it (D117). An
+/// same address). A transfer between two of the user's wallets is its sending side only: the
+/// receiving wallet's chain `in` row is left out when the sender's row (the engine's, or the
+/// chain's `out`) has the same hash, so it is neither counted twice nor read as money
+/// received. `history direction=in` still lists it (D150).
+/// A chain row without a block time has `at` NULL, so no time range counts it (D150). An
 /// engine row that never got past `pending` (or was marked `dropped` or `abandoned`) while the
 /// chain has the payment gives way to the chain row, so a payment the engine lost track of
 /// still counts once. What "how much did I spend" and "how many transactions" read. Created again
@@ -491,14 +493,20 @@ SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_h
   FROM chain_transfers c
  WHERE NOT EXISTS (SELECT 1 FROM transactions t2 WHERE lower(t2.tx_hash) = c.tx_hash
                      AND c.direction <> 'in' AND lower(t2.payer_address) = c.wallet_address
-                     AND t2.status IN ('sent','confirmed','reverted'));
+                     AND t2.status IN ('sent','confirmed','reverted'))
+   AND NOT (c.direction = 'in'
+            AND (EXISTS (SELECT 1 FROM chain_transfers c3 WHERE c3.tx_hash = c.tx_hash
+                           AND c3.chain_id = c.chain_id AND c3.wallet_address = c.from_address)
+                 OR EXISTS (SELECT 1 FROM transactions t3 WHERE lower(t3.tx_hash) = c.tx_hash
+                              AND lower(t3.payer_address) = c.from_address)));
 "#;
 
 /// An earlier sync stored each ETH transfer twice: once from the transaction and once from
 /// its EIP-7708 `Transfer` log (emitted by `0xff…fe`), as an unknown token. The log row
 /// becomes ETH where it is the only copy (a transfer made inside a contract call) and is
 /// dropped where the ETH row exists. Part of the v10 migration, so it runs once: only a
-/// history that synced before the merge (pre-merge v8) can hold such rows.
+/// history that synced before the merge (pre-merge v8) can hold such rows. The same history
+/// may hold a token that calls itself ETH stored with asset 'ETH': it becomes 'token'.
 const NATIVE_REPAIR: &str = r#"
 UPDATE OR IGNORE chain_transfers
    SET token_address = '', asset = 'ETH', token_decimals = NULL,
@@ -509,6 +517,7 @@ UPDATE OR IGNORE chain_transfers
        END
  WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
 DELETE FROM chain_transfers WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+UPDATE chain_transfers SET asset = 'token' WHERE token_address <> '' AND upper(asset) = 'ETH';
 "#;
 
 /// How a transfer `from` → `to` touches `wallet`: `out`, `in`, `self`, or None when the
@@ -593,10 +602,13 @@ pub struct ChainFilter {
 }
 
 /// Whether the engine's own history has chain row `c`: a payment with its hash sent from
-/// the same wallet. The receiving side of a payment between the user's own wallets is not
-/// (D117). `lower(t.tx_hash)` matches `ix_tx_hash_lower`.
+/// the same wallet, that got as far as `sent` (as `all_transfers` reads it: an engine row
+/// stuck at `pending`, `dropped` or `abandoned` gives way to the chain's). The receiving side
+/// of a payment between the user's own wallets is not (D150). `lower(t.tx_hash)` matches
+/// `ix_tx_hash_lower`.
 const IN_HISTORY: &str = "EXISTS (SELECT 1 FROM transactions t WHERE lower(t.tx_hash) = c.tx_hash
-           AND c.direction <> 'in' AND lower(t.payer_address) = c.wallet_address)";
+           AND c.direction <> 'in' AND lower(t.payer_address) = c.wallet_address
+           AND t.status IN ('sent','confirmed','reverted'))";
 
 fn hex(a: Address) -> String {
     format!("{a:#x}")
@@ -2812,7 +2824,7 @@ mod tests {
         assert_eq!(old[0].tx_id, "old");
     }
 
-    /// D117: the engine paying one of the user's own wallets keeps the receiving wallet's
+    /// D150: the engine paying one of the user's own wallets keeps the receiving wallet's
     /// `in` row (only the sender's copy is the engine's own); `failed` filters reverted
     /// transfers; a row without a block time is in no time range and has no `at`.
     #[test]
@@ -2888,11 +2900,18 @@ mod tests {
                 .iter()
                 .any(|r| r.direction == "in" && r.wallet_name == "travel")
         );
-        assert!(
-            !unsynced
-                .iter()
-                .any(|r| r.tx_hash == hash.to_lowercase() && r.direction == "out")
-        );
+        // The engine's row is still pending, so (as in all_transfers) the mined chain row isn't
+        // the engine's yet; it is once the engine records the payment as sent, below.
+        let chain_out = |w: &Writer| {
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .iter()
+            .any(|r| r.tx_hash == hash.to_lowercase() && r.direction == "out")
+        };
+        assert!(chain_out(&w));
         let ins: i64 = w
             .conn
             .query_row(
@@ -2901,7 +2920,10 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(ins, 1, "the receiving wallet's row is in all_transfers");
+        assert_eq!(
+            ins, 0,
+            "a payment between the user's wallets is not money received"
+        );
         let outs: i64 = w
             .conn
             .query_row(
@@ -2930,6 +2952,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(source(&w), "engine");
+        assert!(!chain_out(&w));
 
         // Names follow the store: saved after the sync, then removed.
         let name_of_out = |w: &Writer| -> Option<String> {
@@ -2994,7 +3017,12 @@ mod tests {
                 }
             )
             .unwrap(),
-            unsynced.len() as u64
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .len() as u64
         );
         // The hash match can use the expression index.
         let plan: Vec<String> = w

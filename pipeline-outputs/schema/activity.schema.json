@@ -1,5 +1,6 @@
 {
   "additionalProperties": false,
+  "description": "PIPELINE-OUTPUT 3.9: transfers the Ephemery chain indexer saw for the user's wallets.",
   "properties": {
     "counterparty": {
       "anyOf": [

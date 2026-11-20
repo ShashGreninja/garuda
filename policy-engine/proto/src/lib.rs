@@ -18,6 +18,29 @@ pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
 /// The shortest policy password the engine accepts (D104), shared so the client checks the same.
 pub const MIN_POLICY_PASSWORD: usize = 4;
 
+/// Most rows one `log` query answers. The answer is also trimmed to fit one line (`MAX_LINE`).
+pub const MAX_LOG_ROWS: u32 = 1000;
+
+/// How a `log` query answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// A JSON array of rows, for showing them (the default).
+    #[default]
+    Rows,
+    /// For saving to a file: `{"format": "csv", "rows": n, "truncated": bool, "csv": "<text>"}`,
+    /// a header row and one line per payment.
+    Csv,
+    /// For saving to a file: `{"format": "json", "rows": n, "truncated": bool, "data": [rows]}`.
+    Json,
+}
+
+impl LogFormat {
+    pub fn is_rows(&self) -> bool {
+        *self == LogFormat::Rows
+    }
+}
+
 /// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: this machine. The one check both
 /// the engine (the indexer URL) and the wallet (a local model's URL) use before plain HTTP:
 /// the host is the whole authority, so a URL with userinfo (`http://127.0.0.1:9301@evil.example/`,
@@ -54,29 +77,6 @@ pub fn loopback(url: &str) -> bool {
             host.to_ascii_lowercase().as_str(),
             "127.0.0.1" | "localhost" | "::1"
         )
-}
-
-/// Most rows one `log` query answers. The answer is also trimmed to fit one line (`MAX_LINE`).
-pub const MAX_LOG_ROWS: u32 = 1000;
-
-/// How a `log` query answers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LogFormat {
-    /// A JSON array of rows, for showing them (the default).
-    #[default]
-    Rows,
-    /// For saving to a file: `{"format": "csv", "rows": n, "truncated": bool, "csv": "<text>"}`,
-    /// a header row and one line per payment.
-    Csv,
-    /// For saving to a file: `{"format": "json", "rows": n, "truncated": bool, "data": [rows]}`.
-    Json,
-}
-
-impl LogFormat {
-    pub fn is_rows(&self) -> bool {
-        *self == LogFormat::Rows
-    }
 }
 
 /// Client → engine.
@@ -172,14 +172,11 @@ pub enum Query {
     Caps,
     /// Wallet and payee names with their addresses.
     Directory,
-    /// History rows matching every filter given, newest first (`policy-engine log`'s filters:
-    /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20).
-    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
-    /// (absent).
-    /// The answer is limited to `MAX_LOG_ROWS`; `format` selects its shape.
     /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
     /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
+    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
+    /// (absent).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -195,10 +192,10 @@ pub enum Query {
         status: Option<String>,
         #[serde(default)]
         limit: u32,
-        #[serde(default)]
-        direction: Option<String>,
         #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
         format: LogFormat,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },

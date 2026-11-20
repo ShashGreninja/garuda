@@ -148,10 +148,23 @@ pub fn history_lines(rows: &Value) -> Vec<Line<'static>> {
             let hash = r["txHash"].as_str();
             let same = hash.is_some() && hash == prev;
             prev = hash;
-            let who = r["payeeName"].as_str().map_or_else(
-                || crate::fmt::short_addr(&s(r, "payeeAddress")),
-                str::to_string,
-            );
+            // A transfer from the chain indexer (D147): which way, and the other side.
+            let who = if r["source"] == "chain" {
+                let other = r["counterpartyName"].as_str().map_or_else(
+                    || crate::fmt::short_addr(&s(r, "counterpartyAddress")),
+                    str::to_string,
+                );
+                match r["direction"].as_str() {
+                    Some("in") => format!("in from {other}"),
+                    Some("out") => format!("out to {other}"),
+                    _ => format!("{} to itself", s(r, "wallet")),
+                }
+            } else {
+                r["payeeName"].as_str().map_or_else(
+                    || crate::fmt::short_addr(&s(r, "payeeAddress")),
+                    str::to_string,
+                )
+            };
             let date = s(r, "occurredUtc").chars().take(10).collect::<String>();
             Line::from(vec![
                 Span::styled(format!("{status:<9}"), Style::new().fg(color)),
@@ -201,6 +214,21 @@ mod tests {
         let screen = text(&rows, View::History, None);
         assert!(screen.contains("History"), "{screen}");
         assert!(screen.contains("vinay 0.01 ETH  2026-11-12"), "{screen}");
+    }
+
+    #[test]
+    fn chain_rows_say_which_way_and_who() {
+        let rows = json!([
+            {"status": "confirmed", "source": "chain", "direction": "in", "counterpartyName": "rahul",
+             "payeeName": "savings", "amountDisplay": "0.1 ETH", "occurredUtc": "2026-11-15 10:00:00",
+             "txHash": "0x01"},
+            {"status": "confirmed", "source": "chain", "direction": "out",
+             "counterpartyAddress": "0x3333333333333333333333333333333333333333",
+             "amountDisplay": "0.5 ETH", "occurredUtc": "2026-11-15 11:00:00", "txHash": "0x02"}
+        ]);
+        let screen = text(&rows, View::History, None);
+        assert!(screen.contains("in from rahul 0.1 ETH"), "{screen}");
+        assert!(screen.contains("out to 0x3333…3333 0.5 ETH"), "{screen}");
     }
 
     #[test]

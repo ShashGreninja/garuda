@@ -360,19 +360,35 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** `torch` is an optional `cpu` or `cuda` extra. Setup and demo install the CPU wheel by default; `setup-engine-user.sh` asks whether to use the CUDA wheel. The classifier continues to choose CUDA only when `torch.cuda.is_available()`.
 - **Reason:** most users do not have an NVIDIA GPU, and CUDA packages add a large download; CPU inference remains supported.
-  
-### D69. Support the extension's chain-activity read (2026-11-20)
 
-- **Choice:** expose `activity` and `history.direction` in the pipeline catalog, with the existing wallet and payee grounding rules and no document-derived fields.
-- **Reason:** the extension's indexer integration needs the same validated read contract; the engine remains responsible for its execution and the model does not receive the read results.
+### D69. `activity`: what the chain saw, not what the engine sent (2026-11-15)
 
-### D70. Pin validated web addresses and refuse compressed bodies (2026-11-20)
+- **Choice:** "money I received", "did X pay me", "payments from my other app", "transactions not in my history" are `{"intent":"activity","direction":"in"|"out"|"all","counterparty":...,"unsynced":true|false,"since":"7d"|"YYYY-MM-DD"|null}` (PIPELINE-OUTPUT 3.9, policy engine D145). "Show my payments" stays `history`. "Has X paid me" moves from `status` `requests` to `activity` with `direction: "in"` and `counterparty: X`; the engine says which open request the transfer fits. "X paid me" (the user says so) stays `request` `mark_paid`.
+- **Reason:** the engine can now look on chain (Ephemery, through the indexer), so a question about receiving money is answered from the chain, not from the user's word. The rows go to the user, never back to the model, like the other reads.
+
+### D70. "My transactions" is `history`, which now includes the chain (2026-11-15)
+
+- **Choice:** "my last N transactions", "recent payments" is `history` with `limit: N`, never `insight`. On Ephemery the engine adds the chain's transfers to the rows (policy engine D147). "How much did I spend / receive" and "how many transactions" are `insight` over the view `all_transfers`, never `transactions` alone: a payment from the same address through another app is still the user's.
+- **Reason:** one place for the list the user expects, with money received in it, and a table the model can SELECT from for totals. The model never sees the rows.
+
+### D71. Lists by direction, last-N in a subquery, and one retry after a refused read (2026-11-15)
+- **Merged into MVP (`MVP-pr48`, 2026-11-20):** written on `policy-engine-daemon-inbound` as D12-D14. On MVP the wallet's in-process model (`llm.rs`, policy engine D110) is gone, so these describe what the Python pipeline should do; pipeline I53-I55 carry the work.
+- **Choice:** "list my expenses / expenditure / outgoing payments" is `{"intent":"history","direction":"out"}`, "money I received" `direction: "in"` (policy engine D148); "the last transaction(s)" with no number is one. Totals of the last N choose the rows in a subquery: `SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM (SELECT amount_gwei FROM all_transfers WHERE direction='out' ... ORDER BY at DESC LIMIT N)`; times compare with `unixepoch(...)`; counts are `count(*)`; the other side is named and grouped by `counterparty`; amounts keep a `_gwei` or `_wei` name and are never divided. The Groq/Ollama stub (`wallet/src/llm.rs`) carries these as rules and question → answer examples, and before sending: rewrites SQL with `engine_proto::sql` (`fix_sql`, also for `if` conditions) and drops a stray trailing `}`; reads an answer whose only key is a read intent (`{"status":["requests"]}`) as that intent; turns `history` `status: "sent"` into `direction: "out"`; and takes a request written inside a `chat` line. When the engine refuses the model's SQL (`refused`, "query refused") or its read (`bad_request`), the turn leaves the chat history and the model is asked once more with the engine's error (`retry_prompt`). The wallet shows `*_wei` columns in ETH, like `*_gwei`. `wallet/src/eval.rs` is the live check: `WALLET_LLM=ollama cargo test -p wallet --release eval -- --ignored --nocapture` (`EVAL_ONLY=<text>` for a subset).
+- **Reason:** the 9B local model copied example numbers, summed for "how many", grouped by a column that is NULL for unsaved addresses and compared Unix seconds with text; examples fixed most of it, and the code fixes the shapes no prompt makes reliable. 24 of the eval's 96 phrasings are held out (unlike any example); 23 pass. The engine still re-checks every request and every payment has a card.
+
+### D72. The pipeline emits `activity`, and `history` takes `direction` (`MVP-pr48`) (2026-11-20)
+
+- **Choice:** `catalog/intents.py` gains `ActivityOutput` (PIPELINE-OUTPUT 3.9, policy engine D145) with the engine's rules: `direction` one of `in`, `out`, `all`; `since` a span (`7d`, `24h`, `30m`, `2w`) or a UTC day; `limit` at most 500; at most 32 `wallets`, each a plain name; `counterparty` a payee name, ENS name or address. `HistoryOutput` gains `direction` (policy engine D148). The catalog entry tells the planner that "did X pay me" is `direction: "in"` with `counterparty` X and "not in my history" is `unsynced`.
+- **Provenance:** every `activity` field is `untrusted="never"`. `wallets` is kind `payer` and `counterparty` kind `payee`, so the gate grounds them like any wallet or payee name; a document value is `E_FLOW_BLOCKED`. It is a read: meta 700 carries the question, and the rows go to the user through the wallet, never back to a model.
+- **Reason:** the merge of PR #48 into MVP (policy engine D152) added `pipeline-outputs/valid/activity.json`, which the contract tests require the catalog to parse; and since policy engine D137 plain words reach only the pipeline, so without the intent "did rahul pay me?" could not be answered.
+- **Not done:** pipeline D70 and D71's routing and SQL guidance (I54, I55).
+
+### D73. Pin validated web addresses and refuse compressed bodies (2026-11-20)
 
 - Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
 - Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.
 
-
-### D71. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
+### D74. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
 
 - **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.

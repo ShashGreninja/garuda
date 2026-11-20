@@ -204,6 +204,9 @@ enum Kind {
     Responses,
     /// A `status` read intent.
     Status,
+    /// An `activity` read intent: transfers the chain indexer saw.
+    Activity,
+    /// A `rate` read intent: a quote.
     Rate,
     /// Shown as indented JSON (`context`, `recent`).
     Json,
@@ -743,8 +746,8 @@ impl App {
                 payee: None,
                 status: None,
                 limit: panel::ROWS,
-                direction: None,
                 format: LogFormat::Rows,
+                direction: None,
             },
         });
         let chain = self.ready.as_ref().map_or(0, |r| r.chain_id);
@@ -2063,7 +2066,10 @@ impl App {
                 self.queue.extend(items);
                 self.next();
             }
-            Reply::Query(query) => {
+            Reply::Query(mut query) => {
+                if let Query::Sql { sql } = &mut query {
+                    *sql = engine_proto::sql::repair(sql);
+                }
                 let kind = match &query {
                     Query::Sql { sql } => {
                         self.say(Who::Debug, format!("SQL: {sql}"));
@@ -2117,7 +2123,7 @@ impl App {
     }
 
     /// One stamped request as a `submit`, its answer shown by its intent; its id if sent.
-    fn submit(&mut self, request: Value, files: Docs) -> Option<String> {
+    fn submit(&mut self, mut request: Value, files: Docs) -> Option<String> {
         if let Some(warning) = self.duplicate(&request) {
             self.say(Who::Warn, warning);
             // Not sent; a plan goes on with its next item.
@@ -2126,7 +2132,8 @@ impl App {
         }
         let kind = match request["intent"].as_str() {
             Some("insight") => {
-                let sql = request["sql"].as_str().unwrap_or_default().to_string();
+                let sql = engine_proto::sql::repair(request["sql"].as_str().unwrap_or_default());
+                request["sql"] = sql.clone().into();
                 self.say(Who::Debug, format!("SQL: {sql}"));
                 Kind::Sql
             }
@@ -2134,6 +2141,7 @@ impl App {
                 Kind::Log(request["limit"].as_u64().and_then(|n| limit_of(n as u32)))
             }
             Some("status") => Kind::Status,
+            Some("activity") => Kind::Activity,
             Some("rate") => Kind::Rate,
             _ => Kind::Submit,
         };
@@ -2605,6 +2613,7 @@ impl App {
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
+            Some(Kind::Activity) => wallet(show_activity(&data)),
             Some(Kind::Rate) => wallet(show_rate(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
@@ -4973,12 +4982,26 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 .filter_map(Value::as_str)
                 .map(|t| format!("#{t}"))
                 .collect();
-            vec![
-                when,
+            // A transfer from the chain indexer (policy engine D147): which way, and the other side.
+            let who = if r["source"] == "chain" {
+                let other = r["counterpartyName"].as_str().map_or_else(
+                    || fmt::short_addr(r["counterpartyAddress"].as_str().unwrap_or("-")),
+                    str::to_string,
+                );
+                match r["direction"].as_str() {
+                    Some("in") => format!("[chain] in from {other}"),
+                    Some("out") => format!("[chain] out to {other}"),
+                    _ => format!("[chain] {} to itself", str_cell(&r["wallet"])),
+                }
+            } else {
                 r["payeeName"].as_str().map_or_else(
                     || fmt::short_addr(r["payeeAddress"].as_str().unwrap_or("-")),
                     str::to_string,
-                ),
+                )
+            };
+            vec![
+                when,
+                who,
                 fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
                 gas,
                 total,
@@ -5270,6 +5293,51 @@ fn title_case(k: &str) -> String {
     })
 }
 
+/// `activity` rows: the engine's fixed-template summary, when, and the hash. The rows come
+/// from the chain indexer; the summary says which ones the engine's history lacks.
+fn show_activity(data: &Value) -> String {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(w) = data["warning"].as_str() {
+        out.push(format!("Note: {w}"));
+    }
+    for r in data["rows"].as_array().into_iter().flatten() {
+        let mark = match r["direction"].as_str() {
+            Some("in") => "<-",
+            Some("out") => "->",
+            _ => "<>",
+        };
+        let block = r["block"]
+            .as_u64()
+            .map_or(String::new(), |b| format!("  block {b}"));
+        out.push(format!(
+            "{mark} {}{block}  tx {}",
+            r["summary"].as_str().unwrap_or("-"),
+            r["tx_hash"].as_str().unwrap_or("-")
+        ));
+    }
+    if out.iter().all(|l| l.starts_with("Note:")) {
+        out.push("No transfers match.".into());
+    }
+    let rows = data["rows"].as_array().map_or(0, Vec::len);
+    let mut tail = format!(
+        "{rows} shown from the Ephemery indexer (block {}); {} not in the engine's history",
+        data["indexer"]["indexed_block"], data["unsynced"]
+    );
+    if data["truncated"] == true {
+        tail.push_str("; more with `last <n>`");
+    }
+    out.push(tail);
+    for m in data["requests_matched"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "Payment request #{} looks paid by tx {}; if so: mark request {} paid",
+            m["id"],
+            m["tx_hash"].as_str().unwrap_or("?"),
+            m["id"]
+        ));
+    }
+    out.join("\n")
+}
+
 /// The `requests` section: one line per payment request, its link while it is open.
 fn show_requests(data: &Value) -> String {
     let s = |r: &Value, k: &str| r[k].as_str().unwrap_or("?").to_string();
@@ -5315,7 +5383,7 @@ fn show_tags(data: &Value) -> (Who, String) {
     tab("Tags", &["Tag", "Payments", "State"], rows, "No tags yet.")
 }
 
-/// What each step of a sequence did.
+/// A `rate` quote: amounts, the effective rate and where it came from.
 fn show_rate(data: &Value) -> String {
     let field = |key: &str| data[key].as_str().unwrap_or("?");
     let base = field("base");
@@ -5330,6 +5398,7 @@ fn show_rate(data: &Value) -> String {
     )
 }
 
+/// What each step of a sequence did.
 fn show_steps(steps: &Value) -> String {
     steps
         .as_array()
