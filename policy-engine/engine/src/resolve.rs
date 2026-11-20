@@ -4,7 +4,7 @@
 use alloy_primitives::{Address, U256};
 
 use crate::store::{Data, Payee, Payer};
-use crate::types::{PayeeRef, ResolvedTx};
+use crate::types::{Asset, PayeeRef, ResolvedTx};
 
 #[derive(Debug, PartialEq)]
 pub enum Lookup {
@@ -36,35 +36,12 @@ pub fn build(
     payer: &Payer,
     payee_address: Address,
     saved: Option<&Payee>,
-    amount_wei: U256,
+    (amount_wei, asset, token): (U256, Asset, Option<Address>),
     data: &Data,
     chain_id: u64,
     now: u64,
 ) -> ResolvedTx {
-    build_in(
-        payer,
-        payee_address,
-        saved,
-        amount_wei,
-        data,
-        (chain_id, now),
-        None,
-    )
-}
-
-/// `build` for a payment in `token` (`None`: ETH): the payee's caps for that asset and the
-/// week's total in it (D136).
-pub fn build_in(
-    payer: &Payer,
-    payee_address: Address,
-    saved: Option<&Payee>,
-    amount_wei: U256,
-    data: &Data,
-    (chain_id, now): (u64, u64),
-    token: Option<crate::token::Token>,
-) -> ResolvedTx {
-    let asset = token.map(|t| t.symbol);
-    let (tx_cap_wei, weekly_cap_wei) = saved.map_or((None, None), |p| p.caps(asset));
+    let (tx_cap, weekly_cap) = saved.map_or((None, None), |p| p.caps(asset));
     ResolvedTx {
         payer_name: payer.name.clone(),
         payer_address: payer.address,
@@ -72,12 +49,13 @@ pub fn build_in(
         payee_name: saved.map(|p| p.name.clone()),
         payee_address,
         payee_known: saved.is_some(),
+        asset,
         token,
         amount_wei,
-        tx_cap_wei,
-        weekly_cap_wei,
+        tx_cap_wei: tx_cap,
+        weekly_cap_wei: weekly_cap,
         week_total_wei: data
-            .week_total_in(payee_address, chain_id, now, asset)
+            .week_total_of(payee_address, chain_id, asset, now)
             .saturating_add(amount_wei),
         cap_breaches: vec![],
     }
@@ -145,13 +123,13 @@ mod tests {
             chain_id: 7,
             payee: a,
             wei: U256::from(3u64),
-            asset: None,
             timestamp: 100,
             status: Status::Pending,
             tx_hash: None,
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         });
         let payer = Payer {
             name: "savings".into(),
@@ -159,7 +137,15 @@ mod tests {
             account: "savings-ks".into(),
         };
         let saved = d.payees[0].clone();
-        let tx = build(&payer, a, Some(&saved), U256::from(2u64), &d, 7, 200);
+        let tx = build(
+            &payer,
+            a,
+            Some(&saved),
+            (U256::from(2u64), Asset::Eth, None),
+            &d,
+            7,
+            200,
+        );
         assert_eq!(tx.week_total_wei, U256::from(5u64));
         assert_eq!(tx.tx_cap_wei, Some(U256::from(5u64)));
         assert_eq!(tx.keystore_account, "savings-ks");
@@ -169,7 +155,7 @@ mod tests {
             &payer,
             Address::repeat_byte(0xb),
             None,
-            U256::from(2u64),
+            (U256::from(2u64), Asset::Eth, None),
             &d,
             7,
             200,

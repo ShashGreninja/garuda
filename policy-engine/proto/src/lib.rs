@@ -269,7 +269,7 @@ pub enum Prompt {
     /// The approval card. `Secret` (or `Approve`, with tag changes) with the payer's keystore
     /// password approves and signs; `Cancel` declines. `wrong_tries` counts wrong keystore
     /// passwords so far.
-    Approve { card: Box<Card>, wrong_tries: u32 },
+    Approve { card: Card, wrong_tries: u32 },
     /// The policy password, for `reason` (an over-cap payment, a loosening change).
     Password {
         reason: String,
@@ -353,7 +353,11 @@ pub struct Card {
     pub payer_address: String,
     pub balance_eth: String,
     pub payments: Vec<CardPayment>,
+    /// The ETH payments only; tokens are in `tokens`.
     pub total_eth: String,
+    /// Per token paid on this card (D140): its total and the wallet's balance of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<CardToken>,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
     /// Every active tag, for the user to pick from when changing a payment's tag (D91;
@@ -365,21 +369,19 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
-    /// The token every payment is in (`USDT`), absent for ETH (policy engine D136). With a
-    /// token, `total_eth` and each payment's amount, caps and week total are in it, while
-    /// `balance_eth` and `max_fee_eth` stay ETH (gas is paid in ETH).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset: Option<String>,
-    /// The payer's balance of `asset`, when there is one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_balance: Option<String>,
 }
 
-impl Card {
-    /// The unit of the payments' amounts: `asset`, or `ETH`.
-    pub fn unit(&self) -> &str {
-        self.asset.as_deref().unwrap_or("ETH")
-    }
+/// One token on a card (D140), as exact decimals in the token's units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardToken {
+    pub asset: String,
+    pub total: String,
+    pub balance: String,
+}
+
+fn eth_symbol() -> String {
+    "ETH".into()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,6 +391,10 @@ pub struct CardPayment {
     pub payee_address: String,
     /// In the saved payee list.
     pub saved: bool,
+    /// What the payment moves (D140): `ETH` or a token's symbol. `amount_eth`, the caps and
+    /// `week_total_eth` are in this asset, despite their names; gas is always ETH.
+    #[serde(default = "eth_symbol")]
+    pub asset: String,
     pub amount_eth: String,
     pub tx_cap_eth: Option<String>,
     pub weekly_cap_eth: Option<String>,

@@ -494,13 +494,13 @@ mod tests {
             chain_id: 11_155_111,
             payee: alloy_primitives::Address::ZERO,
             wei: alloy_primitives::U256::from(1u64),
-            asset: None,
             timestamp: 0,
             status: Status::Pending,
             tx_hash: None,
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         });
         history.set_meta("rp:560048:0xabc", "0xdef").unwrap();
         assert_eq!(names(&data, &history), ["anvil", "hoodi", "sepolia"]);

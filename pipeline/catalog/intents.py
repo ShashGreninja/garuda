@@ -51,9 +51,6 @@ META_ID_RE = re.compile(r"^[1-9][0-9]{2}$")
 
 STATUS_SECTIONS = ("wallets", "caps", "mandates", "deposits", "pending", "settings", "tags", "payees",
                    "requests")
-# Tokens the engine pays with and their decimals (policy-engine token.rs, D136). ETH is
-# native and not listed; any other symbol is answered `unsupported` by the engine.
-TOKEN_DECIMALS = {"USDT": 6}
 # Pinned testnets (policy-engine cast.rs, D92). Never a mainnet.
 NETWORKS = ("sepolia", "anvil", "ephemery", "hoodi")
 
@@ -105,22 +102,21 @@ def check_asset(v: str) -> str:
     return v
 
 
-def check_amount_in(v: str, asset: str | None) -> str:
-    """`check_amount`, then no more decimals than a listed token has (USDT: 6)."""
-    check_amount(v)
-    places = TOKEN_DECIMALS.get(asset or "ETH")
-    if places is not None and "." in v and len(v.split(".", 1)[1]) > places:
-        raise ValueError(f"{asset} has {places} decimals")
-    return v
+# Decimals of the assets the engine pays (policy engine D140, D141); any other symbol is
+# answered `unsupported` by the engine.
+ASSET_DECIMALS = {"ETH": 18, "USDC": 6, "USDT": 6}
+# The tokens among them, lowercase: each has caps beside the ETH ones (`usdc_tx_cap`, ...).
+TOKENS = tuple(a.lower() for a in ASSET_DECIMALS if a != "ETH")
 
 
-def one_asset(assets: list[str] | None) -> str | None:
-    """The one asset of a pay's `assets` (None for absent or ETH); a mix is refused (D136)."""
-    if not assets:
-        return None
-    if len(set(assets)) > 1:
-        raise ValueError("assets: one request pays in one asset; send each asset's payments as their own request")
-    return None if assets[0] == "ETH" else assets[0]
+def check_asset_amount(amount: str, asset: str) -> str:
+    """An amount with no more decimals than its asset has (USDC, USDT: 6)."""
+    check_amount(amount)
+    places = ASSET_DECIMALS.get(asset.upper(), 18)
+    frac = amount.split(".", 1)[1] if "." in amount else ""
+    if len(frac) > places:
+        raise ValueError(f"a {asset.upper()} amount has at most {places} decimals")
+    return amount
 
 
 def check_date(v: str) -> str:
@@ -212,14 +208,14 @@ class PayOutput(_Envelope):
         _same_lengths(n, amounts=self.amounts, tags=self.tags, assets=self.assets)
         for i, p in enumerate(self.payees):
             _at(f"payees[{i}]", check_payee, p)
+        for i, a in enumerate(self.amounts):
+            _at(f"amounts[{i}]", check_amount, a)
         for i, t in enumerate(self.tags or []):
             if t is not None:
                 _at(f"tags[{i}]", check_name, t)
         for i, a in enumerate(self.assets or []):
             _at(f"assets[{i}]", check_asset, a)
-        asset = one_asset(self.assets)
-        for i, a in enumerate(self.amounts):
-            _at(f"amounts[{i}]", check_amount_in, a, asset)
+            _at(f"amounts[{i}]", lambda v, a=a: check_asset_amount(v, a), self.amounts[i])
         _unique_payees(self.payees)
         return self
 
@@ -279,11 +275,24 @@ class PayeeAdd(_Change):
     ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
+    # In USDC and USDT (policy engine D140, D141): given exactly when the ETH cap of the same
+    # kind is.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
+    usdt_tx_cap: StrictStr | None = None
+    usdt_weekly_cap: StrictStr | None = None
 
     @model_validator(mode="after")
     def _check(self):
         if (self.address is None) == (self.ens is None):
             raise ValueError("payee_add takes address or ens, exactly one")
+        for kind in ("tx", "weekly"):
+            for token in TOKENS:
+                f = f"{token}_{kind}_cap"
+                if (getattr(self, f"{kind}_cap") is None) != (getattr(self, f) is None):
+                    raise ValueError(f"payee_add sets {kind}_cap and {f} together, or neither")
+                if getattr(self, f) is not None:
+                    _at(f, lambda v, t=token: check_asset_amount(v, t), getattr(self, f))
         if self.address is not None:
             _at("address", check_address, self.address)
             if self.name is None:
@@ -306,30 +315,23 @@ class _CapChange(_Change):
     @model_validator(mode="after")
     def _check(self):
         check_name(self.name)
-        if self.tx_cap is None and self.weekly_cap is None:
-            raise ValueError(f"{self.change} changes neither cap")
-        asset = getattr(self, "asset", None)
-        for f in ("tx_cap", "weekly_cap"):
-            v = getattr(self, f)
-            if v is not None:
-                _at(f, check_cap_change, v)
-                if v != "none":
-                    _at(f, check_amount_in, v, asset)
+        caps = ("tx_cap", "weekly_cap") + tuple(f"{t}_{k}_cap" for t in TOKENS for k in ("tx", "weekly"))
+        if all(getattr(self, f, None) is None for f in caps):
+            raise ValueError(f"{self.change} changes no cap")
+        for f in caps:
+            if getattr(self, f, None) is not None:
+                _at(f, check_cap_change, getattr(self, f))
         return self
 
 
 class PayeeSetCap(_CapChange):
     change: Literal["payee_set_cap"]
-    # Which of the payee's caps (D136): absent or ETH = its ETH caps, a token = its caps in it.
-    asset: StrictStr | None = None
-
-    @model_validator(mode="after")
-    def _check_asset(self):
-        if self.asset is not None:
-            _at("asset", check_asset, self.asset)
-            if self.asset != "ETH" and self.asset not in TOKEN_DECIMALS:
-                raise ValueError(f"asset: {self.asset} is not a token the wallet pays with")
-        return self
+    # In USDC and USDT (policy engine D140, D141). The engine refuses a result that leaves a
+    # cap kind set in only some of ETH, USDC and USDT.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
+    usdt_tx_cap: StrictStr | None = None
+    usdt_weekly_cap: StrictStr | None = None
 
 
 class WalletSetCap(_CapChange):
@@ -526,7 +528,8 @@ class RequestOutput(_Envelope):
             _at("counterparty", check_payee, self.counterparty)
             if self.asset is not None:
                 _at("asset", check_asset, self.asset)
-            _at("amount", check_amount_in, self.amount, self.asset)
+            # In the asset's decimals (D141): USDC and USDT have 6.
+            _at("amount", lambda v: check_asset_amount(v, self.asset or "ETH"), self.amount)
         else:
             if any(getattr(self, f) is not None for f in ("wallet", "counterparty", "amount", "asset")):
                 raise ValueError(f"{self.action} takes only id")
@@ -677,9 +680,9 @@ MODELS: dict[str, type[_Envelope]] = {
 _ADAPTER = TypeAdapter(PipelineOutput)
 
 
-def _at(where: str, check, value, *more) -> None:
+def _at(where: str, check, value) -> None:
     try:
-        check(value, *more)
+        check(value)
     except ValueError as exc:
         raise ValueError(f"{where}: {exc}") from None
 

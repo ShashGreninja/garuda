@@ -5,9 +5,8 @@
     {
       "change": "payee_set_cap",
       "name": "kabir",
-      "asset": "USDT",
-      "tx_cap": "25",
-      "weekly_cap": "100"
+      "usdt_tx_cap": "25",
+      "usdt_weekly_cap": "100"
     }
   ]
 }

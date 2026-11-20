@@ -91,13 +91,13 @@ pub enum Declared {
     },
     /// A `directory` request holding a change kind that is declared but not live.
     DirectoryChange { change: &'static str },
-    /// A payment in an asset the engine doesn't list (`token::ASSETS`).
+    /// A payment in an asset the engine doesn't list (`TOKENS`).
     Asset { asset: String },
-    /// A recurring payment in anything but ETH (D136).
+    /// A recurring payment in anything but ETH (D141).
     RecurringAsset { asset: String },
     /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
     RecurringTags,
-    /// A payment request in an asset other than ETH.
+    /// A payment request in an asset the engine doesn't list.
     RequestAsset { asset: String },
 }
 
@@ -127,10 +127,7 @@ impl Declared {
                 format!("the directory change \"{change}\" is not supported yet")
             }
             Declared::Asset { asset } => {
-                format!(
-                    "paying in {asset} is not supported; only ETH and {}",
-                    tokens()
-                )
+                format!("paying in {asset} is not supported; only ETH, {}", tokens())
             }
             Declared::RecurringAsset { asset } => {
                 format!("recurring payments in {asset} are not supported yet; only ETH")
@@ -140,7 +137,7 @@ impl Declared {
             }
             Declared::RequestAsset { asset } => {
                 format!(
-                    "requesting {asset} is not supported; only ETH and {}",
+                    "requesting {asset} is not supported; only ETH, {}",
                     tokens()
                 )
             }
@@ -149,11 +146,11 @@ impl Declared {
     }
 }
 
-/// The tokens the engine pays with, for messages: "USDT".
+/// The tokens the engine pays with, for messages: "USDC, USDT".
 fn tokens() -> String {
-    crate::token::ASSETS
+    TOKENS
         .iter()
-        .map(|a| a.symbol)
+        .map(|t| t.symbol)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -194,6 +191,12 @@ pub enum DirectoryChange {
         weekly_cap_wei: Option<U256>,
         /// The ENS name the address was looked up from, kept with the payee (D106).
         ens: Option<String>,
+        /// USDC caps in 10^-6 USDC (D140), set together with the ETH caps of the same kind.
+        usdc_tx_cap: Option<U256>,
+        usdc_weekly_cap: Option<U256>,
+        /// USDT caps in 10^-6 USDT (D141), the same rule as USDC.
+        usdt_tx_cap: Option<U256>,
+        usdt_weekly_cap: Option<U256>,
     },
     /// `payee_add` with `ens` instead of `address`: the daemon looks it up on Sepolia and
     /// turns it into a `PayeeAdd` before the confirm (D106).
@@ -202,14 +205,22 @@ pub enum DirectoryChange {
         ens: String,
         tx_cap_wei: Option<U256>,
         weekly_cap_wei: Option<U256>,
+        usdc_tx_cap: Option<U256>,
+        usdc_weekly_cap: Option<U256>,
+        usdt_tx_cap: Option<U256>,
+        usdt_weekly_cap: Option<U256>,
     },
     /// `None` = leave unchanged, `Some(None)` = remove the cap, `Some(Some(x))` = set it.
-    /// With `asset`, the payee's caps for that token, in its atomic units (D136).
     PayeeSetCap {
         name: String,
         tx_cap_wei: Option<Option<U256>>,
         weekly_cap_wei: Option<Option<U256>>,
-        asset: Option<&'static str>,
+        /// In 10^-6 USDC (D140).
+        usdc_tx_cap: Option<Option<U256>>,
+        usdc_weekly_cap: Option<Option<U256>>,
+        /// In 10^-6 USDT (D141).
+        usdt_tx_cap: Option<Option<U256>>,
+        usdt_weekly_cap: Option<Option<U256>>,
     },
     PayeeRemove {
         name: String,
@@ -240,16 +251,108 @@ pub struct PayRequest {
     /// The pipeline's suggested tag per payment (`tags[i]`), `None` for no suggestion. The
     /// card shows the default (a linked tag wins) and the user can change it.
     pub tags: Vec<Option<String>>,
-    /// The token every payment is in (`token::ASSETS`), `None` for ETH (D136). The amounts
-    /// are then in its atomic units.
-    pub asset: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     pub payee: PayeeRef,
-    /// Wei, or the request's token's atomic units (`PayRequest::asset`).
+    /// In `asset`'s smallest unit: wei for ETH, 10^-6 for USDC (D140).
     pub amount_wei: U256,
+    pub asset: Asset,
+}
+
+/// An ERC-20 the engine can pay (D140): its symbol and decimals. Where it lives on each
+/// network is `cast::token_address`; a network with none answers `unsupported`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Token {
+    pub symbol: &'static str,
+    pub decimals: u8,
+}
+
+/// Circle's USDC: 6 decimals on every chain.
+pub static USDC: Token = Token {
+    symbol: "USDC",
+    decimals: 6,
+};
+
+/// Tether's USDT: 6 decimals (D141).
+pub static USDT: Token = Token {
+    symbol: "USDT",
+    decimals: 6,
+};
+
+/// Every token the engine knows. Anything else is `unsupported`.
+pub static TOKENS: [&Token; 2] = [&USDC, &USDT];
+
+/// What a payment moves (D140). Amounts travel in its smallest unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Asset {
+    #[default]
+    Eth,
+    Token(&'static Token),
+}
+
+impl Asset {
+    /// `ETH`, or a known token's symbol (any case). `None` for anything else.
+    pub fn parse(symbol: &str) -> Option<Asset> {
+        let s = symbol.trim().to_ascii_uppercase();
+        if s == "ETH" {
+            return Some(Asset::Eth);
+        }
+        TOKENS
+            .iter()
+            .find(|t| t.symbol == s)
+            .map(|t| Asset::Token(t))
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Asset::Eth => "ETH",
+            Asset::Token(t) => t.symbol,
+        }
+    }
+
+    pub fn decimals(self) -> u8 {
+        match self {
+            Asset::Eth => 18,
+            Asset::Token(t) => t.decimals,
+        }
+    }
+
+    pub fn is_eth(self) -> bool {
+        self == Asset::Eth
+    }
+
+    /// `units` as an exact decimal with the symbol: `1.5 USDC`, `0.01 ETH`.
+    pub fn show(self, units: U256) -> String {
+        format!(
+            "{} {}",
+            crate::input::fmt_units(units, usize::from(self.decimals())),
+            self.symbol()
+        )
+    }
+
+    /// `units` as an exact decimal, no symbol.
+    pub fn plain(self, units: U256) -> String {
+        crate::input::fmt_units(units, usize::from(self.decimals()))
+    }
+}
+
+/// A stored amount with its unit: `0.5 ETH` (wei, `symbol` `None`) or `20 USDT` (a token's
+/// smallest unit). A symbol the engine doesn't list is printed in raw units.
+pub fn display(units: U256, symbol: Option<&str>) -> String {
+    match symbol.map(Asset::parse) {
+        None => Asset::Eth.show(units),
+        Some(Some(a)) => a.show(units),
+        Some(None) => format!("{units} (raw units of {})", symbol.unwrap_or_default()),
+    }
+}
+
+/// Just the number of `display` ("20", "0.5").
+pub fn amount(units: U256, symbol: Option<&str>) -> String {
+    symbol
+        .map_or(Some(Asset::Eth), Asset::parse)
+        .map_or_else(|| units.to_string(), |a| a.plain(units))
 }
 
 /// `intent: "request"`. Nothing leaves the wallet either way.
@@ -261,10 +364,10 @@ pub enum PaymentRequest {
         wallet: String,
         /// Who is asked: a saved payee name or an address.
         counterparty: PayeeRef,
-        /// Wei, or `asset`'s atomic units.
+        /// In `asset`'s smallest unit (D141).
         amount_wei: U256,
-        /// A token in `token::ASSETS`, `None` for ETH (D136).
-        asset: Option<&'static str>,
+        /// ETH or a token in `TOKENS` (D141).
+        asset: Asset,
     },
     /// The user says request `id` (the engine's number for it) was paid.
     MarkPaid { id: i64 },
@@ -341,14 +444,15 @@ pub struct ResolvedTx {
     pub payee_address: Address,
     /// True when the payee is in the saved payee list.
     pub payee_known: bool,
-    /// The token paid (D136), `None` for ETH. With a token, `amount_wei`, both caps and
-    /// `week_total_wei` are in its atomic units, and the caps are the payee's caps for it.
-    pub token: Option<crate::token::Token>,
+    /// What it pays (D140). The amount, caps and week total below are all in this asset's
+    /// smallest unit: wei for ETH.
+    pub asset: Asset,
+    /// The token's contract on this network; `None` for ETH.
+    pub token: Option<Address>,
     pub amount_wei: U256,
     pub tx_cap_wei: Option<U256>,
     pub weekly_cap_wei: Option<U256>,
-    /// Rolling 7-day total to this payee on this chain, in this asset, including this
-    /// transaction.
+    /// Rolling 7-day total to this payee on this chain, including this transaction.
     pub week_total_wei: U256,
     /// Non-empty only when the user overrode a cap with the policy password.
     pub cap_breaches: Vec<CapBreach>,
@@ -382,6 +486,8 @@ pub struct Preflight {
     pub gas_units: u64,
     /// Max fee per gas that `cast::send` signs with (an upper bound, not the price paid).
     pub gas_price_wei: U256,
+    /// A token payment's token balance, in its smallest unit (D140); `None` for ETH.
+    pub token_balance: Option<U256>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

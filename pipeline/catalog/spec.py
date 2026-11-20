@@ -21,7 +21,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
-#   asset    "ETH", or a token symbol the user typed (USDT); never chosen by the model (D136)
+#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D66)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
 #   never    refused (E_FLOW_BLOCKED)
@@ -56,19 +56,18 @@ class IntentSpec:
 
 _PAYER = FieldSpec("payer", "payer", "wallet name; leave it out for the default wallet", required=False)
 _TAGS = FieldSpec("tags", "free", "suggested tag per payment (name or None)", required=False, many=True, untrusted="free")
-_ASSETS = FieldSpec("assets", "asset", "asset per payment, the same for every payee: leave it out for ETH, "
-                    "or [\"USDT\"] per payee when the user says USDT (\"20 dollars in usdt\" is amount \"20\" "
-                    "in USDT); never mix assets in one pay", required=False, many=True)
+_ASSETS = FieldSpec("assets", "asset", "asset per payment: \"ETH\", \"USDC\" or \"USDT\" (set it for every payment "
+                    "when any is a token); default all ETH. \"20 dollars in usdt\" is amount \"20\" in USDT",
+                    required=False, many=True)
 
 INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
-    IntentSpec("pay", "action", "live", "Send ETH or USDT now to one or more payees (one card, one approval). "
-               "USDT only where CONTEXT assets lists it; gas is always ETH.", (
+    IntentSpec("pay", "action", "live", "Send ETH, USDC or USDT now to one or more payees (one card, one approval). "
+               "A token only where CONTEXT assets lists it; gas is always ETH.", (
         _PAYER,
         FieldSpec("payees", "payee", "saved payee names, ENS names the user typed (alice.eth) or <ADDR_n> tokens, at most 100, no repeats", many=True, untrusted="confirm"),
-        FieldSpec("amounts", "amount", "decimal strings in the payment's asset, one per payee: ETH like \"0.25\" "
-                  "(18 decimals), USDT like \"20\" (6 decimals)", many=True, untrusted="confirm"),
+        FieldSpec("amounts", "amount", "decimal strings like \"0.25\" in each payment's asset (USDC, USDT: at most 6 decimals), one per payee", many=True, untrusted="confirm"),
         _TAGS, _ASSETS,
-    ), 'pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"])', payer=True),
+    ), 'pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', payer=True),
     IntentSpec("recurring", "action", "live", "Set up repeating payments, a schedule per payee.", (
         _PAYER,
         FieldSpec("payees", "payee", "payee names, ENS names or <ADDR_n> tokens", many=True, untrusted="confirm"),
@@ -133,7 +132,8 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("counterparty", "payee", "create: who is asked: a payee name, ENS name or <ADDR_n> token",
                   required=False, untrusted="confirm"),
         FieldSpec("amount", "amount", "create: decimal string in the asset", required=False, untrusted="confirm"),
-        FieldSpec("asset", "asset", "create: \"USDT\" when the user asks in USDT; leave it out for ETH", required=False),
+        FieldSpec("asset", "asset", "create: \"USDC\" or \"USDT\" when the user asks in that token; leave it out for ETH",
+                  required=False),
         FieldSpec("id", "request_id", "mark_paid/cancel only (then nothing else): the request's number from CONTEXT "
                   "payment requests (\"alice #3: ...\" is 3) or one the user typed", required=False),
     ), 'request(counterparty="alice", amount="0.5")', payer=True, payer_field="wallet"),
@@ -177,8 +177,12 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
 
 # `directory` change objects: field -> kind, checked by the gate like an intent field.
 DIRECTORY_CHANGE_FIELDS: dict[str, dict[str, str]] = {
-    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
-    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount", "asset": "asset"},
+    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                  "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount",
+                  "usdt_tx_cap": "amount", "usdt_weekly_cap": "amount"},
+    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                      "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount",
+                      "usdt_tx_cap": "amount", "usdt_weekly_cap": "amount"},
     "payee_remove": {"name": "payee"},
     "tag_add": {"name": "free"},
     "tag_link": {"payee": "payee", "tag": "free"},
@@ -258,8 +262,9 @@ def render(available_only: bool = True) -> str:
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
-    out.append("  (payee_set_cap asset: leave it out for the ETH caps; \"USDT\" sets the payee's separate USDT caps)")
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
+    out.append("  (a cap is set in ETH, USDC and USDT together: tx_cap with usdc_tx_cap and usdt_tx_cap, "
+               "weekly_cap with usdc_weekly_cap and usdt_weekly_cap)")
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():

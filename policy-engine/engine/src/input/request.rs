@@ -2,7 +2,7 @@
 //! `action` is `create` (the default), `mark_paid` or `cancel`. A create takes `wallet` (the
 //! user's own wallet that receives; section 1's `payer` name rules), `counterparty` (who is
 //! asked; section 1's `payee` rules), `amount` and an optional `asset` (absent = ETH; a token
-//! in `token::ASSETS` puts `amount` in its decimals, D136).
+//! in `types::TOKENS` puts `amount` in its decimals, D141).
 //! `mark_paid` and `cancel` take only `id`, the engine's number for the request.
 //! Nothing is sent or signed: the engine records the request and builds a payment link.
 
@@ -70,27 +70,17 @@ pub fn parse(json: &str) -> Result<Request> {
         Some(a) => super::asset(a).context("asset")?,
         None => "ETH".to_string(),
     };
-    let token = match asset.as_str() {
-        "ETH" => None,
-        a => match crate::token::asset(a) {
-            Some(t) => Some(t),
-            None => {
-                // Not a token the engine lists: check the shape only.
-                super::decimal(&amount).context("amount")?;
-                return Ok(Request::Declared(Declared::RequestAsset { asset }));
-            }
-        },
+    let Some(asset) = crate::types::Asset::parse(&asset) else {
+        // Not an asset the engine lists: check the shape only.
+        super::decimal(&amount).context("amount")?;
+        return Ok(Request::Declared(Declared::RequestAsset { asset }));
     };
-    let amount_wei = match token {
-        Some(t) => super::units(&amount, t.decimals, t.symbol),
-        None => super::eth(&amount),
-    }
-    .context("amount")?;
+    let amount_wei = super::units(&amount, asset.decimals()).context("amount")?;
     Ok(Request::PaymentRequest(PaymentRequest::Create {
         wallet,
         counterparty,
         amount_wei,
-        asset: token.map(|t| t.symbol),
+        asset,
     }))
 }
 
@@ -119,7 +109,7 @@ mod tests {
                 wallet: "savings".into(),
                 counterparty: PayeeRef::Name("alice".into()),
                 amount_wei: U256::from(500_000_000_000_000_000u64),
-                asset: None,
+                asset: crate::types::Asset::Eth,
             })
         );
         let explicit = parse(&body(
@@ -195,7 +185,7 @@ mod tests {
                 wallet: "savings".into(),
                 counterparty: PayeeRef::Name("alice".into()),
                 amount_wei: U256::from(20_250_000u64),
-                asset: Some("USDT"),
+                asset: crate::types::Asset::Token(&crate::types::USDT),
             })
         );
         let e = format!(
@@ -205,19 +195,19 @@ mod tests {
             ))
             .unwrap_err()
         );
-        assert!(e.contains("USDT has 6"), "{e}");
+        assert!(e.contains("more than 6 decimals"), "{e}");
     }
 
     #[test]
     fn other_asset_is_declared() {
         let r = parse(&body(
-            r#""wallet":"savings","counterparty":"alice","amount":"10","asset":"usdc""#,
+            r#""wallet":"savings","counterparty":"alice","amount":"10","asset":"dai""#,
         ))
         .unwrap();
         assert_eq!(
             r,
             Request::Declared(Declared::RequestAsset {
-                asset: "USDC".into()
+                asset: "DAI".into()
             })
         );
     }

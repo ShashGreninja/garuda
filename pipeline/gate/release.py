@@ -13,7 +13,7 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
     asset   "ETH", or a token symbol the user typed as a word ("usdt"): the model never picks
-            the asset a payment is in (D136)
+            the asset a payment is in (D66)
     free    the P-LLM's choice (enums, dates, tags, SQL)
 - then tokens become real addresses (vault), the envelope and meta are added, and the
   request is validated one last time with the pipeline-output models.
@@ -52,11 +52,15 @@ from ..interpreter.values import is_leaf, project
 from ..ui import UI
 
 PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
-_NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei|usdt|usd|dollars?)?\b",
+_NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei|usdc|usdt|usd|dollars?)?\b",
                   re.IGNORECASE)
+# Tokens the engine pays (policy engine D140, D141). A symbol is grounded only if the user typed
+# it, as a word or right after a number ("20usdt").
+_TOKENS = re.compile(r"(?<![a-z_])(usdc|usdt)(?![a-z0-9_])", re.IGNORECASE)
+_DOLLARS = re.compile(r"(?<![a-z_])(usd|dollars?)(?![a-z0-9_])|\$\s*[0-9]", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18,
-        # A dollar amount is the same number in USDT; it never converts to ETH (D136).
-        "usdt": Decimal(1), "usd": Decimal(1), "dollar": Decimal(1), "dollars": Decimal(1)}
+        # A token or dollar amount is the same number in the token; it never converts to ETH (D66).
+        "usdc": Decimal(1), "usdt": Decimal(1), "usd": Decimal(1), "dollar": Decimal(1), "dollars": Decimal(1)}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
 # What each `settings` action does, for the refusal when it isn't alone (D65).
@@ -84,6 +88,34 @@ class Released:
     requests: list[dict]   # final requests, or if-items (mode "plan")
     mode: str              # "single" | "parts" | "sequence" | "plan"
     attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
+
+
+def _ground_assets(plains: list[dict], texts: list[str]) -> None:
+    """A token in `assets` (or a request's `asset`) must be one the user typed, and a token the
+    user typed must be paid as that token (policy engine D140, D141). Without the second rule
+    "pay alice 10 usdc" with `assets` left out would release 10 ETH: the amount is grounded,
+    the asset is not."""
+    typed = {m.group(1).upper() for t in texts for m in _TOKENS.finditer(TOKEN.sub(" ", t))}
+    paid: set[str] = set()
+    for p in plains:
+        if p.get("intent") not in ("pay", "recurring", "request"):
+            continue
+        for a in p.get("assets") or ([p["asset"]] if p.get("asset") else []):
+            sym = a.upper() if isinstance(a, str) else a
+            if sym != "ETH":
+                if sym not in typed:
+                    raise PipelineError("E_UNGROUNDED", what=f"an asset ({sym})")
+                paid.add(sym)
+    missing = sorted(typed - paid)
+    if missing and any(p.get("intent") in ("pay", "request") for p in plains):
+        raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
+                                                      "pays ETH; nothing was sent")
+    # Dollars name no asset and there is no exchange rate (D66, D68): with no token typed, a plan
+    # that pays or requests anything would turn "20 dollars" into 20 ETH.
+    if not typed and any(_DOLLARS.search(TOKEN.sub(" ", t)) for t in texts) and any(
+            p.get("intent") in ("pay", "request") for p in plains):
+        raise PipelineError("E_PLAN_REJECTED", detail="dollars name no asset; say USDC or USDT (there is "
+                                                      "no exchange rate to ETH); nothing was sent")
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -143,6 +175,7 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
+        _ground_assets(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)

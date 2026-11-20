@@ -8,9 +8,8 @@ use alloy_primitives::{Address, U256};
 use engine_proto::{Answer, ConfigLine, Prompt};
 use serde_json::json;
 
-use crate::input::{fmt_eth, fmt_units};
 use crate::store::Store;
-use crate::types::{PayeeRef, PaymentRequest};
+use crate::types::{Asset, PayeeRef, PaymentRequest};
 use crate::{resolve, storage};
 
 use super::Ctx;
@@ -46,14 +45,22 @@ fn create(
     c: &mut Conn,
     ctx: &Ctx,
     re: &str,
-    (wallet, counterparty, amount_wei, asset): (&str, &PayeeRef, U256, Option<&str>),
+    (wallet, counterparty, amount_wei, asset): (&str, &PayeeRef, U256, Asset),
     run: &str,
 ) -> Outcome {
-    // A token must be on this network before anything is asked (D136).
-    let token = asset
-        .map(|a| crate::token::on_chain(a, ctx.net.chain_id, ctx.net.name))
-        .transpose()
-        .map_err(|e| stop("unsupported", format!("{e:#}")))?;
+    // A token must be pinned on this network before anything is asked (D141).
+    let token = match asset {
+        Asset::Eth => None,
+        Asset::Token(t) => Some(crate::cast::token_address(&ctx.net, t).ok_or_else(|| {
+            stop(
+                "unsupported",
+                format!(
+                    "{} isn't paid on {}; only Sepolia and anvil",
+                    t.symbol, ctx.net.name
+                ),
+            )
+        })?),
+    };
     let store = Store::open(&ctx.store_path)?;
     let wallet = store.data.payer(wallet).cloned().ok_or_else(|| {
         stop(
@@ -89,10 +96,7 @@ fn create(
         ));
     }
 
-    let (amount, symbol) = match token {
-        Some(t) => (fmt_units(amount_wei, usize::from(t.decimals)), t.symbol),
-        None => (fmt_eth(amount_wei), "ETH"),
-    };
+    let (amount, symbol) = (asset.plain(amount_wei), asset.symbol());
     let from = match &name {
         Some(n) => format!("{n} ({address})"),
         None => format!("{address} (not a saved payee)"),
@@ -110,8 +114,7 @@ fn create(
         lines.insert(
             1,
             line(format!(
-                "Token: {} at {} (the engine's pinned contract)",
-                t.symbol, t.address
+                "Token: {symbol} at {t} (the engine's pinned contract)"
             )),
         );
     }
@@ -130,7 +133,7 @@ fn create(
             counterparty_name: name.as_deref(),
             counterparty_address: address,
             amount_wei,
-            asset: token.map(|t| t.symbol),
+            asset: (!asset.is_eth()).then(|| asset.symbol()),
             uri: &uri,
         })?;
     Ok((
@@ -149,13 +152,10 @@ fn create(
 
 /// EIP-681 links: ETH is `value` wei to the wallet; a token is a call to its `transfer`
 /// with the wallet and the atomic amount.
-fn uri(to: Address, chain_id: u64, amount: U256, token: Option<crate::token::Token>) -> String {
+fn uri(to: Address, chain_id: u64, amount: U256, token: Option<Address>) -> String {
     match token {
         None => format!("ethereum:{to}@{chain_id}?value={amount}"),
-        Some(t) => format!(
-            "ethereum:{}@{chain_id}/transfer?address={to}&uint256={amount}",
-            t.address
-        ),
+        Some(t) => format!("ethereum:{t}@{chain_id}/transfer?address={to}&uint256={amount}"),
     }
 }
 
@@ -177,7 +177,7 @@ fn settle(c: &mut Conn, ctx: &Ctx, re: &str, id: i64, status: &str) -> Outcome {
             format!("payment request #{id} is already {}", r.status),
         ));
     }
-    let amount = crate::token::display(
+    let amount = crate::types::display(
         U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default(),
         r.asset.as_deref(),
     );

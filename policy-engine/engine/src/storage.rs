@@ -48,7 +48,9 @@ pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-pub const POLICY_VERSION: &str = "cedar-1";
+/// `cedar-2`: payments carry an asset and USDC has its own caps (D140).
+/// `cedar-3`: USDT has its own caps too (D141).
+pub const POLICY_VERSION: &str = "cedar-3";
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -407,8 +409,9 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 ) STRICT;
 "#;
 
-/// v10 (D136): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
-/// otherwise; its `amount_wei` then holds the token's atomic units. Payments already had
+/// v10 (D141): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
+/// otherwise; its `amount_wei` then holds the token's atomic units and its `amount_gwei` is 0,
+/// so no ETH sum counts it. Payments already had
 /// `asset_type`, `token_address`, `token_symbol` and `token_decimals`.
 const V10: &str = r#"
 ALTER TABLE payment_requests ADD COLUMN asset TEXT;
@@ -508,7 +511,7 @@ pub struct NewPaymentRequest<'a> {
     pub counterparty_address: Address,
     /// Wei, or `asset`'s atomic units.
     pub amount_wei: U256,
-    /// A token symbol (`USDT`), `None` for ETH (D136).
+    /// A token symbol (`USDT`), `None` for ETH (D141).
     pub asset: Option<&'a str>,
     pub uri: &'a str,
 }
@@ -547,11 +550,8 @@ pub struct NewTx<'a> {
     pub payee_name_source: Option<&'a str>,
     pub counterparty_type: Option<&'a str>,
     pub memo: Option<&'a str>,
-    /// Wei, or `token`'s atomic units.
     pub amount_wei: U256,
     pub amount_gwei: Option<i64>,
-    /// The token paid (D136); `None` for ETH (`asset_type` `native`).
-    pub token: Option<crate::token::Token>,
     pub occurred_at: u64,
     pub overridden: bool,
     pub breaches: &'a [CapBreach],
@@ -561,6 +561,10 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
+    /// A token payment's `(symbol, contract, decimals)` (D140); `None` for ETH. The row is
+    /// then `erc20`, `amount_atomic` is in the token's smallest unit, and `amount_gwei` is
+    /// left NULL so no ETH sum ever counts it.
+    pub token: Option<(&'a str, Address, u8)>,
 }
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
@@ -632,7 +636,7 @@ pub struct PendingTx {
     pub payee_name: Option<String>,
     /// Wei, or `token_symbol`'s atomic units.
     pub amount_wei: String,
-    /// The token paid (D136), `None` for ETH.
+    /// The token paid (D141), `None` for ETH.
     pub token_symbol: Option<String>,
 }
 
@@ -909,11 +913,11 @@ impl Writer {
                ?5, ?6, 0, 'pending',
                ?7, ?8, ?9, ?10,
                ?11, ?12, ?13,
-               CASE WHEN ?25 IS NULL THEN 'native' ELSE 'erc20' END, ?14, ?15,
+               ?25, ?14, ?15,
                ?16, ?17, ?18, ?19,
                ?20, ?21, ?22,
                ?23, 'confirmed', ?24,
-               ?25, ?26, ?27
+               ?26, ?27, ?28
              )",
             params![
                 id,
@@ -940,9 +944,14 @@ impl Writer {
                 week_before,
                 tx.policy_version,
                 tx.approver,
-                tx.token.map(|t| format!("{:#x}", t.address)),
-                tx.token.map(|t| t.symbol),
-                tx.token.map(|t| i64::from(t.decimals)),
+                if tx.token.is_some() {
+                    "erc20"
+                } else {
+                    "native"
+                },
+                tx.token.map(|t| format!("{:#x}", t.1)),
+                tx.token.map(|t| t.0),
+                tx.token.map(|t| i64::from(t.2)),
             ],
         )?;
 
@@ -1003,7 +1012,7 @@ impl Writer {
         let gas_price = receipt.gas_price_wei.or(max_fee_wei);
         let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
         // A reverted transfer moved no value, so its only cost is gas; so is a token
-        // payment's ETH cost (`total_cost_wei` is in wei, D136).
+        // payment's ETH cost (`total_cost_wei` is in wei, D141).
         let total = gas_cost.map(|c| {
             if receipt.success && asset == "native" {
                 amount.saturating_add(c)
@@ -1337,7 +1346,12 @@ impl Writer {
                 r.counterparty_name,
                 format!("{:#x}", r.counterparty_address),
                 r.amount_wei.to_string(),
-                crate::caps::amount_gwei(r.amount_wei)?,
+                // gwei is an ETH unit: a token request stores 0 there (the column is NOT NULL).
+                if r.asset.is_none() {
+                    crate::caps::amount_gwei(r.amount_wei)?
+                } else {
+                    0
+                },
                 r.uri,
                 crate::store::now() as i64,
                 r.asset
@@ -1904,12 +1918,11 @@ impl Reader {
             row.total_cost_wei = clean_opt(row.total_cost_wei);
             row.memo = clean_opt(row.memo);
             row.mandate = clean_opt(row.mandate);
-            row.amount_display = display_amount(
-                &row.amount_atomic,
-                &row.asset_type,
-                row.token_decimals,
-                row.token_symbol.as_deref(),
-            );
+            row.amount_display =
+                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals).replace(
+                    " TOKEN",
+                    &format!(" {}", row.token_symbol.as_deref().unwrap_or("")),
+                );
             row.summary = crate::log::summary(
                 &row.status,
                 &row.amount_display,
@@ -2181,12 +2194,7 @@ fn clean_opt(s: Option<String>) -> Option<String> {
     s.map(clean)
 }
 
-fn display_amount(
-    amount: &str,
-    asset: &str,
-    decimals: Option<i64>,
-    symbol: Option<&str>,
-) -> String {
+fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
     let Ok(raw) = U256::from_str_radix(amount, 10) else {
         return amount.to_string();
     };
@@ -2197,11 +2205,8 @@ fn display_amount(
             _ => return amount.to_string(),
         },
     };
-    let symbol = if asset == "native" {
-        "ETH"
-    } else {
-        symbol.unwrap_or("")
-    };
+    // A token row is named by its symbol, filled in by the caller (D140).
+    let symbol = if asset == "native" { "ETH" } else { "TOKEN" };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
@@ -2248,7 +2253,6 @@ mod tests {
             memo: None,
             amount_wei: amount,
             amount_gwei: crate::caps::amount_gwei(amount).ok(),
-            token: None,
             occurred_at: 1_000_000,
             overridden: false,
             breaches: &[],
@@ -2258,6 +2262,7 @@ mod tests {
             policy_version: POLICY_VERSION,
             approver: Some("tester"),
             tags,
+            token: None,
         }
     }
 
@@ -2513,13 +2518,13 @@ mod tests {
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xb),
             wei: U256::from(9u64),
-            asset: None,
             timestamp: 1_000_000,
             status: Status::Sent,
             tx_hash: Some("0xdead".into()),
             overridden: true,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -2602,13 +2607,13 @@ mod tests {
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xc),
             wei: U256::from(1u64),
-            asset: None,
             timestamp: 1_000_000,
             status: Status::Sent,
             tx_hash: Some("\u{1b}[31mred".into()),
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();

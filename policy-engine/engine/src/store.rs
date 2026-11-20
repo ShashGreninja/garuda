@@ -56,42 +56,42 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
-    /// Caps for payments in a token, by symbol (`USDT`), in its atomic units (D136). ETH
-    /// caps above never apply to a token payment, nor these to ETH.
+    /// Caps in tokens, by symbol, in the token's smallest unit (D140). A payee with an ETH
+    /// cap of a kind also has that kind for each token, and the reverse: the `directory`
+    /// intent sets them together.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub token_caps: std::collections::BTreeMap<String, TokenCaps>,
 }
 
-/// A payee's caps for one token, in its atomic units.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+/// One token's caps on a payee (D140), in the token's smallest unit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenCaps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tx_cap: Option<U256>,
+    pub tx: Option<U256>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weekly_cap: Option<U256>,
+    pub weekly: Option<U256>,
 }
 
 impl Payee {
-    /// The payee's `(per-tx, weekly)` caps for `asset` (`None`: ETH).
-    pub fn caps(&self, asset: Option<&str>) -> (Option<U256>, Option<U256>) {
+    /// The per-payment and weekly caps for `asset`, in its smallest unit (D140).
+    pub fn caps(&self, asset: crate::types::Asset) -> (Option<U256>, Option<U256>) {
         match asset {
-            None => (self.tx_cap_wei, self.weekly_cap_wei),
-            Some(a) => self
+            crate::types::Asset::Eth => (self.tx_cap_wei, self.weekly_cap_wei),
+            crate::types::Asset::Token(t) => self
                 .token_caps
-                .get(a)
-                .map_or((None, None), |c| (c.tx_cap, c.weekly_cap)),
+                .get(t.symbol)
+                .map_or((None, None), |c| (c.tx, c.weekly)),
         }
     }
 
-    /// Whether any cap is set, in any asset.
-    pub fn capped(&self) -> bool {
-        self.tx_cap_wei.is_some()
-            || self.weekly_cap_wei.is_some()
-            || self
-                .token_caps
-                .values()
-                .any(|c| c.tx_cap.is_some() || c.weekly_cap.is_some())
+    /// The first token missing a cap of a kind the payee has in ETH (D140): such a payee
+    /// predates USDC, and paying it USDC would be uncapped. `None` when it is consistent.
+    pub fn missing_token_cap(&self, asset: crate::types::Asset) -> Option<&'static str> {
+        let (tx, weekly) = self.caps(asset);
+        let missing = (self.tx_cap_wei.is_some() && tx.is_none())
+            || (self.weekly_cap_wei.is_some() && weekly.is_none());
+        (missing && !asset.is_eth()).then(|| asset.symbol())
     }
 }
 
@@ -111,11 +111,7 @@ pub struct LedgerEntry {
     pub id: u64,
     pub chain_id: u64,
     pub payee: Address,
-    /// Wei, or `asset`'s atomic units.
     pub wei: U256,
-    /// The token paid (`USDT`), absent for ETH (D136).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset: Option<String>,
     pub timestamp: u64,
     pub status: Status,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,6 +124,9 @@ pub struct LedgerEntry {
     /// one settles the other even before a hash exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
+    /// The token's symbol (D140); absent for ETH. `wei` is then in the token's smallest unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -234,21 +233,22 @@ impl Data {
 
     /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
     pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
-        self.week_total_in(payee, chain_id, now, None)
+        self.week_total_of(payee, chain_id, crate::types::Asset::Eth, now)
     }
 
-    /// `week_total` in `asset` (`None`: ETH), in its atomic units.
-    pub fn week_total_in(
+    /// The rolling 7-day total to `payee` in `asset` (D140): each asset counts on its own.
+    pub fn week_total_of(
         &self,
         payee: Address,
         chain_id: u64,
+        asset: crate::types::Asset,
         now: u64,
-        asset: Option<&str>,
     ) -> U256 {
+        let sym = (!asset.is_eth()).then(|| asset.symbol());
         self.ledger
             .iter()
             .filter(|e| e.payee == payee && e.chain_id == chain_id)
-            .filter(|e| e.asset.as_deref() == asset)
+            .filter(|e| e.asset.as_deref() == sym)
             .filter(|e| e.status != Status::Reverted)
             .filter(|e| e.timestamp + WEEK_SECS > now)
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
@@ -421,13 +421,13 @@ impl Store {
             chain_id,
             payee: tx.payee_address,
             wei: tx.amount_wei,
-            asset: tx.token.map(|t| t.symbol.to_string()),
             timestamp: now(),
             status: Status::Pending,
             tx_hash: None,
             overridden: !tx.cap_breaches.is_empty(),
             request: self.request.clone(),
             history_id: None,
+            asset: (!tx.asset.is_eth()).then(|| tx.asset.symbol().to_string()),
         });
         self.save()?;
         Ok(id)
@@ -494,13 +494,13 @@ impl Store {
             chain_id,
             payee,
             wei,
-            asset: None,
             timestamp: due_at,
             status: Status::Sent,
             tx_hash: Some(tx_hash.into()),
             overridden,
             request,
             history_id: Some(history_id.into()),
+            asset: None,
         });
         true
     }
@@ -538,13 +538,13 @@ pub(crate) mod tests {
             chain_id: 1,
             payee,
             wei: U256::from(eth),
-            asset: None,
             timestamp: 1_000_000 - age,
             status,
             tx_hash: None,
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }
     }
 
@@ -563,45 +563,6 @@ pub(crate) mod tests {
         };
         assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(3u64));
         assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
-    }
-
-    #[test]
-    fn week_totals_are_per_asset() {
-        let a = Address::repeat_byte(1);
-        let mut usdt = entry(2, a, 7, 0, Status::Sent);
-        usdt.asset = Some("USDT".into());
-        let d = Data {
-            ledger: vec![entry(1, a, 1, 0, Status::Sent), usdt],
-            ..Default::default()
-        };
-        assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(1u64));
-        assert_eq!(
-            d.week_total_in(a, 1, 1_000_000, Some("USDT")),
-            U256::from(7u64)
-        );
-        assert_eq!(d.week_total_in(a, 1, 1_000_000, Some("USDC")), U256::ZERO);
-    }
-
-    #[test]
-    fn old_stores_read_without_token_caps() {
-        let p: Payee = serde_json::from_str(
-            r#"{"name":"kabir","address":"0x0000000000000000000000000000000000000001","txCapWei":"0x1"}"#,
-        )
-        .unwrap();
-        assert!(p.token_caps.is_empty());
-        assert_eq!(p.caps(Some("USDT")), (None, None));
-        assert_eq!(p.caps(None).0, Some(U256::from(1u64)));
-        let mut p = p;
-        p.token_caps.insert(
-            "USDT".into(),
-            TokenCaps {
-                tx_cap: Some(U256::from(5u64)),
-                weekly_cap: None,
-            },
-        );
-        assert_eq!(p.caps(Some("USDT")), (Some(U256::from(5u64)), None));
-        let back: Payee = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        assert_eq!(back, p);
     }
 
     #[test]

@@ -35,7 +35,7 @@ fn bytecode_matches_forge() {
         // Planted on anvil by scripts/demo.sh (D136); never deployed elsewhere.
         (
             "TestUSDT",
-            policy_engine::token::TEST_USDT_RUNTIME,
+            policy_engine::cast::TEST_USDT_RUNTIME,
             "deployedBytecode",
         ),
     ] {

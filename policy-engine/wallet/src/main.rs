@@ -2395,7 +2395,7 @@ impl App {
                             "⚠ FLAGGED SESSION\nCheck every line of this card, the address above all, before you approve.",
                         );
                     }
-                    self.last_card = Some(((**card).clone(), None));
+                    self.last_card = Some((card.clone(), None));
                     // A card waiting for approval is what the panel shows.
                     self.view = panel::View::Card;
                 }
@@ -4061,19 +4061,15 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let row =
         |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:<9}"), bold), Span::raw(v)]);
-    // The payments' unit: ETH, or the token every payment is in (D136). Gas stays ETH.
-    let unit = c.unit().to_string();
     let mut l = vec![
         row("Network", format!("{} (chain {})", c.network, c.chain_id)),
         row("From", format!("{}  {}", c.payer_name, c.payer_address)),
-        row(
-            "Balance",
-            match &c.token_balance {
-                Some(t) => format!("{t} {unit} · {} ETH for gas", c.balance_eth),
-                None => format!("{} ETH", c.balance_eth),
-            },
-        ),
+        row("Balance", format!("{} ETH", c.balance_eth)),
     ];
+    // A token the card pays: the wallet's balance of it (D140).
+    for t in &c.tokens {
+        l.push(row("", format!("{} {}", t.balance, t.asset)));
+    }
     for (i, p) in c.payments.iter().enumerate() {
         let who = match (&p.payee_name, p.saved) {
             (Some(n), true) => format!("{n} (saved)"),
@@ -4083,15 +4079,14 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         l.push(Line::raw(""));
         l.push(row("To", who));
         l.push(row("", p.payee_address.clone()));
-        l.push(Line::from(vec![
-            Span::styled(format!("{:<9}", "Amount"), bold),
-            Span::styled(format!("{} {unit}", p.amount_eth), bold),
-        ]));
-        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} {unit}"));
+        // Amount and caps in the payment's own asset (D140).
+        let a = p.asset.clone();
+        l.push(row("Amount", format!("{} {a}", p.amount_eth)));
+        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} {a}"));
         l.push(row(
             "Caps",
             format!(
-                "per payment {} · weekly {} · this week {} {unit}",
+                "per payment {} · weekly {} · this week {} {a}",
                 cap(&p.tx_cap_eth),
                 cap(&p.weekly_cap_eth),
                 p.week_total_eth
@@ -4154,7 +4149,10 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     }
     // What is sent, what the network takes, and what leaves the wallet, each on its own line
     // and exact: nothing is rounded where the user approves.
-    l.push(row("Sending", format!("{} {unit}", c.total_eth)));
+    l.push(row("Sending", format!("{} ETH", c.total_eth)));
+    for t in &c.tokens {
+        l.push(row("", format!("{} {}", t.total, t.asset)));
+    }
     l.push(row(
         "Fee",
         // The whole fee in gwei (exact), with the ETH the Total line adds up.
@@ -4170,17 +4168,22 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     l.push(Line::from(vec![
         Span::styled(format!("{:<9}", "Total"), bold),
         Span::styled(
-            match (
-                c.asset.is_some(),
-                fmt::add_eth(&c.total_eth, &c.max_fee_eth),
-            ) {
-                // A token and ETH don't add up: both leave, each in its own unit.
-                (true, _) => format!(
-                    "{} {unit} + up to {} ETH fee leave {}",
-                    c.total_eth, c.max_fee_eth, c.payer_name
-                ),
-                (false, Some(t)) => format!("up to {t} ETH leaves {}", c.payer_name),
-                (false, None) => format!("{} ETH + up to {} ETH fee", c.total_eth, c.max_fee_eth),
+            {
+                // Tokens are never added to ETH: each is its own line (D140).
+                let tokens: String = (c.tokens.iter())
+                    .map(|t| format!(" and {} {}", t.total, t.asset))
+                    .collect();
+                match fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
+                    Some(t) => format!(
+                        "up to {t} ETH{tokens} {} {}",
+                        if tokens.is_empty() { "leaves" } else { "leave" },
+                        c.payer_name
+                    ),
+                    None => format!(
+                        "{} ETH + up to {} ETH fee{tokens}",
+                        c.total_eth, c.max_fee_eth
+                    ),
+                }
             },
             bold,
         ),
@@ -5030,21 +5033,35 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
             )),
             "requests" => out.push((Who::Wallet, show_requests(v))),
             "wallets" => {
+                // A column per token the network pins, only where it does (D140, D141).
+                let tokens: Vec<&str> = ["USDC", "USDT"]
+                    .into_iter()
+                    .filter(|t| {
+                        (v.as_array().into_iter().flatten()).any(|w| w["balances"][t].is_string())
+                    })
+                    .collect();
                 let rows = (v.as_array().into_iter().flatten())
                     .map(|w| {
-                        vec![
+                        let mut r = vec![
                             str_cell(&w["name"]),
                             fmt::short_addr(w["address"].as_str().unwrap_or("-")),
                             eth_cell(&w["balance_eth"]),
-                        ]
+                        ];
+                        for t in &tokens {
+                            r.push(
+                                w["balances"][t]
+                                    .as_str()
+                                    .map_or("-".into(), |b| format!("{} {t}", fmt::eth(b))),
+                            );
+                        }
+                        r
                     })
                     .collect();
-                out.push(tab(
-                    "Wallets",
-                    &["Name", "Address", "Balance"],
-                    rows,
-                    "No wallets yet.",
-                ));
+                let heads: Vec<&str> = ["Name", "Address", "Balance"]
+                    .into_iter()
+                    .chain(tokens.iter().copied())
+                    .collect();
+                out.push(tab("Wallets", &heads, rows, "No wallets yet."));
             }
             other => out.push(show_fields(&title_case(other), v)),
         }
@@ -5327,15 +5344,14 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
-            asset: None,
-            token_balance: None,
+            tokens: Vec::new(),
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {
             id: "p1".into(),
             re: id.clone(),
             prompt: Prompt::Approve {
-                card: Box::new(card.clone()),
+                card: card.clone(),
                 wrong_tries: 0,
             },
         });
@@ -5706,6 +5722,7 @@ mod tests {
         );
     }
 
+    /// D141: a USDT payment's card shows USDT amounts and caps, and gas in ETH.
     #[test]
     fn a_usdt_card_shows_usdt_amounts_and_eth_gas() {
         let card = Card {
@@ -5718,6 +5735,7 @@ mod tests {
                 payee_name: Some("kabir".into()),
                 payee_address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".into(),
                 saved: true,
+                asset: "USDT".into(),
                 amount_eth: "20".into(),
                 tx_cap_eth: Some("25".into()),
                 weekly_cap_eth: None,
@@ -5728,13 +5746,16 @@ mod tests {
                 suggested_tag: None,
                 tag_is_new: false,
             }],
-            total_eth: "20".into(),
+            total_eth: "0".into(),
+            tokens: vec![engine_proto::CardToken {
+                asset: "USDT".into(),
+                total: "20".into(),
+                balance: "150.5".into(),
+            }],
             max_fee_eth: "0.0002".into(),
             tags: vec![],
             files: vec![],
             notes: vec![],
-            asset: Some("USDT".into()),
-            token_balance: Some("150.5".into()),
         };
         let text: Vec<String> = card_lines(&card, &[], None)
             .iter()
@@ -5742,11 +5763,10 @@ mod tests {
             .collect();
         let all = text.join("\n");
         for want in [
-            "150.5 USDT · 0.4 ETH for gas",
+            "150.5 USDT",
             "20 USDT",
             "per payment 25 USDT · weekly none · this week 20 USDT",
-            "Sending  20 USDT",
-            "20 USDT + up to 0.0002 ETH fee leave savings",
+            "and 20 USDT leave savings",
         ] {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
@@ -5780,14 +5800,14 @@ mod tests {
                 tag_source: "linked".into(),
                 suggested_tag: None,
                 tag_is_new: false,
+                asset: "ETH".into(),
             }],
             total_eth: "0.5".into(),
             max_fee_eth: "0.000021".into(),
             tags: vec![],
             files: vec![],
             notes: vec![],
-            asset: None,
-            token_balance: None,
+            tokens: Vec::new(),
         };
         app.engine(FromEngine::Prompt {
             id: "p1".into(),
@@ -5974,14 +5994,14 @@ mod tests {
                 tag_source: "none".into(),
                 suggested_tag: Some("food".into()),
                 tag_is_new: false,
+                asset: "ETH".into(),
             }],
             total_eth: "0.01".into(),
             max_fee_eth: "0.00002".into(),
             tags: vec!["rent".into(), "food".into(), "fuel".into()],
             files: vec![],
             notes: vec![],
-            asset: None,
-            token_balance: None,
+            tokens: Vec::new(),
         };
         let names = |typed: &str| -> Vec<String> {
             tag_options(&card, "uncategorized", Some("food"), typed)
@@ -6271,12 +6291,13 @@ code: rpc_failed",
             tag_source: "linked".into(),
             suggested_tag: None,
             tag_is_new: false,
+            asset: "ETH".into(),
         };
         app.engine(FromEngine::Prompt {
             id: "p3".into(),
             re: "w3".into(),
             prompt: Prompt::Approve {
-                card: Box::new(Card {
+                card: Card {
                     network: "anvil".into(),
                     chain_id: 31337,
                     payer_name: "savings".into(),
@@ -6288,9 +6309,8 @@ code: rpc_failed",
                     tags: vec![],
                     files: vec![],
                     notes: vec![],
-                    asset: None,
-                    token_balance: None,
-                }),
+                    tokens: Vec::new(),
+                },
                 wrong_tries: 0,
             },
         });

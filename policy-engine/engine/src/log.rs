@@ -444,7 +444,6 @@ mod tests {
             memo: None,
             amount_wei: amount,
             amount_gwei: crate::caps::amount_gwei(amount).ok(),
-            token: None,
             occurred_at: at,
             overridden: false,
             breaches: &[],
@@ -454,6 +453,7 @@ mod tests {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: std::slice::from_ref(&tags[0]),
+            token: None,
         };
         w.reserve(&new(U256::from(1u64), 100)).unwrap();
         w.reserve(&new(U256::from(2u64), 200)).unwrap();

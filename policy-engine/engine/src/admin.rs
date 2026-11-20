@@ -20,21 +20,10 @@ pub enum PasswordCmd {
 
 /// `None` = leave unchanged, `Some(None)` = remove, `Some(Some(x))` = set.
 pub(crate) fn cap_change(s: Option<String>) -> Result<Option<Option<U256>>> {
-    cap_change_in(s, None)
-}
-
-/// `cap_change` in a token's atomic units (`None`: ETH, in wei).
-pub(crate) fn cap_change_in(
-    s: Option<String>,
-    asset: Option<crate::token::Asset>,
-) -> Result<Option<Option<U256>>> {
     Ok(match s {
         None => None,
         Some(s) if s.trim().eq_ignore_ascii_case("none") => Some(None),
-        Some(s) => Some(Some(match asset {
-            Some(a) => input::units(&s, a.decimals, a.symbol)?,
-            None => input::eth(&s)?,
-        })),
+        Some(s) => Some(Some(input::eth(&s)?)),
     })
 }
 

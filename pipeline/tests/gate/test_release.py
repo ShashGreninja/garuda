@@ -96,6 +96,32 @@ def test_gwei_conversion_counts_as_typed():
     assert not ui.asked
 
 
+def test_usdc_is_released_when_the_user_typed_it():
+    """Policy engine D140: a USDC payment keeps its amount in USDC."""
+    rel, ui = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10 usdc")
+    assert not ui.asked
+    assert rel.requests[0]["assets"] == ["USDC"] and rel.requests[0]["amounts"] == ["10"]
+
+
+def test_usdc_typed_but_paid_as_eth_is_refused():
+    """The gap D140 closes: the amount is grounded, so 10 ETH would have gone out."""
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "pay alice 10 usdc")
+    assert e.value.code == "E_PLAN_REJECTED"
+
+
+def test_usdc_the_user_never_typed_is_refused():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_usdc_amount_has_at_most_six_decimals():
+    """Refused at the interpreter's line check, before the gate."""
+    result = interp('pay(payees=["alice"], amounts=["0.0000001"], assets=["USDC"])')
+    assert not result["ok"] and "6 decimals" in str(result)
+
+
 def test_document_values_need_the_users_yes():
     script = 'd = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\npay(payees=[i.payee], amounts=[i.amount])'
     ui = ScriptedUI(confirms=[True])
@@ -311,15 +337,25 @@ def test_eth_is_always_a_grounded_asset():
     assert rel.requests[0]["assets"] == ["ETH"]
 
 
-def test_mixed_assets_in_one_pay_stop_at_their_line():
-    result = interp('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])')
-    assert not result["ok"] and result["error"]["line"] == 1
-    assert "one asset" in result["error"]["message"]
+def test_usdt_and_eth_in_one_pay_are_released():
+    # Policy engine D140: one pay may mix assets; each token is grounded by the user's text.
+    rel, _ = release('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])',
+                     "pay kabir 20 usdt and alice 0.01 eth")
+    assert rel.requests[0]["assets"] == ["USDT", "ETH"]
+
+
+def test_dollars_without_a_token_are_never_paid_as_eth():
+    for text in ("pay alice 20 dollars", "pay alice $20"):
+        with pytest.raises(PipelineError) as e:
+            release('pay(payees=["alice"], amounts=["20"])', text)
+        assert e.value.code == "E_PLAN_REJECTED", text
+    rel, _ = release('pay(payees=["alice"], amounts=["20"], assets=["USDT"])', "pay alice 20 dollars in usdt")
+    assert rel.requests[0]["assets"] == ["USDT"]
 
 
 def test_too_many_usdt_decimals_stop_at_their_line():
     result = interp('pay(payees=["kabir"], amounts=["20.0000001"], assets=["USDT"])')
-    assert not result["ok"] and "USDT has 6 decimals" in result["error"]["message"]
+    assert not result["ok"] and "a USDT amount has at most 6 decimals" in result["error"]["message"]
 
 
 def test_a_document_never_sets_the_asset():
@@ -334,10 +370,10 @@ def test_a_document_never_sets_the_asset():
 def test_usdt_request_and_usdt_caps():
     rel, _ = release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 usdt from kabir")
     assert rel.requests[0]["asset"] == "USDT" and rel.requests[0]["wallet"] == "savings"
-    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}])',
+    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "usdt_tx_cap": "25"}])',
                      "limit kabir to 25 usdt per payment")
-    assert rel.requests[0]["changes"][0] == {"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}
+    assert rel.requests[0]["changes"][0] == {"change": "payee_set_cap", "name": "kabir", "usdt_tx_cap": "25"}
+    # A token the user never typed is not the model's to pick.
     with pytest.raises(PipelineError) as e:
-        release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25"}])',
-                "limit kabir to 25 per payment")
+        release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 from kabir")
     assert e.value.code == "E_UNGROUNDED"

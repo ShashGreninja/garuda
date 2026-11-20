@@ -1,7 +1,8 @@
-//! USDT branch (D136). USDT payments end to end on `anvil`, driven over the daemon's socket
+//! USDT (D141). USDT payments end to end on `anvil`, driven over the daemon's socket
 //! like the wallet: TestUSDT is planted at the address the engine pins for anvil, the payer
-//! gets test USDT, then payee caps in USDT, a payment, the weekly USDT cap and its password,
+//! gets test USDT, then payee caps in USDT (set with the ETH and USDC ones), a payment, the weekly USDT cap and its password,
 //! a payment that the USDT balance can't cover, several payees (one transfer each, no batch),
+//! USDT and ETH in one request,
 //! a payment request with an ERC-20 link, `status` balances and caps, and the history.
 //!
 //! Its own binary, so it owns `HOME` and the anvil it starts.
@@ -15,9 +16,10 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use alloy_primitives::{Address, U256};
-use engine_proto::{Answer, FromEngine, LogFormat, Prompt, Query, ToEngine};
+use engine_proto::{Answer, CardToken, FromEngine, LogFormat, Prompt, Query, ToEngine};
+use policy_engine::cast::{TEST_USDT_RUNTIME, USDT_ANVIL};
 use policy_engine::types::Network;
-use policy_engine::{daemon, store, token};
+use policy_engine::{daemon, store};
 use serde_json::{Value, json};
 
 const KEYSTORE_PASSWORD: &str = "keystore-pass-1";
@@ -88,7 +90,7 @@ fn start_anvil() -> (Anvil, String) {
 fn usdt(url: &str, who: &str) -> U256 {
     let out = cast(&[
         "call",
-        &token::ANVIL_USDT.to_string(),
+        &USDT_ANVIL.to_string(),
         "balanceOf(address)(uint256)",
         who,
         "--rpc-url",
@@ -220,12 +222,12 @@ fn usdt_end_to_end() {
     let (_anvil, url) = start_anvil();
 
     // TestUSDT at the pinned anvil address, as scripts/demo.sh plants it.
-    let usdt_addr = token::ANVIL_USDT.to_string();
+    let usdt_addr = USDT_ANVIL.to_string();
     cast(&[
         "rpc",
         "anvil_setCode",
         &usdt_addr,
-        token::TEST_USDT_RUNTIME.trim(),
+        TEST_USDT_RUNTIME.trim(),
         "--rpc-url",
         &url,
     ]);
@@ -311,27 +313,32 @@ fn usdt_end_to_end() {
     }
     let mut c = Client::connect(&socket);
 
-    // kabir, with USDT caps: 25 per payment, 40 a week. Setting a first cap tightens, but
-    // adding a payee needs the password.
+    // kabir, with USDT caps of 25 per payment and 40 a week. Each cap kind is set in ETH,
+    // USDC and USDT together (D140, D141); adding a payee needs the password.
     let p = c.submit(json!({"intent": "directory", "changes": [
-        {"change": "payee_add", "name": "kabir", "address": KABIR},
-        {"change": "tag_add", "name": "food"},
-        {"change": "payee_set_cap", "name": "kabir", "asset": "USDT", "tx_cap": "25", "weekly_cap": "40"}
+        {"change": "payee_add", "name": "kabir", "address": KABIR,
+         "tx_cap": "1", "usdc_tx_cap": "25", "usdt_tx_cap": "25",
+         "weekly_cap": "2", "usdc_weekly_cap": "40", "usdt_weekly_cap": "40"},
+        {"change": "tag_add", "name": "food"}
     ]}));
     let Prompt::Confirm { lines } = prompt(&p) else {
         panic!("{p:?}")
     };
     assert!(
-        lines[2].text.contains("USDT per-tx cap none -> 25 USDT")
-            && lines[2].text.contains("USDT weekly cap none -> 40 USDT"),
+        lines[0]
+            .text
+            .contains("per-tx cap 1 ETH / 25 USDC / 25 USDT")
+            && lines[0]
+                .text
+                .contains("weekly cap 2 ETH / 40 USDC / 40 USDT"),
         "{lines:?}"
     );
     let p = c.answer(&p, Answer::Yes);
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
 
-    // What the model is told: this network has USDT.
+    // What the model is told: this network has USDC and USDT.
     let (_, _, ctxv, _) = done(c.query(Query::Context));
-    assert_eq!(ctxv["assets"], json!(["ETH", "USDT"]));
+    assert_eq!(ctxv["assets"], json!(["ETH", "USDC", "USDT"]));
     // status: the USDT balance beside ETH.
     let (ok, _, status, _) =
         done(c.submit(json!({"intent": "status", "sections": ["wallets", "caps"]})));
@@ -348,18 +355,23 @@ fn usdt_end_to_end() {
     let Prompt::Approve { card, .. } = prompt(&p) else {
         panic!("{p:?}")
     };
-    assert_eq!(card.asset.as_deref(), Some("USDT"));
-    assert_eq!(card.token_balance.as_deref(), Some("100"));
+    assert_eq!(
+        card.tokens,
+        [CardToken {
+            asset: "USDT".into(),
+            total: "20".into(),
+            balance: "100".into(),
+        }]
+    );
+    assert_eq!(card.payments[0].asset, "USDT");
     assert_eq!(card.payments[0].amount_eth, "20");
     assert_eq!(card.payments[0].tx_cap_eth.as_deref(), Some("25"));
     assert_eq!(card.payments[0].weekly_cap_eth.as_deref(), Some("40"));
     assert_eq!(card.payments[0].week_total_eth, "20");
     assert!(!card.payments[0].over_cap);
-    assert_eq!(card.total_eth, "20");
+    assert_eq!(card.total_eth, "0", "no ETH is paid");
     assert!(
-        card.notes
-            .iter()
-            .any(|n| n.contains(&token::ANVIL_USDT.to_string())),
+        card.notes.iter().any(|n| n.contains("Gas is paid in ETH")),
         "{:?}",
         card.notes
     );
@@ -411,9 +423,9 @@ fn usdt_end_to_end() {
     let Prompt::Approve { card, .. } = prompt(&p) else {
         panic!("expected the card with no mode prompt, got {p:?}")
     };
-    assert_eq!(card.total_eth, "3.5");
+    assert_eq!(card.tokens[0].total, "3.5");
     assert!(
-        card.notes.iter().any(|n| n.contains("never batched")),
+        card.notes.iter().any(|n| n.contains("its own transaction")),
         "{:?}",
         card.notes
     );
@@ -430,9 +442,9 @@ fn usdt_end_to_end() {
     let Prompt::Approve { card, .. } = prompt(&p) else {
         panic!("{p:?}")
     };
-    assert_eq!(card.asset, None);
+    assert!(card.tokens.is_empty());
     assert_eq!(card.payments[0].week_total_eth, "0.01");
-    assert_eq!(card.payments[0].tx_cap_eth, None);
+    assert_eq!(card.payments[0].tx_cap_eth.as_deref(), Some("1"));
     assert!(done(c.answer(&p, secret(KEYSTORE_PASSWORD))).0);
 
     // The USDT week: 20 sent, 21 more is over the 40 weekly cap.
@@ -448,19 +460,24 @@ fn usdt_end_to_end() {
     );
     assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
 
-    // Refused shapes: two assets in one request, a token the engine doesn't list, too many
-    // decimals for USDT.
+    // USDT and ETH in one request (D140): one card, each payment its own transaction.
     let mixed = json!({"intent": "pay", "payer": "savings", "payees": ["kabir", RIYA],
-        "amounts": ["1", "1"], "assets": ["USDT", "ETH"]});
-    let (_, code, _, message) = done(c.submit(mixed));
-    assert_eq!(code, "bad_request");
-    assert!(message.contains("one asset"), "{message}");
+        "amounts": ["1", "0.001"], "assets": ["USDT", "ETH"]});
+    let p = c.submit(mixed);
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("expected the card with no mode prompt, got {p:?}")
+    };
+    assert_eq!(card.total_eth, "0.001");
+    assert_eq!(card.tokens[0].total, "1");
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
+
+    // Refused shapes: a token the engine doesn't list, too many decimals for USDT.
     let dai = json!({"intent": "pay", "payer": "savings", "payees": ["kabir"],
         "amounts": ["1"], "assets": ["DAI"]});
     assert_eq!(done(c.submit(dai)).1, "unsupported");
     let (_, code, _, message) = done(c.submit(pay_usdt(&["kabir"], &["0.0000001"])));
     assert_eq!(code, "bad_request");
-    assert!(message.contains("USDT has 6"), "{message}");
+    assert!(message.contains("more than 6 decimals"), "{message}");
     // Recurring payments stay ETH.
     let recurring = json!({"intent": "recurring", "payer": "savings", "payees": ["kabir"],
         "amounts": ["1"], "starts": ["2099-01-01"], "every": ["week"], "counts": [2],
@@ -488,8 +505,7 @@ fn usdt_end_to_end() {
         data["uri"],
         format!(
             "ethereum:{}@31337/transfer?address={}&uint256=12500000",
-            token::ANVIL_USDT,
-            payer
+            USDT_ANVIL, payer
         )
     );
     let (_, _, ctxv, _) = done(c.query(Query::Context));

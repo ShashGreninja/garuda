@@ -1,7 +1,5 @@
 //! `intent: "pay"`: one payer, parallel `payees` / `amounts` lists, and optional parallel
-//! `tags` (a suggestion per payment, or null) and `assets` (absent = all ETH). Every entry of
-//! `assets` names the same asset (D136): ETH, or a token in `token::ASSETS`, whose amounts
-//! are then in that token's decimals. A symbol the engine doesn't list is `unsupported`.
+//! `tags` (a suggestion per payment, or null) and `assets` (absent = all ETH).
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -28,23 +26,24 @@ pub fn parse(json: &str) -> Result<Request> {
     let tags = raw.tags.unwrap_or_else(|| vec![None; n]);
     let assets = raw.assets.unwrap_or_else(|| vec!["ETH".into(); n]);
     let lens = [("tags", tags.len()), ("assets", assets.len())];
-    let asset = match super::one_asset(&assets)? {
+    if assets.len() != n {
+        // Lists are length-checked before any element is parsed.
+        super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
+    }
+    // ETH and the pinned tokens are paid (D140); any other symbol is `unsupported`.
+    let assets = match super::known_assets(&assets)? {
         Ok(a) => a,
         Err(asset) => {
-            // Not a token the engine lists: check the rest of the shape, then `unsupported`.
-            super::payments(&raw.payees, &raw.amounts, &lens, None)?;
-            super::name(&raw.payer).context("payer")?;
-            super::tags(&tags)?;
+            super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
             return Ok(Request::Declared(Declared::Asset { asset }));
         }
     };
-    let payments = super::payments(&raw.payees, &raw.amounts, &lens, asset)?;
+    let payments = super::payments(&raw.payees, &raw.amounts, &assets, &lens)?;
     let payer = super::name(&raw.payer).context("payer")?;
     let tags = super::tags(&tags)?;
     Ok(Request::Pay(PayRequest {
         payer,
         payments,
         tags,
-        asset: asset.map(|a| a.symbol),
     }))
 }

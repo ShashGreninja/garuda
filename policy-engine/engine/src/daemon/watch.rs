@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use alloy_primitives::U256;
-use engine_proto::{Answer, Card, Prompt};
+use engine_proto::{Answer, Card, CardToken, Prompt};
 
 use crate::input::fmt_eth;
 use crate::multi::send::{Fees, STUCK_BLOCKS, bump, is_stuck};
@@ -233,12 +233,13 @@ pub fn pick_stuck(c: &mut Conn, ctx: &Ctx, re: &str, store: &Store) -> Result<St
             let sent = (store.data.ledger.iter())
                 .find(|e| e.tx_hash.as_deref() == Some(hash))
                 .map(|e| e.timestamp);
+            // One transaction pays one asset: a token payment is a single `transfer` (D141).
             let asset = rows.first().and_then(|p| p.token_symbol.as_deref());
             engine_proto::ModeOption {
                 code: hash.clone(),
                 label: format!(
                     "{} to {}",
-                    crate::token::display(total, asset),
+                    crate::types::display(total, asset),
                     to.join(", ")
                 ),
                 example: sent.map_or_else(
@@ -342,8 +343,12 @@ fn replace(
         sign::repriced(raw, new.tip, new.max_fee)?
     };
     let rows = pending_rows(history, ctx, first)?;
-    // One transaction pays in one asset: a token payment is one `transfer` (D136).
-    let asset = rows.first().and_then(|r| r.token_symbol.clone());
+    // One transaction pays one asset: a token payment is a single `transfer` (D141).
+    let asset = rows
+        .first()
+        .and_then(|r| r.token_symbol.as_deref())
+        .and_then(crate::types::Asset::parse)
+        .filter(|a| !a.is_eth());
     let total = rows.iter().fold(U256::ZERO, |a, r| {
         a.saturating_add(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default())
     });
@@ -356,7 +361,7 @@ fn replace(
                 .payee_address
                 .parse::<alloy_primitives::Address>()
                 .map_or(r.payee_address.clone(), |a| a.to_string());
-            let amount = crate::token::display(amount, r.token_symbol.as_deref());
+            let amount = crate::types::display(amount, r.token_symbol.as_deref());
             match &r.payee_name {
                 Some(n) => format!("{n} ({address}) {amount}"),
                 None => format!("{address} {amount}"),
@@ -395,17 +400,28 @@ fn replace(
             .balance(payer.address)?,
         ),
         payments: Vec::new(),
-        total_eth: if cancel {
+        // A token payment moves no ETH; its amount is under `tokens` (D140, D141).
+        total_eth: if cancel || asset.is_some() {
             "0".into()
         } else {
-            crate::token::amount(total, asset.as_deref())
+            fmt_eth(total)
         },
         max_fee_eth: fmt_eth(U256::from(gas).saturating_mul(new.max_fee)),
         tags: Vec::new(),
         files: Vec::new(),
         notes,
-        asset: if cancel { None } else { asset },
-        token_balance: None,
+        tokens: match asset {
+            Some(a @ crate::types::Asset::Token(t)) if !cancel => {
+                let balance = crate::cast::token_address(net, t)
+                    .and_then(|addr| crate::cast::token_balance(net, addr, payer.address).ok());
+                vec![CardToken {
+                    asset: a.symbol().into(),
+                    total: a.plain(total),
+                    balance: balance.map_or_else(|| "unknown".into(), |b| a.plain(b)),
+                }]
+            }
+            _ => Vec::new(),
+        },
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
     let signed = &signed[0];
