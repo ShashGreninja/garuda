@@ -138,7 +138,7 @@ failed (0/1). A payment this wallet sent is in both tables with the same tx_hash
 SPENDING, RECEIVING AND COUNTS: use the view all_transfers, which has every transfer of the user's \
 addresses once: the payments this wallet made (source 'engine') and, on Ephemery, the chain's \
 transfers this wallet didn't make (source 'chain': money received, and payments made from the same \
-address with another app). Columns: source, chain_id, wallet_name, wallet_address, direction \
+address with another app). A transfer between two of the user's wallets is there once, as 'out'. Columns: source, chain_id, wallet_name, wallet_address, direction \
 ('out' sent, 'in' received, 'self'), tx_hash, counterparty_address, counterparty_name (saved name), \
 counterparty (the saved name, else the address: name or group the other side by it), asset ('ETH' \
 or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds; NULL when the chain \

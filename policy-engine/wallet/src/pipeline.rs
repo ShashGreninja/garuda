@@ -114,7 +114,7 @@ impl Read {
         match self {
             Read::Balance(_) => json!({"intent": "status", "sections": ["wallets"]}),
             Read::WeeklyLeft(p) => json!({"intent": "status", "sections": ["caps"], "payees": [p]}),
-            Read::Sql(sql) => json!({"intent": "insight", "sql": sql}),
+            Read::Sql(sql) => json!({"intent": "insight", "sql": engine_proto::sql::repair(sql)}),
         }
     }
 

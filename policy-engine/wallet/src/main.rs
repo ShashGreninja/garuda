@@ -2064,7 +2064,10 @@ impl App {
                 self.queue.extend(items);
                 self.next();
             }
-            Reply::Query(query) => {
+            Reply::Query(mut query) => {
+                if let Query::Sql { sql } = &mut query {
+                    *sql = engine_proto::sql::repair(sql);
+                }
                 let kind = match &query {
                     Query::Sql { sql } => {
                         self.say(Who::Debug, format!("SQL: {sql}"));
@@ -2118,7 +2121,7 @@ impl App {
     }
 
     /// One stamped request as a `submit`, its answer shown by its intent; its id if sent.
-    fn submit(&mut self, request: Value, files: Docs) -> Option<String> {
+    fn submit(&mut self, mut request: Value, files: Docs) -> Option<String> {
         if let Some(warning) = self.duplicate(&request) {
             self.say(Who::Warn, warning);
             // Not sent; a plan goes on with its next item.
@@ -2127,7 +2130,8 @@ impl App {
         }
         let kind = match request["intent"].as_str() {
             Some("insight") => {
-                let sql = request["sql"].as_str().unwrap_or_default().to_string();
+                let sql = engine_proto::sql::repair(request["sql"].as_str().unwrap_or_default());
+                request["sql"] = sql.clone().into();
                 self.say(Who::Debug, format!("SQL: {sql}"));
                 Kind::Sql
             }
