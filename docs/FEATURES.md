@@ -27,6 +27,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel` | A hash only through the typed command: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
 | Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
+| See transfers on chain, including ones not in history | Live (Ephemery) | `activity` intent; `history` and `insight` include them; `daemon/activity.rs`, `daemon/indexer.rs`, `chain_transfers` (schema v10) | Fetched from the Ephemery chain indexer and stored; history lists them with the wallet's own payments; marks which open request an incoming transfer fits (D112, D114) |
 | See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
 | Stale-request refusal | Live | `requested_at`; `daemon/mod.rs` | Over 10 min old or 60 s ahead: `stale` |
 | Payment summaries in a sentence | Live | `summary` on `txs[]` and history rows; `log::summary` | Fixed templates, no model (D95); with the weekly cap left after a payment |
@@ -80,6 +81,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 ## Rates and swaps
 
+In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D136) |
@@ -102,6 +105,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
+| Chrome side panel and approval window | Branch | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs` | Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the pipeline as a child with no socket, network or key. Several saved chats with pinning, rename, search and date groups (D121); a step-by-step working indicator from the real stages of a request; light and dark themes. Attach-a-document button (up to 8 files, 600 KB) sends the files on the `pay` the assistant makes (D120). A stand-in pipeline (`mock_pipeline.py`) until `f01_pipeline` lands |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
 | Pipeline-reads gate | Live | `settings` `allow_reads` / `deny_reads`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |

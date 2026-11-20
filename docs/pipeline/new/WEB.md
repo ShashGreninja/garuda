@@ -40,6 +40,8 @@ Normalised: lower-case host, trailing dot and fragment dropped, trailing punctua
 
 HTTPS only, GET only, port 443, no user:password, IP-address hosts refused, every resolved address public (loopback, private, link-local incl. 169.254.169.254, CGNAT, multicast, reserved, IPv4-mapped IPv6), at most 3 redirects, each re-checked and **within the same registrable domain** (`acme.org` ↔ `www.acme.org`; `user1.github.io` and `user2.github.io` are different sites), 2 MB, 10 s for the whole fetch, no compression, proxy variables ignored, content type `text/html` or `application/xhtml+xml`. Errors name the host and the reason, never page text.
 
+Each hop connects to a validated address, with the original hostname used for TLS verification and the Host header. Connections are not reused across hops. Responses declaring compression are refused before the body is read.
+
 ## The browser check (`browser.py`)
 
 Playwright's own pinned headless Chromium (`playwright install chromium --only-shell`, ~100 MB). `Session` calls `ensure_installed()` the first time a message names a site: a no-op under a second when it is installed, otherwise it says "Downloading the browser used to check web pages …" and downloads it once. If Chromium can't start (missing system libraries on a bare Linux), the page is not read and the message says to run `sudo <python> -m playwright install-deps chromium` once.

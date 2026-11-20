@@ -19,7 +19,8 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 | `request` | action | Live | `action?` (`create`, `mark_paid`, `cancel`); create: `wallet?` (default wallet), `counterparty`, `amount`, `asset?`; mark_paid / cancel: `id` only |
 | `wallet` | action | Live | `action` (`add`), `name` |
 | `status` | read | Live | `sections[]?`, `payees[]?` |
-| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?` |
+| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?`, `direction?` |
+| `activity` | read | Live on Ephemery | `wallets[]?`, `direction?`, `counterparty?`, `unsynced?`, `since?`, `limit?` |
 | `insight` | read | Live | `sql` (one SELECT) |
 | `rate` | read | Parsed | `base`, `quote`, `amount?` |
 

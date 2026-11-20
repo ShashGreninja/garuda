@@ -360,3 +360,14 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 - **Choice:** `torch` is an optional `cpu` or `cuda` extra. Setup and demo install the CPU wheel by default; `setup-engine-user.sh` asks whether to use the CUDA wheel. The classifier continues to choose CUDA only when `torch.cuda.is_available()`.
 - **Reason:** most users do not have an NVIDIA GPU, and CUDA packages add a large download; CPU inference remains supported.
+  
+### D69. Support the extension's chain-activity read (2026-11-20)
+
+- **Choice:** expose `activity` and `history.direction` in the pipeline catalog, with the existing wallet and payee grounding rules and no document-derived fields.
+- **Reason:** the extension's indexer integration needs the same validated read contract; the engine remains responsible for its execution and the model does not receive the read results.
+
+### D70. Pin validated web addresses and refuse compressed bodies (2026-11-20)
+
+- Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
+- Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.
+

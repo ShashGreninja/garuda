@@ -63,6 +63,20 @@ def call(g, role="pllm", **kw):
     return g.invoke_json(role, "sys", [HumanMessage("hi")], SCHEMA, **kw)
 
 
+def test_planner_retries_oversized_prompt_without_losing_history_or_context():
+    from pipeline.pllm.planner import Planner, PlannerContext
+
+    error = RuntimeError()
+    error.status_code = 413
+    remote = Recorder([error, '{"kind":"chat","reply":"Hello","script":null,"schemas":null}'])
+    planner = Planner(gateway(remote=remote, primary=REMOTE, fallback=None))
+    planner.plan([HumanMessage("previous turn")], "hello", PlannerContext(network="sepolia"))
+    full, compact = remote.seen
+    assert len(compact[0]) < len(full[0])
+    assert "network: sepolia" in compact[0] and "JSON Schema" in compact[0]
+    assert compact[1:] == full[1:] == ["previous turn", "hello"]
+
+
 # ---- from_config -----------------------------------------------------------------
 
 def test_from_config_parses_the_stdio_example():

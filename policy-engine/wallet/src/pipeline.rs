@@ -810,6 +810,7 @@ fn export(w: &[&str]) -> Reply {
         payee,
         status,
         limit: if limit == 0 { MAX_LOG_ROWS } else { limit },
+        direction: None,
         format,
     })
 }
@@ -833,6 +834,7 @@ fn log_query(w: &[&str], format: LogFormat) -> Reply {
         payee: after(w, &["to"]).map(str::to_string),
         status: None,
         limit,
+        direction: None,
         format,
     })
 }
