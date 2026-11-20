@@ -283,3 +283,34 @@ def test_add_rpc_takes_the_url_the_user_typed():
         release('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web2")',
                 "add rpc mynode on sepolia $web1", sources={"$web1": url})
     assert e.value.code == "E_UNGROUNDED"
+
+
+def test_activity_is_a_read_with_grounded_names():
+    rel, _ = release('activity(direction="in", counterparty="rahul", unsynced=True, since="7d")',
+                     "did rahul pay me in the last week? only ones not in my history")
+    [req] = rel.requests
+    assert req["intent"] == "activity" and req["direction"] == "in" and req["counterparty"] == "rahul"
+    assert req["unsynced"] is True and req["meta"]["700"].startswith("did rahul pay me")
+
+
+def test_activity_names_the_model_invents_are_refused():
+    with pytest.raises(PipelineError) as e:
+        release('activity(direction="in", counterparty="mallory")', "did anyone pay me?")
+    assert e.value.code == "E_UNGROUNDED"
+    with pytest.raises(PipelineError) as e:
+        release('activity(wallets=["travel"])', "what came into my wallets?")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_activity_counterparty_from_a_document_is_blocked():
+    script = ('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\n'
+              'activity(direction="in", counterparty=i.payee)')
+    with pytest.raises(PipelineError) as e:
+        release(script, "did the sender of $doc1 pay me?", schemas=INVOICE,
+                records=[{"payee": A1, "amount": "1"}])
+    assert e.value.code == "E_FLOW_BLOCKED"
+
+
+def test_activity_bad_direction_stops_at_its_line():
+    result = interp('activity(direction="sideways")')
+    assert not result["ok"]

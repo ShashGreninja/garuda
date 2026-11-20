@@ -269,3 +269,13 @@ def test_settings_with_another_request_is_refused_with_a_reason(daemon):
     err = state["error"]
     assert err["code"] == "E_PLAN_REJECTED" and "turning off pipeline reads has to be sent on its own" in err["message"]
     assert not sent(state)
+
+
+def test_did_x_pay_me_is_an_activity_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", counterparty="alice")'))
+    state = run_turn(graph, s, "did alice pay me?")
+    assert not state.get("error"), state.get("error")
+    [req] = sent(state)
+    assert req["intent"] == "activity" and req["direction"] == "in" and req["counterparty"] == "alice"
+    assert req["meta"]["700"] == "did alice pay me?"
