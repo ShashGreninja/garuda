@@ -90,6 +90,12 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
     assert req["payer"] == "savings"
 
 
+def test_incoming_chain_activity_becomes_a_read(settings, daemon):
+    state, _ = turn(settings, daemon, "show incoming chain activity on ephemery")
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    assert sent(state)[0]["intent"] == "activity"
+
+
 def test_two_requests_from_one_prompt(settings, daemon):
     state, ui = turn(settings, daemon, "pay bob 0.02 eth and then show my caps")
     assert not state.get("error"), (state.get("error"), state.get("script"))

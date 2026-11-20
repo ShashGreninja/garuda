@@ -34,6 +34,15 @@ SYSTEM = (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="
 OUTPUT_SCHEMA = "pllm/output.llm.json"
 
 
+def compact_prompt(system: str) -> str:
+    """Shorten only the static planner prefix. Preserve the whole wallet context."""
+    prefix = f"{SYSTEM}\n\n{render()}\n\n"
+    if not system.startswith(prefix):
+        return system
+    rules = SYSTEM.partition("\nEXAMPLES\n")[0]
+    return f"{rules}\n\n{render(compact=True)}\n\n{system[len(prefix):]}"
+
+
 class PllmOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["chat", "program"]

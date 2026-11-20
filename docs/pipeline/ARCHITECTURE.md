@@ -11,6 +11,8 @@ user text → ingest (secret rejection, address masking) → P-LLM, once: chat r
 
 It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decides what to do; the quarantined Q-LLM reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. **The detailed description is [new/](new/README.md)**: architecture, P-LLM, interpreter, catalog, documents and Q-LLM, gate, engine layer, security, testing, the web placeholder and the change list. This file is the summary.
 
+The catalog includes the Ephemery `activity` read and the `history.direction` filter. Their wallet and counterparty fields use the same grounding rules as other reads (D68).
+
 ## Docs in this folder
 
 | File | What |
@@ -131,3 +133,12 @@ The API requires a `swapper` field even for a quote. Quote-only callers do not p
 - The endpoint is quote-only; no private key, keystore or signing path is used.
 - Requests time out after 10 seconds and responses are limited to 1 MiB.
 - The caller is responsible for deciding how long a returned rate remains useful.
+## Remote planner requests
+
+Remote planner calls to Groq request at most 2048 output tokens to reduce their
+token budget. A request can still exceed the provider's limit when its prompt or
+conversation is large, and a longer answer can be truncated. On HTTP 413 the
+remote planner retries once without the worked examples: the system prompt's
+EXAMPLES and each intent's `e.g.` line go, every field description stays (D74). The retry keeps the planner rules, wallet context, conversation,
+current message and output schema. If it fails, normal fallback handling applies.
+

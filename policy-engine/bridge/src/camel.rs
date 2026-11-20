@@ -1,0 +1,674 @@
+//! Adapts Chrome native messages to the wallet's CaMeL stdio protocol.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::mpsc;
+
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+use crate::camel_helper::{self, FromPipe, Helper, Launch, Session};
+use crate::camel_models::{self, Models};
+use crate::pipeline_protocol::allowed_query;
+use crate::{
+    Ev, Sh, Shared, Value, clip, cond_request, cond_value, json, log, send_engine, stamp, to_chrome,
+};
+
+struct Peer {
+    helper: Helper,
+    session: Session,
+    models: Models,
+    wallet: Option<String>,
+    attaching: HashMap<String, Value>,
+    files: HashMap<String, Value>,
+}
+
+enum Item {
+    Submit(Value, Vec<String>),
+    Check(Value, Vec<Item>, Vec<Item>),
+}
+
+pub(super) struct State {
+    launch: Launch,
+    ready: Option<Value>,
+    peer: Option<Peer>,
+    pub(super) reset: bool,
+    uid: String,
+    turn_id: String,
+    query: Option<(String, String)>,
+    confirm: Option<(String, String)>,
+    condition: Option<(String, Value, Vec<Item>, Vec<Item>)>,
+    plan: VecDeque<Item>,
+    results: Vec<Value>,
+    intents: Vec<String>,
+}
+
+impl State {
+    pub(super) fn new(launch: Launch) -> Self {
+        Self {
+            launch,
+            ready: None,
+            peer: None,
+            reset: false,
+            uid: String::new(),
+            turn_id: String::new(),
+            query: None,
+            confirm: None,
+            condition: None,
+            plan: VecDeque::new(),
+            results: Vec::new(),
+            intents: Vec::new(),
+        }
+    }
+}
+
+fn next_id(s: &mut Shared, prefix: &str) -> String {
+    s.n += 1;
+    format!("{prefix}{}", s.n)
+}
+
+fn send(s: &mut Shared, message: Value) -> Result<()> {
+    s.camel
+        .peer
+        .as_mut()
+        .context("pipeline disconnected")?
+        .helper
+        .send(message)?;
+    Ok(())
+}
+
+fn assistant(s: &Shared, text: &str, error: bool) {
+    if !text.is_empty() {
+        to_chrome(
+            &json!({"type":"assistant","re":s.camel.uid,"text":clip(text, 8000),"error":error}),
+        );
+    }
+}
+
+fn finish(s: &mut Shared) {
+    s.turn = false;
+    s.camel.plan.clear();
+    s.camel.condition = None;
+    s.camel.intents.clear();
+    s.camel.query = None;
+    let results = std::mem::take(&mut s.camel.results);
+    if !results.is_empty()
+        && s.camel.peer.is_some()
+        && let Err(e) = send(s, json!({"type":"note","results":results}))
+    {
+        log(&format!("CaMeL result feedback: {e:#}"));
+        s.camel.peer = None;
+    }
+    to_chrome(&json!({"type":"idle","re":s.camel.uid}));
+}
+
+fn fail(s: &mut Shared, message: &str) {
+    if let Some((id, _)) = s.camel.confirm.take() {
+        to_chrome(
+            &json!({"type":"done","re":id,"ok":false,"code":"cancelled","message":"Pipeline confirmation closed."}),
+        );
+    }
+    s.camel.peer = None;
+    if s.turn {
+        assistant(s, message, true);
+        finish(s);
+    }
+}
+
+pub(super) fn shutdown(s: &mut Shared) {
+    s.camel.peer = None;
+}
+
+fn model_dir() -> Option<std::path::PathBuf> {
+    camel_models::config_dir().and_then(|wallet| Some(wallet.parent()?.join("wallet-extension")))
+}
+
+fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
+    let ready = s.camel.ready.clone().context("waiting for engine hello")?;
+    let dir = model_dir();
+    let models = match dir.as_deref().map(Models::load).transpose()?.flatten() {
+        Some(models) => models,
+        None => {
+            let mut models = Models::default();
+            if let Some(dir) = &dir {
+                match std::fs::read_to_string(dir.join("ollama_model")) {
+                    Ok(tag) => models.planner.model = tag.trim().to_owned(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e).context("reading extension Ollama model"),
+                }
+            }
+            models
+        }
+    };
+    for role in 0..2 {
+        models
+            .runnable(role, dir.as_deref())
+            .map_err(anyhow::Error::msg)?;
+    }
+    let mut config = models.to_config(dir.as_deref(), "medium", &json!(wallet));
+    config["local"]["timeout"] = json!(240);
+    let epoch = s.n + 1;
+    let hello_id = next_id(s, "w:");
+    let session = Session::new()?;
+    let launch = &s.camel.launch;
+    let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
+    let (tx, rx) = mpsc::channel();
+    let mut helper = Helper::spawn(cmd, &session.0.join("pipeline.log"), epoch, tx)?;
+    helper.send(json!({
+        "type":"hello","id":hello_id,"version":1,"mode":launch.mode.name(),
+        "config":config,"ready":ready
+    }))?;
+    s.camel.peer = Some(Peer {
+        helper,
+        session,
+        models,
+        wallet,
+        attaching: HashMap::new(),
+        files: HashMap::new(),
+    });
+    let sh = sh.clone();
+    std::thread::spawn(move || {
+        while let Ok(event) = rx.recv() {
+            let (generation, message) = match event {
+                Ev::Pipe(epoch, message) => (epoch, message),
+                Ev::PipeExit(epoch) => (epoch, Err("pipeline exited".into())),
+            };
+            let mut s = sh.lock().unwrap();
+            if s.camel.peer.as_ref().map(|peer| peer.helper.epoch) != Some(generation) {
+                break;
+            }
+            let result = message
+                .map_err(anyhow::Error::msg)
+                .and_then(|message| receive(&mut s, message));
+            if let Err(e) = result {
+                log(&format!("CaMeL session: {e:#}"));
+                fail(&mut s, "The CaMeL session ended. Try again.");
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn start_turn(
+    sh: &Sh,
+    s: &mut Shared,
+    uid: &str,
+    text: &str,
+    pasted: bool,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+) {
+    s.camel.uid = uid.to_owned();
+    s.turn = true;
+    if std::mem::take(&mut s.camel.reset) {
+        s.camel.peer = None;
+    }
+    if let Err(e) = queue_turn(sh, s, text, pasted, wallet, attachments) {
+        log(&format!("starting CaMeL turn: {e:#}"));
+        fail(
+            s,
+            "Could not start the CaMeL turn. Check the native host setup and extension model settings.",
+        );
+    }
+}
+
+fn queue_turn(
+    sh: &Sh,
+    s: &mut Shared,
+    text: &str,
+    pasted: bool,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+) -> Result<()> {
+    if s.camel.peer.is_none() {
+        start_peer(sh, s, wallet.clone())?;
+    } else if s
+        .camel
+        .peer
+        .as_ref()
+        .is_some_and(|peer| peer.wallet != wallet)
+    {
+        let id = next_id(s, "w:");
+        let peer = s.camel.peer.as_mut().unwrap();
+        let mut config = peer
+            .models
+            .to_config(model_dir().as_deref(), "medium", &json!(wallet));
+        config["local"]["timeout"] = json!(240);
+        peer.helper
+            .send(json!({"type":"config","id":id,"config":config}))?;
+        peer.wallet = wallet;
+    }
+
+    for attachment in attachments {
+        let id = next_id(s, "f");
+        let peer = s.camel.peer.as_mut().unwrap();
+        let name = attachment["filename"]
+            .as_str()
+            .context("missing filename")?;
+        // Only the original name goes in the protocol. The disk path is host-generated.
+        let path = peer.session.0.join(format!("{id}-{name}"));
+        let content = STANDARD.decode(
+            attachment["content"]
+                .as_str()
+                .context("missing file bytes")?,
+        )?;
+        crate::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?
+            .write_all(&content)?;
+        peer.helper
+            .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
+        peer.attaching.insert(id, attachment);
+    }
+    let id = next_id(s, "w:");
+    s.camel.turn_id = id.clone();
+    send(
+        s,
+        json!({"type":"turn","id":id,"segments":[{
+            "kind": if pasted {"paste"} else {"typed"}, "text":text
+        }]}),
+    )
+}
+
+pub(super) fn ready(s: &mut Shared, ready: Value) {
+    s.camel.ready = Some(ready.clone());
+    if s.camel.peer.is_some() && send(s, json!({"type":"ready","ready":ready})).is_err() {
+        fail(s, "The CaMeL session ended. Try again.");
+    }
+}
+
+fn answered(s: &mut Shared, re: &str) -> Result<()> {
+    ensure!(
+        s.camel.peer.as_mut().unwrap().helper.answered(re)?,
+        "unexpected pipeline response id"
+    );
+    Ok(())
+}
+
+fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
+    match message {
+        FromPipe::Hello { re, .. } | FromPipe::Ok { re } => answered(s, &re)?,
+        FromPipe::Say(text) => assistant(s, &text, false),
+        FromPipe::Show { title, text } => assistant(s, &format!("{title}\n{text}"), false),
+        FromPipe::Confirm {
+            id,
+            question,
+            lines,
+        } => {
+            ensure!(
+                s.turn && s.camel.confirm.is_none() && s.busy.is_none(),
+                "unexpected confirmation"
+            );
+            assistant(s, &format!("{}\n{}", question, lines.join("\n")), false);
+            let prompt = next_id(s, "ca:");
+            to_chrome(&json!({"type":"prompt","id":prompt,"re":prompt,"prompt":{
+                "kind":"confirm","lines":[{"text":"Continue after reviewing the assistant's question in chat?","needs_password":false}]
+            }}));
+            s.camel.confirm = Some((prompt, id));
+        }
+        FromPipe::Choose { id, question, .. } => {
+            assistant(
+                s,
+                &format!("{question}\nThis choice requires a pipeline picker in the extension."),
+                true,
+            );
+            send(s, json!({"type":"answer","re":id,"value":null}))?;
+        }
+        FromPipe::Fallback { id, .. } => {
+            send(s, json!({"type":"answer","re":id,"value":"never"}))?;
+        }
+        FromPipe::Query { id, mut query } => {
+            if !s.turn || s.camel.query.is_some() || !allowed_query(&query) {
+                return send(
+                    s,
+                    json!({"type":"done","re":id,"ok":false,"code":"refused","message":"That grounding query is unavailable."}),
+                );
+            }
+            if query["what"] == "recent" {
+                query["results"] = json!(false);
+            }
+            let wire = next_id(s, "cq:");
+            send_engine(s, &json!({"type":"query","id":wire,"query":query}))
+                .map_err(anyhow::Error::msg)?;
+            s.camel.query = Some((wire, id));
+        }
+        FromPipe::Attached { re, handle, .. } => {
+            let peer = s.camel.peer.as_mut().unwrap();
+            let attachment = peer
+                .attaching
+                .remove(&re)
+                .context("unexpected attachment id")?;
+            ensure!(
+                peer.files.insert(handle, attachment).is_none(),
+                "duplicated attachment handle"
+            );
+            answered(s, &re)?;
+        }
+        FromPipe::Reply { re, reply, attach } => {
+            ensure!(s.turn && re == s.camel.turn_id, "unexpected turn reply");
+            answered(s, &re)?;
+            if let Err(e) = released(s, reply, attach) {
+                assistant(
+                    s,
+                    &format!("The assistant's reply could not be used: {e:#}"),
+                    true,
+                );
+                finish(s);
+            }
+        }
+        FromPipe::Error { re, message, .. } => {
+            assistant(s, &message, true);
+            if re == s.camel.turn_id {
+                answered(s, &re)?;
+                finish(s);
+            } else {
+                // An attachment or configuration failure must never release the queued turn.
+                s.camel.peer = None;
+                finish(s);
+            }
+        }
+        FromPipe::Pong { .. } => bail!("unsolicited pipeline ping response"),
+    }
+    Ok(())
+}
+
+pub(super) fn answer(s: &mut Shared, re: &str, answer: &Value) -> bool {
+    if !s.camel.confirm.as_ref().is_some_and(|(id, _)| id == re) {
+        return false;
+    }
+    let (_, id) = s.camel.confirm.take().unwrap();
+    let yes = answer["kind"] == "yes";
+    to_chrome(
+        &json!({"type":"done","re":re,"ok":yes,"code":"pipeline_confirmation",
+        "message":if yes {"Continuing the pipeline check."} else {"Pipeline check declined."}}),
+    );
+    if send(s, json!({"type":"answer","re":id,"value":yes})).is_err() {
+        fail(s, "The CaMeL session ended. Try again.");
+    }
+    true
+}
+
+fn released(s: &mut Shared, mut reply: Value, attach: Vec<(usize, Vec<String>)>) -> Result<()> {
+    if let Some(text) = reply["chat"].as_str() {
+        assistant(s, text, false);
+        finish(s);
+    } else if let Some(text) = reply["blocked"].as_str() {
+        assistant(
+            s,
+            &format!("The assistant refused this request: {}", clip(text, 200)),
+            true,
+        );
+        finish(s);
+    } else if reply["intent"] == "preference" {
+        assistant(
+            s,
+            "Change model preferences in the extension model configuration.",
+            false,
+        );
+        finish(s);
+    } else {
+        let map_len = attach.len();
+        let mut files: HashMap<_, _> = attach.into_iter().collect();
+        ensure!(files.len() == map_len, "duplicated attachment index");
+        let mut index = 0;
+        if let Some(steps) = reply.get_mut("steps") {
+            let steps = steps.as_array_mut().context("invalid sequence")?;
+            ensure!(
+                (1..=8).contains(&steps.len()),
+                "a sequence holds 1 to 8 requests"
+            );
+            let mut intents = Vec::new();
+            let mut frames = Vec::new();
+            for request in steps {
+                let item = request_item(s, request.take(), &mut index, &mut files)?;
+                let Item::Submit(request, handles) = item else {
+                    unreachable!()
+                };
+                let attachments = attachments(s, &handles);
+                intents.push(request["intent"].as_str().unwrap().to_owned());
+                frames.push(json!({"request":request,"attachments":attachments}));
+            }
+            ensure!(
+                files.is_empty(),
+                "attachment map has unknown request indices"
+            );
+            let show = if frames.len() == 1 {
+                intents[0].clone()
+            } else {
+                "sequence".into()
+            };
+            let frame = if frames.len() == 1 {
+                let mut frame = frames.remove(0);
+                frame["type"] = json!("submit");
+                frame
+            } else {
+                json!({"type":"sequence","steps":frames})
+            };
+            submit(s, frame, &show, intents)?;
+        } else {
+            let items = if let Some(plan) = reply.get_mut("plan") {
+                let items = plan_items(s, plan.take(), &mut index, &mut files)?;
+                ensure!(!items.is_empty(), "empty plan");
+                items
+            } else {
+                vec![request_item(s, reply, &mut index, &mut files)?]
+            };
+            ensure!(
+                files.is_empty(),
+                "attachment map has unknown request indices"
+            );
+            s.camel.plan = items.into();
+            advance(s)?;
+        }
+    }
+    Ok(())
+}
+
+fn request_item(
+    s: &Shared,
+    request: Value,
+    index: &mut usize,
+    files: &mut HashMap<usize, Vec<String>>,
+) -> Result<Item> {
+    let intent = request["intent"]
+        .as_str()
+        .filter(|intent| *intent != "preference")
+        .context("invalid released intent")?;
+    let handles = files.remove(index).unwrap_or_default();
+    *index += 1;
+    ensure!(
+        handles.is_empty() || intent == "pay",
+        "only payments may carry files"
+    );
+    let peer = s.camel.peer.as_ref().unwrap();
+    ensure!(
+        handles.iter().all(|h| peer.files.contains_key(h)),
+        "unknown attachment handle"
+    );
+    Ok(Item::Submit(request, handles))
+}
+
+fn plan_items(
+    s: &Shared,
+    plan: Value,
+    index: &mut usize,
+    files: &mut HashMap<usize, Vec<String>>,
+) -> Result<Vec<Item>> {
+    let Value::Array(plan) = plan else {
+        bail!("invalid plan")
+    };
+    plan.into_iter()
+        .map(|mut item| {
+            let Some(mut read) = item.get_mut("if").map(Value::take) else {
+                return request_item(s, item, index, files);
+            };
+            let object = read.as_object_mut().context("invalid condition")?;
+            let kind = object.remove("read").context("missing condition reader")?;
+            object.insert("kind".into(), kind);
+            if read["kind"] == "balance" && read["wallet"].is_null() {
+                read["wallet"] = json!(s.camel.peer.as_ref().and_then(|p| p.wallet.as_deref()));
+            }
+            cond_request(&read).map_err(anyhow::Error::msg)?;
+            comparison(&read).context("invalid condition comparison")?;
+            let then = plan_items(s, item["then"].take(), index, files)?;
+            let otherwise = match item.get_mut("else") {
+                Some(branch) => plan_items(s, branch.take(), index, files)?,
+                None => vec![],
+            };
+            Ok(Item::Check(read, then, otherwise))
+        })
+        .collect()
+}
+
+fn comparison(read: &Value) -> Option<(&str, i128)> {
+    let op = read["op"].as_str()?;
+    let value = match &read["value"] {
+        Value::Number(n) => decimal(&n.to_string())?,
+        v => decimal(v.as_str()?)?,
+    };
+    [">", ">=", "<", "<=", "==", "!="]
+        .contains(&op)
+        .then_some((op, value))
+}
+
+fn decimal(value: &str) -> Option<i128> {
+    let value = value.trim();
+    let (sign, value) = value
+        .strip_prefix('-')
+        .map_or(("", value), |rest| ("-", rest));
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if fraction.len() > 18
+        || whole.is_empty() && fraction.is_empty()
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    format!("{sign}{whole}{fraction:0<18}").parse().ok()
+}
+
+fn attachments(s: &Shared, handles: &[String]) -> Vec<Value> {
+    let peer = s.camel.peer.as_ref().unwrap();
+    handles.iter().map(|h| peer.files[h].clone()).collect()
+}
+
+fn advance(s: &mut Shared) -> Result<()> {
+    match s.camel.plan.pop_front() {
+        Some(Item::Submit(request, handles)) => {
+            let intent = request["intent"].as_str().unwrap().to_owned();
+            let attachments = attachments(s, &handles);
+            submit(
+                s,
+                json!({"type":"submit","request":request,"attachments":attachments}),
+                &intent,
+                vec![intent.clone()],
+            )?;
+        }
+        Some(Item::Check(read, then, otherwise)) => {
+            let id = next_id(s, "cc:");
+            let request = cond_request(&read).map_err(anyhow::Error::msg)?;
+            let (_, request) = stamp(&request, "(pipeline condition)", crate::now())
+                .map_err(anyhow::Error::msg)?;
+            send_engine(s, &json!({"type":"submit","id":id,"request":request}))
+                .map_err(anyhow::Error::msg)?;
+            s.camel.condition = Some((id, read, then, otherwise));
+        }
+        None => finish(s),
+    }
+    Ok(())
+}
+
+fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) -> Result<()> {
+    let id = next_id(s, "s:");
+    frame["id"] = json!(id);
+    ensure!(s.busy.is_none(), "another engine request is open");
+    ensure!(
+        serde_json::to_vec(&frame)?.len() < engine_proto::MAX_LINE,
+        "the request exceeds the engine's message size"
+    );
+    send_engine(s, &frame).map_err(anyhow::Error::msg)?;
+    s.busy = Some(id.clone());
+    s.camel.intents = intents;
+    let show = matches!(intent, "status" | "history" | "activity" | "insight" | "rate").then_some(intent);
+    to_chrome(&json!({"type":"submitted","re":s.camel.uid,"id":id,"intent":intent,"show":show}));
+    Ok(())
+}
+
+pub(super) fn engine_private(s: &mut Shared, ty: &str, re: &str, message: &Value) -> bool {
+    if re.starts_with("cq:") {
+        if ty == "done" && s.camel.query.as_ref().is_some_and(|(id, _)| id == re) {
+            let (_, pid) = s.camel.query.take().unwrap();
+            let mut done = message.clone();
+            done["re"] = json!(pid);
+            if send(s, done).is_err() {
+                fail(s, "The CaMeL session ended. Try again.");
+            }
+        }
+        return true;
+    }
+    if re.starts_with("cc:") {
+        if ty == "done" && s.camel.condition.as_ref().is_some_and(|(id, ..)| id == re) {
+            let (_, read, then, otherwise) = s.camel.condition.take().unwrap();
+            let result = (|| {
+                ensure!(
+                    message["ok"] == true,
+                    "the engine refused the condition read"
+                );
+                let got = cond_value(&read, &message["data"]).map_err(anyhow::Error::msg)?;
+                let actual = decimal(&got).context("the condition result is not a decimal")?;
+                let (op, target) = comparison(&read).context("invalid comparison")?;
+                let pass = match op {
+                    ">" => actual > target,
+                    ">=" => actual >= target,
+                    "<" => actual < target,
+                    "<=" => actual <= target,
+                    "==" => actual == target,
+                    "!=" => actual != target,
+                    _ => unreachable!(),
+                };
+                let branch = if pass { then } else { otherwise };
+                for item in branch.into_iter().rev() {
+                    s.camel.plan.push_front(item);
+                }
+                advance(s)
+            })();
+            if let Err(e) = result {
+                assistant(s, &format!("The plan stopped: {e:#}"), true);
+                finish(s);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+pub(super) fn engine_done(s: &mut Shared, message: &Value) {
+    let intents = std::mem::take(&mut s.camel.intents);
+    if intents.is_empty() {
+        return;
+    }
+    if let Some(steps) = message["data"]["steps"].as_array() {
+        s.camel.results.extend(
+            intents
+                .into_iter()
+                .zip(steps)
+                .map(|(intent, step)| json!({"intent":intent,"code":step["code"]})),
+        );
+    } else {
+        s.camel.results.extend(
+            intents
+                .into_iter()
+                .map(|intent| json!({"intent":intent,"code":message["code"]})),
+        );
+    }
+    if let Err(e) = advance(s) {
+        assistant(s, &format!("The plan stopped: {e:#}"), true);
+        finish(s);
+    }
+}

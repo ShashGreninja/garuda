@@ -383,3 +383,13 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** the merge of PR #48 into MVP (policy engine D152) added `pipeline-outputs/valid/activity.json`, which the contract tests require the catalog to parse; and since policy engine D137 plain words reach only the pipeline, so without the intent "did rahul pay me?" could not be answered.
 - **Not done:** pipeline D70 and D71's routing and SQL guidance (I54, I55).
 
+### D73. Pin validated web addresses and refuse compressed bodies (2026-11-20)
+
+- Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
+- Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.
+
+### D74. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
+
+- **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
+- **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
+- **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.

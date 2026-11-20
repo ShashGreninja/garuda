@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,7 +27,7 @@ use rusqlite::types::Value;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, params_from_iter,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::input::fmt_units;
 use crate::store::{LedgerEntry, Status};
@@ -49,6 +50,10 @@ const V9_VERSION: i64 = 9;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
+
+// Several daemon threads can open a fresh history at once. Serialize the version check and
+// migrations within the daemon so they cannot both apply the same ALTER TABLE.
+static MIGRATION_LOCK: Mutex<()> = Mutex::new(());
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -831,7 +836,7 @@ pub struct NewTx<'a> {
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
 /// free of float maths.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxRow {
     pub tx_id: String,
@@ -1044,6 +1049,9 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
 impl Writer {
     /// Creates the directory and the database on first use, then runs the schema migration.
     pub fn open(path: &Path) -> Result<Writer> {
+        let _migration = MIGRATION_LOCK
+            .lock()
+            .map_err(|_| anyhow!("history migration lock poisoned"))?;
         ensure_parent(path)?;
         // Create the file with 0600 ourselves: SQLite would honour the umask (usually 022).
         OpenOptions::new()
@@ -2629,6 +2637,31 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
 mod tests {
     use super::*;
     use crate::store::LedgerEntry;
+
+    #[test]
+    fn concurrent_first_opens_migrate_once() {
+        let path = temp_path("concurrent-migrations");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    Writer::open(&path)
+                        .map(|_| ())
+                        .map_err(|e| format!("{e:#}"))
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            schema_version(&Connection::open(&path).unwrap()).unwrap(),
+            SCHEMA_VERSION
+        );
+    }
 
     fn temp_path(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pe-storage-{}-{tag}", std::process::id()));

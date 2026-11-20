@@ -252,8 +252,9 @@ SCHEMA_TYPES = {
 }
 
 
-def render(available_only: bool = True) -> str:
-    """The catalog as the P-LLM reads it."""
+def render(available_only: bool = True, *, compact: bool = False) -> str:
+    """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
+    field docs carry values and units (rate's amount is in the base asset) the planner needs."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
@@ -262,7 +263,8 @@ def render(available_only: bool = True) -> str:
             opt = "" if f.required else " (optional)"
             lst = " [list]" if f.many else ""
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
-        out.append(f"    e.g. {s.example}")
+        if not compact:
+            out.append(f"    e.g. {s.example}")
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")

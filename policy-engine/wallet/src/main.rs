@@ -206,6 +206,8 @@ enum Kind {
     Status,
     /// An `activity` read intent: transfers the chain indexer saw.
     Activity,
+    /// A `rate` read intent: a quote.
+    Rate,
     /// Shown as indented JSON (`context`, `recent`).
     Json,
     Submit,
@@ -2140,6 +2142,7 @@ impl App {
             }
             Some("status") => Kind::Status,
             Some("activity") => Kind::Activity,
+            Some("rate") => Kind::Rate,
             _ => Kind::Submit,
         };
         self.say(Who::Debug, format!("pipeline output: {}", shown(&request)));
@@ -2611,6 +2614,7 @@ impl App {
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
             Some(Kind::Activity) => wallet(show_activity(&data)),
+            Some(Kind::Rate) => wallet(show_rate(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
             Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
@@ -5379,6 +5383,21 @@ fn show_tags(data: &Value) -> (Who, String) {
     tab("Tags", &["Tag", "Payments", "State"], rows, "No tags yet.")
 }
 
+/// A `rate` quote: amounts, the effective rate and where it came from.
+fn show_rate(data: &Value) -> String {
+    let field = |key: &str| data[key].as_str().unwrap_or("?");
+    let base = field("base");
+    let quote = field("quote");
+    format!(
+        "{} {base} ≈ {} {quote}\nEffective rate: {} {quote} per {base}\n{} · {}",
+        field("amount_in"),
+        field("amount_out"),
+        field("effective_rate"),
+        field("source"),
+        field("fetched_at")
+    )
+}
+
 /// What each step of a sequence did.
 fn show_steps(steps: &Value) -> String {
     steps
@@ -5395,6 +5414,9 @@ fn show_steps(steps: &Value) -> String {
             );
             if let Some(txs) = s["data"].get("txs") {
                 line += &format!("\n{}", show_txs(txs));
+            }
+            if s["data"]["effective_rate"].is_string() {
+                line += &format!("\n{}", show_rate(&s["data"]));
             }
             line
         })

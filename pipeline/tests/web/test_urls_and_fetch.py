@@ -49,7 +49,8 @@ def private(host, port, type=0):
 
 def transport(routes):
     def handler(request: httpx.Request):
-        return routes[str(request.url)]
+        url = request.url.copy_with(host=request.headers["host"])
+        return routes[str(url)]
     return httpx.MockTransport(handler)
 
 
@@ -81,6 +82,28 @@ def test_fetch_refuses_bad_addresses(url, match):
 def test_fetch_refuses_a_name_that_resolves_to_a_private_address():
     with pytest.raises(FetchBlocked, match="non-public"):
         safe_fetch("https://intranet.acme.org/", transport=transport({}), resolver=private)
+
+
+def test_fetch_connects_to_checked_address_with_original_tls_hostname():
+    def handler(request):
+        assert request.url.host == "93.184.215.14"
+        assert request.headers["host"] == "acme.org"
+        assert request.extensions["sni_hostname"] == "acme.org"
+        return HTML
+
+    assert safe_fetch("https://acme.org/", transport=httpx.MockTransport(handler), resolver=public).text == "<p>hi</p>"
+
+
+def test_fetch_rejects_compressed_body_before_reading_it():
+    class Unreadable(httpx.SyncByteStream):
+        def __iter__(self):
+            raise AssertionError("compressed body must not be read")
+            yield b""
+
+    response = httpx.Response(200, headers={"content-type": "text/html", "content-encoding": "gzip"},
+                              stream=Unreadable())
+    with pytest.raises(FetchBlocked, match="compressed"):
+        safe_fetch("https://acme.org/", transport=transport({"https://acme.org/": response}), resolver=public)
 
 
 def test_fetch_refuses_what_isnt_a_web_page_and_oversized_pages():

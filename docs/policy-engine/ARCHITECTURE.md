@@ -4,7 +4,7 @@ The pipeline produces a request in the `output.json` format and sends it to the 
 
 ## Flow
 
-Every request reaches the engine as a message on the daemon's socket (`policy-engine daemon`, D72). The `wallet` TUI is the only client; it relays what the pipeline produced (D94, D110):
+Every request reaches the engine as a message on the daemon's socket (`policy-engine daemon`, D72). The terminal wallet and the [browser extension's native host](EXTENSION-CAMEL.md) relay requests released by CaMeL (D94, D110, Extension D131).
 
 ```
 client ── submit {pay} over /run/policy-engine/engine.sock (engine-proto, one JSON object per line)

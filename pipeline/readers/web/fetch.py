@@ -16,9 +16,6 @@ ignored, and every resolved address must be public (loopback, private, link-loca
 as cloud metadata 169.254.169.254, CGNAT, multicast and reserved ranges are refused,
 including IPv4-mapped IPv6).
 
-Known limitation (unchanged): the IP check and httpx's own connection each resolve DNS,
-so a DNS-rebinding attacker who controls the domain could answer differently the second
-time. Closing that needs connecting to the checked IP directly (docs/pipeline/INADEQUACIES.md).
 """
 from __future__ import annotations
 
@@ -155,6 +152,7 @@ def safe_fetch(url: str, policy: FetchPolicy = PAGE_POLICY, *, pinned_domain: st
         transport=transport,
         follow_redirects=False,      # followed by hand so each hop is re-checked
         timeout=httpx.Timeout(policy.timeout_s),
+        limits=httpx.Limits(max_keepalive_connections=0),
         trust_env=False,
         headers={"User-Agent": USER_AGENT, "Accept": ",".join(policy.allowed_content_types),
                  "Accept-Encoding": "identity"},   # no compression -> no decompression bombs
@@ -163,8 +161,10 @@ def safe_fetch(url: str, policy: FetchPolicy = PAGE_POLICY, *, pinned_domain: st
         with client:
             for _hop in range(policy.max_redirects + 1):
                 host = check_url(current, pinned)
-                resolve_public(host, resolver)
-                with client.stream("GET", current) as resp:
+                addresses = resolve_public(host, resolver)
+                target = httpx.URL(current).copy_with(host=addresses[0])
+                with client.stream("GET", target, headers={"Host": host},
+                                   extensions={"sni_hostname": host}) as resp:
                     if resp.is_redirect:
                         location = resp.headers.get("location")
                         if not location:
@@ -174,6 +174,9 @@ def safe_fetch(url: str, policy: FetchPolicy = PAGE_POLICY, *, pinned_domain: st
                         continue
                     if resp.status_code != 200:
                         raise FetchError(f"the site answered HTTP {resp.status_code}")
+                    encoding = resp.headers.get("content-encoding", "identity").strip().lower()
+                    if encoding != "identity":
+                        raise FetchBlocked("compressed responses aren't allowed")
                     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
                     if ctype not in policy.allowed_content_types:
                         raise FetchBlocked(f"it isn't a web page (content type {ctype or 'missing'})")
