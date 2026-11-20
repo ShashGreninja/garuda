@@ -104,6 +104,12 @@ def _remote(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout:
     extra = {}
     if urlsplit(ep.base_url).hostname == "openrouter.ai":
         extra["extra_body"] = {"provider": {"data_collection": "deny"}}
+    if settings.proxy and not config.is_loopback(ep.base_url):
+        # Through Tor (D154): explicit clients, so no environment variable decides the route.
+        import httpx
+
+        extra["http_client"] = httpx.Client(proxy=settings.proxy, timeout=timeout)
+        extra["http_async_client"] = httpx.AsyncClient(proxy=settings.proxy, timeout=timeout)
     return ChatOpenAI(
         model=ref.model,
         api_key=ep.key if ep.key.get_secret_value() else SecretStr("none"),   # local servers take any key
@@ -205,7 +211,7 @@ class ModelGateway(PhaseEmitter):
                 reply = llm.invoke(convo)
             except Exception as exc:  # noqa: BLE001 - network, auth, rate limit, provider errors
                 log.warning("model call failed role=%s backend=%s error=%s", role, ref.backend, type(exc).__name__)
-                raise _Failed(describe(exc)) from None
+                raise _Failed(self._why(exc, ref)) from None
             text = reply.content if isinstance(reply.content, str) else _join_content(reply.content)
             obj = extract_object(text)
             if obj is not None and mask is not None:
@@ -225,6 +231,14 @@ class ModelGateway(PhaseEmitter):
             ]
         raise _Failed("output didn't match the schema")
 
+    def _why(self, exc: Exception, ref: ModelRef) -> str:
+        """describe(), naming Tor when a call through it couldn't connect (D154)."""
+        why = describe(exc)
+        if why == "unreachable" and ref.backend == "remote" and self.settings.proxy:
+            return ("unreachable through Tor: is tor running? Or turn \"Tor · model calls\" off "
+                    "in Preferences (F6)")
+        return why
+
     def ping(self, role: str, which: str) -> dict:
         """One tiny real call to `role`'s primary or fallback with no user data, to test a setting."""
         rm = self.settings.role(role)
@@ -238,7 +252,7 @@ class ModelGateway(PhaseEmitter):
             llm = self.factory(ref, role, PING_SCHEMA, min(PING_TIMEOUT, self.settings.timeout_for(ref)))
             reply = llm.invoke([SystemMessage('Reply with exactly {"ok": true}'), HumanMessage("ping")])
         except Exception as exc:  # noqa: BLE001 - every failure is a ping result
-            return {**out, "ok": False, "message": f"{ref}: {describe(exc)}"}
+            return {**out, "ok": False, "message": f"{ref}: {self._why(exc, ref)}"}
         text = reply.content if isinstance(reply.content, str) else _join_content(reply.content)
         obj = extract_object(text)
         if obj is None or schemas.errors(PING_SCHEMA, obj):

@@ -160,7 +160,14 @@ impl Http {
         let config = self.config(body);
         // No -L: a Cloudflare redirect must stay a 302. The status and content type follow
         // the body on the last line.
-        let mut child = Command::new("curl")
+        let mut cmd = Command::new("curl");
+        // Through Tor unless the preference is off or the indexer is local (D154); `--proxy`
+        // as well as the env, so a ~/.curlrc can't send it direct.
+        super::tor::apply(&mut cmd, &self.url);
+        if let Some(p) = super::tor::proxy_for(&self.url) {
+            cmd.args(["--proxy", &p]);
+        }
+        let mut child = cmd
             .args([
                 "-sS",
                 "--max-time",
@@ -198,6 +205,9 @@ impl Http {
         if !done.status.success() {
             // curl's own message names the host or the timeout, never the headers.
             let err = String::from_utf8_lossy(&done.stderr);
+            if let Some(tor) = super::tor::explain(&err) {
+                bail!("indexer unreachable: {tor}");
+            }
             bail!(
                 "indexer unreachable: {}",
                 err.lines().next().unwrap_or("curl failed").trim()

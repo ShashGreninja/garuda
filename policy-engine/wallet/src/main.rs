@@ -421,6 +421,8 @@ struct Ready {
     rpc: String,
     pipeline_reads: bool,
     watchdog: bool,
+    /// Chain traffic through Tor (D154).
+    tor: bool,
 }
 
 /// Attached files the pipeline named for a request: `$docN` handle and file.
@@ -2286,6 +2288,7 @@ impl App {
                 pipeline_reads,
                 password_set,
                 watchdog,
+                tor,
                 rpc,
                 networks,
                 re,
@@ -2373,6 +2376,7 @@ impl App {
                     rpc,
                     pipeline_reads,
                     watchdog,
+                    tor,
                 });
                 // The saved names, for duplicate checks and full addresses: on every `ready`
                 // (after each change).
@@ -5465,6 +5469,7 @@ mod tests {
             password_set: true,
             pipeline_reads: reads,
             watchdog: true,
+            tor: true,
             rpc: "local".into(),
             networks: Vec::new(),
             cancel_due: Vec::new(),
@@ -5741,6 +5746,7 @@ mod tests {
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let type_in = |app: &mut App, text: &str| {
             for c in text.chars() {
@@ -5835,6 +5841,7 @@ mod tests {
             password_set: true,
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
             cancel_due: vec![],
             flagged: false,
         };
@@ -6076,6 +6083,7 @@ mod tests {
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let head: String = app
             .header()
@@ -6327,6 +6335,7 @@ code: rpc_failed",
             rpc: "local".into(),
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
         });
         let draw = |app: &App| {
             let mut t =
@@ -6563,6 +6572,7 @@ code: rpc_failed",
             rpc: "publicnode".into(),
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
         });
         app.wallets = json!([{"name": "savings", "balance_eth": "1.23456789"}]);
         let head: String = app
@@ -6679,6 +6689,7 @@ code: rpc_failed",
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let submitted = |app: &mut App, engine: &mut BufReader<UnixStream>, typed: &str| {
             type_in(app, typed);

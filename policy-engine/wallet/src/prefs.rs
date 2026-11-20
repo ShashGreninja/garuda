@@ -4,7 +4,9 @@
 //! the models go to `models.json` and keys to `<provider>.key`, both `0600`, and on to the
 //! pipeline child (D136). Picking a remote provider is the user's consent to send it prompts,
 //! names and addresses masked. The model never changes anything here: a `preference` intent
-//! only opens the card with a value staged (D129), never a URL or a key.
+//! only opens the card with a value staged (D129), never a URL or a key. The two Tor rows
+//! (D154) are the user's alone: chain traffic is an engine setting (off takes the password),
+//! model calls a wallet one saved in `models.json`; no `preference` stages either.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -38,6 +40,10 @@ pub enum Row {
     /// How far a speed-up or cancel may raise the fee (D139).
     SpeedupLimit,
     Reads,
+    /// Chain traffic (RPC, indexer) through Tor, an engine setting (D154).
+    TorChain,
+    /// Remote model calls through Tor, a wallet setting (D154).
+    TorModels,
     /// Of the Planner (0, P-LLM) or the Extractor (1, Q-LLM).
     Provider(usize),
     Model(usize),
@@ -45,13 +51,15 @@ pub enum Row {
     Url(usize),
 }
 
-pub const ROWS: [Row; 14] = [
+pub const ROWS: [Row; 16] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
     Row::SpeedupLimit,
     Row::Reads,
+    Row::TorChain,
+    Row::TorModels,
     Row::Provider(0),
     Row::Model(0),
     Row::Key(0),
@@ -73,6 +81,8 @@ impl Row {
             Row::Watchdog => "Watchdog",
             Row::SpeedupLimit => "Speed-up limit",
             Row::Reads => "Pipeline reads",
+            Row::TorChain => "Tor · chain traffic",
+            Row::TorModels => "Tor · model calls",
             Row::Provider(_) => "Provider",
             Row::Model(_) => "Model",
             Row::Key(_) => "API key",
@@ -101,7 +111,7 @@ impl App {
             Row::Wallet => self.payers.clone(),
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
-            Row::Watchdog | Row::Reads => list(&["on", "off"]),
+            Row::Watchdog | Row::Reads | Row::TorChain | Row::TorModels => list(&["on", "off"]),
             Row::SpeedupLimit => list(&["economy", "normal", "express"]),
             Row::Provider(r) => {
                 let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
@@ -136,6 +146,8 @@ impl App {
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
             Row::SpeedupLimit => s("speedup_limit"),
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
+            Row::TorChain => self.ready.as_ref().map_or("…".into(), |r| on(r.tor)),
+            Row::TorModels => on(self.models.models.tor),
             Row::Provider(r) => self.role(r).map_or(SAME.into(), |x| x.provider.clone()),
             Row::Model(r) => role(r).map_or(String::new(), |x| x.model.clone()),
             Row::Url(r) => role(r).map_or(String::new(), |x| match models::provider(&x.provider) {
@@ -322,6 +334,11 @@ impl App {
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }
+            Row::TorChain => return self.run_command(&format!("tor chain {v}")),
+            Row::TorModels => {
+                self.models.models.tor = on;
+                self.models_changed();
+            }
             Row::Provider(r) => {
                 let role = models::provider(v).map(Role::of);
                 match (r, role) {
@@ -416,16 +433,21 @@ impl App {
         let mut lines = Vec::new();
         let mut at = Vec::new();
         for (i, row) in ROWS.into_iter().enumerate() {
-            match i {
-                0 => lines.push(head(" Wallet and payments", None)),
-                5 => lines.push(head(
+            // Headings by row, not index, so a new row can't shift them.
+            match row {
+                Row::Wallet => lines.push(head(" Wallet and payments", None)),
+                Row::TorChain => lines.push(head(
+                    " Privacy · Tor (your IP hidden from the RPC, indexer, model provider)",
+                    None,
+                )),
+                Row::Provider(0) => lines.push(head(
                     " Planner · reads your words, writes requests",
                     self.models
                         .models
                         .runnable(0, self.models.dir.as_deref())
                         .err(),
                 )),
-                9 => lines.push(head(
+                Row::Provider(1) => lines.push(head(
                     " Extractor · reads attached files and data",
                     (self.role(1).is_some())
                         .then(|| {
@@ -546,6 +568,7 @@ mod tests {
         app.models.models = models::Models {
             planner: Role::of(models::provider("openrouter").unwrap()),
             extractor: None,
+            tor: false,
         };
         app.payers = vec!["savings".into(), "travel".into()];
         app.nav.go(Screen::Chat);
@@ -555,6 +578,7 @@ mod tests {
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let draw = |app: &App| {
             let mut t =
@@ -595,8 +619,9 @@ mod tests {
         assert!(app.prefs.is_some(), "the card stays open");
 
         // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        // Past the recurring method, watchdog, speed-up limit (D139), reads, provider and model rows.
-        for _ in 0..7 {
+        // Past the recurring method, watchdog, speed-up limit (D139), reads, the two Tor rows
+        // (D154), provider and model rows.
+        for _ in 0..9 {
             press(&mut app, KeyCode::Down);
         }
         assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));

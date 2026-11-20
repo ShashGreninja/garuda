@@ -59,7 +59,10 @@ fn free_port() -> Result<u16> {
 
 fn start_fork(source: &str) -> Result<(Anvil, String)> {
     let port = free_port()?;
-    let child = Command::new("anvil")
+    let mut cmd = Command::new("anvil");
+    // The fork reads state from `source`: through Tor like any other chain read (D154).
+    crate::daemon::tor::apply(&mut cmd, source);
+    let child = cmd
         .args([
             "--port",
             &port.to_string(),

@@ -162,6 +162,10 @@ pub struct Data {
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
+    /// `preferences` `tor: false`: chain traffic (RPC, indexer) goes direct instead of through
+    /// the local Tor proxy (D154). Tor is on by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tor_off: bool,
     /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
     /// speed-up or cancel may raise the max fee (2x, 4x or 8x the first send's). Absent is
     /// normal.
