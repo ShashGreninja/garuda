@@ -26,9 +26,9 @@ cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engin
 BIN=$HERE/target/release
 # The pipeline the wallet starts as its child, in dev mode: the repo's .venv.
 if command -v uv >/dev/null; then
-    (cd "$REPO" && uv sync --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
+    (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
-    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync in $REPO)." >&2
+    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
 fi
 
 DEMO=$(mktemp -d -t wallet-demo.XXXXXX)
