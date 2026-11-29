@@ -29,6 +29,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | `ready` | `ready` (a fresh engine `ready`, e.g. after a network switch) | nothing |
 | `config` | `id`, `config` (section 5, whole object, replaces the old one) | `ok` |
 | `turn` | `id`, `segments`: `[{kind: "typed" \| "paste", text}]` (bracketed paste in the TUI becomes a `paste` segment), `hint` (optional, code-written text such as an onboarding question; shown to the P-LLM as context, never as the user's words) | zero or more `ui` and `query`, then `reply` or `error` |
+| `agent` | `id`, `script` (1-8000 characters: a script an external agent wrote over MCP), `user_text` (1-4000 characters: the user's words as they typed them to the agent). Sent only by a wallet started with `--agent` ([AGENT-INBOX.md](AGENT-INBOX.md), pipeline D71). No P-LLM: `user_text` is ingested as a typed message, the script runs on the interpreter and the gate checks it in its normal mode; meta 101 `mcp:external-agent`, 102 `agent` | zero or more `ui` and `query`, then `reply` or `error`, as for `turn` |
 | `attach` | `id`, `path` (inside the session dir), `name` (the file's original name, for messages) | zero or more `ui`, then `attached` or `error` |
 | `safety` | `id`, `level` (`easy`, `medium`, `hard`) | `ok` |
 | `ping` | `id`, `role` (`pllm` or `qllm`), `which` (`primary` or `fallback`) | `pong` |

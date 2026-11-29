@@ -4,6 +4,7 @@
 //! asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+mod agent;
 mod editor;
 mod export;
 mod fmt;
@@ -60,6 +61,7 @@ fn main() -> Result<()> {
     let mode = helper::Mode::detect();
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
     let (mut payer, mut repo) = (None, None);
+    let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -73,9 +75,16 @@ fn main() -> Result<()> {
                 )
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
+            "--agent" => agent_on = true,
+            "--agent-socket" => {
+                agent_on = true;
+                agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
+            }
             "-h" | "--help" => {
                 println!(
-                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO]\n\n{}",
+                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\n\
+                     --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
+                     `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
                 );
                 return Ok(());
@@ -104,7 +113,25 @@ fn main() -> Result<()> {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
+    let agent_tx = tx.clone();
     let mut app = App::new(stream, tx, payer);
+    // The second input (pipeline D71): off unless asked for; the guard removes the socket on exit.
+    let _agent_guard = if agent_on {
+        let path = agent::socket_path(agent_socket);
+        let guard = agent::listen(&path, move |plan| {
+            let _ = agent_tx.send(Ev::Agent(Box::new(plan)));
+        })?;
+        app.say(
+            Who::Note,
+            format!(
+                "Agents can send scripts to this wallet at {} (set PIPELINE_AGENT_SOCKET to it in your agent's MCP settings).",
+                path.display()
+            ),
+        );
+        Some(guard)
+    } else {
+        None
+    };
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::config_dir());
     if let Some(p) = &flowtrace {
@@ -291,6 +318,8 @@ impl Nav {
 /// What reaches the event loop: engine messages and the model's answers.
 enum Ev {
     Engine(Box<FromEngine>),
+    /// A script from an external agent over the agent socket (`--agent`).
+    Agent(Box<agent::Plan>),
     Closed,
     /// A line from the pipeline child of that generation, or why it was refused.
     Pipe(u64, Result<FromPipe, String>),
@@ -519,6 +548,8 @@ struct App {
     last_ready: Option<Value>,
     /// The text of the message the pipeline is working on (dropped if the pipeline stops).
     turn: Option<String>,
+    /// The external agent's plan being run, answered on its connection when it ends.
+    agent: Option<agent::Job>,
     ask: Option<Ask>,
     /// A `ui show` panel: title, text, scroll.
     shown: Option<(String, String, u16)>,
@@ -627,6 +658,7 @@ impl App {
             session: None,
             last_ready: None,
             turn: None,
+            agent: None,
             ask: None,
             shown: None,
             docs: Vec::new(),
@@ -669,7 +701,9 @@ impl App {
     fn handle(&mut self, ev: Ev) {
         match ev {
             Ev::Engine(m) => self.engine(*m),
+            Ev::Agent(plan) => self.agent_plan(*plan),
             Ev::Closed => {
+                self.agent_end("error", &[], "the policy engine closed the connection");
                 self.say(Who::Error, "The engine closed the connection.");
                 self.modal = None;
             }
@@ -1780,6 +1814,7 @@ impl App {
     /// The child sent a bad line, died or stopped reading: it is stopped and the user is told.
     /// The next message starts it again.
     fn pipe_lost(&mut self, why: String) {
+        self.agent_end("error", &[], "the wallet's pipeline stopped");
         self.pipe = None;
         self.ask = None;
         self.attaching.clear();
@@ -1892,6 +1927,7 @@ impl App {
                 self.turn = None;
                 self.pipe_answered(&re);
                 self.pipe_reply(&reply, attach);
+                self.agent_replied(&re);
             }
             FromPipe::Attached { re, handle, band } => {
                 self.thinking = false;
@@ -1924,6 +1960,14 @@ impl App {
                     self.thinking = false;
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
+                if self.agent.as_ref().is_some_and(|j| j.id == re) {
+                    let outcome = if code == "E_CANCELLED" {
+                        "cancelled"
+                    } else {
+                        "error"
+                    };
+                    self.agent_end(outcome, &[], &format!("{code}: {message}"));
+                }
                 self.pipe_answered(&re);
             }
         }
@@ -2251,6 +2295,87 @@ impl App {
             .collect()
     }
 
+    /// A script from an external agent (`--agent`, pipeline D71): the second input. It goes to the
+    /// pipeline child as an `agent` message with the user's words; from there it runs as a typed
+    /// message does (the check, `act()`, the engine's card). Refused with `busy` while anything
+    /// else is open.
+    fn agent_plan(&mut self, mut plan: agent::Plan) {
+        let busy = self.agent.is_some()
+            || self.thinking
+            || self.turn.is_some()
+            || self.ask.is_some()
+            || self.modal.is_some()
+            || !self.intents.is_empty()
+            || !self.queue.is_empty();
+        if busy {
+            return agent::answer(
+                &mut plan.conn,
+                "busy",
+                &[],
+                "the wallet is busy with another request",
+            );
+        }
+        if !self.pipe_ready() {
+            return agent::answer(
+                &mut plan.conn,
+                "error",
+                &[],
+                "the wallet's pipeline isn't running: pick models in the wallet's Preferences first",
+            );
+        }
+        self.nav.go(Screen::Chat);
+        self.busy_since = Some(Instant::now());
+        self.chat_back = 0;
+        self.say(
+            Who::You,
+            format!("[from your agent] {}", hide_urls(plan.user_text.trim())),
+        );
+        self.say(Who::Debug, format!("agent script:\n{}", plan.script));
+        self.asked = Some((now(), plan.user_text.clone()));
+        self.results.clear();
+        let id = self.id();
+        self.turn = Some(plan.user_text.clone());
+        self.thinking = true;
+        self.pipe_send(
+            json!({"type": "agent", "id": id, "script": plan.script, "user_text": plan.user_text}),
+        );
+        if self.pipe.is_some() {
+            self.agent = Some(agent::Job {
+                id,
+                conn: plan.conn,
+                replied: false,
+            });
+        } else {
+            agent::answer(
+                &mut plan.conn,
+                "error",
+                &[],
+                "the wallet's pipeline stopped",
+            );
+        }
+    }
+
+    /// The pipeline's reply to the agent's plan has run through `act()`. If nothing went to the
+    /// engine (a text answer, a refusal), the plan ends here; otherwise `note()` ends it.
+    fn agent_replied(&mut self, re: &str) {
+        let Some(job) = self.agent.as_mut().filter(|j| j.id == re) else {
+            return;
+        };
+        job.replied = true;
+        let cond = self.pending.values().any(|k| matches!(k, Kind::Cond(_)));
+        if !cond && self.intents.is_empty() && self.queue.is_empty() && self.results.is_empty() {
+            self.agent_end("error", &[], "nothing was sent to the policy engine");
+        }
+    }
+
+    /// Answers the agent's connection, once.
+    fn agent_end(&mut self, outcome: &str, results: &[Value], message: &str) {
+        if let Some(mut job) = self.agent.take() {
+            agent::answer(&mut job.conn, outcome, &agent::clean(results), message);
+            self.say(Who::Note, format!("Told your agent: {outcome}."));
+        }
+    }
+
     /// After the current message's last engine answer, the pipeline hears what happened.
     fn note(&mut self) {
         let open = self.pending.values().any(|k| matches!(k, Kind::Cond(_)));
@@ -2258,6 +2383,9 @@ impl App {
             return;
         }
         let results = std::mem::take(&mut self.results);
+        if self.agent.as_ref().is_some_and(|j| j.replied) {
+            self.agent_end(agent::outcome(&results), &results, "");
+        }
         if self.pipe.is_some() {
             self.pipe_send(json!({"type": "note", "results": results}));
         }
@@ -7174,5 +7302,69 @@ code: rpc_failed",
         ] {
             assert!(s.contains(want), "{want}: {s}");
         }
+    }
+}
+
+/// The agent socket as the wallet's second input (pipeline D71), against the fake pipeline.
+#[cfg(test)]
+mod agent_tests {
+    use super::*;
+    use crate::tests::{done_ok, pump, sent, with_fake};
+
+    fn plan(user_text: &str) -> (agent::Plan, BufReader<UnixStream>) {
+        let (client, conn) = UnixStream::pair().unwrap();
+        let p = agent::Plan {
+            script: r#"pay(payees=["vinay"], amounts=["0.01"])"#.into(),
+            user_text: user_text.into(),
+            conn,
+        };
+        (p, BufReader::new(client))
+    }
+
+    fn result(client: &mut BufReader<UnixStream>) -> Value {
+        let mut line = String::new();
+        client.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn a_plan_runs_like_a_typed_message_and_the_agent_hears_the_outcome() {
+        let (mut app, rx, mut engine) = with_fake();
+        pump(&mut app, &rx, |a| a.caps().is_some());
+        let (p, mut client) = plan("send 0.01 eth to vinay");
+        app.handle(Ev::Agent(Box::new(p)));
+        pump(&mut app, &rx, |a| {
+            a.agent.as_ref().is_some_and(|j| j.replied)
+        });
+        let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
+            panic!("expected a submit")
+        };
+        assert_eq!(
+            request["meta"]["102"], "agent",
+            "the pipeline's origin is kept"
+        );
+        assert_eq!(request["payees"], json!(["vinay"]));
+
+        // A second plan while this one is open is turned away.
+        let (p2, mut client2) = plan("again");
+        app.handle(Ev::Agent(Box::new(p2)));
+        assert_eq!(result(&mut client2)["outcome"], "busy");
+
+        app.engine(done_ok(id, json!({})));
+        let r = result(&mut client);
+        assert_eq!(r["outcome"], "sent", "{r}");
+        assert_eq!(r["results"], json!([{"intent": "pay", "code": "ok"}]));
+        assert!(app.agent.is_none());
+    }
+
+    #[test]
+    fn a_no_at_the_check_tells_the_agent_cancelled() {
+        let (mut app, rx, _engine) = with_fake();
+        pump(&mut app, &rx, |a| a.caps().is_some());
+        let (p, mut client) = plan("say no");
+        app.handle(Ev::Agent(Box::new(p)));
+        pump(&mut app, &rx, |a| a.agent.is_none());
+        let r = result(&mut client);
+        assert_eq!(r["outcome"], "cancelled", "{r}");
     }
 }

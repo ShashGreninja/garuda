@@ -25,6 +25,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
 | `docs/ENGINE-SOCKET.md` | The `engine.sock` protocol: messages, prompts, result codes |
 | `docs/PIPELINE-STDIO.md` | The wallet ↔ pipeline protocol: JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
+| `docs/AGENT-INBOX.md` | The external agent → wallet protocol: the `--agent` Unix socket that the MCP server's `submit_script` uses |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES |
 | `docs/pipeline/` | The same set for the pipeline, plus PLAN-<branch> and `new/` (per-module notes) |

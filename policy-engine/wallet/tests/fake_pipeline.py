@@ -92,5 +92,13 @@ while True:
             sys.exit(3)
         else:
             reply(re, {"chat": "segments " + json.dumps([s["kind"] for s in m["segments"]])})
+    elif t == "agent":
+        # An external agent's script with the user's words (pipeline D71).
+        if m["user_text"] == "say no":
+            out({"type": "error", "re": m["id"], "code": "E_CANCELLED", "message": "Cancelled. Nothing was sent."})
+        else:
+            reply(m["id"], {"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": ["0.01"],
+                            "requested_at": 123, "meta": {"101": "mcp:external-agent", "102": "agent",
+                                                          "105": m["user_text"]}})
     else:
         out({"type": "error", "re": m.get("id", "x"), "code": "bad_message", "message": t})

@@ -1,6 +1,8 @@
 # PLAN: external agent (harness) integration (`MVP_harness_ingiration`)
 
-Base: `MVP` at `5c5f39c6`. Owner: huzaim. Status: **planned, nothing built on this branch yet.**
+Base: `MVP` at `5c5f39c6`. Owner: huzaim. Status: **prototype built** (phases 1–3 for the terminal wallet; phase 4, the extension, not started).
+
+> **The design changed after this plan was written; pipeline D71 and policy engine D145 are what is built.** The agent sends the user's own words (`user_text`) with its script, not a summary. The gate runs in its **normal mode** against those words (the same grounding and one check as a P-LLM program), so there is no gate agent mode, no "confirm every value" question and no intent allowlist. The MCP tool is `submit_script(script, user_text)`. Sections 3–6 below still describe the earlier design where they mention a summary, agent mode or `AGENT_INTENTS`; [docs/AGENT-INBOX.md](../AGENT-INBOX.md) and [new/MCP.md](new/MCP.md) describe the prototype.
 
 An external agent (Claude Code, Codex, any MCP client) can propose wallet actions to the user's running wallet. It is an **added feature only**: off unless the user turns it on, in its own files, and with it off the wallet, the pipeline and the policy engine behave exactly as on `MVP`.
 
@@ -8,12 +10,13 @@ An external agent (Claude Code, Codex, any MCP client) can propose wallet action
 
 | | |
 |---|---|
-| **Goal** | The user works in their agent ("pay alice 0.01 for the API bill"). The agent writes a program in the interpreter's language and submits it. The user's wallet shows it, the user accepts it, confirms every value, and approves the engine's card with their own password. The agent gets back only the outcome. |
+| **Goal** | The user works in their agent ("pay alice 0.01 for the API bill"). The agent writes a program in the interpreter's language and submits it; the P-LLM is not used. The program runs on the interpreter and through the release gate exactly like a P-LLM program. The user gets **one check**, the gate's confirmation, as in the P-LLM pipeline, then the engine's approval card with their own password. The agent gets back only the outcome. |
 | **Goal** | The same feature in both front ends: the terminal `wallet` and the browser extension's `wallet-host`. |
 | **Non-goal** | No change to the P-LLM, the Q-LLM, the interpreter, the readers, OCR, the injection classifier or the catalog's existing intents. |
 | **Non-goal** | No change to the policy engine daemon, `engine.sock`, Cedar policy or schema, or the shared `policy-engine/engine/src/{types.rs,lib.rs,main.rs}`. A later Cedar rule for agent plans (section 9) is a separate change, agreed with the other owners first. |
 | **Non-goal** | The agent never gets documents, web pages, pastes, balances, history rows, addresses it didn't send, keys or passwords. |
-| **Non-goal** | No agent-driven signing, no auto-approve, no "trust this agent" setting. Every plan is accepted and confirmed by the user, every transaction approved on the engine's card. |
+| **Non-goal** | No agent-driven signing, no auto-approve, no "trust this agent" setting. Every plan is confirmed by the user, every transaction approved on the engine's card. |
+| **Non-goal** | No extra accept card and no separate agent budget. Agent plans use the same check, caps, Cedar policy and approval card as the P-LLM pipeline. |
 
 ## 2. Where it sits
 
@@ -24,7 +27,7 @@ The agent takes the P-LLM's place **for its own plans only**. A typed message st
  user types in wallet / extension ──► P-LLM ──┐
                                               ├──► interpreter child ──► release gate ──► front end act()
  external agent ─MCP─► pipeline.mcp ─inbox─► front end ─`agent`─┘          (agent mode)        │
-   (new)               (new)        (new)    accept card (new)                                 ▼
+   (new)               (new)        (new)    (P-LLM skipped)                                   ▼
                                                                       engine.sock ─► caps, Cedar, approval card
                                                                                     (unchanged)
  agent ◄── outcome + [{intent, code}] only ─── front end (new)
@@ -37,7 +40,7 @@ The agent takes the P-LLM's place **for its own plans only**. A typed message st
 | `agent` message in PIPELINE-STDIO | Not on `MVP` | New message type; `pipeline/serve.py` gains one handler |
 | Release gate agent mode | Not on `MVP` | One flag on `GateInput`, default off |
 | `pipeline/orchestrator/agent.py` | Not on `MVP` | New: runs an agent's program without the P-LLM |
-| Terminal `wallet --agent` | Not on `MVP` | New flag, new module, accept card |
+| Terminal `wallet --agent` | Not on `MVP` | New flag, new module; the check is the existing confirmation screen |
 | Extension `wallet-host` agent inbox | Not on `MVP` | New, behind its own setting (phase 4) |
 | Interpreter, P-LLM, Q-LLM, readers, engine, Cedar | On `MVP` | **Untouched** |
 
@@ -46,7 +49,8 @@ The agent takes the P-LLM's place **for its own plans only**. A typed message st
 The P-LLM is trusted because it only sees the user's masked typed text. The external agent is **not** trusted: it reads files, web pages and tool output, so a prompt injection can steer it. So:
 
 1. **The agent's words are never the user's words.** Nothing it sends is grounded as typed text. Meta 102 is `agent`, never `typed`.
-2. **The user sees and confirms everything.** An accept card first (the agent's summary, labelled as the agent's). Then one pipeline confirmation listing every request and every value, asked even when there are no values. Then the engine's own approval card with the keystore password, as today.
+2. **One check, as in the P-LLM pipeline.** The release gate's confirmation, drawn by the wallet like any other `ui` confirm. No extra accept card. Because the user typed nothing, every request and every value is on it (it is asked even when there are no values), with the agent's summary labelled as the agent's. Then the engine's own approval card with the keystore password, as today.
+2a. **Same limits as typed requests.** The same caps, Cedar policy and approval card. No separate agent budget.
 3. **Narrow reach.** An agent may queue only `pay`, `recurring`, `request`, `status`, `history`, `activity` and `rate` (open question Q1 for `insight`). Never `directory` (saved payees), `settings`, `preferences`, `wallet`, `network`, `mandate`, `deposit`, `tx_control` or `swap`. This blocks the payee swap: save an attacker's address as "alice", then "pay alice".
 4. **Hard checks stay.** The payer must be a wallet the engine lists. A raw `0x` in the program is refused. An address must be `<ADDR_n>` from the summary's own vault and is shown in full. A request number must be one the engine labels.
 5. **Little comes back.** The agent gets an outcome word and `[{intent, code}]`, never engine data, the user's answers or error text the agent didn't write.
@@ -84,8 +88,8 @@ Settings by environment: `PIPELINE_MCP_WALLETS`, `PIPELINE_AGENT_SOCKET`, `PIPEL
 - **Path:** `PIPELINE_AGENT_SOCKET` / `--agent-socket`, else `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`, else `<tmp>/ef-wallet-<uid>/agent.sock`.
 - **Framing:** JSON lines, at most 1 MiB, strict fields both ways.
 - **Client → front end:** `plan{version: 1, script, summary}`. Nothing else.
-- **Front end → client:** optional `status{state: waiting|accepted}`, then `result{outcome, results?, message?}` and close.
-- **Outcomes:** `sent`, `denied`, `cancelled`, `rejected`, `busy`, `error`.
+- **Front end → client:** one `result{outcome, results?, message?}`, then close.
+- **Outcomes:** `sent`, `denied`, `cancelled` (the user said no at the check or a card), `busy`, `error`.
 
 ### 5.3 PIPELINE-STDIO: one new message (`docs/PIPELINE-STDIO.md` section 3)
 
@@ -124,24 +128,23 @@ Each phase ends green (`uv run pytest`; `cargo fmt --check && cargo clippy -D wa
 ### Phase 3: terminal wallet `--agent` (Rust, `policy-engine/wallet/`)
 - [ ] New module `wallet/src/agent.rs`: flag parsing (`--agent`, `--agent-socket`), directory `0700` check or create, stale-socket removal, bind, `chmod 0600`, peer uid check (`SO_PEERCRED` / `getpeereid`), remove on exit.
 - [ ] Listener thread that only queues a plan for the UI loop; `busy` when anything is open.
-- [ ] Accept card: "An external agent wants to run this plan", the summary verbatim and labelled, Enter accepts, Esc rejects; `status{waiting}` / `status{accepted}`.
-- [ ] On accept, send `agent{id, script, summary}` to the pipeline child; draw its `ui` lines as for a turn.
+- [ ] When the wallet is idle, send `agent{id, script, summary}` to the pipeline child; draw its `ui` lines as for a turn. The gate's confirmation is the one check; no new card.
 - [ ] Run the `reply` through the existing `act()`; keep meta 102 `agent`.
 - [ ] Send `result` after the last engine answer (where `note()` fires); `error`/`cancelled` on early ends.
 - [ ] No history entry, no onboarding tick, no strike.
 - [ ] Hooks in `main.rs`: flag parse, start the listener, one branch in the event loop. Nothing else in `main.rs`.
-- [ ] Tests: G1 (no flag, no socket), wrong uid refused, `busy`, Esc → `rejected`, child `error` → `error`, a full plan against the fake pipeline.
+- [ ] Tests: G1 (no flag, no socket), wrong uid refused, `busy`, no at the check → `cancelled`, child `error` → `error`, a full plan against the fake pipeline.
 - [ ] `scripts/demo.sh --agent` and `policy-engine/README.md` usage line.
 
 ### Phase 4: extension host agent inbox (Rust, `policy-engine/bridge/`, extension panel)
 - [ ] Same listener as phase 3, shared code if the owners agree (a small module both crates use), behind the host's own opt-in.
-- [ ] `wallet-host` sends the plan to the side panel as a new message; the panel shows the accept card; on accept the host sends `agent` to its `pipeline.serve` child (`camel.rs` gains a `start_agent` beside `start_turn`).
+- [ ] `wallet-host` sends `agent` to its `pipeline.serve` child (`camel.rs` gains a `start_agent` beside `start_turn`); the panel shows the gate's check with its existing confirmation popup.
 - [ ] Reuse `released()` and `finish()` for the reply and the codes; `result` to the agent from `finish()`.
 - [ ] `docs/policy-engine/EXTENSION-CAMEL.md` section; `extension/RED-TEAM.md` rows for the agent path.
 - [ ] Owner: extension owner, or this branch with their review.
 
 ### Phase 5: end to end and hardening
-- [ ] On anvil: Claude Code with `pipeline.mcp` configured → `wallet --agent` → accept → confirm → approval card → `sent`. Repeat for decline at each step.
+- [ ] On anvil: Claude Code with `pipeline.mcp` configured → `wallet --agent` → the check → approval card → `sent`. Repeat for decline at each step.
 - [ ] Red-team cases: the agent tries `directory`, a raw address, an address not in the summary, a payer not listed, a fake request number, a 1 MiB line, 50 parallel connections, a symlinked socket, another user's socket.
 - [ ] `FLOWTRACE=1` run shows every hop.
 - [ ] `docs/pipeline/new/RUN-E2E.md` section for the agent path.
@@ -160,7 +163,7 @@ Existing files, each change listed:
 | `policy-engine/wallet/src/main.rs` | flag parse, listener start, one event-loop branch |
 | `policy-engine/wallet/src/pipeline.rs` | send `agent` (beside `turn`) |
 | `policy-engine/bridge/src/camel.rs`, `bin/wallet-host.rs` | phase 4 only |
-| `extension/panel.js`, `cards.js` | phase 4 only: the accept card |
+| `extension/panel.js` | phase 4 only: label an agent plan's messages in chat |
 | Docs | PIPELINE-STDIO, PIPELINE-OUTPUT, both DECISIONS, ISSUES, INADEQUACIES, ARCHITECTURE, MCP.md, FLOWTRACE.md, `AGENTS.md` layout row |
 
 Not touched: everything in G4.
@@ -179,7 +182,7 @@ Not touched: everything in G4.
 
 ## 9. Known limits (to go in INADEQUACIES)
 
-1. **A user who confirms without reading pays what the agent planned.** Caps and Cedar are the last line. Fix: a lower cap for meta 102 `agent` in Cedar. It touches the shared `types.rs` and the policy, so it is a separate change agreed with the engine owners (policy engine ISSUES I48).
+1. **A user who confirms without reading pays what the agent planned.** The same caps, Cedar policy and approval card as typed requests are the last line. A separate, lower agent budget was considered and not chosen: agent plans use exactly the P-LLM pipeline's limits.
 2. **`preview_plan` grounds against the agent's own `user_text`.** It proves the program matches that text, not that the user typed it. `submit_plan` doesn't rely on it.
 3. **Previews don't see saved payees** (no engine in the MCP process). Submits do.
 4. **No documents for agents.** "Read this invoice and pay it" stays a typed request.
@@ -192,7 +195,8 @@ Not touched: everything in G4.
 | Q1 | Allow `insight` for agents? | No |
 | Q2 | Allow `recurring` for agents, or only one-off `pay`? | Allow; it still needs the engine's card |
 | Q3 | Phase 4 owner: this branch or the extension owner? | Extension owner, this branch reviews |
-| Q4 | Accept card timeout | None; Esc or closing the wallet ends it, the client times out at 600 s |
+| Q4 | Check timeout | None; no or closing the wallet ends it, the client times out at 600 s |
+| Q6 | Also offer simple MCP tools (`pay(payee, amount, payer)`, `status()`) that write the script on the server, besides `submit_plan` with a full script? | No; the agent writes the script |
 | Q5 | Share the listener between `wallet` and `wallet-host` as a small crate? | Yes, if both owners agree in phase 0 |
 
 ## 11. Merge order

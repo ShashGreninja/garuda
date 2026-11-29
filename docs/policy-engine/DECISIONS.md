@@ -1041,3 +1041,7 @@ The entries below retain the extension branch's original decision numbers. Quali
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
+### D145. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D71); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
+- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
