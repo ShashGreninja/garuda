@@ -1,0 +1,46 @@
+---
+title: API Reference
+description: Browser SDK, v2 server, indexer, and native ETH vault
+---
+
+The browser SDK builds proofs and owns wallet recovery. Its package exports and
+integration contract are documented in `sdk/README.md` in the repository.
+
+<Cards>
+  <Card title="serverd" description="v2 requests, OpenRouter leases, recovery, and withdrawal clearance." href="/docs/api-reference/serverd" />
+  <Card title="indexer" description="Current roots, note snapshots, and depth-32 Merkle paths." href="/docs/api-reference/indexer" />
+  <Card title="ZkApiVault" description="Native ETH deposits, mutual close, escapes, and challenges." href="/docs/api-reference/vault" />
+</Cards>
+
+```text
+Browser SDK -> WASM prover -> server -> usage settlement and signed next state
+     |                         |
+     v                         v
+  indexer                 SQLite transcripts
+     |
+     v
+Native ETH vault <-------- challenge service
+```
+
+`protocol/rust/crates/zkapi-types/src/wire.rs` defines the protocol's JSON
+messages. Runtime handlers in `crates/zkapi-serverd/src/routes.rs` and
+`crates/zkapi-indexerd/src/http.rs` define the supported routes.
+
+## Proof and field encoding
+
+The active circuit revision is `zkapi-v2-note-bound-v1`, using the v2 JSON
+shapes and public-input order. The proving/verifying keys and vault's Groth16
+adapter must match that circuit and setup. Pin the circuit ID, artifact hashes,
+vault address, and server signing keys for the configured deployment.
+
+Field values use `0x`-prefixed hexadecimal strings. The Rust type
+`Felt252` carries BN254 scalar-field values; it does not select the
+Stark field. Curve points use `{ x, y }` and Schnorr signatures use
+`{ r_x, r_y, s }`.
+
+An HTTP proof is `{ backend: "groth16_bn254", proof: base64 }`. Decoding
+`proof` yields exactly 256 bytes: eight canonical, 32-byte big-endian BN254
+base-field coordinates in the order `A.x, A.y, B.x.c0, B.x.c1, B.y.c0,
+B.y.c1, C.x, C.y`. These same bytes are passed to the vault's proof adapter.
+Public inputs are supplied separately and verified directly. The v2 proof
+object has no `public_output_hash` or private witness envelope.

@@ -1,0 +1,104 @@
+---
+title: ZkApiVault
+description: Native ETH settlement with note-bound Groth16 verification
+---
+
+The wallet calls `ZkApiVault` for native ETH deposits and withdrawals. It
+accounts in whole gwei, with maximum amount `2^53 - 1`. The v2 vault pins
+its Groth16 proof adapter, state-signing key, and clearance-signing key as
+immutable constructor parameters. It has no XMSS root-rotation API.
+
+## Deposit
+
+| Field | Value |
+|---|---|
+| Method | `deposit(bytes32 commitment, uint128 amount, uint256[32] siblings)` (payable) |
+| Caller | User's wallet |
+| Effect | Checks the empty-slot path against `currentRoot`, adds the note leaf, escrows the native ETH, and emits `NoteDeposited(noteId, commitment, amount, expiryTs, newRoot)` |
+
+Here `commitment` is the Poseidon registration derived from the note secret,
+not the anonymous balance commitment signed by the server. The deposited leaf
+binds that registration, note ID, amount, and expiry. The note-bound circuit
+includes this same leaf in each private balance commitment.
+
+The transaction must send exactly `amount * nativeAssetWeiPerUnit` wei;
+`nativeAssetWeiPerUnit` is one gwei and `billingToken` is the zero-address
+native-asset sentinel. Only deposits carry transaction value. The on-chain
+event supplies the actual expiry, rounded up to the vault's one-day expiry
+bucket.
+
+## Mutual close
+
+| Field | Value |
+|---|---|
+| Method | `mutualClose(WithdrawalPublicInputs inputs, bytes proof, uint256[32] siblings)` |
+| Caller | User's wallet or another transaction submitter |
+| Effect | Verifies the withdrawal proof with `hasClearance = true`, checks deployment and immutable signing-key bindings, removes the leaf at the current root, consumes the nullifier, closes the note, and pays the user and treasury |
+
+The withdrawal's Schnorr clearance and state signatures are private proof
+witnesses. `WithdrawalPublicInputs` contains these 14 fields in order:
+
+```text
+protocolVersion, chainId, contractAddress, activeRoot,
+stateSigningKeyX, stateSigningKeyY,
+clearanceSigningKeyX, clearanceSigningKeyY,
+noteId, finalBalance, destination, withdrawalNullifier,
+hasClearance, withdrawalTag
+```
+
+`proof` is the decoded 256-byte Groth16 artifact described in the
+[API overview](/docs/api-reference). The user receives `finalBalance` billing
+units; the treasury receives `depositAmount - finalBalance`. The vault
+multiplies both amounts by `nativeAssetWeiPerUnit` before paying ETH.
+
+## Initiate escape withdrawal
+
+| Field | Value |
+|---|---|
+| Method | `initiateEscapeWithdrawal(WithdrawalPublicInputs inputs, bytes proof, uint256[32] siblings)` |
+| Caller | User's wallet or another transaction submitter |
+| Effect | Verifies a withdrawal proof with `hasClearance = false`, removes the leaf at the current root, consumes the nullifier, and stores the payout and `challengeDeadline = now + challengePeriod` |
+
+The challenge period is configured at deployment; the default constant is 24
+hours. No payout occurs until finalization.
+
+## Challenge a stale escape withdrawal
+
+| Field | Value |
+|---|---|
+| Method | `challengeEscapeWithdrawal(uint32 noteId, RequestPublicInputs inputs, bytes proof, uint256[32] siblings)` |
+| Caller | Anyone with valid archived request evidence, before the deadline |
+| Effect | Verifies the archived request proof and its matching nullifier, restores the note's leaf, returns it to `Active`, and cancels the pending withdrawal |
+
+Submit the original request's public inputs, including its historical root.
+The root may differ from the current root or the root when the escape began:
+unrelated deposits or closes must not invalidate archived evidence. The
+request nullifier must equal the pending withdrawal's nullifier. A later
+signature alone is not challenge evidence.
+
+The `siblings` argument is a fresh path for the empty slot at the **current**
+root so the contract can restore the leaf. The challenge cancels the stale
+withdrawal; it does not slash or pay out the note.
+
+## Finalize escape withdrawal
+
+| Field | Value |
+|---|---|
+| Method | `finalizeEscapeWithdrawal(uint32 noteId)` |
+| Caller | Anyone at or after the stored deadline |
+| Effect | Closes the note and pays the destination and final balance already recorded during initiation, with the remainder paid to treasury |
+
+## Claim expired note
+
+| Field | Value |
+|---|---|
+| Method | `claimExpired(uint32 noteId, uint256[32] siblings)` |
+| Caller | Anyone at or after expiry |
+| Effect | Removes an active expired note's leaf, closes the note, and pays its full deposit to treasury |
+
+## Deployment compatibility
+
+The verifier must match circuit revision `zkapi-v2-note-bound-v1` and the
+selected setup. The vault's adapter and signing keys are immutable. The server,
+frontend, deployment manifest and proof assets must match these deployed
+values, and clients must independently pin the trusted configuration.

@@ -1,0 +1,16 @@
+[package]
+name = "zkapi-client"
+description = "Wallet state, note lifecycle, proof generation, persistence, and recovery for zkAPI"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+zkapi-types  = { workspace = true }
+zkapi-core   = { workspace = true }
+zkapi-proof  = { workspace = true }
+serde        = { workspace = true }
+serde_json   = { workspace = true }
+uuid         = { workspace = true }
+reqwest      = { workspace = true }
+thiserror       = { workspace = true }

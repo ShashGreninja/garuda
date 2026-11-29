@@ -1,0 +1,22 @@
+# Groth16 Proofs
+
+[groth16.rs](../../rust/crates/zkapi-proof/src/groth16.rs) defines request and
+withdrawal circuits. [compact.rs](../../rust/crates/zkapi-proof/src/compact.rs)
+provides their native proving and verification interface, canonical proof
+serialization, Baby-JubJub operations, and setup export.
+
+The request circuit has 12 public field elements. It proves membership,
+secret knowledge, a valid genesis or signed state, sufficient balance, expiry,
+rerandomization, and a request-context-bound nullifier authorization. The
+withdrawal circuit has 14 public field elements and proves the note-bound final
+state, destination/balance binding, and clearance when requested.
+
+Both circuits use `E(B,r,L) = B*G + r*H + L*J`. Reusing a signed state with a
+different membership leaf fails the signature/balance relation. The exact
+public input order is in [inputs.rs](../../rust/crates/zkapi-types/src/inputs.rs).
+
+Keys use circuit ID `zkapi-v2-note-bound-v1`. Their matching generated Solidity
+verifier and Poseidon implementation are committed. The browser wallet consumes
+the same proving-key bytes. See [setup compatibility](../../setup/v2/README.md):
+the committed keys use a single-party setup with no multi-party ceremony.
+Proving keys, signed states, and the verifier must use this exact circuit.

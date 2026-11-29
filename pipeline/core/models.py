@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 from urllib.parse import urlsplit
@@ -60,7 +61,7 @@ AskFallback = Callable[[str, dict, str, dict], str]
 @dataclass(frozen=True)
 class ModelResult:
     data: dict
-    backend: str        # "local" | "remote": the model that answered
+    backend: str        # "local" | "remote" | "zkapi": the model that answered
     model: str
 
 
@@ -72,6 +73,8 @@ class _Failed(Exception):
 # refuse the grammar ("number of repetitions exceeds sane defaults") and Ollama fail the call.
 # Every reply is still validated against the full schema in `_call`, so the bounds still hold.
 _GRAMMAR_UNSAFE = frozenset({"maxLength", "minLength", "maxItems", "minItems"})
+_UDS_CLIENTS = {}
+_UDS_CLIENTS_LOCK = threading.Lock()
 
 
 def grammar_schema(node):
@@ -118,10 +121,42 @@ def _remote(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout:
     )
 
 
+def _zkapi(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
+    """Build an OpenAI-compatible client whose only transport is the wallet's UDS."""
+    import httpx
+    from langchain_openai import ChatOpenAI
+
+    path = settings.wallet_proxy_socket
+    if not path:
+        raise ValueError("wallet proxy socket is not configured")
+    key = (path, timeout)
+    with _UDS_CLIENTS_LOCK:
+        client = _UDS_CLIENTS.get(key)
+        if client is None:
+            client = httpx.Client(
+                transport=httpx.HTTPTransport(uds=path),
+                timeout=timeout,
+                trust_env=False,
+            )
+            _UDS_CLIENTS[key] = client
+    return ChatOpenAI(
+        model=ref.model,
+        api_key="zkapi-wallet-proxy",
+        base_url="http://wallet-proxy/v1",
+        temperature=0,
+        timeout=timeout,
+        max_retries=0,
+        default_headers={"X-Wallet-Model-Role": role},
+        http_client=client,
+    )
+
+
 KINDS: dict[str, Callable[[Settings, ModelRef, str, dict, float], ChatLike]] = {"local": _local, "remote": _remote}
 
 
 def default_factory(settings: Settings) -> ChatFactory:
+    if settings.inference_mode == "zkapi":
+        return lambda ref, role, schema, timeout: _zkapi(settings, ref, role, schema, timeout)
     return lambda ref, role, schema, timeout: KINDS[ref.backend](settings, ref, role, schema, timeout)
 
 
@@ -167,7 +202,13 @@ class ModelGateway(PhaseEmitter):
                 return self._call(rm.primary, *args)
             except _Failed as exc:
                 error = str(exc)
-            failed = f"{role} {rm.primary}: {error}"
+            model_label = f"zkapi:{rm.primary.model}" if self.settings.inference_mode == "zkapi" else str(rm.primary)
+            failed = f"{role} {model_label}: {error}"
+            if self.settings.inference_mode == "zkapi":
+                raise PipelineError(
+                    "E_MODEL_UNAVAILABLE",
+                    detail=f"{failed}; zkAPI mode does not fall back to provider APIs",
+                ) from None
             if rm.fallback is None:
                 raise PipelineError("E_MODEL_UNAVAILABLE", detail=f"{failed}; no fallback is set")
             if not self._use_fallback(role, rm.primary, error, rm.fallback):
@@ -191,13 +232,14 @@ class ModelGateway(PhaseEmitter):
 
     def _call(self, ref: ModelRef, role: str, system: str, messages: Sequence[BaseMessage], schema: dict,
               masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
-        remote = ref.backend == "remote"
+        remote = ref.backend == "remote" or self.settings.inference_mode == "zkapi"
         if remote and not cloud_allowed:
             raise _Failed("remote models aren't allowed for this call")
         s = self.settings
         if not remote and s.local_probe and not config.ollama_has(s.local_host, ref.model):
             raise _Failed(f"Ollama isn't running or {ref.model} isn't pulled")
         mask = (masker or CloudMasker()) if remote else None
+        backend_name = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
         sys_text = system + SCHEMA_INSTRUCTION + json.dumps(schema, separators=(",", ":"))
         convo: list[BaseMessage] = [SystemMessage(_m(mask, sys_text))]
         convo += [_mask_message(mask, m) for m in messages]
@@ -222,7 +264,7 @@ class ModelGateway(PhaseEmitter):
                     convo[0] = SystemMessage(_m(mask, compact_text))
                     reply = llm.invoke(convo)
             except Exception as exc:  # noqa: BLE001 - network, auth, rate limit, provider errors
-                log.warning("model call failed role=%s backend=%s error=%s", role, ref.backend, type(exc).__name__)
+                log.warning("model call failed role=%s backend=%s error=%s", role, backend_name, type(exc).__name__)
                 raise _Failed(describe(exc)) from None
             text = reply.content if isinstance(reply.content, str) else _join_content(reply.content)
             obj = extract_object(text)
@@ -230,9 +272,9 @@ class ModelGateway(PhaseEmitter):
                 obj = mask.unmask_obj(obj)
             problems = ["no JSON object in the reply"] if obj is None else schemas.errors(schema, obj)
             if not problems:
-                log.info("model ok role=%s backend=%s attempt=%d", role, ref.backend, attempt + 1)
-                return ModelResult(obj, ref.backend, ref.model)
-            log.info("model output invalid role=%s backend=%s attempt=%d", role, ref.backend, attempt + 1)
+                log.info("model ok role=%s backend=%s attempt=%d", role, backend_name, attempt + 1)
+                return ModelResult(obj, backend_name, ref.model)
+            log.info("model output invalid role=%s backend=%s attempt=%d", role, backend_name, attempt + 1)
             convo = convo + [
                 AIMessage(_m(mask, text[:4000])),
                 HumanMessage(
@@ -249,7 +291,8 @@ class ModelGateway(PhaseEmitter):
         ref = {"primary": rm.primary, "fallback": rm.fallback}.get(which)
         if ref is None:
             return {"ok": False, "backend": "", "model": "", "message": f"no {which} model is set for {role}"}
-        out = {"backend": ref.backend, "model": ref.model}
+        backend = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
+        out = {"backend": backend, "model": ref.model}
         if ref.backend == "local":
             config.OLLAMA_CACHE.pop((self.settings.local_host, ref.model), None)   # re-probe on the next call
         try:

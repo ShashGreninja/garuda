@@ -1078,3 +1078,15 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
+### D156. Wallet-side zkAPI mode is separate from model provider settings (MVP-zkapi-wallet-phase1) (2026-11-27)
+- **Choice:** the wallet stores an explicit zkAPI enabled flag in `~/.config/wallet/zkapi-mode.json`, separate from `models.json`. The Preferences card shows the mode and read-only availability of `zkapi-clientd`, `zkapi-walletd` and the required proof assets. Changing the flag does not start processes, configure a profile or change the pipeline's P-LLM/Q-LLM provider configuration.
+- **Proxy seam:** `wallet/src/zkapi_proxy.rs` defines a role-tagged raw OpenAI-compatible request and streaming response interface for the later UDS proxy. It is not connected to the pipeline or Go process in this phase. Normal provider calls therefore keep their existing direct route.
+- **Why:** provider credentials and endpoints remain the normal mode's configuration; a separately persisted mode avoids mutating those settings before the wallet-side UDS integration exists. Component status also makes the current installation gap visible: the setup helper installs the Go client only, while upstream runtime requires the companion and proof assets.
+- **Follow-up:** I49 tracks pipeline access to the wallet-owned UDS proxy and the Go-client UDS server/manager lifecycle.
+
+### D157. zkAPI requests use the wallet-owned UDS proxy (MVP-zkapi-routing) (2026-11-27)
+- **Choice:** when the saved mode is enabled, the wallet starts a private `0600` UDS listener inside its `0700` run directory and passes the socket path and mode through the existing pipeline `config` message. A mode change restarts the pipeline after its current request. Normal mode keeps the existing provider config and direct calls.
+- **Credential handling:** while zkAPI mode is selected, the wallet omits provider API endpoints and keys from the Python config. The pipeline sends only an OpenAI-compatible request and the role tag over UDS. The wallet proxy currently uses an unavailable backend and answers 503; it does not start `zkapi-clientd` or fall back to provider APIs.
+- **Why:** the Rust wallet remains the mode authority and owns the local boundary; the pipeline reuses its existing `ChatOpenAI` request structure, while the future Go-client transport stays isolated behind `CompletionBackend`.
+- **Follow-up:** I49 covers the Go-client UDS protocol, readiness and process lifecycle.
+

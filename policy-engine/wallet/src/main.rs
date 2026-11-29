@@ -17,10 +17,13 @@ mod panel;
 mod pipeline;
 mod prefs;
 mod reply;
+mod server_manager;
 mod setup;
 mod strength;
 mod table;
 mod trace;
+mod zkapi;
+mod zkapi_proxy;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -107,6 +110,7 @@ fn main() -> Result<()> {
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::config_dir());
+    app.zkapi_start();
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
@@ -508,6 +512,10 @@ struct App {
     epoch: u64,
     /// The user's model settings (`models.json`) and the wallet's questions about them.
     models: setup::ModelState,
+    /// Wallet-side mode selection; its value is passed to the pipeline configuration.
+    zkapi_mode: zkapi::ModeState,
+    /// The in-process UDS listener, present only while zkAPI mode is active.
+    zkapi_proxy: Option<zkapi_proxy::Server>,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
     /// Why it last couldn't start.
@@ -569,7 +577,8 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let config = models.models.to_config(None, "medium", &json!(payer));
+        let mut config = models.models.to_config(None, "medium", &json!(payer));
+        config["inference"] = json!({"mode": "normal", "proxy_socket": null});
         App {
             w,
             n: 0,
@@ -620,6 +629,8 @@ impl App {
             asked: None,
             queue: VecDeque::new(),
             models,
+            zkapi_mode: zkapi::ModeState::default(),
+            zkapi_proxy: None,
             config,
             restart: false,
             launch: None,
@@ -1697,7 +1708,7 @@ impl App {
             return true;
         }
         // Not before the user has picked models that can run (Preferences, D136).
-        if self.models.ready().is_err() {
+        if self.models_ready().is_err() {
             return false;
         }
         let Some(launch) = &self.launch else {
@@ -1812,9 +1823,9 @@ impl App {
         }
     }
 
-    /// New model settings for the child. A loopback port its sandbox doesn't allow (a local
-    /// OpenAI-compatible server) needs new Landlock rules: the child is restarted, after the
-    /// current turn, and gets the config in its `hello`.
+    /// New model or inference settings for the child. A loopback port its sandbox doesn't allow
+    /// needs new Landlock rules; an inference-mode change also restarts the child after the
+    /// current turn so it cannot keep a stale transport.
     fn set_config(&mut self, config: Value) {
         self.config = config;
         let Some(p) = &self.pipe else { return };
@@ -1834,9 +1845,12 @@ impl App {
     fn restart_pipe(&mut self) {
         self.restart = false;
         self.pipe = None;
+        if !self.zkapi_mode.enabled() {
+            self.zkapi_proxy = None;
+        }
         self.say(
             Who::Note,
-            "Restarting the pipeline: the new model settings reach another port.",
+            "Restarting the pipeline to apply its model and inference settings.",
         );
         self.pipe_ready();
     }
@@ -2900,7 +2914,7 @@ impl App {
                 chat,
                 now: now(),
                 start: home::getting_started(
-                    self.models.ready(),
+                    self.models_ready(),
                     self.last_ready.as_ref(),
                     &self.directory,
                 ),

@@ -64,6 +64,12 @@ else
   echo "CPU-only PyTorch selected."
 fi
 
+read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
+if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
+  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" \
+    "$HERE/install-zkapi-clientd.sh"
+fi
+
 if [[ $MODE != setgid ]]; then
   sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
     "$UV" sync --project "$REPO" --extra "$TORCH_EXTRA"

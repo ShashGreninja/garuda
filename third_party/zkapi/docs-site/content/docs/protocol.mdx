@@ -1,0 +1,146 @@
+---
+title: Protocol
+description: Note-bound private balances, request authorization, and settlement
+---
+
+zkAPI v2 uses a **state-anchor chain**: each accepted authorization consumes
+the user's current private spend state and leads to a fresh state signed by
+the server. The current circuit revision is `zkapi-v2-note-bound-v1`, using
+Groth16 proofs on BN254 and Schnorr signatures on Baby-JubJub.
+
+## Primitives
+
+| Symbol | Meaning |
+|---|---|
+| `s` | User secret |
+| `R` | Registration commitment `Poseidon("zkapi.v2.reg", s, 0)` |
+| `D` | Native ETH deposit in integer gwei |
+| `L` | Active note leaf `Poseidon("zkapi.v2.leaf", note_id, R, D, expiry)` |
+| `B` | Current private available balance |
+| `C(B, r, L)` | Note-bound commitment `B·G + r·H + L·J` |
+| `τ` | Current state anchor |
+| `σ_state` | Server Schnorr signature binding the deployment, commitment, and anchor |
+| `x` | State nullifier `Poseidon("zkapi.v2.null", s, τ)` |
+| `σ_clear` | Separate server Schnorr signature authorizing withdrawal of that nullifier |
+
+The strings in these formulas denote domain tags encoded as field elements.
+See [Cryptography](/docs/cryptography) for the exact primitives and public inputs.
+
+## Registration
+
+1. The wallet samples `s` and computes `R`.
+2. The user deposits `D` into the vault with a Merkle path for its next empty slot.
+3. The vault records the deposit and expiry, and inserts the full note leaf `L`
+   into its depth-32 Poseidon tree.
+4. The wallet initializes `B = D`, `τ = 1`, and a random blinding `r`. Genesis
+   requires no server signature; the circuit enforces the initial balance and anchor.
+
+Deposits use integer gwei and require exactly `D × 1 gwei` in transaction
+value. The current SDK and vault support native ETH only.
+
+## Why the commitment includes the note
+
+Both request and withdrawal circuits compute `L` from the same values used
+for Merkle membership, then require the signed commitment to open as
+`B·G + r·H + L·J`. The independently derived generator `J` binds that state to
+one note, preventing a signed balance from being transplanted to another
+active note.
+
+The server can update the commitment without learning `L`. Rerandomization
+changes its blinding while retaining the note term. The circuit and setup keys
+must support this note binding; the v2 JSON schema and public-input order
+alone do not establish circuit compatibility.
+
+## Per-request flow
+
+The wallet generates a fresh rerandomization `ε`, yielding
+`C_anon = C(B, r, L) + ε·H`. Its Groth16 request proof establishes:
+
+- membership of the note in the supplied active root;
+- a valid genesis state or server-signed current state for that same note;
+- `B ≥ solvency_bound` and an expiry at least public `request_time`;
+- correct derivation of `x` from the secret and current anchor;
+- correct rerandomization of the note-bound commitment;
+- an authorization tag binding `x` to the request ID and payload hash.
+
+The server recomputes the hash of the exact payload bytes and the request
+context, verifies the authorization tag, deployment, signing key, root,
+freshness, solvency bound, and proof, then reserves the nullifier. Since `x`
+does not depend on the payload, changing the request cannot create another
+spendable nullifier for the same state. Exact retries use the durable request
+record for recovery.
+
+When usage is finalized, the server applies the charge `Δ` within the
+applicable cap and returns a fresh Schnorr-signed state:
+
+```text
+C_new = C_anon − Δ·G + blind_delta·H
+B_new = B − Δ
+r_new = r + ε + blind_delta
+τ_new = Poseidon("zkapi.v2.anchor", server_randomness, x, C_new.x, C_new.y)
+```
+
+The signature covers the protocol version, chain, vault address, `C_new`, and
+`τ_new`. The wallet verifies the response hash, charge, signature, and commitment
+update before saving its next private state and clearing the pending journal.
+
+The browser sends a prompt-free lease authorization to
+`POST /v2/openrouter/leases`, uses the leased key directly with OpenRouter, and
+obtains its next signed state after retirement and usage settlement. The
+accepted native ETH price quote is part of the proof-bound authorization and
+stays fixed through recovery and settlement. The billing server does not proxy
+inference requests.
+
+## Refunds
+
+No funds move on-chain per request. Only the actual charge reduces the private
+balance; unused capacity under the solvency bound stays available. On close,
+the vault settles native ETH:
+
+```text
+payout_to_destination = B_final
+payout_to_treasury    = D − B_final
+```
+
+These ledger amounts are multiplied by one gwei to obtain wei.
+The withdrawal destination is proof-bound and may differ from the funding
+address.
+
+## Withdrawal
+
+**Mutual close.** The wallet requests clearance for its current nullifier from
+`POST /v2/withdraw/clearance`. The server reserves the nullifier and returns a
+Schnorr signature under its separate clearance key. The wallet includes that
+signature as a private witness to the withdrawal proof, then submits
+`mutualClose(inputs, proof, siblings)`. The vault checks its immutable deployment
+keys, the current root, and the Groth16 proof, removes the leaf, and pays out.
+
+**Escape hatch.** Without clearance, the wallet submits
+`initiateEscapeWithdrawal(inputs, proof, siblings)`. The vault removes the leaf
+immediately and records a pending withdrawal. The challenge window is the
+vault's configured `challengePeriod`; the default is 24 hours.
+
+An operator must run the challenge service. If the escaped state already
+authorized usage, a challenger supplies the original request proof with the
+same nullifier. That proof retains its historical active root even if other
+deposits or closes have since changed the tree. A current zero-slot path lets
+the vault restore the note to the current tree. A successful challenge cancels
+the pending payout and makes the note active again; it does not impose a
+separate monetary penalty. Otherwise, `finalizeEscapeWithdrawal(noteId)` pays
+the recorded amounts after the deadline.
+
+An active note that expires without close-out can be claimed for the treasury
+with `claimExpired(noteId, siblings)`. The SDK preserves deposit and withdrawal
+journals for transaction recovery.
+
+## Compatibility and trust
+
+Use matching note-bound circuits, proving/verifying keys, browser WASM, and
+deployed verifiers. The vault's proof adapter and signing keys are immutable;
+client configuration must pin their deployed values. The SDK supports native
+ETH balances and rejects incompatible wallet formats without converting them.
+
+The current elliptic-curve construction is **not post-quantum**. The checked-in
+setup is single-party; no multiparty ceremony has been conducted.
+Read the [setup and compatibility requirements](/docs/cryptography#setup-and-compatibility)
+before choosing deployment artifacts.
