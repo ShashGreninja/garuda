@@ -393,3 +393,8 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
 - **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
+
+### D75. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
+
+- `offchain/rates.py`, its 13 tests and `.env.example` (which only set `UNISWAP_API_KEY` for it) are deleted. Nothing called the helper since the engine answers `rate` itself (pipeline D67, policy engine D143), and its tests were outside pytest's `testpaths`, so they never ran. Its limits (INADEQUACIES 12-14) go with it.
+- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `docs/TEST-INDEX.md` and CI runs replace them; `docs/TESTING.md` holds the repo-wide test rules.

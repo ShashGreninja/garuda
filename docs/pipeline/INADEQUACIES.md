@@ -16,12 +16,6 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 10. **One document per request in meta.** Meta 404/600 are set only when a request used exactly one document. **Fix:** list values (meta lists hold up to 16 scalars).
 11. **Dates, names and text from documents aren't grounded.** Addresses and amounts must appear verbatim in the chunk; a `date` is whatever YYYY-MM-DD the Q-LLM wrote, and `name`/`text` are only cleaned. They are untrusted and confirmed where they matter (`recurring.starts`), but a converted date could be wrong. **Fix:** parse dates from the chunk in code.
 
-## Off-chain quote provider (`offchain/`)
-
-12. **A quote is indicative, not an execution guarantee.** It does not reserve liquidity, account for later price movement, or send a transaction. A future execution feature would need separate transaction construction, approval and signing controls.
-13. **Freshness is not enforced.** `ExchangeRate` records when it was fetched, but callers must decide whether the timestamp is acceptable for their use.
-14. **The API key is available to the local process.** The provider does not protect a key from other code running as the same user. A deployment secret manager or separate service would be needed for stronger isolation.
-
 ## Document path (`pipeline/ocr/`, `pipeline/injection/`, `pipeline/readers/document/`)
 
 15. **`ocr_only` and `unverified` values can contain OCR or text-layer mistakes.** They are read and labelled (`unreliable_unverified`, `reliable_unverified`, meta 405/601); the pipeline does not ask the user to check them. **Fix:** the engine shows them on the card (ISSUES I30).

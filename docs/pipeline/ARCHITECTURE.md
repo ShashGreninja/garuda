@@ -91,48 +91,6 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 - Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `icefireman/injection_classifier_eth`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`. System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
 
-## Off-chain quote provider (`offchain/`, from f04_exchangeratefetch)
-
-> **Superseded for the wallet (pipeline D66, policy engine D136):** the engine now answers the `rate` intent itself from Uniswap V3's QuoterV2, so the pipeline no longer needs this provider. It is kept until its owner removes it.
-
-The off-chain quote provider fetches indicative ETH/USDC exchange rates from the Uniswap Trading API. It is a data source only: it does not build, sign or broadcast a transaction.
-
-### Modules
-
-| Path | Responsibility |
-|---|---|
-| `offchain/rates.py` | Validate quote inputs, call Uniswap, validate the response, and return `ExchangeRate` |
-| `offchain/tests/test_rates.py` | Unit and boundary tests for the provider |
-| `.env.example` | Documents the `UNISWAP_API_KEY` setup and quote command |
-
-### Flow
-
-1. A caller supplies an ETH amount, or accepts the `0.01` ETH default.
-2. The provider converts the decimal amount to wei without floating-point arithmetic.
-3. It sends an exact-input request for Sepolia ETH to USDC using the Uniswap Trading API.
-4. The API response is checked for the expected routing type, chain, tokens, input amount and bounded integer output.
-5. The provider converts the output from USDC base units and returns an immutable `ExchangeRate`.
-
-The API requires a `swapper` field even for a quote. Quote-only callers do not provide a wallet; the provider uses an internal nonzero address solely to satisfy that API field.
-
-### Contract
-
-`fetch_exchange_rate()` returns:
-
-- `amount_in`: ETH as `Decimal`
-- `amount_out`: USDC as `Decimal`
-- `rate`: USDC per ETH as `Decimal`
-- `fetched_at`: UTC timestamp
-- `base`, `quote`, `source` and `chain_id` metadata
-
-`ExchangeRateError` is raised for invalid input, missing credentials, transport failures, API failures or untrusted response data.
-
-### Limits
-
-- The network is pinned to Sepolia (`11155111`).
-- The endpoint is quote-only; no private key, keystore or signing path is used.
-- Requests time out after 10 seconds and responses are limited to 1 MiB.
-- The caller is responsible for deciding how long a returned rate remains useful.
 ## Remote planner requests
 
 Remote planner calls to Groq request at most 2048 output tokens to reduce their

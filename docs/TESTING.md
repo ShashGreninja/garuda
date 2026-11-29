@@ -1,0 +1,114 @@
+# Testing
+
+How tests are classified, tagged, run and indexed across the repo. The list of tests itself is generated: `docs/TEST-INDEX.md` (never edit it by hand; run `uv run scripts/test_index.py`). This file holds the rules and the reasoning; the index holds the facts.
+
+## Test types
+
+Every automated test has exactly one **tier** (unit, integration or e2e). `regression` and `live` are extra labels on top of a tier.
+
+| Tag | A test is this when | Examples |
+|---|---|---|
+| `unit` | It exercises one module. No child process, network, chain or external tool; fakes and in-memory doubles are fine | `gate/test_release.py`, `#[cfg(test)]` modules in `engine/src/` |
+| `integration` | It joins several modules, or one module with one real external piece: a child process, the real daemon binary, a fake HTTP server, anvil, tesseract, Chromium, forge. It stops short of the full user path | `flows/test_turns.py` (pipeline + fake engine), `engine/tests/daemon.rs` (daemon + anvil), `bridge/tests/native_camel.rs` |
+| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` with a scripted model → the daemon → anvil, ending in a mined transaction or an answered read | none yet; this is the main gap |
+| `regression` | It is pinned to a bug that happened, and names it: a DECISIONS id (`D63`, `pipeline D25`), an ISSUES id (`I48`), a pentest id (`BUG-04`) or a PR (`PR #78`). It must fail if the fix is reverted | `devtools/test_install.py` (pipeline D63) |
+| `live` | It needs a real model, a real testnet or the live indexer. Never in CI; run by hand before a PR when the change touches that path | `pipeline/tests/live/`, Rust `#[ignore]` tests |
+
+## Functional blocks
+
+Each test belongs to one or more blocks. The index's matrix is blocks × tiers; an empty cell is a gap to fill or to justify.
+
+| Block | What | Main paths |
+|---|---|---|
+| PL-CAT | Intent catalog and the pipeline → engine output contract | `pipeline/catalog/`, `pipeline-outputs/`, `schemas/` |
+| PL-CORE | Settings, model gateway, secrets and masking, progress | `pipeline/core/` |
+| PL-PLLM | Planner prompt and planning | `pipeline/pllm/` |
+| PL-QLLM | Quarantined extraction from untrusted content | `pipeline/qllm/` |
+| PL-INT | Plan interpreter, provenance, its child process | `pipeline/interpreter/` |
+| PL-GATE | Release gate: grounding and trust rules | `pipeline/gate/` |
+| PL-ORCH | Turn graph, intake, session | `pipeline/orchestrator/`, `pipeline/ui.py` |
+| PL-READ | Document, paste and web readers, OCR, injection classifier | `pipeline/readers/`, `pipeline/ocr/`, `pipeline/injection/` |
+| PL-SERVE | Wallet ↔ pipeline stdio protocol | `pipeline/serve.py`, `pipeline/engine/` |
+| PL-DEV | Flowtrace dev tooling | `pipeline/devtools/` |
+| PE-PROTO | Socket messages, the SQL checks | `policy-engine/proto/` |
+| PE-INPUT | Parsing and validating pipeline output | `engine/src/input/` |
+| PE-RESOLVE | Names to addresses, ENS, the directory | `resolve.rs`, `ens.rs`, `store.rs` |
+| PE-POLICY | Cedar policy, caps, policy password, admin settings | `policy.rs`, `caps.rs`, `password.rs`, `admin.rs`, `config.rs`, `policy-engine/policy/` |
+| PE-SIGN | Keystore decryption, signing, password tries | `daemon/sign.rs`, `daemon/tries.rs` |
+| PE-SEND | `cast`, gas checks, watchdog, networks and RPCs | `cast.rs`, `daemon/watch.rs`, `daemon/net.rs` |
+| PE-BATCH | Batching, multi-payment plans, mandates, recurring, autopay, the Solidity contracts | `batch/`, `multi/`, `daemon/{recurring,autopay,batch}.rs`, `policy-engine/contracts/` |
+| PE-HIST | History storage and migrations, log, query, insight | `storage.rs`, `log.rs`, `query.rs` |
+| PE-CHAIN | Ephemery indexer (JSON-RPC and GraphQL), activity | `daemon/{indexer,graphql,activity}.rs` |
+| PE-RATES | Rates and pinned tokens | `rates.rs`, `tokens.rs` |
+| PE-DAEMON | Daemon connections, requests, settings, tags, wallets | `daemon/{mod,conn,request,settings,tags,wallet,pay}.rs` |
+| FE-WALLET | Terminal wallet | `policy-engine/wallet/` |
+| FE-SANDBOX | The pipeline child's Landlock sandbox and launcher | `wallet/src/helper.rs`, `wallet/tests/sandbox.rs` |
+| FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
+| FE-EXT | Browser extension | `extension/` |
+
+Not tested, and not runtime: `frontend/ownrail/` (the website).
+
+## Tagging
+
+**Python (pytest).** Markers are registered in `pyproject.toml` and pytest runs with `--strict-markers`; `conftest.py` fails a test with no tier.
+
+```python
+pytestmark = pytest.mark.unit                 # the file's tier
+
+@pytest.mark.integration                       # a per-test override in a mixed file
+@pytest.mark.regression("pipeline D25")
+def test_chunks_overlap_and_align_to_the_end(): ...
+```
+
+**Rust.** A test inside `#[cfg(test)]` in `src/` is `unit` by its location. A file under `tests/` starts with its tier: `//! tier: integration` (or `e2e`). A regression test has the comment `// regression: <id>` on the line above `#[test]`. `#[ignore]` means `live`.
+
+**Solidity and JavaScript.** The file starts with `// tier: <tier>`; a regression test has `// regression: <id>` on the line above it.
+
+**Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing.
+
+## Running
+
+| Tier | Command | Needs |
+|---|---|---|
+| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests` | — |
+| Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
+| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3` |
+| Solidity | `cd policy-engine/contracts && forge test` | `forge` |
+| Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
+| Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |
+
+In CI every tool is installed, so the only skips are `live` tests.
+
+## Rules
+
+- A bug fix comes with a `regression` test that names the bug and fails without the fix.
+- A new function with logic gets a `unit` test. A new path between parts (a message, a child process, a chain call) gets an `integration` test.
+- A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.
+- A test of a removed feature is deleted with the feature. A test asserting that a removal holds ("config is retired") stays, tagged `regression`.
+- Regenerate the index in the same commit as the tests.
+
+## Techniques used here
+
+- **Test pyramid.** Many fast unit tests, fewer integration tests, few e2e tests. Low tiers are fast and point at the broken line; high tiers prove the parts fit but are slow and flakier.
+- **Traceability matrix.** Block × tier in `docs/TEST-INDEX.md`, generated, so it cannot drift from the code.
+- **Coverage** (`pytest-cov`, `cargo-llvm-cov`). Shows code no test runs. Used to find gaps, never as a percentage target: a line can run without its result being checked.
+- **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below.
+- **Property-based tests** (Hypothesis, proptest; forge fuzz). State an invariant and let the tool search for a counterexample. Used where hand-picked examples miss cases: parsers, money arithmetic, the gate.
+- **Regression pinning.** Every fixed bug keeps a test that names it.
+- **Contract tests.** Both sides of an interface agree: `catalog/test_contract.py` and `engine/test_real_engine.py` check pipeline output against the real Rust parser.
+
+## Audit (2026-11-30, branch MVP-testing)
+
+### Baseline (MVP at `1933a46f`, before any change)
+
+| Suite | Result | Notes |
+|---|---|---|
+| `uv run pytest -rs` | 562 passed, 10 skipped | Skips are the 10 `live` tests. Without tesseract, 3 tests skip and `web/test_browser_check.py::test_visible_content_tables_and_images` **fails** (it OCRs an image but has no tesseract guard) |
+| `cargo test --workspace` | 292 passed, 4 ignored | The ignored ones are the live indexer and Sepolia rate tests. `engine/tests/daemon.rs` takes about 220 s |
+| `cargo test --manifest-path bridge/Cargo.toml` | 29 passed | Not run by `--workspace`; 9 of them repeat wallet tests compiled in through `#[path]` |
+| `forge test` | 52 passed | 4 are fuzz tests |
+| `cargo fmt --check`, `cargo clippy -D warnings` | clean | |
+| `offchain/tests` (deleted, pipeline D75) | never collected | outside `testpaths` |
+| `extension/` | no automated tests | |
+
+Some tests pass when their tool is missing instead of skipping (for example `daemon/sign.rs decrypts_a_foundry_keystore` and `batch/abi.rs add_mandates_calldata_matches_cast` without `cast`), so a green run doesn't prove they ran. Fixing that is part of the audit.
