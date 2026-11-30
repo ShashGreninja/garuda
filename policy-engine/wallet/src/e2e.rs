@@ -49,6 +49,30 @@ fn run(cmd: &mut Command) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// The `policy-engine` and `wallet` binaries, built now; their paths as cargo reports them.
+fn built(name: &str) -> PathBuf {
+    let out = run(Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "-q",
+            "-p",
+            "policy-engine",
+            "-p",
+            "wallet",
+            "--bins",
+        ])
+        .args(["--message-format", "json"])
+        .args([
+            "--manifest-path",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"),
+        ]));
+    out.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == name)
+        .and_then(|m| m["executable"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| panic!("cargo built no {name} binary"))
+}
+
 fn cast(args: &[&str]) -> String {
     run(Command::new("cast").args(args)).trim().to_string()
 }
@@ -133,26 +157,10 @@ fn start_chain(home: &Path) -> Chain {
         store.save().unwrap();
     }
 
-    // The daemon binary, built next to this test binary (target/<profile>/).
-    let target = std::env::current_exe().unwrap();
-    let bin = target.parent().unwrap().parent().unwrap();
-    run(Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "-q",
-            "-p",
-            "policy-engine",
-            "-p",
-            "wallet",
-            "--bins",
-        ])
-        .args([
-            "--manifest-path",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"),
-        ]));
     let socket = home.join("engine.sock");
+    let engine = built("policy-engine");
     let daemon = Kill(
-        Command::new(bin.join("policy-engine"))
+        Command::new(&engine)
             .arg("--store")
             .arg(&store_path)
             .arg("--db")
@@ -163,7 +171,7 @@ fn start_chain(home: &Path) -> Chain {
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(home.join("daemon.log")).unwrap())
             .spawn()
-            .unwrap(),
+            .unwrap_or_else(|e| panic!("starting {}: {e}", engine.display())),
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     while UnixStream::connect(&socket).is_err() {
@@ -363,8 +371,7 @@ fn start_wallet(chain: &Chain) -> Wallet {
     let session = helper::Session::new().unwrap();
     let ports = helper::ports(&w.app.config);
     let cmd = launch.command(&session.0, &ports).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    let mut real = Command::new(exe.parent().unwrap().parent().unwrap().join("wallet"));
+    let mut real = Command::new(built("wallet"));
     real.args(cmd.get_args()).env_clear();
     for (k, v) in cmd.get_envs() {
         if let Some(v) = v {
