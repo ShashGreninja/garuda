@@ -71,7 +71,14 @@ def blocks_for(path: str, override: str | None) -> list[str]:
 
 
 def reg_ids(text: str) -> list[str]:
-    return REG_ID.findall(text) or [text.strip()]
+    """Comma-separated groups; a pentest BUG id keeps the decision it belongs to ("D90 BUG-04")."""
+    out = []
+    for group in filter(None, (g.strip() for g in text.split(","))):
+        ids = REG_ID.findall(group)
+        bugs = [i for i in ids if i.startswith("BUG-")]
+        rest = [i for i in ids if not i.startswith("BUG-")]
+        out += [f"{rest[0]} {b}" for b in bugs] if bugs and len(rest) == 1 else ids or [group]
+    return out
 
 
 def needs_of(text: str) -> list[str]:
@@ -273,7 +280,9 @@ def render(tests: list[dict]) -> str:
 def selftest() -> None:
     """The parsing rules, checked on every run (so CI's --check runs them too)."""
     assert {b.strip() for v in BLOCKS.values() for b in v.split(",")} <= set(ALL_BLOCKS)
-    assert reg_ids("D107 BUG-01") == ["D107", "BUG-01"] and reg_ids("pipeline D25") == ["pipeline D25"]
+    assert reg_ids("D107 BUG-01") == ["D107 BUG-01"] and reg_ids("pipeline D25") == ["pipeline D25"]
+    assert reg_ids("D90 BUG-04 BUG-06, I42") == ["D90 BUG-04", "D90 BUG-06", "I42"]
+    assert reg_ids("D150, D154") == ["D150", "D154"]
     assert reg_ids("PR #78") == ["PR #78"] and reg_ids("odd") == ["odd"]
     assert blocks_for("policy-engine/engine/src/input/directory.rs", None) == ["PE-RESOLVE"]
     assert blocks_for("policy-engine/wallet/src/helper.rs", None) == ["FE-SANDBOX"]

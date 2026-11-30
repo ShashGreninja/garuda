@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | — | — | — | 291 | — | 10 | 291 |
-| rust | 311 | — | — | 7 | — | 4 | 318 |
-| solidity | — | — | — | 52 | — | — | 52 |
+| rust | 320 | 7 | — | — | 26 | 4 | 327 |
+| solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 338 | — | — | 350 | — | 14 | 688 |
+| **all** | 399 | 7 | — | 291 | 26 | 14 | 697 |
 
 ## Blocks × tiers
 
@@ -30,20 +30,20 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-READ](#pl-read) | — | — | — | 53 | — | — |
 | [PL-SERVE](#pl-serve) | — | — | — | 24 | — | — |
 | [PL-DEV](#pl-dev) | — | — | — | 12 | — | — |
-| [PE-PROTO](#pe-proto) | 8 | — | — | — | — | — |
-| [PE-INPUT](#pe-input) | 19 | — | — | 2 | — | — |
-| [PE-RESOLVE](#pe-resolve) | 17 | — | — | — | — | — |
-| [PE-POLICY](#pe-policy) | 10 | — | — | — | — | — |
-| [PE-SIGN](#pe-sign) | 8 | — | — | — | — | — |
-| [PE-SEND](#pe-send) | 11 | — | — | 1 | — | — |
-| [PE-BATCH](#pe-batch) | 42 | — | — | 53 | — | — |
-| [PE-HIST](#pe-hist) | 41 | — | — | — | — | — |
-| [PE-CHAIN](#pe-chain) | 31 | — | — | 2 | — | 3 |
+| [PE-PROTO](#pe-proto) | 9 | — | — | — | 4 | — |
+| [PE-INPUT](#pe-input) | 23 | — | — | 2 | — | — |
+| [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
+| [PE-POLICY](#pe-policy) | 11 | 1 | — | — | 1 | — |
+| [PE-SIGN](#pe-sign) | 8 | 1 | — | — | 3 | — |
+| [PE-SEND](#pe-send) | 11 | 2 | — | — | 2 | — |
+| [PE-BATCH](#pe-batch) | 95 | 2 | — | — | 3 | — |
+| [PE-HIST](#pe-hist) | 41 | 3 | — | — | 9 | — |
+| [PE-CHAIN](#pe-chain) | 31 | 2 | — | — | 6 | 3 |
 | [PE-RATES](#pe-rates) | 16 | — | — | — | — | 1 |
-| [PE-DAEMON](#pe-daemon) | 5 | — | — | 1 | — | — |
-| [FE-WALLET](#fe-wallet) | 80 | — | — | — | — | — |
-| [FE-SANDBOX](#fe-sandbox) | 4 | — | — | 1 | — | — |
-| [FE-BRIDGE](#fe-bridge) | 19 | — | — | 1 | — | — |
+| [PE-DAEMON](#pe-daemon) | 6 | 2 | — | — | 2 | — |
+| [FE-WALLET](#fe-wallet) | 81 | — | — | — | — | — |
+| [FE-SANDBOX](#fe-sandbox) | 4 | 1 | — | — | — | — |
+| [FE-BRIDGE](#fe-bridge) | 19 | 1 | — | — | 1 | — |
 | [FE-EXT](#fe-ext) | 27 | — | — | — | — | — |
 
 ## Tests by block
@@ -404,13 +404,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
 | wire_shapes | `policy-engine/proto/src/lib.rs:504` | unit |  |  |  |
-| repair_fixes_both_mistakes_and_leaves_a_good_query_alone | `policy-engine/proto/src/sql.rs:366` | unit |  |  |  |
-| a_time_column_compared_with_text_is_read_as_unix_seconds | `policy-engine/proto/src/sql.rs:379` | unit |  |  |  |
-| right_time_comparisons_are_left_alone | `policy-engine/proto/src/sql.rs:415` | unit |  |  |  |
-| the_last_n_sum_is_found_and_rewritten | `policy-engine/proto/src/sql.rs:429` | unit |  |  |  |
-| correct_queries_are_left_alone | `policy-engine/proto/src/sql.rs:456` | unit |  |  |  |
-| joins_and_output_aliases_are_found_but_not_rewritten | `policy-engine/proto/src/sql.rs:483` | unit |  |  |  |
-| unbalanced_input_is_not_read | `policy-engine/proto/src/sql.rs:496` | unit |  |  |  |
+| repair_fixes_both_mistakes_and_leaves_a_good_query_alone | `policy-engine/proto/src/sql.rs:367` | unit | D154 |  |  |
+| a_time_column_compared_with_text_is_read_as_unix_seconds | `policy-engine/proto/src/sql.rs:381` | unit | D148 |  |  |
+| right_time_comparisons_are_left_alone | `policy-engine/proto/src/sql.rs:417` | unit |  |  |  |
+| the_last_n_sum_is_found_and_rewritten | `policy-engine/proto/src/sql.rs:432` | unit | D148 |  |  |
+| correct_queries_are_left_alone | `policy-engine/proto/src/sql.rs:460` | unit | D151 |  |  |
+| joins_and_output_aliases_are_found_but_not_rewritten | `policy-engine/proto/src/sql.rs:487` | unit |  |  |  |
+| unbalanced_input_is_not_read | `policy-engine/proto/src/sql.rs:500` | unit |  |  |  |
+| repair_is_safe_to_send_and_idempotent | `policy-engine/proto/src/sql.rs:568` | unit |  |  |  |
 
 ### PE-INPUT
 
@@ -428,6 +429,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | ens_names_are_their_own_kind_of_payee | `policy-engine/engine/src/input/mod.rs:523` | unit |  |  |  |
 | names | `policy-engine/engine/src/input/mod.rs:536` | unit |  |  |  |
 | amounts | `policy-engine/engine/src/input/mod.rs:544` | unit |  |  |  |
+| eth_amounts_round_trip | `policy-engine/engine/src/input/mod.rs:567` | unit |  |  |  |
+| tags_and_assets_follow_the_payees | `policy-engine/engine/src/input/pay.rs:53` | unit |  |  |  |
+| each_read_refuses_what_it_cant_answer | `policy-engine/engine/src/input/read.rs:216` | unit |  |  |  |
+| reads_are_normalised_and_defaulted | `policy-engine/engine/src/input/read.rs:245` | unit |  |  |  |
 | dates | `policy-engine/engine/src/input/recurring.rs:161` | unit |  |  |  |
 | method_and_its_knobs | `policy-engine/engine/src/input/recurring.rs:180` | unit |  |  |  |
 | schedule_fields | `policy-engine/engine/src/input/recurring.rs:215` | unit |  |  |  |
@@ -459,6 +464,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | reserve_records_request_and_names_are_names_only | `policy-engine/engine/src/store.rs:730` | unit |  |  |  |
 | a_refused_payment_stops_counting | `policy-engine/engine/src/store.rs:764` | unit |  |  |  |
 | a_late_collect_counts_in_its_due_week | `policy-engine/engine/src/store.rs:777` | unit |  |  |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 
 ### PE-POLICY
 
@@ -474,6 +480,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | caps | `policy-engine/engine/src/policy.rs:95` | unit |  |  |  |
 | one_wei_over_is_denied | `policy-engine/engine/src/policy.rs:116` | unit |  |  |  |
 | evaluation_error_is_not_an_allow | `policy-engine/engine/src/policy.rs:123` | unit |  |  |  |
+| no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:136` | unit |  |  |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 
 ### PE-SIGN
 
@@ -483,10 +491,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | signs_and_checks | `policy-engine/engine/src/daemon/sign.rs:532` | unit |  | anvil, cast |  |
 | many_keys_and_nonces_sign_canonically | `policy-engine/engine/src/daemon/sign.rs:550` | unit |  | anvil, cast |  |
 | decrypts_a_foundry_keystore | `policy-engine/engine/src/daemon/sign.rs:569` | unit |  | anvil, cast |  |
-| a_speed_up_changes_only_the_fees | `policy-engine/engine/src/daemon/sign.rs:596` | unit |  | anvil, cast |  |
-| a_set_code_transaction_signs_checks_and_reprices | `policy-engine/engine/src/daemon/sign.rs:619` | unit |  | anvil, cast |  |
-| scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign.rs:680` | unit |  | anvil, cast |  |
-| waits_grow_after_three_and_a_right_guess_resets | `policy-engine/engine/src/daemon/tries.rs:99` | unit |  |  |  |
+| a_speed_up_changes_only_the_fees | `policy-engine/engine/src/daemon/sign.rs:600` | unit |  | anvil, cast |  |
+| a_set_code_transaction_signs_checks_and_reprices | `policy-engine/engine/src/daemon/sign.rs:623` | unit |  | anvil, cast |  |
+| scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign.rs:685` | unit | D90 BUG-01 | anvil, cast |  |
+| waits_grow_after_three_and_a_right_guess_resets | `policy-engine/engine/src/daemon/tries.rs:100` | unit | D90 BUG-04 |  |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 
 ### PE-SEND
 
@@ -494,73 +503,74 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | only_test_nets_are_reachable | `policy-engine/engine/src/cast.rs:649` | unit |  | anvil |  |
 | rpc_urls_are_http_and_never_echoed | `policy-engine/engine/src/cast.rs:681` | unit |  | anvil |  |
-| payment_gas_ceiling | `policy-engine/engine/src/cast.rs:691` | unit |  | anvil |  |
-| scrub_hides_the_key_in_any_form | `policy-engine/engine/src/cast.rs:709` | unit |  | anvil |  |
-| redact_drops_keys | `policy-engine/engine/src/cast.rs:721` | unit |  | anvil |  |
-| quantities_parse_as_hex_or_decimal | `policy-engine/engine/src/cast.rs:734` | unit |  | anvil |  |
-| receipts_keep_reverts_apart_from_failures | `policy-engine/engine/src/cast.rs:742` | unit |  | anvil |  |
-| error_envelopes_are_unwrapped | `policy-engine/engine/src/cast.rs:775` | unit |  | anvil |  |
+| payment_gas_ceiling | `policy-engine/engine/src/cast.rs:692` | unit | D149, D154 | anvil |  |
+| scrub_hides_the_key_in_any_form | `policy-engine/engine/src/cast.rs:710` | unit |  | anvil |  |
+| redact_drops_keys | `policy-engine/engine/src/cast.rs:722` | unit |  | anvil |  |
+| quantities_parse_as_hex_or_decimal | `policy-engine/engine/src/cast.rs:735` | unit |  | anvil |  |
+| receipts_keep_reverts_apart_from_failures | `policy-engine/engine/src/cast.rs:743` | unit |  | anvil |  |
+| error_envelopes_are_unwrapped | `policy-engine/engine/src/cast.rs:776` | unit |  | anvil |  |
 | providers_and_the_pick | `policy-engine/engine/src/daemon/net.rs:412` | unit |  | anvil |  |
 | the_store_refuses_unpinned_or_shadowing_providers | `policy-engine/engine/src/daemon/net.rs:453` | unit |  | anvil |  |
 | background_passes_serve_every_network_with_work | `policy-engine/engine/src/daemon/net.rs:482` | unit |  | anvil |  |
-| networks_and_providers | `policy-engine/engine/tests/networks.rs:203` | untagged |  | anvil, cast |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
+| networks_and_providers | `policy-engine/engine/tests/networks.rs:206` | integration |  | anvil, cast |  |
 
 ### PE-BATCH
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_payer_pays_everyone_exactly | `policy-engine/contracts/test/Batch.t.sol:79` | untagged |  | forge |  |
-| test_payer_rejects_strangers | `policy-engine/contracts/test/Batch.t.sol:89` | untagged |  | forge |  |
-| test_payer_rejects_wrong_value_both_ways | `policy-engine/contracts/test/Batch.t.sol:98` | untagged |  | forge |  |
-| test_payer_rejects_length_mismatch | `policy-engine/contracts/test/Batch.t.sol:108` | untagged |  | forge |  |
-| test_payer_is_all_or_nothing | `policy-engine/contracts/test/Batch.t.sol:116` | untagged |  | forge |  |
-| test_payer_payee_gets_only_the_stipend | `policy-engine/contracts/test/Batch.t.sol:126` | untagged |  | forge |  |
-| test_executor_pays_from_the_delegated_account | `policy-engine/contracts/test/Batch.t.sol:137` | untagged |  | forge |  |
-| test_executor_refuses_anyone_but_the_account | `policy-engine/contracts/test/Batch.t.sol:151` | untagged |  | forge |  |
-| test_executor_direct_call_cannot_spend | `policy-engine/contracts/test/Batch.t.sol:163` | untagged |  | forge |  |
-| test_delegated_account_still_receives_eth | `policy-engine/contracts/test/Batch.t.sol:170` | untagged |  | forge |  |
-| test_delegated_account_still_accepts_nfts | `policy-engine/contracts/test/Batch.t.sol:181` | untagged |  | forge |  |
-| testFuzz_payer_pays_exactly_the_list | `policy-engine/contracts/test/Batch.t.sol:198` | untagged |  | forge | fuzz |
-| testFuzz_executor_never_spends_for_strangers | `policy-engine/contracts/test/Batch.t.sol:230` | untagged |  | forge | fuzz |
-| test_chunk_atomic_pays_all_and_logs_the_chunk | `policy-engine/contracts/test/Batch.t.sol:289` | untagged |  | forge |  |
-| test_chunk_atomic_reverts_on_any_failure | `policy-engine/contracts/test/Batch.t.sol:301` | untagged |  | forge |  |
-| test_chunk_per_payment_skips_failures_and_refunds_them | `policy-engine/contracts/test/Batch.t.sol:311` | untagged |  | forge |  |
-| test_chunk_checks_value_before_paying_anyone | `policy-engine/contracts/test/Batch.t.sol:327` | untagged |  | forge |  |
-| test_chunk_rejects_strangers | `policy-engine/contracts/test/Batch.t.sol:340` | untagged |  | forge |  |
-| test_executor_chunk_keeps_failed_eth_in_the_account | `policy-engine/contracts/test/Batch.t.sol:349` | untagged |  | forge |  |
-| test_executor_chunk_is_atomic_and_self_only | `policy-engine/contracts/test/Batch.t.sol:366` | untagged |  | forge |  |
-| testFuzz_chunk_moves_exactly_the_value | `policy-engine/contracts/test/Batch.t.sol:382` | untagged |  | forge | fuzz |
-| test_recurring_enforces_schedule_and_count | `policy-engine/contracts/test/Batch.t.sol:408` | untagged |  | forge |  |
-| test_only_the_account_adds_or_changes_mandates | `policy-engine/contracts/test/Mandate.t.sol:82` | untagged |  | forge |  |
-| test_bad_mandates_are_refused | `policy-engine/contracts/test/Mandate.t.sol:98` | untagged |  | forge |  |
-| test_ids_continue_across_registrations | `policy-engine/contracts/test/Mandate.t.sol:112` | untagged |  | forge |  |
-| test_only_the_payee_collects | `policy-engine/contracts/test/Mandate.t.sol:125` | untagged |  | forge |  |
-| test_pays_only_due_cycles_up_to_the_count | `policy-engine/contracts/test/Mandate.t.sol:139` | untagged |  | forge |  |
-| test_monthly_keeps_the_day_clamped_to_the_month | `policy-engine/contracts/test/Mandate.t.sol:161` | untagged |  | forge |  |
-| test_every_two_months_keeps_calendar_dates | `policy-engine/contracts/test/Mandate.t.sol:181` | untagged |  | forge |  |
-| test_due_days_match_the_engine | `policy-engine/contracts/test/Mandate.t.sol:199` | untagged |  | forge |  |
-| test_one_event_per_cycle_with_its_due_day | `policy-engine/contracts/test/Mandate.t.sol:211` | untagged |  | forge |  |
-| test_collect_many_pays_one_payees_mandates_together | `policy-engine/contracts/test/Mandate.t.sol:236` | untagged |  | forge |  |
-| test_a_reentrant_payee_is_paid_once | `policy-engine/contracts/test/Mandate.t.sol:254` | untagged |  | forge |  |
-| test_paused_mandates_pay_nothing_and_resume_skips_missed | `policy-engine/contracts/test/Mandate.t.sol:269` | untagged |  | forge |  |
-| test_resume_can_pay_the_missed_cycles | `policy-engine/contracts/test/Mandate.t.sol:294` | untagged |  | forge |  |
-| test_cancelled_mandates_are_gone_for_good | `policy-engine/contracts/test/Mandate.t.sol:308` | untagged |  | forge |  |
-| test_delegated_account_still_receives_eth_and_nfts | `policy-engine/contracts/test/Mandate.t.sol:330` | untagged |  | forge |  |
-| testFuzz_collect_matches_a_reference | `policy-engine/contracts/test/Mandate.t.sol:342` | untagged |  | forge | fuzz |
-| test_ids_start_at_first_id_and_the_deposit_is_held | `policy-engine/contracts/test/RecurringPayer.t.sol:68` | untagged |  | forge |  |
-| test_only_the_owner_manages | `policy-engine/contracts/test/RecurringPayer.t.sol:80` | untagged |  | forge |  |
-| test_bad_terms_and_mandates_are_refused | `policy-engine/contracts/test/RecurringPayer.t.sol:104` | untagged |  | forge |  |
-| test_only_the_executor_or_owner_runs | `policy-engine/contracts/test/RecurringPayer.t.sol:117` | untagged |  | forge |  |
-| test_a_run_pays_only_due_cycles_once | `policy-engine/contracts/test/RecurringPayer.t.sol:129` | untagged |  | forge |  |
-| test_one_event_per_cycle_with_its_due_day | `policy-engine/contracts/test/RecurringPayer.t.sol:148` | untagged |  | forge |  |
-| test_a_short_deposit_pays_what_it_can_and_reports_the_rest | `policy-engine/contracts/test/RecurringPayer.t.sol:165` | untagged |  | forge |  |
-| test_a_refusing_payee_does_not_stop_the_run | `policy-engine/contracts/test/RecurringPayer.t.sol:188` | untagged |  | forge |  |
-| test_align_days_pays_cycles_early | `policy-engine/contracts/test/RecurringPayer.t.sol:204` | untagged |  | forge |  |
-| test_skip_missed_pays_only_the_latest_overdue_cycle | `policy-engine/contracts/test/RecurringPayer.t.sol:214` | untagged |  | forge |  |
-| test_paused_and_cancelled_mandates_are_skipped | `policy-engine/contracts/test/RecurringPayer.t.sol:226` | untagged |  | forge |  |
-| test_the_owner_withdraws_and_replaces_the_executor | `policy-engine/contracts/test/RecurringPayer.t.sol:244` | untagged |  | forge |  |
-| test_run_gas | `policy-engine/contracts/test/RecurringPayer.t.sol:256` | untagged |  | forge |  |
-| test_due_days_match_the_shared_library | `policy-engine/contracts/test/RecurringPayer.t.sol:273` | untagged |  | forge |  |
+| test_payer_pays_everyone_exactly | `policy-engine/contracts/test/Batch.t.sol:80` | unit |  | forge |  |
+| test_payer_rejects_strangers | `policy-engine/contracts/test/Batch.t.sol:90` | unit |  | forge |  |
+| test_payer_rejects_wrong_value_both_ways | `policy-engine/contracts/test/Batch.t.sol:99` | unit |  | forge |  |
+| test_payer_rejects_length_mismatch | `policy-engine/contracts/test/Batch.t.sol:109` | unit |  | forge |  |
+| test_payer_is_all_or_nothing | `policy-engine/contracts/test/Batch.t.sol:117` | unit |  | forge |  |
+| test_payer_payee_gets_only_the_stipend | `policy-engine/contracts/test/Batch.t.sol:127` | unit |  | forge |  |
+| test_executor_pays_from_the_delegated_account | `policy-engine/contracts/test/Batch.t.sol:138` | unit |  | forge |  |
+| test_executor_refuses_anyone_but_the_account | `policy-engine/contracts/test/Batch.t.sol:152` | unit |  | forge |  |
+| test_executor_direct_call_cannot_spend | `policy-engine/contracts/test/Batch.t.sol:164` | unit |  | forge |  |
+| test_delegated_account_still_receives_eth | `policy-engine/contracts/test/Batch.t.sol:171` | unit |  | forge |  |
+| test_delegated_account_still_accepts_nfts | `policy-engine/contracts/test/Batch.t.sol:182` | unit |  | forge |  |
+| testFuzz_payer_pays_exactly_the_list | `policy-engine/contracts/test/Batch.t.sol:199` | unit |  | forge | fuzz |
+| testFuzz_executor_never_spends_for_strangers | `policy-engine/contracts/test/Batch.t.sol:231` | unit |  | forge | fuzz |
+| test_chunk_atomic_pays_all_and_logs_the_chunk | `policy-engine/contracts/test/Batch.t.sol:290` | unit |  | forge |  |
+| test_chunk_atomic_reverts_on_any_failure | `policy-engine/contracts/test/Batch.t.sol:302` | unit |  | forge |  |
+| test_chunk_per_payment_skips_failures_and_refunds_them | `policy-engine/contracts/test/Batch.t.sol:312` | unit |  | forge |  |
+| test_chunk_checks_value_before_paying_anyone | `policy-engine/contracts/test/Batch.t.sol:328` | unit |  | forge |  |
+| test_chunk_rejects_strangers | `policy-engine/contracts/test/Batch.t.sol:341` | unit |  | forge |  |
+| test_executor_chunk_keeps_failed_eth_in_the_account | `policy-engine/contracts/test/Batch.t.sol:350` | unit |  | forge |  |
+| test_executor_chunk_is_atomic_and_self_only | `policy-engine/contracts/test/Batch.t.sol:367` | unit |  | forge |  |
+| testFuzz_chunk_moves_exactly_the_value | `policy-engine/contracts/test/Batch.t.sol:383` | unit |  | forge | fuzz |
+| test_recurring_enforces_schedule_and_count | `policy-engine/contracts/test/Batch.t.sol:409` | unit |  | forge |  |
+| test_only_the_account_adds_or_changes_mandates | `policy-engine/contracts/test/Mandate.t.sol:83` | unit |  | forge |  |
+| test_bad_mandates_are_refused | `policy-engine/contracts/test/Mandate.t.sol:99` | unit |  | forge |  |
+| test_ids_continue_across_registrations | `policy-engine/contracts/test/Mandate.t.sol:113` | unit |  | forge |  |
+| test_only_the_payee_collects | `policy-engine/contracts/test/Mandate.t.sol:126` | unit |  | forge |  |
+| test_pays_only_due_cycles_up_to_the_count | `policy-engine/contracts/test/Mandate.t.sol:140` | unit |  | forge |  |
+| test_monthly_keeps_the_day_clamped_to_the_month | `policy-engine/contracts/test/Mandate.t.sol:162` | unit |  | forge |  |
+| test_every_two_months_keeps_calendar_dates | `policy-engine/contracts/test/Mandate.t.sol:182` | unit |  | forge |  |
+| test_due_days_match_the_engine | `policy-engine/contracts/test/Mandate.t.sol:200` | unit |  | forge |  |
+| test_one_event_per_cycle_with_its_due_day | `policy-engine/contracts/test/Mandate.t.sol:212` | unit |  | forge |  |
+| test_collect_many_pays_one_payees_mandates_together | `policy-engine/contracts/test/Mandate.t.sol:237` | unit |  | forge |  |
+| test_a_reentrant_payee_is_paid_once | `policy-engine/contracts/test/Mandate.t.sol:255` | unit |  | forge |  |
+| test_paused_mandates_pay_nothing_and_resume_skips_missed | `policy-engine/contracts/test/Mandate.t.sol:270` | unit |  | forge |  |
+| test_resume_can_pay_the_missed_cycles | `policy-engine/contracts/test/Mandate.t.sol:295` | unit |  | forge |  |
+| test_cancelled_mandates_are_gone_for_good | `policy-engine/contracts/test/Mandate.t.sol:309` | unit |  | forge |  |
+| test_delegated_account_still_receives_eth_and_nfts | `policy-engine/contracts/test/Mandate.t.sol:331` | unit |  | forge |  |
+| testFuzz_collect_matches_a_reference | `policy-engine/contracts/test/Mandate.t.sol:343` | unit |  | forge | fuzz |
+| test_ids_start_at_first_id_and_the_deposit_is_held | `policy-engine/contracts/test/RecurringPayer.t.sol:69` | unit |  | forge |  |
+| test_only_the_owner_manages | `policy-engine/contracts/test/RecurringPayer.t.sol:81` | unit |  | forge |  |
+| test_bad_terms_and_mandates_are_refused | `policy-engine/contracts/test/RecurringPayer.t.sol:105` | unit |  | forge |  |
+| test_only_the_executor_or_owner_runs | `policy-engine/contracts/test/RecurringPayer.t.sol:118` | unit |  | forge |  |
+| test_a_run_pays_only_due_cycles_once | `policy-engine/contracts/test/RecurringPayer.t.sol:130` | unit |  | forge |  |
+| test_one_event_per_cycle_with_its_due_day | `policy-engine/contracts/test/RecurringPayer.t.sol:149` | unit |  | forge |  |
+| test_a_short_deposit_pays_what_it_can_and_reports_the_rest | `policy-engine/contracts/test/RecurringPayer.t.sol:166` | unit |  | forge |  |
+| test_a_refusing_payee_does_not_stop_the_run | `policy-engine/contracts/test/RecurringPayer.t.sol:189` | unit |  | forge |  |
+| test_align_days_pays_cycles_early | `policy-engine/contracts/test/RecurringPayer.t.sol:205` | unit |  | forge |  |
+| test_skip_missed_pays_only_the_latest_overdue_cycle | `policy-engine/contracts/test/RecurringPayer.t.sol:215` | unit |  | forge |  |
+| test_paused_and_cancelled_mandates_are_skipped | `policy-engine/contracts/test/RecurringPayer.t.sol:227` | unit |  | forge |  |
+| test_the_owner_withdraws_and_replaces_the_executor | `policy-engine/contracts/test/RecurringPayer.t.sol:245` | unit |  | forge |  |
+| test_run_gas | `policy-engine/contracts/test/RecurringPayer.t.sol:257` | unit |  | forge |  |
+| test_due_days_match_the_shared_library | `policy-engine/contracts/test/RecurringPayer.t.sol:274` | unit |  | forge |  |
 | executor_address_is_the_documented_one | `policy-engine/engine/src/batch/abi.rs:312` | unit |  | anvil, cast |  |
 | pay_chunk_calldata_matches_cast_abi_encoding | `policy-engine/engine/src/batch/abi.rs:323` | unit |  | anvil, cast |  |
 | chunk_outcome_reads_only_this_chunk_from_this_emitter | `policy-engine/engine/src/batch/abi.rs:353` | unit |  | anvil, cast |  |
@@ -577,19 +587,20 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | only_recurring_requests_are_read | `policy-engine/engine/src/batch/mandate.rs:251` | unit |  |  |  |
 | recurring_intent_becomes_mandates | `policy-engine/engine/src/batch/mandate.rs:263` | unit |  |  |  |
 | due_days_match_the_contract | `policy-engine/engine/src/batch/mandate.rs:294` | unit |  |  |  |
+| a_batch_stays_under_the_tx_cap_and_its_block_share | `policy-engine/engine/src/batch/plan.rs:67` | unit |  |  |  |
 | linear_fit_matches_measurements_and_rejects_curves | `policy-engine/engine/src/batch/profile.rs:201` | unit |  |  |  |
 | state_gas_is_split_out_only_under_eip_8037 | `policy-engine/engine/src/batch/profile.rs:212` | unit |  |  |  |
 | a_delegation_is_named_and_other_code_is_not | `policy-engine/engine/src/batch/run.rs:62` | unit |  |  |  |
 | save_round_trip_is_private | `policy-engine/engine/src/batch/state.rs:155` | unit |  |  |  |
-| re_sends_stop_at_the_speed_ceiling | `policy-engine/engine/src/daemon/autopay.rs:1156` | unit |  |  |  |
-| the_value_cap_bites_but_never_below_the_first_fee | `policy-engine/engine/src/daemon/autopay.rs:1177` | unit |  |  |  |
-| speeds_parse_and_order | `policy-engine/engine/src/daemon/autopay.rs:1197` | unit |  |  |  |
-| long_pending_runs_are_reported | `policy-engine/engine/src/daemon/autopay.rs:1207` | unit |  |  |  |
-| the_deploy_moves_the_list_one_word_down | `policy-engine/engine/src/daemon/autopay.rs:1224` | unit |  |  |  |
-| the_run_budget_counts_runs_and_cycles | `policy-engine/engine/src/daemon/autopay.rs:1247` | unit |  |  |  |
+| re_sends_stop_at_the_speed_ceiling | `policy-engine/engine/src/daemon/autopay.rs:1157` | unit | D139 |  |  |
+| the_value_cap_bites_but_never_below_the_first_fee | `policy-engine/engine/src/daemon/autopay.rs:1178` | unit |  |  |  |
+| speeds_parse_and_order | `policy-engine/engine/src/daemon/autopay.rs:1198` | unit |  |  |  |
+| long_pending_runs_are_reported | `policy-engine/engine/src/daemon/autopay.rs:1208` | unit |  |  |  |
+| the_deploy_moves_the_list_one_word_down | `policy-engine/engine/src/daemon/autopay.rs:1225` | unit |  |  |  |
+| the_run_budget_counts_runs_and_cycles | `policy-engine/engine/src/daemon/autopay.rs:1248` | unit |  |  |  |
 | the_card_says_how_payments_go_out | `policy-engine/engine/src/daemon/batch.rs:537` | unit |  |  |  |
 | the_worst_week_counts_every_cycle_a_week_can_hold | `policy-engine/engine/src/daemon/recurring.rs:1485` | unit |  |  |  |
-| the_worst_week_counts_the_cycles_a_run_pays_early | `policy-engine/engine/src/daemon/recurring.rs:1495` | unit |  |  |  |
+| the_worst_week_counts_the_cycles_a_run_pays_early | `policy-engine/engine/src/daemon/recurring.rs:1496` | unit | D107 BUG-01 |  |  |
 | chunk_ids_differ_per_run_and_label | `policy-engine/engine/src/multi/flow.rs:40` | unit |  |  |  |
 | mode_a_sends_everything_separately | `policy-engine/engine/src/multi/plan.rs:263` | unit |  |  |  |
 | every_batched_mode_puts_ten_existing_payees_in_one_chunk | `policy-engine/engine/src/multi/plan.rs:274` | unit |  |  |  |
@@ -603,7 +614,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | stuck_after_three_blocks_or_under_the_base_fee | `policy-engine/engine/src/multi/send.rs:75` | unit |  |  |  |
 | defaults_to_all_or_nothing_and_round_trips | `policy-engine/engine/src/multi/settings.rs:164` | unit |  |  |  |
 | save_is_private_and_atomic | `policy-engine/engine/src/multi/settings.rs:182` | unit |  |  |  |
-| bytecode_matches_forge | `policy-engine/engine/tests/bytecode.rs:11` | untagged |  | forge |  |
+| bytecode_matches_forge | `policy-engine/engine/tests/bytecode.rs:14` | integration |  | forge |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 
 ### PE-HIST
 
@@ -613,43 +625,46 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | summaries_read_as_sentences | `policy-engine/engine/src/log.rs:388` | unit |  | anvil |  |
 | relative_and_calendar_bounds | `policy-engine/engine/src/log.rs:463` | unit |  | anvil |  |
 | filters_by_tag_and_payee | `policy-engine/engine/src/log.rs:483` | unit |  | anvil |  |
-| a_non_ascii_date_is_refused_not_a_panic | `policy-engine/engine/src/log.rs:517` | unit |  | anvil |  |
-| log_never_writes_the_schema | `policy-engine/engine/src/log.rs:525` | unit |  | anvil |  |
-| a_receipt_reads_as_plain_lines | `policy-engine/engine/src/log.rs:530` | unit |  | anvil |  |
+| a_non_ascii_date_is_refused_not_a_panic | `policy-engine/engine/src/log.rs:518` | unit | D90 BUG-11 | anvil |  |
+| log_never_writes_the_schema | `policy-engine/engine/src/log.rs:526` | unit |  | anvil |  |
+| a_receipt_reads_as_plain_lines | `policy-engine/engine/src/log.rs:531` | unit |  | anvil |  |
 | log_answers_fit_one_line_and_say_when_cut | `policy-engine/engine/src/query.rs:885` | unit |  |  |  |
 | select_runs | `policy-engine/engine/src/query.rs:908` | unit |  |  |  |
 | everything_else_is_refused | `policy-engine/engine/src/query.rs:923` | unit |  |  |  |
 | runaway_query_is_stopped_and_rows_are_capped | `policy-engine/engine/src/query.rs:947` | unit |  |  |  |
-| sql_never_returns_derived_meta | `policy-engine/engine/src/query.rs:971` | unit |  |  |  |
-| count_star_reads_only_the_allowed_tables | `policy-engine/engine/src/query.rs:1006` | unit |  |  |  |
-| big_values_and_answers_are_bounded | `policy-engine/engine/src/query.rs:1026` | unit |  |  |  |
-| schema_lists_only_allowed_tables | `policy-engine/engine/src/query.rs:1047` | unit |  |  |  |
-| caps_show_what_is_left | `policy-engine/engine/src/query.rs:1055` | unit |  |  |  |
-| refused_while_switch_is_off | `policy-engine/engine/src/query.rs:1088` | unit |  |  |  |
+| sql_never_returns_derived_meta | `policy-engine/engine/src/query.rs:972` | unit | D107 BUG-04 |  |  |
+| count_star_reads_only_the_allowed_tables | `policy-engine/engine/src/query.rs:1008` | unit | D90 BUG-07 |  |  |
+| big_values_and_answers_are_bounded | `policy-engine/engine/src/query.rs:1029` | unit | D90 BUG-02 |  |  |
+| schema_lists_only_allowed_tables | `policy-engine/engine/src/query.rs:1050` | unit |  |  |  |
+| caps_show_what_is_left | `policy-engine/engine/src/query.rs:1058` | unit |  |  |  |
+| refused_while_switch_is_off | `policy-engine/engine/src/query.rs:1091` | unit |  |  |  |
 | concurrent_first_opens_migrate_once | `policy-engine/engine/src/storage.rs:2642` | unit |  | anvil |  |
-| a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged | `policy-engine/engine/src/storage.rs:2705` | unit |  | anvil |  |
-| a_v1_history_migrates_and_a_batch_shares_one_hash | `policy-engine/engine/src/storage.rs:2774` | unit |  | anvil |  |
-| chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times | `policy-engine/engine/src/storage.rs:2831` | unit |  | anvil |  |
-| reserve_query_and_settle | `policy-engine/engine/src/storage.rs:3045` | unit |  | anvil |  |
-| unknown_tags_are_rejected | `policy-engine/engine/src/storage.rs:3107` | unit |  | anvil |  |
-| hiding_a_tag_blocks_new_use_but_keeps_history | `policy-engine/engine/src/storage.rs:3119` | unit |  | anvil |  |
-| reader_cannot_write | `policy-engine/engine/src/storage.rs:3147` | unit |  | anvil |  |
-| a_recorded_hash_makes_a_failed_send_reconcilable | `policy-engine/engine/src/storage.rs:3163` | unit |  | anvil |  |
-| only_a_pending_row_is_abandoned | `policy-engine/engine/src/storage.rs:3210` | unit |  | anvil |  |
-| legacy_ledger_is_imported_once | `policy-engine/engine/src/storage.rs:3234` | unit |  | anvil |  |
-| pending_is_filtered_by_chain | `policy-engine/engine/src/storage.rs:3259` | unit |  | anvil |  |
-| wal_and_shm_are_0600_in_a_shared_directory | `policy-engine/engine/src/storage.rs:3293` | unit |  | anvil |  |
-| control_characters_never_reach_the_terminal | `policy-engine/engine/src/storage.rs:3322` | unit |  | anvil |  |
-| a_v4_history_migrates_to_v5_and_keeps_its_events | `policy-engine/engine/src/storage.rs:3369` | unit |  | anvil |  |
-| a_v6_history_migrates_to_v7_and_settles_a_request_once | `policy-engine/engine/src/storage.rs:3426` | unit |  | anvil |  |
-| a_v3_history_migrates_to_v4 | `policy-engine/engine/src/storage.rs:3501` | unit |  | anvil |  |
-| a_cycle_is_logged_once | `policy-engine/engine/src/storage.rs:3540` | unit |  | anvil |  |
-| mandate_events_record_the_lifecycle | `policy-engine/engine/src/storage.rs:3594` | unit |  | anvil |  |
-| retiring_payees_wait_for_their_mandates | `policy-engine/engine/src/storage.rs:3650` | unit |  | anvil |  |
-| guard_strikes_flag_the_session_for_a_day | `policy-engine/engine/src/storage.rs:3720` | unit |  | anvil |  |
-| reserved_cycles_reduce_weekly_headroom | `policy-engine/engine/src/storage.rs:3743` | unit |  | anvil |  |
-| receipts_node_errors_and_responses_are_kept | `policy-engine/engine/src/storage.rs:3801` | unit |  | anvil |  |
-| a_v7_history_gains_the_v8_and_v9_tables | `policy-engine/engine/src/storage.rs:3892` | unit |  | anvil |  |
+| a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged | `policy-engine/engine/src/storage.rs:2706` | unit | D148, D150 | anvil |  |
+| a_v1_history_migrates_and_a_batch_shares_one_hash | `policy-engine/engine/src/storage.rs:2775` | unit |  | anvil |  |
+| chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times | `policy-engine/engine/src/storage.rs:2833` | unit | D150, D154 | anvil |  |
+| reserve_query_and_settle | `policy-engine/engine/src/storage.rs:3047` | unit |  | anvil |  |
+| unknown_tags_are_rejected | `policy-engine/engine/src/storage.rs:3109` | unit |  | anvil |  |
+| hiding_a_tag_blocks_new_use_but_keeps_history | `policy-engine/engine/src/storage.rs:3121` | unit |  | anvil |  |
+| reader_cannot_write | `policy-engine/engine/src/storage.rs:3149` | unit |  | anvil |  |
+| a_recorded_hash_makes_a_failed_send_reconcilable | `policy-engine/engine/src/storage.rs:3165` | unit |  | anvil |  |
+| only_a_pending_row_is_abandoned | `policy-engine/engine/src/storage.rs:3212` | unit |  | anvil |  |
+| legacy_ledger_is_imported_once | `policy-engine/engine/src/storage.rs:3236` | unit |  | anvil |  |
+| pending_is_filtered_by_chain | `policy-engine/engine/src/storage.rs:3261` | unit |  | anvil |  |
+| wal_and_shm_are_0600_in_a_shared_directory | `policy-engine/engine/src/storage.rs:3296` | unit | D65 | anvil |  |
+| control_characters_never_reach_the_terminal | `policy-engine/engine/src/storage.rs:3326` | unit | D65 | anvil |  |
+| a_v4_history_migrates_to_v5_and_keeps_its_events | `policy-engine/engine/src/storage.rs:3373` | unit |  | anvil |  |
+| a_v6_history_migrates_to_v7_and_settles_a_request_once | `policy-engine/engine/src/storage.rs:3430` | unit |  | anvil |  |
+| a_v3_history_migrates_to_v4 | `policy-engine/engine/src/storage.rs:3505` | unit |  | anvil |  |
+| a_cycle_is_logged_once | `policy-engine/engine/src/storage.rs:3544` | unit |  | anvil |  |
+| mandate_events_record_the_lifecycle | `policy-engine/engine/src/storage.rs:3598` | unit |  | anvil |  |
+| retiring_payees_wait_for_their_mandates | `policy-engine/engine/src/storage.rs:3654` | unit |  | anvil |  |
+| guard_strikes_flag_the_session_for_a_day | `policy-engine/engine/src/storage.rs:3724` | unit |  | anvil |  |
+| reserved_cycles_reduce_weekly_headroom | `policy-engine/engine/src/storage.rs:3747` | unit |  | anvil |  |
+| receipts_node_errors_and_responses_are_kept | `policy-engine/engine/src/storage.rs:3805` | unit |  | anvil |  |
+| a_v7_history_gains_the_v8_and_v9_tables | `policy-engine/engine/src/storage.rs:3896` | unit |  | anvil |  |
+| received_and_outside_transfers_are_stored_and_shown_with_history | `policy-engine/engine/tests/chain_sync.rs:146` | integration |  |  |  |
+| the_graphql_backend_syncs_like_the_json_rpc_one | `policy-engine/engine/tests/chain_sync_graphql.rs:114` | integration |  |  |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 
 ### PE-CHAIN
 
@@ -662,16 +677,16 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | filters_direction_counterparty_since_and_limit | `policy-engine/engine/src/daemon/activity.rs:1020` | unit |  |  |  |
 | only_ephemery_and_only_the_same_chain | `policy-engine/engine/src/daemon/activity.rs:1043` | unit |  |  |  |
 | unknown_names_are_refused | `policy-engine/engine/src/daemon/activity.rs:1057` | unit |  |  |  |
-| an_empty_page_with_a_cursor_deletes_nothing | `policy-engine/engine/src/daemon/activity.rs:1082` | unit |  |  |  |
-| the_fallback_page_is_more_and_deletes_nothing | `policy-engine/engine/src/daemon/activity.rs:1113` | unit |  |  |  |
-| a_fallback_page_leaves_the_resume_point_alone | `policy-engine/engine/src/daemon/activity.rs:1146` | unit |  |  |  |
-| a_token_kind_and_a_big_number_are_read | `policy-engine/engine/src/daemon/activity.rs:1180` | unit |  |  |  |
-| a_token_named_eth_is_a_token_and_an_nft_is_skipped | `policy-engine/engine/src/daemon/activity.rs:1194` | unit |  |  |  |
-| an_indexer_without_options_is_asked_with_the_address_alone | `policy-engine/engine/src/daemon/activity.rs:1208` | unit |  |  |  |
-| an_eip7708_log_is_the_same_eth_transfer | `policy-engine/engine/src/daemon/activity.rs:1222` | unit |  |  |  |
-| junk_items_are_skipped | `policy-engine/engine/src/daemon/activity.rs:1247` | unit |  |  |  |
-| open_requests_are_matched_and_history_marks_in_history | `policy-engine/engine/src/daemon/activity.rs:1261` | unit |  |  |  |
-| since_reads_spans_and_dates | `policy-engine/engine/src/daemon/activity.rs:1303` | unit |  |  |  |
+| an_empty_page_with_a_cursor_deletes_nothing | `policy-engine/engine/src/daemon/activity.rs:1083` | unit | D150 |  |  |
+| the_fallback_page_is_more_and_deletes_nothing | `policy-engine/engine/src/daemon/activity.rs:1115` | unit | D150 |  |  |
+| a_fallback_page_leaves_the_resume_point_alone | `policy-engine/engine/src/daemon/activity.rs:1149` | unit | D151 |  |  |
+| a_token_kind_and_a_big_number_are_read | `policy-engine/engine/src/daemon/activity.rs:1184` | unit | D151 |  |  |
+| a_token_named_eth_is_a_token_and_an_nft_is_skipped | `policy-engine/engine/src/daemon/activity.rs:1199` | unit | D154 |  |  |
+| an_indexer_without_options_is_asked_with_the_address_alone | `policy-engine/engine/src/daemon/activity.rs:1213` | unit |  |  |  |
+| an_eip7708_log_is_the_same_eth_transfer | `policy-engine/engine/src/daemon/activity.rs:1228` | unit | D148 |  |  |
+| junk_items_are_skipped | `policy-engine/engine/src/daemon/activity.rs:1253` | unit |  |  |  |
+| open_requests_are_matched_and_history_marks_in_history | `policy-engine/engine/src/daemon/activity.rs:1267` | unit |  |  |  |
+| since_reads_spans_and_dates | `policy-engine/engine/src/daemon/activity.rs:1309` | unit |  |  |  |
 | options_become_variables | `policy-engine/engine/src/daemon/graphql.rs:322` | unit |  |  |  |
 | bad_or_unknown_options_are_refused_as_invalid_params | `policy-engine/engine/src/daemon/graphql.rs:341` | unit |  |  |  |
 | errors_fail_the_call_even_with_partial_data | `policy-engine/engine/src/daemon/graphql.rs:356` | unit |  |  |  |
@@ -686,8 +701,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | tokens_that_could_break_the_config_are_refused | `policy-engine/engine/src/daemon/indexer.rs:327` | unit |  |  |  |
 | wrong_token_is_refused_by_the_real_host | `policy-engine/engine/src/daemon/indexer.rs:342` | unit |  |  | live |
 | live_indexer | `policy-engine/engine/src/daemon/indexer.rs:364` | unit |  |  | live |
-| received_and_outside_transfers_are_stored_and_shown_with_history | `policy-engine/engine/tests/chain_sync.rs:143` | untagged |  |  |  |
-| the_graphql_backend_syncs_like_the_json_rpc_one | `policy-engine/engine/tests/chain_sync_graphql.rs:111` | untagged |  |  |  |
+| received_and_outside_transfers_are_stored_and_shown_with_history | `policy-engine/engine/tests/chain_sync.rs:146` | integration |  |  |  |
+| the_graphql_backend_syncs_like_the_json_rpc_one | `policy-engine/engine/tests/chain_sync_graphql.rs:114` | integration |  |  |  |
 
 ### PE-RATES
 
@@ -716,10 +731,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | an_over_long_line_is_dropped_without_losing_the_next_one | `policy-engine/engine/src/daemon/conn.rs:343` | unit |  |  |  |
 | a_prompt_refuses_other_requests_until_answered | `policy-engine/engine/src/daemon/conn.rs:358` | unit |  |  |  |
-| lines_sent_during_a_prompt_dont_extend_its_deadline | `policy-engine/engine/src/daemon/conn.rs:391` | unit |  |  |  |
+| lines_sent_during_a_prompt_dont_extend_its_deadline | `policy-engine/engine/src/daemon/conn.rs:392` | unit | D107 BUG-02 |  |  |
 | a_saved_address_or_name_is_its_own_refusal | `policy-engine/engine/src/daemon/mod.rs:1500` | unit |  |  |  |
 | the_card_adds_up | `policy-engine/engine/src/daemon/pay.rs:950` | unit |  | anvil |  |
-| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:362` | untagged |  | anvil, cast |  |
+| a_link_beats_the_suggestion_and_only_an_approved_card_writes | `policy-engine/engine/src/daemon/tags.rs:130` | unit |  |  |  |
+| daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
+| networks_and_providers | `policy-engine/engine/tests/networks.rs:206` | integration |  | anvil, cast |  |
 
 ### FE-WALLET
 
@@ -763,12 +780,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | typed_urls_are_cut_to_the_host | `policy-engine/wallet/src/main.rs:6680` | unit |  | anvil, python3 |  |
 | typed_commands_are_submits | `policy-engine/wallet/src/main.rs:6697` | unit |  | anvil, python3 |  |
 | the_trace_records_what_crosses_each_pipe_without_the_typed_text | `policy-engine/wallet/src/main.rs:6838` | unit |  | anvil, python3 |  |
-| the_pipeline_child_speaks_the_protocol | `policy-engine/wallet/src/main.rs:6864` | unit |  | anvil, python3 |  |
-| plain_words_go_to_the_model_only | `policy-engine/wallet/src/main.rs:7027` | unit |  | anvil, python3 |  |
-| stamping_fills_only_what_is_missing | `policy-engine/wallet/src/main.rs:7046` | unit |  | anvil, python3 |  |
-| reply_shapes_run_through_act | `policy-engine/wallet/src/main.rs:7072` | unit |  | anvil, python3 |  |
-| the_speed_is_picked_on_the_card_by_key_or_click | `policy-engine/wallet/src/main.rs:7123` | unit |  | anvil, python3 |  |
-| retired_contacts_and_a_retiring_payee | `policy-engine/wallet/src/main.rs:7194` | unit |  | anvil, python3 |  |
+| the_pipeline_child_speaks_the_protocol | `policy-engine/wallet/src/main.rs:6867` | unit |  | anvil, python3 |  |
+| plain_words_go_to_the_model_only | `policy-engine/wallet/src/main.rs:7030` | unit |  | anvil, python3 |  |
+| stamping_fills_only_what_is_missing | `policy-engine/wallet/src/main.rs:7049` | unit |  | anvil, python3 |  |
+| reply_shapes_run_through_act | `policy-engine/wallet/src/main.rs:7075` | unit |  | anvil, python3 |  |
+| the_speed_is_picked_on_the_card_by_key_or_click | `policy-engine/wallet/src/main.rs:7126` | unit |  | anvil, python3 |  |
+| retired_contacts_and_a_retiring_payee | `policy-engine/wallet/src/main.rs:7197` | unit |  | anvil, python3 |  |
 | the_file_and_keys_round_trip_private | `policy-engine/wallet/src/models.rs:372` | unit |  |  |  |
 | the_config_is_section_5 | `policy-engine/wallet/src/models.rs:401` | unit |  |  |  |
 | an_mvp04_file_is_converted | `policy-engine/wallet/src/models.rs:448` | unit |  |  |  |
@@ -801,6 +818,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | a_plan_folds_in_if_else | `policy-engine/wallet/src/reply.rs:302` | unit |  |  |  |
 | malformed_answers_become_chat | `policy-engine/wallet/src/reply.rs:337` | unit |  |  |  |
 | a_preference_is_only_staged_and_a_refusal_is_kept | `policy-engine/wallet/src/reply.rs:350` | unit |  |  |  |
+| a_bad_file_is_set_aside_and_nothing_runs_until_models_are_saved | `policy-engine/wallet/src/setup.rs:129` | unit |  |  |  |
 | strength_follows_the_rules | `policy-engine/wallet/src/strength.rs:110` | unit |  |  |  |
 | columns_line_up | `policy-engine/wallet/src/table.rs:48` | unit |  |  |  |
 | secret_keys_are_masked_and_vault_tokens_are_not | `policy-engine/wallet/src/trace.rs:246` | unit |  |  |  |
@@ -814,7 +832,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | config_and_ports | `policy-engine/wallet/src/helper.rs:841` | unit |  | python3 |  |
 | the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:866` | unit |  | python3 |  |
 | the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:904` | unit |  | python3 |  |
-| a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:34` | untagged |  |  |  |
+| a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:37` | integration |  |  |  |
 
 ### FE-BRIDGE
 
@@ -825,21 +843,21 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1121` | unit |  | anvil |  |
 | ids | `policy-engine/bridge/src/bin/wallet-host.rs:1143` | unit |  | anvil |  |
 | browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1157` | unit |  | anvil |  |
-| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1167` | unit |  | anvil |  |
-| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1176` | unit |  | anvil |  |
-| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1193` | unit |  | anvil |  |
-| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1200` | unit |  | anvil |  |
-| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1207` | unit |  | anvil |  |
-| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1219` | unit |  | anvil |  |
-| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1252` | unit |  | anvil |  |
-| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1279` | unit |  | anvil |  |
-| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1297` | unit |  | anvil |  |
-| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1310` | unit |  | anvil |  |
-| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1328` | unit |  | anvil |  |
-| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1349` | unit |  | anvil |  |
+| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1168` | unit | extension RED-TEAM finding 1 | anvil |  |
+| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1177` | unit |  | anvil |  |
+| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1194` | unit |  | anvil |  |
+| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1201` | unit |  | anvil |  |
+| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1208` | unit |  | anvil |  |
+| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1220` | unit |  | anvil |  |
+| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1253` | unit |  | anvil |  |
+| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1280` | unit |  | anvil |  |
+| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1298` | unit |  | anvil |  |
+| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1311` | unit |  | anvil |  |
+| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1329` | unit |  | anvil |  |
+| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1350` | unit |  | anvil |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
-| browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:34` | untagged |  | anvil |  |
+| browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:36` | integration |  | anvil |  |
 
 ### FE-EXT
 
@@ -875,7 +893,29 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 ## Regression ledger
 
-No regression tests tagged yet.
+| Bug | Tests |
+|---|---|
+| D107 BUG-01 | the_worst_week_counts_the_cycles_a_run_pays_early (`policy-engine/engine/src/daemon/recurring.rs:1496`) |
+| D107 BUG-02 | lines_sent_during_a_prompt_dont_extend_its_deadline (`policy-engine/engine/src/daemon/conn.rs:392`) |
+| D107 BUG-03 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D107 BUG-04 | sql_never_returns_derived_meta (`policy-engine/engine/src/query.rs:972`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D139 | re_sends_stop_at_the_speed_ceiling (`policy-engine/engine/src/daemon/autopay.rs:1157`) |
+| D148 | an_eip7708_log_is_the_same_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1228`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2706`)<br>a_time_column_compared_with_text_is_read_as_unix_seconds (`policy-engine/proto/src/sql.rs:381`)<br>the_last_n_sum_is_found_and_rewritten (`policy-engine/proto/src/sql.rs:432`) |
+| D149 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:692`) |
+| D150 | an_empty_page_with_a_cursor_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1083`)<br>the_fallback_page_is_more_and_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1115`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2706`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`) |
+| D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1149`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1184`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
+| D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:692`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1199`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
+| D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3296`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3326`) |
+| D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:685`) |
+| D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1029`) |
+| D90 BUG-04 | waits_grow_after_three_and_a_right_guess_resets (`policy-engine/engine/src/daemon/tries.rs:100`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D90 BUG-06 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D90 BUG-07 | count_star_reads_only_the_allowed_tables (`policy-engine/engine/src/query.rs:1008`) |
+| D90 BUG-10 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:518`) |
+| D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1168`) |
 
 ## Live and manual tests
 
