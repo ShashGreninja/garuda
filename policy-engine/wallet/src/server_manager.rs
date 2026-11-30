@@ -199,14 +199,22 @@ impl AccountSetup for UpstreamAccountSetup {
 
 /// Runs `zkapi-clientd --config-dir <dir> <args>` in a new terminal window and waits for it
 /// to finish: first setup (`config --edit`), guided funding and recovery (`config`), the
-/// network (`config --edit`) and the wallet menu (`config --menu`).
+/// network (`config --edit`) and the wallet menu (`config --menu`). With no desktop session
+/// or no known terminal emulator (SSH, a headless box), it runs in the wallet's own
+/// terminal instead; the caller has already suspended the TUI.
 pub fn open_config_terminal(
     binary: &Path,
     config_dir: &Path,
     args: &[&str],
 ) -> io::Result<SetupExit> {
+    let desktop = ["DISPLAY", "WAYLAND_DISPLAY"]
+        .iter()
+        .any(|v| env::var_os(v).is_some_and(|v| !v.is_empty()));
+    let terminal = match find_terminal_emulator() {
+        Ok(terminal) if desktop => terminal,
+        _ => return run_config_here(binary, config_dir, args),
+    };
     {
-        let terminal = find_terminal_emulator()?;
         let (state_dir, status_path, started_path) = setup_status_files()?;
 
         let mut command = Command::new(&terminal.program);
@@ -243,6 +251,29 @@ pub fn open_config_terminal(
             cancelled: false,
         })
     }
+}
+
+/// The same command in this terminal, with the user's own stdin and stdout.
+fn run_config_here(binary: &Path, config_dir: &Path, args: &[&str]) -> io::Result<SetupExit> {
+    println!(
+        "\nzkAPI: running `zkapi-clientd {}` here (no desktop terminal available).\n",
+        args.join(" ")
+    );
+    let status = Command::new(binary)
+        .arg("--config-dir")
+        .arg(config_dir)
+        .args(args)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()?;
+    println!("\nSetup finished ({status}). Press Enter to return to the wallet.");
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+    Ok(SetupExit {
+        status,
+        cancelled: false,
+    })
 }
 
 fn wait_for_setup_status(
@@ -469,11 +500,15 @@ impl ReadinessProbe for UdsReadiness {
         let expected_chain = match profile["zkapi"]["network"].as_str() {
             Some("mainnet") | None => 1,
             Some("sepolia") => 11155111,
+            // The local anvil test client (~/zkapi-anvil-test): no OA verifier exists
+            // there, so it is the one network whose walletd may run without one.
+            Some("anvil") => crate::zkapi_admin::ANVIL,
             Some(_) => return Err(io::Error::other("zkapi network setting is unsupported")),
         };
+        let verifier_required = expected_chain != crate::zkapi_admin::ANVIL;
         if status["bridge_version"] != 4
             || status["mode"] != "direct_openrouter"
-            || status["require_oa_org_key_source"] != true
+            || status["require_oa_org_key_source"] != verifier_required
             || status["chain_id"] != expected_chain
         {
             return Err(io::Error::other(

@@ -18,6 +18,8 @@ use crate::server_manager::RuntimePaths;
 
 pub const SEPOLIA: u64 = 11_155_111;
 pub const MAINNET: u64 = 1;
+/// The local anvil chain the zkAPI test client uses (`~/zkapi-anvil-test`).
+pub const ANVIL: u64 = 31_337;
 /// Upstream's management calls wait up to ten minutes (deposits sign and broadcast).
 const TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_BODY: usize = 64 * 1024;
@@ -62,6 +64,7 @@ impl Admin {
         let chain_id = match network.as_str() {
             "mainnet" => MAINNET,
             "sepolia" => SEPOLIA,
+            "anvil" => ANVIL,
             _ => return Err(io::Error::other("zkAPI network setting is unsupported")),
         };
         let token = private_file(&paths.config_dir.join("management-token"))?;
@@ -229,7 +232,14 @@ pub struct Quote {
     pub expected_fee_wei: String,
     pub required_total_wei: String,
     pub shortfall_wei: String,
-    pub expires_at: i64,
+}
+
+#[cfg(test)]
+impl Admin {
+    /// A quote as `quote` parses it, without a client (panel tests).
+    pub fn parse_quote_for_tests(v: &Value) -> Quote {
+        Quote::from_value(v).expect("a well-formed quote")
+    }
 }
 
 impl Quote {
@@ -249,7 +259,6 @@ impl Quote {
             expected_fee_wei: text("expected_fee_wei")?,
             required_total_wei: text("required_total_wei")?,
             shortfall_wei: text("shortfall_wei")?,
-            expires_at: v["expires_at"].as_i64().unwrap_or(0),
         })
     }
 

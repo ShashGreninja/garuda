@@ -13,24 +13,53 @@ use crate::{App, Who};
 
 const MODE_FILE: &str = "zkapi-mode.json";
 
+/// The mode file for the zkAPI profile in use. The default profile keeps
+/// `zkapi-mode.json`; one chosen with `ZKAPI_CLIENTD_CONFIG_DIR` (the anvil test client, a
+/// second account) gets its own file, so turning zkAPI on or off there never changes the
+/// main wallet's setting.
+pub fn mode_file_name() -> String {
+    mode_file_for(std::env::var_os("ZKAPI_CLIENTD_CONFIG_DIR").filter(|v| !v.is_empty()))
+}
+
+fn mode_file_for(profile: Option<std::ffi::OsString>) -> String {
+    match profile {
+        None => MODE_FILE.to_string(),
+        Some(dir) => {
+            use std::os::unix::ffi::OsStrExt;
+            // FNV-1a: stable across builds, unlike std's hasher.
+            let hash = (dir.as_bytes().iter()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            format!("zkapi-mode-{hash:016x}.json")
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ModeState {
     dir: Option<PathBuf>,
+    file: String,
     enabled: bool,
     load_error: Option<String>,
 }
 
 impl ModeState {
+    #[cfg(test)]
     pub fn load(dir: Option<PathBuf>) -> ModeState {
+        Self::load_file(dir, MODE_FILE.to_string())
+    }
+
+    pub fn load_file(dir: Option<PathBuf>, file: String) -> ModeState {
         let Some(dir) = dir else {
             return ModeState {
                 load_error: Some("wallet config directory is unavailable".into()),
                 ..ModeState::default()
             };
         };
-        let path = dir.join(MODE_FILE);
+        let path = dir.join(&file);
         let mut state = ModeState {
             dir: Some(dir),
+            file,
             ..ModeState::default()
         };
         match fs::symlink_metadata(&path) {
@@ -79,7 +108,12 @@ impl ModeState {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let temp = dir.join(format!(".{MODE_FILE}.{}.{}.tmp", std::process::id(), stamp));
+        let temp = dir.join(format!(
+            ".{}.{}.{}.tmp",
+            self.file,
+            std::process::id(),
+            stamp
+        ));
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -93,7 +127,7 @@ impl ModeState {
                 .map_err(|error| format!("could not write zkAPI mode file: {error}"))?;
             file.sync_all()
                 .map_err(|error| format!("could not sync zkAPI mode file: {error}"))?;
-            fs::rename(&temp, dir.join(MODE_FILE))
+            fs::rename(&temp, dir.join(&self.file))
                 .map_err(|error| format!("could not save zkAPI mode: {error}"))?;
             Ok::<(), String>(())
         })();
@@ -109,7 +143,7 @@ impl ModeState {
 
 impl App {
     pub(crate) fn zkapi_start(&mut self) {
-        self.zkapi_mode = ModeState::load(self.models.dir.clone());
+        self.zkapi_mode = ModeState::load_file(self.models.dir.clone(), mode_file_name());
         if let Some(error) = self.zkapi_mode.load_error() {
             self.say(
                 Who::Error,
@@ -353,6 +387,28 @@ mod tests {
         assert!(ModeState::load(Some(dir.clone())).enabled());
         state.set_enabled(false).unwrap();
         assert!(!ModeState::load(Some(dir.clone())).enabled());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_test_profile_keeps_its_own_mode_file() {
+        let anvil = mode_file_for(Some("/home/u/.config/zkapi-clientd-anvil".into()));
+        assert_eq!(mode_file_for(None), MODE_FILE);
+        assert_ne!(anvil, MODE_FILE);
+        assert_eq!(
+            anvil,
+            mode_file_for(Some("/home/u/.config/zkapi-clientd-anvil".into()))
+        );
+        let dir =
+            std::env::temp_dir().join(format!("wallet-zkapi-mode-two-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut test = ModeState::load_file(Some(dir.clone()), anvil.clone());
+        test.set_enabled(true).unwrap();
+        assert!(
+            !ModeState::load(Some(dir.clone())).enabled(),
+            "the main setting is untouched"
+        );
+        assert!(ModeState::load_file(Some(dir.clone()), anvil).enabled());
         let _ = fs::remove_dir_all(dir);
     }
 

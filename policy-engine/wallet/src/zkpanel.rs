@@ -29,8 +29,9 @@ const POLL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(4)
 };
-/// The status is fetched again this often while the panel is open and idle.
-const STATUS_EVERY: Duration = Duration::from_secs(15);
+/// The status is fetched again this often while the panel is open and idle (local socket
+/// calls only), so settlements, confirmations and arriving ETH show without a key press.
+const STATUS_EVERY: Duration = Duration::from_secs(5);
 
 /// What the user is typing.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -78,6 +79,9 @@ pub enum ZkEv {
     Quoted(Result<Box<Flow>, String>),
     /// A line of progress from a running move.
     Progress(String),
+    /// After the password the fresh quote was not the approved move (or its fee rose too
+    /// much): shown again, for a new approval.
+    Changed(Box<Flow>, String),
     /// A move ended: what to say, and for a top up's withdrawal, the deposit to follow.
     Finished(Result<String, String>, Option<u64>),
 }
@@ -106,6 +110,12 @@ pub struct Panel {
     pub show_log: bool,
     /// Waiting for the engine's `authorize` answer.
     pub authorizing: bool,
+    /// That answer is for opening upstream's menu ([M]), not for a flow.
+    pub menu_authorizing: bool,
+    /// The menu was approved: Enter opens it (a key press is what suspends the TUI).
+    pub menu_approved: bool,
+    /// A status fetch is running.
+    refreshing: bool,
     /// Tests: act as if the client runs (they can't start the Go process).
     #[cfg(test)]
     pub test_running: bool,
@@ -257,6 +267,31 @@ fn follow_return(a: &Admin, mut state: Value, tx: &Sender<Ev>) -> Result<String,
     }
 }
 
+/// The note a withdrawal status is about. The client serialises `note_id` with
+/// `omitempty`, so note #0 comes without the field: any phase that has a note means #0 then.
+fn note_id(w: &Value) -> Option<u64> {
+    match w["phase"].as_str() {
+        None | Some("no_note" | "complete") => None,
+        _ => Some(w["note_id"].as_u64().unwrap_or(0)),
+    }
+}
+
+/// A withdrawal quote reserved the whole note for a saved destination (there is no cancel
+/// upstream): zkAPI inference is paused until that withdrawal is approved and finished.
+fn reserved(w: &Value) -> bool {
+    matches!(w["phase"].as_str(), Some("quoted" | "waiting_funds"))
+}
+
+/// Public ETH can be returned only once no private note, deposit or withdrawal is open
+/// (upstream `ensureAddressReturnAllowed`).
+fn return_allowed(s: &Status) -> bool {
+    matches!(s.withdrawal["phase"].as_str(), Some("no_note" | "complete"))
+        && !matches!(
+            s.funding["phase"].as_str(),
+            Some("deposit_pending" | "approval_pending" | "confirming" | "withdrawal_pending")
+        )
+}
+
 fn message(state: &Value, fallback: &str) -> String {
     state["message"]
         .as_str()
@@ -335,11 +370,19 @@ impl App {
 
     pub(crate) fn zk_open(&mut self) {
         self.zk.open = true;
+        // A result from an earlier visit (maybe another run of the stack) is stale now.
+        self.zk.note = None;
+        self.zk_refresh_now();
+    }
+
+    /// A fetch now, even if one ran a moment ago.
+    fn zk_refresh_now(&mut self) {
+        self.zk.status_at = None;
         self.zk_refresh();
     }
 
     fn zk_refresh(&mut self) {
-        if !self.zk_running() || self.zk.busy.is_some() {
+        if !self.zk_running() || self.zk.busy.is_some() || self.zk.refreshing {
             return;
         }
         self.zk.status_at = Some(Instant::now());
@@ -347,6 +390,7 @@ impl App {
             Ok(a) => a,
             Err(e) => return self.zk.status.error = Some(e),
         };
+        self.zk.refreshing = true;
         let tx = self.tx.clone();
         thread::spawn(move || {
             let _ = tx.send(Ev::Zk(ZkEv::Status(Box::new(fetch_status(&a)))));
@@ -367,13 +411,21 @@ impl App {
 
     pub(crate) fn zk_event(&mut self, ev: ZkEv) {
         match ev {
-            ZkEv::Status(s) => self.zk.status = *s,
+            ZkEv::Status(s) => {
+                self.zk.refreshing = false;
+                self.zk.status = *s;
+            }
             ZkEv::Quoted(r) => {
                 self.zk.busy = None;
                 match r {
                     Ok(flow) => self.zk.flow = Some(*flow),
                     Err(e) => self.zk_fail(e),
                 }
+            }
+            ZkEv::Changed(flow, why) => {
+                self.zk.busy = None;
+                self.zk.flow = Some(*flow);
+                self.zk_fail(why);
             }
             ZkEv::Progress(line) => {
                 self.zk.busy = Some(line.clone());
@@ -399,7 +451,7 @@ impl App {
                         self.zk_fail(e);
                     }
                 }
-                self.zk_refresh();
+                self.zk_refresh_now();
             }
         }
     }
@@ -427,7 +479,17 @@ impl App {
         ) {
             return "Resume return";
         }
-        match self.zk.status.withdrawal["phase"].as_str() {
+        let w = &self.zk.status.withdrawal;
+        if reserved(w) {
+            let to = w["destination"].as_str().unwrap_or_default();
+            let pay = f["address"].as_str().unwrap_or_default();
+            return if !to.is_empty() && to.eq_ignore_ascii_case(pay) {
+                "Resume top up"
+            } else {
+                "Resume withdrawal"
+            };
+        }
+        match w["phase"].as_str() {
             Some("ready" | "waiting_settlement") => "Top up",
             Some("withdrawal_pending" | "confirming") => "Resume withdrawal",
             _ => "Fund",
@@ -452,13 +514,30 @@ impl App {
             return true;
         }
         let idle = self.zk.busy.is_none() && !self.zk.authorizing;
+        if idle && !matches!(k.code, KeyCode::Char('l' | 'L')) {
+            // A new action: the last result or refusal no longer applies.
+            self.zk.note = None;
+        }
         match k.code {
-            KeyCode::Esc | KeyCode::F(7) => {
-                if self.zk.flow.is_some() && idle {
-                    self.zk.flow = None;
-                } else {
-                    self.zk.open = false;
+            KeyCode::Esc | KeyCode::F(7) if idle && self.zk.menu_approved => {
+                self.zk.menu_approved = false;
+            }
+            KeyCode::Esc | KeyCode::F(7) if idle && self.zk.flow.is_some() => {
+                if let Some(Flow::Withdraw(_) | Flow::TopUp { .. }) = self.zk.flow.take() {
+                    // The quote reserved the note and upstream has no cancel.
+                    self.zk.note = Some((
+                        false,
+                        "Not approved. The whole private balance stays reserved and zkAPI \
+                        inference is paused: [F] resumes it."
+                            .into(),
+                    ));
+                    self.zk_refresh_now();
                 }
+            }
+            KeyCode::Esc | KeyCode::F(7) => self.zk.open = false,
+            KeyCode::Enter if idle && self.zk.menu_approved => {
+                self.zk.menu_approved = false;
+                self.zk_terminal(&["config", "--menu"]);
             }
             KeyCode::Enter if idle && self.zk.flow.is_some() => self.zk_continue(),
             KeyCode::Char('o' | 'O') if idle => {
@@ -472,12 +551,21 @@ impl App {
                 self.zk.input = Some((Field::WithdrawTo, String::new()))
             }
             KeyCode::Char('r' | 'R') if idle && self.zk_running() => {
-                self.zk.input = Some((Field::ReturnTo, String::new()))
+                if return_allowed(&self.zk.status) {
+                    self.zk.input = Some((Field::ReturnTo, String::new()))
+                } else {
+                    self.zk_fail(
+                        "Return is for public ETH left on the payment address once no private \
+                        balance is open: withdraw it first ([W])."
+                            .into(),
+                    );
+                }
             }
             KeyCode::Char('n' | 'N') if idle => self.zk_terminal(&["config", "--edit"]),
             // Upstream's own wallet menu: the Sepolia password, recovery of a reverted
             // withdrawal (a reviewed retry, or confirming an independent payout), the API key.
-            KeyCode::Char('m' | 'M') if idle => self.zk_terminal(&["config", "--menu"]),
+            // It moves money with no approval of its own, so the policy password comes first.
+            KeyCode::Char('m' | 'M') if idle => self.zk_authorize_menu(),
             KeyCode::Char('l' | 'L') => self.zk.show_log = !self.zk.show_log,
             KeyCode::Char('s' | 'S') if idle => self.zk_restart(),
             _ => {}
@@ -506,10 +594,21 @@ impl App {
                     ZkEv::Finished(follow_deposit(&a, amount, state, tx), None)
                 });
             }
+            // Reserved by an earlier quote (Esc, a crash, a fee shortfall): a fresh quote for
+            // the saved destination, then the policy password as usual.
+            "Resume top up" => self.zk.input = Some((Field::TopUpAmount, String::new())),
+            "Resume withdrawal" if reserved(&self.zk.status.withdrawal) => {
+                let dest = (self.zk.status.withdrawal["destination"].as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                self.zk_spawn("Quoting the reserved withdrawal…", move |a, _| {
+                    ZkEv::Quoted((quote_withdrawal(&a, &dest).map(Flow::Withdraw)).map(Box::new))
+                });
+            }
             "Resume withdrawal" => {
                 let w = self.zk.status.withdrawal.clone();
                 let dest = w["destination"].as_str().unwrap_or_default().to_string();
-                let note = w["note_id"].as_u64().unwrap_or(0);
+                let note = note_id(&w).unwrap_or(0);
                 self.zk_spawn("Resuming the withdrawal…", move |a, tx| {
                     ZkEv::Finished(follow_withdrawal(&a, &dest, note, w, tx), None)
                 });
@@ -619,7 +718,9 @@ impl App {
         let Some(flow) = self.zk.flow.clone() else {
             return;
         };
-        let ready = |q: &Quote| !q.short() && q.expires_at > now_ms() + 30_000;
+        // Upstream quotes live 30 s, less than typing a password may take: the shown quote
+        // only has to cover the move; a fresh one is approved after the password.
+        let ready = |q: &Quote| !q.short();
         match flow {
             Flow::Fund(q) if ready(&q) => self.zk_authorize(),
             Flow::Fund(q) => self.zk_quote_fund(q.amount),
@@ -640,17 +741,19 @@ impl App {
             }
             Flow::TopUp { withdraw, .. } if ready(&withdraw) => self.zk_authorize(),
             Flow::TopUp { add, .. } => self.zk_quote_topup(add),
-            // Approved with the plan: only the ETH must have arrived.
-            Flow::TopUpDeposit {
-                quote: Some(q),
-                amount,
-            } if ready(&q) => {
-                let id = q.id.clone();
+            // Approved with the plan: a fresh quote, deposited at once if the ETH is there.
+            Flow::TopUpDeposit { amount, .. } => {
                 self.zk_spawn("Depositing…", move |a, tx| {
-                    ZkEv::Finished(approve_deposit(&a, &id, amount, tx), None)
+                    match quote_deposit(&a, amount) {
+                        Err(e) => ZkEv::Finished(Err(e), None),
+                        Ok(q) if q.short() => ZkEv::Quoted(Ok(Box::new(Flow::TopUpDeposit {
+                            amount,
+                            quote: Some(q),
+                        }))),
+                        Ok(q) => ZkEv::Finished(approve_deposit(&a, &q.id, amount, tx), None),
+                    }
                 });
             }
-            Flow::TopUpDeposit { amount, .. } => self.zk_quote_topup_deposit(amount),
         }
     }
 
@@ -687,35 +790,95 @@ impl App {
         });
     }
 
+    /// [M]: upstream's menu can withdraw and return zkAPI money with only Enter, so it
+    /// opens only after the policy password.
+    fn zk_authorize_menu(&mut self) {
+        let network = admin()
+            .map(|a| a.network)
+            .unwrap_or_else(|_| "not configured".into());
+        self.zk.flow = None;
+        self.zk.authorizing = true;
+        self.zk.menu_authorizing = true;
+        self.send(Kind::ZkAuthorize, |id| ToEngine::Authorize {
+            id,
+            reason: "open the zkAPI wallet menu".into(),
+            details: vec![
+                format!("Network: {network}"),
+                "The menu can withdraw the private balance and return public ETH".into(),
+                "to any address without asking again.".into(),
+            ],
+        });
+    }
+
     /// The engine's answer to `authorize`.
     pub(crate) fn zk_authorized(&mut self, ok: bool, code: &str, message: &str) {
         self.zk.authorizing = false;
         if !ok {
+            self.zk.menu_authorizing = false;
             return self.zk_fail(format!("not approved: {message} ({code})"));
+        }
+        if std::mem::take(&mut self.zk.menu_authorizing) {
+            self.zk.menu_approved = true;
+            return;
         }
         let Some(flow) = self.zk.flow.clone() else {
             return;
         };
+        // The approved quote has likely expired by now (30 s upstream): each job quotes
+        // again and approves only the same move at a fee close to the approved one.
         match flow {
             Flow::Fund(q) => self.zk_spawn("Depositing…", move |a, tx| {
-                ZkEv::Finished(approve_deposit(&a, &q.id, q.amount, tx), None)
+                match quote_deposit(&a, q.amount).map(|f| checked(&q, f)) {
+                    Err(e) => ZkEv::Finished(Err(e), None),
+                    Ok(Err(changed)) => {
+                        let (f, why) = *changed;
+                        ZkEv::Changed(Box::new(Flow::Fund(f)), why)
+                    }
+                    Ok(Ok(f)) => ZkEv::Finished(approve_deposit(&a, &f.id, f.amount, tx), None),
+                }
             }),
             Flow::Withdraw(q) => self.zk_spawn("Withdrawing…", move |a, tx| {
-                ZkEv::Finished(approve_withdrawal(&a, &q, tx), None)
+                let dest = q.destination.clone().unwrap_or_default();
+                match quote_withdrawal(&a, &dest).map(|f| checked(&q, f)) {
+                    Err(e) => ZkEv::Finished(Err(e), None),
+                    Ok(Err(changed)) => {
+                        let (f, why) = *changed;
+                        ZkEv::Changed(Box::new(Flow::Withdraw(f)), why)
+                    }
+                    Ok(Ok(f)) => ZkEv::Finished(approve_withdrawal(&a, &f, tx), None),
+                }
             }),
             Flow::Return(q) => self.zk_spawn("Returning…", move |a, tx| {
-                let r = a
-                    .post("/admin/return/approve", &json!({ "quote_id": q.id }))
-                    .and_then(|v| a.state(v))
-                    .and_then(|s| follow_return(&a, s, tx));
-                ZkEv::Finished(r, None)
+                let dest = q.destination.clone().unwrap_or_default();
+                match quote_return(&a, &dest, &q.principal_wei).map(|f| checked(&q, f)) {
+                    Err(e) => ZkEv::Finished(Err(e), None),
+                    Ok(Err(changed)) => {
+                        let (f, why) = *changed;
+                        ZkEv::Changed(Box::new(Flow::Return(f)), why)
+                    }
+                    Ok(Ok(f)) => {
+                        let r = a
+                            .post("/admin/return/approve", &json!({ "quote_id": f.id }))
+                            .and_then(|v| a.state(v))
+                            .and_then(|s| follow_return(&a, s, tx));
+                        ZkEv::Finished(r, None)
+                    }
+                }
             }),
             Flow::TopUp { withdraw, add } => {
                 let total = withdraw.amount + add;
                 self.zk_spawn("Top up: withdrawing the old note…", move |a, tx| {
-                    match approve_withdrawal(&a, &withdraw, tx) {
-                        Ok(text) => ZkEv::Finished(Ok(text), Some(total)),
+                    let dest = withdraw.destination.clone().unwrap_or_default();
+                    match quote_withdrawal(&a, &dest).map(|f| checked(&withdraw, f)) {
                         Err(e) => ZkEv::Finished(Err(e), None),
+                        Ok(Err(changed)) => {
+                            let (f, why) = *changed;
+                            ZkEv::Changed(Box::new(Flow::TopUp { withdraw: f, add }), why)
+                        }
+                        Ok(Ok(f)) => match approve_withdrawal(&a, &f, tx) {
+                            Ok(text) => ZkEv::Finished(Ok(text), Some(total)),
+                            Err(e) => ZkEv::Finished(Err(e), None),
+                        },
                     }
                 })
             }
@@ -728,7 +891,7 @@ impl App {
     fn zk_terminal(&mut self, args: &[&'static str]) {
         self.zkapi_terminal = Some(args.to_vec());
         self.zkapi_setup_pending = true;
-        self.flash("Opening zkAPI setup in a new terminal…");
+        self.flash("Opening zkAPI setup…");
     }
 
     fn zk_restart(&mut self) {
@@ -775,7 +938,7 @@ impl App {
             let private = s.withdrawal["private_balance"].as_u64().unwrap_or(0);
             let deposited = s.funding["amount"].as_u64().unwrap_or(0);
             let low = private > 0 && deposited > 0 && private < deposited / 10;
-            let note = s.withdrawal["note_id"].as_u64();
+            let note = note_id(&s.withdrawal);
             lines.push(row(
                 "Private balance",
                 format!(
@@ -787,9 +950,12 @@ impl App {
             ));
             lines.push(row(
                 "Payment address",
+                s.funding["address"].as_str().unwrap_or("?").to_string(),
+            ));
+            lines.push(row(
+                "Public balance",
                 format!(
-                    "{}   public {} ETH",
-                    s.funding["address"].as_str().unwrap_or("?"),
+                    "{} ETH",
                     eth_wei(s.funding["eth_balance"].as_str().unwrap_or("0"))
                 ),
             ));
@@ -836,6 +1002,13 @@ impl App {
         lines.push(Line::styled(" ─".repeat(34), dim));
         if let Some((field, text)) = &self.zk.input {
             lines.push(Line::raw(format!(" {}", field.prompt())));
+            if matches!(field, Field::WithdrawTo | Field::TopUpAmount) {
+                lines.push(Line::styled(
+                    " Quoting reserves the whole private balance and pauses zkAPI inference \
+                    until the withdrawal is done (no cancel; [F] resumes it).",
+                    Style::new().fg(Color::Yellow),
+                ));
+            }
             lines.push(Line::styled(
                 format!(" › {text}▏"),
                 Style::new().fg(Color::Yellow),
@@ -843,6 +1016,11 @@ impl App {
             lines.push(Line::styled(" Enter confirm · Esc cancel", dim));
         } else if let Some(flow) = &self.zk.flow {
             lines.extend(self.flow_lines(flow, &network));
+        } else if self.zk.menu_approved {
+            lines.push(Line::styled(
+                " Approved. Enter: open the zkAPI wallet menu · Esc cancel",
+                Style::new().fg(Color::Green),
+            ));
         }
         if let Some(b) = &self.zk.busy {
             lines.push(Line::styled(
@@ -872,36 +1050,64 @@ impl App {
                 lines.push(Line::styled(format!(" {l}"), dim));
             }
         }
-        lines.push(Line::raw(""));
-        lines.push(Line::styled(
-            format!(
-                " [O] on/off  [F] {}  [W] withdraw  [R] return",
-                self.zk_fund_label()
+        let hints = vec![
+            Line::styled(
+                format!(
+                    " [O] on/off  [F] {}  [W] withdraw{}",
+                    self.zk_fund_label(),
+                    if self.zk_running() && return_allowed(s) {
+                        "  [R] return"
+                    } else {
+                        ""
+                    }
+                ),
+                dim,
             ),
-            dim,
-        ));
-        lines.push(Line::styled(
-            " [N] network  [M] advanced menu  [L] log  [S] restart  Esc close",
-            dim,
-        ));
+            Line::styled(
+                " [N] network  [M] advanced menu  [L] log  [S] restart  Esc close",
+                dim,
+            ),
+        ];
+        // The size comes from the wrapped rows, not the line count: a long address or
+        // message wraps, and must not push the key hints or the last error off the box.
         let area = f.area();
         let w = 80.min(area.width);
-        let h = (lines.len() as u16 + 2).min(area.height);
+        let inner_w = w.saturating_sub(2);
+        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let foot = Paragraph::new(hints).wrap(Wrap { trim: false });
+        let body_rows = body.line_count(inner_w) as u16;
+        let foot_rows = foot.line_count(inner_w) as u16;
+        let h = (body_rows + 1 + foot_rows + 2).min(area.height);
         let area = Rect::new(
             area.x + (area.width - w) / 2,
             area.y + (area.height - h) / 2,
             w,
             h,
         );
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" zkAPI · F7 ");
+        let inner = block.inner(area);
         f.render_widget(Clear, area);
+        f.render_widget(block, area);
+        // The hints stay at the bottom; on a short screen the body keeps its end (the
+        // prompt, progress and last error) and loses its top first.
+        let foot_h = foot_rows.min(inner.height);
+        let body_h = inner.height.saturating_sub(foot_h + 1);
+        let skip = body_rows.saturating_sub(body_h);
         f.render_widget(
-            Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(" zkAPI · F7 "),
+            body.scroll((skip, 0)),
+            Rect::new(inner.x, inner.y, inner.width, body_h),
+        );
+        f.render_widget(
+            foot,
+            Rect::new(
+                inner.x,
+                inner.y + inner.height - foot_h,
+                inner.width,
+                foot_h,
             ),
-            area,
         );
     }
 
@@ -983,11 +1189,61 @@ impl App {
     }
 }
 
+#[cfg(test)]
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// The most a fresh quote's network fee may rise over the approved one (fees drift block to
+/// block) before the user is asked again: +25%.
+const FEE_MARGIN_PERCENT: u128 = 25;
+
+/// A fresh quote stands for what the user approved: the same move (kind, network, contract,
+/// payment address, amount, note, destination), still covered, and a network fee at most
+/// `FEE_MARGIN_PERCENT` above the approved one. Otherwise the fresh quote and why.
+fn checked(approved: &Quote, fresh: Quote) -> Result<Quote, Box<(Quote, String)>> {
+    let dest = |q: &Quote| {
+        q.destination
+            .clone()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    let same = fresh.kind == approved.kind
+        && fresh.chain_id == approved.chain_id
+        && fresh
+            .contract_address
+            .eq_ignore_ascii_case(&approved.contract_address)
+        && fresh.address.eq_ignore_ascii_case(&approved.address)
+        && fresh.amount == approved.amount
+        && fresh.note_id == approved.note_id
+        && fresh.principal_wei == approved.principal_wei
+        && dest(&fresh) == dest(approved);
+    if !same {
+        return Err(Box::new((
+            fresh,
+            "the move changed since you approved it: review it and approve again".into(),
+        )));
+    }
+    if fresh.short() {
+        return Err(Box::new((
+            fresh,
+            "the payment address no longer covers the amount and fee: review it".into(),
+        )));
+    }
+    let fee = |q: &Quote| q.expected_fee_wei.parse::<u128>().unwrap_or(u128::MAX);
+    let limit = fee(approved).saturating_mul(100 + FEE_MARGIN_PERCENT) / 100;
+    if fee(&fresh) > limit {
+        let why = format!(
+            "the network fee rose from about {} to {} ETH: review it and approve again",
+            eth_wei(&approved.expected_fee_wei),
+            eth_wei(&fresh.expected_fee_wei)
+        );
+        return Err(Box::new((fresh, why)));
+    }
+    Ok(fresh)
 }
 
 fn quote_deposit(a: &Admin, gwei: u64) -> Result<Quote, String> {
@@ -1003,8 +1259,23 @@ fn quote_deposit(a: &Admin, gwei: u64) -> Result<Quote, String> {
 
 fn quote_withdrawal(a: &Admin, destination: &str) -> Result<Quote, String> {
     let w = a.get("/admin/withdrawal").and_then(|v| a.state(v))?;
-    let note = w["note_id"].as_u64().filter(|_| w["phase"] == "ready");
-    let Some(note) = note else {
+    if reserved(&w) {
+        // Only the saved destination can be re-quoted (upstream rule).
+        let saved = w["destination"].as_str().unwrap_or_default();
+        if !saved.eq_ignore_ascii_case(destination) {
+            return Err(format!(
+                "a withdrawal of the whole balance to {saved} is already reserved; \
+                [F] resumes it"
+            ));
+        }
+    } else if w["phase"] != "ready" {
+        return Err(format!(
+            "nothing to withdraw now ({}): {}",
+            w["phase"].as_str().unwrap_or("?"),
+            message(&w, "there is no private balance ready to withdraw")
+        ));
+    }
+    let Some(note) = note_id(&w) else {
         return Err(message(&w, "there is no private balance ready to withdraw"));
     };
     let q = a.quote(
@@ -1142,7 +1413,7 @@ mod tests {
             "balance_wei": "0", "expected_fee_wei": "30000000000000",
             "required_total_wei": "10030000000000000",
             "shortfall_wei": if short { "10030000000000000" } else { "0" },
-            "expires_at": now_ms() + 600_000,
+            "expires_at": now_ms() + 30_000, // as upstream
         })
     }
 
@@ -1152,6 +1423,9 @@ mod tests {
                "eth_balance": "0", "destination": ALICE})
     }
 
+    /// Overrides `GET /admin/withdrawal` (and the withdrawal quote's note) when set.
+    static WITHDRAWAL: Mutex<Option<Value>> = Mutex::new(None);
+
     /// The amount of the last deposit quote: what its approve answers with.
     static QUOTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1159,6 +1433,9 @@ mod tests {
     fn routes(m: &str, p: &str, body: &Value, n: usize) -> Value {
         match (m, p) {
             ("GET", "/admin/funding/address") => state("waiting_funds", 0),
+            ("GET", "/admin/withdrawal") if WITHDRAWAL.lock().unwrap().is_some() => {
+                WITHDRAWAL.lock().unwrap().clone().unwrap()
+            }
             ("GET", "/admin/withdrawal") => {
                 let mut s = state("ready", 4_000_000);
                 s["note_id"] = 4.into();
@@ -1182,7 +1459,15 @@ mod tests {
                 state(if n == 0 { "confirming" } else { "active" }, amount)
             }
             ("POST", "/admin/withdrawal/quote") => {
-                quote("withdrawal", 4_000_000, false, body["destination"].as_str())
+                let mut q = quote("withdrawal", 4_000_000, false, body["destination"].as_str());
+                if let Some(w) = &*WITHDRAWAL.lock().unwrap() {
+                    // Upstream's `omitempty`: note #0 has no `note_id` at all.
+                    match w["note_id"].as_u64() {
+                        Some(n) => q["note_id"] = n.into(),
+                        None => drop(q.as_object_mut().unwrap().remove("note_id")),
+                    }
+                }
+                q
             }
             ("POST", "/admin/withdrawal/approve") => {
                 let mut s = state("withdrawal_pending", 4_000_000);
@@ -1277,8 +1562,22 @@ mod tests {
             .collect()
     }
 
+    /// Waits for a status fetch the last step started, so a test's own status stays.
+    fn settle(app: &mut App, rx: &mpsc::Receiver<Ev>) {
+        wait(app, rx, |a| !a.zk.refreshing);
+    }
+
     /// The engine's `authorize`: its lines, then the answer.
     fn authorize(app: &mut App, engine: &mut BufReader<UnixStream>, ok: bool) -> Vec<String> {
+        authorize_for(app, engine, ok, "approve a")
+    }
+
+    fn authorize_for(
+        app: &mut App,
+        engine: &mut BufReader<UnixStream>,
+        ok: bool,
+        reason_start: &str,
+    ) -> Vec<String> {
         let ToEngine::Authorize {
             id,
             reason,
@@ -1287,7 +1586,7 @@ mod tests {
         else {
             panic!("expected authorize")
         };
-        assert!(reason.starts_with("approve a"), "{reason}");
+        assert!(reason.starts_with(reason_start), "{reason}");
         assert!(app.zk.authorizing);
         app.engine(FromEngine::Done {
             re: id,
@@ -1301,6 +1600,39 @@ mod tests {
             data: json!({"authorized": ok}),
         });
         details
+    }
+
+    #[test]
+    fn a_fresh_quote_is_approved_only_for_the_same_move_and_a_close_fee() {
+        let parse = |v: Value| Admin::parse_quote_for_tests(&v);
+        let approved = parse(quote("withdrawal", 4_000_000, false, Some(ALICE)));
+        let fee = |wei: &str| {
+            let mut v = quote("withdrawal", 4_000_000, false, Some(ALICE));
+            v["expected_fee_wei"] = wei.into();
+            parse(v)
+        };
+        // Same move, fee within +25% (30000 gwei approved): approved.
+        assert!(checked(&approved, fee("37500000000000")).is_ok());
+        assert!(checked(&approved, fee("10000000000000")).is_ok());
+        // Fee more than 25% higher: shown again.
+        let (_, why) = *checked(&approved, fee("37500000000001")).unwrap_err();
+        assert!(why.contains("fee rose"), "{why}");
+        // Another destination, amount or note: shown again.
+        let other = parse(quote("withdrawal", 4_000_000, false, Some(PAY)));
+        assert!(checked(&approved, other).unwrap_err().1.contains("changed"));
+        let more = parse(quote("withdrawal", 5_000_000, false, Some(ALICE)));
+        assert!(checked(&approved, more).is_err());
+        let mut v = quote("withdrawal", 4_000_000, false, Some(ALICE));
+        v["note_id"] = 5.into();
+        assert!(checked(&approved, parse(v)).is_err());
+        // No longer covered by the payment address: shown again.
+        let short = parse(quote("withdrawal", 4_000_000, true, Some(ALICE)));
+        assert!(
+            checked(&approved, short)
+                .unwrap_err()
+                .1
+                .contains("no longer covers")
+        );
     }
 
     // One test: the panel's helpers read the config dir from the environment.
@@ -1350,6 +1682,8 @@ mod tests {
             .iter()
             .position(|x| x == "POST /admin/funding/approve")
             .unwrap();
+        // Quotes live 30 s upstream: after the password a fresh one is fetched and approved.
+        assert_eq!(p[approve - 1], "POST /admin/funding/quote", "{p:?}");
         assert_eq!(
             p[approve + 1..]
                 .iter()
@@ -1416,8 +1750,20 @@ mod tests {
         );
         assert!(calls.lock().unwrap().is_empty());
 
-        // Return with an amount.
+        // Return with an amount: only once no note is open (upstream refuses otherwise).
+        settle(&mut app, &rx);
+        app.zk.status.withdrawal = json!({"phase": "ready", "private_balance": 4_000_000});
         key(&mut app, KeyCode::Char('r'));
+        assert!(app.zk.input.is_none());
+        assert!(
+            matches!(&app.zk.note, Some((false, t)) if t.contains("withdraw it first")),
+            "{:?}",
+            app.zk.note
+        );
+        app.zk.status.withdrawal = json!({"phase": "complete", "note_id": 4});
+        app.zk.status.funding = state("ready", 0);
+        key(&mut app, KeyCode::Char('r'));
+        assert_eq!(app.zk.input.as_ref().map(|i| i.0), Some(Field::ReturnTo));
         typed(&mut app, &format!("{ALICE} 0.001"));
         wait(&mut app, &rx, |a| a.zk.flow.is_some());
         let body = calls
@@ -1444,6 +1790,7 @@ mod tests {
 
         // Top up: one approval for the plan; withdraw to the payment address, then deposit
         // old + new with no second password.
+        settle(&mut app, &rx);
         calls.lock().unwrap().clear();
         app.zk.status.withdrawal =
             json!({"phase": "ready", "note_id": 4, "private_balance": 4_000_000});
@@ -1487,12 +1834,7 @@ mod tests {
         };
         assert_eq!(amount, 14_000_000);
         assert!(q.short(), "the new ETH isn't there yet");
-        key(&mut app, KeyCode::Enter); // sent: quote again, now enough
-        wait(
-            &mut app,
-            &rx,
-            |a| matches!(&a.zk.flow, Some(Flow::TopUpDeposit { quote: Some(q), .. }) if !q.short()),
-        );
+        // Sent: one Enter quotes again and, now that it is enough, deposits at once.
         key(&mut app, KeyCode::Enter);
         wait(&mut app, &rx, |a| {
             a.zk.busy.is_none() && matches!(&a.zk.note, Some((true, t)) if t.contains("active"))
@@ -1510,6 +1852,7 @@ mod tests {
         engine.get_ref().set_nonblocking(false).unwrap();
 
         // Resume an interrupted deposit: no quote, no password, just followed.
+        settle(&mut app, &rx);
         calls.lock().unwrap().clear();
         app.zk.flow = None;
         app.zk.status.withdrawal = json!({"phase": "no_note"});
@@ -1527,6 +1870,7 @@ mod tests {
         );
 
         // Resume an interrupted return the same way.
+        settle(&mut app, &rx);
         calls.lock().unwrap().clear();
         app.zk.status.funding = state("ready", 0);
         app.zk.status.ret = state("confirming", 0);
@@ -1548,11 +1892,117 @@ mod tests {
             "{p:?}"
         );
 
-        // [M]: upstream's own wallet menu in a terminal.
+        settle(&mut app, &rx);
+
+        // Note #0: upstream omits `note_id` 0; the panel still shows and withdraws it.
+        let mut ready = state("ready", 4_000_000);
+        ready["private_balance"] = 4_000_000.into();
+        *WITHDRAWAL.lock().unwrap() = Some(ready);
+        app.zk.status.withdrawal = WITHDRAWAL.lock().unwrap().clone().unwrap();
+        app.zk.status.funding = state("active", 4_000_000);
+        assert_eq!(note_id(&app.zk.status.withdrawal), Some(0));
+        assert_eq!(app.zk_fund_label(), "Top up");
+        calls.lock().unwrap().clear();
+        key(&mut app, KeyCode::Char('w'));
+        typed(&mut app, ALICE);
+        wait(&mut app, &rx, |a| {
+            a.zk.flow.is_some() || a.zk.note.is_some()
+        });
+        let Some(Flow::Withdraw(q)) = &app.zk.flow else {
+            panic!("{:?}", app.zk.note)
+        };
+        assert_eq!(q.note_id, 0);
+        let body = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.1 == "/admin/withdrawal/quote")
+            .unwrap()
+            .2
+            .clone();
+        assert_eq!(body["note_id"], 0);
+
+        // Esc after the quote: the note stays reserved (no cancel upstream), and the panel
+        // says so and offers to resume it.
+        key(&mut app, KeyCode::Esc);
+        assert!(app.zk.flow.is_none() && app.zk.open);
+        assert!(
+            matches!(&app.zk.note, Some((false, t)) if t.contains("[F] resumes")),
+            "{:?}",
+            app.zk.note
+        );
+        settle(&mut app, &rx);
+        let quoted = state("quoted", 4_000_000);
+        *WITHDRAWAL.lock().unwrap() = Some(quoted.clone());
+        app.zk.status.withdrawal = quoted.clone();
+        assert_eq!(app.zk_fund_label(), "Resume withdrawal");
+        // [W] to someone else is refused while reserved.
+        key(&mut app, KeyCode::Char('w'));
+        typed(&mut app, PAY);
+        wait(&mut app, &rx, |a| a.zk.note.is_some());
+        assert!(
+            matches!(&app.zk.note, Some((false, t)) if t.contains("already reserved")),
+            "{:?}",
+            app.zk.note
+        );
+        // [F] quotes the saved destination again; Enter is then the usual approval.
+        key(&mut app, KeyCode::Char('f'));
+        wait(&mut app, &rx, |a| {
+            a.zk.flow.is_some() || a.zk.note.is_some()
+        });
+        let Some(Flow::Withdraw(q)) = &app.zk.flow else {
+            panic!("{:?}", app.zk.note)
+        };
+        assert_eq!(q.destination.as_deref(), Some(ALICE));
+        key(&mut app, KeyCode::Enter);
+        authorize(&mut app, &mut engine, false);
+        // A reserved top up (to the payment address) resumes as a top up.
+        app.zk.status.withdrawal = json!({"phase": "quoted", "destination": PAY});
+        assert_eq!(app.zk_fund_label(), "Resume top up");
+        *WITHDRAWAL.lock().unwrap() = None;
+        app.zk.flow = None;
+
+        // [M]: upstream's menu moves money with only Enter, so the policy password first.
         key(&mut app, KeyCode::Char('m'));
+        assert_eq!(app.zkapi_terminal, None);
+        authorize_for(&mut app, &mut engine, false, "open the zkAPI wallet menu");
+        assert!(!app.zk.menu_approved && app.zkapi_terminal.is_none());
+        key(&mut app, KeyCode::Char('m'));
+        let details = authorize_for(&mut app, &mut engine, true, "open the zkAPI wallet menu");
+        assert!(
+            details.iter().any(|d| d.contains("withdraw")),
+            "{details:?}"
+        );
+        assert!(app.zk.menu_approved && app.zkapi_terminal.is_none());
+        key(&mut app, KeyCode::Enter);
         assert_eq!(app.zkapi_terminal, Some(vec!["config", "--menu"]));
+        assert!(!app.zk.menu_approved);
         app.zkapi_terminal = None;
         app.zkapi_setup_pending = false;
+
+        // The box grows with wrapped rows: long lines never push the key hints or the last
+        // error out of it.
+        app.zk.note = Some((false, format!("{} END-OF-NOTE", "long error ".repeat(30))));
+        app.zk.status.error = Some("x".repeat(200));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 40)).unwrap();
+        term.draw(|f| app.draw_zk(f)).unwrap();
+        let screen: String = (term.backend().buffer().content.iter())
+            .map(|c| c.symbol())
+            .collect();
+        for want in ["END-OF-NOTE", "[S] restart", "[O] on/off"] {
+            assert!(screen.contains(want), "{want} missing:\n{screen}");
+        }
+        // Too short a screen: the hints and the end of the body (the error) stay.
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 14)).unwrap();
+        term.draw(|f| app.draw_zk(f)).unwrap();
+        let screen: String = (term.backend().buffer().content.iter())
+            .map(|c| c.symbol())
+            .collect();
+        for want in ["END-OF-NOTE", "[S] restart"] {
+            assert!(screen.contains(want), "{want} missing:\n{screen}");
+        }
+        app.zk.note = None;
+        app.zk.status.error = None;
 
         // A client that isn't running: [F] means upstream's setup in a terminal, `--edit`
         // when there is no profile yet, so the network is asked.

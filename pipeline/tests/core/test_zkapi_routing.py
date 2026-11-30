@@ -192,6 +192,9 @@ def test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response(role, tmp_p
     assert headers["authorization"] == "Bearer zkapi-wallet-proxy"
     assert headers["authorization"] != "Bearer normal-provider-secret"
     assert body["model"] == "selected-model"
+    # Constrained decoding: the reply schema goes to the provider, not only the prompt.
+    fmt = body["response_format"]
+    assert fmt["type"] == "json_schema" and fmt["json_schema"]["schema"]["required"] == ["n"]
     assert not _ProviderHandler.seen
 
 

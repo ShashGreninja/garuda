@@ -148,6 +148,11 @@ def _zkapi(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: 
         max_retries=0,
         default_headers={"X-Wallet-Model-Role": role},
         http_client=client,
+        # Constrained decoding where the provider supports it, as `format=` does locally:
+        # every failed reply is a paid request. zkAPI passes `response_format` through, and
+        # a provider without structured outputs ignores it; `_call` still validates.
+        extra_body={"response_format": {"type": "json_schema", "json_schema": {
+            "name": f"{role}_reply", "strict": False, "schema": grammar_schema(schema)}}},
     )
 
 
