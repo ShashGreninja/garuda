@@ -122,6 +122,7 @@ Without the classifier the pipeline blocks every attached document (it fails clo
 
 ```sh
 cd policy-engine && cargo test --workspace && cd ..   # needs anvil and forge on PATH
+cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate workspace
 uv run pytest                                         # offline, fake models
 ```
 

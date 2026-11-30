@@ -1,5 +1,7 @@
 # Extension wallet test report (2026-11-17)
 
+> **Historical.** This report tested the extension with its stand-in assistant (`extension/native-host/mock_pipeline.py`) and the CLI's in-process model (`wallet/src/llm.rs`), both since replaced: `wallet-host` now runs the CaMeL `pipeline.serve` child (policy engine Extension D162, [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)). Its D-numbers are the extension branch's: D119 to D128 are Extension D150 to D159 (policy engine D156). Kept as the record of what was found then.
+
 Tested on `extension-wallet` with `policy-engine-daemon-inbound` merged (`5c00c93`) and the `activity` work, now on `extension-wallet-fix` (D123, D124). Every problem found while testing the Chrome extension against the CLI wallet's feature list, on a local anvil and on Ephemery.
 
 ## 1. How it was tested

@@ -6,7 +6,7 @@ Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection c
 
 ## Where it runs
 
-When a file is attached (`--doc`, or `attach <file>` in the chat), **before** any model sees anything:
+When a file is attached (`--doc`, or `/attach <file>` in the wallet), **before** any model sees anything:
 
 ```
 Session.attach(path)
@@ -50,7 +50,7 @@ Addresses that appeared on a withheld line become **suspects**: the Q-LLM extrac
 | T | lines with a text layer (origin `text`) |
 | **u** | U / T (0 when T = 0, e.g. a fully scanned document) |
 | **M** | the classifier's highest chunk score (0-1) |
-| **W** | the classifier had to blame a whole 40-line chunk (8 lines were not enough) |
+| **W** | the classifier could not narrow a flagged chunk to one line: halving it, both halves or neither scored high, so that whole segment (2 to 40 lines) is flagged (D76). The report says "whole chunk blamed" |
 | R | 1.0 if Ic > 0 else M (meta 600) |
 
 The source branch's `delta` (hidden characters + 0.1) and `delta_dash` (1000 if flagged, else mean chunk score) are still computed and kept in the prepared JSON and the trace; the decision does not use them (an average dilutes one bad chunk in a long document; M does not).
@@ -118,7 +118,7 @@ Built by `decide.report_text` from the decision only; shown by `Session.attach` 
 | Where | How |
 |---|---|
 | `pipeline/.env` | `PIPELINE_INJECTION_LEVEL=easy|medium|hard` (default medium) |
-| wallet | `safety easy|medium|hard` sets it (default medium; the wallet doesn't save it between runs); handled in the wallet's code before any model, sent as a `safety` line (PIPELINE-STDIO), no extra confirmation; applies to documents attached from then on |
+| wallet | `/safety easy|medium|hard` sets it (default medium; the wallet doesn't save it between runs); handled in the wallet's code before any model, sent as a `safety` line (PIPELINE-STDIO), no extra confirmation; applies to documents attached from then on |
 
 ## What reaches the engine
 
@@ -135,8 +135,8 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 | File | From `f010102_ocr_injection` | Changed |
 |---|---|---|
-| `pipeline/ocr/extract.py` | `doc_tools/extractor.py` | hidden text -> whole `white_text` line kept (tag characters decoded); image-only lines -> `ocr_only`; unverified lines carry the text-layer reading; `read_document()` returns `DocMessage`; `ocr_file`/`to_ocr_message`/`OcrResult` removed |
-| `pipeline/injection/classifier.py` | `doc_tools/injection_classifier/classifier.py` | core `classify_lines()` returns a `Verdict` (flagged, chunk scores, M, W, delta_dash); fails closed with text-free messages; `classify(dict)` kept |
+| `pipeline/ocr/extract.py` | `doc_tools/extractor.py` | hidden text -> whole `white_text` line kept (tag characters decoded); no new line at a wide gap, so a widely spaced row stays one line (D76); image-only lines -> `ocr_only`; unverified lines carry the text-layer reading; `read_document()` returns `DocMessage`; `ocr_file`/`to_ocr_message`/`OcrResult` removed |
+| `pipeline/injection/classifier.py` | `doc_tools/injection_classifier/classifier.py` | core `classify_lines()` returns a `Verdict` (flagged, chunk scores, M, W, delta_dash); a flagged chunk is narrowed by halving, not by leave-one-line-out (D76); fails closed with text-free messages; `classify(dict)` kept |
 | `pipeline/injection/download.py`, `model_dir.py` | same names | model folder `pipeline/injection/models/injection_classifier/` (git-ignored, 620 MB) |
 | `pipeline/core/doc_contract.py` | `doc_tools/doc_contract.py` | tags `verified/unverified/ocr_only/white_text/injection`, reliability, placeholders; `DocMessage` |
 

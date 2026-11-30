@@ -5,7 +5,7 @@ Date: 2026-11-17. Branch: `extension-wallet-bugs-and-fetch` (from `extension-wal
 ## Target and scope
 
 - **In scope:** `extension/` (service worker, side panel, approval window, manifest, `native-host/install.ps1`, `native-host/mock_pipeline.py`) and the native host `policy-engine/bridge/src/bin/wallet-host.rs`. Engine code was read only to check what the host's requests can reach.
-- **Out of scope:** the engine's own logic beyond that, the contracts, the WebSocket dev bridge (`bridge/src/main.rs`, which the README says no longer works with the panel), Groq itself.
+- **Out of scope:** the engine's own logic beyond that, the contracts, the WebSocket dev bridge (`bridge/src/main.rs`, which the README says no longer works with the panel), Groq itself. (Note, 2026-11-30: the WebSocket dev bridge has since been removed, policy engine D158.)
 - **Goal:** take a password, a keystore, or funds; get an action past the user's approval; read data another user shouldn't.
 - **Authorization:** the repo owner's own code, run locally against a fake engine socket in the session scratchpad. No network targets were probed.
 
