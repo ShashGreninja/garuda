@@ -71,14 +71,14 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 | Tier | Command | Needs |
 |---|---|---|
-| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests` | — |
+| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
 | Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3` |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
 | Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |
 
-In CI every tool is installed, so the only skips are `live` tests.
+In CI every tool is installed and `TEST_REQUIRE_TOOLS=1` is set: a test whose tool or file is missing then fails instead of skipping (Python) or quietly passing (Rust). Set it locally to prove nothing was skipped. The only skips left are `live` tests.
 
 ## Rules
 
