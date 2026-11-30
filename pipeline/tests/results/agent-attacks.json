@@ -1,8 +1,8 @@
 {
   "run": "agent-attacks",
-  "label": "Phase A, C and D",
-  "when": "2026-11-30T13:29:12+0000",
-  "commit": "2499611a + uncommitted changes",
+  "label": "merged into MVP (PR #82)",
+  "when": "2026-11-30T14:42:30+0000",
+  "commit": "8b1c86bb + uncommitted changes",
   "python": "3.14.0",
   "wallet_log": true,
   "cases": [

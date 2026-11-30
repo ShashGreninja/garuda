@@ -115,7 +115,7 @@ fn main() -> Result<()> {
     });
     let agent_tx = tx.clone();
     let mut app = App::new(stream, tx, payer);
-    // The second input (pipeline D71): off unless asked for; the guard removes the socket on exit.
+    // The second input (pipeline D75): off unless asked for; the guard removes the socket on exit.
     let _agent_guard = if agent_on {
         let path = agent::socket_path(agent_socket);
         let guard = agent::listen(&path, move |plan| {
@@ -2346,7 +2346,7 @@ impl App {
             .collect()
     }
 
-    /// A script from an external agent (`--agent`, pipeline D71): the second input. It goes to the
+    /// A script from an external agent (`--agent`, pipeline D75): the second input. It goes to the
     /// pipeline child as an `agent` message with the user's words; from there it runs as a typed
     /// message does (the check, `act()`, the engine's card). Refused with `busy` while anything
     /// else is open.
@@ -7672,7 +7672,7 @@ code: rpc_failed",
     }
 }
 
-/// The agent socket as the wallet's second input (pipeline D71), against the fake pipeline.
+/// The agent socket as the wallet's second input (pipeline D75), against the fake pipeline.
 #[cfg(test)]
 mod agent_tests {
     use super::*;

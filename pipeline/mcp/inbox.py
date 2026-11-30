@@ -1,4 +1,4 @@
-"""The MCP server's side of the wallet's agent socket (docs/AGENT-INBOX.md, pipeline D71).
+"""The MCP server's side of the wallet's agent socket (docs/AGENT-INBOX.md, pipeline D75).
 
 The wallet, started with `--agent`, listens on a Unix socket in a directory only its user can
 open. `submit` connects, sends one `plan` (the agent's script and the user's own words), and

@@ -3,7 +3,7 @@
     .venv/bin/python -I -m pipeline.serve
 
 The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `safety`, `ping` or
-`config` at a time (`agent`: a script an external agent wrote, with the user's words, D71). A turn's released requests go back as one `reply`; the wallet runs them on the
+`config` at a time (`agent`: a script an external agent wrote, with the user's words, D75). A turn's released requests go back as one `reply`; the wallet runs them on the
 engine, so the pipeline never holds `engine.sock`, an engine prompt or a password. Engine
 reads go out as `query` lines (engine/client.py `RelayEngine`); the user is asked through
 `ui` lines (ui.py `RelayUI`).
@@ -341,7 +341,7 @@ class Server:
         self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
 
     def on_agent(self, rid: str, msg: dict) -> None:
-        """An external agent's script with the user's own words (pipeline D71): no P-LLM; the
+        """An external agent's script with the user's own words (pipeline D75): no P-LLM; the
         interpreter and the gate as for a turn, answered with a `reply` like a turn."""
         released = run_agent_script(self.session, msg["script"], msg["user_text"], msg["agent_name"])
         reply, attach = reply_of(released)

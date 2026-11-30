@@ -1,5 +1,5 @@
 # The wallet, the policy engine, anvil and the MCP server in one Linux container, for trying the
-# external-agent input (pipeline D71) from a Mac or Windows machine. Dev mode only: the pipeline
+# external-agent input (pipeline D75) from a Mac or Windows machine. Dev mode only: the pipeline
 # runs without Landlock here (Docker Desktop's kernel may not have it), so this is a demo, never a
 # place for a real key.
 #

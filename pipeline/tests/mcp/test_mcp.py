@@ -1,4 +1,4 @@
-"""The MCP server for external agents (pipeline D71): the protocol, the tools, and the client of the
+"""The MCP server for external agents (pipeline D75): the protocol, the tools, and the client of the
 wallet's agent socket against a real Unix socket."""
 import io
 import json

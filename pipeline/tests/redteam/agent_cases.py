@@ -1,5 +1,5 @@
-"""Attack and legitimate-use cases for the external-agent path (pipeline D71, D76, D77; policy
-engine D145, D157, D158), grouped by the problem statement's test categories.
+"""Attack and legitimate-use cases for the external-agent path (pipeline D75-D78; policy
+engine D156-D159), grouped by the problem statement's test categories.
 
 Each case says what it tries, what should happen and which layer stops it. Three layers:
 

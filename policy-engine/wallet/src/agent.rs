@@ -1,4 +1,4 @@
-//! The agent socket (docs/AGENT-INBOX.md, pipeline D71): the wallet's second input, on only with
+//! The agent socket (docs/AGENT-INBOX.md, pipeline D75): the wallet's second input, on only with
 //! `--agent`. An external agent (Claude Code, Codex, Antigravity) connected to `pipeline.mcp`
 //! sends one `plan` per connection: the script it wrote and the user's own words. The wallet
 //! hands both to its pipeline child as an `agent` message, then everything runs as for a typed
