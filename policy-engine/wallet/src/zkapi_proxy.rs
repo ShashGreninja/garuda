@@ -203,7 +203,7 @@ impl CompletionBackend for GoClientBackend {
     }
 }
 
-fn verify_peer_socket(path: &Path) -> io::Result<()> {
+pub(crate) fn verify_peer_socket(path: &Path) -> io::Result<()> {
     if !path.is_absolute() || path.as_os_str().as_encoded_bytes().len() >= 108 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -240,14 +240,14 @@ fn verify_peer_socket(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-struct ChunkedReader<R> {
+pub(crate) struct ChunkedReader<R> {
     reader: R,
     remaining: u64,
     finished: bool,
 }
 
 impl<R: BufRead> ChunkedReader<R> {
-    fn new(reader: R) -> Self {
+    pub(crate) fn new(reader: R) -> Self {
         Self {
             reader,
             remaining: 0,

@@ -718,19 +718,28 @@ mod tests {
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
         assert!(app.zkapi_mode.enabled());
+        assert!(app.zkapi_setup_pending);
         assert_eq!(app.current(Row::ZkApiMode), "on");
-        assert_eq!(app.config["inference"]["mode"], "zkapi");
-        assert_eq!(app.config["remote"], serde_json::json!({}));
+        // Until account setup and both daemons pass readiness, inference remains on its
+        // previous normal configuration. The candidate zkAPI config contains no credentials.
+        assert_eq!(app.config, pipeline_config);
+        let zkapi_config = app.pipeline_config();
+        assert_eq!(zkapi_config["inference"]["mode"], "zkapi");
+        assert_eq!(zkapi_config["remote"], serde_json::json!({}));
         assert_eq!(
-            app.config["pllm"]["primary"]["model"],
+            zkapi_config["pllm"]["primary"]["model"],
             pipeline_config["pllm"]["primary"]["model"]
         );
         assert_eq!(
-            app.config["qllm"]["primary"]["model"],
+            zkapi_config["qllm"]["primary"]["model"],
             pipeline_config["qllm"]["primary"]["model"]
         );
-        assert!(!app.config.to_string().contains("normal-openrouter-secret"));
-        assert!(!app.config.to_string().contains("normal-groq-secret"));
+        assert!(
+            !zkapi_config
+                .to_string()
+                .contains("normal-openrouter-secret")
+        );
+        assert!(!zkapi_config.to_string().contains("normal-groq-secret"));
         assert!(app.models_ready().is_ok());
         assert!(
             std::fs::read_to_string(dir.join("zkapi-mode.json"))

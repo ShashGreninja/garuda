@@ -117,11 +117,12 @@ impl App {
             );
         }
         if self.zkapi_mode.enabled()
-            && let Err(error) = self.start_zkapi_proxy()
+            && let Err(error) = self.activate_zkapi(false)
         {
+            let _ = self.zkapi_mode.set_enabled(false);
             self.say(
                 Who::Error,
-                format!("zkAPI mode is enabled, but its wallet proxy could not start: {error}"),
+                format!("zkAPI could not start; mode was turned off: {error}"),
             );
         }
         self.refresh_inference_config();
@@ -129,15 +130,98 @@ impl App {
 
     pub(crate) fn set_zkapi_enabled(&mut self, enabled: bool) -> Result<(), String> {
         self.zkapi_mode.set_enabled(enabled)?;
-        if enabled && let Err(error) = self.start_zkapi_proxy() {
-            let _ = self.zkapi_mode.set_enabled(false);
-            return Err(error.to_string());
+        if enabled {
+            self.zkapi_setup_pending = true;
+            self.flash("Starting zkAPI setup and local services…");
+            return Ok(());
         }
+        self.zkapi_setup_pending = false;
         self.refresh_inference_config();
-        let status = if enabled { "enabled" } else { "disabled" };
-        self.flash(format!(
-            "zkAPI mode {status}. Inference uses the wallet proxy; zkapi-clientd must be running separately."
-        ));
+        self.flash("zkAPI mode disabled.");
+        Ok(())
+    }
+
+    pub(crate) fn finish_zkapi_setup(&mut self) {
+        self.zkapi_setup_pending = false;
+        if let Some(args) = self.zkapi_terminal.take() {
+            // Upstream's config must not change the wallet state under a running client.
+            self.zkapi_proxy = None;
+            self.zkapi_server = None;
+            if let Err(error) = run_config_terminal(&args) {
+                self.say(Who::Error, format!("zkAPI setup: {error}"));
+            }
+            if !self.zkapi_mode.enabled() {
+                self.refresh_inference_config();
+                return;
+            }
+        }
+        if !self.zkapi_mode.enabled() {
+            return;
+        }
+        match self.activate_zkapi(true) {
+            Ok(()) => {
+                self.refresh_inference_config();
+                self.say(
+                    Who::Note,
+                    "zkAPI is ready. The Go client and its companion are running.",
+                );
+            }
+            Err(error) => {
+                let _ = self.zkapi_mode.set_enabled(false);
+                self.refresh_inference_config();
+                self.say(
+                    Who::Error,
+                    format!("zkAPI setup or startup failed; mode was turned off: {error}"),
+                );
+            }
+        }
+    }
+
+    /// Starts the client. With `fund_if_needed` (the user just asked for zkAPI), an account
+    /// with no private balance opens upstream's guided funding in a terminal, then the start
+    /// is tried once more.
+    fn activate_zkapi(&mut self, fund_if_needed: bool) -> std::io::Result<()> {
+        if self.zkapi_server.is_none() {
+            let paths = crate::server_manager::RuntimePaths::resolve()?;
+            paths.prepare()?;
+            let (client, walletd) = crate::server_manager::components_ready(&paths)?;
+            crate::server_manager::ensure_account(
+                &client,
+                &paths.config_dir,
+                &mut crate::server_manager::UpstreamAccountSetup,
+            )?;
+            let start = || {
+                crate::server_manager::ServerManager::start(
+                    &client,
+                    &walletd,
+                    paths.clone(),
+                    std::time::Duration::from_secs(105),
+                    &mut crate::server_manager::UdsReadiness,
+                )
+            };
+            let manager = match start() {
+                Err(error) if fund_if_needed && needs_funding(&error) => {
+                    let exit = crate::server_manager::open_config_terminal(
+                        &client,
+                        &paths.config_dir,
+                        &["config"],
+                    )?;
+                    if !exit.status.success() {
+                        return Err(std::io::Error::other(format!(
+                            "zkAPI funding did not finish ({}); fund it later with F7",
+                            exit.status
+                        )));
+                    }
+                    start()?
+                }
+                other => other?,
+            };
+            self.zkapi_server = Some(manager);
+        }
+        if let Err(error) = self.start_zkapi_proxy() {
+            self.zkapi_server = None;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -188,19 +272,68 @@ impl App {
             }
             if next_mode == "normal" && !self.thinking {
                 self.zkapi_proxy = None;
+                self.zkapi_server = None;
             }
         } else {
             self.set_config(config);
             if next_mode == "normal" && !self.thinking {
                 self.zkapi_proxy = None;
+                self.zkapi_server = None;
             }
         }
+    }
+}
+
+/// The client refused to start for want of a private balance (its log or readiness says so).
+fn needs_funding(error: &std::io::Error) -> bool {
+    let text = error.to_string();
+    text.contains("no private balance") || text.contains("private balance is empty")
+}
+
+/// `zkapi-clientd --config-dir <dir> <args>` in a new terminal, waited for.
+fn run_config_terminal(args: &[&str]) -> std::io::Result<()> {
+    let paths = crate::server_manager::RuntimePaths::resolve()?;
+    paths.prepare()?;
+    let client = crate::server_manager::client_binary()?;
+    let exit = crate::server_manager::open_config_terminal(&client, &paths.config_dir, args)?;
+    if exit.status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "zkapi-clientd {} ended with {}",
+            args.join(" "),
+            exit.status
+        )))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_empty_balance_opens_guided_funding() {
+        for (text, yes) in [
+            (
+                "zkapi-clientd exited during startup (exit status: 1): zkapi-clientd: the zkAPI wallet has no private balance; configure funding.",
+                true,
+            ),
+            (
+                "zkAPI services did not become ready: zkAPI account private balance is empty",
+                true,
+            ),
+            (
+                "zkAPI account has a pending withdrawal and needs recovery",
+                false,
+            ),
+            (
+                "incompatible zkapi-clientd: expected zkapi-clientd 0.1.6, got 0.1.5",
+                false,
+            ),
+        ] {
+            assert_eq!(needs_funding(&std::io::Error::other(text)), yes, "{text}");
+        }
+    }
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
