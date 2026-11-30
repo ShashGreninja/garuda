@@ -31,7 +31,7 @@ from .core.progress import Event, Phase, Status
 from .core.security import logging as safe_logging
 from .devtools import install_flowtrace
 from .engine.client import RelayEngine
-from .orchestrator.agent import MAX_SCRIPT, run_agent_script
+from .orchestrator.agent import AGENT_NAME, MAX_SCRIPT, run_agent_script
 from .orchestrator.graph import build, run_turn
 from .orchestrator.session import Session, make_session
 from .pllm.planner import Planner
@@ -90,6 +90,7 @@ CHECK = {
     "results": _results,
     "script": lambda v: isinstance(v, str) and 0 < len(v) <= MAX_SCRIPT,
     "user_text": lambda v: isinstance(v, str) and 0 < len(v) <= 4000,
+    "agent_name": lambda v: isinstance(v, str) and AGENT_NAME.fullmatch(v) is not None,
 }
 # type -> (required fields, optional fields), besides "type"
 FIELDS = {
@@ -97,7 +98,7 @@ FIELDS = {
     "ready": ({"ready"}, set()),
     "config": ({"id", "config"}, set()),
     "turn": ({"id", "segments"}, {"hint"}),
-    "agent": ({"id", "script", "user_text"}, set()),
+    "agent": ({"id", "script", "user_text", "agent_name"}, set()),
     "attach": ({"id", "path"}, {"name"}),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
@@ -342,7 +343,7 @@ class Server:
     def on_agent(self, rid: str, msg: dict) -> None:
         """An external agent's script with the user's own words (pipeline D71): no P-LLM; the
         interpreter and the gate as for a turn, answered with a `reply` like a turn."""
-        released = run_agent_script(self.session, msg["script"], msg["user_text"])
+        released = run_agent_script(self.session, msg["script"], msg["user_text"], msg["agent_name"])
         reply, attach = reply_of(released)
         self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
 

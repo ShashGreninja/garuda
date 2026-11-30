@@ -9,22 +9,45 @@ prompt, a password, a balance or an address it didn't send.
 Before connecting, the directory must be ours and closed to everyone else (0700, no group or
 other bits) and the socket ours: then only this user (or root) can have put a listener there,
 so a plan can't be handed to another user's process.
+
+Every plan carries this server's identity (policy engine D158): the name the agent gave and a
+random key made when the process started. The wallet asks the user once per wallet session
+whether to allow a key it hasn't seen; the key never leaves this process otherwise and never
+reaches the agent's model.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import secrets
 import socket
 import stat
 import tempfile
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 MAX_LINE = 1 << 20
-OUTCOMES = ("sent", "denied", "cancelled", "busy", "error")
+OUTCOMES = ("sent", "partial", "denied", "cancelled", "busy", "error")
 WORD = re.compile(r"[a-z0-9_]{1,40}")
 MAX_MESSAGE = 300
+
+
+NAME = re.compile(r"[a-z0-9._-]{1,32}")
+
+
+def clean_name(raw: object) -> str:
+    """The agent's own name for itself, cut to what the wallet shows: `[a-z0-9._-]{1,32}`."""
+    if not isinstance(raw, str):
+        return "unnamed"
+    kept = "".join(c if c.isascii() and (c.isalnum() or c in "._-") else "-" for c in raw.strip().lower())
+    name = re.sub(r"-{2,}", "-", kept).strip("-._")[:32].strip("-._")
+    return name or "unnamed"
+
+
+def new_key() -> str:
+    """This process's key: 32 random bytes as hex, kept in memory only."""
+    return secrets.token_hex(32)
 
 
 class InboxError(Exception):
@@ -79,11 +102,15 @@ def parse_result(msg: object) -> dict:
     return {"outcome": msg["outcome"], "results": results, "message": message[:MAX_MESSAGE]}
 
 
-def submit(script: str, user_text: str, timeout: float, path: Path | None = None) -> dict:
-    """Hand one plan to the wallet and wait for its result. Raises InboxError."""
+def submit(script: str, user_text: str, timeout: float, path: Path | None = None,
+           agent: dict | None = None) -> dict:
+    """Hand one plan to the wallet and wait for its result. Raises InboxError.
+    `agent`: `{"name", "key"}`, this server's identity (D158)."""
     path = path or socket_path()
     check_safe(path)
-    line = json.dumps({"type": "plan", "version": VERSION, "script": script, "user_text": user_text},
+    agent = agent or {"name": "unnamed", "key": new_key()}
+    line = json.dumps({"type": "plan", "version": VERSION, "script": script, "user_text": user_text,
+                       "agent": {"name": clean_name(agent.get("name")), "key": agent["key"]}},
                       ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
     if len(line) > MAX_LINE:
         raise InboxError("the plan is over the 1 MiB line limit")
@@ -111,4 +138,4 @@ def submit(script: str, user_text: str, timeout: float, path: Path | None = None
     return parse_result(msg)
 
 
-__all__ = ["InboxError", "OUTCOMES", "check_safe", "parse_result", "socket_path", "submit"]
+__all__ = ["InboxError", "OUTCOMES", "check_safe", "clean_name", "new_key", "parse_result", "socket_path", "submit"]

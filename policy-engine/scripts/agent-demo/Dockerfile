@@ -24,12 +24,13 @@ ENV CARGO_HOME=/home/wallet/.cargo \
     UV_PYTHON_INSTALL_DIR=/home/wallet/.python \
     PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
 
-# Dependencies first, so a code change doesn't refetch them.
+# Dependencies first, so a code change doesn't refetch them. `--extra cpu` brings PyTorch for the
+# prompt-injection classifier, which checks attached documents, web pages and pastes in typed messages.
 COPY --chown=wallet pyproject.toml uv.lock README.md /repo/
 WORKDIR /repo
-RUN uv sync --frozen --no-install-project
+RUN uv sync --frozen --no-install-project --extra cpu
 COPY --chown=wallet . /repo
-RUN uv sync --frozen \
+RUN uv sync --frozen --extra cpu \
     && cd policy-engine && cargo build --release -p policy-engine -p wallet
 
 # A model setting so the wallet starts its pipeline child. The agent path never calls it; typed

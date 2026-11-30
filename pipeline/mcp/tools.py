@@ -11,10 +11,14 @@ Nothing here reaches the policy engine: the wallet is its only client.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import secrets as _secrets
+import threading
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..catalog.spec import render
 from ..core.errors import PipelineError
@@ -25,6 +29,15 @@ from ..pllm.planner import PlannerContext
 from . import inbox
 
 MAX_USER_TEXT = 4000
+# How long a tool call waits for the user before it answers `pending` with a ticket: under the
+# 60 s many MCP clients allow a tool call (pipeline D78).
+WAIT = 45.0
+# A finished plan with the same script and words within this window isn't sent again unless the
+# agent says the user wants it again (`new_request`).
+REPEAT_WINDOW = 600.0
+MAX_JOBS = 50
+# Outcomes after which an identical plan is a repeat; `busy` and `error` ran nothing, so a retry is fine.
+FINAL = ("sent", "partial", "denied", "cancelled")
 NOTE = "the wallet checks names against the user's saved payees when the script runs"
 
 
@@ -44,9 +57,15 @@ HOW_TO = """HOW TO USE THIS SERVER
   address in the script should appear in user_text; anything else the user is asked about.
   Write addresses exactly as the user typed them (0x...); they are masked for you.
 - The user approves every payment on the wallet's own card with their password. You get back
-  only the outcome (sent, denied, cancelled, busy or error) and a code per request.
+  only the outcome (sent, partial, denied, cancelled, busy or error) and a code per request.
+- If submit_script answers "pending", the user is still deciding: call get_result with its ticket
+  (again if it says pending). Never submit the same plan again while one is pending. The same
+  plan again soon after it ran answers "repeat" and sends nothing: only if the user asked for it
+  again, submit it with new_request=true.
 - Where the rules below mention "reply", "kind", "script" and "schemas" as JSON output, use the
-  tool arguments instead: just the script. Documents and web pages are not available here."""
+  tool arguments instead: just the script. Documents and web pages are not available here.
+- Not available to you, so the wallet refuses them: web addresses in user_text, conditions
+  (if), and insight (SQL) questions. Ask the user to type those in the wallet instead."""
 
 
 def _wallets_from_env() -> list[str]:
@@ -54,26 +73,57 @@ def _wallets_from_env() -> list[str]:
     return [w.strip().lower() for w in raw.split(",") if w.strip()][:20]
 
 
-def _submit_from_env() -> Callable[[str, str], dict]:
+def _float_env(name: str, default: float) -> float:
     try:
-        timeout = float(os.environ.get("PIPELINE_AGENT_TIMEOUT", "600"))
+        return float(os.environ.get(name, str(default)))
     except ValueError:
-        timeout = 600.0
-    return lambda script, user_text: inbox.submit(script, user_text, timeout)
+        return default
+
+
+def _timeout_from_env() -> float:
+    return _float_env("PIPELINE_AGENT_TIMEOUT", 600.0)
+
+
+@dataclass
+class _Job:
+    """One plan handed to the wallet: answered on a background thread while tool calls wait on it."""
+    ticket: str
+    fingerprint: str
+    done: threading.Event = field(default_factory=threading.Event)
+    result: dict | None = None
+    finished: float | None = None
 
 
 @dataclass
 class Harness:
-    """The MCP tools. `submit` is the wallet's agent socket; tests pass an in-process one."""
+    """The MCP tools. `submit(script, user_text, agent)` is the wallet's agent socket; tests pass
+    an in-process one. `name` and `key` are this server's identity on the socket (D158): the name
+    the agent gives in `initialize` (or `PIPELINE_AGENT_NAME`), and a key made when the process
+    starts, never shown to the agent."""
     wallets: list[str]
     default_payer: str | None
-    submit: Callable[[str, str], dict] | None = None
+    submit: Callable[[str, str, dict], dict] | None = None
+    name: str = "unnamed"
+    key: str = field(default_factory=inbox.new_key, repr=False)
+    name_fixed: bool = False                     # PIPELINE_AGENT_NAME set: initialize doesn't rename
+    wait: float = WAIT                           # how long a tool call waits before `pending`
+    _jobs: dict[str, _Job] = field(default_factory=dict, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @classmethod
     def from_env(cls) -> Harness:
         wallets = _wallets_from_env()
         default = os.environ.get("PIPELINE_DEFAULT_PAYER") or (wallets[0] if len(wallets) == 1 else None)
-        return cls(wallets=wallets, default_payer=default, submit=_submit_from_env())
+        timeout = _timeout_from_env()
+        env_name = os.environ.get("PIPELINE_AGENT_NAME", "").strip()
+        return cls(wallets=wallets, default_payer=default, name=inbox.clean_name(env_name or "unnamed"),
+                   name_fixed=bool(env_name), wait=_float_env("PIPELINE_AGENT_WAIT", WAIT),
+                   submit=lambda script, user_text, agent: inbox.submit(script, user_text, timeout, agent=agent))
+
+    def set_client_name(self, raw: object) -> None:
+        """The agent's name from `initialize` (`clientInfo.name`), unless the environment set one."""
+        if not self.name_fixed:
+            self.name = inbox.clean_name(raw)
 
     def wallet_context(self) -> str:
         ctx = PlannerContext(wallets=list(self.wallets), default_payer=self.default_payer, engine_note=NOTE)
@@ -86,8 +136,11 @@ class Harness:
             return _error(exc.code, exc.message)
         return {"ok": True, "message": "the script is in the allowed language; submit it with submit_script"}
 
-    def submit_script(self, script: object, user_text: object) -> dict:
-        """Hand the script and the user's words to the wallet; wait for the outcome."""
+    def submit_script(self, script: object, user_text: object, new_request: object = False) -> dict:
+        """Hand the script and the user's words to the wallet. Waits up to `wait` seconds for the
+        outcome, then answers `pending` with a ticket for `get_result` (D78). The same plan while
+        one is pending gets that plan's ticket; the same plan again within `REPEAT_WINDOW` of
+        finishing answers its first result, marked `repeat`, unless `new_request` is true."""
         try:
             check_script(script)
             if not isinstance(user_text, str) or not user_text.strip():
@@ -101,14 +154,66 @@ class Harness:
             return _error(exc.code, exc.message)
         if self.submit is None:
             return _error("E_WALLET_UNAVAILABLE", "this server has no wallet socket configured")
+        fingerprint = hashlib.sha256(f"{script}\0{user_text}".encode()).hexdigest()
+        now = time.monotonic()
+        with self._lock:
+            self._prune(now)
+            same = [j for j in self._jobs.values() if j.fingerprint == fingerprint]
+            pending = next((j for j in same if not j.done.is_set()), None)
+            recent = next((j for j in sorted(same, key=lambda j: j.finished or 0, reverse=True)
+                           if j.done.is_set() and j.result and j.result.get("outcome") in FINAL), None)
+            if pending is not None:
+                job = pending
+            elif recent is not None and new_request is not True:
+                out = {**(recent.result or {}), "repeat": True,
+                       "message": f"This exact request already ran (outcome: {recent.result['outcome']}), so "
+                                  "nothing was sent again. If the user asked for it again, call submit_script "
+                                  "with new_request=true."}
+                return out
+            else:
+                job = _Job(ticket=_secrets.token_hex(8), fingerprint=fingerprint)
+                self._jobs[job.ticket] = job
+                threading.Thread(target=self._run, args=(job, script, user_text), daemon=True).start()
+        return self._answer(job)
+
+    def get_result(self, ticket: object) -> dict:
+        """The outcome of a plan `submit_script` answered `pending` for; waits up to `wait` seconds."""
+        with self._lock:
+            job = self._jobs.get(ticket) if isinstance(ticket, str) else None
+        if job is None:
+            return _error("E_UNKNOWN_TICKET", "no plan has that ticket (tickets last about ten minutes after "
+                                              "the plan ends)")
+        return self._answer(job)
+
+    def _answer(self, job: _Job) -> dict:
+        if job.done.wait(self.wait) and job.result is not None:
+            return {**job.result, "ticket": job.ticket} if job.result.get("ok") else job.result
+        return {"ok": True, "sent": False, "outcome": "pending", "ticket": job.ticket,
+                "message": "The user is still deciding in the wallet. Call get_result with this ticket; "
+                           "don't submit the plan again."}
+
+    def _run(self, job: _Job, script: str, user_text: str) -> None:
         try:
-            got = self.submit(script, user_text)  # type: ignore[arg-type]
+            got = self.submit(script, user_text, {"name": self.name, "key": self.key})  # type: ignore[misc]
+            out = {"ok": True, "sent": got["outcome"] == "sent", "outcome": got["outcome"],
+                   "results": got["results"]}
+            if got.get("message"):
+                out["message"] = got["message"]
         except inbox.InboxError as exc:
-            return _error("E_WALLET_UNAVAILABLE", exc.message)
-        out = {"ok": True, "sent": got["outcome"] == "sent", "outcome": got["outcome"], "results": got["results"]}
-        if got.get("message"):
-            out["message"] = got["message"]
-        return out
+            out = _error("E_WALLET_UNAVAILABLE", exc.message)
+        except Exception:  # noqa: BLE001 - a bug must not leave the agent waiting forever
+            out = _error("E_INTERNAL", "the wallet's answer couldn't be read")
+        job.result, job.finished = out, time.monotonic()
+        job.done.set()
+
+    def _prune(self, now: float) -> None:
+        """Forget finished plans older than `REPEAT_WINDOW`, and the oldest beyond `MAX_JOBS`."""
+        for ticket, j in list(self._jobs.items()):
+            if j.done.is_set() and j.finished is not None and now - j.finished > REPEAT_WINDOW:
+                del self._jobs[ticket]
+        finished = sorted((j for j in self._jobs.values() if j.done.is_set()), key=lambda j: j.finished or 0)
+        for j in finished[: max(0, len(self._jobs) - MAX_JOBS)]:
+            del self._jobs[j.ticket]
 
 
 def _error(code: str, message: str) -> dict:

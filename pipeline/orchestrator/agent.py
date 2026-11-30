@@ -5,25 +5,39 @@ the user's own words, to the running wallet over MCP (pipeline/mcp, docs/AGENT-I
 wallet sends both to this child as an `agent` message (PIPELINE-STDIO section 3).
 
 Everything after the planner is the same as a typed turn: the user's words go through
-`session.ingest` (secret scan, pastes, web addresses, address masking), the script through the
-interpreter's checks and its sandboxed child, then the release gate in its normal mode, grounding
-names and amounts in those words and asking the one usual check for anything else. The P-LLM is
-never called and its memory is not touched. The only mark of the agent is meta 101 and 102.
+`ingest` (secret scan, address masking), the script through the interpreter's checks and its
+sandboxed child, then the release gate in its normal mode, grounding names and amounts in those
+words and asking the one usual check for anything else. The P-LLM is never called and its memory
+is not touched. The only mark of the agent is meta 101 and 102.
+
+Each plan runs in its own throwaway session (`_scratch`): a fresh vault, no earlier messages, no
+documents, web pages or pastes. So the agent's words never ground a later typed message, an
+address it sent never becomes a token the user's next message can use, and its script can't read
+a file the user attached in the wallet. Only the gate's result is copied back for the reply.
+
+Refused before anything is sent:
+- a web address in the user's words (nothing is fetched for an agent);
+- a script with an `if` (a condition's branch would show in the codes the agent gets back);
+- an `insight` request (its SQL can be written to succeed or fail on the user's data).
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 
 from ..core.errors import PipelineError
 from ..core.security import secrets
+from ..core.security.vault import Vault
 from ..engine.context import load_context
 from ..gate.release import Gate, GateInput, Released
 from ..interpreter.runtime import check
 from ..interpreter.values import ScriptError
-from ..readers.document.prepare import for_job
+from ..readers.web.urls import find_urls
 from .session import Session
 
 MODEL_LABEL = "mcp:external-agent"
+# The name of the agent the user allowed in the wallet (policy engine D158), as the wallet sends it.
+AGENT_NAME = re.compile(r"[a-z0-9._-]{1,32}")
 ORIGIN = "agent"
 MAX_SCRIPT = 8000
 ADDRESS = re.compile(r"0[xX][0-9a-fA-F]{40}(?![0-9a-fA-F])")
@@ -58,35 +72,63 @@ def check_script(script: object) -> str:
     return script
 
 
-def run_agent_script(session: Session, script: str, user_text: str) -> Released:
-    """The agent's script with the user's words -> the gate's `Released`. Raises PipelineError."""
+def run_agent_script(session: Session, script: str, user_text: str, agent_name: str | None = None) -> Released:
+    """The agent's script with the user's words -> the gate's `Released`. Raises PipelineError.
+
+    `session` is the wallet's session; the plan runs in a throwaway copy of it (`_scratch`) and
+    only `released` is set on the real one. `agent_name`: the agent the user allowed in the
+    wallet; meta 101 becomes `mcp:<name>` (D77)."""
+    model = f"mcp:{agent_name}" if agent_name and AGENT_NAME.fullmatch(agent_name) else MODEL_LABEL
     session.released = None
     check_script(script)
-    masked = session.ingest(user_text)
+    if find_urls(user_text):
+        raise PipelineError("E_PLAN_REJECTED", detail="web addresses aren't available to agents; "
+                                                      "nothing was fetched")
+    run = _scratch(session)
+    masked = run.ingest(user_text)
     if masked is None:
         raise PipelineError("E_PLAN_REJECTED", detail="the user's words are empty")
-    script = _tokens_for_typed(session, script)
-    ctx = load_context(session.engine, session.settings.default_payer, session.doc_types())
-    job = {"script": script, "schemas": {},
-           "documents": {h: for_job(d) for h, d in session.documents.items()},
-           "unusable": dict(session.unusable),
+    script = _tokens_for_typed(run, script)
+    ctx = load_context(run.engine, run.settings.default_payer, {})
+    job = {"script": script, "schemas": {}, "documents": {}, "unusable": {},
            "default_payer": ctx.default_payer, "wallets": ctx.wallets}
-    if session.config is not None:
-        job["config"] = session.config
-    session.ui.say("Running the script your agent wrote…")
-    result = session.run_interpreter(job)
+    if run.config is not None:
+        job["config"] = run.config
+    run.ui.say("Running the script your agent wrote…")
+    result = run.run_interpreter(job)
     if not result.get("ok"):
         err = result.get("error") or {}
         raise Stopped(str(err.get("code") or "E_INTERPRETER"), str(err.get("message") or "the script failed"))
-    released = Gate(session.ui).release(GateInput(
-        result=result, vault=session.vault, user_texts=session.user_texts,
-        wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=session.requested_at,
-        prompt=masked, script=script, model=MODEL_LABEL, sources=dict(session.sources),
+    _refuse_for_agents(result)
+    released = Gate(run.ui).release(GateInput(
+        result=result, vault=run.vault, user_texts=run.user_texts,
+        wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=run.requested_at,
+        prompt=masked, script=script, model=model, sources={},
         request_labels=ctx.requests or []))
     for request in _requests(released.requests):
         request["meta"]["102"] = ORIGIN
     session.released = released
     return released
+
+
+def _scratch(session: Session) -> Session:
+    """A copy of the wallet's session for one agent plan: the same UI, engine relay, interpreter
+    and settings, but nothing the user said, typed, attached or opened, and nothing kept after."""
+    return dataclasses.replace(
+        session, vault=Vault(), documents={}, unusable={}, urls={}, sources={}, user_texts=[],
+        requested_at=0, context=None, released=None, notes=[], _pastes=0)
+
+
+def _refuse_for_agents(result: dict) -> None:
+    """What an agent may not run, checked on the interpreter's result before the gate asks the
+    user anything. A condition picks a branch on the user's data, and the codes the agent gets
+    back would show which branch ran; an `insight` query can be written to fail on that data."""
+    if result.get("conds") or any(r.get("path") for r in result.get("requests") or []):
+        raise PipelineError("E_PLAN_REJECTED", detail="conditions (if) aren't available to agents; "
+                                                      "ask in the wallet instead")
+    if any(r.get("intent") == "insight" for r in result.get("requests") or []):
+        raise PipelineError("E_PLAN_REJECTED", detail="questions answered with SQL (insight) aren't "
+                                                      "available to agents; ask in the wallet instead")
 
 
 def _tokens_for_typed(session: Session, script: str) -> str:
@@ -112,4 +154,4 @@ def _requests(items: list) -> list[dict]:
     return out
 
 
-__all__ = ["MODEL_LABEL", "ORIGIN", "check_script", "run_agent_script"]
+__all__ = ["AGENT_NAME", "MODEL_LABEL", "ORIGIN", "check_script", "run_agent_script"]
