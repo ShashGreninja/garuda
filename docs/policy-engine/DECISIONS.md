@@ -1109,3 +1109,7 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Choice:** `policy-engine/bridge/src/main.rs` (a WebSocket bridge from a browser page to `engine.sock`) and its dependencies are deleted. The native-messaging host `wallet-host` (`bridge/src/bin/wallet-host.rs`, Extension D150, D162) is the only way the extension reaches the engine.
 - **Why:** the side panel no longer used it (the extension's README said it "no longer works with this panel"), nothing in the repo started it, it had no tests, and it failed clippy. The user decided to remove it (2026-11-30).
 - **Docs:** `extension/README.md` no longer mentions it; `extension/RED-TEAM.md` keeps its scope line as a record, with a dated note.
+
+### D159. The extension's stand-in pipeline `mock_pipeline.py` is removed (`MVP-testing`) (2026-11-30)
+
+- `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.
