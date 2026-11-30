@@ -6841,6 +6841,9 @@ code: rpc_failed",
         let _ = std::fs::remove_file(&file);
         trace::init_at(file.clone()).expect("a new trace file");
         let (mut app, rx, _engine) = with_fake();
+        // Its own engine line: the trace is process-wide, so without this the assertion below
+        // passed only on lines written by tests running alongside.
+        app.hello();
         pump(&mut app, &rx, |a| a.caps().is_some());
         type_in(&mut app, "confirm it");
         pump(&mut app, &rx, |a| a.ask.is_some());
