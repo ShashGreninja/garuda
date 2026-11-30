@@ -2,10 +2,12 @@
 # missing fails instead of skipping, so a green run means it really ran.
 name: tests
 
+# Only for MVP: a PR into it, or a push to it. Other branches run the suites locally (docs/TESTING.md).
 on:
   pull_request:
+    branches: [MVP]
   push:
-    branches: [main, "MVP*"]
+    branches: [MVP]
 
 permissions:
   contents: read
