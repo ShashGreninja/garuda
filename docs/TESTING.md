@@ -83,6 +83,8 @@ CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` an
 
 ## Rules
 
+The per-commit and per-PR checklist that applies these rules is the `testing` skill (`.agents/skills/testing/SKILL.md`), which `commit-and-push`, `create-pr` and `adding-a-utility` point to.
+
 - A bug fix comes with a `regression` test that names the bug and fails without the fix.
 - A new function with logic gets a `unit` test. A new path between parts (a message, a child process, a chain call) gets an `integration` test.
 - A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.

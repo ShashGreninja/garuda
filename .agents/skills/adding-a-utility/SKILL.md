@@ -66,7 +66,7 @@ The repo-wide safety rules in `AGENTS.md` still apply.
 | Privacy | cloud input holds no address, secret or file name |
 | Live | a case in `tests/live/` (Ollama if running, else OpenRouter) |
 
-Run with `uv run pytest`. Add deps with `uv add`, then re-export with the exact command in `pipeline/requirements.txt`'s header: `uv export --frozen --no-dev --extra cpu --format requirements-txt --no-hashes --emit-index-url --output-file pipeline/requirements.txt` (without `--extra cpu` and the index URLs, torch drops out of the file).
+Tag each test with its tier, block and any regression id, and regenerate the index, as the `testing` skill says. Run with `uv run pytest`. Add deps with `uv add`, then re-export with the exact command in `pipeline/requirements.txt`'s header: `uv export --frozen --no-dev --extra cpu --format requirements-txt --no-hashes --emit-index-url --output-file pipeline/requirements.txt` (without `--extra cpu` and the index URLs, torch drops out of the file).
 
 ## 8. Docs and process
 
