@@ -1,6 +1,6 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D77), which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
+The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D81), which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
 
 ```
 user text → ingest (secret rejection, address masking) → P-LLM, once: chat reply | program + schemas
@@ -30,7 +30,7 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 | Task | Command |
 |---|---|
 | Whole system on anvil | `policy-engine/scripts/demo.sh` (daemon, `wallet` TUI, this pipeline as its child; [new/RUN-E2E.md](new/RUN-E2E.md)) |
-| Chat | the `wallet` TUI, or the browser extension through `wallet-host` ([../policy-engine/EXTENSION-CAMEL.md](../policy-engine/EXTENSION-CAMEL.md), D77); both start `python -I -m pipeline.serve` ([../PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55). `/attach <file>` and `/safety <level>` are wallet commands; the extension has an attach button |
+| Chat | the `wallet` TUI, or the browser extension through `wallet-host` ([../policy-engine/EXTENSION-CAMEL.md](../policy-engine/EXTENSION-CAMEL.md), D81); both start `python -I -m pipeline.serve` ([../PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55). `/attach <file>` and `/safety <level>` are wallet commands; the extension has an attach button |
 | Offline tests | `uv run pytest` (scripted models, fake wallet relay, the real daemon if built); test types, tags and every suite: [../TESTING.md](../TESTING.md) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (Ollama if running, else OpenRouter with the key in `pipeline/.env`) |
 | Regenerate intent schemas | `uv run python -m pipeline.catalog.export` |

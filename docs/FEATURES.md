@@ -117,7 +117,7 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 | Slash commands | Live | `wallet/src/pipeline.rs` | Only text that starts with `/`, and only the forms `/help` lists (D138); plain words always go to the pipeline (D137) |
 | Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The front end (the wallet, or `wallet-host` for the extension) reads a balance, cap left or SQL value; the model never sees it |
-| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D77) | Sandboxed by Landlock (D110); no CLI of its own |
+| The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D81) | Sandboxed by Landlock (D110); no CLI of its own |
 | Local or remote P-LLM (Planner) and Q-LLM (Extractor) | Live | Preferences card, `models.json` and `<provider>.key`; pipeline D58, D136 | groq, openai, openrouter, ollama or a custom OpenAI-compatible URL; no fallback from the wallet; badge on the status line |
 | Getting started list on Home and guided onboarding | Live | `wallet/src/home.rs`, `onboard.rs` (D112, D136) | Models first; fixed questions, natural-language answers; indexers not yet (pipeline I45) |
 | Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, pipeline D36-D40; the wallet's `attach` and `safety` | Needs the injection classifier and Tesseract installed |

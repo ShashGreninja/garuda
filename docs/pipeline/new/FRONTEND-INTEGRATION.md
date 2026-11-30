@@ -1,6 +1,6 @@
 # Building a front end on the pipeline: documents, web pages, pastes
 
-For whoever builds the face of the system. There are two front ends: the `wallet` TUI (`policy-engine/wallet/`) and the browser extension's native host `wallet-host` (`policy-engine/bridge/`, [EXTENSION-CAMEL.md](../../policy-engine/EXTENSION-CAMEL.md)). Both start the pipeline as their child through the same launcher and speak [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md) to it (D49, D55, D77). `pipeline/serve.py` is the pipeline's side; everything below is what it does with each message, so any front end speaks the same protocol. Where a table says "wallet", read either front end; the extension doesn't yet mark pastes (`pasted: true`) or answer `choose`.
+For whoever builds the face of the system. There are two front ends: the `wallet` TUI (`policy-engine/wallet/`) and the browser extension's native host `wallet-host` (`policy-engine/bridge/`, [EXTENSION-CAMEL.md](../../policy-engine/EXTENSION-CAMEL.md)). Both start the pipeline as their child through the same launcher and speak [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md) to it (D49, D55, D81). `pipeline/serve.py` is the pipeline's side; everything below is what it does with each message, so any front end speaks the same protocol. Where a table says "wallet", read either front end; the extension doesn't yet mark pastes (`pasted: true`) or answer `choose`.
 
 ## 1. The one rule
 

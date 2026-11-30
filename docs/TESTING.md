@@ -45,6 +45,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-SANDBOX | The pipeline child's Landlock sandbox and launcher | `wallet/src/helper.rs`, `wallet/tests/sandbox.rs` |
 | FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
 | FE-EXT | Browser extension | `extension/` |
+| FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
 
 Not tested, and not runtime: `frontend/ownrail/` (the website).
 
@@ -86,6 +87,7 @@ In CI every tool is installed, so the only skips are `live` tests.
 - A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.
 - A test of a removed feature is deleted with the feature. A test asserting that a removal holds ("config is retired") stays, tagged `regression`.
 - Regenerate the index in the same commit as the tests.
+- Tests write no result files into the repo (pipeline D79). The one saved report is `pipeline/tests/results/agent-attacks.{json,md}` (and `-before.json`): the external-agent red-team report, written by hand with `uv run python -m pipeline.tests.redteam.report` and cited by both INADEQUACIES files. Its cases run as ordinary tests (`pipeline/tests/redteam/`) whether or not it is regenerated.
 
 ## Techniques used here
 
@@ -108,7 +110,7 @@ In CI every tool is installed, so the only skips are `live` tests.
 | `cargo test --manifest-path bridge/Cargo.toml` | 29 passed | Not run by `--workspace`; 9 of them repeat wallet tests compiled in through `#[path]` |
 | `forge test` | 52 passed | 4 are fuzz tests |
 | `cargo fmt --check`, `cargo clippy -D warnings` | clean | |
-| `offchain/tests` (deleted, pipeline D75) | never collected | outside `testpaths` |
+| `offchain/tests` (deleted, pipeline D79) | never collected | outside `testpaths` |
 | `extension/` | no automated tests | |
 
 Some tests pass when their tool is missing instead of skipping (for example `daemon/sign.rs decrypts_a_foundry_keystore` and `batch/abi.rs add_mandates_calldata_matches_cast` without `cast`), so a green run doesn't prove they ran. Fixing that is part of the audit.

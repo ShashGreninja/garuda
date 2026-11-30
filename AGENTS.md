@@ -6,7 +6,7 @@ Instructions for any coding agent (Claude Code, Codex, Cursor, Copilot, ...) and
 
 A CLI-based, AI-assisted wallet in two parts, connected by a Unix socket:
 
-1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. Both front ends, the `wallet` TUI and the browser extension's native host `wallet-host`, run it as a sandboxed child process, `python -I -m pipeline.serve` (policy-engine D94, D110, Extension D162; pipeline D49, D59, D77); the wallet itself only parses `/` commands (policy-engine D137).
+1. **Pipeline** (`pipeline/`, Python + LangGraph, CaMeL: a P-LLM plans, a Q-LLM reads untrusted content, an interpreter runs the plan, a release gate checks it): turns a natural-language request into requests in the `output.json` format. LLMs are involved, so its output is untrusted. Both front ends, the `wallet` TUI and the browser extension's native host `wallet-host`, run it as a sandboxed child process, `python -I -m pipeline.serve` (policy-engine D94, D110, Extension D162; pipeline D49, D59, D81); the wallet itself only parses `/` commands (policy-engine D137).
 2. **Policy engine** (`policy-engine/`, Rust + Cedar), a daemon under its own OS user:
    - Resolves names to addresses from the user's payer and payee lists.
    - Enforces per-transaction and weekly caps, with an override through the policy password.
@@ -29,6 +29,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/PIPELINE-STDIO.md` | The front end ↔ pipeline protocol (`wallet` or `wallet-host`): JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
 | `docs/FEATURES.md` | What works today, per area, with its status (Live, Declared, Planned) |
 | `docs/TESTING.md` | Test types and tags, how to run every suite, the test rules |
+| `docs/AGENT-INBOX.md` | The external agent → wallet protocol: the `--agent` Unix socket that the MCP server's `submit_script` uses |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, plus EXTENSION-CAMEL and INDEXER-API |
 | `docs/pipeline/` | The same set for the pipeline, plus `new/` (per-module notes) |

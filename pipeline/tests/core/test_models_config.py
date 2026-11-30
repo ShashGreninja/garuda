@@ -403,7 +403,7 @@ def test_property_extract_object_finds_a_json_object_in_any_prose(obj, before, a
     assert extract_object(before + json.dumps(obj) + after) == obj
 
 
-@pytest.mark.regression("pipeline I56")
+@pytest.mark.regression("pipeline I59")
 def test_extract_object_treats_too_deep_nesting_as_no_object(monkeypatch):
     # Whether json hits RecursionError depends on the machine's stack, so force it to pin the fix.
     def too_deep(_text):

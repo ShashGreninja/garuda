@@ -51,10 +51,13 @@ BLOCKS = {
     "policy-engine/wallet/src/helper.rs": "FE-SANDBOX", "policy-engine/wallet/tests/sandbox.rs": "FE-SANDBOX",
     "policy-engine/bridge/": "FE-BRIDGE",
     "extension/": "FE-EXT",
+    "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
+    "pipeline/tests/serve/test_agent_message.py": "FE-AGENT, PL-SERVE", "policy-engine/wallet/src/agent.rs": "FE-AGENT",
 }
 ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",
-              "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT"]
+              "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT",
+              "FE-AGENT"]
 
 # ponytail: needs are guessed per file from words in its (test) source; a helper in another file is missed.
 NEEDS = {"anvil": r"\banvil\b", "cast": r'"cast"', "forge": r'"forge"', "curl": r'"curl"', "python3": r'"python3"',

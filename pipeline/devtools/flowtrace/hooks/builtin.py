@@ -217,3 +217,7 @@ def release(orig):
 
 # ---- what the pipeline asked you through the wallet ----------------------------------------------------------
 watch_all("pipeline.ui:RelayUI", "ui", prefix="", args=True, result=True)  # say, show, confirm, choose, fallback
+
+# External agents over MCP (pipeline D75): the MCP tool, then the wallet child's run of the script.
+watch("pipeline.mcp.tools:Harness.submit_script", "agent", "MCP: the agent hands a script and the user's words to the wallet")
+watch("pipeline.serve:run_agent_script", "agent", "the agent's script: ingest, interpreter, gate (no P-LLM)")
