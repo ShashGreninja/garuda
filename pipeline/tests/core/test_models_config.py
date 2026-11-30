@@ -2,6 +2,7 @@ import json
 import os
 
 import pytest
+from hypothesis import given, settings as hsettings, strategies as st
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -12,6 +13,8 @@ from pipeline.core.errors import PipelineError
 from pipeline.core.jsonparse import extract_object
 from pipeline.core.models import ModelGateway
 from pipeline.core.security.vault import CloudMasker
+
+pytestmark = pytest.mark.unit
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["n"],
@@ -63,6 +66,7 @@ def call(g, role="pllm", **kw):
     return g.invoke_json(role, "sys", [HumanMessage("hi")], SCHEMA, **kw)
 
 
+@pytest.mark.regression("pipeline D74")
 def test_planner_retries_oversized_prompt_without_losing_history_or_context():
     from pipeline.pllm.planner import Planner, PlannerContext
 
@@ -78,6 +82,7 @@ def test_planner_retries_oversized_prompt_without_losing_history_or_context():
     assert "amount of base to quote" in compact[0] and "\nEXAMPLES\n" not in compact[0]
 
 
+@pytest.mark.regression("pipeline D74")
 def test_compact_catalog_keeps_every_field_doc():
     from pipeline.catalog.spec import INTENTS, render
 
@@ -349,6 +354,7 @@ def test_default_factory_builds_both_kinds():
     assert type(groq).__name__ == "ChatOpenAI" and not groq.extra_body
 
 
+@pytest.mark.regression("pipeline D60")
 def test_local_pllm_gets_its_context_and_a_grammar_safe_schema():
     """D60: llama.cpp refuses `char{0,6000}`, and the P-LLM's prompt doesn't fit Ollama's default 4096."""
     bounded = {"type": "object", "properties": {
@@ -376,6 +382,24 @@ def test_local_pllm_gets_its_context_and_a_grammar_safe_schema():
 ])
 def test_extract_object(text, obj):
     assert extract_object(text) == obj
+
+
+JSON = st.recursive(st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False)
+                    | st.text(), lambda inner: st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=8), inner,
+                                                                                            max_size=4), max_leaves=12)
+
+
+@hsettings(max_examples=300, deadline=1000)
+@given(st.text())
+def test_property_extract_object_never_raises_on_model_text(text):
+    out = extract_object(text)
+    assert out is None or isinstance(out, dict)
+
+
+@hsettings(max_examples=200, deadline=1000)
+@given(st.dictionaries(st.text(max_size=8), JSON, max_size=5), st.text().filter(lambda t: "{" not in t), st.text())
+def test_property_extract_object_finds_a_json_object_in_any_prose(obj, before, after):
+    assert extract_object(before + json.dumps(obj) + after) == obj
 
 
 def test_tracing_is_forced_off():

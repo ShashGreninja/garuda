@@ -1,7 +1,10 @@
 """The release gate: grounding, trust rules, picks, unmasking, envelope and modes."""
 import time
+from decimal import Decimal
 
 import pytest
+from eth_utils import to_checksum_address
+from hypothesis import given, settings, strategies as st
 
 from pipeline.core.errors import PipelineError
 from pipeline.core.security.vault import Vault
@@ -10,6 +13,8 @@ from pipeline.interpreter.job import run_job
 from pipeline.interpreter.runtime import Deps
 from pipeline.interpreter.values import DocRef
 from pipeline.ui import ScriptedUI
+
+pytestmark = pytest.mark.unit
 
 A1 = "0x1111111111111111111111111111111111111111"
 A2 = "0x2222222222222222222222222222222222222222"
@@ -328,3 +333,33 @@ def test_activity_counterparty_from_a_document_is_blocked():
 def test_activity_bad_direction_stops_at_its_line():
     result = interp('activity(direction="sideways")')
     assert not result["ok"]
+
+
+# ---- properties: what the gate releases was typed by the user --------------------------------
+NOISE = st.text(alphabet="xyz ", max_size=30)           # no digits and no letter a payee name uses
+
+
+@settings(max_examples=60, deadline=None)
+@given(NOISE, st.text(alphabet="abc", min_size=3, max_size=8),
+       st.decimals(min_value=Decimal("0.000001"), max_value=1000, places=6), st.booleans(), st.booleans())
+def test_property_a_released_payee_and_amount_were_typed(noise, name, amount, name_typed, amount_typed):
+    a = format(amount, "f")
+    text = " ".join([noise, "pay"] + [name] * name_typed + [a] * amount_typed)
+    ui = ScriptedUI(confirms=[False])                       # the user says no to any value they didn't type
+    try:
+        rel, _ = release(f'pay(payees=["{name}"], amounts=["{a}"])', text, ui=ui)
+    except PipelineError as e:
+        assert e.code == ("E_UNGROUNDED" if not name_typed else "E_CANCELLED") and not (name_typed and amount_typed)
+        return
+    assert name_typed and amount_typed and not ui.asked
+    assert (rel.requests[0]["payees"], rel.requests[0]["amounts"]) == ([name], [a])
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.binary(min_size=20, max_size=20), NOISE, st.booleans())
+def test_property_a_raw_address_in_the_program_is_never_released(raw, noise, typed):
+    # Even when the user typed it: the P-LLM only ever sees <ADDR_n>, so a raw 0x in the program was invented.
+    addr = to_checksum_address(raw)
+    with pytest.raises(PipelineError) as e:
+        release(f'pay(payees=["{addr}"], amounts=["1"])', f"{noise} pay 1 eth" + f" to {addr}" * typed)
+    assert e.value.code == "E_UNGROUNDED"

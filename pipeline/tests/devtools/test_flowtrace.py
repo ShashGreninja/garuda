@@ -3,16 +3,15 @@ import json
 
 import pytest
 
-# The flowtrace package was hidden by a root .gitignore rule and never committed; skip until it is.
-pytest.importorskip("pipeline.devtools.flowtrace", reason="pipeline/devtools/flowtrace is not in this checkout")
-
-from pipeline.devtools import flowtrace  # noqa: E402
+from pipeline.devtools import flowtrace
 from pipeline.devtools.flowtrace import core, plain, registry
 from pipeline.interpreter.job import run_subprocess
 from pipeline.tests.fixtures.fake_wallet import FakeEngine, FakeWallet
 from pipeline.tests.helpers import ScriptedGateway, chat, make_session
 from pipeline.tests.serve.test_serve import CONFIG, hello, turn
 from pipeline.serve import Server
+
+pytestmark = pytest.mark.unit
 
 
 @pytest.fixture
@@ -39,6 +38,7 @@ def test_every_hook_target_exists():
     assert registry.check_targets() == []
 
 
+@pytest.mark.integration
 def test_a_turn_is_logged_stage_by_stage(trace):
     w = FakeWallet().send(hello()).send(turn("hello"))
     g = ScriptedGateway().push("pllm", chat("Hi! I can send test ETH."))
@@ -104,6 +104,7 @@ def test_a_failing_function_is_logged_as_an_error_and_still_raises(trace):
     assert any(e["kind"] == "error" for e in trace())
 
 
+@pytest.mark.integration
 def test_the_interpreter_child_logs_into_the_same_trace(trace):
     r = run_subprocess({"script": 'status(sections=["caps"])', "schemas": None, "documents": {}, "default_payer": "savings"}, timeout=120)
     assert r["ok"] is True
@@ -135,3 +136,22 @@ def test_a_trace_is_grouped_by_message_and_rendered(tmp_path):
     assert [t["title"] for t in ts] == ["(setup)", "pay vinay", ""]
     page = view.render_html(view.load(p))
     assert "pay vinay" in page and "SCRIPT" in page
+
+
+def test_the_cli_lists_runs_prints_one_and_writes_a_private_report(tmp_path, monkeypatch, capsys):
+    from pipeline.devtools.flowtrace.__main__ import main
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert main(["list"]) == 0 and "No runs in" in capsys.readouterr().out
+    assert main([]) == 1                                       # nothing to show yet
+    runs = tmp_path / "ethereum-wallet" / "flowtrace"
+    runs.mkdir(parents=True)
+    run = runs / "run-1.jsonl"
+    run.write_text(json.dumps({"ts": 1, "proc": "pipeline", "stage": "ingest", "title": "You typed", "kind": "turn",
+                               "data": [{"kind": "typed", "text": "pay vinay"}]}) + "\n")
+    capsys.readouterr()
+    assert main(["list"]) == 0 and capsys.readouterr().out.strip() == str(run)
+    assert main(["--term"]) == 0 and "You typed" in capsys.readouterr().out
+    assert main([str(run)]) == 0
+    html = run.with_suffix(".html")
+    assert capsys.readouterr().out.strip() == str(html) and "pay vinay" in html.read_text()
+    assert html.stat().st_mode & 0o777 == 0o600
