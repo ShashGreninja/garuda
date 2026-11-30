@@ -1326,6 +1326,7 @@ name = "engine-proto"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "proptest",
  "serde",
  "serde_json",
 ]
@@ -2641,6 +2642,7 @@ dependencies = [
  "engine-proto",
  "k256",
  "libc",
+ "proptest",
  "rlp",
  "rusqlite",
  "scrypt",

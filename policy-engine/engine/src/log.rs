@@ -513,6 +513,7 @@ mod tests {
         );
     }
 
+    // regression: D90 BUG-11
     #[test]
     fn a_non_ascii_date_is_refused_not_a_panic() {
         for s in ["é", "7é", "abcé", "🙂", ""] {
