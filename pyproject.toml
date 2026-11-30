@@ -38,6 +38,9 @@ dependencies = [
 [project.optional-dependencies]
 cpu = ["torch>=2.9"]
 cuda = ["torch>=2.9"]
+webdata = [
+    "duckdb>=2.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -71,7 +74,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["pipeline/tests"]
+testpaths = ["pipeline/tests", "training/web_injection/tests"]
 markers = [
   "live: calls real models (Ollama if running, else OpenRouter with the key in pipeline/.env); runs only with PIPELINE_LIVE_TESTS=1",
 ]
