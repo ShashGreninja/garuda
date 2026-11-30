@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 217 | 131 | — | — | 16 | 10 | 348 |
-| rust | 354 | 7 | 1 | — | 26 | 4 | 362 |
+| rust | 354 | 7 | 2 | — | 26 | 4 | 363 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 650 | 138 | 1 | — | 42 | 14 | 789 |
+| **all** | 650 | 138 | 2 | — | 42 | 14 | 790 |
 
 ## Blocks × tiers
 
@@ -21,31 +21,31 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
-| [PL-CORE](#pl-core) | 54 | — | — | — | 4 | — |
+| [PL-CORE](#pl-core) | 54 | — | 2 | — | 4 | — |
 | [PL-PLLM](#pl-pllm) | 2 | 10 | — | — | 2 | 10 |
 | [PL-QLLM](#pl-qllm) | 18 | 10 | — | — | — | 10 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
-| [PL-GATE](#pl-gate) | 41 | — | 1 | — | — | — |
-| [PL-ORCH](#pl-orch) | — | 31 | — | — | 1 | — |
+| [PL-GATE](#pl-gate) | 41 | — | 2 | — | — | — |
+| [PL-ORCH](#pl-orch) | — | 31 | 2 | — | 1 | — |
 | [PL-READ](#pl-read) | 44 | 16 | — | — | 5 | — |
-| [PL-SERVE](#pl-serve) | 1 | 41 | 1 | — | — | — |
+| [PL-SERVE](#pl-serve) | 1 | 41 | 2 | — | — | — |
 | [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
 | [PE-PROTO](#pe-proto) | 9 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 23 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
-| [PE-POLICY](#pe-policy) | 11 | 1 | 1 | — | 1 | — |
-| [PE-SIGN](#pe-sign) | 8 | 1 | 1 | — | 3 | — |
-| [PE-SEND](#pe-send) | 11 | 2 | 1 | — | 2 | — |
+| [PE-POLICY](#pe-policy) | 11 | 1 | 2 | — | 1 | — |
+| [PE-SIGN](#pe-sign) | 8 | 1 | 2 | — | 3 | — |
+| [PE-SEND](#pe-send) | 11 | 2 | 2 | — | 2 | — |
 | [PE-BATCH](#pe-batch) | 101 | 2 | — | — | 3 | — |
 | [PE-HIST](#pe-hist) | 41 | 3 | — | — | 9 | — |
 | [PE-CHAIN](#pe-chain) | 31 | 2 | — | — | 6 | 3 |
 | [PE-RATES](#pe-rates) | 16 | — | — | — | — | 1 |
-| [PE-DAEMON](#pe-daemon) | 6 | 2 | 1 | — | 2 | — |
-| [FE-WALLET](#fe-wallet) | 94 | — | 1 | — | — | — |
-| [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 1 | — | — | — |
+| [PE-DAEMON](#pe-daemon) | 6 | 2 | 2 | — | 2 | — |
+| [FE-WALLET](#fe-wallet) | 94 | — | 2 | — | — | — |
+| [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
 | [FE-BRIDGE](#fe-bridge) | 19 | 1 | — | — | 1 | — |
 | [FE-EXT](#fe-ext) | 27 | — | — | — | — | — |
-| [FE-AGENT](#fe-agent) | 15 | 44 | 1 | — | — | — |
+| [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 
 ## Tests by block
 
@@ -132,6 +132,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_cloud_masker_hides_names_and_pii_but_not_amounts | `pipeline/tests/core/test_security.py:93` | unit |  |  |  |
 | test_cloud_masker_tokenises_addresses_for_readers | `pipeline/tests/core/test_security.py:101` | unit |  |  |  |
 | test_log_filter_redacts_secrets_and_addresses | `pipeline/tests/core/test_security.py:108` | unit |  |  |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PL-PLLM
 
@@ -265,7 +267,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_activity_bad_direction_stops_at_its_line | `pipeline/tests/gate/test_release.py:333` | unit |  |  |  |
 | test_property_a_released_payee_and_amount_were_typed | `pipeline/tests/gate/test_release.py:342` | unit |  |  |  |
 | test_property_a_raw_address_in_the_program_is_never_released | `pipeline/tests/gate/test_release.py:358` | unit |  |  |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PL-ORCH
 
@@ -302,6 +305,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_a_pasted_secret_is_refused_before_anything | `pipeline/tests/flows/test_web_and_paste.py:113` | integration |  |  |  |
 | test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add | `pipeline/tests/flows/test_web_and_paste.py:120` | integration | pipeline D65 |  |  |
 | test_add_rpc_from_chat_sends_the_url_the_user_typed | `pipeline/tests/flows/test_web_and_paste.py:129` | integration |  |  |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PL-READ
 
@@ -414,7 +419,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:257` | integration |  |  |  |
 | test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:30` | integration |  |  |  |
 | test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:44` | integration |  |  |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PL-DEV
 
@@ -517,7 +523,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | evaluation_error_is_not_an_allow | `policy-engine/engine/src/policy.rs:123` | unit |  |  |  |
 | no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:136` | unit |  |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PE-SIGN
 
@@ -532,7 +539,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign.rs:685` | unit | D90 BUG-01 | anvil, cast |  |
 | waits_grow_after_three_and_a_right_guess_resets | `policy-engine/engine/src/daemon/tries.rs:100` | unit | D90 BUG-04 |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PE-SEND
 
@@ -551,7 +559,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | background_passes_serve_every_network_with_work | `policy-engine/engine/src/daemon/net.rs:482` | unit |  | anvil |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 | networks_and_providers | `policy-engine/engine/tests/networks.rs:206` | integration |  | anvil, cast |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### PE-BATCH
 
@@ -781,13 +790,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | a_link_beats_the_suggestion_and_only_an_approved_card_writes | `policy-engine/engine/src/daemon/tags.rs:130` | unit |  |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 | networks_and_providers | `policy-engine/engine/tests/networks.rs:206` | integration |  | anvil, cast |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ### FE-WALLET
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 | a_click_puts_the_cursor_there | `policy-engine/wallet/src/editor.rs:263` | unit |  |  |  |
 | the_cursor_moves_and_edits_in_place | `policy-engine/wallet/src/editor.rs:277` | unit |  |  |  |
 | newlines_and_line_moves | `policy-engine/wallet/src/editor.rs:294` | unit |  |  |  |
@@ -887,7 +898,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 | lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:803` | unit |  | python3 |  |
 | config_and_ports | `policy-engine/wallet/src/helper.rs:841` | unit |  | python3 |  |
 | the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:866` | unit |  | python3 |  |
@@ -1014,7 +1026,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | errors_reach_the_agent_as_fixed_text | `policy-engine/wallet/src/agent.rs:965` | unit |  |  |  |
 | the_socket_is_private_and_answers_bad_plans | `policy-engine/wallet/src/agent.rs:980` | unit |  |  |  |
 | an_open_directory_is_refused | `policy-engine/wallet/src/agent.rs:1035` | unit |  |  |  |
-| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:453` | e2e |  | anvil, cast |  |
+| an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
+| typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
 ## Regression ledger
 
