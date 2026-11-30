@@ -2,6 +2,8 @@
 
 The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
 
+There are two front ends. The `wallet` TUI is the one this file describes. The browser extension's native host `wallet-host` (`policy-engine/bridge/`) is the second: it compiles in the wallet's launcher (`wallet/src/helper.rs`, through `#[path]`), so it starts the same child in the same sandbox and speaks this same protocol (policy engine Extension D162, pipeline D81). Where this file says "the wallet", it holds for `wallet-host` too, except that the host keeps its own model settings (`wallet-extension/models.json`, section 5) and declines `choose` ([policy-engine/EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)).
+
 Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The onboarding `hint` (policy engine D112) is built on `MVP04`; the wallet's model settings are picked in its Preferences card (D136, `MVP-model-selection-fix`).
 
 ## 1. Process
@@ -71,7 +73,7 @@ Requests arrive as the release gate built them: `requested_at` and meta set, nam
 
 ## 5. `config`: model settings
 
-Written by the wallet from the user's model settings (`~/.config/wallet/models.json` plus one `<provider>.key` per provider or the provider's env var, all `0600`, policy engine D136), so the child reads no files from the user's home. Each role is a provider (`groq`, `openai`, `openrouter`, `custom`: a `remote` endpoint named after it, `custom-planner` / `custom-extractor` for custom; `ollama`: `local`) and a model. The wallet always sends `fallback: null` and `on_fail: "off"`, so it never sees a `ui` `fallback` or sends `ping` today; both stay in the protocol.
+Written by the wallet from the user's model settings (`wallet-host`: `~/.config/wallet-extension/models.json`; the wallet: `~/.config/wallet/models.json` plus one `<provider>.key` per provider or the provider's env var, all `0600`, policy engine D136), so the child reads no files from the user's home. Each role is a provider (`groq`, `openai`, `openrouter`, `custom`: a `remote` endpoint named after it, `custom-planner` / `custom-extractor` for custom; `ollama`: `local`) and a model. The wallet always sends `fallback: null` and `on_fail: "off"`, so it never sees a `ui` `fallback` or sends `ping` today; both stay in the protocol.
 
 ```json
 {

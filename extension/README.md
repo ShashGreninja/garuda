@@ -1,11 +1,12 @@
 # AI Wallet browser extension
 
-A Chrome side panel for the policy-engine wallet. It does the same job as the `wallet` TUI with a chat window instead of a terminal.
+A Chrome side panel for the policy-engine wallet. It is the second front end, next to the terminal `wallet`. It does the same job, but in a chat window instead of a terminal.
 
 The extension doesn't hold keys, passwords or model keys, and it doesn't build requests. It passes your text to a native-messaging host, `wallet-host` (`policy-engine/bridge/src/bin/wallet-host.rs`). Chrome starts the host when the panel opens. The host:
 
-- runs the real CaMeL pipeline as a sandboxed child, the same way the TUI does;
-- connects to the engine at `/run/policy-engine/engine.sock`.
+- runs the same sandboxed CaMeL pipeline as the terminal wallet;
+- sends the requests the pipeline releases to the engine at `engine.sock`;
+- passes the engine's questions to the approval window.
 
 ```
 side panel ──native messaging (stdio)──► wallet-host ──► engine.sock ──► policy-engine daemon
@@ -13,18 +14,22 @@ side panel ──native messaging (stdio)──► wallet-host ──► engine.
                                               └──► python -I -m pipeline.serve  (Landlock sandbox)
 ```
 
-## Setup (Linux)
+On Linux the host runs directly. On Windows it runs inside WSL, and Chrome starts it through `wsl.exe`. The protocol and the model settings are in [docs/policy-engine/EXTENSION-CAMEL.md](../docs/policy-engine/EXTENSION-CAMEL.md).
 
-You need the engine set up as for the TUI. See `SETUP.md` and `policy-engine/scripts/setup-engine-user.sh`.
+## Setup (Linux, or Windows + WSL)
 
-### 1. Build the host
+You need the engine set up as for the terminal wallet. See `SETUP.md`. On Windows, run every command below inside WSL.
+
+### 1. Build the host and the pipeline
 
 ```bash
-cd policy-engine/bridge
-cargo build --release --bin wallet-host
+cd policy-engine && cargo build --release
+cd bridge && cargo build --release --bin wallet-host
+cd ../.. && uv sync --extra cpu
+uv run python -m pipeline.injection.download      # the injection classifier, needed for attached files
 ```
 
-`bridge` is a separate Cargo workspace with its own `Cargo.lock`. `wallet-host` compiles the wallet's `helper.rs`, `models.rs` and `trace.rs` in through `#[path]`, so it has the same sandbox, ownership check and model settings as the TUI.
+`bridge` is a separate Cargo workspace with its own `Cargo.lock`. `wallet-host` compiles the wallet's `helper.rs`, `models.rs` and `trace.rs` in through `#[path]`, so it has the same sandbox, ownership check and model settings as the terminal wallet.
 
 ### 2. Install it
 
@@ -47,15 +52,28 @@ cp policy-engine/bridge/target/release/wallet-host ~/wallet-host
 policy-engine/scripts/demo.sh                                        # keep it running
 ```
 
-In demo mode the host runs the pipeline from this checkout (or `EF_PIPELINE_DIR`), so run `uv sync` first.
+In demo mode the host runs the pipeline from this checkout's `.venv`, or from the one `EF_PIPELINE_DIR` points to.
 
-### 3. Load the extension
+### 3. Choose the models
+
+The host reads `~/.config/wallet-extension/models.json`, or `$XDG_CONFIG_HOME/wallet-extension/` if that is set. The file is separate from the terminal wallet's settings:
+
+```json
+{
+  "planner": {"provider": "ollama", "model": "qwen2.5:7b-instruct"},
+  "extractor": null
+}
+```
+
+`extractor: null` uses the planner's settings for both. Without the file, the host uses local Ollama with `qwen2.5:7b-instruct`, or the model that `install.sh --local-model <tag>` saved. Put a remote provider's key in `<provider>.key` in the same folder, or in the provider's environment variable, which takes priority. Reopen the side panel after you edit the file.
+
+### 4. Load the extension
 
 Open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and select `extension/`.
 
 The `key` in `manifest.json` pins the extension ID, so it's the same on every machine: `efbnkdiacejkfegcmcagkbiaeofljflh`. `native-host/check-id.sh` checks that every install file uses that ID.
 
-### 4. Register the host with the browser
+### 5. Register the host with the browser
 
 From the repo root:
 
@@ -63,26 +81,17 @@ From the repo root:
 extension/native-host/install.sh --mode setgid      # or --mode demo
 ```
 
-This writes `~/.config/google-chrome/NativeMessagingHosts/com.ef.wallet.json`. That file tells Chrome where `wallet-host` is and that only this extension ID may start it. For other browsers, add `--browser chromium` or `--browser brave`.
+On Linux this writes `~/.config/google-chrome/NativeMessagingHosts/com.ef.wallet.json`. That file tells Chrome where `wallet-host` is and that only this extension ID may start it. For other browsers, add `--browser chromium` or `--browser brave`. In demo mode, add `--host /absolute/path/to/wallet-host` if the binary isn't `~/wallet-host`.
 
-In demo mode, the script writes a small wrapper that points the host at the newest `demo.sh` socket.
+In WSL the script calls `install.ps1`, which registers the host in the Windows registry. You can also run that one from PowerShell, adding `-Distro <name>` if you have several WSL distros:
 
-### 5. Choose the models
-
-The host reads the same `models.json` format as the TUI, from `~/.config/wallet-extension/models.json`. With no file, the planner runs on local Ollama.
-
-For a quick local setup:
-
-```bash
-ollama pull qwen2.5:7b-instruct
-extension/native-host/install.sh --mode setgid --local-model qwen2.5:7b-instruct
+```powershell
+powershell -ExecutionPolicy Bypass -File extension\native-host\install.ps1 -Mode setgid
 ```
-
-The `--local-model` flag writes `~/.config/wallet-extension/ollama_model`. A remote planner (OpenRouter) is set in `models.json`, and its key file goes beside it.
 
 ### 6. Open it
 
-Reload the extension and open the side panel. If it stays disconnected, the host log says why: `~/.local/state/ef-wallet/wallet-host.log`.
+Reload the extension and open the side panel. If it stays disconnected, the host log says why: `~/.local/state/ef-wallet/wallet-host.log` (inside WSL on Windows).
 
 ## Talking to it
 
@@ -94,9 +103,11 @@ Write what you want in plain words, for example:
 - "how much did I spend this week"
 - "if my balance is above 1 eth pay parth 0.01"
 
-One message can hold several requests. Every payment still gets its own approval card.
+Everything you type goes to the pipeline, which plans it the same way it does for the terminal wallet. One message can hold several requests, and each payment still gets its own approval card.
 
-The CLI's typed commands work as typed and never reach the model. Examples: `batch mode B`, `speed up 0x…`, `cancel 0x…`, `mandates`, `network ephemery`, `rpcs`, `tx 0x…`, `recent` and `set password`. Type `help`, or press the Commands chip, for the full list. The engine asks for the policy password, or shows a card, exactly as it does in the CLI.
+To attach invoices, use the attach button: up to 8 files, 600 KB in all. The pipeline checks them for hidden instructions before any model reads them.
+
+The menu's buttons cover batch mode, mandates, deposits, clearing pending payments, the watchdog, removing a tag and RPC providers. Each button sends a fixed request. The engine then asks for the policy password, a confirmation or an approval card, exactly as it does in the terminal.
 
 ## How it is built
 
@@ -104,34 +115,31 @@ The CLI's typed commands work as typed and never reach the model. Examples: `bat
 |---|---|
 | `panel.html`, `panel.js` | The chat. It shows what the engine sent and sends plain text and files. It builds no requests and never sees a password |
 | `sessions.js`, `menu.js`, `cards.js` | The history sidebar, the wallet and settings pages, and the cards for engine answers |
-| `approve.html`, `approve.js` | The approval window. It opens when the engine asks something and holds the only password fields. Closing it declines |
+| `approve.html`, `approve.js` | The approval window. It opens when the engine or the pipeline asks something and holds the only password fields. Closing it declines |
 | `background.js` | Owns the one connection to the host (`chrome.runtime.connectNative("com.ef.wallet")`), keeps saved conversations, and passes answers on only from the approval window |
-| `ui.css`, `icons.js`, `theme.js`, `fonts/`, `icons/` | The design system, the icon set, and the early theme script that avoids a flash of the wrong theme. Inter is under the SIL OFL, and its licence is in `fonts/` |
+| `ui.css`, `icons.js`, `theme.js`, `fonts/`, `icons/` | The design system (lavender and emerald, light and dark), the icon set, and the early theme script that avoids a flash of the wrong theme. Inter is under the SIL OFL, and its licence is in `fonts/` |
 | `native-host/install.sh` | Registers the host with the browser |
+| `native-host/install.ps1` | Registers a host running in WSL with Windows Chrome |
 | `native-host/check-id.sh` | Checks that install files use the ID from the manifest's `key` |
-| `native-host/install.ps1` | Registers a host running in WSL with Windows Chrome. WSL isn't a supported target; this is kept for development |
-| `native-host/mock_pipeline.py` | The old rule-based stand-in for the pipeline. The host no longer uses it |
 | `design/` | Older static mocks |
+| `tests/` | The JavaScript tests (`node --test extension/tests/*.test.js`) |
 | `RED-TEAM.md` | Attacks tried against the extension and host |
 
 ### What the host allows
 
 The host accepts these from the browser:
 
-- `hello` and `user_text`;
+- `hello` and `user_text` (with its files);
 - a short list of reads;
-- answers to questions the engine has open;
-- `admin` operations, which it passes to the engine unchanged (D123).
+- menu actions;
+- answers to questions the engine has open.
 
-It never forwards `submit` or `sequence` from the browser. Those come only from the pipeline, after the release gate. The host keeps one pipeline turn open at a time and holds your next message until that turn is done (D125, D126).
+It never forwards `submit`, `sequence` or a raw `admin` message from the browser. It builds every request from a fixed template or from what the pipeline released, and it stamps `requested_at` itself. It runs the pipeline as its child, inside the wallet's Landlock sandbox (Extension D162).
 
-For an if/else, the pipeline gets only the one value it compares, never the rows behind it, and the model never sees that value.
-
-### The WebSocket bridge
-
-`policy-engine/bridge/src/main.rs` is an older WebSocket bridge (`ws://127.0.0.1:8787` → `engine.sock`). This panel doesn't use it, and it must not be installed on a user's machine.
+For an if/else, the host reads the one value the plan compares, so neither the pipeline nor the model ever sees it.
 
 ## Removing it
 
-- `rm ~/.config/google-chrome/NativeMessagingHosts/com.ef.wallet.json` (or the Chromium or Brave path)
+- Linux: `rm ~/.config/google-chrome/NativeMessagingHosts/com.ef.wallet.json` (or the Chromium or Brave path)
+- Windows: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.ef.wallet" /f`
 - Remove the extension in `chrome://extensions`.

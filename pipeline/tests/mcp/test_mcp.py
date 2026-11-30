@@ -16,6 +16,8 @@ from pipeline.mcp import inbox
 from pipeline.mcp.server import TOOLS, Server, serve
 from pipeline.mcp.tools import Harness
 
+pytestmark = pytest.mark.integration
+
 SCRIPT = 'pay(payees=["alice"], amounts=["0.01"])'
 
 

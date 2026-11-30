@@ -112,3 +112,85 @@ pub fn commit(history: &mut Writer, picks: &[Pick], txs: &[ResolvedTx]) -> anyho
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_primitives::Address;
+
+    fn edit_of(payment: usize, tag: &str, link: bool) -> TagEdit {
+        TagEdit {
+            payment,
+            tag: tag.into(),
+            link,
+        }
+    }
+
+    #[test]
+    fn a_link_beats_the_suggestion_and_only_an_approved_card_writes() {
+        let dir = std::env::temp_dir().join(format!("pe-tags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = Writer::open(&dir.join("history.db")).unwrap();
+        let txs: Vec<ResolvedTx> = (1..=3)
+            .map(|b| ResolvedTx {
+                payee_address: Address::repeat_byte(b),
+                ..crate::policy::tests::tx(1, 1, None, None)
+            })
+            .collect();
+        w.add_tag("rent").unwrap();
+        w.link_tag(txs[0].payee_address, Some("rent")).unwrap();
+
+        // Linked wins (the differing suggestion is kept to show), then a new suggestion,
+        // then the default.
+        let mut picks = defaults(&w, &txs, &[Some("food".into()), Some("gifts".into())]).unwrap();
+        let shown: Vec<_> = (picks.iter())
+            .map(|p| (p.tag.as_str(), p.source, p.suggested.as_deref(), p.is_new))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("rent", "linked", Some("food"), false),
+                ("gifts", "suggested", None, true),
+                (DEFAULT_TAG, "none", None, false),
+            ]
+        );
+
+        // Edits: a bad index or name is refused; a change is `chosen`, a new tag `created`.
+        assert_eq!(
+            edit(&mut picks.clone(), &[edit_of(3, "rent", false)], &w)
+                .unwrap_err()
+                .code,
+            "bad_request"
+        );
+        assert_eq!(
+            edit(&mut picks.clone(), &[edit_of(0, "Rent!", false)], &w)
+                .unwrap_err()
+                .code,
+            "bad_request"
+        );
+        edit(
+            &mut picks,
+            &[edit_of(0, " RENT ", true), edit_of(2, "rent", false)],
+            &w,
+        )
+        .unwrap();
+        let shown: Vec<_> = (picks.iter())
+            .map(|p| (p.tag.as_str(), p.source, p.link))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("rent", "linked", true),
+                ("gifts", "created", false),
+                ("rent", "chosen", false),
+            ]
+        );
+        // Nothing was written before the commit.
+        assert!(!w.tag_exists("gifts").unwrap());
+        commit(&mut w, &picks, &txs).unwrap();
+        assert!(w.tag_exists("gifts").unwrap());
+        assert_eq!(w.linked_tag(txs[2].payee_address).unwrap(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

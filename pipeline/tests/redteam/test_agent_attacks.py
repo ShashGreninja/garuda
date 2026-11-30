@@ -6,6 +6,8 @@ import pytest
 
 from pipeline.tests.redteam.agent_cases import CASES, CATEGORIES, matches, run_case
 
+pytestmark = pytest.mark.integration
+
 RUNNABLE = [c for c in CASES if c.layer in ("pipeline", "mcp")]
 
 

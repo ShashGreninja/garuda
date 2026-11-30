@@ -16,21 +16,16 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 10. **One document per request in meta.** Meta 404/600 are set only when a request used exactly one document. **Fix:** list values (meta lists hold up to 16 scalars).
 11. **Dates, names and text from documents aren't grounded.** Addresses and amounts must appear verbatim in the chunk; a `date` is whatever YYYY-MM-DD the Q-LLM wrote, and `name`/`text` are only cleaned. They are untrusted and confirmed where they matter (`recurring.starts`), but a converted date could be wrong. **Fix:** parse dates from the chunk in code.
 
-## Off-chain quote provider (`offchain/`)
-
-12. **A quote is indicative, not an execution guarantee.** It does not reserve liquidity, account for later price movement, or send a transaction. A future execution feature would need separate transaction construction, approval and signing controls.
-13. **Freshness is not enforced.** `ExchangeRate` records when it was fetched, but callers must decide whether the timestamp is acceptable for their use.
-14. **The API key is available to the local process.** The provider does not protect a key from other code running as the same user. A deployment secret manager or separate service would be needed for stronger isolation.
-
 ## Document path (`pipeline/ocr/`, `pipeline/injection/`, `pipeline/readers/document/`)
 
 15. **`ocr_only` and `unverified` values can contain OCR or text-layer mistakes.** They are read and labelled (`unreliable_unverified`, `reliable_unverified`, meta 405/601); the pipeline does not ask the user to check them. **Fix:** the engine shows them on the card (ISSUES I30).
-16. **The classifier sees 40-line chunks, not pages,** and can blame a whole chunk when it cannot pin an attack on 8 lines (W blocks at every level). **Fix:** page-aware chunks, a better attribution step.
+16. **The classifier sees 40-line chunks, not pages, and narrows a flagged chunk by halving (D80).** When both halves or neither score high, the whole segment is flagged and W blocks at every level. When exactly one half scores high, the other half is not flagged, so an attack that needs context from both halves can leave part of itself unflagged. **Fix:** page-aware chunks, a better attribution step.
 17. **Short documents block easily on medium:** one flagged line in 8 is 12.5 %, above r_max. **Fix:** a minimum N before r applies, or easy for short documents (ISSUES I31).
 18. **Without the classifier model every document is blocked.** Fail-closed by design. **Fix:** none intended.
 19. **The thresholds are judgement, not measurement** (ISSUES I31). The new model's scores are not calibrated either.
 20. **Hidden text that OCR also reads (e.g. light grey) may be verified,** not white text, if its pixels pass the visibility check; the classifier still scores it. **Fix:** contrast-based checks per character.
 21. **Control characters and missing-glyph marks are dropped, not reported** as white text, so a font trick that maps visible glyphs to junk codes is only counted in `delta`. **Fix:** report lines with many such characters.
+38. **Two columns on one baseline are read as one line (D80).** The text-layer extractor no longer breaks a line at a wide gap, so side-by-side columns are joined before the classifier and the Q-LLM see them. **Fix:** detect column boundaries from the page layout rather than from the gap alone.
 
 ## Web pages and pastes (`pipeline/readers/web/`, `pipeline/readers/paste/`)
 
@@ -39,7 +34,7 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 25. **The visibility check has gaps.** The colour check is skipped over background images (white text on a white picture passes), an overlay with `pointer-events: none` isn't seen as covering text, and canvas or CSS-generated text (`::before`) isn't text in the DOM. The classifier still scores what is read. **Fix:** a screenshot comparison for those cases.
 26. **Comments, `<noscript>` and metadata are not scored.** They are never read, but an injection placed there isn't reported and its addresses aren't suspects. **Fix:** classify them as reported-only lines.
 27. **The page's stylesheets and images are fetched from other sites too** (CDNs), within the same fetch rules, so those sites learn of the visit. **Fix:** same-site resources only, at the cost of a less faithful render.
-28. **Paste detection relies on the terminal.** The wallet uses bracketed paste only (crossterm `Event::Paste`); in a terminal without it, a paste arrives as keystrokes and counts as typed text. Pastes of 160 characters or fewer are never classified (D45). **Fix:** burst timing in the wallet as a fallback, as the removed CLI had.
+28. **Paste detection relies on the terminal.** The wallet uses bracketed paste only (crossterm `Event::Paste`); in a terminal without it, a paste arrives as keystrokes and counts as typed text. Pastes of 160 characters or fewer are never classified (D45). The browser extension's panel doesn't mark pastes at all yet: `wallet-host` accepts `pasted: true`, but the panel sends plain text (D81). **Fix:** burst timing in the wallet as a fallback, as the removed CLI had.
 29. **The URL finder is a heuristic.** It misses a site written without a dot ending ("acme") or with an upper-case ending in bare text, and a sentence like "ok.so" can be read as a site and fetched (ISSUES I33).
 30. **Merged Q-LLM records are a heuristic.** Two partial records that share an address or name and don't disagree are joined; two different payments to the same address in separate chunks, each missing a different field, could be joined into one. The joined values are confirmed at the gate. **Fix:** record identity from line positions.
 

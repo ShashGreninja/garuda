@@ -1152,6 +1152,7 @@ fn stuck_warnings(runs: &[Value], now: u64) -> Vec<String> {
 mod tests {
     use super::*;
 
+    // regression: D139
     #[test]
     fn re_sends_stop_at_the_speed_ceiling() {
         let gwei = |n: u64| U256::from(n) * U256::from(1_000_000_000u64);
@@ -1210,7 +1211,7 @@ mod tests {
             json!({ "hashes": ["0xaa"], "at": now - 60, "since": now - 3_600 }),
             json!({ "hashes": ["0xbb"], "at": now - 60, "since": now - 3_600, "at_ceiling": true }),
             json!({ "hashes": ["0xcc"], "at": now - 60, "since": now - 60 }),
-            // Before D136: no `since`, so `at`.
+            // Before D139: no `since`, so `at`.
             json!({ "hashes": ["0xdd"], "at": now - 2_400 }),
         ];
         let w = stuck_warnings(&runs, now);

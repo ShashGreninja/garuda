@@ -1687,7 +1687,7 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
-        // D139: how far a speed-up may raise the fee.
+        // D142: how far a speed-up may raise the fee.
         assert_eq!(
             interpret("speedup limit express", None),
             Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))

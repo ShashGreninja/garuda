@@ -6,6 +6,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeWallet
 from pipeline.tests.helpers import ScriptedGateway, program
 from pipeline.tests.serve.test_serve import hello, run, turn
 
+pytestmark = pytest.mark.integration
+
 ADDR = "0x52908400098527886E0F7030069857D2E4169EE7"
 
 

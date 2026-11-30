@@ -1,67 +1,67 @@
-"""Test-run plumbing.
-
-- Live OpenRouter tests run only with PIPELINE_LIVE_TESTS=1.
-- With PIPELINE_TEST_RESULTS=1 the run writes pipeline/tests/results/latest.{json,md}
-  (the submission asks for test results as .json/.md).
-"""
+"""Test-run plumbing (docs/TESTING.md):
+- live tests (real models) run only with PIPELINE_LIVE_TESTS=1;
+- every test has exactly one tier (unit, integration, e2e): the file's `pytestmark`, or a
+  per-test override, which wins; a `regression` names its bug;
+- TEST_REQUIRE_TOOLS=1 (CI) turns every skip that isn't a live test into a failure, so a
+  missing tesseract, Chromium, engine binary or classifier model can't hide."""
 from __future__ import annotations
 
-import json
 import os
-import platform
-import time
-from collections import Counter
-from pathlib import Path
 
 import pytest
 
-RESULTS_DIR = Path(__file__).resolve().parent / "results"
-_records: list[dict] = []
+TIERS = ("unit", "integration", "e2e")
+REQUIRE_TOOLS = os.environ.get("TEST_REQUIRE_TOOLS") == "1"
 
 
+@pytest.hookimpl(tryfirst=True)       # before `-m` deselects, so it sees each item's one tier
 def pytest_collection_modifyitems(config, items):
+    bad = []
+    tier_of = {}
+    for item in items:
+        for node in item.listchain():
+            if sum(m.name in TIERS for m in node.own_markers) > 1:
+                bad.append(f"{item.nodeid}: more than one tier on {node.name}")
+        tier_of[item] = next((m.name for m in item.iter_markers() if m.name in TIERS), None)
+        if tier_of[item] is None:
+            bad.append(f"{item.nodeid}: no tier (mark it unit, integration or e2e)")
+        for m in item.iter_markers("regression"):
+            if not m.args or not all(isinstance(a, str) and a.strip() for a in m.args):
+                bad.append(f"{item.nodeid}: regression needs the bug's id, e.g. regression(\"pipeline D25\")")
+    if bad:
+        raise pytest.UsageError("test tagging (docs/TESTING.md):\n  " + "\n  ".join(bad))
+    # The closest tier wins: move file and class tiers down onto each test, so `-m unit` doesn't
+    # also select a test that a per-test mark made integration.
+    for item in items:
+        for node in item.listchain()[:-1]:
+            node.own_markers[:] = [m for m in node.own_markers if m.name not in TIERS]
+        if not any(m.name in TIERS for m in item.own_markers):
+            item.add_marker(tier_of[item])
+
     if os.environ.get("PIPELINE_LIVE_TESTS") == "1":
         return
-    skip = pytest.mark.skip(reason="live OpenRouter test; set PIPELINE_LIVE_TESTS=1")
+    skip = pytest.mark.skip(reason="live model test; set PIPELINE_LIVE_TESTS=1")
     for item in items:
         if "live" in item.keywords:
             item.add_marker(skip)
 
 
-def pytest_runtest_logreport(report):
-    if report.when == "call" or (report.when == "setup" and report.outcome != "passed"):
-        _records.append({
-            "test": report.nodeid,
-            "category": report.nodeid.split("/")[2] if report.nodeid.count("/") >= 3 else "other",
-            "outcome": report.outcome,
-            "seconds": round(report.duration, 3),
-        })
+def _required(report, reason):
+    report.outcome = "failed"
+    report.longrepr = f"skipped, but TEST_REQUIRE_TOOLS=1 needs every tool installed: {reason}"
 
 
-def pytest_sessionfinish(session, exitstatus):
-    if os.environ.get("PIPELINE_TEST_RESULTS") != "1" or not _records:
-        return
-    RESULTS_DIR.mkdir(exist_ok=True)
-    tag = "live" if os.environ.get("PIPELINE_LIVE_TESTS") == "1" else "offline"
-    summary = Counter(r["outcome"] for r in _records)
-    by_cat: dict[str, Counter] = {}
-    for r in _records:
-        by_cat.setdefault(r["category"], Counter())[r["outcome"]] += 1
-    data = {
-        "run": tag,
-        "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "python": platform.python_version(),
-        "summary": dict(summary),
-        "by_category": {k: dict(v) for k, v in sorted(by_cat.items())},
-        "tests": _records,
-    }
-    (RESULTS_DIR / f"{tag}.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
-    lines = [f"# Pipeline test results ({tag})", "", f"Run: {data['when']}, Python {data['python']}", "",
-             "| Category | Passed | Failed | Skipped |", "|---|---|---|---|"]
-    for cat, c in sorted(by_cat.items()):
-        lines.append(f"| {cat} | {c['passed']} | {c['failed']} | {c['skipped']} |")
-    lines += ["", f"**Total:** {summary['passed']} passed, {summary['failed']} failed, {summary['skipped']} skipped", ""]
-    failed = [r for r in _records if r["outcome"] == "failed"]
-    if failed:
-        lines += ["## Failures", ""] + [f"- `{r['test']}`" for r in failed] + [""]
-    (RESULTS_DIR / f"{tag}.md").write_text("\n".join(lines), encoding="utf-8")
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if REQUIRE_TOOLS and report.skipped and not hasattr(report, "wasxfail") and not item.get_closest_marker("live"):
+        _required(report, report.longrepr[-1] if isinstance(report.longrepr, tuple) else report.longrepr)
+    return report
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    report = yield
+    if REQUIRE_TOOLS and report.skipped:
+        _required(report, report.longrepr[-1] if isinstance(report.longrepr, tuple) else report.longrepr)
+    return report

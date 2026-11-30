@@ -9,6 +9,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeWallet
 from pipeline.tests.helpers import ScriptedGateway, chat, make_session
 from pipeline.tests.serve.test_serve import hello, turn
 
+pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D63", "pipeline I48")]
+
 
 @pytest.mark.parametrize("value", ["", "0", "false", "no", "off", " OFF "])
 def test_off_words_install_nothing(monkeypatch, value):
@@ -25,6 +27,7 @@ def test_missing_flowtrace_is_a_warning_not_a_crash(monkeypatch, caplog):
     assert "not installed" in caplog.text
 
 
+@pytest.mark.integration
 def test_dev_mode_turn_works_with_flowtrace_requested_but_missing(monkeypatch):
     monkeypatch.setenv("FLOWTRACE", "1")
     real = importlib.util.find_spec

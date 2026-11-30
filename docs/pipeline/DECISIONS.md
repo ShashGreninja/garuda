@@ -421,3 +421,38 @@ Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 
 - **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D159).
 - **Why.** D75's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
 - **Rejected.** An idempotency key chosen by the agent (a manipulated agent picks a fresh one each time; the hash of what it sends can't be dodged without changing the words, which the gate then grounds again); answering only `pending` and always polling (the common fast case would need two calls).
+
+### D79. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
+
+- `offchain/rates.py`, its 13 tests and `.env.example` (which only set `UNISWAP_API_KEY` for it) are deleted. Nothing called the helper since the engine answers `rate` itself (pipeline D67, policy engine D143), and its tests were outside pytest's `testpaths`, so they never ran. Its limits (INADEQUACIES 12-14) go with it.
+- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `docs/TEST-INDEX.md` and CI runs replace them; `docs/TESTING.md` holds the repo-wide test rules.
+
+### D80. The injection classifier narrows a flagged chunk by halving; OCR no longer breaks a line at a wide gap (`MVP-testing`) (2026-11-30)
+
+- **Recorded late:** the change came in PR #77 (`MVP_fix_1`, commit `1a49b66c`, merged in `47f6703f`) with no decision entry; this entry records it as the code stands.
+- **Classifier (`injection/classifier.py` `_blame`):** a chunk scoring at or above `THRESHOLD` (0.5) is split into two halves and both are scored. If exactly one half scores at or above the threshold, that half is split again, down to one line, which is flagged. If both halves or neither do, the split did not isolate the attack (two attacks, or one that needs context across the split), so the whole current segment is flagged and W is set. `MAX_PICK` (8) and the old leave-one-line-out ranking are gone.
+- **What W means now:** "the classifier could not narrow a flagged chunk to one line": the flagged segment may be anything from 2 to 40 lines. W still blocks at every level (DOCUMENT-SAFETY.md). Before, W meant 8 lines were not enough and the whole 40-line chunk was flagged.
+- **OCR (`ocr/extract.py` `_page_lines`):** a text-layer line is no longer closed when the next character is more than 3 times the text height further along the baseline ("other column"). A line still ends when the direction or the baseline changes or the text jumps back (overprint). Table rows and lines with wide spacing stay one line; text in two columns on the same baseline is now one line (INADEQUACIES 38).
+- **Why (PR #77):** halving takes about two model calls per level instead of one per line, and is not capped at 8 lines. The gap rule split a row with wide spacing, such as an invoice table row, into several lines.
+- **Not protected:** when exactly one half scores high, the lines of the other half are no longer flagged, so a payload that scores high only with context from both halves could leave part of itself unflagged (INADEQUACIES 16).
+
+### D81. The pipeline has two front ends: the `wallet` and the extension's `wallet-host` (`MVP-testing`) (2026-11-30)
+
+- **Correction to D59:** D59 made the wallet TUI the only front end. Since policy engine Extension D162 (merged into MVP with PR #76 and #79), the browser extension's native host `wallet-host` (`policy-engine/bridge/src/bin/wallet-host.rs`) starts the same `python -I -m pipeline.serve` child, through the wallet's own launcher and Landlock sandbox (`wallet/src/helper.rs`, compiled into the host with `#[path]`), and speaks the same PIPELINE-STDIO protocol. Its model settings are its own (`wallet-extension/models.json`, EXTENSION-CAMEL.md).
+- **Nothing changes in the pipeline:** `serve.py` is still the only entry point, and the pipeline can't tell the two front ends apart. The docs that said "the wallet" (PIPELINE-STDIO.md, ARCHITECTURE.md, new/FRONTEND-INTEGRATION.md, ISSUES I37) now name both.
+- **Not yet in the extension:** the panel doesn't send `pasted: true` (the host accepts it), and a `choose` picker is declined (EXTENSION-CAMEL.md "UI handoff").
+
+### D82. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
+
+- **Why:** when PR #50's port and the `rate` work were merged, their policy engine decisions were renumbered (policy engine D139 to D143), but several citations kept the old numbers. Edit-in-place docs (ARCHITECTURE, FEATURES, ISSUES, INADEQUACIES, PIPELINE-OUTPUT, ENGINE-SOCKET) are fixed in place. The append-only entries below keep their text; read them with this table.
+
+| Old citation | Means | Correct |
+|---|---|---|
+| policy engine D136 for `rate` (D67, I14, I26, I51) | `rate` is Live | policy engine D143 |
+| policy engine D137 for retired payees (the "Policy engine D137" entry after D65, I50) | payees are retired | policy engine D140 |
+| policy engine D138 for strikes and `unflag` (D66) | the engine keeps the prompt guard's strikes | policy engine D141 |
+| policy engine D139 for `speedup_limit` and the watchdog (D66) | watchdog off and speed-up limit | policy engine D142 |
+| pipeline D66 for `rate` (I51) | `rate` is Live | pipeline D67 |
+| pipeline D68 for `activity` grounding (ARCHITECTURE.md) | the pipeline emits `activity` | pipeline D72 |
+
+- Policy engine D136 (models in the Preferences card), D137 (words without `/` go to the model), D138 (only what `/help` lists is live) and D139 (executor re-sends) are cited correctly where they mean those.

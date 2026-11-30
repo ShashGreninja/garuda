@@ -57,3 +57,25 @@ pub fn limits(profile: &GasProfile, block_share_pct: u64) -> Limits {
 pub fn calldata_len(k: usize) -> u64 {
     4 + 4 * 32 + 64 * k as u64
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile::{osaka, sepolia};
+    use super::*;
+
+    #[test]
+    fn a_batch_stays_under_the_tx_cap_and_its_block_share() {
+        let cap = TX_GAS_CAP / 100 * 95;
+        // Osaka counts account creation in the tx's gas: the share of a 60M block binds.
+        let l = limits(&osaka(), 25);
+        assert_eq!((l.regular, l.total), (15_000_000, 15_000_000));
+        assert_eq!(limits(&osaka(), 100).regular, cap);
+        // Sepolia meters it as state gas (EIP-8037): only the tx cap binds `regular`.
+        let l = limits(&sepolia(), 25);
+        assert_eq!((l.regular, l.total), (cap, 199_804_689 / 100 * 25));
+        // The share is clamped to 1..=100 %.
+        assert_eq!(limits(&osaka(), 0).total, 600_000);
+        assert_eq!(limits(&osaka(), 500).total, 60_000_000);
+        assert_eq!(l.calldata, TXPOOL_MAX_TX_BYTES - 2048);
+    }
+}

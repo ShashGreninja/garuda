@@ -9,6 +9,8 @@ from pipeline.core.errors import PipelineError
 from pipeline.core.models import ModelGateway
 from pipeline.core.progress import Event, Phase, Status
 
+pytestmark = pytest.mark.unit
+
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["n"],
           "properties": {"n": {"type": "integer"}}}
 
