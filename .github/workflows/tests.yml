@@ -59,6 +59,11 @@ jobs:
             policy-engine
             policy-engine/bridge
       - uses: foundry-rs/foundry-toolchain@v1
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: The pipeline's .venv (for the wallet's e2e test, wallet/src/e2e.rs)
+        run: uv sync --extra cpu
       - name: Workspace (engine, proto, wallet)
         working-directory: policy-engine
         run: |

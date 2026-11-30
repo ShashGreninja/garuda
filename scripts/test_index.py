@@ -162,8 +162,9 @@ def rust_tests() -> list[dict]:
             continue
         lines = text.splitlines()
         in_tests_dir = "/tests/" in rel
-        tier = header(text, "tier") if in_tests_dir else "unit"
-        needs = needs_of(text if in_tests_dir else text[text.find("#[cfg(test)]"):])
+        # In src/ a test is unit by location, unless its file is a test-only module with a header (wallet/src/e2e.rs).
+        tier = header(text, "tier") or (None if in_tests_dir else "unit")
+        needs = needs_of(text[max(text.find("#[cfg(test)]"), 0):] if not in_tests_dir else text)
         for i, ln in enumerate(lines):
             m = re.match(r"\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", ln)
             if not m:

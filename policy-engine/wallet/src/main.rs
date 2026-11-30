@@ -5875,6 +5875,9 @@ fn show_txs(txs: &Value) -> String {
 }
 
 #[cfg(test)]
+mod e2e;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;

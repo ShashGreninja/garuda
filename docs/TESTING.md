@@ -10,7 +10,7 @@ Every automated test has exactly one **tier** (unit, integration or e2e). `regre
 |---|---|---|
 | `unit` | It exercises one module. No child process, network, chain or external tool; fakes and in-memory doubles are fine | `gate/test_release.py`, `#[cfg(test)]` modules in `engine/src/` |
 | `integration` | It joins several modules, or one module with one real external piece: a child process, the real daemon binary, a fake HTTP server, anvil, tesseract, Chromium, forge. It stops short of the full user path | `flows/test_turns.py` (pipeline + fake engine), `engine/tests/daemon.rs` (daemon + anvil), `bridge/tests/native_camel.rs` |
-| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` with a scripted model → the daemon → anvil, ending in a mined transaction or an answered read | none yet; this is the main gap |
+| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` → the daemon → anvil, ending in a mined transaction or an answered read. Only the screen may be left undrawn: the test presses the user's keys through the front end's own handlers | `wallet/src/e2e.rs`: an external agent through the real MCP server, the wallet's agent socket, the sandboxed pipeline, the daemon binary and anvil (no model runs on that path). The typed path still has none: it needs a scripted model |
 | `regression` | It is pinned to a bug that happened, and names it: a DECISIONS id (`D63`, `pipeline D25`), an ISSUES id (`I48`), a pentest id (`BUG-04`) or a PR (`PR #78`). It must fail if the fix is reverted | `devtools/test_install.py` (pipeline D63) |
 | `live` | It needs a real model, a real testnet or the live indexer. Never in CI; run by hand before a PR when the change touches that path | `pipeline/tests/live/`, Rust `#[ignore]` tests |
 
@@ -61,7 +61,7 @@ pytestmark = pytest.mark.unit                 # the file's tier
 def test_chunks_overlap_and_align_to_the_end(): ...
 ```
 
-**Rust.** A test inside `#[cfg(test)]` in `src/` is `unit` by its location. A file under `tests/` starts with its tier: `//! tier: integration` (or `e2e`). A regression test has the comment `// regression: <id>` on the line above `#[test]`. `#[ignore]` means `live`.
+**Rust.** A test inside `#[cfg(test)]` in `src/` is `unit` by its location. A file under `tests/` starts with its tier: `//! tier: integration` (or `e2e`). So does a test-only module in `src/` that must reach a binary's private items (`wallet/src/e2e.rs`, `//! tier: e2e`). A regression test has the comment `// regression: <id>` on the line above `#[test]`. `#[ignore]` means `live`.
 
 **Solidity and JavaScript.** The file starts with `// tier: <tier>`; a regression test has `// regression: <id>` on the line above it.
 
@@ -73,8 +73,9 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 |---|---|---|
 | Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
-| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3` |
+| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync --extra cpu`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
+| E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
 | Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |
 
