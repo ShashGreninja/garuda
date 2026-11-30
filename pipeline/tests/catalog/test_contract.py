@@ -8,6 +8,8 @@ from pipeline.catalog import export
 from pipeline.catalog.intents import MODELS, dump, parse_output
 from pipeline.catalog.spec import INTENTS, render
 
+pytestmark = pytest.mark.unit
+
 TYPED = "0x52908400098527886E0F7030069857D2E4169EE7"
 ROOT = Path(__file__).resolve().parents[3] / "pipeline-outputs"
 VALID = sorted((ROOT / "valid").glob("*.json"))
@@ -138,6 +140,7 @@ def test_status_has_a_requests_section_and_network_url_rules():
             parse_output({**net, "url": url})
 
 
+@pytest.mark.regression("pipeline D65")
 def test_config_is_retired_for_directory():
     assert "config" not in MODELS and "config" not in INTENTS
     with pytest.raises(ValueError):
