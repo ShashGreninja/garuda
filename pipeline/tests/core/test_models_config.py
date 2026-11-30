@@ -10,6 +10,7 @@ from pipeline.core import config
 from pipeline.core import models
 from pipeline.core.config import ModelRef, RoleModels, Settings, ollama_has
 from pipeline.core.errors import PipelineError
+from pipeline.core import jsonparse
 from pipeline.core.jsonparse import extract_object
 from pipeline.core.models import ModelGateway
 from pipeline.core.security.vault import CloudMasker
@@ -403,9 +404,15 @@ def test_property_extract_object_finds_a_json_object_in_any_prose(obj, before, a
 
 
 @pytest.mark.regression("pipeline I56")
-def test_extract_object_treats_too_deep_nesting_as_no_object():
-    deep = '{"a":' + "[" * 100_000 + "]" * 100_000 + "}"
-    assert extract_object(deep) is None
+def test_extract_object_treats_too_deep_nesting_as_no_object(monkeypatch):
+    # Whether json hits RecursionError depends on the machine's stack, so force it to pin the fix.
+    def too_deep(_text):
+        raise RecursionError
+    monkeypatch.setattr(jsonparse.json, "loads", too_deep)
+    assert extract_object('{"a": 1}') is None
+    monkeypatch.undo()
+    out = extract_object('{"a":' + "[" * 100_000 + "]" * 100_000 + "}")  # never raises, parsed or not
+    assert out is None or isinstance(out, dict)
 
 
 def test_tracing_is_forced_off():
