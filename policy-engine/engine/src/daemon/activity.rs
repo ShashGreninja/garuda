@@ -1078,6 +1078,7 @@ mod tests {
     /// An empty page that still has a cursor is `more` with no block to bound the range, as
     /// is a page whose every item is dropped (neither side is the wallet): the stored rows
     /// stay (they used to be deleted from `from` up).
+    // regression: D150
     #[test]
     fn an_empty_page_with_a_cursor_deletes_nothing() {
         let db = Db::new("empty-cursor");
@@ -1109,6 +1110,7 @@ mod tests {
 
     /// The `-32602` fallback is one page of the indexer's defaults (newest first, 100 rows):
     /// it is `more` and only adds, so older stored transfers outside that page stay.
+    // regression: D150
     #[test]
     fn the_fallback_page_is_more_and_deletes_nothing() {
         let db = Db::new("fallback");
@@ -1142,6 +1144,7 @@ mod tests {
     /// A fallback page holds the newest transfers only: once the indexer takes options
     /// again, the next sync starts from where the last contiguous walk got (here, nowhere),
     /// not from the fallback's highest block, so the older transfers are fetched.
+    // regression: D151
     #[test]
     fn a_fallback_page_leaves_the_resume_point_alone() {
         let db = Db::new("fallback-gap");
@@ -1176,6 +1179,7 @@ mod tests {
 
     /// `"kind": "token"` marks a token transfer in a mixed list, and an amount over u64 that
     /// came as a JSON number is kept, not stored as 0.
+    // regression: D151
     #[test]
     fn a_token_kind_and_a_big_number_are_read() {
         let t = &transfers(&json!({"items": [
@@ -1190,6 +1194,7 @@ mod tests {
     }
 
     /// A token that calls itself ETH is never ETH, and an NFT moves no amount: skipped.
+    // regression: D154
     #[test]
     fn a_token_named_eth_is_a_token_and_an_nft_is_skipped() {
         let tok = "0x4444444444444444444444444444444444444444";
@@ -1218,6 +1223,7 @@ mod tests {
     /// The real indexer lists an ETH transfer twice: the transaction, and its EIP-7708
     /// `Transfer` log as a token transfer from 0xff…fe. It is stored once, as ETH; a log with
     /// no transaction item (ETH sent inside a contract call) is ETH too.
+    // regression: D148
     #[test]
     fn an_eip7708_log_is_the_same_eth_transfer() {
         let db = Db::new("7708");

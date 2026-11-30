@@ -595,7 +595,7 @@ mod tests {
         assert!(app.prefs.is_some(), "the card stays open");
 
         // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        // Past the recurring method, watchdog, speed-up limit (D139), reads, provider and model rows.
+        // Past the recurring method, watchdog, speed-up limit (D142), reads, provider and model rows.
         for _ in 0..7 {
             press(&mut app, KeyCode::Down);
         }

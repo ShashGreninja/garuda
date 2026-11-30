@@ -1163,6 +1163,7 @@ mod tests {
         }
     }
 
+    // regression: extension RED-TEAM finding 1
     #[test]
     fn prompts_only_for_the_open_submit() {
         assert!(prompt_allowed(Some("s3"), "s3"));

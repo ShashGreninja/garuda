@@ -194,3 +194,80 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
         other => bail!("unknown intent {other:?}"),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::PayeeRef;
+
+    fn err(intent: &str, rest: &str) -> String {
+        let json = format!(r#"{{"intent":"{intent}"{rest}}}"#);
+        format!("{:#}", parse(intent, &json).unwrap_err())
+    }
+
+    fn read(intent: &str, rest: &str) -> ReadRequest {
+        match parse(intent, &format!(r#"{{"intent":"{intent}"{rest}}}"#)).unwrap() {
+            Request::Read(r) => r,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_read_refuses_what_it_cant_answer() {
+        let wallets = format!(r#","wallets":[{}]"#, vec![r#""w""#; 33].join(","));
+        for (intent, rest, why) in [
+            ("status", r#","sections":["nope"]"#, "is not one of"),
+            ("status", r#","payees":["0x12"]"#, "payees[0]"),
+            ("history", r#","direction":"sideways""#, "direction"),
+            ("history", r#","note":"x""#, "unknown field"),
+            ("insight", r#","sql":"  ""#, "sql is empty"),
+            ("rate", r#","base":"ETH","quote":"eth""#, "both ETH"),
+            ("rate", r#","base":"E$H","quote":"USDC""#, "base"),
+            (
+                "rate",
+                r#","base":"ETH","quote":"USDC","amount":"0""#,
+                "amount",
+            ),
+            ("activity", r#","direction":"both""#, "direction"),
+            ("activity", r#","limit":501"#, "at most 500"),
+            ("activity", &wallets, "at most 32"),
+            ("activity", r#","wallets":["Bad!"]"#, "wallets[0]"),
+            ("activity", r#","counterparty":"0x12""#, "counterparty"),
+            ("activity", r#","since":"last tuesday""#, "since"),
+            ("swap", "", "unknown intent"),
+        ] {
+            let e = err(intent, rest);
+            assert!(e.contains(why), "{intent} {rest}: {e}");
+        }
+    }
+
+    #[test]
+    fn reads_are_normalised_and_defaulted() {
+        assert_eq!(
+            read("activity", r#","since":" 7d ","counterparty":"Rahul""#),
+            ReadRequest::Activity {
+                wallets: vec![],
+                direction: "all".into(),
+                counterparty: Some(PayeeRef::Name("rahul".into())),
+                unsynced: false,
+                since: Some("7d".into()),
+                limit: 0,
+            }
+        );
+        assert_eq!(
+            read("rate", r#","base":" usdc ","quote":"eth","amount":"2.5""#),
+            ReadRequest::Rate {
+                base: "USDC".into(),
+                quote: "ETH".into(),
+                amount: Some("2.5".into()),
+            }
+        );
+        assert_eq!(
+            read("status", ""),
+            ReadRequest::Status {
+                sections: vec![],
+                payees: vec![],
+            }
+        );
+    }
+}

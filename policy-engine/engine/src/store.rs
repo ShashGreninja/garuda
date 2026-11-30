@@ -564,7 +564,7 @@ impl Store {
 pub(crate) mod tests {
     use super::*;
 
-    /// D137: a removed payee is kept as retired; its name can be saved again for another
+    /// D140: a removed payee is kept as retired; its name can be saved again for another
     /// address, a name lookup finds only the active one, and a store from before loads.
     #[test]
     fn retired_payees_are_kept_and_names_can_be_reused() {
