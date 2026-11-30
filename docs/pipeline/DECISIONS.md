@@ -456,3 +456,17 @@ Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 
 | pipeline D68 for `activity` grounding (ARCHITECTURE.md) | the pipeline emits `activity` | pipeline D72 |
 
 - Policy engine D136 (models in the Preferences card), D137 (words without `/` go to the model), D138 (only what `/help` lists is live) and D139 (executor re-sends) are cited correctly where they mean those.
+
+### D83. Classifier chunks are 40 lines that overlap by 10, the last one aligned to the end (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the change came in commit `31bf44c9` (2026-11-14) with no decision entry; this entry records it as the code stands, and supersedes D25's even split.
+- **Choice (`injection/classifier.py` `chunks`):** a document of up to `CHUNK_LINES` (40) lines is one chunk. A longer one is cut into 40-line chunks whose neighbours share `OVERLAP_LINES` (10), and the last chunk is moved back so it ends on the last line: 121 lines give chunks starting at 0, 30, 60 and 81, all 40 long.
+- **Why:** every chunk is full length, so D25's lone short last block (a single row scored 0.83 on its own) can't happen, and a line near a boundary is scored with context on both sides. The model was trained on up to 40 consecutive lines. A flagged chunk is then narrowed by halving (D80).
+- **Test:** `test_chunks_overlap_and_align_to_the_end` (`tests/ingest/test_documents.py`, tagged `regression("pipeline D25")`). D25's results file was deleted with D79.
+
+### D84. A remote planner call that gets HTTP 413 is retried once with a compact prompt (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the retry came in commit `6a9d3612` (2026-11-20) with no decision entry; D74 later changed what the compact catalog keeps.
+- **Choice (`core/models.py` `ModelGateway._call`):** when a remote P-LLM call fails with status 413 (the provider says the request is too large), the gateway rebuilds the system prompt with `pllm.planner.compact_prompt` and sends the same conversation once more. `compact_prompt` keeps the planner's rules, drops the EXAMPLES section and renders the catalog with `render(compact=True)`; the wallet context after the static prefix is kept whole. If the prompt can't be shortened, or the retry fails too, the call fails as before and the role's fallback, if any, applies.
+- **Why:** a request can exceed the provider's size limit when the prompt or the conversation is large (ARCHITECTURE.md, "Remote planner requests"); the worked examples are the part the planner can most easily do without.
+- **Limits:** remote planner calls only; the Q-LLM and local models never retry (D74's limit). Tests: the 413 cases in `tests/core/test_models_config.py`, tagged `regression("pipeline D74")`.

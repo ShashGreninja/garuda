@@ -65,7 +65,7 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 **Solidity and JavaScript.** The file starts with `// tier: <tier>`; a regression test has `// regression: <id>` on the line above it.
 
-**Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing.
+**Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing. A Rust `//! blocks:` line covers the whole file, so in-module tests in a shared file take its block: the agent-socket tests in `wallet/src/main.rs` are indexed under FE-WALLET, not FE-AGENT; the e2e file covers FE-AGENT.
 
 ## Running
 
