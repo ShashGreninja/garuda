@@ -93,7 +93,7 @@ while True:
         else:
             reply(re, {"chat": "segments " + json.dumps([s["kind"] for s in m["segments"]])})
     elif t == "agent":
-        # An external agent's script with the user's words (pipeline D71).
+        # An external agent's script with the user's words (pipeline D75).
         if m["user_text"] == "say no":
             out({"type": "error", "re": m["id"], "code": "E_CANCELLED", "message": "Cancelled. Nothing was sent."})
         elif m["user_text"] == "leak":

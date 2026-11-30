@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decision: pipeline D71. Status: prototype on `MVP_harness_ingiration`.
+Decision: pipeline D75. Status: prototype on `MVP_harness_ingiration`.
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 

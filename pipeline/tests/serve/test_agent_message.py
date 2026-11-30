@@ -1,4 +1,4 @@
-"""The `agent` message (pipeline D71): an external agent's script with the user's own words, run
+"""The `agent` message (pipeline D75): an external agent's script with the user's own words, run
 like a turn without the P-LLM: the interpreter, the gate in its normal mode, one `reply`."""
 import pytest
 

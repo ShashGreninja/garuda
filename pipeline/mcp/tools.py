@@ -1,4 +1,4 @@
-"""What the MCP tools do (pipeline D71).
+"""What the MCP tools do (pipeline D75).
 
 The user types their request into their agent (Claude Code, Codex, Antigravity, ...). The agent
 takes the P-LLM's place: it reads the language and catalog (`wallet_context`), writes a script,

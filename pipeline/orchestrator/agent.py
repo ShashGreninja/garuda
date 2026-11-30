@@ -1,4 +1,4 @@
-"""A script from an external agent (Claude Code, Codex, ...) instead of the P-LLM's (pipeline D71).
+"""A script from an external agent (Claude Code, Codex, ...) instead of the P-LLM's (pipeline D75).
 
 The user types their request into their agent; the agent writes the script and hands it, with
 the user's own words, to the running wallet over MCP (pipeline/mcp, docs/AGENT-INBOX.md). The
