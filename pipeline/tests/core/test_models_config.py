@@ -402,6 +402,12 @@ def test_property_extract_object_finds_a_json_object_in_any_prose(obj, before, a
     assert extract_object(before + json.dumps(obj) + after) == obj
 
 
+@pytest.mark.regression("pipeline I56")
+def test_extract_object_treats_too_deep_nesting_as_no_object():
+    deep = '{"a":' + "[" * 100_000 + "]" * 100_000 + "}"
+    assert extract_object(deep) is None
+
+
 def test_tracing_is_forced_off():
     assert os.environ.get("LANGSMITH_TRACING") == "false"
     assert "LANGSMITH_API_KEY" not in os.environ
