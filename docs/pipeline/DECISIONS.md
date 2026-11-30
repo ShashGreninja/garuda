@@ -388,7 +388,35 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
 - Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.
 
-### D74. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
+### D74. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
+- **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
+- **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
+- **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
+
+### D75. An agent's plan runs in a throwaway session; no web addresses, conditions or `insight` for agents (`MVP_harness_ingiration`) (2026-11-30)
+
+Numbered after `MVP`'s D74: this branch's D71 becomes D75 when the branch is rebased onto `MVP`.
+
+- **Choice.** `run_agent_script` (`orchestrator/agent.py`) runs each plan in `_scratch(session)`: a copy with a fresh vault and no earlier messages, documents, web pages or pastes. Only `released` is set on the wallet's session. Before `ingest`, a web address in `user_text` (the same `find_urls` intake uses) is `E_PLAN_REJECTED`. After the interpreter and before the gate, a result with a condition (`conds`, or a request with a `path`) or an `insight` request is `E_PLAN_REJECTED`.
+- **Why.** D71 ingested `user_text` into the wallet's session: the agent's words stayed in `user_texts` and its addresses in the vault, so a later typed message could be grounded in words the user never typed, and the agent's script got every document the user had attached. A link in `user_text` made the wallet fetch a page the agent chose. A condition's branch showed in the `[{intent, code}]` the agent gets back (one bit per plan, with no card, since reads need none), and an `insight` query can be written to fail on the user's data.
+- **Cost.** An agent can't name an address typed earlier in the wallet's chat (it must be in `user_text`, or saved as a payee), can't read documents or pages, and can't ask conditional or SQL questions; those stay typed requests.
+- **Tests.** `pipeline/tests/serve/test_agent_message.py` (the Phase A section).
+
+### D76. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
+- **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D158), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
+- **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
+
+### D79. `submit_script` answers within 45 s and never sends the same plan twice by accident (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D159).
+- **Why.** D71's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
+- **Rejected.** An idempotency key chosen by the agent (a manipulated agent picks a fresh one each time; the hash of what it sends can't be dodged without changing the words, which the gate then grounds again); answering only `pending` and always polling (the common fast case would need two calls).
+
+### D80. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
 
 - **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.

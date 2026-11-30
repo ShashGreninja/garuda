@@ -25,7 +25,9 @@ REPO=$(cd "$HERE/.." && pwd)
 cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engine -p wallet
 BIN=$HERE/target/release
 # The pipeline the wallet starts as its child, in dev mode: the repo's .venv.
-if command -v uv >/dev/null; then
+if [ "${SKIP_UV_SYNC:-0}" = 1 ]; then
+    : # the environment is already synced (the agent-demo container)
+elif command -v uv >/dev/null; then
     (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
     echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
@@ -116,5 +118,7 @@ echo "open it in another terminal with: less $DEMO/checklist.txt"
 echo "The daemon's log is $DEMO/daemon.log; the pipeline's is pipeline.log in the wallet's"
 echo "session dir (the wallet names it if the pipeline stops). Press Enter to open the wallet."
 read -r _
-"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO"
+# PIPELINE_AGENT_SOCKET set: the wallet also takes scripts from an external agent (pipeline D71).
+"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO" \
+    ${PIPELINE_AGENT_SOCKET:+--agent-socket "$PIPELINE_AGENT_SOCKET"}
 cat "$DEMO/checklist.txt"

@@ -92,5 +92,20 @@ while True:
             sys.exit(3)
         else:
             reply(re, {"chat": "segments " + json.dumps([s["kind"] for s in m["segments"]])})
+    elif t == "agent":
+        # An external agent's script with the user's words (pipeline D71).
+        if m["user_text"] == "say no":
+            out({"type": "error", "re": m["id"], "code": "E_CANCELLED", "message": "Cancelled. Nothing was sent."})
+        elif m["user_text"] == "leak":
+            # A pipeline message quoting a value the agent must never hear.
+            out({"type": "error", "re": m["id"], "code": "E_UNGROUNDED",
+                 "message": "Refused: 0x52908400098527886E0F7030069857D2E4169EE7 from invoice.pdf isn't typed."})
+        elif m["user_text"] == "show my status":
+            reply(m["id"], {"intent": "status", "requested_at": 123,
+                            "meta": {"101": "mcp:" + m["agent_name"], "102": "agent", "105": m["user_text"]}})
+        else:
+            reply(m["id"], {"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": ["0.01"],
+                            "requested_at": 123, "meta": {"101": "mcp:" + m["agent_name"], "102": "agent",
+                                                          "105": m["user_text"]}})
     else:
         out({"type": "error", "re": m.get("id", "x"), "code": "bad_message", "message": t})

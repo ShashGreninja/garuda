@@ -1078,3 +1078,28 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
+### D145. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D71); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
+- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+
+### D157. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+
+Numbered after `MVP`'s D155: this branch's D145 becomes D156 when the branch is rebased onto `MVP`.
+
+- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
+- **Why.** D145 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
+- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
+
+### D158. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** A plan's `agent.key` (pipeline D77) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
+- **Why.** D145 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
+- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
+- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
+
+### D159. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
+- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
+- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).

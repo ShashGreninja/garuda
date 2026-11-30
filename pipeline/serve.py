@@ -2,8 +2,8 @@
 
     .venv/bin/python -I -m pipeline.serve
 
-The wallet starts it, sends `hello`, then one `turn`, `attach`, `safety`, `ping` or `config`
-at a time. A turn's released requests go back as one `reply`; the wallet runs them on the
+The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `safety`, `ping` or
+`config` at a time (`agent`: a script an external agent wrote, with the user's words, D71). A turn's released requests go back as one `reply`; the wallet runs them on the
 engine, so the pipeline never holds `engine.sock`, an engine prompt or a password. Engine
 reads go out as `query` lines (engine/client.py `RelayEngine`); the user is asked through
 `ui` lines (ui.py `RelayUI`).
@@ -31,6 +31,7 @@ from .core.progress import Event, Phase, Status
 from .core.security import logging as safe_logging
 from .devtools import install_flowtrace
 from .engine.client import RelayEngine
+from .orchestrator.agent import AGENT_NAME, MAX_SCRIPT, run_agent_script
 from .orchestrator.graph import build, run_turn
 from .orchestrator.session import Session, make_session
 from .pllm.planner import Planner
@@ -87,6 +88,9 @@ CHECK = {
     "message": lambda v: isinstance(v, str),
     "data": lambda v: True,
     "results": _results,
+    "script": lambda v: isinstance(v, str) and 0 < len(v) <= MAX_SCRIPT,
+    "user_text": lambda v: isinstance(v, str) and 0 < len(v) <= 4000,
+    "agent_name": lambda v: isinstance(v, str) and AGENT_NAME.fullmatch(v) is not None,
 }
 # type -> (required fields, optional fields), besides "type"
 FIELDS = {
@@ -94,6 +98,7 @@ FIELDS = {
     "ready": ({"ready"}, set()),
     "config": ({"id", "config"}, set()),
     "turn": ({"id", "segments"}, {"hint"}),
+    "agent": ({"id", "script", "user_text", "agent_name"}, set()),
     "attach": ({"id", "path"}, {"name"}),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
@@ -333,6 +338,13 @@ class Server:
             return self.send({"type": "reply", "re": rid,
                               "reply": {"chat": self.session.vault.unmask(state.get("reply", ""))}})
         reply, attach = reply_of(state["released"])
+        self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
+
+    def on_agent(self, rid: str, msg: dict) -> None:
+        """An external agent's script with the user's own words (pipeline D71): no P-LLM; the
+        interpreter and the gate as for a turn, answered with a `reply` like a turn."""
+        released = run_agent_script(self.session, msg["script"], msg["user_text"], msg["agent_name"])
+        reply, attach = reply_of(released)
         self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
 
     def on_attach(self, rid: str, msg: dict) -> None:
