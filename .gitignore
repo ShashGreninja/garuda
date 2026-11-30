@@ -21,3 +21,7 @@ pipeline/injection/models/
 node_modules/
 extension/dist/
 .DS_Store
+
+
+security-audit/results
+security-audit/sandbox
