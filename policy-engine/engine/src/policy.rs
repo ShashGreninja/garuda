@@ -127,4 +127,33 @@ pub(crate) mod tests {
         let err = decide(bad, &tx(5, 5, None, None), false).unwrap_err();
         assert!(err.to_string().contains("evaluation error"), "{err}");
     }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+        /// Without the password Cedar never allows a payment over either cap, to the wei,
+        /// and with whole-gwei values it allows every one within both (rounding only denies).
+        #[test]
+        fn no_allow_over_a_cap(
+            amount in 1u128..30_000_000_000_000_000_000,
+            week_extra in 0u128..30_000_000_000_000_000_000,
+            tx_cap in proptest::option::of(0u128..30_000_000_000_000_000_000),
+            weekly_cap in proptest::option::of(0u128..30_000_000_000_000_000_000),
+            whole_gwei in proptest::bool::ANY,
+        ) {
+            let w = |x: u128| U256::from(if whole_gwei { x / 1_000_000_000 * 1_000_000_000 } else { x });
+            let mut t = tx(0, 0, None, None);
+            t.amount_wei = w(amount);
+            t.week_total_wei = t.amount_wei + w(week_extra);
+            t.tx_cap_wei = tx_cap.map(w);
+            t.weekly_cap_wei = weekly_cap.map(w);
+            let within = t.tx_cap_wei.is_none_or(|c| t.amount_wei <= c)
+                && t.weekly_cap_wei.is_none_or(|c| t.week_total_wei <= c);
+            let allowed = allows(&t, false).unwrap();
+            proptest::prop_assert!(!allowed || within);
+            if whole_gwei {
+                proptest::prop_assert_eq!(allowed, within);
+            }
+            proptest::prop_assert_eq!(crate::caps::breaches(&t).is_empty(), within);
+        }
+    }
 }

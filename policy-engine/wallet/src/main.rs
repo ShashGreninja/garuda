@@ -5499,7 +5499,7 @@ mod tests {
         app.engine(ready(false));
         assert!(app.pending.is_empty(), "reads off: nothing asked");
         assert!(!app.strikes.flagged);
-        // A flag the engine kept from an earlier session comes back (D138).
+        // A flag the engine kept from an earlier session comes back (D141).
         let mut flagged = ready(false);
         if let FromEngine::Ready { flagged: f, .. } = &mut flagged {
             *f = true;
@@ -6659,7 +6659,7 @@ code: rpc_failed",
         assert_eq!(slash_prefix("/history 5"), None);
     }
 
-    /// D139: a payment pending for minutes reads as stuck in `/pending`.
+    /// D142: a payment pending for minutes reads as stuck in `/pending`.
     #[test]
     fn pending_rows_mark_the_stuck_ones() {
         let rows = json!([
@@ -6841,6 +6841,9 @@ code: rpc_failed",
         let _ = std::fs::remove_file(&file);
         trace::init_at(file.clone()).expect("a new trace file");
         let (mut app, rx, _engine) = with_fake();
+        // Its own engine line: the trace is process-wide, so without this the assertion below
+        // passed only on lines written by tests running alongside.
+        app.hello();
         pump(&mut app, &rx, |a| a.caps().is_some());
         type_in(&mut app, "confirm it");
         pump(&mut app, &rx, |a| a.ask.is_some());
@@ -7118,7 +7121,7 @@ code: rpc_failed",
         assert_eq!(request["meta"]["201"], 1);
     }
 
-    /// The executor speed is picked on a deposit schedule's card (D136).
+    /// The executor speed is picked on a deposit schedule's card (D139).
     #[test]
     fn the_speed_is_picked_on_the_card_by_key_or_click() {
         let (w, engine) = UnixStream::pair().unwrap();

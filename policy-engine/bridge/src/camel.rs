@@ -595,7 +595,11 @@ fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) 
     send_engine(s, &frame).map_err(anyhow::Error::msg)?;
     s.busy = Some(id.clone());
     s.camel.intents = intents;
-    let show = matches!(intent, "status" | "history" | "activity" | "insight" | "rate").then_some(intent);
+    let show = matches!(
+        intent,
+        "status" | "history" | "activity" | "insight" | "rate"
+    )
+    .then_some(intent);
     to_chrome(&json!({"type":"submitted","re":s.camel.uid,"id":id,"intent":intent,"show":show}));
     Ok(())
 }
