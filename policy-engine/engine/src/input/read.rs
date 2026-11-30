@@ -123,8 +123,8 @@ pub fn parse(intent: &str, json: &str) -> Result<Request> {
                 payee: r.payee,
                 status: r.status,
                 limit: r.limit,
-                direction: r.direction,
                 format: engine_proto::LogFormat::Rows,
+                direction: r.direction,
             })
         }
         "insight" => {

@@ -40,7 +40,7 @@ def compact_prompt(system: str) -> str:
     if not system.startswith(prefix):
         return system
     rules = SYSTEM.partition("\nEXAMPLES\n")[0]
-    return f"{rules}\n\nFields marked ? are optional, [] denotes a list.\n{render(compact=True)}\n\n{system[len(prefix):]}"
+    return f"{rules}\n\n{render(compact=True)}\n\n{system[len(prefix):]}"
 
 
 class PllmOutput(BaseModel):

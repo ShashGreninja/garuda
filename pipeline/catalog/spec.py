@@ -162,16 +162,18 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payee", "payee", "name or <ADDR_n>", required=False),
         FieldSpec("status", "free", "pending, sent, reverted, ...", required=False),
         FieldSpec("limit", "free", "max rows (0 = 20)", required=False),
-        FieldSpec("direction", "free", "in, out, or all", required=False),
+        FieldSpec("direction", "free", "\"out\" (payments, spending), \"in\" (money received), \"all\" (default)", required=False),
     ), 'history(since="7d", tags=["rent"])'),
-    IntentSpec("activity", "read", "live", "Transfers seen by the Ephemery chain indexer, including received transfers.", (
-        FieldSpec("wallets", "payer", "saved wallet names; omit for all", required=False, many=True),
-        FieldSpec("direction", "free", "in, out, or all", required=False),
-        FieldSpec("counterparty", "payee", "saved name or typed address", required=False),
-        FieldSpec("unsynced", "free", "only transfers missing from engine history", required=False),
-        FieldSpec("since", "free", "duration such as 7d or UTC date", required=False),
-        FieldSpec("limit", "free", "at most 500", required=False),
-    ), 'activity(direction="in")'),
+    IntentSpec("activity", "read", "live", "Transfers the chain saw for the user's wallets (Ephemery only): money "
+               "received, payments sent from another app, transfers missing from history. \"Did X pay me\" is "
+               "direction \"in\" with counterparty X; \"not in my history\" is unsynced=True.", (
+        FieldSpec("wallets", "payer", "the user's wallet names; leave it out for all", required=False, many=True),
+        FieldSpec("direction", "free", "\"in\", \"out\" or \"all\" (default)", required=False),
+        FieldSpec("counterparty", "payee", "the other side: a saved payee or wallet name, or <ADDR_n>", required=False),
+        FieldSpec("unsynced", "free", "bool: only transfers the engine's history lacks", required=False),
+        FieldSpec("since", "free", "7d, 24h, 30m, 2w or YYYY-MM-DD", required=False),
+        FieldSpec("limit", "free", "max rows (default 50, at most 500)", required=False),
+    ), 'activity(direction="in", counterparty="rahul")'),
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
@@ -251,20 +253,18 @@ SCHEMA_TYPES = {
 
 
 def render(available_only: bool = True, *, compact: bool = False) -> str:
-    """The catalog as the P-LLM reads it."""
+    """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
+    field docs carry values and units (rate's amount is in the base asset) the planner needs."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
         out.append(f"- {s.name} ({s.kind}){note}: {s.summary}")
-        if compact:
-            out.append("    " + ", ".join(
-                f.name + ("[]" if f.many else "") + ("" if f.required else "?") for f in s.fields))
-            continue
         for f in s.fields:
             opt = "" if f.required else " (optional)"
             lst = " [list]" if f.many else ""
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
-        out.append(f"    e.g. {s.example}")
+        if not compact:
+            out.append(f"    e.g. {s.example}")
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")

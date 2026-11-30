@@ -280,8 +280,8 @@ fn log(month: Option<&str>) -> Query {
         payee: None,
         status: None,
         limit: 0,
-        direction: None,
         format: LogFormat::Rows,
+        direction: None,
     }
 }
 

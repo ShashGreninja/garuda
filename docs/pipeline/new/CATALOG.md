@@ -19,9 +19,9 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 | `request` | action | Live | `action?` (`create`, `mark_paid`, `cancel`); create: `wallet?` (default wallet), `counterparty`, `amount`, `asset?`; mark_paid / cancel: `id` only |
 | `wallet` | action | Live | `action` (`add`), `name` |
 | `status` | read | Live | `sections[]?`, `payees[]?` |
-| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?`, `direction?` |
-| `activity` | read | Live on Ephemery | `wallets[]?`, `direction?`, `counterparty?`, `unsynced?`, `since?`, `limit?` |
+| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?`, `direction?` (`in`/`out`/`all`) |
 | `insight` | read | Live | `sql` (one SELECT) |
+| `activity` | read | Live (Ephemery) | `wallets[]?` (kind `payer`), `direction?`, `counterparty?` (kind `payee`), `unsynced?`, `since?` (`7d` `24h` `30m` `2w` `YYYY-MM-DD`), `limit?` (at most 500) |
 | `rate` | read | Parsed | `base`, `quote`, `amount?` |
 
 "Parsed" intents are validated by the engine and answered `unsupported`; the pipeline emits them today and only the engine changes when they go live.
@@ -42,7 +42,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 - `status.sections` includes `requests`.
 - `mandate`: `revoke` takes no mandates, others need some; `pay_missed` only with `resume`; refs are payees or `#<digits>`.
 - `settings`: one `action`, nothing else (a `password` field is refused). `preferences`: at least one field.
-- `deposit` (`rotate` takes no other field), `tx_control` (`clear_pending` takes no `target`), `network` (`calibrate` takes no `rpc` or `url`), `history`, `insight`, `rate`: as the engine's parsers.
+- `deposit` (`rotate` takes no other field), `tx_control` (`clear_pending` takes no `target`), `network` (`calibrate` takes no `rpc` or `url`), `history`, `insight`, `activity`, `rate`: as the engine's parsers.
 - `meta`: ids `100`-`999`, ≤ 32 entries, scalars or lists of ≤ 16 scalars, strings ≤ 8 KiB, ≤ 32 KiB total.
 - `parse_output()` errors name the path and rule, never the value.
 

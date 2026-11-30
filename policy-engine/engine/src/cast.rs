@@ -149,14 +149,52 @@ fn rpc_override() -> Result<Option<String>> {
 /// `receive` a few thousand more; a payee whose code burns more is refused, because caps
 /// limit the value sent but not the gas the payer pays on top.
 pub const MAX_PAYMENT_GAS: u64 = 100_000;
+/// Most gas a payment to an address with no code may use. A network that prices new state
+/// higher charges for creating the account on its first ETH: Ephemery (2026-11) estimates
+/// 207,391 gas for paying an empty address and 21,000 for one that holds ETH. No code runs, so
+/// the cost is the protocol's, fixed and shown on the card; the ceiling still bounds it.
+pub const MAX_NEW_ACCOUNT_GAS: u64 = 300_000;
 
-pub fn check_payment_gas(gas_units: u64, payee: alloy_primitives::Address) -> Result<()> {
-    if gas_units > MAX_PAYMENT_GAS {
+/// Refuses a payment whose gas suggests the payee's code runs on receipt. On a network that
+/// charges for new accounts (`new_accounts_cost`: Ephemery only, the one seen doing it) an
+/// estimate over [`MAX_PAYMENT_GAS`] reads `has_code`, and an address with no code (an EOA,
+/// not delegated with EIP-7702) may then cost up to [`MAX_NEW_ACCOUNT_GAS`]. Elsewhere the
+/// plain ceiling holds, so the wider one is never there to be used by code deployed (or a
+/// delegation set) between this check and the send.
+pub fn check_payment_gas(
+    gas_units: u64,
+    payee: alloy_primitives::Address,
+    new_accounts_cost: bool,
+    has_code: impl FnOnce() -> Result<bool>,
+) -> Result<()> {
+    if gas_units <= MAX_PAYMENT_GAS {
+        return Ok(());
+    }
+    if !new_accounts_cost {
+        bail!(
+            "refusing: paying {payee} would use {gas_units} gas, over the {MAX_PAYMENT_GAS} allowed for one ETH payment"
+        );
+    }
+    if has_code().context("reading the payee's code")? {
         bail!(
             "refusing: paying {payee} would use {gas_units} gas, over the {MAX_PAYMENT_GAS} allowed for one ETH payment (the payee's code runs on receipt)"
         );
     }
+    if gas_units > MAX_NEW_ACCOUNT_GAS {
+        bail!(
+            "refusing: paying {payee} would use {gas_units} gas, over the {MAX_NEW_ACCOUNT_GAS} allowed for a payment to a new account"
+        );
+    }
     Ok(())
+}
+
+/// Whether `who` has code on `net` (a contract, or an EOA delegated with EIP-7702).
+fn has_code(net: &Network, who: alloy_primitives::Address) -> Result<bool> {
+    let chain = crate::batch::chain::Chain {
+        net,
+        keys: crate::batch::chain::Keys::User,
+    };
+    Ok(!chain.code(who)?.is_empty())
 }
 
 /// Chain-id check, balance, gas estimate and max fee. Errors if funds can't cover amount + gas.
@@ -220,7 +258,9 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
         .with_context(|| format!("estimating gas for a payment to {}", tx.payee_address))?,
         "estimate",
     )?;
-    check_payment_gas(gas_units, tx.payee_address)?;
+    check_payment_gas(gas_units, tx.payee_address, net.name == "ephemery", || {
+        has_code(net, tx.payee_address)
+    })?;
 
     let gas_cost = U256::from(gas_units)
         .checked_mul(gas_price_wei)
@@ -650,9 +690,19 @@ mod tests {
     #[test]
     fn payment_gas_ceiling() {
         let a = alloy_primitives::Address::ZERO;
-        assert!(check_payment_gas(21_000, a).is_ok());
-        assert!(check_payment_gas(MAX_PAYMENT_GAS, a).is_ok());
-        assert!(check_payment_gas(MAX_PAYMENT_GAS + 1, a).is_err());
+        let never = || -> Result<bool> { panic!("code read for a cheap payment") };
+        assert!(check_payment_gas(21_000, a, true, never).is_ok());
+        assert!(check_payment_gas(MAX_PAYMENT_GAS, a, true, never).is_ok());
+        // Code runs on receipt: the plain ceiling.
+        let e = check_payment_gas(MAX_PAYMENT_GAS + 1, a, true, || Ok(true)).unwrap_err();
+        assert!(e.to_string().contains("code runs on receipt"), "{e}");
+        // No code: Ephemery's charge for a new account (paying an empty address, 2026-11).
+        assert!(check_payment_gas(207_391, a, true, || Ok(false)).is_ok());
+        assert!(check_payment_gas(MAX_NEW_ACCOUNT_GAS + 1, a, true, || Ok(false)).is_err());
+        // Unknown is refused.
+        assert!(check_payment_gas(207_391, a, true, || anyhow::bail!("rpc down")).is_err());
+        // Another network: the plain ceiling, without reading the code.
+        assert!(check_payment_gas(207_391, a, false, never).is_err());
     }
 
     #[test]

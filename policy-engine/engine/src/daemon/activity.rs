@@ -1,4 +1,4 @@
-//! Transfers from the Ephemery chain indexer (D112, D114). `sync` stores the transfers into
+//! Transfers from the Ephemery chain indexer (D145, D147). `sync` stores the transfers into
 //! and out of the user's wallets in the history's `chain_transfers` table, including ones the
 //! engine never sent (payments the user received, or sent from another client); `history`,
 //! `insight` and `activity` read them from there. `activity` answers from the stored rows:
@@ -135,8 +135,18 @@ fn hash_of(v: &Value) -> Option<String> {
         .then_some(s)
 }
 
-/// One object as a transfer, if it has a transaction hash and a sender.
+/// One object as a transfer, if it has a transaction hash and a sender. An NFT (ERC-721)
+/// transfer is none: it moves no amount, and stored it would read as 0 of a token.
 fn transfer(o: &serde_json::Map<String, Value>, token_list: bool) -> Option<Transfer> {
+    let kind = field(o, &["kind"]);
+    if kind.and_then(u64_of) == Some(721)
+        || kind
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.contains("721"))
+        || field(o, &["nft_id", "nftId", "token_id", "tokenId"]).is_some()
+    {
+        return None;
+    }
     let hash = field(
         o,
         &[
@@ -212,6 +222,8 @@ fn transfer(o: &serde_json::Map<String, Value>, token_list: bool) -> Option<Tran
             .filter(|_| !native)
             .and_then(Value::as_str)
             .filter(|s| s.len() <= 11 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+            // Anyone can deploy a token called ETH; its transfers must never read as ETH.
+            .filter(|s| !s.eq_ignore_ascii_case("ETH"))
             .map(str::to_string),
         decimals: field(o, &["decimals", "token_decimals", "tokenDecimals"])
             .filter(|_| !native)
@@ -534,6 +546,22 @@ pub fn sync(
     })
 }
 
+/// Refuses `activity` off Ephemery, the only network the indexer serves. Checked before
+/// connecting, so a missing indexer token isn't the reason given on another network.
+pub fn on_ephemery(net: &Network) -> Result<(), Stop> {
+    if net.name == "ephemery" {
+        return Ok(());
+    }
+    Err(Stop {
+        code: "unsupported",
+        message: format!(
+            "chain activity comes from the Ephemery indexer; the active network is {}. Switch with `network ephemery`",
+            net.name
+        ),
+        data: json!({"intent": "activity"}),
+    })
+}
+
 /// The answer to `activity` on `net`: a sync from `ix`, then the stored rows that match.
 pub fn answer(
     ix: &dyn Source,
@@ -542,16 +570,7 @@ pub fn answer(
     db_path: &std::path::Path,
     ask: &Ask,
 ) -> Result<Value, Stop> {
-    if net.name != "ephemery" {
-        return Err(Stop {
-            code: "unsupported",
-            message: format!(
-                "chain activity comes from the Ephemery indexer; the active network is {}. Switch with `network ephemery`",
-                net.name
-            ),
-            data: json!({"intent": "activity"}),
-        });
-    }
+    on_ephemery(net)?;
     let from_time = (ask.since.as_deref())
         .map(|s| since_secs(s, crate::store::now()))
         .transpose()
@@ -1168,6 +1187,21 @@ mod tests {
         assert_eq!(t[0].token, Some(Address::repeat_byte(0x44)));
         assert_eq!(t[1].token, None);
         assert_eq!(t[1].value, U256::from(25_000_000_000_000_000_000u128));
+    }
+
+    /// A token that calls itself ETH is never ETH, and an NFT moves no amount: skipped.
+    #[test]
+    fn a_token_named_eth_is_a_token_and_an_nft_is_skipped() {
+        let tok = "0x4444444444444444444444444444444444444444";
+        let t = &transfers(&json!({"token_transfers": [
+            {"token": tok, "hash": h(1), "from": STRANGER, "to": SAVINGS, "value": "1000",
+             "symbol": "eTh", "decimals": 0, "block": 1},
+            {"token": tok, "hash": h(2), "from": STRANGER, "to": SAVINGS, "kind": 721,
+             "nft_id": "7", "block": 2},
+        ]}))[..];
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].symbol, None);
+        assert_eq!(t[0].token, Some(Address::repeat_byte(0x44)));
     }
 
     #[test]

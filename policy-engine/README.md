@@ -242,6 +242,21 @@ The daemon starts on `--network` (default `sepolia`), and `POLICY_RPC_URL` repla
 
 Any other network name is rejected, so the engine cannot reach mainnet.
 
+### Transfers from the chain indexer (Ephemery)
+
+On Ephemery the engine can list every transfer the chain saw for your wallets, including money they received and payments made from another wallet app. In the wallet, type `/activity` for everything, `/activity in new` for received transfers that aren't in the engine's history, or `/activity in from rahul` to see what rahul sent you. Add `since 7d` or `since 2026-11-01` to see recent transfers only. When an incoming transfer fits an open payment request, the wallet says so, and you still mark the request paid yourself.
+
+The engine also saves these transfers in its history database, in the `chain_transfers` table. Before it answers `history` or a question about your spending, it fetches whatever is new since the last fetch. So `history 7d`, the side panel and a question like "my last 5 transactions" list money you received and payments made from another app next to the wallet's own payments. In the chat those rows start with `[chain]`, and the panel shows them as "in from rahul" or "out to 0x3333…3333". Totals count every payment from your address, including the ones you made with another app. "How much did I spend?", "how much ETH have I received?" and "how many transactions?" are answered from the `all_transfers` view, which holds each transfer once. If the indexer can't be reached, you see what was saved last time.
+
+The data comes from the Ephemery indexer at `https://rpc.tanishq.fyi/apps/indexer/`, which is behind Cloudflare Access. The daemon needs a service token in `CF_ID` and `CF_SECRET`. The indexer's API manual calls them `CF_CLIENT_ID` and `CF_CLIENT_SECRET`, and those names work too. Under systemd, put both lines in `/etc/policy-engine/env` and restart the daemon. With `scripts/demo.sh`, export them before running it. `POLICY_INDEXER_URL` replaces the URL and must be `https://`. On the indexer's own host, `http://127.0.0.1:9301` works too, with no token. With no token or a wrong one, `activity` answers `indexer_unavailable`. Do not commit the token.
+
+The same indexer also answers GraphQL at `https://rpc.tanishq.fyi/apps/graphql/`. To read through it instead of JSON-RPC, set `POLICY_INDEXER_API=graphql` in the daemon's environment. Without it the engine uses JSON-RPC (`jsonrpc`). The GraphQL endpoint takes the same `CF_ID` and `CF_SECRET`. `POLICY_INDEXER_GRAPHQL_URL` replaces its URL, with the same rules as `POLICY_INDEXER_URL`. Both backends store the same ETH transfers. Over GraphQL, a token transfer has no symbol or decimals yet, so it appears as raw units next to the token's address. NFT transfers are skipped on both.
+
+```sh
+export CF_ID=<client id> CF_SECRET=<client secret>
+KEYSTORE=~/.foundry/keystores/savings scripts/demo.sh ephemery
+```
+
 ## Get test ETH
 
 Sepolia faucets are listed in the [eth-clients/sepolia README](https://github.com/eth-clients/sepolia). Some faucets need a login or a minimum balance on another network.

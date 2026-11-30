@@ -159,7 +159,7 @@ pub enum ReadRequest {
         amount: Option<String>,
     },
     /// Transfers into and out of the user's wallets from the Ephemery indexer, including ones
-    /// the history lacks (D112). `direction`: `in`, `out` or `all`; empty `wallets`: all.
+    /// the history lacks (D145). `direction`: `in`, `out` or `all`; empty `wallets`: all.
     Activity {
         wallets: Vec<String>,
         direction: String,

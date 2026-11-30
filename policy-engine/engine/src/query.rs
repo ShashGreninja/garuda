@@ -138,7 +138,7 @@ failed (0/1). A payment this wallet sent is in both tables with the same tx_hash
 SPENDING, RECEIVING AND COUNTS: use the view all_transfers, which has every transfer of the user's \
 addresses once: the payments this wallet made (source 'engine') and, on Ephemery, the chain's \
 transfers this wallet didn't make (source 'chain': money received, and payments made from the same \
-address with another app). Columns: source, chain_id, wallet_name, wallet_address, direction \
+address with another app). A transfer between two of the user's wallets is there once, as 'out'. Columns: source, chain_id, wallet_name, wallet_address, direction \
 ('out' sent, 'in' received, 'self'), tx_hash, counterparty_address, counterparty_name (saved name), \
 counterparty (the saved name, else the address: name or group the other side by it), asset ('ETH' \
 or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds; NULL when the chain \
@@ -218,8 +218,8 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             payee,
             status,
             limit,
-            direction,
             format,
+            direction,
         } => {
             // `in`: money received, which only the chain rows hold (the engine records the
             // payments it makes). `out`: payments, the engine's and the chain's.
@@ -239,6 +239,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 limit: 0,
             };
             let mut f = crate::log::filter(&args, &reader, store::now() as i64)?;
+            // One row more than asked tells an export that there are more.
             let want = if *limit == 0 {
                 20
             } else {
@@ -250,20 +251,27 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             } else {
                 reader.query(&f)?
             };
-            let mut rows: Vec<Value> = mine
-                .into_iter()
-                .map(|r| {
-                    let mut v = serde_json::to_value(r)?;
-                    v["source"] = json!("engine");
-                    Ok(v)
-                })
-                .collect::<Result<_>>()?;
-            rows.extend(chain_log(&reader, &data, chain_id, &f, direction)?);
-            // Newest first across both, then the limit.
-            rows.sort_by_key(|r| std::cmp::Reverse(r["occurredAt"].as_i64().unwrap_or(0)));
-            let more = rows.len() > want as usize;
-            rows.truncate(want as usize);
-            merged_log_answer(rows, *format, more)?
+            if format.is_rows() {
+                let mut rows: Vec<Value> = mine
+                    .into_iter()
+                    .map(|r| {
+                        let mut v = serde_json::to_value(r)?;
+                        v["source"] = json!("engine");
+                        Ok(v)
+                    })
+                    .collect::<Result<_>>()?;
+                rows.extend(chain_log(&reader, &data, chain_id, &f, direction)?);
+                // Newest first across both, then the limit.
+                rows.sort_by_key(|r| std::cmp::Reverse(r["occurredAt"].as_i64().unwrap_or(0)));
+                rows.truncate(want as usize);
+                rows_answer(rows)?
+            } else {
+                // Exports hold the engine's own payments (`log::csv` is their shape).
+                let mut rows = mine;
+                let more = rows.len() > want as usize;
+                rows.truncate(want as usize);
+                log_answer(rows, *format, more)?
+            }
         }
         Query::Tx { hash } => {
             let reader = storage::Reader::open(db_path)?;
@@ -318,32 +326,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
     })
 }
 
-fn merged_log_answer(mut rows: Vec<Value>, format: LogFormat, more: bool) -> Result<Value> {
-    if format == LogFormat::Csv {
-        let typed = rows
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<Vec<storage::TxRow>, _>>()?;
-        return log_answer(typed, format, more);
-    }
-    let mut truncated = more;
-    loop {
-        let value = if format == LogFormat::Rows {
-            json!(rows)
-        } else {
-            json!({"format": "json", "rows": rows.len(), "truncated": truncated, "data": rows})
-        };
-        if rows.is_empty()
-            || serde_json::to_vec(&value)?.len() <= engine_proto::MAX_LINE - 16 * 1024
-        {
-            return Ok(value);
-        }
-        rows.truncate(rows.len() * 9 / 10);
-        truncated = true;
-    }
-}
-
-/// Stored chain transfers the engine's own history lacks (D114), as history rows: the same
+/// Stored chain transfers the engine's own history lacks (D147), as history rows: the same
 /// keys `query log` rows have, plus `source: "chain"`, `direction`, `counterpartyName` and
 /// `counterpartyAddress`. Left out when the filter needs what only the engine records (tags,
 /// a status other than `confirmed` or `reverted`); `payee` matches the other side by saved
@@ -358,7 +341,7 @@ fn chain_log(
     if !f.tags.is_empty() {
         return Ok(vec![]);
     }
-    // A chain transfer is `confirmed` or, when it failed, `reverted` (D117); no other status
+    // A chain transfer is `confirmed` or, when it failed, `reverted` (D150); no other status
     // (pending, sent, abandoned, dropped) is one the chain reports.
     let failed = match f.status.as_deref() {
         None => None,
@@ -822,6 +805,22 @@ fn caps(
 /// A `log` answer that fits one line on the socket (`MAX_LINE`, with room for the `done`
 /// around it): rows as a JSON array, or an export envelope (`LogFormat`, D132). Rows that
 /// don't fit are dropped from the oldest end; an export says so in `truncated`.
+/// Rows that fit one line; newest first, so the oldest go.
+fn rows_answer(mut rows: Vec<Value>) -> Result<Value> {
+    const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
+    loop {
+        let v = Value::Array(rows);
+        if v.as_array().is_some_and(Vec::is_empty) || serde_json::to_vec(&v)?.len() <= BUDGET {
+            return Ok(v);
+        }
+        let Value::Array(mut r) = v else {
+            unreachable!()
+        };
+        r.truncate(r.len() * 9 / 10);
+        rows = r;
+    }
+}
+
 fn log_answer(mut rows: Vec<storage::TxRow>, format: LogFormat, more: bool) -> Result<Value> {
     const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
     let mut truncated = more;

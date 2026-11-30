@@ -138,7 +138,7 @@ The API requires a `swapper` field even for a quote. Quote-only callers do not p
 Remote planner calls to Groq request at most 2048 output tokens to reduce their
 token budget. A request can still exceed the provider's limit when its prompt or
 conversation is large, and a longer answer can be truncated. On HTTP 413 the
-remote planner retries once with a shorter catalog and without the worked
-examples. The retry keeps the planner rules, wallet context, conversation,
+remote planner retries once without the worked examples: the system prompt's
+EXAMPLES and each intent's `e.g.` line go, every field description stays (D74). The retry keeps the planner rules, wallet context, conversation,
 current message and output schema. If it fails, normal fallback handling applies.
 

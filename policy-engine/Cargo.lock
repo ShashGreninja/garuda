@@ -3995,6 +3995,7 @@ dependencies = [
 name = "wallet"
 version = "0.1.0"
 dependencies = [
+ "alloy-primitives",
  "anyhow",
  "base64 0.22.1",
  "engine-proto",
