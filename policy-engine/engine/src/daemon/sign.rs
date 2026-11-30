@@ -564,7 +564,7 @@ mod tests {
     }
 
     /// A keystore made by `cast wallet new`, if Foundry is installed (the anvil tests need
-    /// it anyway). Skipped quietly otherwise.
+    /// it anyway). Skipped otherwise, unless `TEST_REQUIRE_TOOLS=1` (CI).
     #[test]
     fn decrypts_a_foundry_keystore() {
         let dir = std::env::temp_dir().join(format!("pe-sign-{}", std::process::id()));
@@ -576,6 +576,10 @@ mod tests {
             .args(["--unsafe-password", "correct horse"])
             .output()
         else {
+            assert!(
+                std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+                "cast is missing"
+            );
             return;
         };
         assert!(out.status.success());
@@ -676,6 +680,7 @@ mod tests {
 
     /// BUG-01: a client's keystore sets scrypt's memory; anything over the bound is refused
     /// before scrypt runs (128 GiB here would abort the daemon).
+    // regression: D90 BUG-01
     #[test]
     fn scrypt_memory_is_bounded_before_it_runs() {
         let ks = |n: u64, r: u32, p: u32| {

@@ -1491,6 +1491,7 @@ mod tests {
         assert_eq!(worst_week(Every::Monthly, 12, 0), 1);
     }
 
+    // regression: D107 BUG-01
     #[test]
     fn the_worst_week_counts_the_cycles_a_run_pays_early() {
         // BUG-01: a daily mandate with align 31 pays 32 cycles in one run, plus the rest of

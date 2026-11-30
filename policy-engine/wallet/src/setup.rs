@@ -118,3 +118,48 @@ impl App {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+
+    #[test]
+    fn a_bad_file_is_set_aside_and_nothing_runs_until_models_are_saved() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.models_start(None);
+        assert!(app.models.dir.is_none());
+        assert!(
+            app.log
+                .iter()
+                .any(|(w, t)| *w == Who::Error && t.contains("won't be saved"))
+        );
+
+        let dir = std::env::temp_dir().join(format!("wallet-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("models.json"), "{not json").unwrap();
+        app.models_start(Some(dir.clone()));
+        assert!(app.models.bad);
+        assert_eq!(app.models.ready(), Err("not picked yet".into()));
+        assert!(
+            app.log
+                .iter()
+                .any(|(w, t)| *w == Who::Error && t.contains("models.json.bad"))
+        );
+
+        app.save_models().unwrap();
+        assert!(!app.models.bad && app.models.ready().is_ok());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("models.json.bad")).unwrap(),
+            "{not json"
+        );
+        // What was saved loads at the next start.
+        app.models_start(Some(dir.clone()));
+        assert!(app.models.saved && !app.models.bad);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
