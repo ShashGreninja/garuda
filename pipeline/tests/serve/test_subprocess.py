@@ -8,6 +8,8 @@ import pytest
 
 from pipeline.serve import MAX_LINE
 
+pytestmark = [pytest.mark.integration, pytest.mark.block("PL-SERVE")]
+
 
 @pytest.fixture
 def child(tmp_path):

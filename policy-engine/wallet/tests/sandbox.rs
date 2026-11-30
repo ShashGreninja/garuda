@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: FE-SANDBOX
+//!
 //! The pipeline child's trampoline (`wallet --sandbox-exec`, helper.rs): under Landlock the
 //! program it runs reads only the trees it was given. Skipped where the kernel has none.
 
@@ -33,6 +36,10 @@ fn cat(allowed: &Path, file: &Path) -> bool {
 #[test]
 fn a_sandboxed_child_reads_only_what_it_was_given() {
     if !landlock() {
+        assert!(
+            std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+            "this kernel has no Landlock"
+        );
         eprintln!("skipped: this kernel has no Landlock");
         return;
     }

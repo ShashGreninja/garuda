@@ -687,6 +687,7 @@ mod tests {
         assert!(rpc_url(&format!("https://{}", "a".repeat(MAX_URL))).is_err());
     }
 
+    // regression: D149, D154
     #[test]
     fn payment_gas_ceiling() {
         let a = alloy_primitives::Address::ZERO;

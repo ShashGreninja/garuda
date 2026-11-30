@@ -6,6 +6,8 @@ from pipeline.core.security.vault import Vault
 from pipeline.tests.gate.test_release import INVOICE, TYPED, release
 from pipeline.ui import ScriptedUI
 
+pytestmark = pytest.mark.unit
+
 IF_ELSE = ('if read_balance() > 1:\n    pay(payees=["rahul"], amounts=["0.5"])\n'
            'else:\n    pay(payees=["parth"], amounts=["0.01"])\nstatus(sections=["wallets"])')
 

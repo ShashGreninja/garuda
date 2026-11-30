@@ -1,5 +1,9 @@
 """The P-LLM prompt keeps the rule that a bare "fetch $web1" is a chat, not a program with no request."""
+import pytest
+
 from pipeline.pllm.planner import SYSTEM
+
+pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D62"), pytest.mark.block("PL-PLLM")]
 
 
 def test_a_fetch_only_message_is_taught_as_chat():

@@ -27,7 +27,7 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, inprocess_runner
 from pipeline.ui import ScriptedUI
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.integration, pytest.mark.live]
 GOOD = "0x8888888888888888888888888888888888888888"
 
 

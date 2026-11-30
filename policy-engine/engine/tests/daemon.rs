@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND, PE-BATCH, PE-HIST, PE-RESOLVE
+//!
 //! f03_engine_refactor. The daemon end to end on `anvil`, driven over its socket the way the
 //! wallet drives it: set the policy password, add a wallet from a keystore, allow reads,
 //! propose a payee, pay (the keystore password approves), go over a cap, decline; tags, log
@@ -358,6 +361,7 @@ fn pay(amount: &str) -> Value {
     json!({"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": [amount]})
 }
 
+// regression: D90 BUG-04 BUG-06 BUG-10 BUG-12, D107 BUG-03 BUG-04, I42
 #[test]
 fn daemon_end_to_end() {
     let home = TempDir(std::env::temp_dir().join(format!("pe-daemon-{}", std::process::id())));
@@ -977,7 +981,7 @@ fn daemon_end_to_end() {
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
     let m = c.answer(&p, secret(KEYSTORE_PASSWORD));
-    // Not asked, but not silent either (D139): the answer says it is stuck and why.
+    // Not asked, but not silent either (D142): the answer says it is stuck and why.
     if let FromEngine::Done { message, .. } = &m {
         assert!(
             message.contains("The watchdog is off") && message.contains("is stuck"),
@@ -1271,7 +1275,7 @@ fn daemon_end_to_end() {
     autopay(&mut c, &url, &home.0, payer);
 }
 
-/// D138: the engine counts the client's strikes; three flag the session, `ready` says so on
+/// D141: the engine counts the client's strikes; three flag the session, `ready` says so on
 /// every connect, and only `settings` `unflag`, with the policy password, clears it early.
 fn guard_flag(c: &mut Client) {
     let ready = |c: &mut Client| {
@@ -1306,7 +1310,7 @@ fn guard_flag(c: &mut Client) {
     assert!(ok);
 }
 
-/// D137: removing a payee retires it. Its name is no longer paid, a payment to its address
+/// D140: removing a payee retires it. Its name is no longer paid, a payment to its address
 /// is flagged on the card, and saving its address again says whose it was.
 fn retired_payees(c: &mut Client) {
     let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
@@ -1719,7 +1723,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
         c.answer_only(card, secret(KEYSTORE_PASSWORD));
         wait_for(&|p| p.contains("\"hash\""));
         // Just over the highest max fee in the pool, as a real spike would be: a speed-up
-        // then needs about 3x its first fee, inside the default limit (normal, 4x, D139).
+        // then needs about 3x its first fee, inside the default limit (normal, 4x, D142).
         let pool = cast(&["rpc", "txpool_content", "--rpc-url", url]);
         let top = (pool.split("\"maxFeePerGas\":\"0x").skip(1))
             .filter_map(|s| u128::from_str_radix(s.split('"').next()?, 16).ok())
@@ -1874,7 +1878,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     // `"stuck"` with one pending payment goes straight to its card (D135).
     let speed_up =
         |target: &str| json!({"intent": "tx_control", "action": "speed_up", "target": target});
-    // The speed-up limit (D139): economy (2x) is under what this spike needs, so the speed-up
+    // The speed-up limit (D142): economy (2x) is under what this spike needs, so the speed-up
     // is refused before any card; a cancel is never capped. Lowering it asks no password,
     // raising it back does.
     let limit = |l: &str| json!({"intent": "preferences", "speedup_limit": l});
@@ -1934,7 +1938,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let mut stopped = Vec::new();
     for n in 0..2 {
         let p = c.submit(pay1());
-        // The second would queue behind the first: its card says so (D139).
+        // The second would queue behind the first: its card says so (D142).
         let notes = card_notes(&p);
         assert_eq!(
             notes
@@ -2482,7 +2486,7 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
     ] {
         assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
     }
-    // The card offers a speed (D136); the user picks Express on it.
+    // The card offers a speed (D139); the user picks Express on it.
     assert!(
         matches!(prompt(&p), Prompt::Approve { card, .. } if card.speed.as_deref() == Some("normal"))
     );

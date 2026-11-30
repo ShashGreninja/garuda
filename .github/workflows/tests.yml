@@ -1,0 +1,90 @@
+# Every offline tier (docs/TESTING.md). Live tests never run here. TEST_REQUIRE_TOOLS=1: a test whose tool is
+# missing fails instead of skipping, so a green run means it really ran.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, "MVP*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TEST_REQUIRE_TOOLS: "1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: policy-engine
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - run: uv sync --extra cpu
+      - run: uv run playwright install --with-deps chromium
+      - name: Cache the injection classifier
+        uses: actions/cache@v4
+        with:
+          path: pipeline/injection/models
+          key: injection-model-${{ hashFiles('pipeline/injection/download.py') }}
+      - run: uv run python -m pipeline.injection.download
+      - name: Build the policy-engine binary (for engine/test_real_engine.py)
+        run: cargo build -p policy-engine
+        working-directory: policy-engine
+      - run: uv run pytest -rs
+      - run: uv run scripts/test_index.py --check
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            policy-engine
+            policy-engine/bridge
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Workspace (engine, proto, wallet)
+        working-directory: policy-engine
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Bridge (its own workspace)
+        working-directory: policy-engine
+        run: |
+          cargo fmt --all --check --manifest-path bridge/Cargo.toml
+          cargo clippy --manifest-path bridge/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path bridge/Cargo.toml
+
+  forge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: forge test
+        working-directory: policy-engine/contracts
+
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test extension/tests/*.test.js

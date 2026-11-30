@@ -1,5 +1,9 @@
 """The interpreter really runs as a separate process and returns only JSON."""
+import pytest
+
 from pipeline.interpreter.job import run_subprocess
+
+pytestmark = pytest.mark.integration
 
 
 def test_runs_in_a_child_process():

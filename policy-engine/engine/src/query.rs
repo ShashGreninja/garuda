@@ -967,6 +967,7 @@ mod tests {
     }
 
     /// BUG-04 (second pentest): SQL reads request metadata only through the `user` view.
+    // regression: D107 BUG-04
     #[test]
     fn sql_never_returns_derived_meta() {
         let dir = std::env::temp_dir().join(format!("pe-query-{}-meta", std::process::id()));
@@ -1002,6 +1003,7 @@ mod tests {
     }
 
     /// BUG-07: a read that names no column is a read of the table.
+    // regression: D90 BUG-07
     #[test]
     fn count_star_reads_only_the_allowed_tables() {
         let c = conn("star");
@@ -1022,6 +1024,7 @@ mod tests {
     }
 
     /// BUG-02: no value or answer grows past its bound, however it is built.
+    // regression: D90 BUG-02
     #[test]
     fn big_values_and_answers_are_bounded() {
         let c = conn("big");

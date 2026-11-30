@@ -6,6 +6,8 @@ from pipeline.interpreter.schema_types import SchemaSpec
 from pipeline.qllm.extractor import Extractor
 from pipeline.tests.helpers import ScriptedGateway, records
 
+pytestmark = pytest.mark.unit
+
 A = "0x8888888888888888888888888888888888888888"
 TEXT = f"Invoice 42\nPay to wallet: {A}\nAmount due: 0.5 ETH\nDue 2026-12-01"
 SPEC = SchemaSpec.model_validate({"description": "the payment", "fields": {
