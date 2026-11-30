@@ -2,7 +2,7 @@
 # The whole wallet, seeded and ready to try, as your own user: no root, no sudo, no packages.
 #
 #   scripts/demo.sh                         # local anvil: a fresh keystore with 100 test ETH,
-#                                           # payees, tags and a payment history
+#                                           # and 500 test USDT, payees, tags and a payment history
 #   KEYSTORE=~/.foundry/keystores/me scripts/demo.sh sepolia
 #                                           # Sepolia: payees and tags, then one real
 #                                           # 0.0001 ETH payment to rahul (the PR's testnet check)
@@ -11,7 +11,8 @@
 #
 # Seeds `savings`, payees rahul (tx cap 0.5, weekly 1), anshika (0.2, 0.4), parth (0.05, 0.1) and
 # kabir (0.1, 0.5), tags rent/food/travel/gifts/utilities/subscriptions with rahul linked to rent
-# and parth to food, through the socket (scripts/seed.py). On anvil also about 20 payments: single
+# and parth to food, kabir's USDT caps (25 per payment, 100 a week), through the socket
+# (scripts/seed.py). On anvil also about 20 payments: single
 # and batched, one over a cap with the policy password, one to an unsaved address, a weekly
 # mandate for anshika and a daily deposit schedule for kabir whose first payment is made.
 # RAHUL, ANSHIKA, PARTH, KABIR and STRANGER override the addresses (default: anvil's dev
@@ -59,6 +60,12 @@ if [ "$NET" = anvil ]; then
     CODE=$(cd "$HERE/contracts" && forge inspect MockUSDC deployedBytecode)
     cast rpc anvil_setCode "$USDC" "$CODE" --rpc-url http://127.0.0.1:8545 >/dev/null
     cast send "$USDC" "mint(address,uint256)" "$ADDRESS" 1000000000         --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --unlocked         --rpc-url http://127.0.0.1:8545 >/dev/null
+    # Test USDT (D141): TestUSDT's runtime at the address the engine pins for anvil
+    # (cast::USDT_ANVIL), then 500 USDT minted to the demo wallet by anvil's unlocked dev account 0.
+    USDT=0x8e73cdddF734E804a63042b33004584dB1f7596F
+    cast rpc anvil_setCode "$USDT" "$(cat "$HERE/contracts/bytecode/TestUSDT.runtime.hex")" --rpc-url http://127.0.0.1:8545 >/dev/null
+    cast send "$USDT" "mint(address,uint256)" "$ADDRESS" 500000000 --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
+        --unlocked --rpc-url http://127.0.0.1:8545 >/dev/null
 else
     : "${KEYSTORE:?set KEYSTORE to a Foundry keystore funded on $NET, e.g. ~/.foundry/keystores/me}"
     [ -f "$KEYSTORE" ] || { echo "No keystore at $KEYSTORE" >&2; exit 1; }
@@ -90,7 +97,13 @@ qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth o
  5. /pay parth 0.06                 over both of parth's caps: the policy password is asked
  6. /link rahul to food             a confirm, no password;  /unlink rahul
  7. /pay rahul 5 usdc               USDC (D140): the card shows USDC and its own caps, gas in ETH
-    /balance                        the wallet's ETH and USDC
+    /balance                        the wallet's ETH, USDC and USDT
+    /pay kabir 20 usdt tag food     a USDT payment (D141): the card is in USDT, gas in ETH, and
+                                    kabir's USDT caps (25, 100 a week) apply, never his ETH ones
+    /pay kabir 30 usdt              over his 25 USDT cap: the policy password
+    /pay rahul 1 usdt and parth 2 usdt   one transfer each, no batching prompt
+    /request 5 usdt from parth      an EIP-681 link to the token's transfer
+    pay kabir 20 dollars in usdt for dinner     the same through the pipeline
     /swap 0.1 eth to usdc           not supported yet (declared);  /rate eth usdc  likewise
  8. /status & pay rahul 0.01 & swap 0.1 eth to usdc
                                     three separate requests from one prompt (meta 200-202)

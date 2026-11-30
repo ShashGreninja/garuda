@@ -55,6 +55,26 @@ def test_payment_end_to_end(daemon):
     assert [q["what"] for q in daemon.queries] == ["context", "schema"]
 
 
+def test_usdt_dinner_end_to_end(daemon):
+    """"pay alice 20 dollars in usdt for dinner": the model is told USDT exists here, and the
+    request the wallet gets is one USDT payment tagged by the model's suggestion (D136)."""
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('pay(payees=["alice"], amounts=["20"], assets=["USDT"], tags=["food"])'))
+    state = run_turn(graph, s, "pay alice 20 dollars in usdt for dinner")
+    assert not state.get("error"), state.get("error")
+    assert "assets on this network: ETH, USDT" in g.calls[0]["system"]
+    [req] = sent(state)
+    assert (req["payees"], req["amounts"], req["assets"], req["tags"]) == (["alice"], ["20"], ["USDT"], ["food"])
+    assert not s.ui.asked, "every value was typed: nothing to confirm"
+
+
+def test_usdt_the_user_never_named_is_refused(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('pay(payees=["alice"], amounts=["20"], assets=["USDT"])'))
+    state = run_turn(graph, s, "pay alice 20 dollars")
+    assert state["error"]["code"] == "E_UNGROUNDED" and not sent(state)
+
+
 def test_typed_address_never_reaches_a_model(daemon):
     addr = "0x52908400098527886E0F7030069857D2E4169EE7"
     g, s, graph = setup(daemon)

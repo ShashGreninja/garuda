@@ -11,5 +11,8 @@ when {
    (if resource has weeklyCapGwei then context.weekTotal <= resource.weeklyCapGwei else true)) ||
   (context.asset == "USDC" &&
    (if resource has usdcTxCap then context.amount <= resource.usdcTxCap else true) &&
-   (if resource has usdcWeeklyCap then context.weekTotal <= resource.usdcWeeklyCap else true))
+   (if resource has usdcWeeklyCap then context.weekTotal <= resource.usdcWeeklyCap else true)) ||
+  (context.asset == "USDT" &&
+   (if resource has usdtTxCap then context.amount <= resource.usdtTxCap else true) &&
+   (if resource has usdtWeeklyCap then context.weekTotal <= resource.usdtWeeklyCap else true))
 };

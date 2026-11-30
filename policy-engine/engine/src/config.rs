@@ -12,42 +12,47 @@ use crate::admin::loosens;
 use crate::input::fmt_eth;
 use crate::store::TokenCaps;
 use crate::store::{Data, Payee};
-use crate::types::{Asset, USDC};
+use crate::types::{Asset, TOKENS, Token, USDC, USDT};
 use crate::types::{DirectoryChange, DirectoryRequest, PayeeRef};
 
 fn cap(c: Option<U256>) -> String {
     c.map_or_else(|| "none".into(), |w| format!("{} ETH", fmt_eth(w)))
 }
 
-fn usdc_cap(c: Option<U256>) -> String {
-    c.map_or_else(|| "none".into(), |u| Asset::Token(&USDC).show(u))
+fn token_cap(t: &'static Token, c: Option<U256>) -> String {
+    c.map_or_else(|| "none".into(), |u| Asset::Token(t).show(u))
 }
 
-/// Each cap kind is set in ETH and in USDC, or in neither (D140): a payee capped in one
-/// asset and not the other would be uncapped in that one.
+/// Each cap kind is set in ETH and in every token, or in none of them (D140, D141): a payee
+/// capped in one asset and not another would be uncapped in that one.
 fn check_pairs(p: &Payee) -> Result<()> {
-    let (usdc_tx, usdc_weekly) = p.caps(Asset::Token(&USDC));
-    if p.tx_cap_wei.is_some() != usdc_tx.is_some() {
-        bail!(
-            "\"{}\" would have a per-payment cap in only one of ETH and USDC; set or remove both (tx_cap and usdc_tx_cap)",
-            p.name
-        );
-    }
-    if p.weekly_cap_wei.is_some() != usdc_weekly.is_some() {
-        bail!(
-            "\"{}\" would have a weekly cap in only one of ETH and USDC; set or remove both (weekly_cap and usdc_weekly_cap)",
-            p.name
-        );
+    for t in TOKENS {
+        let (tx, weekly) = p.caps(Asset::Token(t));
+        let lower = t.symbol.to_ascii_lowercase();
+        if p.tx_cap_wei.is_some() != tx.is_some() {
+            bail!(
+                "\"{}\" would have a per-payment cap in ETH or {} but not both; set or remove them together (tx_cap and {lower}_tx_cap)",
+                p.name,
+                t.symbol
+            );
+        }
+        if p.weekly_cap_wei.is_some() != weekly.is_some() {
+            bail!(
+                "\"{}\" would have a weekly cap in ETH or {} but not both; set or remove them together (weekly_cap and {lower}_weekly_cap)",
+                p.name,
+                t.symbol
+            );
+        }
     }
     Ok(())
 }
 
-fn set_usdc(p: &mut Payee, tx: Option<U256>, weekly: Option<U256>) {
+fn set_token(p: &mut Payee, t: &'static Token, tx: Option<U256>, weekly: Option<U256>) {
     if tx.is_none() && weekly.is_none() {
-        p.token_caps.remove(USDC.symbol);
+        p.token_caps.remove(t.symbol);
     } else {
         p.token_caps
-            .insert(USDC.symbol.into(), TokenCaps { tx, weekly });
+            .insert(t.symbol.into(), TokenCaps { tx, weekly });
     }
 }
 
@@ -93,6 +98,8 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                 ens,
                 usdc_tx_cap,
                 usdc_weekly_cap,
+                usdt_tx_cap,
+                usdt_weekly_cap,
             } => {
                 let mut p = Payee {
                     name: name.clone(),
@@ -102,7 +109,8 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                     ens: ens.clone(),
                     token_caps: Default::default(),
                 };
-                set_usdc(&mut p, *usdc_tx_cap, *usdc_weekly_cap);
+                set_token(&mut p, &USDC, *usdc_tx_cap, *usdc_weekly_cap);
+                set_token(&mut p, &USDT, *usdt_tx_cap, *usdt_weekly_cap);
                 check_pairs(&p)?;
                 new.add_payee(p)?;
                 let from = ens
@@ -111,11 +119,13 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                     .unwrap_or_default();
                 (
                     format!(
-                        "Add payee \"{name}\" = {address}{from}, per-tx cap {} / {}, weekly cap {} / {}",
+                        "Add payee \"{name}\" = {address}{from}, per-tx cap {} / {} / {}, weekly cap {} / {} / {}",
                         cap(*tx_cap_wei),
-                        usdc_cap(*usdc_tx_cap),
+                        token_cap(&USDC, *usdc_tx_cap),
+                        token_cap(&USDT, *usdt_tx_cap),
                         cap(*weekly_cap_wei),
-                        usdc_cap(*usdc_weekly_cap)
+                        token_cap(&USDC, *usdc_weekly_cap),
+                        token_cap(&USDT, *usdt_weekly_cap)
                     ),
                     true,
                 )
@@ -129,20 +139,15 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                 weekly_cap_wei,
                 usdc_tx_cap,
                 usdc_weekly_cap,
+                usdt_tx_cap,
+                usdt_weekly_cap,
             } => {
                 let p = (new.payees.iter_mut())
                     .find(|p| &p.name == name)
                     .ok_or_else(|| anyhow!("no payee called \"{name}\""))?;
                 let (old_tx, old_weekly) = (p.tx_cap_wei, p.weekly_cap_wei);
-                let (old_utx, old_uweekly) = p.caps(Asset::Token(&USDC));
                 p.tx_cap_wei = tx_cap_wei.unwrap_or(old_tx);
                 p.weekly_cap_wei = weekly_cap_wei.unwrap_or(old_weekly);
-                let (utx, uweekly) = (
-                    usdc_tx_cap.unwrap_or(old_utx),
-                    usdc_weekly_cap.unwrap_or(old_uweekly),
-                );
-                set_usdc(p, utx, uweekly);
-                check_pairs(p)?;
                 let mut text = format!(
                     "\"{name}\": per-tx cap {} -> {}, weekly cap {} -> {}",
                     cap(old_tx),
@@ -150,29 +155,38 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                     cap(old_weekly),
                     cap(p.weekly_cap_wei)
                 );
-                if (old_utx, old_uweekly) != (utx, uweekly) {
-                    text += &format!(
-                        "; USDC per-tx cap {} -> {}, weekly cap {} -> {}",
-                        usdc_cap(old_utx),
-                        usdc_cap(utx),
-                        usdc_cap(old_uweekly),
-                        usdc_cap(uweekly)
-                    );
+                let mut loosened =
+                    loosens(old_tx, p.tx_cap_wei) || loosens(old_weekly, p.weekly_cap_wei);
+                for (t, tx, weekly) in [
+                    (&USDC, usdc_tx_cap, usdc_weekly_cap),
+                    (&USDT, usdt_tx_cap, usdt_weekly_cap),
+                ] {
+                    let (old_ttx, old_tweekly) = p.caps(Asset::Token(t));
+                    let (ttx, tweekly) = (tx.unwrap_or(old_ttx), weekly.unwrap_or(old_tweekly));
+                    set_token(p, t, ttx, tweekly);
+                    if (old_ttx, old_tweekly) != (ttx, tweekly) {
+                        text += &format!(
+                            "; {} per-tx cap {} -> {}, weekly cap {} -> {}",
+                            t.symbol,
+                            token_cap(t, old_ttx),
+                            token_cap(t, ttx),
+                            token_cap(t, old_tweekly),
+                            token_cap(t, tweekly)
+                        );
+                    }
+                    loosened |= loosens(old_ttx, ttx) || loosens(old_tweekly, tweekly);
                 }
-                (
-                    text,
-                    loosens(old_tx, p.tx_cap_wei)
-                        || loosens(old_weekly, p.weekly_cap_wei)
-                        || loosens(old_utx, utx)
-                        || loosens(old_uweekly, uweekly),
-                )
+                check_pairs(p)?;
+                (text, loosened)
             }
             DirectoryChange::PayeeRemove { name } => {
                 let i = (new.payees.iter())
                     .position(|p| &p.name == name)
                     .ok_or_else(|| anyhow!("no payee called \"{name}\""))?;
                 let p = new.payees.remove(i);
-                let capped = p.tx_cap_wei.is_some() || p.weekly_cap_wei.is_some();
+                let capped = p.tx_cap_wei.is_some()
+                    || p.weekly_cap_wei.is_some()
+                    || !p.token_caps.is_empty();
                 (format!("Remove payee \"{name}\" ({})", p.address), capped)
             }
             DirectoryChange::TagAdd { name } => {
@@ -228,14 +242,17 @@ mod tests {
             tx_cap_wei: Some(U256::from(10u64)),
             weekly_cap_wei: None,
             ens: None,
-            token_caps: [(
-                "USDC".to_string(),
-                TokenCaps {
-                    tx: Some(U256::from(10u64)),
-                    weekly: None,
-                },
-            )]
-            .into(),
+            token_caps: ["USDC", "USDT"]
+                .map(|s| {
+                    (
+                        s.to_string(),
+                        TokenCaps {
+                            tx: Some(U256::from(10u64)),
+                            weekly: None,
+                        },
+                    )
+                })
+                .into(),
         })
         .unwrap();
         d
@@ -254,6 +271,8 @@ mod tests {
             weekly_cap_wei: None,
             usdc_tx_cap: Some(tx),
             usdc_weekly_cap: None,
+            usdt_tx_cap: Some(tx),
+            usdt_weekly_cap: None,
         };
         let cases = [
             (
@@ -265,6 +284,8 @@ mod tests {
                     ens: None,
                     usdc_tx_cap: None,
                     usdc_weekly_cap: None,
+                    usdt_tx_cap: None,
+                    usdt_weekly_cap: None,
                 },
                 true,
             ),
@@ -323,6 +344,8 @@ mod tests {
                 ens: None,
                 usdc_tx_cap: None,
                 usdc_weekly_cap: None,
+                usdt_tx_cap: None,
+                usdt_weekly_cap: None,
             },
             // D140: a cap in one asset only.
             DirectoryChange::PayeeSetCap {
@@ -331,6 +354,8 @@ mod tests {
                 weekly_cap_wei: None,
                 usdc_tx_cap: None,
                 usdc_weekly_cap: None,
+                usdt_tx_cap: None,
+                usdt_weekly_cap: None,
             },
         ] {
             assert!(preview(&d, &req(vec![c])).is_err());
@@ -349,6 +374,8 @@ mod tests {
                 weekly_cap_wei: None,
                 usdc_tx_cap: Some(Some(U256::from(50u64))),
                 usdc_weekly_cap: None,
+                usdt_tx_cap: None,
+                usdt_weekly_cap: None,
             }]),
         )
         .unwrap();
@@ -357,5 +384,37 @@ mod tests {
             new.payees[0].caps(Asset::Token(&USDC)),
             (Some(U256::from(50u64)), None)
         );
+    }
+
+    /// D141: USDT caps go with the ETH ones like USDC's: a raise needs the password, a
+    /// lowering doesn't, and removing the ETH cap alone is refused.
+    #[test]
+    fn usdt_caps_go_with_the_eth_ones() {
+        let d = data();
+        let usdt = |tx| DirectoryChange::PayeeSetCap {
+            name: "bob".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: None,
+            usdc_tx_cap: None,
+            usdc_weekly_cap: None,
+            usdt_tx_cap: Some(tx),
+            usdt_weekly_cap: None,
+        };
+        let (new, lines, ..) = preview(&d, &req(vec![usdt(Some(U256::from(50u64)))])).unwrap();
+        assert!(lines[0].1, "raising the USDT cap needs the password");
+        assert!(lines[0].0.contains("USDT per-tx cap"), "{}", lines[0].0);
+        assert_eq!(
+            new.payees[0].caps(Asset::Token(&USDT)),
+            (Some(U256::from(50u64)), None)
+        );
+        assert_eq!(
+            new.payees[0].caps(Asset::Token(&USDC)),
+            (Some(U256::from(10u64)), None),
+            "USDC is untouched"
+        );
+        let (_, lines, ..) = preview(&d, &req(vec![usdt(Some(U256::from(5u64)))])).unwrap();
+        assert!(!lines[0].1, "lowering it doesn't");
+        let e = preview(&d, &req(vec![usdt(None)])).unwrap_err().to_string();
+        assert!(e.contains("usdt_tx_cap"), "{e}");
     }
 }

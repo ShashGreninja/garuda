@@ -338,14 +338,15 @@ pub(super) fn resolve_all(
                 )
             })?),
         };
-        // A payee capped in ETH but saved before USDC has no USDC caps: paying it USDC
-        // would be uncapped, so it waits until the caps are set (D140).
+        // A payee capped in ETH but saved before a token was added has no caps in it: paying
+        // it that token would be uncapped, so it waits until the caps are set (D140, D141).
         if let Some(sym) = saved.as_ref().and_then(|s| s.missing_token_cap(p.asset)) {
             let name = saved.as_ref().map_or("", |s| s.name.as_str());
+            let lower = sym.to_ascii_lowercase();
             return Err(stop(
                 "missing_cap",
                 format!(
-                    "\"{name}\" has ETH caps but no {sym} caps yet; set them first (`payee_set_cap` with usdc_tx_cap / usdc_weekly_cap)"
+                    "\"{name}\" has ETH caps but no {sym} caps yet; set them first (`payee_set_cap` with {lower}_tx_cap / {lower}_weekly_cap)"
                 ),
             ));
         }

@@ -80,6 +80,30 @@
           "default": null,
           "title": "Usdc Weekly Cap"
         },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
+        },
         "weekly_cap": {
           "anyOf": [
             {
@@ -191,6 +215,30 @@
           ],
           "default": null,
           "title": "Usdc Weekly Cap"
+        },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
         },
         "weekly_cap": {
           "anyOf": [

@@ -639,7 +639,7 @@ fn daemon_end_to_end() {
 
     // A payee proposal changes nothing until approved, then needs the policy password.
     let add = json!({"intent": "directory", "changes": [
-        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1", "usdc_weekly_cap": "100"},
+        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1", "usdc_weekly_cap": "100", "usdt_weekly_cap": "100"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "new1"}
     ]});
@@ -1056,7 +1056,7 @@ fn daemon_end_to_end() {
     let steps = vec![
         Step {
             request: json!({"intent": "directory", "changes": [
-                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05", "usdc_tx_cap": "50"}
+                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05", "usdc_tx_cap": "50", "usdt_tx_cap": "50"}
             ]}),
             attachments: vec![],
         },

@@ -32,6 +32,9 @@ enum RawChange {
         /// In USDC (D140). Given exactly when the ETH cap of the same kind is.
         usdc_tx_cap: Option<String>,
         usdc_weekly_cap: Option<String>,
+        /// In USDT (D141), the same rule.
+        usdt_tx_cap: Option<String>,
+        usdt_weekly_cap: Option<String>,
     },
     /// A cap left out is unchanged; `"none"` removes it.
     PayeeSetCap {
@@ -40,6 +43,8 @@ enum RawChange {
         weekly_cap: Option<String>,
         usdc_tx_cap: Option<String>,
         usdc_weekly_cap: Option<String>,
+        usdt_tx_cap: Option<String>,
+        usdt_weekly_cap: Option<String>,
     },
     PayeeRemove {
         name: String,
@@ -84,18 +89,21 @@ pub fn parse(json: &str) -> Result<Request> {
         bail!("at most {MAX_CHANGES} changes are allowed");
     }
     let eth = |s: Option<String>| s.map(|s| super::eth(&s)).transpose();
-    let usdc = |s: Option<String>| {
-        s.map(|s| super::units(&s, crate::types::USDC.decimals))
-            .transpose()
+    // USDC and USDT both have 6 decimals (D140, D141).
+    let token = |s: Option<String>, t: &crate::types::Token| {
+        s.map(|s| super::units(&s, t.decimals)).transpose()
     };
-    // `"none"` removes a USDC cap, as `cap_change` does an ETH one.
-    let usdc_change = |s: Option<String>| -> Result<Option<Option<alloy_primitives::U256>>> {
+    // `"none"` removes a token cap, as `cap_change` does an ETH one.
+    let token_change = |s: Option<String>,
+                        t: &crate::types::Token|
+     -> Result<Option<Option<alloy_primitives::U256>>> {
         Ok(match s {
             None => None,
             Some(s) if s.trim().eq_ignore_ascii_case("none") => Some(None),
-            Some(s) => Some(Some(super::units(&s, crate::types::USDC.decimals)?)),
+            Some(s) => Some(Some(super::units(&s, t.decimals)?)),
         })
     };
+    let (usdc, usdt) = (&crate::types::USDC, &crate::types::USDT);
     let mut declared = None;
     let changes = raw
         .changes
@@ -111,21 +119,35 @@ pub fn parse(json: &str) -> Result<Request> {
                     weekly_cap,
                     usdc_tx_cap,
                     usdc_weekly_cap,
+                    usdt_tx_cap,
+                    usdt_weekly_cap,
                 } => {
-                    // A cap is set in ETH and USDC together, or in neither (D140).
-                    if tx_cap.is_some() != usdc_tx_cap.is_some() {
-                        bail!("payee_add sets tx_cap and usdc_tx_cap together, or neither");
+                    // A cap is set in ETH, USDC and USDT together, or in none (D140, D141).
+                    if tx_cap.is_some() != usdc_tx_cap.is_some()
+                        || tx_cap.is_some() != usdt_tx_cap.is_some()
+                    {
+                        bail!(
+                            "payee_add sets tx_cap, usdc_tx_cap and usdt_tx_cap together, or none of them"
+                        );
                     }
-                    if weekly_cap.is_some() != usdc_weekly_cap.is_some() {
-                        bail!("payee_add sets weekly_cap and usdc_weekly_cap together, or neither");
+                    if weekly_cap.is_some() != usdc_weekly_cap.is_some()
+                        || weekly_cap.is_some() != usdt_weekly_cap.is_some()
+                    {
+                        bail!(
+                            "payee_add sets weekly_cap, usdc_weekly_cap and usdt_weekly_cap together, or none of them"
+                        );
                     }
                     let (tx_cap_wei, weekly_cap_wei) = (
                         eth(tx_cap).context("tx_cap")?,
                         eth(weekly_cap).context("weekly_cap")?,
                     );
                     let (usdc_tx_cap, usdc_weekly_cap) = (
-                        usdc(usdc_tx_cap).context("usdc_tx_cap")?,
-                        usdc(usdc_weekly_cap).context("usdc_weekly_cap")?,
+                        token(usdc_tx_cap, usdc).context("usdc_tx_cap")?,
+                        token(usdc_weekly_cap, usdc).context("usdc_weekly_cap")?,
+                    );
+                    let (usdt_tx_cap, usdt_weekly_cap) = (
+                        token(usdt_tx_cap, usdt).context("usdt_tx_cap")?,
+                        token(usdt_weekly_cap, usdt).context("usdt_weekly_cap")?,
                     );
                     match (address, ens) {
                         (Some(address), None) => DirectoryChange::PayeeAdd {
@@ -136,6 +158,8 @@ pub fn parse(json: &str) -> Result<Request> {
                             ens: None,
                             usdc_tx_cap,
                             usdc_weekly_cap,
+                            usdt_tx_cap,
+                            usdt_weekly_cap,
                         },
                         (None, Some(ens)) => {
                             let ens = crate::ens::name(&ens).context("ens")?;
@@ -152,6 +176,8 @@ pub fn parse(json: &str) -> Result<Request> {
                                 weekly_cap_wei,
                                 usdc_tx_cap,
                                 usdc_weekly_cap,
+                                usdt_tx_cap,
+                                usdt_weekly_cap,
                             }
                         }
                         _ => bail!("payee_add takes address or ens, exactly one"),
@@ -163,8 +189,17 @@ pub fn parse(json: &str) -> Result<Request> {
                     weekly_cap,
                     usdc_tx_cap,
                     usdc_weekly_cap,
+                    usdt_tx_cap,
+                    usdt_weekly_cap,
                 } => {
-                    if [&tx_cap, &weekly_cap, &usdc_tx_cap, &usdc_weekly_cap]
+                    if [
+                        &tx_cap,
+                        &weekly_cap,
+                        &usdc_tx_cap,
+                        &usdc_weekly_cap,
+                        &usdt_tx_cap,
+                        &usdt_weekly_cap,
+                    ]
                         .iter()
                         .all(|c| c.is_none())
                     {
@@ -174,9 +209,12 @@ pub fn parse(json: &str) -> Result<Request> {
                         name: super::name(&name)?,
                         tx_cap_wei: cap_change(tx_cap).context("tx_cap")?,
                         weekly_cap_wei: cap_change(weekly_cap).context("weekly_cap")?,
-                        usdc_tx_cap: usdc_change(usdc_tx_cap).context("usdc_tx_cap")?,
-                        usdc_weekly_cap: usdc_change(usdc_weekly_cap)
+                        usdc_tx_cap: token_change(usdc_tx_cap, usdc).context("usdc_tx_cap")?,
+                        usdc_weekly_cap: token_change(usdc_weekly_cap, usdc)
                             .context("usdc_weekly_cap")?,
+                        usdt_tx_cap: token_change(usdt_tx_cap, usdt).context("usdt_tx_cap")?,
+                        usdt_weekly_cap: token_change(usdt_weekly_cap, usdt)
+                            .context("usdt_weekly_cap")?,
                     }
                 }
                 RawChange::PayeeRemove { name } => DirectoryChange::PayeeRemove {
@@ -254,8 +292,8 @@ mod tests {
     #[test]
     fn parses_every_change() {
         let c = cfg(&format!(
-            r#"[{{"change":"payee_add","name":"Vinay","address":"{A}","weekly_cap":"0.5","usdc_weekly_cap":"25.5"}},
-                {{"change":"payee_set_cap","name":"bob","tx_cap":"none","usdc_tx_cap":"none"}},
+            r#"[{{"change":"payee_add","name":"Vinay","address":"{A}","weekly_cap":"0.5","usdc_weekly_cap":"25.5","usdt_weekly_cap":"20"}},
+                {{"change":"payee_set_cap","name":"bob","tx_cap":"none","usdc_tx_cap":"none","usdt_tx_cap":"none"}},
                 {{"change":"payee_remove","name":"carol"}},
                 {{"change":"tag_add","name":"rent"}},
                 {{"change":"tag_remove","name":"Food"}}]"#
@@ -272,6 +310,8 @@ mod tests {
                 weekly_cap_wei: None,
                 usdc_tx_cap: None,
                 usdc_weekly_cap: None,
+                usdt_tx_cap: None,
+                usdt_weekly_cap: None,
             },
             "the name defaults to the first label"
         );
@@ -297,6 +337,8 @@ mod tests {
                 ens: None,
                 usdc_tx_cap: None,
                 usdc_weekly_cap: Some(U256::from(25_500_000u64)),
+                usdt_tx_cap: None,
+                usdt_weekly_cap: Some(U256::from(20_000_000u64)),
             }
         );
         // D140: an ETH cap without its USDC twin (or the reverse) is refused.
@@ -312,6 +354,19 @@ mod tests {
             ))
             .is_err()
         );
+        // D141: the same for USDT; and its amounts have 6 decimals.
+        assert!(
+            ens(&format!(
+                r#"{{"change":"payee_add","name":"x","address":"{A}","tx_cap":"1","usdc_tx_cap":"1"}}"#
+            ))
+            .is_err()
+        );
+        assert!(
+            ens(&format!(
+                r#"{{"change":"payee_add","name":"x","address":"{A}","tx_cap":"1","usdc_tx_cap":"1","usdt_tx_cap":"1.0000001"}}"#
+            ))
+            .is_err()
+        );
         assert_eq!(
             c[1],
             DirectoryChange::PayeeSetCap {
@@ -320,6 +375,8 @@ mod tests {
                 weekly_cap_wei: None,
                 usdc_tx_cap: Some(None),
                 usdc_weekly_cap: None,
+                usdt_tx_cap: Some(None),
+                usdt_weekly_cap: None,
             }
         );
         assert_eq!(

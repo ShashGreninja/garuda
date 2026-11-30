@@ -1,7 +1,8 @@
 """Reading what the P-LLM may know from the engine (through the wallet, engine/client.py).
 
 `load_context` asks `query context` (names only: wallets, payees, tags, the network
-and its provider, every network's provider names, mandate and payment-request labels)
+and its provider, every network's provider names, mandate and payment-request labels,
+the assets a payment can be in)
 and `query schema` (the SQL tables for `insight`). If the engine is unreachable or reads are off, the planner gets
 an empty context and a note, and the engine still checks every name when the
 request arrives.
@@ -11,6 +12,7 @@ Released requests are not sent from here: they go back to the wallet as `reply`
 """
 from __future__ import annotations
 
+from ..catalog.intents import ASSET_RE
 from ..core.errors import PipelineError
 from ..pllm.planner import PlannerContext
 from .client import Done, EngineClient
@@ -39,6 +41,8 @@ def load_context(client: EngineClient | None, default_payer: str | None, documen
             ctx.networks = [{"name": str(n["name"]), "rpcs": [str(r) for r in n.get("rpcs") or []][:8]}
                             for n in d.get("networks") or [] if isinstance(n, dict) and n.get("name")][:8]
             ctx.requests = [str(r) for r in d.get("requests") or []][:30]
+            # Symbols only (D136); anything that isn't one is dropped.
+            ctx.assets = [str(a) for a in d.get("assets") or [] if isinstance(a, str) and ASSET_RE.fullmatch(a)][:8]
         else:
             ctx.engine_note = "pipeline reads are off in the engine: saved payees and tags aren't listed"
         schema = client.query("schema")

@@ -342,6 +342,21 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Preference replies:** I47's `{"intent": "preference"}` reply stays for what lives in the wallet (the default wallet, a role's model); engine preferences and settings are now ordinary intents the engine asks about.
 - **Reason:** the user wants every change available from a prompt; the engine's prompts and this gate are the guards (policy engine D135).
 
+### D66. USDT payments: the asset is grounded in what the user typed, and dollars never convert (`USDT`) (2026-11-18)
+
+- **Choice:** the pipeline emits USDT payments, requests and caps now that the engine pays USDT (policy engine D136): `pay(..., assets=["USDT"])`, `request(..., asset="USDT")` and `payee_set_cap` with `"asset": "USDT"`.
+- **New field kind `asset`** (`catalog/spec.py`) for `pay.assets`, `request.asset` and `payee_set_cap.asset`, untrusted `never`. The gate (`_check_literal`) lets a P-LLM literal through only if it is `ETH` or a token symbol the user typed (`typed_asset`: as a word, or right after a number, `20usdt`). Before, `assets` was `free`: the model could have turned "pay kabir 20" into a USDT payment. A document can never set the asset.
+- **Dollars:** "20 dollars in usdt" is amount `"20"` in USDT. The gate's typed-amount scan accepts `usdt`, `usd`, `dollar(s)` after a number (factor 1), so the amount needs no confirm. "20 dollars" with no asset, or "20 dollars in eth", is asked about in chat (system prompt rule 18): there is no exchange rate, and the planner never converts.
+- **Contract models:** `TOKEN_DECIMALS` mirrors the engine's registry (USDT: 6). `PayOutput` refuses a mix of assets and token amounts with more decimals than the token has, at the call's line in the interpreter; `RequestOutput` likewise; `PayeeSetCap` takes `asset`.
+- **Context:** `query context`'s `assets` (`["ETH", "USDT"]` on Sepolia and anvil) is shown to the planner as "assets on this network", so it offers USDT only where the engine has it.
+- **Wallet mock:** `/pay kabir 20 usdt`, `/pay kabir $20 in usdt`, `/pay rahul 1 usdt and parth 2 usdt` and `/request 20 usdt from alice` build the same intents locally; dollars without an asset ask which.
+- **Reason:** the user's example is "pay kabir 20 dollars in eth/usdc/usdt (the user picks one) for dinner"; this branch does USDT. The model may pick the wording apart, but the user, not the model, decides which asset leaves the wallet.
+
 ### D67. USDC: the asset is grounded like an amount (policy engine D140) (`USDC`) (2026-11-19)
 - **Choice:** `pay` takes `assets` with `ETH` or `USDC`; `check_asset_amount` limits a USDC amount to 6 decimals. The gate (`_ground_assets`) refuses a token in `assets` the user never typed (`E_UNGROUNDED`), and refuses a plan that pays only ETH when the user typed `usdc` (`E_PLAN_REJECTED`). `payee_add` / `payee_set_cap` take `usdc_tx_cap` / `usdc_weekly_cap`, set with the ETH cap of the same kind. The P-LLM prompt's amount rule says to keep USDC in USDC and set `assets`, with a `pay alice 10 usdc` example.
 - **Reason:** before this "pay alice 10 usdc" with `assets` left out released 10 ETH: the amount `10` was grounded by the typed text, and `assets` was a free field. An asset changes what an amount means, so it is checked against what the user typed like the amount is.
+
+### D68. USDT follows D67's asset rules; D66's one-asset rule and `payee_set_cap.asset` are dropped (`USDT`) (2026-11-21)
+- **Choice:** merging `USDT` into `MVP-StableCoins_and_otherTokens` (policy engine D141). `ASSET_DECIMALS` lists `USDT: 6` beside USDC, so each `amounts[i]` is checked in its own asset and a `pay` may mix assets. `payee_add` / `payee_set_cap` take `usdt_tx_cap` / `usdt_weekly_cap`, set with the ETH cap of the same kind like `usdc_*`. D66's `asset` field kind stays for `pay.assets` and `request.asset` (a symbol the user typed), and D67's `_ground_assets` now covers `usdt` and `request` too. The typed-amount scan accepts `usdc` as well as `usdt` and dollars after a number.
+- **New rule:** with no token typed, a message that names dollars (`usd`, `dollar(s)`, `$20`) and a plan that pays or requests anything is `E_PLAN_REJECTED`. D66 relied on the prompt alone, while the gate still grounded "20 dollars" as an ETH amount of 20.
+- **Reason:** one design for every token, the same as the engine's.

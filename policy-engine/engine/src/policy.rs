@@ -35,6 +35,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
     let (tx_attr, weekly_attr) = match tx.asset {
         Asset::Eth => ("txCapGwei", "weeklyCapGwei"),
         Asset::Token(t) if t.symbol == "USDC" => ("usdcTxCap", "usdcWeeklyCap"),
+        Asset::Token(t) if t.symbol == "USDT" => ("usdtTxCap", "usdtWeeklyCap"),
         Asset::Token(t) => bail!("no policy for {} (treated as a denial)", t.symbol),
     };
     let mut attrs = serde_json::Map::new();
@@ -146,6 +147,25 @@ pub(crate) mod tests {
         assert!(!allows(&usdc(10_000_001, 10_000_001, Some(10_000_000), None), false).unwrap());
         assert!(!allows(&usdc(1, 20_000_001, None, Some(20_000_000)), false).unwrap());
         assert!(allows(&usdc(10_000_001, 10_000_001, Some(10_000_000), None), true).unwrap());
+    }
+
+    /// D141: USDT is compared against the USDT caps only, never the USDC or ETH ones.
+    #[test]
+    fn usdt_has_its_own_caps() {
+        let usdt = |amount: u64, week: u64, tx_cap: Option<u64>, weekly: Option<u64>| {
+            let mut t = tx(0, 0, None, None);
+            t.asset = Asset::Token(&crate::types::USDT);
+            t.amount_wei = U256::from(amount);
+            t.week_total_wei = U256::from(week);
+            t.tx_cap_wei = tx_cap.map(U256::from);
+            t.weekly_cap_wei = weekly.map(U256::from);
+            t
+        };
+        // 20 USDT under a 25 USDT cap; one unit over is denied; the weekly cap holds too.
+        assert!(allows(&usdt(20_000_000, 20_000_000, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(25_000_001, 25_000_001, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), false).unwrap());
+        assert!(allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), true).unwrap());
     }
 
     #[test]

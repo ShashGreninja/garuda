@@ -64,12 +64,28 @@ pub static PINS: [Pin; 4] = [
 pub const USDC_SEPOLIA: Address =
     alloy_primitives::address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
 
+/// Aave's faucet USDT on Sepolia (6 decimals, minted at app.aave.com/faucet), D141. Checked
+/// on chain when pinned (2026-11-18): `symbol()` "USDT", `decimals()` 6.
+pub const USDT_SEPOLIA: Address =
+    alloy_primitives::address!("aA8E23Fb1079EA71e0a56F48a2aA51851D8433D0");
+
+/// Where `scripts/demo.sh` and `tests/usdt.rs` plant `contracts/src/TestUSDT.sol` on anvil
+/// (`anvil_setCode`, D141): the last 20 bytes of keccak256("policy-engine anvil USDT"), so no
+/// key controls it.
+pub const USDT_ANVIL: Address =
+    alloy_primitives::address!("8e73cdddF734E804a63042b33004584dB1f7596F");
+
+/// The TestUSDT runtime planted at `USDT_ANVIL`; `tests/bytecode.rs` checks it against forge.
+pub const TEST_USDT_RUNTIME: &str = include_str!("../../contracts/bytecode/TestUSDT.runtime.hex");
+
 /// Where `token` lives on `net` (D140). Pinned in the code like the networks themselves, so
 /// no request, provider or file can point a payment at a look-alike contract. `None`: the
 /// token isn't paid on that network.
 pub fn token_address(net: &Network, token: &Token) -> Option<Address> {
     match (net.name, token.symbol) {
         ("sepolia" | "anvil", "USDC") => Some(USDC_SEPOLIA),
+        ("sepolia", "USDT") => Some(USDT_SEPOLIA),
+        ("anvil", "USDT") => Some(USDT_ANVIL),
         _ => None,
     }
 }
@@ -696,6 +712,23 @@ pub fn block_time(net: &Network, n: u64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D141: USDT is pinned on Sepolia and anvil only, at different addresses.
+    #[test]
+    fn usdt_is_pinned_on_sepolia_and_anvil_only() {
+        let usdt = &crate::types::USDT;
+        assert_eq!(
+            token_address(&network("sepolia").unwrap(), usdt),
+            Some(USDT_SEPOLIA)
+        );
+        assert_eq!(
+            token_address(&network("anvil").unwrap(), usdt),
+            Some(USDT_ANVIL)
+        );
+        assert_eq!(token_address(&network("hoodi").unwrap(), usdt), None);
+        let h = alloy_primitives::keccak256("policy-engine anvil USDT");
+        assert_eq!(Address::from_slice(&h[12..]), USDT_ANVIL);
+    }
 
     #[test]
     fn only_test_nets_are_reachable() {

@@ -5033,9 +5033,13 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
             )),
             "requests" => out.push((Who::Wallet, show_requests(v))),
             "wallets" => {
-                // A USDC column only where the network pins USDC (D140).
-                let usdc =
-                    (v.as_array().into_iter().flatten()).any(|w| w["balances"]["USDC"].is_string());
+                // A column per token the network pins, only where it does (D140, D141).
+                let tokens: Vec<&str> = ["USDC", "USDT"]
+                    .into_iter()
+                    .filter(|t| {
+                        (v.as_array().into_iter().flatten()).any(|w| w["balances"][t].is_string())
+                    })
+                    .collect();
                 let rows = (v.as_array().into_iter().flatten())
                     .map(|w| {
                         let mut r = vec![
@@ -5043,22 +5047,21 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
                             fmt::short_addr(w["address"].as_str().unwrap_or("-")),
                             eth_cell(&w["balance_eth"]),
                         ];
-                        if usdc {
+                        for t in &tokens {
                             r.push(
-                                w["balances"]["USDC"]
+                                w["balances"][t]
                                     .as_str()
-                                    .map_or("-".into(), |b| format!("{} USDC", fmt::eth(b))),
+                                    .map_or("-".into(), |b| format!("{} {t}", fmt::eth(b))),
                             );
                         }
                         r
                     })
                     .collect();
-                let heads: &[&str] = if usdc {
-                    &["Name", "Address", "Balance", "USDC"]
-                } else {
-                    &["Name", "Address", "Balance"]
-                };
-                out.push(tab("Wallets", heads, rows, "No wallets yet."));
+                let heads: Vec<&str> = ["Name", "Address", "Balance"]
+                    .into_iter()
+                    .chain(tokens.iter().copied())
+                    .collect();
+                out.push(tab("Wallets", &heads, rows, "No wallets yet."));
             }
             other => out.push(show_fields(&title_case(other), v)),
         }
@@ -5717,6 +5720,57 @@ mod tests {
                 remember: true
             }
         );
+    }
+
+    /// D141: a USDT payment's card shows USDT amounts and caps, and gas in ETH.
+    #[test]
+    fn a_usdt_card_shows_usdt_amounts_and_eth_gas() {
+        let card = Card {
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            payer_name: "savings".into(),
+            payer_address: "0xabc".into(),
+            balance_eth: "0.4".into(),
+            payments: vec![engine_proto::CardPayment {
+                payee_name: Some("kabir".into()),
+                payee_address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".into(),
+                saved: true,
+                asset: "USDT".into(),
+                amount_eth: "20".into(),
+                tx_cap_eth: Some("25".into()),
+                weekly_cap_eth: None,
+                week_total_eth: "20".into(),
+                over_cap: false,
+                tag: "food".into(),
+                tag_source: "suggested".into(),
+                suggested_tag: None,
+                tag_is_new: false,
+            }],
+            total_eth: "0".into(),
+            tokens: vec![engine_proto::CardToken {
+                asset: "USDT".into(),
+                total: "20".into(),
+                balance: "150.5".into(),
+            }],
+            max_fee_eth: "0.0002".into(),
+            tags: vec![],
+            files: vec![],
+            notes: vec![],
+        };
+        let text: Vec<String> = card_lines(&card, &[], None)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.to_string()).collect())
+            .collect();
+        let all = text.join("\n");
+        for want in [
+            "150.5 USDT",
+            "20 USDT",
+            "per payment 25 USDT · weekly none · this week 20 USDT",
+            "and 20 USDT leave savings",
+        ] {
+            assert!(all.contains(want), "{want:?} missing from:\n{all}");
+        }
+        assert!(!all.contains("20 ETH"), "{all}");
     }
 
     #[test]

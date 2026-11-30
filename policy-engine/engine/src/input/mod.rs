@@ -377,6 +377,7 @@ mod tests {
             "preferences-empty.json" => "at least one",
             "tx_control-clear-pending-with-target.json" => "no target",
             "request-bad-amount.json" => "18 decimals",
+            "pay-usdt-decimals.json" => "more than 6 decimals",
             "request-unknown-field.json" => "unknown field",
             "request-missing-wallet.json" => "missing field",
             _ => "",
