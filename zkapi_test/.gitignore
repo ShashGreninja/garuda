@@ -1,0 +1,7 @@
+# Built or generated locally by zkapi-test.sh; never committed.
+bin/
+target/
+run/
+source/
+*.bak*
+*.before-*

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stop the local zkAPI stack started by stack/start.sh (pid files in run/).
-# Leaves logs, the server db and the deployment file in run/ for inspection;
-# start.sh replaces them on the next run (anvil's chain is gone anyway).
+# Leaves logs and the server db in run/ for inspection. Removes the deployment file, so a
+# client started before the next start.sh fails clearly instead of using a dead vault.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -30,3 +30,4 @@ if [[ -f $RUN/anvil.reused ]]; then
     rm -f "$RUN/anvil.reused"
 fi
 stop_pid anvil
+rm -f "$RUN/anvil-deployment.json"
