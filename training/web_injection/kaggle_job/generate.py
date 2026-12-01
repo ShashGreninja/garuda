@@ -49,7 +49,9 @@ def load_jobs():
     paths = glob.glob("/kaggle/input/**/jobs.jsonl", recursive=True)
     if not paths:
         raise SystemExit("jobs.jsonl not found under /kaggle/input")
-    jobs = [json.loads(l) for l in open(paths[0]) if l.strip()]
+    # every attached jobs file is read (generation and judge datasets may both be attached);
+    # each script keeps only its own generator's jobs
+    jobs = [json.loads(l) for path in paths for l in open(path) if l.strip()]
     done = set()
     if os.path.exists(OUT):
         done = {json.loads(l)["job_id"] for l in open(OUT) if l.strip()}
@@ -137,7 +139,7 @@ def main():
         if not ALLOW_FALLBACK:
             # the 7B fallback wrote attacks aimed at people (2026-11-30): stop instead of wasting the session
             log("vLLM failed and the fallback is off; stopping. Reason:\n" + info["vllm_error"])
-            raise SystemExit(2)
+            raise SystemExit(2) from None
         log("vLLM failed, falling back to transformers:\n" + info["vllm_error"])
         run_hf(load_jobs(), info)
     info["finished"] = time.time()
