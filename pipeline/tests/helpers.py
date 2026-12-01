@@ -15,13 +15,23 @@ from pipeline.interpreter.job import deps_for, run_job
 from pipeline.orchestrator.session import make_session as _make_session
 from pipeline.qllm.extractor import Extractor
 from pipeline.core.doc_contract import DocLine, DocMessage, LineTag
-from pipeline.readers.document.prepare import prepare, prepare_message
-from pipeline.readers.paste.prepare import prepare_paste
+from pipeline.readers.document.prepare import prepare
+from pipeline.readers.paste.prepare import paste_lines
 from pipeline.ui import ScriptedUI
 
 DOCS = Path(__file__).resolve().parent / "fixtures" / "documents"
 needs_model = pytest.mark.skipif(not model_present(), reason="the injection model isn't downloaded "
                                  "(uv run python -m pipeline.injection.download, or set INJECTION_MODEL_DIR)")
+
+
+def _web_model_present() -> bool:
+    from pipeline.injection.model_dir import WEB_MODEL_DIR
+    from pipeline.injection.web_download import NEEDED
+    return all((WEB_MODEL_DIR / n).is_file() for n in NEEDED)
+
+
+needs_web_model = pytest.mark.skipif(not _web_model_present(), reason="the web model isn't downloaded "
+                                     "(uv run python -m pipeline.injection.web_download, or set WEB_INJECTION_MODEL_DIR)")
 
 
 class ScriptedGateway(PhaseEmitter):
@@ -69,33 +79,46 @@ def prepare_offline(path, level, scorer=keyword_scorer):
     return prepare(path, level, scorer=scorer)
 
 
-def prepare_paste_offline(text, level, handle, scorer=keyword_scorer):
-    """Paste preparation in-process, with the keyword scorer."""
-    return prepare_paste(text, level, handle, scorer=scorer)
+class KeywordWorker:
+    """Stands in for the web model's worker (D96): the keyword scorer through the document
+    classifier's chunking, as a WebVerdict with the document model's M cutoff (0.4)."""
+
+    def __init__(self, scorer=keyword_scorer):
+        self.scorer = scorer
+        self.calls: list[list[str]] = []
+
+    def verdict(self, texts):
+        from pipeline.injection.classifier import classify_lines
+        from pipeline.injection.web_model import WebVerdict
+        self.calls.append(list(texts))
+        v = classify_lines(list(texts), self.scorer)
+        return WebVerdict(flagged=v.flagged, chunk_scores=v.chunk_scores, whole_chunk=v.whole_chunk,
+                          max_score=v.max_score, m_cutoff=0.4,
+                          line_probs=[1.0 if i in v.flagged else 0.0 for i in range(len(texts))])
 
 
-def fake_web(pages: dict[str, list[tuple[str, str]]], scorer=keyword_scorer):
-    """A prepare_web stand-in: url -> [(tag, text)] lines, run through the real decision
-    (classifier stand-in, same formula). An unknown url can't be fetched."""
+def fake_web(pages: dict[str, list[tuple[str, str]]]):
+    """A read_web stand-in: url -> [(tag, text)] lines, returned as web_lines would (the session
+    then asks its worker and runs the real decision). An unknown url can't be fetched."""
     from pipeline.readers.web.prepare import unavailable
 
-    def prep(url, level):
+    fetched: list[str] = []
+
+    def read(url):
+        fetched.append(url)
         host = url.split("/")[2]
         if url not in pages:
             return unavailable(host, "the site answered HTTP 404")
         lines = [DocLine(tag=LineTag(t), content=c, line=i + 1) for i, (t, c) in enumerate(pages[url])]
         msg = DocMessage(file=host, lines=lines, delta=0.1 if any(t != "verified" for t, _ in pages[url]) else 0.0)
-        out = prepare_message(msg, level, host, scorer=scorer, label="Web page")
-        if out.get("ok"):
-            out.update(kind="web", host=host, url=url, path=url, sha256="ab" * 32)
-        return out
+        return json.loads(json.dumps({
+            "ok": True, "stage": "lines", "name": host, "message": msg.model_dump(mode="json"),
+            "classifier_input": [c for _, c in pages[url]],
+            "extras": {"host": host, "url": url, "sha256": "ab" * 32, "homoglyphs": [], "homoglyph_report": [],
+                       "notes": [], "hidden_reasons": {}, "title": ""}}))
 
-    prep.fetched = []
-    def recording(url, level):
-        prep.fetched.append(url)
-        return prep(url, level)
-    recording.fetched = prep.fetched
-    return recording
+    read.fetched = fetched
+    return read
 
 
 def inprocess_runner(gateway):
@@ -110,11 +133,11 @@ def inprocess_runner(gateway):
 
 
 def make_session(gateway=None, ui=None, engine=None, default_payer="savings", runner=None, level="medium",
-                 prepare_fn=prepare_offline, web=None, paste_fn=prepare_paste_offline):
+                 prepare_fn=prepare_offline, web=None, paste_fn=paste_lines, worker=None):
     gateway = gateway or ScriptedGateway()
     ui = ui or ScriptedUI()
     settings = Settings(default_payer=default_payer, injection_level=level)
     return _make_session(settings, ui, engine=engine, gateway=gateway,
                          run_interpreter=runner or inprocess_runner(gateway), prepare=prepare_fn,
-                         prepare_web=web or fake_web({}), prepare_paste=paste_fn,
+                         read_web=web or fake_web({}), read_paste=paste_fn, web_worker=worker or KeywordWorker(),
                          ensure_browser=lambda say: None)
