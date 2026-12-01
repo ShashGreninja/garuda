@@ -58,7 +58,8 @@ impl Field {
 pub enum Flow {
     Fund(Quote),
     Withdraw(Quote),
-    Return(Quote),
+    /// `true`: the whole public balance (its amount is the balance less the fee, which drifts).
+    Return(Quote, bool),
     /// Withdraw the note to the payment address, then deposit it with `add` gwei more.
     TopUp {
         withdraw: Quote,
@@ -292,6 +293,16 @@ fn return_allowed(s: &Status) -> bool {
         )
 }
 
+/// Wei as ETH for a person: an amount too small for 6 decimals is not shown as 0.
+fn eth_shown(wei: &str) -> String {
+    let text = eth_wei(wei);
+    if text == "0" && wei.parse::<u128>().is_ok_and(|w| w > 0) {
+        "less than 0.000001".into()
+    } else {
+        text
+    }
+}
+
 fn message(state: &Value, fallback: &str) -> String {
     state["message"]
         .as_str()
@@ -331,7 +342,7 @@ fn quote_lines(q: &Quote, network: &str) -> Vec<String> {
     }
     lines.push(format!(
         "Network fee: about {} ETH",
-        eth_wei(&q.expected_fee_wei)
+        eth_shown(&q.expected_fee_wei)
     ));
     lines.push(format!("Contract: {}", q.contract_address));
     lines.push(format!("From payment address: {}", q.address));
@@ -676,7 +687,11 @@ impl App {
                     },
                 };
                 self.zk_spawn("Quoting the return…", move |a, _| {
-                    ZkEv::Quoted((quote_return(&a, &dest, &amount).map(Flow::Return)).map(Box::new))
+                    let all = amount.is_empty();
+                    ZkEv::Quoted(
+                        (quote_return(&a, &dest, &amount).map(|q| Flow::Return(q, all)))
+                            .map(Box::new),
+                    )
                 });
             }
         }
@@ -731,12 +746,15 @@ impl App {
                     ZkEv::Quoted((quote_withdrawal(&a, &dest).map(Flow::Withdraw)).map(Box::new))
                 });
             }
-            Flow::Return(q) if ready(&q) => self.zk_authorize(),
-            Flow::Return(q) => {
+            Flow::Return(q, _) if ready(&q) => self.zk_authorize(),
+            Flow::Return(q, all) => {
                 let dest = q.destination.unwrap_or_default();
-                let amount = q.principal_wei;
+                let amount = if all { String::new() } else { q.principal_wei };
                 self.zk_spawn("Quoting the return…", move |a, _| {
-                    ZkEv::Quoted((quote_return(&a, &dest, &amount).map(Flow::Return)).map(Box::new))
+                    ZkEv::Quoted(
+                        (quote_return(&a, &dest, &amount).map(|q| Flow::Return(q, all)))
+                            .map(Box::new),
+                    )
                 });
             }
             Flow::TopUp { withdraw, .. } if ready(&withdraw) => self.zk_authorize(),
@@ -764,7 +782,7 @@ impl App {
         let (reason, details) = match flow {
             Flow::Fund(q) => ("approve a deposit", quote_lines(q, &network)),
             Flow::Withdraw(q) => ("approve a withdrawal", quote_lines(q, &network)),
-            Flow::Return(q) => ("approve a public ETH return", quote_lines(q, &network)),
+            Flow::Return(q, _) => ("approve a public ETH return", quote_lines(q, &network)),
             Flow::TopUp { withdraw, add } => {
                 let mut lines = vec!["Top up, in two steps:".to_string()];
                 lines.extend(
@@ -848,13 +866,14 @@ impl App {
                     Ok(Ok(f)) => ZkEv::Finished(approve_withdrawal(&a, &f, tx), None),
                 }
             }),
-            Flow::Return(q) => self.zk_spawn("Returning…", move |a, tx| {
+            Flow::Return(q, all) => self.zk_spawn("Returning…", move |a, tx| {
                 let dest = q.destination.clone().unwrap_or_default();
-                match quote_return(&a, &dest, &q.principal_wei).map(|f| checked(&q, f)) {
+                let amount = if all { "" } else { q.principal_wei.as_str() };
+                match quote_return(&a, &dest, amount).map(|f| checked_amount(&q, f, all)) {
                     Err(e) => ZkEv::Finished(Err(e), None),
                     Ok(Err(changed)) => {
                         let (f, why) = *changed;
-                        ZkEv::Changed(Box::new(Flow::Return(f)), why)
+                        ZkEv::Changed(Box::new(Flow::Return(f, all)), why)
                     }
                     Ok(Ok(f)) => {
                         let r = a
@@ -1120,7 +1139,7 @@ impl App {
                 out.push(Line::styled(
                     format!(
                         " Send {} ETH to {}, then Enter.",
-                        eth_wei(&q.shortfall_wei),
+                        eth_shown(&q.shortfall_wei),
                         q.address
                     ),
                     warn,
@@ -1135,7 +1154,7 @@ impl App {
             }
         };
         match flow {
-            Flow::Fund(q) | Flow::Withdraw(q) | Flow::Return(q) => {
+            Flow::Fund(q) | Flow::Withdraw(q) | Flow::Return(q, _) => {
                 out.extend(
                     quote_lines(q, network)
                         .into_iter()
@@ -1205,6 +1224,25 @@ const FEE_MARGIN_PERCENT: u128 = 25;
 /// payment address, amount, note, destination), still covered, and a network fee at most
 /// `FEE_MARGIN_PERCENT` above the approved one. Otherwise the fresh quote and why.
 fn checked(approved: &Quote, fresh: Quote) -> Result<Quote, Box<(Quote, String)>> {
+    checked_amount(approved, fresh, false)
+}
+
+/// As `checked`; with `all` (a return of the whole public balance, whose amount is the
+/// balance less the fee) the amount may also fall by as much as the fee may rise.
+fn checked_amount(
+    approved: &Quote,
+    fresh: Quote,
+    all: bool,
+) -> Result<Quote, Box<(Quote, String)>> {
+    let wei = |s: &str| s.parse::<u128>().unwrap_or(u128::MAX);
+    let fee = |q: &Quote| wei(&q.expected_fee_wei);
+    let limit = fee(approved).saturating_mul(100 + FEE_MARGIN_PERCENT) / 100;
+    let (was, now) = (wei(&approved.principal_wei), wei(&fresh.principal_wei));
+    let same_amount = if all {
+        now <= was && was - now <= limit.saturating_sub(fee(approved))
+    } else {
+        fresh.principal_wei == approved.principal_wei
+    };
     let dest = |q: &Quote| {
         q.destination
             .clone()
@@ -1219,7 +1257,7 @@ fn checked(approved: &Quote, fresh: Quote) -> Result<Quote, Box<(Quote, String)>
         && fresh.address.eq_ignore_ascii_case(&approved.address)
         && fresh.amount == approved.amount
         && fresh.note_id == approved.note_id
-        && fresh.principal_wei == approved.principal_wei
+        && same_amount
         && dest(&fresh) == dest(approved);
     if !same {
         return Err(Box::new((
@@ -1233,13 +1271,11 @@ fn checked(approved: &Quote, fresh: Quote) -> Result<Quote, Box<(Quote, String)>
             "the payment address no longer covers the amount and fee: review it".into(),
         )));
     }
-    let fee = |q: &Quote| q.expected_fee_wei.parse::<u128>().unwrap_or(u128::MAX);
-    let limit = fee(approved).saturating_mul(100 + FEE_MARGIN_PERCENT) / 100;
     if fee(&fresh) > limit {
         let why = format!(
             "the network fee rose from about {} to {} ETH: review it and approve again",
-            eth_wei(&approved.expected_fee_wei),
-            eth_wei(&fresh.expected_fee_wei)
+            eth_shown(&approved.expected_fee_wei),
+            eth_shown(&fresh.expected_fee_wei)
         );
         return Err(Box::new((fresh, why)));
     }
@@ -1633,6 +1669,33 @@ mod tests {
                 .1
                 .contains("no longer covers")
         );
+
+        // Return everything: the amount is the balance less the fee, so it may fall by as
+        // much as the fee may rise (25% of 30000 gwei = 7500 gwei), never rise.
+        let ret = |principal: u128, fee: &str| {
+            let mut v = quote("return", 0, false, Some(ALICE));
+            v["principal_wei"] = principal.to_string().into();
+            v["expected_fee_wei"] = fee.into();
+            parse(v)
+        };
+        let all = ret(287_000_000_000_000, "30000000000000");
+        let drift = ret(287_000_000_000_000 - 7_500_000_000_000, "37500000000000");
+        assert!(checked_amount(&all, drift.clone(), true).is_ok());
+        assert!(
+            checked(&all, drift).is_err(),
+            "an exact amount must not drift"
+        );
+        let lower = ret(287_000_000_000_000 - 7_500_000_000_001, "30000000000000");
+        assert!(checked_amount(&all, lower, true).is_err());
+        let higher = ret(287_000_000_000_001, "30000000000000");
+        assert!(checked_amount(&all, higher, true).is_err());
+    }
+
+    #[test]
+    fn tiny_amounts_are_not_shown_as_zero() {
+        assert_eq!(eth_shown("5"), "less than 0.000001");
+        assert_eq!(eth_shown("0"), "0");
+        assert_eq!(eth_shown("287664453651780"), "0.000287");
     }
 
     // One test: the panel's helpers read the config dir from the environment.

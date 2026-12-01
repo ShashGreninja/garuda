@@ -37,19 +37,19 @@ behave exactly as in the product client.
   (`openrouter`) leases, which carry no OA station evidence.
 - On chain 31337 only: no CONNECT proxy is required (and none may be set).
 
-## Build
+## Quick start
+
+On a new machine you need Git, Go 1.25+, Rust, Foundry (`anvil`, `cast`, `forge`), Python 3, and Ollama with a model pulled (for example `ollama pull qwen3:8b`). From this folder:
 
 ```sh
-cd ~/final_product/zkapi_test
-TEST=$PWD
-cd "$TEST/source/zkapi-clientd"
-PATH=$HOME/.local/go/bin:$PATH CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=0.1.6" -o "$TEST/bin/zkapi-clientd-anvil" ./cmd/zkapi-clientd
-
-cd "$TEST/source/zkapi-walletd"
-cargo build --release --locked -p zkapi-cli -p zkapi-indexerd --target-dir "$TEST/target"
-cp "$TEST/target/release/zkapi" "$TEST/bin/zkapi-walletd-anvil"
-cp "$TEST/target/release/zkapi-indexerd" "$TEST/bin/"
+./zkapi-test.sh setup      # fetch the test client source into source/ and build bin/
+./zkapi-test.sh wallet     # terminal 1: anvil and the wallet; wait at "Press Enter"
+./zkapi-test.sh start      # terminal 2: provider, vault, indexer and server on that anvil
 ```
+
+Then press Enter in terminal 1, turn on zkAPI with F7, and fund the client's payment address with `./zkapi-test.sh fund <address>`. `./zkapi-test.sh status` shows what is running; `./zkapi-test.sh stop` stops the stack.
+
+`setup` fetches the `zkapi-source` branch from this repo's origin; set `ZKAPI_TEST_SOURCE_REF` for another commit. `bin/`, `source/`, `target/` and `run/` are built locally and never committed.
 
 ## Config
 
@@ -57,21 +57,7 @@ Use a separate profile so the real one (`~/.config/zkapi-clientd`, mainnet) is
 never touched: `--config-dir ~/.config/zkapi-clientd-anvil` (or
 `ZKAPI_CLIENTD_CONFIG_DIR`).
 
-## Still to do
-
-- `stack/`: start anvil, deploy the vault, start the indexer and the local server,
-  write the anvil deployment file.
-- `provider/`: Ollama provider with fake billing (OpenRouter-style key API,
-  `/v1/chat/completions`, `/v1/models`, `/chat/model-tickets`,
-  `/chat/pinned-models`) and a fixed ETH/USD price.
-- Pointing the wallet at the test client and profile.
-
 ## Known pre-existing test failures
 
 `go test ./...` in `source/zkapi-clientd` shows the same 192 failures with and
 without the anvil change; they come from our earlier UDS-only patch.
-
-
-## Relocated test workspace
-
-Reusable test sources, stack/provider scripts, test binaries, and reports now live in this folder. Runtime state (including generated keys/tokens, manifests, databases, and logs) remains in `~/zkapi-anvil-test/run`; new stack runs from here create `zkapi_test/run`. The Rust `target/` build cache was left outside this folder because it is rebuildable and about 3.3 GB. `source/` remains its own Git checkout so its branch, history, and staged test-client changes are preserved.

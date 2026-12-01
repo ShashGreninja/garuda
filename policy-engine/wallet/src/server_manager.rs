@@ -219,6 +219,14 @@ pub fn open_config_terminal(
 
         let mut command = Command::new(&terminal.program);
         command.args(&terminal.args);
+        // Terminals such as gnome-terminal start the window from their own server, so it
+        // doesn't inherit this process's environment. Pass the anvil test build's deployment
+        // file explicitly (a path, never a secret); without it that client can't start.
+        if let Some(manifest) = env::var_os("ZKAPI_ANVIL_MANIFEST") {
+            let mut pair = std::ffi::OsString::from("ZKAPI_ANVIL_MANIFEST=");
+            pair.push(manifest);
+            command.arg("env").arg(pair);
+        }
         command
             .arg("/bin/sh")
             .arg("-c")

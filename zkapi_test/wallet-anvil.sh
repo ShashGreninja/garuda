@@ -12,7 +12,7 @@
 set -euo pipefail
 
 TEST=$(cd "$(dirname "$0")" && pwd)
-REPO=${REPO:-$HOME/final_product}
+REPO=${REPO:-$(cd "$TEST/.." && pwd)}
 
 export ZKAPI_CLIENTD_BIN=$TEST/bin/zkapi-clientd-anvil
 export ZKAPI_CLIENTD_CONFIG_DIR=${ZKAPI_CLIENTD_CONFIG_DIR:-$HOME/.config/zkapi-clientd-anvil}
@@ -39,6 +39,10 @@ if [[ ! -f $ZKAPI_CLIENTD_CONFIG_DIR/config.json ]]; then
     [[ -f $ZKAPI_CLIENTD_CONFIG_DIR/config.json ]] || { echo "could not create the anvil test profile" >&2; exit 1; }
     echo "Created the anvil test profile in $ZKAPI_CLIENTD_CONFIG_DIR"
 fi
+
+# demo.sh starts a new anvil, so a deployment file from an earlier run points at a vault
+# that no longer exists. Remove it; stack/start.sh writes the new one.
+rm -f "$ZKAPI_ANVIL_MANIFEST"
 
 echo "zkAPI test client: $ZKAPI_CLIENTD_BIN"
 echo "zkAPI test profile: $ZKAPI_CLIENTD_CONFIG_DIR"

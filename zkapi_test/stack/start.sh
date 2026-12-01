@@ -50,7 +50,7 @@ for cmd in anvil cast forge python3 curl ss setsid; do
     command -v "$cmd" >/dev/null || die "missing command: $cmd"
 done
 for b in "$BIN/zkapi-walletd-anvil" "$BIN/zkapi-indexerd"; do
-    [[ -x $b ]] || die "missing $b; build it first (see ~/final_product/zkapi_test/README.md)"
+    [[ -x $b ]] || die "missing $b; build it first: $ROOT/zkapi-test.sh setup"
 done
 [[ -x $PROVIDER_RUN ]] || die "the Ollama provider is not ready: $PROVIDER_RUN is missing (agent A's provider/run.sh)"
 for port in $SERVER_PORT $INDEXER_PORT $PROVIDER_PORT $FEED_PORT; do
@@ -86,6 +86,9 @@ else
     wait_for anvil 30 cast chain-id --rpc-url "$ANVIL_RPC_URL"
     [[ $(cast chain-id --rpc-url "$ANVIL_RPC_URL") == 31337 ]] || die "anvil is not on chain 31337"
 fi
+# Hold the base fee at 0.1 gwei: at anvil's natural 7 wei the zkAPI client's fee margin
+# is too small for its re-proved withdrawal and approvals fail (see basefee.sh).
+launch basefee "$STACK/basefee.sh"
 
 echo "2/6 server signing keys (fixed local seeds) and contracts"
 ZKAPI_PROOF_SETUP_DIR=$SETUP "$BIN/zkapi-walletd-anvil" signing-keys \
@@ -142,6 +145,13 @@ wait_for "serverd at the vault root" 90 server_ready
 
 DEPLOYMENT_ID=$(python3 -I "$STACK/write_manifest.py" "$RUN/deploy.json" "$RUN/signing-keys.json" \
     "$SETUP" "$RUN/anvil-deployment.json")
+# Each start deploys a new vault. A funding record from an older vault makes the client
+# refuse to start (it checks the deployment id), so move it aside; nothing is deleted.
+FUNDING=${ZKAPI_CLIENTD_CONFIG_DIR:-$HOME/.config/zkapi-clientd-anvil}/funding/anvil
+if [[ -n $(ls -A "$FUNDING" 2>/dev/null) ]] && ! grep -rqsF -- "$DEPLOYMENT_ID" "$FUNDING"; then
+    mv "$FUNDING" "$FUNDING.old-$(date +%Y%m%dT%H%M%S)"
+    echo "moved the funding record of an older vault aside: $FUNDING.old-*"
+fi
 ACCOUNTS=$(cast rpc eth_accounts --rpc-url "$ANVIL_RPC_URL" | tr -d '[]"' | tr ',' '\n')
 
 cat <<EOF
@@ -156,12 +166,12 @@ Local zkAPI stack is up ($DEPLOYMENT_ID).
 
 Test client:
   export ZKAPI_ANVIL_MANIFEST=$RUN/anvil-deployment.json
-  ~/final_product/zkapi_test/bin/zkapi-clientd-anvil --config-dir ~/.config/zkapi-clientd-anvil ...
+  $BIN/zkapi-clientd-anvil --config-dir ~/.config/zkapi-clientd-anvil ...
 
 Fund the client's payment address from an unlocked dev account (10000 test ETH each), e.g.:
   cast send <payment address> --value 0.05ether --unlocked --from $(sed -n 2p <<<"$ACCOUNTS") --rpc-url $ANVIL_RPC_URL
 Dev accounts (0 deployer/owner, 3 treasury):
 $(nl -v0 -w2 -s'  ' <<<"$ACCOUNTS" | head -10)
 
-Stop: ~/final_product/zkapi_test/stack/stop.sh
+Stop: $ROOT/zkapi-test.sh stop
 EOF
