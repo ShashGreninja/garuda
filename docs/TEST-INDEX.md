@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 217 | 131 | — | — | 16 | 10 | 348 |
-| rust | 354 | 7 | 2 | — | 26 | 4 | 363 |
+| rust | 355 | 7 | 2 | — | 26 | 4 | 364 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 650 | 138 | 2 | — | 42 | 14 | 790 |
+| **all** | 651 | 138 | 2 | — | 42 | 14 | 791 |
 
 ## Blocks × tiers
 
@@ -33,7 +33,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-PROTO](#pe-proto) | 9 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 23 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
-| [PE-POLICY](#pe-policy) | 11 | 1 | 2 | — | 1 | — |
+| [PE-POLICY](#pe-policy) | 12 | 1 | 2 | — | 1 | — |
 | [PE-SIGN](#pe-sign) | 8 | 1 | 2 | — | 3 | — |
 | [PE-SEND](#pe-send) | 11 | 2 | 2 | — | 2 | — |
 | [PE-BATCH](#pe-batch) | 101 | 2 | — | — | 3 | — |
@@ -521,7 +521,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | caps | `policy-engine/engine/src/policy.rs:95` | unit |  |  |  |
 | one_wei_over_is_denied | `policy-engine/engine/src/policy.rs:116` | unit |  |  |  |
 | evaluation_error_is_not_an_allow | `policy-engine/engine/src/policy.rs:123` | unit |  |  |  |
-| no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:136` | unit |  |  |  |
+| a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over | `policy-engine/engine/src/policy.rs:133` | unit |  |  |  |
+| no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:161` | unit |  |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |

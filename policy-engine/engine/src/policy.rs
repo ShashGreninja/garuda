@@ -128,6 +128,31 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("evaluation error"), "{err}");
     }
 
+    // The cap boundary: mutation testing found caps.rs `>` could become `>=` unnoticed.
+    #[test]
+    fn a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over() {
+        use crate::types::CapKind;
+        // Exactly at the per-payment cap and exactly at the weekly cap: no breach, allowed.
+        let at = tx(50, 100, Some(50), Some(100));
+        assert!(crate::caps::breaches(&at).is_empty());
+        assert!(allows(&at, false).unwrap());
+
+        // One wei over each cap: that cap is breached, and Cedar refuses without the password.
+        let mut over_tx = at.clone();
+        over_tx.amount_wei += U256::from(1u64);
+        let b = crate::caps::breaches(&over_tx);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, CapKind::PerTx);
+        assert!(!allows(&over_tx, false).unwrap());
+
+        let mut over_week = at.clone();
+        over_week.week_total_wei += U256::from(1u64);
+        let b = crate::caps::breaches(&over_week);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, CapKind::Weekly);
+        assert!(!allows(&over_week, false).unwrap());
+    }
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
         /// Without the password Cedar never allows a payment over either cap, to the wei,
