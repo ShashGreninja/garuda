@@ -1165,3 +1165,59 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 ### D163. The extension's stand-in pipeline `mock_pipeline.py` is removed (`MVP-testing`) (2026-11-30)
 
 - `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.
+
+### D164. Browser zkAPI inference and funding (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension uses a distinct native message for zkAPI turns so an older host cannot silently route one to a normal provider. The host reuses the wallet's verified socket proxy. Funding sits outside engine caps, so the host holds each testnet quote until the engine confirms policy-password authorization. Approval covers only that quote ID.
+
+### D165. Separate zkAPI administration from inference readiness (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension starts and administers an unfunded client after verifying both sockets, authenticated service responses and account consistency. Inference still requires a nonzero private balance and no pending withdrawal. This allows the first deposit and recovery without allowing inference on an unready account.
+
+### D166. Resume a reserved withdrawal from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI tab offers a reserved withdrawal for review using the destination saved by the client. The host checks the reservation again, obtains a fresh quote for the saved destination and note, and requires policy-password authorization of that quote. A different destination is refused while a withdrawal is reserved. Recovery remains dependent on the client starting and serving its administration API.
+
+### D167. Open the upstream recovery menu from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+When the client cannot start to serve its administration API, the zkAPI tab can open the upstream recovery menu in a separate desktop terminal. The host uses a fixed command, checks for a Sepolia or Anvil profile, and requires the engine's policy-password authorization before opening it. The upstream menu can manage funds outside engine caps; the approval says so. Its recovery behavior requires a connected test.
+
+### D168. Permit verified stale sockets when opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-01)
+
+The browser host refuses setup or recovery when either client socket is active or fails the owner and permission checks. A verified socket that refuses connections is left in place for the upstream listener to clean up, matching the process manager's stale-socket handling. Other connection errors remain failures.
+
+### D169. Do not report transient zkAPI startup as ready (`MVP_ui_tweaks`) (2026-12-01)
+
+The upstream client can open its sockets before rejecting an unfunded account or reserved withdrawal. The browser host checks administrative readiness again after a short interval and verifies that its managed process is still running before reporting startup success. This detects the observed failure but does not make upstream `serve` support first funding; the user must start upstream setup or recovery to make its management API available.
+
+### D170. Use the panel while the authorized zkAPI setup terminal is open (`MVP_ui_tweaks`) (2026-12-01)
+
+After the engine authorizes opening setup or recovery, the native host releases its request lock while the separate terminal remains open. This lets the panel reach the management API that upstream setup runs during first funding. The host prevents a second setup terminal and reports when the first closes or fails. The panel tells the user to handle one funding operation at a time; each panel operation still requires its own quote and policy-password approval.
+
+### D171. Recurring controls cover wallets without a schedule (`MVP_ui_tweaks`) (2026-12-01)
+
+The recurring page includes saved wallets as well as mandate payers, so a deposit can be managed after its last schedule ends. It also offers a fixed-template partial withdrawal alongside withdrawing the full deposit and executor gas. The engine retains its approval flow.
+
+### D172. Clear a session flag from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension offers a fixed `settings` / `unflag` request without sending the command through a model. The daemon still checks whether a flag exists and requires the policy password before clearing it.
+
+### D173. Change the policy password from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension sends a fixed `settings` / `change_password` request. The daemon verifies the existing password and collects the replacement through its normal prompts; the panel does not handle either password.
+
+### D174. Show exact zkAPI quote amounts on the extension approval (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension formats the quoted principal, fee, shortfall and top-up total without rounding away gwei or wei. The engine still receives only details taken from the held quote, and the client approves its quote ID.
+
+### D175. Manage RPC providers directly from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The Wallets menu sends fixed add and remove requests for the active pinned network. Provider URLs go directly to the host and engine, without a model request; the form masks the URL because it may contain an API key. The daemon's existing policy-password, URL and chain-ID checks apply to additions, and removal uses the normal confirmation path.
+
+### D176. Select saved destinations for zkAPI moves (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI panel can read saved wallet and active payee addresses from the engine and fill a destination from the selected entry. The host still validates the address and checks it against the quote; the policy-password approval displays the full quoted destination.
+
+### D177. Pin the network before opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-02)
+
+The native host passes the engine's network explicitly when creating a zkAPI profile. It accepts Sepolia and local Anvil for this operation. For an existing profile, setup and recovery validate the saved network before opening the terminal. This prevents the upstream CLI's default network from deciding where the extension sets up its account.

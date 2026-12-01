@@ -430,3 +430,9 @@ A chunk is logged on chain under `keccak256("policy-engine/f020203/<run>/<tx>")`
 - Unit: the decider (modes, break-even at 3 payees, setup, code payees, lone payments, 100 payees on osaka and Sepolia profiles, refusal of B and chunking under tight limits), fee bumps and stuck detection, `payChunk` calldata against `cast calldata`, log parsing and trust rules, settings round trip and file mode.
 - Forge (`policy-engine/contracts`): `payChunk` atomic and per-payment through BatchPayer and the delegated executor, value checked first, strangers refused, and a fuzz of exact value movement.
 - `tests/daemon.rs`: batching edges, the watchdog and recurring payments end to end on anvil.
+
+### zkAPI in the extension
+
+The panel's zkAPI tab saves the inference route in profile preferences. On a zkAPI turn, `wallet-host` verifies client readiness, binds a forwarding socket in the sandbox session directory and sends the child the role model names with remote endpoints and fallback settings removed. Administrative readiness verifies the same sockets and account responses but permits an unfunded account or pending withdrawal, so funding and recovery remain accessible; inference retains the balance and withdrawal requirements (D165). The host owns the proxy and any client it starts. It can also use a client started by the terminal.
+
+Settings operations go directly from the panel through the worker to the host. Setup and the upstream recovery menu open in a separate desktop terminal after policy-password approval (D167). For funding, the host checks the Sepolia or Anvil profile, obtains a quote and sends its details over the engine socket with `authorize`. Only a successful answer for the held request releases the quote to the client. See [the browser flows](EXTENSION-CAMEL.md).

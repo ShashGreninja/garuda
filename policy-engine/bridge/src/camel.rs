@@ -16,6 +16,7 @@ use crate::{
 };
 
 struct Peer {
+    proxy: Option<crate::zkapi_proxy::Server>,
     helper: Helper,
     session: Session,
     models: Models,
@@ -30,6 +31,10 @@ enum Item {
 }
 
 pub(super) struct State {
+    zk: bool,
+    safety: String,
+    fallback_model: String,
+    fallback_pending: bool,
     launch: Launch,
     ready: Option<Value>,
     peer: Option<Peer>,
@@ -38,6 +43,7 @@ pub(super) struct State {
     turn_id: String,
     query: Option<(String, String)>,
     confirm: Option<(String, String)>,
+    choice_count: Option<usize>,
     condition: Option<(String, Value, Vec<Item>, Vec<Item>)>,
     plan: VecDeque<Item>,
     results: Vec<Value>,
@@ -47,6 +53,10 @@ pub(super) struct State {
 impl State {
     pub(super) fn new(launch: Launch) -> Self {
         Self {
+            zk: false,
+            safety: "medium".into(),
+            fallback_model: String::new(),
+            fallback_pending: false,
             launch,
             ready: None,
             peer: None,
@@ -55,6 +65,7 @@ impl State {
             turn_id: String::new(),
             query: None,
             confirm: None,
+            choice_count: None,
             condition: None,
             plan: VecDeque::new(),
             results: Vec::new(),
@@ -104,6 +115,8 @@ fn finish(s: &mut Shared) {
 }
 
 fn fail(s: &mut Shared, message: &str) {
+    s.camel.fallback_pending = false;
+    s.camel.choice_count = None;
     if let Some((id, _)) = s.camel.confirm.take() {
         to_chrome(
             &json!({"type":"done","re":id,"ok":false,"code":"cancelled","message":"Pipeline confirmation closed."}),
@@ -237,6 +250,15 @@ mod model_settings_tests {
     }
 }
 
+fn configure_fallback(config: &mut Value, model: &str) {
+    if !model.is_empty() {
+        for role in ["pllm", "qllm"] {
+            config[role]["fallback"] = json!({"backend":"local","model":model});
+            config[role]["on_fail"] = json!("ask");
+        }
+    }
+}
+
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     let ready = s.camel.ready.clone().context("waiting for engine hello")?;
     let dir = model_dir();
@@ -244,16 +266,24 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         Some(dir) => stored_models(dir)?,
         None => Models::default(),
     };
-    for role in 0..2 {
+    for role in 0..if s.camel.zk { 0 } else { 2 } {
         models
             .runnable(role, dir.as_deref())
             .map_err(anyhow::Error::msg)?;
     }
-    let mut config = models.to_config(dir.as_deref(), "medium", &json!(wallet));
+    let mut config = models.to_config(dir.as_deref(), &s.camel.safety, &json!(wallet));
+    configure_fallback(&mut config, &s.camel.fallback_model);
     config["local"]["timeout"] = json!(240);
     let epoch = s.n + 1;
     let hello_id = next_id(s, "w:");
     let session = Session::new()?;
+    let proxy = if s.camel.zk {
+        let server = crate::zk::proxy(&session.0)?;
+        crate::zk::configure(&mut config, server.path());
+        Some(server)
+    } else {
+        None
+    };
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -263,6 +293,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         "config":config,"ready":ready
     }))?;
     s.camel.peer = Some(Peer {
+        proxy,
         helper,
         session,
         models,
@@ -298,21 +329,33 @@ pub(super) fn start_turn(
     sh: &Sh,
     s: &mut Shared,
     uid: &str,
-    text: &str,
-    pasted: bool,
+    segments: Value,
+    settings: (&str, &str, bool),
     wallet: Option<String>,
     attachments: Vec<Value>,
 ) {
     s.camel.uid = uid.to_owned();
     s.turn = true;
-    if std::mem::take(&mut s.camel.reset) {
+    let (safety, fallback, zk) = settings;
+    if std::mem::take(&mut s.camel.reset)
+        || s.camel.safety != safety
+        || s.camel.zk != zk
+        || s.camel.fallback_model != fallback
+    {
         s.camel.peer = None;
+        s.camel.safety = safety.to_owned();
+        s.camel.zk = zk;
+        s.camel.fallback_model = fallback.to_owned();
     }
-    if let Err(e) = queue_turn(sh, s, text, pasted, wallet, attachments) {
+    if let Err(e) = queue_turn(sh, s, segments, wallet, attachments) {
         log(&format!("starting CaMeL turn: {e:#}"));
         fail(
             s,
-            "Could not start the CaMeL turn. Check the native host setup and extension model settings.",
+            if zk {
+                "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
+            } else {
+                "Could not start the CaMeL turn. Check the native host setup and extension model settings."
+            },
         );
     }
 }
@@ -320,8 +363,7 @@ pub(super) fn start_turn(
 fn queue_turn(
     sh: &Sh,
     s: &mut Shared,
-    text: &str,
-    pasted: bool,
+    segments: Value,
     wallet: Option<String>,
     attachments: Vec<Value>,
 ) -> Result<()> {
@@ -335,9 +377,13 @@ fn queue_turn(
     {
         let id = next_id(s, "w:");
         let peer = s.camel.peer.as_mut().unwrap();
-        let mut config = peer
-            .models
-            .to_config(model_dir().as_deref(), "medium", &json!(wallet));
+        let mut config =
+            peer.models
+                .to_config(model_dir().as_deref(), &s.camel.safety, &json!(wallet));
+        configure_fallback(&mut config, &s.camel.fallback_model);
+        if let Some(proxy) = &peer.proxy {
+            crate::zk::configure(&mut config, proxy.path());
+        }
         config["local"]["timeout"] = json!(240);
         peer.helper
             .send(json!({"type":"config","id":id,"config":config}))?;
@@ -369,12 +415,7 @@ fn queue_turn(
     }
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
-    send(
-        s,
-        json!({"type":"turn","id":id,"segments":[{
-            "kind": if pasted {"paste"} else {"typed"}, "text":text
-        }]}),
-    )
+    send(s, json!({"type":"turn","id":id,"segments":segments}))
 }
 
 pub(super) fn ready(s: &mut Shared, ready: Value) {
@@ -413,16 +454,39 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             }}));
             s.camel.confirm = Some((prompt, id));
         }
-        FromPipe::Choose { id, question, .. } => {
-            assistant(
-                s,
-                &format!("{question}\nThis choice requires a pipeline picker in the extension."),
-                true,
+        FromPipe::Choose {
+            id,
+            question,
+            options,
+        } => {
+            ensure!(
+                s.turn && s.camel.confirm.is_none() && s.busy.is_none(),
+                "unexpected choice"
             );
-            send(s, json!({"type":"answer","re":id,"value":null}))?;
+            let prompt = next_id(s, "ca:");
+            to_chrome(&json!({"type":"prompt","id":prompt,"re":prompt,"prompt":{
+                "kind":"pipeline_choice","question":question,"options":options
+            }}));
+            s.camel.choice_count = Some(options.len());
+            s.camel.confirm = Some((prompt, id));
         }
-        FromPipe::Fallback { id, .. } => {
-            send(s, json!({"type":"answer","re":id,"value":"never"}))?;
+        FromPipe::Fallback {
+            id,
+            role,
+            failed,
+            error,
+            fallback,
+        } => {
+            ensure!(
+                s.turn && s.camel.confirm.is_none() && s.busy.is_none(),
+                "unexpected fallback"
+            );
+            let prompt = next_id(s, "ca:");
+            to_chrome(&json!({"type":"prompt","id":prompt,"re":prompt,"prompt":{
+                "kind":"pipeline_fallback","question":format!("{role}: {failed} failed ({error}). Use {fallback}?")
+            }}));
+            s.camel.fallback_pending = true;
+            s.camel.confirm = Some((prompt, id));
         }
         FromPipe::Query { id, mut query } => {
             if !s.turn || s.camel.query.is_some() || !allowed_query(&query) {
@@ -484,6 +548,31 @@ pub(super) fn answer(s: &mut Shared, re: &str, answer: &Value) -> bool {
         return false;
     }
     let (_, id) = s.camel.confirm.take().unwrap();
+    if std::mem::take(&mut s.camel.fallback_pending) {
+        let value = match (answer["kind"].as_str(), answer["value"].as_str()) {
+            (Some("fallback"), Some(v @ ("once" | "always"))) => v,
+            _ => "never",
+        };
+        to_chrome(
+            &json!({"type":"done","re":re,"ok":value!="never","code":"pipeline_fallback","message":"Fallback choice received."}),
+        );
+        if send(s, json!({"type":"answer","re":id,"value":value})).is_err() {
+            fail(s, "The CaMeL session ended. Try again.");
+        }
+        return true;
+    }
+    if let Some(count) = s.camel.choice_count.take() {
+        let choice = answer["index"]
+            .as_u64()
+            .filter(|n| answer["kind"] == "choice" && (*n as usize) < count);
+        to_chrome(
+            &json!({"type":"done","re":re,"ok":choice.is_some(),"code":"pipeline_choice","message":if choice.is_some() {"Choice received."} else {"Choice declined."}}),
+        );
+        if send(s, json!({"type":"answer","re":id,"value":choice})).is_err() {
+            fail(s, "The CaMeL session ended. Try again.");
+        }
+        return true;
+    }
     let yes = answer["kind"] == "yes";
     to_chrome(
         &json!({"type":"done","re":re,"ok":yes,"code":"pipeline_confirmation",

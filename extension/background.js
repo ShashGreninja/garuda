@@ -406,7 +406,10 @@ function onView(role, m, source) {
                 setupActions.delete(id);
                 source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Not connected to the wallet." });
             }
-        } else if ((m.t === "model_get" || m.t === "model_set") && typeof m.id === "string" && m.id.length < 40) {
+        } else if (m.t === "zk_fund" || m.t === "zk_setup" || m.t === "zk_manage") {
+            if (busy()) return pushEvent({t:"host",m:{type:"notice",text:"Finish the open request first."}});
+            if (!toHost({type:m.t,id:nid("z"),operation:m.operation,amount:m.amount,destination:m.destination})) pushEvent({t:"host",m:{type:"notice",text:"Wallet disconnected."}});
+        } else if (["model_get","model_set","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
             if (m.t === "model_set" && busy()) return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
             const id = nid("m");
             const msg = { type: m.t, id };
@@ -418,12 +421,19 @@ function onView(role, m, source) {
                 modelReads.delete(id);
                 source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Not connected to the wallet." });
             }
-        } else if (m.t === "user_text" && typeof m.text === "string" && m.text.trim()) {
+        } else if ((m.t === "user_text" || m.t === "zk_turn") && typeof m.text === "string" && m.text.trim()) {
             const text = m.text.trim().slice(0, 4000);
             const files = Array.isArray(m.files)
                 ? m.files.slice(0, 8).filter((f) => f && typeof f.filename === "string" && typeof f.content === "string")
                 : [];
-            const msg = { type: "user_text", id: nid("u"), text };
+            const msg = { type: m.t, id: nid("u"), text };
+            if (m.segments !== undefined) {
+                msg.segments = m.segments;
+                // Older hosts understand only the whole-message provenance flag.
+                msg.pasted = Array.isArray(m.segments) && m.segments.some(s => s?.kind === "paste");
+            }
+            if (m.safety !== undefined) msg.safety = m.safety;
+            if (typeof m.fallback_model === "string") msg.fallback_model = m.fallback_model;
             if (typeof m.wallet === "string" && m.wallet.length <= 32) msg.wallet = m.wallet;
             if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
             if (!toHost(msg)) {
@@ -435,7 +445,8 @@ function onView(role, m, source) {
             pushEvent({ t: "user", text: hideUrls(text), files: files.map((f) => f.filename), n: typeof m.n === "number" ? m.n : undefined });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {
             const id = nid("r");
-            if (toHost({ type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit })) {
+            const request = m.query ? {type:"query", id, query:m.query} : { type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit };
+            if (toHost(request)) {
                 reads.add(id);
                 broadcast({ k: "readid", tag: m.id, re: id }, "panel");
             }

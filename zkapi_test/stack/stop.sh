@@ -5,8 +5,9 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-RUN=$ROOT/run
+RUN=${ZKAPI_TEST_RUN_DIR:-$ROOT/run}
 PROVIDER_RUN=${PROVIDER_RUN:-$ROOT/provider/run.sh}
+export PROVIDER_STATE_DIR=${PROVIDER_STATE_DIR:-$RUN/provider}
 
 stop_pid() {
     local name=$1 file=$RUN/$1.pid pid

@@ -1,5 +1,6 @@
 /* Setup state is profile-local. The engine and native host own their settings. */
 let extensionPrefs = {};
+let routingPrefsLoaded = false;
 const pendingSettings = new Map();
 let settingsN = 0;
 let setupBox = null;
@@ -14,7 +15,7 @@ function settingsRequest(type, fields = {}, onProgress = null) {
         const timeout = () => {
             if (pendingSettings.delete(id)) resolve({ ok: false, message: "The wallet did not answer. Check the connection and try again." });
         };
-        const request = { resolve, onProgress, timeout, timer: setTimeout(timeout, 20000) };
+        const request = { resolve, onProgress, timeout, timer: setTimeout(timeout, type === "zk_start" ? 130000 : 20000) };
         pendingSettings.set(id, request);
         link.postMessage({ t: type, id, ...fields });
     });
@@ -36,6 +37,7 @@ async function loadExtensionPrefs() {
     try {
         const r = await chrome.storage.local.get("extension_prefs");
         extensionPrefs = r.extension_prefs && typeof r.extension_prefs === "object" ? r.extension_prefs : {};
+        routingPrefsLoaded = true;
         applyTheme(getTheme());
         renderState();
         if (extensionPrefs.setup !== "done") showSetup();

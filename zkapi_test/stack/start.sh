@@ -7,17 +7,24 @@
 # Everything binds to 127.0.0.1 and writes only under ~/final_product/zkapi_test/run/.
 # Uses anvil's unlocked dev accounts; no private key is read or passed.
 # Stop with stack/stop.sh. Follows upstream's scripts/run-v2-acceptance.sh setup.
+set +x
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 STACK=$ROOT/stack
-RUN=$ROOT/run
+if [[ ${ZKAPI_TEST_EPHEMERAL_SEEDS:-} != 1 ]]; then
+    exec python3 -I "$STACK/test_seeds.py" "$STACK/start.sh"
+fi
+# Only the two proof-signing processes receive these test-only values.
+export -n ZKAPI_STATE_SEED ZKAPI_CLEAR_SEED
+RUN=${ZKAPI_TEST_RUN_DIR:-$ROOT/run}
 LOGS=$RUN/logs
 BIN=$ROOT/bin
 WALLETD=$ROOT/source/zkapi-walletd
 CONTRACTS=$WALLETD/protocol/contracts
 SETUP=$WALLETD/protocol/setup/v2
 PROVIDER_RUN=${PROVIDER_RUN:-$ROOT/provider/run.sh}   # override only for local testing
+export PROVIDER_STATE_DIR=${PROVIDER_STATE_DIR:-$RUN/provider}
 
 export ANVIL_PORT=8545 SERVER_PORT=43000 INDEXER_PORT=43001 PROVIDER_PORT=43180 FEED_PORT=43181
 export ANVIL_RPC_URL=http://127.0.0.1:$ANVIL_PORT
@@ -28,10 +35,7 @@ export FEED_MAX_AGE=3600
 export LEASE_TTL=300
 REQUEST_CHARGE_CAP=50000          # gwei per request, as on Sepolia
 CHALLENGE_PERIOD=86400
-STATE_SEED=0x1                    # fixed local test seeds (as upstream's acceptance test)
-CLEAR_SEED=0x2
 export ZKAPI_OPENROUTER_MANAGEMENT_KEY=${ZKAPI_OPENROUTER_MANAGEMENT_KEY:-local-only-management-key}
-MNEMONIC="test test test test test test test test test test test junk"   # anvil's public dev mnemonic
 
 die() { echo "start.sh: $*" >&2; exit 1; }
 listening() { ss -ltnH "sport = :$1" 2>/dev/null | grep -q .; }
@@ -66,10 +70,11 @@ if listening "$ANVIL_PORT"; then
     REUSE_ANVIL=1
 fi
 
+if [[ -d $RUN ]] && [[ -n $(ls -A "$RUN") ]]; then
+    die "the test run directory is not empty; choose a fresh ZKAPI_TEST_RUN_DIR to preserve its state"
+fi
 mkdir -p "$LOGS"
 chmod 700 "$RUN" "$LOGS"
-rm -f "$RUN"/server.db* "$RUN"/indexer-cursor.json "$RUN"/anvil-deployment.json "$RUN"/anvil.pid "$RUN"/anvil.reused
-: >"$LOGS/indexerd.log"; : >"$LOGS/serverd.log"
 
 if (( REUSE_ANVIL )); then
     # Not ours: stop.sh leaves it running. Interval mining keeps blocks coming so
@@ -82,7 +87,7 @@ else
     echo "1/6 anvil on 127.0.0.1:$ANVIL_PORT (chain 31337, 1 s blocks, fast finality)"
     : >"$LOGS/anvil.log"
     launch anvil anvil --host 127.0.0.1 --port "$ANVIL_PORT" --chain-id 31337 \
-        --block-time 1 --slots-in-an-epoch 1 --mnemonic "$MNEMONIC" --silent
+        --block-time 1 --slots-in-an-epoch 1 --silent
     wait_for anvil 30 cast chain-id --rpc-url "$ANVIL_RPC_URL"
     [[ $(cast chain-id --rpc-url "$ANVIL_RPC_URL") == 31337 ]] || die "anvil is not on chain 31337"
 fi
@@ -90,9 +95,9 @@ fi
 # is too small for its re-proved withdrawal and approvals fail (see basefee.sh).
 launch basefee "$STACK/basefee.sh"
 
-echo "2/6 server signing keys (fixed local seeds) and contracts"
-ZKAPI_PROOF_SETUP_DIR=$SETUP "$BIN/zkapi-walletd-anvil" signing-keys \
-    --state-seed "$STATE_SEED" --clear-seed "$CLEAR_SEED" >"$RUN/signing-keys.json"
+echo "2/6 server public signing points and contracts"
+ZKAPI_STATE_SEED=$ZKAPI_STATE_SEED ZKAPI_CLEAR_SEED=$ZKAPI_CLEAR_SEED \
+    ZKAPI_PROOF_SETUP_DIR=$SETUP "$BIN/zkapi-walletd-anvil" signing-keys >"$RUN/signing-keys.json"
 (cd "$CONTRACTS" && forge build --skip test --skip script >"$LOGS/forge.log" 2>&1) \
     || die "forge build failed (see $LOGS/forge.log)"
 
@@ -115,8 +120,8 @@ launch indexerd "$BIN/zkapi-indexerd" --listen "127.0.0.1:$INDEXER_PORT" --rpc-u
 wait_for indexerd 60 curl -fsS "http://127.0.0.1:$INDEXER_PORT/v1/tree/snapshot"
 
 echo "6/6 zkapi serverd on 127.0.0.1:$SERVER_PORT (native ETH billing, local leases)"
-launch serverd env ZKAPI_STATE_SEED="$STATE_SEED" ZKAPI_CLEAR_SEED="$CLEAR_SEED" \
-    "$BIN/zkapi-walletd-anvil" --chain-id 31337 --contract-address "$VAULT" \
+ZKAPI_STATE_SEED=$ZKAPI_STATE_SEED ZKAPI_CLEAR_SEED=$ZKAPI_CLEAR_SEED \
+    launch serverd "$BIN/zkapi-walletd-anvil" --chain-id 31337 --contract-address "$VAULT" \
     --request-charge-cap "$REQUEST_CHARGE_CAP" --proof-setup-dir "$SETUP" \
     serverd --listen "127.0.0.1:$SERVER_PORT" \
     --openrouter-api-base "http://127.0.0.1:$PROVIDER_PORT" \

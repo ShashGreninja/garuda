@@ -14,6 +14,8 @@ from pipeline.core.config import Endpoint, ModelRef, RoleModels, Settings
 from pipeline.core.errors import PipelineError
 from pipeline.core.models import ModelGateway, _UDS_CLIENTS
 
+pytestmark = pytest.mark.unit
+
 SCHEMA = {
     "type": "object", "required": ["n"],
     "properties": {"n": {"type": "integer"}},
@@ -164,6 +166,7 @@ def test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket(tmp_p
         settings_from({**cfg, "inference": {"mode": "zkapi", "proxy_socket": None}})
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("role", ["pllm", "qllm"])
 def test_normal_mode_uses_direct_provider_api_without_wallet_socket(role, tmp_path):
     missing_socket = tmp_path / "must-not-connect.sock"
@@ -178,6 +181,7 @@ def test_normal_mode_uses_direct_provider_api_without_wallet_socket(role, tmp_pa
     assert not missing_socket.exists()
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("role", ["pllm", "qllm"])
 def test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response(role, tmp_path):
     _ProviderHandler.seen = []
@@ -198,6 +202,7 @@ def test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response(role, tmp_p
     assert not _ProviderHandler.seen
 
 
+@pytest.mark.integration
 def test_zkapi_proxy_failure_does_not_fall_back_to_provider_api(tmp_path):
     path = tmp_path / "absent.sock"
     _ProviderHandler.seen = []

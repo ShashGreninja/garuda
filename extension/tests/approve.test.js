@@ -11,6 +11,18 @@ const CARD = {
     payments: [{ payee_name: "bob", payee_address: ADDR, amount_eth: "0.5", saved: false, over_cap: true, tag: "rent", week_total_eth: "0.5", suggested_tag: "food" }],
 };
 
+test("pipeline choices send the selected record index", () => {
+    const c = approval({ kind: "pipeline_choice", question: "Which record?", options: ["Alice", "Bob"] });
+    find(c.main, "button", "Bob").onclick();
+    assert.deepEqual(JSON.parse(JSON.stringify(c.posted)), [{ t: "answer", re: "p1", answer: { kind: "choice", index: 1 } }]);
+});
+
+test("pipeline choice can be cancelled", () => {
+    const c = approval({ kind: "pipeline_choice", question: "Which record?", options: ["Alice"] });
+    find(c.main, "button", "Cancel").onclick();
+    assert.equal(c.posted[0].answer.kind, "cancel");
+});
+
 /** The approval window with one open prompt; `posted` collects what it sends to the service worker. */
 function approval(prompt) {
     const posted = [];

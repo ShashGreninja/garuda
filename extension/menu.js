@@ -37,8 +37,10 @@ const PAGES = [
     ["Payees", { intent: "status", sections: ["payees", "caps", "tags"] }],
     ["Activity", { intent: "history", limit: 20 }],
     ["Requests", { intent: "status", sections: ["requests"] }],
-    ["Recurring", { intent: "status", sections: ["mandates", "deposits"] }],
+    ["Recurring", { intent: "status", sections: ["wallets", "mandates", "deposits"] }],
+    ["zkAPI", null],
     ["Settings", null],
+    ["Help", null],
 ];
 const NETS = ["sepolia", "ephemery", "hoodi", "anvil"];
 let page = null;
@@ -83,7 +85,7 @@ async function openPage(name, req) {
     for (const t of $("tabs").children) t.setAttribute("aria-selected", String(t.textContent === name));
     const body = $("menuBody");
     if (!req) {
-        body.replaceChildren(settingsPage());
+        body.replaceChildren(name === "zkAPI" ? zkapiPage() : name === "Help" ? helpPage() : settingsPage());
         return;
     }
     body.replaceChildren(skeletonCard());
@@ -127,6 +129,7 @@ function actionBox(title) {
 }
 
 function pageExtras(name, data) {
+    if (name === "Activity") return activityTools();
     if (!data || typeof data !== "object") return null;
     if (name === "Requests" && Array.isArray(data.requests)) {
         const open = data.requests.filter((r) => r.status === "pending");
@@ -150,6 +153,55 @@ function pageExtras(name, data) {
     if (name === "Wallets") return walletsExtras(data);
     if (name === "Recurring") return recurringExtras(data);
     return null;
+}
+
+function activityTools() {
+    const box = actionBox("Inspect wallet activity");
+    const hash = textInput("Transaction hash", 66);
+    const result = el("div");
+    let generation = 0;
+    async function inspect(what) {
+        const request = ++generation;
+        const query = {what};
+        if (what === "tx") {
+            query.hash = hash.value.trim();
+            if (!/^0x[0-9a-fA-F]{64}$/.test(query.hash)) { result.textContent = "Enter a full transaction hash."; return; }
+        }
+        result.textContent = "Reading…";
+        const m = await read({query});
+        if (request !== generation) return;
+        if (m?.ok) result.replaceChildren(queryCard(what, m.data).wrap);
+        else result.textContent = m?.text || m?.message || "Wallet disconnected.";
+    }
+    box.append(hash, smallBtn("Inspect transaction", () => inspect("tx")),
+        smallBtn("Recent requests", () => inspect("recent")), smallBtn("Engine responses", () => inspect("responses")), result);
+    const since = textInput("Since, e.g. 7d or YYYY-MM-DD", 10);
+    const payee = textInput("Payee (optional)", 42), tag = textInput("Tag (optional)", 32);
+    const format = setupSelect("File format", [["csv","CSV"],["json","JSON"]], "csv");
+    const status = el("div", "note");
+    const download = smallBtn("Download history", async () => {
+        const ext = format.select.value;
+        const query = {what:"log", format:ext, limit:1000};
+        if (since.value.trim()) query.since = since.value.trim();
+        if (payee.value.trim()) query.payee = payee.value.trim();
+        if (tag.value.trim()) query.tags = [tag.value.trim()];
+        download.disabled = true;
+        try {
+            const m = await read({query});
+            if (!m?.ok) throw Error(m?.message || m?.text || "Wallet disconnected.");
+            const d = m.data;
+            if (d?.format !== ext || (ext === "csv" ? typeof d.csv !== "string" : !Array.isArray(d.data))) throw Error("Unexpected export response.");
+            const content = ext === "csv" ? d.csv : JSON.stringify(d.data, null, 2);
+            const url = URL.createObjectURL(new Blob([content], {type:ext === "csv" ? "text/csv" : "application/json"}));
+            const a = document.createElement("a");
+            a.href = url; a.download = "wallet-history." + ext; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            status.textContent = `Download requested for ${d.rows} rows.${d.truncated ? " More rows matched. Narrow the filters to export them." : ""}`;
+        } catch (error) { status.textContent = error.message; }
+        finally { download.disabled = false; }
+    });
+    box.append(el("div", "sub", "Export history to browser downloads"), since, payee, tag, format.wrap, download, status);
+    return box;
 }
 
 function textInput(placeholder, max) {
@@ -260,6 +312,25 @@ function walletsExtras(data) {
         }
         box.append(row2);
     }
+    if (NETS.includes(cur)) {
+        box.append(el("div", "sub", `Add or remove a provider for ${cur}`));
+        const providerName = textInput("Provider name", 32), providerUrl = textInput("Provider URL", 2048);
+        providerUrl.type = "password";
+        providerUrl.autocomplete = "off";
+        const providerError = el("div", "tries");
+        box.append(providerName, providerUrl, smallBtn("Add provider", () => {
+            const name = providerName.value.trim(), url = providerUrl.value.trim();
+            if (!name || !url) { providerError.textContent = "Enter a provider name and URL."; return; }
+            providerError.textContent = "";
+            providerUrl.value = "";
+            doAction("rpc_add", { network: cur, name, url });
+        }), smallBtn("Remove provider", () => {
+            const name = providerName.value.trim();
+            if (!name) { providerError.textContent = "Enter the provider name to remove."; return; }
+            providerError.textContent = "";
+            doAction("rpc_remove", { network: cur, name });
+        }), providerError, el("div", "note", "Adding a provider requires your policy password; the wallet checks that it serves the selected network."));
+    }
     const wd = data.settings && typeof data.settings.watchdog === "boolean" ? data.settings.watchdog : null;
     if (wd !== null) {
         box.append(el("div", "sub", "Stuck-payment watchdog"));
@@ -267,6 +338,35 @@ function walletsExtras(data) {
         r.append(el("span", "grow", wd ? "On: a stuck payment asks what to do" : "Off: stuck payments are not watched"), smallBtn(wd ? "Turn off" : "Turn on", () => doAction("watchdog", { on: !wd }), wd ? "danger" : ""));
         box.append(r);
     }
+    box.append(el("div", "sub", "Speed-up fee limit"));
+    const limitRow = el("div", "chips wrap");
+    const currentLimit = data.settings && data.settings.speedup_limit;
+    for (const limit of ["economy", "normal", "express"]) {
+        const b = smallBtn(limit, () => doAction("speedup_limit", { limit }));
+        if (limit === currentLimit) { b.disabled = true; b.textContent += " (current)"; }
+        limitRow.append(b);
+    }
+    box.append(limitRow, el("div", "note", "The wallet confirms changes; raising the limit requires the policy password."));
+    if (state.ready && typeof state.ready.pipeline_reads === "boolean") {
+        const enabled = state.ready.pipeline_reads;
+        box.append(el("div", "sub", "Pipeline read permissions"));
+        const row = el("div", "act-row");
+        row.append(el("span", "grow", enabled ? "Reads allowed" : "Reads denied"),
+            smallBtn(enabled ? "Deny reads" : "Allow reads", () => doAction(enabled ? "pipeline_deny" : "pipeline_allow", {})));
+        box.append(row, el("div", "note", "Availability depends on the engine access mode. The wallet confirms this change."));
+    }
+    box.append(el("div", "sub", "Pending transaction"));
+    const hashRow = el("div", "act-row"), hash = textInput("transaction hash, 0x…", 66), hashError = el("div", "tries");
+    const txAction = (action) => {
+        const value = hash.value.trim();
+        if (!/^0x[0-9a-fA-F]{64}$/.test(value)) { hashError.textContent = "Enter a transaction hash with 64 hexadecimal digits."; return; }
+        hashError.textContent = "";
+        doAction(action, { hash: value });
+    };
+    hashRow.append(hash, smallBtn("Speed up", () => txAction("speed_up")), smallBtn("Cancel", () => txAction("cancel"), "danger"));
+    box.append(hashRow, hashError, el("div", "note", "The wallet asks you to approve the transaction."),
+        smallBtn("Review pending payments", () => doAction("clear_pending", {})),
+        el("div", "note", "The wallet checks pending payments and asks before marking any payment not paid."));
     box.append(el("div", "sub", "Add a wallet"));
     const f = el("div", "act-row");
     const i = document.createElement("input");
@@ -295,7 +395,8 @@ const ETH_RE = /^\d{1,12}(\.\d{1,18})?$/;
  *  and the engine asks for the keystore password on a card, so nothing here acts on its own. */
 function recurringExtras(data) {
     const mandates = Array.isArray(data.mandates) ? data.mandates : [];
-    const wallets = [...new Set(mandates.map((x) => x.payer).filter(Boolean))];
+    const savedWallets = Array.isArray(data.wallets) ? data.wallets : [];
+    const wallets = [...new Set([...savedWallets.map((x) => x.name), ...mandates.map((x) => x.payer)].filter(Boolean))];
     if (!mandates.length && !wallets.length) return null;
     const wrap = el("div");
     wrap.style.display = "contents";
@@ -331,6 +432,14 @@ function recurringExtras(data) {
             doAction("recurring_fund", { payer: w, deposit: d, gas: g });
         }));
         const more = el("div", "act-row");
+        const withdrawAmount = amountInput("Amount to withdraw, ETH");
+        const withdraw = el("div", "act-row");
+        withdraw.append(withdrawAmount, smallBtn("Withdraw amount", () => {
+            const amount = withdrawAmount.value.trim();
+            if (!amount || !ETH_RE.test(amount)) { err.textContent = "Enter an amount such as 0.5."; return; }
+            err.textContent = "";
+            doAction("recurring_withdraw", { payer: w, amount, sweep_gas: false });
+        }));
         more.append(
             smallBtn("Withdraw all", () => doAction("recurring_withdraw", { payer: w, sweep_gas: true })),
             smallBtn("Rotate executor", async () => {
@@ -342,7 +451,7 @@ function recurringExtras(data) {
                 if (ok) doAction("mandate_revoke", { payer: w });
             }, "danger")
         );
-        box.append(fund, err, more, el("div", "note", "Every one of these asks for your keystore password in the approval window."));
+        box.append(fund, withdraw, err, more, el("div", "note", "Every one of these asks for your keystore password in the approval window."));
         wrap.append(box);
     }
     return wrap;
@@ -379,10 +488,72 @@ function applyTheme(t) {
     if (useEl) useEl.setAttribute("href", effectiveTheme() === "dark" ? "#sun" : "#moon");
 }
 
+function zkapiPage() {
+    const zk = actionBox("zkAPI");
+    const mode = setupSelect("Inference route",[["normal","Configured provider"],["zkapi","zkAPI"]],extensionPrefs.zkapi ? "zkapi":"normal");
+    mode.select.onchange = async () => {
+        const old = extensionPrefs.zkapi;
+        extensionPrefs.zkapi = mode.select.value === "zkapi";
+        try { await savePrefs(); } catch { extensionPrefs.zkapi = old; mode.select.value = old ? "zkapi":"normal"; toastMsg("Could not save inference route."); }
+    };
+    const info = el("div","note");
+    const check = async type => {
+        info.textContent = type === "zk_start" ? "Starting client…" : "Checking components…";
+        const reply = await settingsRequest(type);
+        info.textContent = reply.message;
+    };
+    zk.append(mode.wrap,smallBtn("Check components",()=>check("zk_status")),smallBtn("Start configured client",()=>check("zk_start")),info);
+    zk.append(smallBtn("Stop managed client",()=>check("zk_stop")),smallBtn("Open setup in terminal",()=>{
+        if (!link || chatBusy()) return toastMsg("Connect and finish any open request first.");
+        link.postMessage({t:"zk_setup"}); closeOverlay();
+    }),smallBtn("Open recovery menu in terminal",()=>{
+        if (!link || chatBusy()) return toastMsg("Connect and finish any open request first.");
+        link.postMessage({t:"zk_manage"}); closeOverlay();
+    }));
+    zk.append(el("div", "note", "For first funding, open setup and keep its terminal open while reviewing the deposit here. Complete a funding operation in one place at a time."));
+    const operation = setupSelect("Funding operation",[["deposit","Deposit"],["topup","Top up (withdraw, then deposit)"],["withdrawal","Withdraw entire private note"],["resume_withdrawal","Resume reserved withdrawal"],["return","Return public ETH"],["return_all","Return all public ETH after fees"]],"deposit");
+    const amount = textInput("Amount in ETH",48), destination = textInput("Destination address",42);
+    const savedBox = el("div", "act-row"), savedResult = el("div", "note");
+    savedBox.append(smallBtn("Choose a saved destination", async () => {
+        savedResult.textContent = "Loading saved addresses…";
+        const result = await read({intent:"status", sections:["wallets","payees"]});
+        if (!result?.ok) { savedResult.textContent = result?.message || result?.text || "Could not load saved addresses."; return; }
+        const entries = [
+            ...(Array.isArray(result.data?.wallets) ? result.data.wallets.map(x => ({...x, kind:"Wallet"})) : []),
+            ...(Array.isArray(result.data?.payees) ? result.data.payees.filter(x => x.status === "active").map(x => ({...x, kind:"Payee"})) : []),
+        ].filter(x => typeof x.name === "string" && typeof x.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(x.address));
+        if (!entries.length) { savedResult.textContent = "No saved addresses are available."; return; }
+        const choices = setupSelect("Saved destination", [["", "Choose an address"], ...entries.map(x => [x.address, `${x.kind}: ${x.name} · ${x.address}`])], "");
+        choices.select.onchange = () => { if (choices.select.value) destination.value = choices.select.value; };
+        savedResult.replaceChildren(choices.wrap);
+    }), savedResult);
+    const fields = () => {amount.hidden = ["withdrawal","resume_withdrawal","return_all"].includes(operation.select.value); amount.placeholder = operation.select.value === "topup" ? "Extra ETH to add" : "Amount in ETH"; destination.hidden = ["deposit","topup","resume_withdrawal"].includes(operation.select.value); savedBox.hidden = destination.hidden;};
+    fields(); operation.select.onchange = fields;
+    zk.append(operation.wrap,amount,destination,savedBox,el("div","note","zkAPI funds are outside wallet payment caps. Review the quote and authorize it with the policy password."),
+        smallBtn("Review funding operation",()=>{ if (!link || chatBusy()) return toastMsg("Connect and finish any open request first."); link.postMessage({t:"zk_fund",operation:operation.select.value,amount:amount.value,destination:destination.value}); closeOverlay(); }));
+    return zk;
+}
+
+function helpPage() {
+    const box = actionBox("Using your wallet");
+    for (const line of [
+        "Ask in chat to pay someone, request a payment, create a recurring schedule, or manage payees and tags.",
+        "Wallets has network, read-permission, pending-payment and transaction controls. Payees has contacts and caps.",
+        "Activity inspects transactions and downloads history. Requests manages open payment requests. Recurring manages schedules and deposits.",
+        "zkAPI has inference, setup and funding controls. Settings has model preferences and the session flag.",
+        "Use the attachment button to add documents. Review and answer wallet approvals in the separate approval window.",
+    ]) box.append(el("p", "note", line));
+    return box;
+}
+
 function settingsPage() {
     const wrap = el("div");
     wrap.style.display = "contents";
-
+    const flag = actionBox("Session flag");
+    flag.append(el("div", "note", "Clear a security flag after reviewing the activity. The wallet asks for the policy password when a flag is present."),
+        smallBtn("Clear session flag", () => doAction("clear_session_flag", {})),
+        smallBtn("Change policy password", () => doAction("change_policy_password", {})));
+    wrap.append(flag);
     const theme = actionBox("Appearance");
     const seg = el("div", "seg");
     for (const [v, label] of [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]) {
@@ -393,8 +564,23 @@ function settingsPage() {
         seg.append(b);
     }
     theme.append(seg);
-
     const setup = settingsControls();
+    const fallback = textInput("Local Ollama fallback model (optional)", 200);
+    fallback.value = extensionPrefs.fallbackModel || "";
+    setup.append(el("div","sub","Ask before using a fallback model"), fallback, smallBtn("Save fallback", async () => {
+        const previous = extensionPrefs.fallbackModel;
+        extensionPrefs.fallbackModel = fallback.value.trim();
+        try { await savePrefs(); toastMsg("Fallback saved for the next pipeline session."); }
+        catch { extensionPrefs.fallbackModel = previous; toastMsg("Could not save fallback model."); }
+    }));
+    const safety = setupSelect("Document safety", [["easy","Easy"],["medium","Medium"],["hard","Hard"]], extensionPrefs.safety || "medium");
+    safety.select.onchange = async () => {
+        const previous = extensionPrefs.safety || "medium";
+        extensionPrefs.safety = safety.select.value;
+        try { await savePrefs(); }
+        catch { extensionPrefs.safety = safety.select.value = previous; toastMsg("Could not save document safety."); }
+    };
+    setup.append(safety.wrap, el("div", "note", "Changing level starts a new pipeline session on your next message. Reattach documents you want to use."));
 
     const data = actionBox("Your conversations");
     data.append(el("div", "line", "Conversations are saved in this browser profile only. They hold what you saw in the chat, never passwords or file contents."));
