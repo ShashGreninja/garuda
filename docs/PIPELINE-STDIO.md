@@ -107,9 +107,9 @@ Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet bina
 
 | Access | Paths / ports |
 |---|---|
-| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the injection model dir (both under the install in setgid mode) |
+| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the two injection model dirs: documents and web pages/pastes (all three under the install in setgid mode: `browsers`, `models`, `web_models`) |
 | Read + write | The session dir, `/dev/shm` (Chromium), `/dev/null` |
 | TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
 | Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
 
-Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.
+Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `WEB_INJECTION_MODEL_DIR` (pipeline D96, I62), `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.

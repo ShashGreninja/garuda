@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 280 | 141 | — | — | 18 | 10 | 421 |
-| rust | 355 | 7 | 2 | — | 26 | 4 | 364 |
+| rust | 356 | 7 | 2 | — | 27 | 4 | 365 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 714 | 148 | 2 | — | 44 | 14 | 864 |
+| **all** | 715 | 148 | 2 | — | 45 | 14 | 865 |
 
 ## Blocks × tiers
 
@@ -43,7 +43,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-RATES](#pe-rates) | 16 | — | — | — | — | 1 |
 | [PE-DAEMON](#pe-daemon) | 6 | 2 | 2 | — | 2 | — |
 | [FE-WALLET](#fe-wallet) | 94 | — | 2 | — | — | — |
-| [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
+| [FE-SANDBOX](#fe-sandbox) | 5 | 1 | 2 | — | 1 | — |
 | [FE-BRIDGE](#fe-bridge) | 19 | 1 | — | — | 1 | — |
 | [FE-EXT](#fe-ext) | 27 | — | — | — | — | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
@@ -980,10 +980,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:803` | unit |  | python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:841` | unit |  | python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:866` | unit |  | python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:904` | unit |  | python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:816` | unit |  | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:854` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:880` | unit | pipeline I62 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:919` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:957` | unit |  | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:37` | integration |  |  |  |
 
 ### FE-BRIDGE
@@ -1145,6 +1146,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D96 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:406`) |
+| pipeline I62 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:880`) |
 | pipeline I63 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 
 ## Live and manual tests

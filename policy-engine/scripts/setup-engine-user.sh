@@ -71,7 +71,8 @@ fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
 # checkout in $PIPELINE/app, installed editable (it reads schemas/ beside its code) into
-# $PIPELINE/venv, with an interpreter, Chromium and the injection model under $PIPELINE too.
+# $PIPELINE/venv, with an interpreter, Chromium and both injection models (documents in
+# $PIPELINE/models, web pages and pastes in $PIPELINE/web_models, pipeline D96) under $PIPELINE too.
 # The wallet starts only $PIPELINE/venv/bin/python, and only if every path up to / is
 # root-owned and not group- or other-writable.
 install_pipeline() {
@@ -96,6 +97,9 @@ install_pipeline() {
   "$UV" pip install --python "$py" -e "$app"
   PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
   INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
+  # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
+  # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs). A public repository: no login needed.
+  WEB_INJECTION_MODEL_DIR=$PIPELINE/web_models "$py" -m pipeline.injection.web_download
   rm -rf "$PIPELINE/.uv-cache"
 }
 
