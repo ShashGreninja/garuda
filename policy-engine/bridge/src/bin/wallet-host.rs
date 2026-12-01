@@ -159,6 +159,9 @@ fn wipe(v: &mut Value) {
     if let Some(Value::String(x)) = v.pointer_mut("/answer/secret") {
         x.zeroize();
     }
+    if let Some(Value::String(x)) = v.get_mut("key") {
+        x.zeroize();
+    }
 }
 
 fn ui_query_allowed(what: &str) -> bool {
@@ -815,6 +818,17 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
     }
     let mut s = sh.lock().unwrap();
     match ty.as_str() {
+        "model_get" | "model_set" => {
+            let result = camel::model_settings(&mut s, &m);
+            wipe(&mut m);
+            match result {
+                Ok(settings) => to_chrome(
+                    &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
+                ),
+                Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
+                    "message":"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
+            }
+        }
         "hello" => {
             send_engine(&mut s, &json!({"type":"hello","id":id,"version":2}))?;
         }
@@ -1163,6 +1177,7 @@ mod tests {
         }
     }
 
+    // regression: extension RED-TEAM finding 1
     #[test]
     fn prompts_only_for_the_open_submit() {
         assert!(prompt_allowed(Some("s3"), "s3"));

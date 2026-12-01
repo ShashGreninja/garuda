@@ -31,6 +31,7 @@ Commit messages must read like a person on the team wrote them, not like AI outp
 - **Never humanize instructions to models or agents:** `AGENTS.md`, `CLAUDE.md`, `.agents/**`, `.cedar` files and, later, the pipeline's prompts. Their wording is behaviour.
 
 ## Before committing
+- **Tests:** follow the `testing` skill's per-commit list: tests for the change, tagged, the fast tier run, and `docs/TEST-INDEX.md` regenerated if any test file changed.
 - **When anything under `policy-engine/engine/` changed,** run these from that directory and make sure all three pass:
   ```
   cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test

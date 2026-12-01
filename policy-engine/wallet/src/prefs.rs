@@ -36,7 +36,7 @@ pub enum Row {
     Batch,
     Recurring,
     Watchdog,
-    /// How far a speed-up or cancel may raise the fee (D139).
+    /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
     Reads,
     ZkApiMode,
@@ -637,7 +637,7 @@ mod tests {
         assert!(app.prefs.is_some(), "the card stays open");
 
         // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        // Past the recurring method, watchdog, speed-up limit (D139), reads, provider and model rows.
+        // Past the recurring method, watchdog, speed-up limit (D142), reads, zkAPI, provider and model rows.
         for _ in 0..9 {
             press(&mut app, KeyCode::Down);
         }

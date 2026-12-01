@@ -38,3 +38,37 @@ pub fn parse(json: &str) -> Result<Request> {
         tags,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pay(rest: &str) -> Result<Request> {
+        parse(&format!(
+            r#"{{"intent":"pay","payer":"savings","payees":["alice","bob"],"amounts":["1","2"]{rest}}}"#
+        ))
+    }
+
+    #[test]
+    fn tags_and_assets_follow_the_payees() {
+        let Request::Pay(r) = pay("").unwrap() else {
+            panic!("not pay")
+        };
+        assert_eq!(r.tags, [None, None]);
+        let Request::Pay(r) = pay(r#","tags":[" Rent ",null],"assets":["eth","ETH"]"#).unwrap()
+        else {
+            panic!("not pay")
+        };
+        assert_eq!(r.tags, [Some("rent".into()), None]);
+        // A tag follows the name rules, and names its index.
+        let e = format!("{:#}", pay(r#","tags":[null,"rent!"]"#).unwrap_err());
+        assert!(e.contains("tags[1]"), "{e}");
+        // Any asset but ETH is declared, never paid as ETH.
+        assert!(matches!(
+            pay(r#","assets":["ETH","usdc"]"#).unwrap(),
+            Request::Declared(Declared::Asset { asset }) if asset == "USDC"
+        ));
+        let e = format!("{:#}", pay(r#","assets":["ETH","U$D"]"#).unwrap_err());
+        assert!(e.contains("assets[1]"), "{e}");
+    }
+}

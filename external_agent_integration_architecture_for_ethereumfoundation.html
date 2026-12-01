@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>External Agent Integration Architecture for EthereumFoundation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    /*
+     * Tier 3 Utilitarian · Technical Architecture Spec
+     * Hero: Answer-first headline + deck + 3-column key architecture rule strip
+     * Section order: Full-stack 7-option schematic -> 7-option comparison table -> ENGINE-SOCKET vs Interpreter schematic -> Out-of-Band Approval schematic -> 4 high-leverage UX ideas (band) -> Security & trust-boundary matrix
+     * Fonts: Space Grotesk (headings) + Inter (body) + JetBrains Mono (tables/ticks/code)
+     * Palette: Dark terminal slate (#0F1216) + Cobalt (#60A5FA / #93C5FD) + Emerald (#34D399 / #6EE7B7)
+     * Image radius: 0px (inline SVG schematics on open canvas)
+     * Emphasis moment: Answer-first headline + 3-layer split
+     * Signature element: Full-stack 7-level integration schematic
+     * Chart/diagram types: 3 distinct static inline SVG architecture schematics + 2 open tables
+     */
+
+    :root {
+      --paper: #0F1216;
+      --band: #151A21;
+      --ink: #F1F5F9;
+      --ink2: #CBD5E1;
+      --mute: #94A3B8;
+      --hair: #262E3B;
+      --accent: #60A5FA;
+      --accent-text: #93C5FD;
+      --accent-2: #34D399;
+      --accent-2-text: #6EE7B7;
+      --ff-head: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+      --ff-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --ff-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--ff-body);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      padding: 64px clamp(24px, 8.5vw, 104px) 96px;
+    }
+
+    .measure {
+      max-width: 68ch;
+    }
+
+    h1 {
+      font-family: var(--ff-head);
+      font-size: clamp(36px, 4.4vw, 52px);
+      font-weight: 700;
+      line-height: 1.1;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      margin: 0 0 18px;
+      max-width: 24ch;
+      text-wrap: balance;
+    }
+
+    .deck {
+      font-size: 18px;
+      line-height: 1.55;
+      color: var(--ink2);
+      max-width: 64ch;
+      margin: 0 0 36px;
+    }
+
+    .verdict-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 28px;
+      padding-top: 24px;
+      border-top: 1px solid var(--hair);
+      margin-bottom: 64px;
+    }
+
+    .verdict-item h3 {
+      font-family: var(--ff-head);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--accent-text);
+      margin: 0 0 8px;
+    }
+
+    .verdict-item p {
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--ink2);
+      margin: 0;
+    }
+
+    .sec {
+      margin-top: 68px;
+      padding-top: 28px;
+      border-top: 1px solid var(--hair);
+    }
+
+    h2 {
+      font-family: var(--ff-head);
+      font-size: clamp(24px, 2.8vw, 31px);
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin: 0 0 14px;
+      text-wrap: balance;
+    }
+
+    h3 {
+      font-family: var(--ff-head);
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--ink);
+      margin: 24px 0 8px;
+    }
+
+    p {
+      margin: 0 0 16px;
+      color: var(--ink2);
+    }
+
+    strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    code {
+      font-family: var(--ff-mono);
+      font-size: 13.5px;
+      color: var(--accent-text);
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .split-left {
+      grid-column: 1 / 5;
+    }
+
+    .split-right {
+      grid-column: 5 / 13;
+    }
+
+    figure {
+      margin: 28px 0 16px;
+      padding: 0;
+    }
+
+    .fig-title {
+      font-family: var(--ff-head);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--ink);
+      margin: 0 0 14px;
+    }
+
+    figcaption {
+      font-size: 13px;
+      color: var(--mute);
+      margin-top: 10px;
+      line-height: 1.5;
+    }
+
+    svg.schematic {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 22px 0 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 14px;
+    }
+
+    thead th {
+      font-family: var(--ff-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--mute);
+      padding: 10px 14px 12px 0;
+      border-bottom: 1px solid var(--ink2);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 14px 14px 14px 0;
+      border-bottom: 1px solid var(--hair);
+      vertical-align: top;
+      color: var(--ink2);
+      line-height: 1.5;
+    }
+
+    tbody td:first-child {
+      color: var(--ink);
+      font-weight: 600;
+      min-width: 175px;
+    }
+
+    .nowrap {
+      white-space: nowrap;
+      font-family: var(--ff-mono);
+      font-size: 12.5px;
+      color: var(--accent-text);
+    }
+
+    .nowrap-ok {
+      white-space: nowrap;
+      font-family: var(--ff-mono);
+      font-size: 12.5px;
+      color: var(--accent-2-text);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 32px;
+      margin-top: 20px;
+    }
+
+    .col-block {
+      border-top: 1px solid var(--hair);
+      padding-top: 16px;
+    }
+
+    .col-block h3 {
+      margin-top: 0;
+      color: var(--accent-text);
+    }
+
+    .col-block--green h3 {
+      color: var(--accent-2-text);
+    }
+
+    ul.clean-list {
+      margin: 12px 0 0;
+      padding-left: 18px;
+      color: var(--ink2);
+    }
+
+    ul.clean-list li {
+      margin-bottom: 10px;
+    }
+
+    .full-band {
+      margin: 68px calc(-1 * clamp(24px, 8.5vw, 104px)) 0;
+      padding: 52px clamp(24px, 8.5vw, 104px);
+      background: var(--band);
+      border-top: 1px solid var(--hair);
+      border-bottom: 1px solid var(--hair);
+    }
+
+    .ideas-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 32px 44px;
+      margin-top: 24px;
+    }
+
+    .idea h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      color: var(--ink);
+    }
+
+    .idea p {
+      font-size: 14.5px;
+      margin: 0;
+    }
+
+    blockquote.pull {
+      margin: 56px 0 0;
+      padding: 0 0 0 24px;
+      border-left: 3px solid var(--accent);
+      font-family: var(--ff-head);
+      font-size: clamp(20px, 2.2vw, 25px);
+      line-height: 1.38;
+      color: var(--ink);
+      max-width: 52ch;
+    }
+
+    @media (max-width: 820px) {
+      .verdict-strip, .two-col, .ideas-grid {
+        grid-template-columns: 1fr;
+      }
+      .split-left, .split-right {
+        grid-column: 1 / -1;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <h1>Let Claude and Codex Transact Through Your Daemon—Never Your UI</h1>
+    <p class="deck">
+      External coding and reasoning agents already bring their own planner LLM and terminal interface. By exposing a shared MCP and CLI adapter across your existing IPC boundaries—while decoupling human approval from the Ratatui TUI—external agents can initiate Ethereum testnet transactions cleanly without breaking Cedar caps, CaMeL provenance, or zeroized keystore signing.
+    </p>
+
+    <div class="verdict-strip">
+      <div class="verdict-item">
+        <h3>Primary Entry: ENGINE-SOCKET</h3>
+        <p>Route direct structured intents (<code>pay</code>, <code>recurring</code>, <code>status</code>) straight to <code>policy-engine</code> via a shared MCP/CLI adapter, avoiding redundant double-LLM planning.</p>
+      </div>
+      <div class="verdict-item">
+        <h3>Document Entry: Interpreter Level</h3>
+        <p>Let Claude or Codex replace <code>P-LLM</code> for multi-step or PDF-backed flows by submitting restricted CaMeL ASTs—with all external literals automatically marked tainted.</p>
+      </div>
+      <div class="verdict-item">
+        <h3>Hard Invariant: Out-of-Band Approval</h3>
+        <p>Move the Immutable Approval Card out of <code>wallet</code> into a dedicated local listener so external agents can propose transactions but can never see passwords or self-approve.</p>
+      </div>
+    </div>
+
+    <!-- SECTION 1: FULL-STACK 7-OPTION SCHEMATIC -->
+    <section class="sec">
+      <h2>Seven Attachment Levels Span Every Layer From Read-Only Context to On-Chain Delegation</h2>
+      <p class="measure">
+        Your current architecture separates user interaction (<code>wallet</code>), untrusted document defense (<code>pipeline.serve</code>), and execution authority (<code>policy-engine</code>). That clean split creates seven distinct product integration points—each suited to a different level of agent autonomy and workflow complexity.
+      </p>
+
+      <figure>
+        <div class="fig-title">External agents plug into five runtime boundaries while human approval stays isolated out-of-band</div>
+        <svg class="schematic" viewBox="0 0 880 510" role="img" aria-label="Full-stack architecture schematic showing seven external agent integration levels">
+          <defs>
+            <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#94A3B8"/>
+            </marker>
+            <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#60A5FA"/>
+            </marker>
+            <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#34D399"/>
+            </marker>
+          </defs>
+
+          <!-- Column Headers -->
+          <text x="115" y="20" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">External Agent Surfaces</text>
+          <text x="455" y="20" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#CBD5E1">EthereumFoundation Core Stack</text>
+          <text x="770" y="20" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#6EE7B7">Trust &amp; Approval Plane</text>
+
+          <!-- Left Column: External Agents & Shared Adapter -->
+          <rect x="20" y="42" width="190" height="58" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="115" y="66" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Claude Code / Cursor</text>
+          <text x="115" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">MCP Client (ef-mcp)</text>
+
+          <rect x="20" y="122" width="190" height="58" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="115" y="146" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Codex / Shell Scripts</text>
+          <text x="115" y="165" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Thin CLI (ef-tx --json)</text>
+
+          <rect x="20" y="202" width="190" height="58" rx="8" fill="#1E2430" stroke="#475569" stroke-width="1.2"/>
+          <text x="115" y="226" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Web / Chat Companion</text>
+          <text x="115" y="245" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Opt 3: Loopback / Bot</text>
+
+          <!-- Adapter Bus Line -->
+          <line x1="210" y1="71" x2="246" y2="71" stroke="#60A5FA" stroke-width="1.6"/>
+          <line x1="210" y1="151" x2="246" y2="151" stroke="#60A5FA" stroke-width="1.6"/>
+          <line x1="210" y1="231" x2="246" y2="231" stroke="#60A5FA" stroke-width="1.6"/>
+          <line x1="246" y1="71" x2="246" y2="458" stroke="#60A5FA" stroke-width="1.6"/>
+
+          <!-- Center Column: Core Stack Nodes -->
+          <!-- Row 1: PIPELINE-STDIO -->
+          <rect x="348" y="42" width="214" height="58" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="455" y="66" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">pipeline.serve (CaMeL)</text>
+          <text x="455" y="85" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Ingest · OCR · P-LLM · Q-LLM</text>
+
+          <!-- Row 2: Interpreter -->
+          <rect x="348" y="132" width="214" height="58" rx="8" fill="#1B212B" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="455" y="156" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Interpreter Process</text>
+          <text x="455" y="175" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">AST Subset · Taint Tracking</text>
+
+          <!-- Row 3: Release Gate -->
+          <rect x="348" y="222" width="214" height="58" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="455" y="246" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Release Gate</text>
+          <text x="455" y="265" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">never/confirm · Dry-Run · Unmask</text>
+
+          <!-- Row 4: policy-engine Daemon -->
+          <rect x="348" y="318" width="214" height="64" rx="8" fill="#1B212B" stroke="#34D399" stroke-width="1.5"/>
+          <text x="455" y="344" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">policy-engine Daemon</text>
+          <text x="455" y="364" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">engine.sock · Cedar · cast Preflight</text>
+
+          <!-- Row 5: Testnets & Recurring Hub -->
+          <rect x="348" y="424" width="214" height="64" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="455" y="450" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Testnets &amp; EIP-7702 Hub</text>
+          <text x="455" y="470" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">RecurringDelegate.sol · Anvil/Sepolia</text>
+
+          <!-- Vertical core arrows -->
+          <line x1="455" y1="100" x2="455" y2="128" stroke="#94A3B8" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+          <line x1="455" y1="190" x2="455" y2="218" stroke="#94A3B8" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+          <line x1="455" y1="280" x2="455" y2="314" stroke="#94A3B8" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+          <line x1="455" y1="382" x2="455" y2="420" stroke="#94A3B8" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+
+          <!-- Horizontal attachment edges from Bus to Core -->
+          <line x1="246" y1="71" x2="344" y2="71" stroke="#60A5FA" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+          <text x="295" y="63" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Opt 3: STDIO</text>
+
+          <line x1="246" y1="161" x2="344" y2="161" stroke="#60A5FA" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+          <text x="295" y="153" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Opt 2: AST</text>
+
+          <line x1="246" y1="251" x2="344" y2="251" stroke="#60A5FA" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+          <text x="295" y="243" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Opt 4: Dry-Run</text>
+
+          <line x1="246" y1="350" x2="344" y2="350" stroke="#60A5FA" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+          <text x="295" y="342" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Opt 1: Socket</text>
+
+          <line x1="246" y1="458" x2="344" y2="458" stroke="#60A5FA" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-blue)"/>
+          <text x="295" y="450" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Opt 6: 7702 Cap</text>
+
+          <!-- Right Column: Trust & Approval Plane -->
+          <rect x="668" y="42" width="196" height="66" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.3"/>
+          <text x="766" y="68" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Opt 7: Read-Only MCP</text>
+          <text x="766" y="88" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Balances · Caps · @trace</text>
+
+          <rect x="668" y="314" width="196" height="72" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.6"/>
+          <text x="766" y="342" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Opt 5: Local Approval</text>
+          <text x="766" y="362" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Immutable Card + Passwords</text>
+
+          <rect x="668" y="424" width="196" height="64" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="766" y="450" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600" fill="#F8FAFC">Zeroized Signer</text>
+          <text x="766" y="470" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">daemon/sign.rs (In-Memory)</text>
+
+          <!-- Right-side connections -->
+          <path d="M 562 336 L 615 336 L 615 75 L 664 75" fill="none" stroke="#34D399" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-green)"/>
+          <text x="615" y="196" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#6EE7B7">Tier 3</text>
+
+          <line x1="562" y1="350" x2="664" y2="350" stroke="#34D399" stroke-width="1.8" marker-end="url(#arr-green)"/>
+          <text x="613" y="342" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#6EE7B7">Card</text>
+
+          <line x1="766" y1="386" x2="766" y2="420" stroke="#34D399" stroke-width="1.5" marker-end="url(#arr-green)"/>
+        </svg>
+        <figcaption>Architecture map grounded in HARNESS-SECURITY-POLICY.md and SECURITY.md. Blue arrows indicate untrusted external agent proposals; green arrows indicate daemon-owned read-only telemetry and local human approval.</figcaption>
+      </figure>
+    </section>
+
+    <!-- SECTION 2: ALL 7 OPTIONS COMPARISON TABLE -->
+    <section class="sec">
+      <h2>Comparing All Seven Product Integration Options</h2>
+      <p class="measure">
+        Rather than forcing every external tool through one interface, match the attachment level to how much intelligence the external client brings and whether untrusted documents are involved.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Option &amp; Level</th>
+              <th>Best External Clients</th>
+              <th>What the Agent Sends</th>
+              <th>Key Benefit</th>
+              <th>Primary Guardrail</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1. Direct Daemon Adapter<br><span class="nowrap">ENGINE-SOCKET</span></td>
+              <td>Claude Code, Codex, Cursor, custom scripts</td>
+              <td>Typed <code>PIPELINE-OUTPUT</code> JSON (<code>pay</code>, <code>recurring</code>, <code>wallet</code>)</td>
+              <td>Fastest execution, zero double-LLM cost, strict schema validation</td>
+              <td>Cedar caps + out-of-band human Approval Card</td>
+            </tr>
+            <tr>
+              <td>2. Interpreter Plan Adapter<br><span class="nowrap">Interpreter (Replaces P-LLM)</span></td>
+              <td>Claude Code, Codex on invoice / multi-step tasks</td>
+              <td>Restricted CaMeL AST program + document handles</td>
+              <td>Keeps <code>Q-LLM</code> OCR, taint tracking, pick-groups, and <code>Release Gate</code></td>
+              <td>Mark all external-agent literals as tainted; keep Landlocked</td>
+            </tr>
+            <tr>
+              <td>3. Conversational Bridge<br><span class="nowrap">PIPELINE-STDIO</span></td>
+              <td>Web UI, Slack/Telegram bot, lightweight launchers</td>
+              <td>Natural language text + raw file/URL attachments</td>
+              <td>Thin UIs get full CaMeL planning and injection defense out of the box</td>
+              <td>Vault address masking (<code>$addr1</code>); never accept passwords in chat</td>
+            </tr>
+            <tr>
+              <td>4. Dry-Run Simulation API<br><span class="nowrap">Release Gate + Preflight</span></td>
+              <td>Any autonomous agent before proposing a spend</td>
+              <td>Candidate intent or AST with <code>simulate: true</code></td>
+              <td>Returns resolved ENS, gas estimate, and Cedar headroom without nagging the user</td>
+              <td>Strictly read-only; zero state mutation or signing</td>
+            </tr>
+            <tr>
+              <td>5. Out-of-Band Approval Listener<br><span class="nowrap">policy-engine sidecar</span></td>
+              <td>Required companion for Options 1, 2, and 3</td>
+              <td>Human reviews daemon-built card locally (dialog or <code>ef-approve</code>)</td>
+              <td>Lets agents initiate transactions from anywhere while keeping signing 100% human-gated</td>
+              <td>Tier 0 passwords never touch agent stdin, stdout, or logs</td>
+            </tr>
+            <tr>
+              <td>6. Scoped On-Chain Allowance<br><span class="nowrap">RecurringDelegate.sol</span></td>
+              <td>Autonomous Codex dev loops &amp; micro-payments</td>
+              <td>Pre-authorized EIP-7702 delegate debit within hard cap</td>
+              <td>Zero-prompt routine testnet spends bounded by smart-contract &amp; Cedar ceilings</td>
+              <td>Hard per-tx, daily, and payee allowlist caps enforced on-chain</td>
+            </tr>
+            <tr>
+              <td>7. Read-Only Context &amp; Trace<br><span class="nowrap">MCP Resources / @trace</span></td>
+              <td>Claude, Codex, IDE status bars, dashboards</td>
+              <td>Read queries for balances, <code>recent</code>, caps, and Tier 3 Flowtrace</td>
+              <td>Gives external agents live wallet awareness with zero execution risk</td>
+              <td>Exposes only Tier 3 public telemetry and masked context</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SECTION 3: ENGINE-SOCKET VS INTERPRETER LEVEL DEEP DIVE -->
+    <section class="sec">
+      <h2>Why External Agents Cannot Be Treated as a Clean P-LLM at the Interpreter Level</h2>
+      <p class="measure">
+        Attaching Claude or Codex at the <strong>Interpreter level</strong> (Option 2) is compelling because it eliminates double-LLM planning while keeping CaMeL's quarantined <code>Q-LLM</code> and <code>Release Gate</code> intact. However, your <code>SECURITY.md</code> trust model relies on a crucial property: your native <code>P-LLM</code> only ever sees sanitized user-typed text. Claude Code and Codex routinely read untrusted repository files, issues, and web pages—meaning their prompt context is already potentially compromised before they emit a single line of AST.
+      </p>
+
+      <figure>
+        <div class="fig-title">Tagging external-agent literals as tainted preserves Release Gate protection without losing CaMeL</div>
+        <svg class="schematic" viewBox="0 0 880 330" role="img" aria-label="Comparison schematic of ENGINE-SOCKET direct path versus Interpreter tainted-literal path">
+          <defs>
+            <marker id="arr-b2" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#60A5FA"/>
+            </marker>
+            <marker id="arr-g2" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#34D399"/>
+            </marker>
+          </defs>
+
+          <!-- Path A Header -->
+          <text x="20" y="24" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="600" fill="#93C5FD">Path A: Direct ENGINE-SOCKET (Simple &amp; Known-Parameter Intents)</text>
+
+          <rect x="20" y="42" width="166" height="62" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="103" y="68" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Claude / Codex</text>
+          <text x="103" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#CBD5E1">ef_pay(bob, 0.01)</text>
+
+          <line x1="186" y1="73" x2="238" y2="73" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+
+          <rect x="242" y="42" width="194" height="62" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="339" y="68" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Typed Intent Validator</text>
+          <text x="339" y="88" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">PIPELINE-OUTPUT JSON</text>
+
+          <line x1="436" y1="73" x2="488" y2="73" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+
+          <rect x="492" y="42" width="176" height="62" rx="8" fill="#1B212B" stroke="#34D399" stroke-width="1.4"/>
+          <text x="580" y="68" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">policy-engine</text>
+          <text x="580" y="88" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Cedar + cast Preflight</text>
+
+          <line x1="668" y1="73" x2="714" y2="73" stroke="#34D399" stroke-width="1.6" marker-end="url(#arr-g2)"/>
+
+          <rect x="718" y="42" width="144" height="62" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.5"/>
+          <text x="790" y="68" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Human Card</text>
+          <text x="790" y="88" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Local Approval</text>
+
+          <!-- Divider -->
+          <line x1="20" y1="138" x2="862" y2="138" stroke="#262E3B" stroke-width="1"/>
+
+          <!-- Path B Header -->
+          <text x="20" y="168" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="600" fill="#6EE7B7">Path B: Interpreter Level (Multi-Step &amp; Untrusted Document Workflows)</text>
+
+          <rect x="20" y="186" width="166" height="68" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="103" y="212" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Claude / Codex</text>
+          <text x="103" y="232" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#CBD5E1">AST + doc_1 handle</text>
+
+          <line x1="186" y1="220" x2="238" y2="220" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+
+          <rect x="242" y="186" width="194" height="68" rx="8" fill="#1B212B" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="339" y="210" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Landlocked Interpreter</text>
+          <text x="339" y="230" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#93C5FD">Tags external literals tainted</text>
+
+          <line x1="436" y1="220" x2="488" y2="220" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+
+          <rect x="492" y="186" width="176" height="68" rx="8" fill="#1B212B" stroke="#34D399" stroke-width="1.4"/>
+          <text x="580" y="210" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Release Gate</text>
+          <text x="580" y="230" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Blocks config · Forces confirm</text>
+
+          <line x1="668" y1="220" x2="714" y2="220" stroke="#34D399" stroke-width="1.6" marker-end="url(#arr-g2)"/>
+
+          <rect x="718" y="186" width="144" height="68" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.5"/>
+          <text x="790" y="210" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">policy-engine</text>
+          <text x="790" y="230" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">Card + Sign</text>
+
+          <!-- Q-LLM sub-call under Interpreter -->
+          <line x1="339" y1="254" x2="339" y2="278" stroke="#94A3B8" stroke-width="1.4" marker-end="url(#arr-muted)"/>
+          <rect x="218" y="282" width="242" height="40" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.1"/>
+          <text x="339" y="306" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" fill="#CBD5E1">OCR + PyTorch Classifier + Q-LLM (Quarantined)</text>
+        </svg>
+        <figcaption>Both paths share the same MCP/CLI adapter surface. Path A optimizes for speed and reliability on simple intents; Path B protects Claude/Codex from ever ingesting raw untrusted PDF text.</figcaption>
+      </figure>
+
+      <div class="two-col">
+        <div class="col-block">
+          <h3>Three Rules When Attaching at the Interpreter</h3>
+          <ul class="clean-list">
+            <li><strong>Taint every external literal:</strong> Treat addresses, payees, and amounts written by Claude/Codex identically to <code>Q-LLM</code> output so <code>Release Gate</code> automatically blocks <code>config</code> writes (<code>never</code> policy) and enforces confirmation.</li>
+            <li><strong>Enforce Landlock with zero socket access:</strong> As noted in <code>SECURITY.md</code>, the interpreter child runs under the parent OS user; never grant it <code>pe-clients</code> access to <code>engine.sock</code>.</li>
+            <li><strong>Pass handles, never raw files:</strong> Let the user register a PDF as <code>doc_1</code> so Claude/Codex orchestrates extraction via handle without absorbing hidden white-text prompt injections into its own context.</li>
+          </ul>
+        </div>
+        <div class="col-block col-block--green">
+          <h3>Why Shipping Both Paths Together Wins</h3>
+          <ul class="clean-list">
+            <li><strong>90% of dev/agent calls use Path A:</strong> Simple JSON tools like <code>ef_pay</code>, <code>ef_recurring</code>, and <code>ef_status</code> avoid AST syntax errors and execute in milliseconds.</li>
+            <li><strong>Complex document flows use Path B:</strong> An <code>ef_run_plan</code> tool accepts a restricted CaMeL AST when an agent needs pick-group isolation across multi-line invoices.</li>
+            <li><strong>Single adapter codebase:</strong> Both tools live inside one lightweight MCP server (<code>ef-mcp</code>) and CLI binary (<code>ef-tx</code>) with unified error codes and Tier 0 scrubbing.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: OUT-OF-BAND APPROVAL PROTOCOL -->
+    <section class="sec">
+      <div class="split">
+        <div class="split-left">
+          <h2>Decoupling the Approval Card Makes Any External Agent Safe</h2>
+        </div>
+        <div class="split-right">
+          <p>
+            Today, <code>wallet</code> both originates the transaction request and renders the Immutable Approval Card. To let Claude or Codex transact from their own terminal without weakening your security model, split <strong>proposal</strong> from <strong>approval</strong>. When an external client submits a transaction over <code>ENGINE-SOCKET</code>, <code>policy-engine</code> holds the preflighted transaction in a pending queue and notifies a local, user-owned <strong>Approval Listener</strong> (a native OS dialog, menu-bar helper, or dedicated <code>ef-approve --watch</code> pane).
+          </p>
+          <p>
+            The external agent blocks on a <code>pending_approval</code> status (or polls an opaque <code>request_id</code>) and receives only Tier 3 results—<code>status</code>, <code>tx_hash</code>, and <code>error_code</code>—after the human reviews the daemon-resolved card and enters the Keystore (or Policy) password locally.
+          </p>
+        </div>
+      </div>
+
+      <figure>
+        <div class="fig-title">Out-of-band approval keeps Tier 0 passwords completely unreachable by Claude or Codex</div>
+        <svg class="schematic" viewBox="0 0 880 230" role="img" aria-label="Five-step out-of-band human approval sequence">
+          <defs>
+            <marker id="arr-seq-b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#60A5FA"/>
+            </marker>
+            <marker id="arr-seq-g" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+              <path d="M 1 1.5 L 8.5 5 L 1 8.5 Z" fill="#34D399"/>
+            </marker>
+          </defs>
+
+          <!-- Step 1 -->
+          <rect x="16" y="34" width="148" height="84" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="90" y="60" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Step 1</text>
+          <text x="90" y="81" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Agent Proposes</text>
+          <text x="90" y="101" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">MCP / CLI intent</text>
+
+          <line x1="164" y1="76" x2="192" y2="76" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-seq-b)"/>
+
+          <!-- Step 2 -->
+          <rect x="196" y="34" width="154" height="84" rx="8" fill="#1B212B" stroke="#475569" stroke-width="1.2"/>
+          <text x="273" y="60" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#94A3B8">Step 2</text>
+          <text x="273" y="81" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Daemon Preflights</text>
+          <text x="273" y="101" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">ENS · Cedar · cast</text>
+
+          <line x1="350" y1="76" x2="378" y2="76" stroke="#34D399" stroke-width="1.6" marker-end="url(#arr-seq-g)"/>
+
+          <!-- Step 3 -->
+          <rect x="382" y="34" width="154" height="84" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.5"/>
+          <text x="459" y="60" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#6EE7B7">Step 3</text>
+          <text x="459" y="81" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Local Card Alert</text>
+          <text x="459" y="101" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">OS dialog / ef-approve</text>
+
+          <line x1="536" y1="76" x2="564" y2="76" stroke="#34D399" stroke-width="1.6" marker-end="url(#arr-seq-g)"/>
+
+          <!-- Step 4 -->
+          <rect x="568" y="34" width="144" height="84" rx="8" fill="#132520" stroke="#34D399" stroke-width="1.5"/>
+          <text x="640" y="60" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#6EE7B7">Step 4</text>
+          <text x="640" y="81" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Sign &amp; Zeroize</text>
+          <text x="640" y="101" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">EIP-1559 + Watchdog</text>
+
+          <line x1="712" y1="76" x2="738" y2="76" stroke="#60A5FA" stroke-width="1.6" marker-end="url(#arr-seq-b)"/>
+
+          <!-- Step 5 -->
+          <rect x="742" y="34" width="122" height="84" rx="8" fill="#172554" stroke="#60A5FA" stroke-width="1.4"/>
+          <text x="803" y="60" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#93C5FD">Step 5</text>
+          <text x="803" y="81" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Tier 3 Reply</text>
+          <text x="803" y="101" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" fill="#CBD5E1">tx_hash only</text>
+
+          <!-- Return feedback arc -->
+          <path d="M 803 118 L 803 176 L 90 176 L 90 124" fill="none" stroke="#60A5FA" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arr-seq-b)"/>
+          <text x="446" y="198" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#94A3B8">Agent never receives Keystore Password, Policy Password, pepper, or raw RPC keys</text>
+        </svg>
+        <figcaption>If the human denies or the approval window times out, policy-engine fails closed and returns a structured denial code to the waiting agent.</figcaption>
+      </figure>
+    </section>
+
+    <!-- FULL-BLEED BAND: 4 HIGH-LEVERAGE UX & ARCHITECTURE IDEAS -->
+    <section class="full-band">
+      <h2>Four High-Leverage Ideas That Make External Agent Flows Effortless</h2>
+      <p class="measure">
+        Once the adapter and out-of-band approval listener are in place, four small additions turn external-agent transactions from a clunky prompt loop into a smooth developer and power-user experience.
+      </p>
+
+      <div class="ideas-grid">
+        <div class="idea">
+          <h3>Agent-Scoped Cedar Policy Profiles</h3>
+          <p>Tag each socket client with a caller principal (<code>client:wallet-tui</code>, <code>client:claude-mcp</code>, <code>client:codex-cli</code>). Give external agents tighter Cedar rules by default—such as a lower per-transaction cap, allowlisted payees only, and a hard block on <code>config</code> or RPC modifications—while keeping full privileges for your interactive TUI.</p>
+        </div>
+        <div class="idea">
+          <h3>Dry-Run First, Interrupt Human Second</h3>
+          <p>Expose a <code>simulate: true</code> flag (or <code>ef_simulate</code> MCP tool) that runs ENS resolution, Cedar evaluation, and Foundry <code>cast</code> gas preflight without opening an approval prompt. Claude or Codex can verify balances and catch cap violations silently before asking you to sign.</p>
+        </div>
+        <div class="idea">
+          <h3>Batch Proposal Queue for Coding Sessions</h3>
+          <p>Let Codex queue multiple testnet payments or recurring setups into a pending staging queue (<code>ef-approve --queue</code>) during a long workflow. Instead of five back-to-back pop-ups, you review the entire batch on one consolidated Immutable Approval Card and unlock the keystore once.</p>
+        </div>
+        <div class="idea">
+          <h3>Dual Packaging Over One Core Client</h3>
+          <p>Build one tiny client library (in Rust inside <code>policy-engine/</code> or in Python) that speaks <code>ENGINE-SOCKET</code> and optional <code>PIPELINE-STDIO</code>. Wrap it as <code>ef-mcp</code> (stdio MCP for Claude Code and Cursor) and <code>ef-tx</code> (JSON CLI for Codex and shell scripts) so protocol updates happen in one place.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: TRUST BOUNDARY & IMPLEMENTATION MATRIX -->
+    <section class="sec">
+      <h2>Security Posture and Build Effort Across All Seven Options</h2>
+      <p class="measure">
+        Every option preserves your non-negotiable invariants—testnet pinning, zero plaintext private keys, and fail-closed Cedar evaluation—while trading off implementation effort against autonomy.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Option</th>
+              <th>Tier 0 Isolation</th>
+              <th>Prompt-Injection Defense</th>
+              <th>Human Approval</th>
+              <th>Build Effort</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1. ENGINE-SOCKET Adapter</td>
+              <td><span class="nowrap-ok">Strict (Daemon-only)</span></td>
+              <td>Cedar caps + Card verification</td>
+              <td>Out-of-band per tx</td>
+              <td><span class="nowrap">Low (1–2 days)</span></td>
+            </tr>
+            <tr>
+              <td>2. Interpreter AST Adapter</td>
+              <td><span class="nowrap-ok">Strict (Landlocked)</span></td>
+              <td>Full CaMeL + Tainted external literals</td>
+              <td>Release Gate + Card</td>
+              <td><span class="nowrap">Medium (3–5 days)</span></td>
+            </tr>
+            <tr>
+              <td>3. PIPELINE-STDIO Bridge</td>
+              <td><span class="nowrap-ok">Strict (Vault masked)</span></td>
+              <td>Full native CaMeL pipeline</td>
+              <td>Local Card (no chat pass)</td>
+              <td><span class="nowrap">Low (2 days)</span></td>
+            </tr>
+            <tr>
+              <td>4. Dry-Run Simulation API</td>
+              <td><span class="nowrap-ok">Strict (Read-only)</span></td>
+              <td>Zero side effects</td>
+              <td>None needed</td>
+              <td><span class="nowrap">Low (1 day)</span></td>
+            </tr>
+            <tr>
+              <td>5. Out-of-Band Approval</td>
+              <td><span class="nowrap-ok">Strict (Local TTY/OS)</span></td>
+              <td>Daemon-resolved immutable data</td>
+              <td>Enforces all signing</td>
+              <td><span class="nowrap">Medium (2–3 days)</span></td>
+            </tr>
+            <tr>
+              <td>6. EIP-7702 Scoped Session</td>
+              <td><span class="nowrap-ok">Strict (Delegate cap)</span></td>
+              <td>On-chain + Cedar hard ceilings</td>
+              <td>Upfront delegation once</td>
+              <td><span class="nowrap">High (1 week)</span></td>
+            </tr>
+            <tr>
+              <td>7. Read-Only MCP Resources</td>
+              <td><span class="nowrap-ok">Strict (Tier 3 only)</span></td>
+              <td>Zero write surface</td>
+              <td>None needed</td>
+              <td><span class="nowrap">Low (&lt;1 day)</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <blockquote class="pull">
+        Start with Options 1, 5, and 7 (<code>ef-mcp</code> + <code>ef-tx</code> on <code>ENGINE-SOCKET</code>, an out-of-band Approval Listener, and read-only wallet resources), then add Option 2 at the Interpreter level when you want Claude or Codex to orchestrate untrusted invoices safely.
+      </blockquote>
+    </section>
+  </main>
+</body>
+</html>

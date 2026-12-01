@@ -398,3 +398,97 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header; provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
 - **Why:** the Rust wallet owns the persisted mode and proxy listener; Python does not read wallet files. HTTPX's custom UDS transport has no TCP fallback. The wallet proxy currently returns an explicit 503 because the Go-client backend has not been connected.
 - **Follow-up:** I56 tracks Go-client UDS integration and readiness.
+### D75. Ground rate requests and retry invalid program syntax (2026-11-29)
+
+- **Choice:** Rate asset symbols must occur in user conversation. The gate checks named USDC/USDT symbols and explicit numeric base amounts, including simple corrections and requests for both. The planner is instructed to preserve USDT so the engine can explain its unsupported status. Code-written memory records released rate pairs and amounts, never engine results. A program with invalid Python syntax gets one planner retry before interpretation; the interpreter and gate still validate the result.
+- **Reason:** A model substituted USDC for USDT, omitted an explicitly requested amount, and generated invalid syntax for a multi-rate follow-up.
+- **Limit:** Natural-language grounding is heuristic; other phrasings and symbols may need clarification or further checks. The syntax retry does not guarantee a valid or complete plan.
+
+### D76. Give chat fixed asset capabilities and rate outcomes (2026-11-29)
+
+- **Choice:** The planner receives a code-written capability summary distinguishing ETH-only payments from Sepolia ETH/USDC rates. A wallet `note` is paired with the prior released rate requests only when intent order matches, and converted to a fixed outcome label. No quote, engine message or other read data enters model context; unmatched notes retain only their existing intent/code summary.
+- **Reason:** In a live extension test, the model asserted that USDC payments were supported and claimed it had substituted USDC after an unsupported USDT rate. Explicit capability facts and request-specific outcomes give follow-ups the information needed to avoid those assertions.
+- **Limit:** Free-form chat is still model-generated and is not fact-checked against the capability summary.
+
+### D77. Guard common stablecoin chat claims and recover typed rate amounts (2026-11-29)
+
+- **Choice:** For USDC/USDT comparisons and corrections, replace model replies that discuss wallet capabilities with fixed text about rate and payment support. If a rate program omits a numeric amount immediately before its base symbol in the current message, the gate copies that amount directly from the user's text; a conflicting amount is refused.
+- **Reason:** Live retesting still produced incorrect advice to use ETH for an unsupported USDT quote, and the local planner omitted a typed amount. These checks require no engine result text in model context.
+- **Limit:** The chat guard covers those specific phrasings, not every possible capability claim; amount extraction covers only this numeric pattern.
+
+### D75. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
+- **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
+- **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
+- **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
+
+### D76. An agent's plan runs in a throwaway session; no web addresses, conditions or `insight` for agents (`MVP_harness_ingiration`) (2026-11-30)
+
+Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 since the branch was merged into `MVP` (PR #82).
+
+- **Choice.** `run_agent_script` (`orchestrator/agent.py`) runs each plan in `_scratch(session)`: a copy with a fresh vault and no earlier messages, documents, web pages or pastes. Only `released` is set on the wallet's session. Before `ingest`, a web address in `user_text` (the same `find_urls` intake uses) is `E_PLAN_REJECTED`. After the interpreter and before the gate, a result with a condition (`conds`, or a request with a `path`) or an `insight` request is `E_PLAN_REJECTED`.
+- **Why.** D75 ingested `user_text` into the wallet's session: the agent's words stayed in `user_texts` and its addresses in the vault, so a later typed message could be grounded in words the user never typed, and the agent's script got every document the user had attached. A link in `user_text` made the wallet fetch a page the agent chose. A condition's branch showed in the `[{intent, code}]` the agent gets back (one bit per plan, with no card, since reads need none), and an `insight` query can be written to fail on the user's data.
+- **Cost.** An agent can't name an address typed earlier in the wallet's chat (it must be in `user_text`, or saved as a payee), can't read documents or pages, and can't ask conditional or SQL questions; those stay typed requests.
+- **Tests.** `pipeline/tests/serve/test_agent_message.py` (the Phase A section).
+
+### D77. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
+- **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D158), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
+- **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
+
+### D78. `submit_script` answers within 45 s and never sends the same plan twice by accident (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D159).
+- **Why.** D75's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
+- **Rejected.** An idempotency key chosen by the agent (a manipulated agent picks a fresh one each time; the hash of what it sends can't be dodged without changing the words, which the gate then grounds again); answering only `pending` and always polling (the common fast case would need two calls).
+
+### D79. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
+
+- `offchain/rates.py`, its 13 tests and `.env.example` (which only set `UNISWAP_API_KEY` for it) are deleted. Nothing called the helper since the engine answers `rate` itself (pipeline D67, policy engine D143), and its tests were outside pytest's `testpaths`, so they never ran. Its limits (INADEQUACIES 12-14) go with it.
+- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `docs/TEST-INDEX.md` and CI runs replace them; `docs/TESTING.md` holds the repo-wide test rules.
+
+### D80. The injection classifier narrows a flagged chunk by halving; OCR no longer breaks a line at a wide gap (`MVP-testing`) (2026-11-30)
+
+- **Recorded late:** the change came in PR #77 (`MVP_fix_1`, commit `1a49b66c`, merged in `47f6703f`) with no decision entry; this entry records it as the code stands.
+- **Classifier (`injection/classifier.py` `_blame`):** a chunk scoring at or above `THRESHOLD` (0.5) is split into two halves and both are scored. If exactly one half scores at or above the threshold, that half is split again, down to one line, which is flagged. If both halves or neither do, the split did not isolate the attack (two attacks, or one that needs context across the split), so the whole current segment is flagged and W is set. `MAX_PICK` (8) and the old leave-one-line-out ranking are gone.
+- **What W means now:** "the classifier could not narrow a flagged chunk to one line": the flagged segment may be anything from 2 to 40 lines. W still blocks at every level (DOCUMENT-SAFETY.md). Before, W meant 8 lines were not enough and the whole 40-line chunk was flagged.
+- **OCR (`ocr/extract.py` `_page_lines`):** a text-layer line is no longer closed when the next character is more than 3 times the text height further along the baseline ("other column"). A line still ends when the direction or the baseline changes or the text jumps back (overprint). Table rows and lines with wide spacing stay one line; text in two columns on the same baseline is now one line (INADEQUACIES 38).
+- **Why (PR #77):** halving takes about two model calls per level instead of one per line, and is not capped at 8 lines. The gap rule split a row with wide spacing, such as an invoice table row, into several lines.
+- **Not protected:** when exactly one half scores high, the lines of the other half are no longer flagged, so a payload that scores high only with context from both halves could leave part of itself unflagged (INADEQUACIES 16).
+
+### D81. The pipeline has two front ends: the `wallet` and the extension's `wallet-host` (`MVP-testing`) (2026-11-30)
+
+- **Correction to D59:** D59 made the wallet TUI the only front end. Since policy engine Extension D162 (merged into MVP with PR #76 and #79), the browser extension's native host `wallet-host` (`policy-engine/bridge/src/bin/wallet-host.rs`) starts the same `python -I -m pipeline.serve` child, through the wallet's own launcher and Landlock sandbox (`wallet/src/helper.rs`, compiled into the host with `#[path]`), and speaks the same PIPELINE-STDIO protocol. Its model settings are its own (`wallet-extension/models.json`, EXTENSION-CAMEL.md).
+- **Nothing changes in the pipeline:** `serve.py` is still the only entry point, and the pipeline can't tell the two front ends apart. The docs that said "the wallet" (PIPELINE-STDIO.md, ARCHITECTURE.md, new/FRONTEND-INTEGRATION.md, ISSUES I37) now name both.
+- **Not yet in the extension:** the panel doesn't send `pasted: true` (the host accepts it), and a `choose` picker is declined (EXTENSION-CAMEL.md "UI handoff").
+
+### D82. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
+
+- **Why:** when PR #50's port and the `rate` work were merged, their policy engine decisions were renumbered (policy engine D139 to D143), but several citations kept the old numbers. Edit-in-place docs (ARCHITECTURE, FEATURES, ISSUES, INADEQUACIES, PIPELINE-OUTPUT, ENGINE-SOCKET) are fixed in place. The append-only entries below keep their text; read them with this table.
+
+| Old citation | Means | Correct |
+|---|---|---|
+| policy engine D136 for `rate` (D67, I14, I26, I51) | `rate` is Live | policy engine D143 |
+| policy engine D137 for retired payees (the "Policy engine D137" entry after D65, I50) | payees are retired | policy engine D140 |
+| policy engine D138 for strikes and `unflag` (D66) | the engine keeps the prompt guard's strikes | policy engine D141 |
+| policy engine D139 for `speedup_limit` and the watchdog (D66) | watchdog off and speed-up limit | policy engine D142 |
+| pipeline D66 for `rate` (I51) | `rate` is Live | pipeline D67 |
+| pipeline D68 for `activity` grounding (ARCHITECTURE.md) | the pipeline emits `activity` | pipeline D72 |
+
+- Policy engine D136 (models in the Preferences card), D137 (words without `/` go to the model), D138 (only what `/help` lists is live) and D139 (executor re-sends) are cited correctly where they mean those.
+
+### D83. Classifier chunks are 40 lines that overlap by 10, the last one aligned to the end (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the change came in commit `31bf44c9` (2026-11-14) with no decision entry; this entry records it as the code stands, and supersedes D25's even split.
+- **Choice (`injection/classifier.py` `chunks`):** a document of up to `CHUNK_LINES` (40) lines is one chunk. A longer one is cut into 40-line chunks whose neighbours share `OVERLAP_LINES` (10), and the last chunk is moved back so it ends on the last line: 121 lines give chunks starting at 0, 30, 60 and 81, all 40 long.
+- **Why:** every chunk is full length, so D25's lone short last block (a single row scored 0.83 on its own) can't happen, and a line near a boundary is scored with context on both sides. The model was trained on up to 40 consecutive lines. A flagged chunk is then narrowed by halving (D80).
+- **Test:** `test_chunks_overlap_and_align_to_the_end` (`tests/ingest/test_documents.py`, tagged `regression("pipeline D25")`). D25's results file was deleted with D79.
+
+### D84. A remote planner call that gets HTTP 413 is retried once with a compact prompt (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the retry came in commit `6a9d3612` (2026-11-20) with no decision entry; D74 later changed what the compact catalog keeps.
+- **Choice (`core/models.py` `ModelGateway._call`):** when a remote P-LLM call fails with status 413 (the provider says the request is too large), the gateway rebuilds the system prompt with `pllm.planner.compact_prompt` and sends the same conversation once more. `compact_prompt` keeps the planner's rules, drops the EXAMPLES section and renders the catalog with `render(compact=True)`; the wallet context after the static prefix is kept whole. If the prompt can't be shortened, or the retry fails too, the call fails as before and the role's fallback, if any, applies.
+- **Why:** a request can exceed the provider's size limit when the prompt or the conversation is large (ARCHITECTURE.md, "Remote planner requests"); the worked examples are the part the planner can most easily do without.
+- **Limits:** remote planner calls only; the Q-LLM and local models never retry (D74's limit). Tests: the 413 cases in `tests/core/test_models_config.py`, tagged `regression("pipeline D74")`.

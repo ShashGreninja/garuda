@@ -1,8 +1,17 @@
 """Pasted text: the marker parser, lines and tags, and the shared safety decision."""
+import json
+import subprocess
+import sys
+
+import pytest
+
 from pipeline.orchestrator.intake import PASTE_INLINE_MAX, split_input
+from pipeline.orchestrator.session import prepare_paste_subprocess
 from pipeline.readers.paste.prepare import paste_message, prepare_paste
 from pipeline.readers.paste.terminal import Segment, parse_markers
-from pipeline.tests.helpers import keyword_scorer
+from pipeline.tests.helpers import keyword_scorer, needs_model
+
+pytestmark = pytest.mark.unit
 
 A = "0x1111111111111111111111111111111111111111"
 B = "0x2222222222222222222222222222222222222222"
@@ -67,3 +76,32 @@ def test_the_same_address_twice_gets_one_handle_and_old_ones_are_reused():
     out = split_input([Segment("typed", "acme.org then https://acme.org/ and beta.org")], [], paste_no=0,
                       web_no=1, known_urls={"https://beta.org/": "$web1"})
     assert out.text == "$web2 then $web2 and $web1" and [h for h, _ in out.urls] == ["$web2"]
+
+
+# ---- the real child process (python -I -m pipeline.readers.paste), as a session runs it ----------
+@pytest.mark.integration
+@needs_model
+def test_paste_child_prepares_a_table_with_the_real_classifier():
+    out = prepare_paste_subprocess(TABLE, "medium", "$paste1")
+    assert out["ok"] and out["kind"] == "paste" and out["band"] == "proceed" and out["file"] == "pasted text $paste1"
+    assert out["read"][2]["text"] == f"| Alice | {A} | 0.1 |"
+
+
+@pytest.mark.integration
+def test_paste_child_fails_closed(tmp_path, monkeypatch):
+    empty = prepare_paste_subprocess("", "medium", "$paste1")
+    assert not empty["ok"] and empty["code"] == "E_DOCUMENT_BLOCKED" and "empty" in empty["message"]
+    monkeypatch.setenv("INJECTION_MODEL_DIR", str(tmp_path))          # the child finds no model
+    out = prepare_paste_subprocess(TABLE, "medium", "$paste2")
+    assert not out["ok"] and out["code"] == "E_DOCUMENT_BLOCKED" and "injection model" in out["message"]
+    assert "Alice" not in json.dumps(out)
+
+
+@pytest.mark.integration
+def test_paste_child_answers_bad_input_with_one_refusal_line():
+    proc = subprocess.run([sys.executable, "-I", "-m", "pipeline.readers.paste"], input="not json",
+                          capture_output=True, text=True, timeout=120)
+    [line] = proc.stdout.splitlines()
+    out = json.loads(line)
+    assert proc.returncode == 0 and not out["ok"] and "paste reader failed (JSONDecodeError)" in out["message"]
+

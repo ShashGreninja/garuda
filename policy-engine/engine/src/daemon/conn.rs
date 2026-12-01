@@ -388,6 +388,7 @@ mod tests {
         );
     }
 
+    // regression: D107 BUG-02
     #[test]
     fn lines_sent_during_a_prompt_dont_extend_its_deadline() {
         let (engine, client) = UnixStream::pair().unwrap();

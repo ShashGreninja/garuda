@@ -124,22 +124,125 @@ fn model_dir() -> Option<std::path::PathBuf> {
     camel_models::config_dir().and_then(|wallet| Some(wallet.parent()?.join("wallet-extension")))
 }
 
+fn stored_models(dir: &std::path::Path) -> Result<Models> {
+    if let Some(models) = Models::load(dir)? {
+        return Ok(models);
+    }
+    let mut models = Models::default();
+    match std::fs::read_to_string(dir.join("ollama_model")) {
+        Ok(tag) => models.planner.model = tag.trim().to_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(models)
+}
+
+/// Fixed settings operations; model credentials are never included in the reply.
+pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
+    let dir = model_dir().context("model settings directory unavailable")?;
+    if m["type"] == "model_set" {
+        ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
+    }
+    let response = model_settings_in(&dir, m)?;
+    if m["type"] == "model_set" {
+        s.camel.peer = None;
+    }
+    Ok(response)
+}
+
+fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
+    let mut models = stored_models(dir)?;
+    if m["type"] == "model_set" {
+        let role = m["role"].as_str().context("choose a role")?;
+        ensure!(role == "planner" || role == "extractor", "unknown role");
+        let provider = m["provider"].as_str().context("choose a provider")?;
+        if role == "extractor" && provider == "same" {
+            models.extractor = None;
+        } else {
+            let p = camel_models::provider(provider).context("unknown provider")?;
+            let name = m["model"].as_str().unwrap_or("").trim();
+            ensure!(
+                !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control),
+                "invalid model name"
+            );
+            let url = if provider == "custom" {
+                camel_models::url(m["url"].as_str().unwrap_or(""), "the URL", false)
+                    .map_err(anyhow::Error::msg)?
+            } else {
+                String::new()
+            };
+            let key = m["key"].as_str().unwrap_or("").trim();
+            if !key.is_empty() {
+                ensure!(p.env.is_some(), "this provider does not use an API key");
+                camel_models::save_key(dir, provider, key)?;
+            }
+            let next = camel_models::Role {
+                provider: provider.into(),
+                model: name.into(),
+                url,
+            };
+            if role == "planner" {
+                models.planner = next;
+            } else {
+                models.extractor = Some(next);
+            }
+            models
+                .runnable(if role == "planner" { 0 } else { 1 }, Some(dir))
+                .map_err(anyhow::Error::msg)?;
+        }
+        models.save(dir)?;
+    }
+    let show = |role: &camel_models::Role| {
+        json!({
+            "provider": role.provider, "model": role.model,
+            "url": if role.provider == "custom" { camel_models::url(&role.url, "URL", false).unwrap_or_default() } else { String::new() },
+            "has_key": camel_models::key(dir, &role.provider).is_some()
+        })
+    };
+    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
+}
+
+#[cfg(test)]
+mod model_settings_tests {
+    use super::*;
+    #[test]
+    fn settings_keep_keys_private_and_validate_roles() {
+        let dir = std::env::temp_dir().join(format!("wallet-model-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = json!({"type":"model_set", "role":"planner", "provider":"openai",
+                          "model":"example", "key":"test-key-123"});
+        let view = model_settings_in(&dir, &save).unwrap();
+        assert_eq!(view["planner"]["provider"], "openai");
+        assert_eq!(view["planner"]["has_key"], true);
+        assert!(!view.to_string().contains("test-key-123"));
+        assert!(
+            !std::fs::read_to_string(dir.join("models.json"))
+                .unwrap()
+                .contains("test-key-123")
+        );
+        assert!(
+            model_settings_in(
+                &dir,
+                &json!({"type":"model_set", "role":"bad", "provider":"ollama", "model":"x"})
+            )
+            .is_err()
+        );
+        assert!(model_settings_in(&dir, &json!({"type":"model_set", "role":"extractor", "provider":"custom", "model":"x", "url":"https://user:secret@example.test"})).is_err());
+        model_settings_in(
+            &dir,
+            &json!({"type":"model_set", "role":"extractor", "provider":"same"}),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     let ready = s.camel.ready.clone().context("waiting for engine hello")?;
     let dir = model_dir();
-    let models = match dir.as_deref().map(Models::load).transpose()?.flatten() {
-        Some(models) => models,
-        None => {
-            let mut models = Models::default();
-            if let Some(dir) = &dir {
-                match std::fs::read_to_string(dir.join("ollama_model")) {
-                    Ok(tag) => models.planner.model = tag.trim().to_owned(),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e).context("reading extension Ollama model"),
-                }
-            }
-            models
-        }
+    let models = match dir.as_deref() {
+        Some(dir) => stored_models(dir)?,
+        None => Models::default(),
     };
     for role in 0..2 {
         models
@@ -595,7 +698,11 @@ fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) 
     send_engine(s, &frame).map_err(anyhow::Error::msg)?;
     s.busy = Some(id.clone());
     s.camel.intents = intents;
-    let show = matches!(intent, "status" | "history" | "activity" | "insight" | "rate").then_some(intent);
+    let show = matches!(
+        intent,
+        "status" | "history" | "activity" | "insight" | "rate"
+    )
+    .then_some(intent);
     to_chrome(&json!({"type":"submitted","re":s.camel.uid,"id":id,"intent":intent,"show":show}));
     Ok(())
 }

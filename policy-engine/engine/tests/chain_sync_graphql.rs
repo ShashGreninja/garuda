@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-CHAIN, PE-HIST
+//!
 //! D153 end to end below the daemon: the same sync as `chain_sync.rs`, through the GraphQL
 //! backend that `POLICY_INDEXER_API=graphql` picks. A GraphQL indexer on loopback answers in
 //! the real endpoint's layout (each ETH transfer also listed as an EIP-7708 token transfer,

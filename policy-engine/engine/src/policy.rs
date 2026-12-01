@@ -127,4 +127,58 @@ pub(crate) mod tests {
         let err = decide(bad, &tx(5, 5, None, None), false).unwrap_err();
         assert!(err.to_string().contains("evaluation error"), "{err}");
     }
+
+    // The cap boundary: mutation testing found caps.rs `>` could become `>=` unnoticed.
+    #[test]
+    fn a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over() {
+        use crate::types::CapKind;
+        // Exactly at the per-payment cap and exactly at the weekly cap: no breach, allowed.
+        let at = tx(50, 100, Some(50), Some(100));
+        assert!(crate::caps::breaches(&at).is_empty());
+        assert!(allows(&at, false).unwrap());
+
+        // One wei over each cap: that cap is breached, and Cedar refuses without the password.
+        let mut over_tx = at.clone();
+        over_tx.amount_wei += U256::from(1u64);
+        let b = crate::caps::breaches(&over_tx);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, CapKind::PerTx);
+        assert!(!allows(&over_tx, false).unwrap());
+
+        let mut over_week = at.clone();
+        over_week.week_total_wei += U256::from(1u64);
+        let b = crate::caps::breaches(&over_week);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, CapKind::Weekly);
+        assert!(!allows(&over_week, false).unwrap());
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+        /// Without the password Cedar never allows a payment over either cap, to the wei,
+        /// and with whole-gwei values it allows every one within both (rounding only denies).
+        #[test]
+        fn no_allow_over_a_cap(
+            amount in 1u128..30_000_000_000_000_000_000,
+            week_extra in 0u128..30_000_000_000_000_000_000,
+            tx_cap in proptest::option::of(0u128..30_000_000_000_000_000_000),
+            weekly_cap in proptest::option::of(0u128..30_000_000_000_000_000_000),
+            whole_gwei in proptest::bool::ANY,
+        ) {
+            let w = |x: u128| U256::from(if whole_gwei { x / 1_000_000_000 * 1_000_000_000 } else { x });
+            let mut t = tx(0, 0, None, None);
+            t.amount_wei = w(amount);
+            t.week_total_wei = t.amount_wei + w(week_extra);
+            t.tx_cap_wei = tx_cap.map(w);
+            t.weekly_cap_wei = weekly_cap.map(w);
+            let within = t.tx_cap_wei.is_none_or(|c| t.amount_wei <= c)
+                && t.weekly_cap_wei.is_none_or(|c| t.week_total_wei <= c);
+            let allowed = allows(&t, false).unwrap();
+            proptest::prop_assert!(!allowed || within);
+            if whole_gwei {
+                proptest::prop_assert_eq!(allowed, within);
+            }
+            proptest::prop_assert_eq!(crate::caps::breaches(&t).is_empty(), within);
+        }
+    }
 }

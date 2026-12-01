@@ -2,15 +2,15 @@
 
 The policy engine checks a request from the extraction pipeline against your payer and payee lists and caps, shows you what will happen, and sends it on one of four pinned testnets: Sepolia, Ephemery, Hoodi or a local anvil chain. The daemon signs in its own process. It uses Foundry's `cast` only to read the chain and to broadcast the signed transaction (`cast publish`).
 
-The engine runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want, such as "pay vinay 0.01". The wallet handles commands that start with `/` itself. It sends everything else to the pipeline, which it runs as a sandboxed child process. The engine answers with an approval card. To approve a payment, type the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, then wipes it.
+The engine runs as a daemon under its own OS user and listens on a Unix socket. You talk to it through `wallet`, a terminal app where you type what you want, such as "pay vinay 0.01". The wallet handles commands that start with `/` itself. It sends everything else to the pipeline, which it runs as a sandboxed child process. The browser extension is a second way in, through its native host `wallet-host` ([extension/README.md](../extension/README.md)). The engine answers with an approval card. To approve a payment, type the wallet's keystore password on the card. The engine decrypts the key in its own process to sign, then wipes it.
 
-Each request is one JSON object, and its `intent` field says what kind of request it is. The daemon runs `pay`, `config`, `recurring`, `request`, `wallet` and `/network`, and answers the reads `/status`, `/history` and `insight`. It checks the other intents against the format and answers `unsupported`. [FEATURES.md](../docs/FEATURES.md) lists them. A `/pay` request looks like this:
+Each request is one JSON object, and its `intent` field says what kind of request it is. The daemon runs every intent except `swap`, which it checks against the format and answers `unsupported`. [FEATURES.md](../docs/FEATURES.md) lists them with their status. A `pay` request looks like this:
 
 ```json
 { "intent": "pay", "requested_at": 1794571200, "payer": "savings", "payees": ["alice", "0x0000000000000000000000000000000000000002"], "amounts": ["1.0", "0.5"] }
 ```
 
-Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A request can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a request with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests (see the wallet section below). On the command line, `batch` plans and runs them. The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
+Each entry in `payees` is a saved name, a full `0x` address or an ENS name. `amounts[i]` is what `payees[i]` gets. A request can name up to 100 payees, each only once. `requested_at` is when you sent the prompt, in unix seconds. The engine refuses a request more than 10 minutes old, or more than 60 s ahead of its clock. It also rejects a request with no `intent` or `requested_at`, an unknown intent, unknown fields, lists of different lengths, malformed addresses, or amounts with more than 18 decimals. The daemon runs `recurring` requests too (see the wallet section below). The full rules are in [PIPELINE-OUTPUT.md](../docs/PIPELINE-OUTPUT.md).
 
 ## Install
 
@@ -281,11 +281,16 @@ A schedule is paid in one of two ways. Pick one each time, or save a default wit
 ```sh
 cd policy-engine
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+cargo test --manifest-path bridge/Cargo.toml
 ```
+
+The bridge (`wallet-host`, the extension's native host) is a Cargo workspace of its own, so `--workspace` skips its tests and the last line runs them. [docs/TESTING.md](../docs/TESTING.md) lists every suite and what it needs.
 
 `tests/daemon.rs` starts the daemon against anvil and talks to it over its socket the way the wallet does. It sets the policy password, adds a wallet from a keystore made by `cast wallet new`, allows reads, approves a payee, pays with the keystore password after one wrong try, and checks the balance on chain. It also checks that going over a cap asks for the policy password, that declining sends nothing, that a second client can read while the first waits at the card, that the history answers a SQL query, and it covers batching, the watchdog and recurring payments.
 
 `tests/networks.rs` checks the network rules. It refuses a provider on the wrong chain, rejects an unpinned network, keeps the built-in providers from being removed, and confirms that switching networks works.
+
+`tests/chain_sync.rs` and `tests/chain_sync_graphql.rs` sync chain transfers from a fake indexer on loopback, over JSON-RPC and over GraphQL, into a real history database, and check what `activity`, `history` and `insight` answer from it. `wallet/tests/sandbox.rs` checks that the pipeline child's Landlock launcher lets the child read only the folders it was given, and `bridge/tests/native_camel.rs` sends a browser message through `wallet-host` to a fake pipeline and checks that the request it releases reaches the engine.
 
 `tests/bytecode.rs` checks that the contract bytecode embedded in the engine matches what `forge` builds, so it needs `forge` on `PATH`. The anvil tests need `cast` and `anvil`. The `storage` and `log` unit tests use a temporary database and need no chain. The contracts have their own tests:
 

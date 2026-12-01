@@ -49,12 +49,12 @@ use super::{Ctx, pay, sign};
 /// rounded up: the transaction, then each cycle as if it were a mandate of its own.
 const RUN_TX_GAS: u64 = 21_000;
 const RUN_CYCLE_GAS: u64 = 60_000;
-/// A run's fee may never go above this share of the ETH it pays, in basis points (D136).
+/// A run's fee may never go above this share of the ETH it pays, in basis points (D139).
 const VALUE_CAP_BPS: u64 = 50;
 /// A run pending this long is reported in `mandates`' warnings.
 const WARN_PENDING_SECS: u64 = 30 * 60;
 
-/// How hard the executor pushes a run that isn't mined (D136): how long it waits before
+/// How hard the executor pushes a run that isn't mined (D139): how long it waits before
 /// re-sending at +25% fees, and how far above the first send's max fee it may go. The user
 /// picks it on the setup card; the pipeline never sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -631,7 +631,7 @@ fn settle_runs(
             // Its nonce went to another transaction: nothing more to wait for.
             continue;
         }
-        // Runs sent before D136 have no speed, first fee or value: normal, from their fee.
+        // Runs sent before D139 have no speed, first fee or value: normal, from their fee.
         let speed = Speed::parse(r["speed"].as_str().unwrap_or("normal"));
         let first = (r["first_fee"].as_str())
             .and_then(|f| U256::from_str_radix(f, 10).ok())
@@ -768,7 +768,7 @@ fn run_wallet(
         )?;
         let signed = sign::sign(&key, &unsigned)?;
         let hash = cast::raw_tx_hash(&signed)?;
-        // The fastest speed among the run's mandates, and what it pays (D136).
+        // The fastest speed among the run's mandates, and what it pays (D139).
         let mut speed = Speed::Economy;
         let mut value = U256::ZERO;
         for id in chunk {
@@ -1152,6 +1152,7 @@ fn stuck_warnings(runs: &[Value], now: u64) -> Vec<String> {
 mod tests {
     use super::*;
 
+    // regression: D139
     #[test]
     fn re_sends_stop_at_the_speed_ceiling() {
         let gwei = |n: u64| U256::from(n) * U256::from(1_000_000_000u64);
@@ -1210,7 +1211,7 @@ mod tests {
             json!({ "hashes": ["0xaa"], "at": now - 60, "since": now - 3_600 }),
             json!({ "hashes": ["0xbb"], "at": now - 60, "since": now - 3_600, "at_ceiling": true }),
             json!({ "hashes": ["0xcc"], "at": now - 60, "since": now - 60 }),
-            // Before D136: no `since`, so `at`.
+            // Before D139: no `since`, so `at`.
             json!({ "hashes": ["0xdd"], "at": now - 2_400 }),
         ];
         let w = stuck_warnings(&runs, now);

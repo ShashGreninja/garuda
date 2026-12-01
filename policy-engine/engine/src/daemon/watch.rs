@@ -30,19 +30,19 @@ use super::{Ctx, sign};
 const STUCK_SECS: u64 = 60;
 
 /// A pending payment sent this long ago counts as stuck in `pending` and on a new card,
-/// without asking the chain (D139): about 15 Sepolia blocks, five times `STUCK_BLOCKS`.
+/// without asking the chain (D142): about 15 Sepolia blocks, five times `STUCK_BLOCKS`.
 pub const STUCK_AGE_SECS: u64 = 180;
 
 pub enum Waited {
     /// Mined: the receipt, and whether it was the cancel.
     Mined(Receipt, bool),
     /// Not known yet; reconcile settles it later. With the watchdog off nobody was asked,
-    /// so this says why it isn't mined, for the answer (D139); `None` when the user chose
+    /// so this says why it isn't mined, for the answer (D142); `None` when the user chose
     /// `stop` or nothing was saved to look at.
     Unknown(Option<String>),
 }
 
-/// The saved `preferences` `speedup_limit` (D139): the most a speed-up or cancel may raise
+/// The saved `preferences` `speedup_limit` (D142): the most a speed-up or cancel may raise
 /// the max fee, as a multiple of the first send's. Normal (4x) until the user picks one.
 pub fn limit(data: &crate::store::Data) -> Speed {
     data.speedup_limit
@@ -50,7 +50,7 @@ pub fn limit(data: &crate::store::Data) -> Speed {
         .map_or(Speed::Normal, Speed::parse)
 }
 
-/// Why a payment nobody was asked about isn't mined (D139): under the base fee, or just not
+/// Why a payment nobody was asked about isn't mined (D142): under the base fee, or just not
 /// mined within the wait. `None` when nothing was saved for `first`.
 fn quiet_reason(ctx: &Ctx, history: &storage::Writer, first: &str) -> Option<String> {
     let (_, sent) = history.broadcasts(first).ok()??;
@@ -94,7 +94,7 @@ pub fn wait(
     if !*watching || !matches!(history.broadcasts(first), Ok(Some(_))) {
         return match cast::wait_receipt(net, first, RECEIPT_TRIES) {
             Ok(r) => Waited::Mined(r, false),
-            // Off: not asked, but never silent (D139).
+            // Off: not asked, but never silent (D142).
             Err(_) => Waited::Unknown(quiet_reason(ctx, history, first)),
         };
     }
@@ -358,7 +358,7 @@ fn replace(
         base,
         cast::priority_fee(net, U256::MAX)?,
     );
-    // The user's ceiling on re-pricing (D139): a multiple of the first send's max fee, so
+    // The user's ceiling on re-pricing (D142): a multiple of the first send's max fee, so
     // repeated speed-ups (each at least +12.5%) can't compound past what they chose. A
     // cancel is never capped: it costs 21,000 gas, and it is the only way to free the nonce
     // when fees spike past the limit, so later payments don't wait behind it.
