@@ -5,7 +5,7 @@ Markdown (laptop) and as one offline HTML page (phone: tap buttons, autosave, co
     uv run python -m training.web_injection.audit_parts collect results.txt    # every WRONG, with its record
 
 The sample is drawn from train and val with a fixed seed. Records labelled from the judge's page
-screening are left out while that screening is redone (D79). Items are named P<part>-<nn>; the
+screening are left out while that screening is redone (D89). Items are named P<part>-<nn>; the
 mapping to record IDs is in audit_key.json (for us, not for the reviewers).
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""The web model: one encoder, a chunk head and a per-line head (D75, PLAN-MVP_web.md training part).
+"""The web model: one encoder, a chunk head and a per-line head (D85, PLAN-MVP_web.md training part).
 
     chunk head: mean of the token vectors (padding excluded) -> dropout -> linear -> 2 logits
     line head:  per line, the mean of its tokens' vectors -> dropout -> linear -> 1 logit

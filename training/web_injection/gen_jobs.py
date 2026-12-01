@@ -139,7 +139,7 @@ SMOKE_JOBS = 8
 
 
 # kernel-metadata.json has no "machine_shape": with "NvidiaTeslaT4" there, every job stayed
-# QUEUED for hours while the same job without it started at once (I57). `push --accelerator
+# QUEUED for hours while the same job without it started at once (I61). `push --accelerator
 # NvidiaTeslaT4` picks the T4 x2 instead.
 def write_kernels(spec: dict) -> None:
     """One kernel folder per generator, plus `<generator>-smoke` that runs only SMOKE_JOBS jobs
@@ -211,7 +211,7 @@ display(FileLink("results.zip"))
 
 def write_run_all(spec: dict, names: list[str] | None = None) -> Path:
     """A single notebook cell running the given generators in turn (data/gen/notebook/run_all.py).
-    Kaggle's background jobs stay queued (I57), so the runs happen in an interactive session."""
+    Kaggle's background jobs stay queued (I61), so the runs happen in an interactive session."""
     names = names or list(spec["generators"])
     scripts = {n: (kernel_dir(n) / "generate.py").read_text() for n in names}
     out = GEN / "notebook" / "run_all.py"

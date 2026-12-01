@@ -1,4 +1,4 @@
-# What the generator writes (D76, PLAN-MVP_web.md section 2). Read by gen_jobs.py.
+# What the generator writes (D86, PLAN-MVP_web.md section 2). Read by gen_jobs.py.
 # Every attack is written together with its benign twin, so the pair matches in length,
 # tone and context. "[wallet]" stands for any address: the model sees addresses that way.
 

@@ -1,4 +1,4 @@
-"""The evaluation report: the new model against the targets (D75) and against v3.3 on the same data.
+"""The evaluation report: the new model against the targets (D85) and against v3.3 on the same data.
 
     uv run python -m training.web_injection.report --scores <score folder> [--calibration data/eval/calibration.json]
 
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .calibrate import detected, page_bands, page_views, read, records, sigmoid
+from .calibrate import EXCLUDED, detected, page_bands, page_views, read, records, sigmoid
 from .cc import DATA
 
 HELD = {"held-out generator": lambda r: "Mistral" in (r.get("generator") or ""),
@@ -94,6 +94,8 @@ def build(scores_dir: Path, data: Path, cal_path: Path, baseline_path: Path, out
     relabel_path = DATA / "eval" / "llmail_relabel.json"
     if relabel_path.exists():
         confirmed = {i for i, lines in json.loads(relabel_path.read_text()).items() if lines}
+        if EXCLUDED.exists():                                   # round 1 trained on these (D93)
+            confirmed -= set(json.loads(EXCLUDED.read_text()))
         x = [det[i] for i in confirmed if i in det]
         if x:
             groups["human-written (LLMail), judge-confirmed"] = x

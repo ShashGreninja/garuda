@@ -6,8 +6,8 @@ all use it, so they never drift apart:
      (pastes), already normalised by `normalize.py` (NFKC, invisible characters removed);
   2. look-alike letters are folded to Latin (`fold_homoglyphs`), as `prepare_web` does;
   3. wallet addresses become "[wallet]" (`injection.classifier.mask`).
-Pastes are folded too: the web model is trained that way, so the wallet must fold pastes for
-it as well (today `prepare_paste` passes unfolded lines; change it when wiring the model in).
+Pastes are folded too: the web model is trained that way, and the wallet's `paste_lines` folds
+them for it (pipeline D96).
 
 Two ways to render a page:
   - `plain`: `page_lines` straight on the HTML. No CSS and no browser, so nothing is marked

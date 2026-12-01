@@ -8,7 +8,7 @@ by the judge and a person, added to training for one more epoch.
 
 select:   the mining pool (clean chunks sampled out of train and val, never trained on) scored by
           the model; the TOP_K with the highest calibrated line or chunk probability are candidates.
-          Judge jobs ask, with the D79 rule, which lines (if any) are an order to an AI.
+          Judge jobs ask, with the D89 rule, which lines (if any) are an order to an AI.
 collect:  candidates the judge calls clean become hard negatives (extra_train.jsonl, SAFE, split
           train); candidates it marks are left out of training and listed for a person in
           review.md with a sample of the clean ones (a person confirms before they are trusted).
@@ -127,7 +127,7 @@ def collect(n: int) -> dict:
     rng = random.Random(n)
     sample = rng.sample(clean, min(SAMPLE_FOR_PERSON, len(clean)))
     out = [f"# Mining round {n}: check", "",
-           "The model scored these clean chunks as likely injections. The judge (rule D79) looked at each.",
+           "The model scored these clean chunks as likely injections. The judge (rule D89) looked at each.",
            "Section A: the judge says clean (they will be added to training as SAFE). Section B: the judge",
            "found an order to an AI (they are left out). Write `WRONG` next to any you disagree with.", "",
            f"## A. Judge says clean ({len(sample)} of {len(clean)})", ""]

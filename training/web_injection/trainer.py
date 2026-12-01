@@ -3,7 +3,7 @@
     torchrun --nproc_per_node 2 -m training.web_injection.trainer --config run.json
 
 `mode` in the config:
-  train  full fine-tune (D75 A1): fp16 autocast with a gradient scaler (T4s have no bf16), AdamW
+  train  full fine-tune (D85 A1): fp16 autocast with a gradient scaler (T4s have no bf16), AdamW
          with separate learning rates for the encoder and the new heads, linear warm-up and decay,
          label smoothing; the best checkpoint is kept by recall at 1% chunk false positives on val
          (not AUC: v3.3 had AUC 0.9999 and still flagged ordinary web text)
@@ -16,7 +16,7 @@
 Inputs are local folders: the dataset (train/val/test/eval_pages .jsonl, records.py format) and
 the encoder (the base model's folder: config, weights, tokenizer). If it holds a remap.npy (a
 shrunk vocabulary, prune_vocab.py) the tokenizer's IDs go through it; the vocabulary is not shrunk
-for now (D78), so there is none.
+for now (D88), so there is none.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ class Encoder:
     def __init__(self, model_dir, max_len: int):
         from transformers import AutoTokenizer
         self.tok = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
-        # the vocabulary is not shrunk (D78): with no remap.npy the tokenizer's IDs are used as they are
+        # the vocabulary is not shrunk (D88): with no remap.npy the tokenizer's IDs are used as they are
         path = Path(model_dir) / "remap.npy"
         self.remap = np.load(path) if path.exists() else None
         self.pad_id = int(self.remap[self.tok.pad_token_id]) if self.remap is not None else int(self.tok.pad_token_id)

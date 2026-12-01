@@ -1,8 +1,8 @@
-"""Kaggle training: dataset uploads and the notebook cells (interactive sessions, D78; the
-background queue stays QUEUED, I57).
+"""Kaggle training: dataset uploads and the notebook cells (interactive sessions, D88; the
+background queue stays QUEUED, I61).
 
     uv run python -m training.web_injection.train_jobs upload        # wi-data-v0 and wi-data-probe (private)
-    uv run python -m training.web_injection.train_jobs cells         # data/train/notebook/{probes,train,mine1,mine2}.py
+    uv run python -m training.web_injection.train_jobs cells         # data/train/notebook/{probes,train,score,score_mine1,mine1,mine2}.py
 
 Each cell is self-contained:
   - writes our training code (training/web_injection/{model,trainer}.py) into /kaggle/working/code,
@@ -134,6 +134,12 @@ def configs(kind: str, hf_user: str) -> dict:
         return {"score": {**COMMON, "mode": "score", "run_name": "score_train", "hf_repo": repo,
                           "init_checkpoint": "hf:runs/train", "score_inputs": "wi-data-v0",
                           "score_files": ["val.jsonl", "test.jsonl", "eval_pages.jsonl", "mining_pool.jsonl"]}}
+    if kind.startswith("score_mine"):
+        # a mining run's results.zip was lost; its model is on the HF repo. No mining pool: no next round.
+        run = kind[len("score_"):]
+        return {"score": {**COMMON, "mode": "score", "run_name": kind, "hf_repo": repo,
+                          "init_checkpoint": f"hf:runs/{run}", "score_inputs": "wi-data-v0",
+                          "score_files": ["val.jsonl", "test.jsonl", "eval_pages.jsonl"]}}
     if kind.startswith("mine"):
         n = int(kind[4:])
         prev = "runs/train" if n == 1 else f"runs/mine{n - 1}"
@@ -156,10 +162,11 @@ def write_cells(hf_user: str) -> dict[str, Path]:
     titles.update({f"mine{n}": f"Mining round {n}: one more epoch from the previous best with the mined hard "
                                f"negatives, pushed to the private HF repo, then raw scores" for n in (1, 2)})
     titles["score"] = "Raw scores of the step-1000 checkpoint (runs/train on the private HF repo)"
-    inputs = {"probes": "wi-data-probe", "train": "wi-data-v0", "score": "wi-data-v0",
+    titles["score_mine1"] = "Raw scores of the mining-round-1 model (runs/mine1 on the private HF repo)"
+    inputs = {"probes": "wi-data-probe", "train": "wi-data-v0", "score": "wi-data-v0", "score_mine1": "wi-data-v0",
               "mine1": "wi-data-v0 and wi-mine-r1",
               "mine2": "wi-data-v0 and wi-mine-r2"}
-    for kind in ("probes", "train", "score", "mine1", "mine2"):
+    for kind in ("probes", "train", "score", "score_mine1", "mine1", "mine2"):
         cell = CELL.format(title=titles[kind], inputs=inputs[kind], code=repr(code_sources()),
                            configs=repr(configs(kind, hf_user)), base_repo=BASE_REPO, base_revision=BASE_REVISION)
         path = TRAIN / "notebook" / f"{kind}.py"
