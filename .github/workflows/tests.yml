@@ -34,14 +34,16 @@ jobs:
           workspaces: policy-engine
       - uses: foundry-rs/foundry-toolchain@v1
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: uv sync --extra cpu
+      - run: uv sync --extra cpu --extra webdata          # webdata: onnx and duckdb for training/web_injection/tests
       - run: uv run playwright install --with-deps chromium
-      - name: Cache the injection classifier
+      - name: Cache the injection classifiers (documents, and web pages and pastes)
         uses: actions/cache@v4
         with:
           path: pipeline/injection/models
-          key: injection-model-${{ hashFiles('pipeline/injection/download.py') }}
+          key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py') }}
       - run: uv run python -m pipeline.injection.download
+      - name: Download the web model (pinned revision and SHA-256, pipeline D94-D96)
+        run: uv run python -m pipeline.injection.web_download   # public repository: no token needed
       - name: Build the policy-engine binary (for engine/test_real_engine.py)
         run: cargo build -p policy-engine
         working-directory: policy-engine

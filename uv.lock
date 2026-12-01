@@ -492,6 +492,7 @@ dependencies = [
     { name = "langgraph" },
     { name = "lxml" },
     { name = "mnemonic" },
+    { name = "onnxruntime" },
     { name = "openpyxl" },
     { name = "pillow" },
     { name = "playwright" },
@@ -515,7 +516,6 @@ cuda = [
 webdata = [
     { name = "duckdb" },
     { name = "onnx" },
-    { name = "onnxruntime" },
 ]
 
 [package.dev-dependencies]
@@ -543,7 +543,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=6.1.3" },
     { name = "mnemonic", specifier = ">=0.21" },
     { name = "onnx", marker = "extra == 'webdata'", specifier = ">=1.23.2" },
-    { name = "onnxruntime", marker = "extra == 'webdata'", specifier = ">=1.32.0" },
+    { name = "onnxruntime", specifier = ">=1.32" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pillow", specifier = ">=12.0" },
     { name = "playwright", specifier = ">=1.65.2" },

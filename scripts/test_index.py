@@ -30,7 +30,7 @@ BLOCKS = {
     "pipeline/tests/qllm/": "PL-QLLM", "pipeline/tests/interpreter/": "PL-INT", "pipeline/tests/gate/": "PL-GATE",
     "pipeline/tests/flows/": "PL-ORCH", "pipeline/tests/ingest/": "PL-READ", "pipeline/tests/paste/": "PL-READ",
     "pipeline/tests/web/": "PL-READ", "pipeline/tests/serve/": "PL-SERVE", "pipeline/tests/engine/": "PL-SERVE, PE-INPUT",
-    "pipeline/tests/devtools/": "PL-DEV", "pipeline/tests/live/": "PL-PLLM, PL-QLLM",
+    "pipeline/tests/devtools/": "PL-DEV", "training/web_injection/tests/": "PL-TRAIN", "pipeline/tests/live/": "PL-PLLM, PL-QLLM",
     "policy-engine/proto/": "PE-PROTO",
     "policy-engine/engine/src/input/": "PE-INPUT", "policy-engine/engine/src/input/directory.rs": "PE-RESOLVE",
     **{f"policy-engine/engine/src/{f}.rs": "PE-RESOLVE" for f in ("resolve", "ens", "store")},
@@ -54,7 +54,7 @@ BLOCKS = {
     "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
     "pipeline/tests/serve/test_agent_message.py": "FE-AGENT, PL-SERVE", "policy-engine/wallet/src/agent.rs": "FE-AGENT",
 }
-ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV",
+ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV", "PL-TRAIN",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",
               "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT",
               "FE-AGENT"]
@@ -104,7 +104,8 @@ def python_tests() -> list[dict]:
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests"], plugins=[Collector()])
+        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests", "training/web_injection/tests"],
+                         plugins=[Collector()])
     if rc not in (0, 5):
         sys.exit(f"pytest collection failed ({rc}):\n{buf.getvalue()[-3000:]}")
     sources: dict[str, str] = {}
