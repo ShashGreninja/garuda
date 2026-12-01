@@ -114,7 +114,11 @@ func (h *FundingHandler) config(ctx context.Context) (fundingConfig, error) {
 	}
 	expected, _ := ChainID(h.client.config.Network)
 	rpc, err := url.Parse(wire.RPC)
-	if wire.ChainID != expected || !isHex(wire.Contract, 20) || err != nil || rpc.Scheme != "https" || rpc.Host == "" || rpc.User != nil || rpc.Fragment != "" {
+	rpcOK := err == nil && rpc.Scheme == "https" && rpc.Host != "" && rpc.User == nil && rpc.Fragment == ""
+	if IsAnvil(h.client.config.Network) {
+		rpcOK = LoopbackHTTP(wire.RPC)
+	}
+	if wire.ChainID != expected || !isHex(wire.Contract, 20) || !rpcOK {
 		return fundingConfig{}, errors.New("invalid funding network or contract")
 	}
 	if wire.BillingAsset == "native_eth" {

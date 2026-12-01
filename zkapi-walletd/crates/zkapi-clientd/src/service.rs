@@ -585,6 +585,9 @@ fn matches_trusted_url(supplied: &str, expected: &str) -> bool {
     is_secure_or_loopback_url(expected) && supplied.trim_end_matches('/') == expected
 }
 
+/// ANVIL TEST BUILD ONLY: the local anvil chain used by ~/final_product/zkapi_test.
+pub(crate) const ANVIL_TEST_CHAIN_ID: u64 = 31_337;
+
 fn enforce_required_key_source(require_oa: bool, source: &str) -> Result<(), AuthError> {
     if require_oa && source != "oa_org" {
         return Err(AuthError::KeyVerification(
@@ -783,8 +786,11 @@ impl AuthService {
     }
 
     pub async fn oa_bridge_lease(&self, request_limit_micro_usd: u128) -> Result<serde_json::Value, AuthError> {
+        // ANVIL TEST BUILD ONLY: on the local anvil chain (31337) the local
+        // server issues plain leases, so the OA-org requirement is waived there.
+        let anvil_test = self.config.chain_id == ANVIL_TEST_CHAIN_ID;
         if self.config.request_mode != RequestMode::DirectOpenrouter
-            || !self.config.require_oa_org_key_source
+            || (!self.config.require_oa_org_key_source && !anvil_test)
         {
             return Err(AuthError::KeyVerification("OA bridge requires verified direct mode".into()));
         }
@@ -827,6 +833,11 @@ impl AuthService {
         let request = self.prepare_direct_lease_request(None).await?;
         self.check_request_budget(&request, request_limit_micro_usd)?;
         let lease = slot.as_mut().ok_or_else(|| AuthError::Wallet("lease disappeared".into()))?;
+        // ANVIL TEST BUILD ONLY: a plain local lease carries no OA evidence.
+        if self.config.chain_id == ANVIL_TEST_CHAIN_ID && !self.config.require_oa_org_key_source
+            && lease.verified && lease.verification.is_none() {
+            return Ok(slot);
+        }
         let evidence = lease.verification.as_ref().ok_or_else(|| AuthError::KeyVerification("missing OA key evidence".into()))?;
         let outcome = self.verify_oa_key(&lease.api_key, lease.expires_at, evidence).await?;
         if now_seconds().saturating_add(1) >= lease.expires_at {

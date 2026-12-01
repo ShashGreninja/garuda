@@ -299,17 +299,27 @@ pub(crate) fn complete(
     save(config, record)
 }
 
+fn withdrawal_rpc_url_allowed(config: &AuthConfig, url: &reqwest::Url) -> bool {
+    let loopback_http = config.chain_id == 31337
+        && url.scheme() == "http"
+        && url
+            .host_str()
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+            .and_then(|host| host.parse::<std::net::IpAddr>().ok())
+            .map_or(false, |address| address.is_loopback());
+    (url.scheme() == "https" || loopback_http)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
 async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
     let failure = || {
         AuthError::Wallet("withdrawal RPC unavailable or invalid; preserve saved progress".into())
     };
     let url = config.demo_rpc_url.as_deref().ok_or_else(failure)?;
     let parsed = reqwest::Url::parse(url).map_err(|_| failure())?;
-    if parsed.scheme() != "https"
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.fragment().is_some()
-    {
+    if !withdrawal_rpc_url_allowed(config, &parsed) {
         return Err(failure());
     }
     // New clients inherit the daemon's authenticated local CONNECT proxy,
@@ -469,6 +479,24 @@ where
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn withdrawal_rpc_allows_http_only_for_loopback_anvil() {
+        let mut config = AuthConfig { chain_id: 31337, ..Default::default() };
+        for allowed in ["http://127.0.0.1:8545", "http://[::1]:8545"] {
+            let url = reqwest::Url::parse(allowed).unwrap();
+            assert!(withdrawal_rpc_url_allowed(&config, &url), "{allowed}");
+        }
+        for denied in ["http://192.0.2.1:8545", "http://127.0.0.1:8545/#fragment", "http://user@127.0.0.1:8545"] {
+            let url = reqwest::Url::parse(denied).unwrap();
+            assert!(!withdrawal_rpc_url_allowed(&config, &url), "{denied}");
+        }
+        let public_http = reqwest::Url::parse("http://127.0.0.1:8545").unwrap();
+        config.chain_id = 11155111;
+        assert!(!withdrawal_rpc_url_allowed(&config, &public_http));
+        let production_https = reqwest::Url::parse("https://rpc.example").unwrap();
+        assert!(withdrawal_rpc_url_allowed(&config, &production_https));
+    }
 
     pub(crate) fn fixture() -> (tempfile::TempDir, AuthConfig, NoteState) {
         let directory = tempfile::tempdir().unwrap();

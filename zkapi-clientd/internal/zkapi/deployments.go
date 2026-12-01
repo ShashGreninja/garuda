@@ -53,6 +53,9 @@ func pinnedDeployment(network string) (deploymentIdentity, []byte, error) {
 	if network == "" {
 		network = "mainnet"
 	}
+	if IsAnvil(network) {
+		return anvilDeployment()
+	}
 	chain, err := ChainID(network)
 	if err != nil {
 		return deploymentIdentity{}, nil, err

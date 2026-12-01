@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -96,12 +97,23 @@ func New(config Config) (*Client, error) {
 	if _, err := ChainID(config.Network); err != nil {
 		return nil, err
 	}
+	if config.InferenceBaseURL == "" && IsAnvil(config.Network) {
+		base, err := AnvilInferenceBase()
+		if err != nil {
+			return nil, err
+		}
+		config.InferenceBaseURL = base
+	}
 	if config.InferenceBaseURL == "" {
 		config.InferenceBaseURL = DefaultInferenceBaseURL
 	}
 	config.InferenceBaseURL = strings.TrimRight(config.InferenceBaseURL, "/")
 	u, err := url.Parse(config.InferenceBaseURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if IsAnvil(config.Network) {
+		if !LoopbackHTTP(config.InferenceBaseURL) {
+			return nil, errors.New("anvil inference base must be http on a loopback IP")
+		}
+	} else if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("zkAPI inference base must be an HTTPS URL without credentials, query, or fragment")
 	}
 	if config.HTTPClient == nil {
@@ -133,8 +145,10 @@ func ChainID(network string) (uint64, error) {
 		return 1, nil
 	case "sepolia":
 		return 11155111, nil
+	case AnvilNetwork:
+		return AnvilChainID, nil
 	default:
-		return 0, errors.New("zkAPI network must be mainnet or sepolia")
+		return 0, errors.New("zkAPI network must be mainnet, sepolia or anvil")
 	}
 }
 func Manifest(network string) (string, error) {
@@ -143,6 +157,9 @@ func Manifest(network string) (string, error) {
 	}
 	if network == "sepolia" {
 		return SepoliaManifest, nil
+	}
+	if IsAnvil(network) {
+		return os.Getenv(AnvilManifestEnv), nil
 	}
 	return MainnetManifest, nil
 }
@@ -230,7 +247,8 @@ func (c *Client) Check(ctx context.Context) error {
 		return &Error{http.StatusBadGateway, "invalid_companion_response"}
 	}
 	expected, _ := ChainID(c.config.Network)
-	if result.ChainID != expected || result.Mode != "direct_openrouter" || !result.RequireOA || result.BridgeVersion != 4 {
+	// Anvil test build: the anvil companion runs without the OA verifier.
+	if result.ChainID != expected || result.Mode != "direct_openrouter" || result.RequireOA == IsAnvil(c.config.Network) || result.BridgeVersion != 4 {
 		return &Error{http.StatusBadGateway, "companion_policy_mismatch"}
 	}
 	deployment, _, err := pinnedDeployment(c.config.Network)

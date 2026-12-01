@@ -43,6 +43,9 @@ func fundingNetwork(chain uint64) string {
 	if chain == 11155111 {
 		return "Ethereum Sepolia (test network)"
 	}
+	if chain == zkapi.AnvilChainID {
+		return "local anvil (test ETH, anvil test build)"
+	}
 	return "Ethereum Mainnet"
 }
 

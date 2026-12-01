@@ -24,6 +24,7 @@ const MaxKeyReuseWindowSeconds = 300
 
 const mainnetVerifierURL = "https://verifier-production-20260917.openanonymity.ai"
 const sepoliaVerifierURL = "https://verifier2.openanonymity.ai"
+const anvilVerifierPlaceholder = "https://anvil-no-verifier.invalid"
 
 // DefaultVerifierURL is the reviewed verifier for this network. Unknown networks
 // have no default and are rejected by Validate.
@@ -33,6 +34,10 @@ func DefaultVerifierURL(network string) string {
 		return mainnetVerifierURL
 	case "sepolia":
 		return sepoliaVerifierURL
+	case "anvil":
+		// Anvil test build: a placeholder that satisfies Validate; the anvil
+		// companion runs without an OA verifier and never contacts it.
+		return anvilVerifierPlaceholder
 	default:
 		return ""
 	}
@@ -180,8 +185,8 @@ func Validate(c Config) error {
 	if _, err := relay.NewClient(c.RelayURL); err != nil {
 		return err
 	}
-	if c.ZKAPI.Network != "mainnet" && c.ZKAPI.Network != "sepolia" {
-		return errors.New("ZKAPI network must be mainnet or sepolia")
+	if c.ZKAPI.Network != "mainnet" && c.ZKAPI.Network != "sepolia" && c.ZKAPI.Network != "anvil" {
+		return errors.New("ZKAPI network must be mainnet, sepolia or anvil")
 	}
 	if len(c.ZKAPI.BridgeToken) < 32 {
 		return errors.New("ZKAPI bridge_token must have at least 32 characters")

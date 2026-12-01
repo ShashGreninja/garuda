@@ -25,6 +25,8 @@ func paymentRequestURI(q zkapi.AddressPaymentQuote) (string, error) {
 		network = "mainnet"
 	case 11155111:
 		network = "sepolia"
+	case zkapi.AnvilChainID: // anvil test build
+		network = zkapi.AnvilNetwork
 	default:
 		return "", invalid
 	}

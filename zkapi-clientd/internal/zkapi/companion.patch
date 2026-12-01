@@ -26,7 +26,7 @@ index 7b7750c..45aa47c 100644
   "zkapi-types",
  ]
 diff --git a/crates/zkapi-cli/src/main.rs b/crates/zkapi-cli/src/main.rs
-index 594cbe6..8ba7361 100644
+index 594cbe6..c8c7a2b 100644
 --- a/crates/zkapi-cli/src/main.rs
 +++ b/crates/zkapi-cli/src/main.rs
 @@ -113,17 +113,17 @@ enum Commands {
@@ -161,12 +161,20 @@ index 594cbe6..8ba7361 100644
      match request_mode {
          RequestMode::Proxy => println!("  Privacy mode:             server proxy"),
          RequestMode::DirectOpenrouter => println!(
-@@ -863,6 +880,20 @@ async fn run_one_command_client(options: OneCommandClientOptions<'_>) -> anyhow:
+@@ -863,6 +880,28 @@ async fn run_one_command_client(options: OneCommandClientOptions<'_>) -> anyhow:
      run(service, listen).await
  }
  
 +fn validate_oa_bridge_transport() -> anyhow::Result<()> {
 +    if std::env::var_os("OA_ZKAPI_BRIDGE_TOKEN").is_none() { return Ok(()); }
++    // ANVIL TEST BUILD ONLY: on the local anvil chain every endpoint is on
++    // loopback, which the HTTPS-only CONNECT proxy refuses, so there is none.
++    if std::env::var("OA_ZKAPI_CHAIN_ID").as_deref() == Ok("31337") {
++        for key in ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"] {
++            anyhow::ensure!(std::env::var_os(key).is_none(), "the anvil test companion must not use a proxy");
++        }
++        return Ok(());
++    }
 +    let proxy = std::env::var("HTTPS_PROXY").map_err(|_| anyhow::anyhow!("OA companion requires the local authenticated CONNECT proxy"))?;
 +    let url = reqwest::Url::parse(&proxy)?;
 +    anyhow::ensure!(url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "::1"))
@@ -182,7 +190,7 @@ index 594cbe6..8ba7361 100644
  async fn load_deployment_manifest(source: &str) -> anyhow::Result<DeploymentManifest> {
      let bytes = if source.starts_with("https://") || source.starts_with("http://") {
          reqwest::get(source)
-@@ -919,7 +950,7 @@ fn validate_deployment_manifest(manifest: &DeploymentManifest) -> anyhow::Result
+@@ -919,7 +958,7 @@ fn validate_deployment_manifest(manifest: &DeploymentManifest) -> anyhow::Result
  fn auth_service_from_manifest(
      manifest: &DeploymentManifest,
      state_dir: PathBuf,
@@ -191,7 +199,7 @@ index 594cbe6..8ba7361 100644
      policy: LocalClientPolicy,
  ) -> anyhow::Result<Arc<AuthService>> {
      let LocalClientPolicy {
-@@ -931,11 +962,18 @@ fn auth_service_from_manifest(
+@@ -931,11 +970,18 @@ fn auth_service_from_manifest(
          require_oa_org_key_source,
      } = policy;
      let models = if manifest.models.is_empty() {
@@ -211,7 +219,7 @@ index 594cbe6..8ba7361 100644
          protocol_version: manifest.protocol_version,
          chain_id: manifest.chain_id,
          contract_address: parse_felt("deployment contract address", &manifest.contract_address)?,
-@@ -945,18 +983,18 @@ fn auth_service_from_manifest(
+@@ -945,18 +991,18 @@ fn auth_service_from_manifest(
          auth_scheme: zkapi_auth::AuthSchemeKind::StateAnchor,
          protocol_server_url: manifest.protocol_server_url.clone(),
          indexer_url: manifest.indexer_url.clone(),
@@ -233,7 +241,7 @@ index 594cbe6..8ba7361 100644
          state_signing_key: parse_curve_point(
              "deployment state signing key",
              &manifest.state_signing_key.x,
-@@ -2013,8 +2051,8 @@ mod tests {
+@@ -2013,8 +2059,8 @@ mod tests {
              "--model",
              "gpt-proxy",
              "clientd",
@@ -244,7 +252,7 @@ index 594cbe6..8ba7361 100644
          ])
          .expect("cli parse");
  
-@@ -2028,7 +2066,9 @@ mod tests {
+@@ -2028,7 +2074,9 @@ mod tests {
          );
  
          match cli.command {
@@ -255,7 +263,7 @@ index 594cbe6..8ba7361 100644
              other => panic!("expected clientd command, got {other:?}"),
          }
      }
-@@ -2044,8 +2084,8 @@ mod tests {
+@@ -2044,8 +2092,8 @@ mod tests {
              "0x1111111111111111111111111111111111111111",
              "--state-dir",
              "/tmp/one-command-wallet",
@@ -266,7 +274,7 @@ index 594cbe6..8ba7361 100644
              "--initial-credits",
              "42",
              "--skip-mint",
-@@ -2070,7 +2110,7 @@ mod tests {
+@@ -2070,7 +2118,7 @@ mod tests {
                      Some("0x1111111111111111111111111111111111111111")
                  );
                  assert_eq!(state_dir, Some(PathBuf::from("/tmp/one-command-wallet")));
@@ -275,7 +283,7 @@ index 594cbe6..8ba7361 100644
                  assert_eq!(initial_credits, 42);
                  assert!(!no_fund);
                  assert!(!fund_with_cast);
-@@ -2396,6 +2436,8 @@ mod tests {
+@@ -2396,6 +2444,8 @@ mod tests {
      fn deployment_manifest_rejects_non_v2_backends() {
          let manifest = DeploymentManifest {
              deployment_id: "test".to_string(),
@@ -1208,10 +1216,10 @@ index 0000000..1756288
 +}
 diff --git a/crates/zkapi-clientd/src/oa_withdrawal.rs b/crates/zkapi-clientd/src/oa_withdrawal.rs
 new file mode 100644
-index 0000000..a1c8287
+index 0000000..741bd1b
 --- /dev/null
 +++ b/crates/zkapi-clientd/src/oa_withdrawal.rs
-@@ -0,0 +1,734 @@
+@@ -0,0 +1,762 @@
 +//! Durable OA withdrawal reservation. Every call runs under the wallet lock.
 +//! The snapshot is local recovery material and is never returned over HTTP.
 +use std::fs::{self, File, OpenOptions};
@@ -1513,17 +1521,27 @@ index 0000000..a1c8287
 +    save(config, record)
 +}
 +
++fn withdrawal_rpc_url_allowed(config: &AuthConfig, url: &reqwest::Url) -> bool {
++    let loopback_http = config.chain_id == 31337
++        && url.scheme() == "http"
++        && url
++            .host_str()
++            .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
++            .and_then(|host| host.parse::<std::net::IpAddr>().ok())
++            .map_or(false, |address| address.is_loopback());
++    (url.scheme() == "https" || loopback_http)
++        && url.username().is_empty()
++        && url.password().is_none()
++        && url.fragment().is_none()
++}
++
 +async fn rpc(config: &AuthConfig, method: &str, params: Value) -> Result<Value, AuthError> {
 +    let failure = || {
 +        AuthError::Wallet("withdrawal RPC unavailable or invalid; preserve saved progress".into())
 +    };
 +    let url = config.demo_rpc_url.as_deref().ok_or_else(failure)?;
 +    let parsed = reqwest::Url::parse(url).map_err(|_| failure())?;
-+    if parsed.scheme() != "https"
-+        || !parsed.username().is_empty()
-+        || parsed.password().is_some()
-+        || parsed.fragment().is_some()
-+    {
++    if !withdrawal_rpc_url_allowed(config, &parsed) {
 +        return Err(failure());
 +    }
 +    // New clients inherit the daemon's authenticated local CONNECT proxy,
@@ -1683,6 +1701,24 @@ index 0000000..a1c8287
 +#[cfg(test)]
 +pub(crate) mod tests {
 +    use super::*;
++
++    #[test]
++    fn withdrawal_rpc_allows_http_only_for_loopback_anvil() {
++        let mut config = AuthConfig { chain_id: 31337, ..Default::default() };
++        for allowed in ["http://127.0.0.1:8545", "http://[::1]:8545"] {
++            let url = reqwest::Url::parse(allowed).unwrap();
++            assert!(withdrawal_rpc_url_allowed(&config, &url), "{allowed}");
++        }
++        for denied in ["http://192.0.2.1:8545", "http://127.0.0.1:8545/#fragment", "http://user@127.0.0.1:8545"] {
++            let url = reqwest::Url::parse(denied).unwrap();
++            assert!(!withdrawal_rpc_url_allowed(&config, &url), "{denied}");
++        }
++        let public_http = reqwest::Url::parse("http://127.0.0.1:8545").unwrap();
++        config.chain_id = 11155111;
++        assert!(!withdrawal_rpc_url_allowed(&config, &public_http));
++        let production_https = reqwest::Url::parse("https://rpc.example").unwrap();
++        assert!(withdrawal_rpc_url_allowed(&config, &production_https));
++    }
 +
 +    pub(crate) fn fixture() -> (tempfile::TempDir, AuthConfig, NoteState) {
 +        let directory = tempfile::tempdir().unwrap();
@@ -2639,7 +2675,7 @@ index bebd5c4..54c74ed 100644
                      .body(Body::empty())
                      .unwrap(),
 diff --git a/crates/zkapi-clientd/src/service.rs b/crates/zkapi-clientd/src/service.rs
-index 6b0305d..5a46cd4 100644
+index 6b0305d..38ea5d9 100644
 --- a/crates/zkapi-clientd/src/service.rs
 +++ b/crates/zkapi-clientd/src/service.rs
 @@ -12,6 +12,7 @@
@@ -2850,7 +2886,17 @@ index 6b0305d..5a46cd4 100644
  fn default_openrouter_key_source() -> String {
      "openrouter".to_string()
  }
-@@ -476,10 +625,11 @@ pub struct AuthService {
+@@ -436,6 +585,9 @@ fn matches_trusted_url(supplied: &str, expected: &str) -> bool {
+     is_secure_or_loopback_url(expected) && supplied.trim_end_matches('/') == expected
+ }
+ 
++/// ANVIL TEST BUILD ONLY: the local anvil chain used by ~/final_product/zkapi_test.
++pub(crate) const ANVIL_TEST_CHAIN_ID: u64 = 31_337;
++
+ fn enforce_required_key_source(require_oa: bool, source: &str) -> Result<(), AuthError> {
+     if require_oa && source != "oa_org" {
+         return Err(AuthError::KeyVerification(
+@@ -476,10 +628,11 @@ pub struct AuthService {
      config: AuthConfig,
      wallet_mutex: Arc<Mutex<()>>,
      indexer: IndexerClient,
@@ -2863,7 +2909,7 @@ index 6b0305d..5a46cd4 100644
  }
  
  impl AuthService {
-@@ -491,17 +641,202 @@ impl AuthService {
+@@ -491,17 +644,210 @@ impl AuthService {
              indexer: IndexerClient::new(config.indexer_url.clone()),
              config,
              wallet_mutex: Arc::new(Mutex::new(())),
@@ -2877,9 +2923,9 @@ index 6b0305d..5a46cd4 100644
              prepared_withdrawal: tokio::sync::Mutex::new(prepared_withdrawal),
 +            oa_banned_stations: Mutex::new(Default::default()),
 +            oa_session_events: Arc::new(crate::oa_events::SessionEvents::new()),
-+        }))
-+    }
-+
+         }))
+     }
+ 
 +    // The Go gateway receives only an admitted provider lease with explicit verification status. Prompt content
 +    // never enters the wallet/prover bridge or the zkAPI payment server.
 +    pub fn oa_bridge_status(&self) -> serde_json::Value {
@@ -3014,8 +3060,11 @@ index 6b0305d..5a46cd4 100644
 +    }
 +
 +    pub async fn oa_bridge_lease(&self, request_limit_micro_usd: u128) -> Result<serde_json::Value, AuthError> {
++        // ANVIL TEST BUILD ONLY: on the local anvil chain (31337) the local
++        // server issues plain leases, so the OA-org requirement is waived there.
++        let anvil_test = self.config.chain_id == ANVIL_TEST_CHAIN_ID;
 +        if self.config.request_mode != RequestMode::DirectOpenrouter
-+            || !self.config.require_oa_org_key_source
++            || (!self.config.require_oa_org_key_source && !anvil_test)
 +        {
 +            return Err(AuthError::KeyVerification("OA bridge requires verified direct mode".into()));
 +        }
@@ -3034,9 +3083,9 @@ index 6b0305d..5a46cd4 100644
 +            "verified": lease.verified,
 +            "verification_status": if lease.verified { "verified" } else { "verifier-unavailable" },
 +            "verification_detail": lease.verification_detail,
-         }))
-     }
- 
++        }))
++    }
++
 +
 +    async fn ready_direct_lease(&self, request_limit_micro_usd: u128) -> Result<tokio::sync::MutexGuard<'_, Option<ActiveOpenRouterLease>>, AuthError> {
 +        use sha3::{Digest, Keccak256};
@@ -3058,6 +3107,11 @@ index 6b0305d..5a46cd4 100644
 +        let request = self.prepare_direct_lease_request(None).await?;
 +        self.check_request_budget(&request, request_limit_micro_usd)?;
 +        let lease = slot.as_mut().ok_or_else(|| AuthError::Wallet("lease disappeared".into()))?;
++        // ANVIL TEST BUILD ONLY: a plain local lease carries no OA evidence.
++        if self.config.chain_id == ANVIL_TEST_CHAIN_ID && !self.config.require_oa_org_key_source
++            && lease.verified && lease.verification.is_none() {
++            return Ok(slot);
++        }
 +        let evidence = lease.verification.as_ref().ok_or_else(|| AuthError::KeyVerification("missing OA key evidence".into()))?;
 +        let outcome = self.verify_oa_key(&lease.api_key, lease.expires_at, evidence).await?;
 +        if now_seconds().saturating_add(1) >= lease.expires_at {
@@ -3071,7 +3125,7 @@ index 6b0305d..5a46cd4 100644
      pub fn default_model(&self) -> &str {
          self.config
              .models
-@@ -551,7 +886,7 @@ impl AuthService {
+@@ -551,7 +897,7 @@ impl AuthService {
              } else {
                  config.request_charge_cap
              };
@@ -3080,7 +3134,7 @@ index 6b0305d..5a46cd4 100644
                  return Ok(None);
              }
              // The wallet normally removes this file after settlement. Treat
-@@ -596,6 +931,7 @@ impl AuthService {
+@@ -596,6 +942,7 @@ impl AuthService {
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let wallet = load_wallet(&config, Vec::new())?;
@@ -3088,7 +3142,7 @@ index 6b0305d..5a46cd4 100644
              if wallet.state().is_some() {
                  return Err(AuthError::InvalidInput(
                      "wallet already has an active note".to_string(),
-@@ -634,6 +970,8 @@ impl AuthService {
+@@ -634,6 +981,8 @@ impl AuthService {
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let mut wallet = load_wallet(&config, Vec::new())?;
@@ -3097,7 +3151,7 @@ index 6b0305d..5a46cd4 100644
              wallet.confirm_deposit(
                  request.secret,
                  request.note_id,
-@@ -648,6 +986,7 @@ impl AuthService {
+@@ -648,6 +997,7 @@ impl AuthService {
      pub async fn recover(&self) -> Result<RecoverResult, AuthError> {
          let config = self.config.clone();
          let wallet_mutex = self.wallet_mutex.clone();
@@ -3105,7 +3159,7 @@ index 6b0305d..5a46cd4 100644
          let trusted_roots = self.trusted_roots();
          spawn_blocking(move || {
              let _guard = wallet_mutex
-@@ -655,8 +994,12 @@ impl AuthService {
+@@ -655,8 +1005,12 @@ impl AuthService {
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let mut wallet = load_wallet(&config, trusted_roots)?;
@@ -3118,7 +3172,7 @@ index 6b0305d..5a46cd4 100644
              let request = recovered.as_ref().map(|response| {
                  core_response(response, wallet.state().map(|state| state.current_balance))
              });
-@@ -780,6 +1123,8 @@ impl AuthService {
+@@ -780,6 +1134,8 @@ impl AuthService {
                  .lock()
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
@@ -3127,7 +3181,7 @@ index 6b0305d..5a46cd4 100644
              let state_path = config.state_dir.join("note_state.json");
              let journal_path = config.state_dir.join("pending_journal.json");
              let prepared_path = prepared_withdrawal_path(&config.state_dir);
-@@ -806,6 +1151,13 @@ impl AuthService {
+@@ -806,6 +1162,13 @@ impl AuthService {
  
      pub fn funding_config(&self) -> FundingConfig {
          FundingConfig {
@@ -3141,7 +3195,7 @@ index 6b0305d..5a46cd4 100644
              contract_address: self.config.contract_address,
              chain_id: self.config.chain_id,
              indexer_url: self.config.indexer_url.clone(),
-@@ -814,7 +1166,7 @@ impl AuthService {
+@@ -814,7 +1177,7 @@ impl AuthService {
              suggested_deposit_amount: self.config.suggested_deposit_amount,
              demo_rpc_url: self.config.demo_rpc_url.clone(),
              demo_billing_token_address: self.config.demo_billing_token_address.clone(),
@@ -3150,7 +3204,7 @@ index 6b0305d..5a46cd4 100644
              demo_note_ttl_seconds: self.config.demo_note_ttl_seconds,
          }
      }
-@@ -835,6 +1187,7 @@ impl AuthService {
+@@ -835,6 +1198,7 @@ impl AuthService {
          request: CoreRequest,
          session_id: Option<&str>,
      ) -> Result<CoreResponse, AuthError> {
@@ -3158,7 +3212,7 @@ index 6b0305d..5a46cd4 100644
          if let Some(plan) = self.prepared_withdrawal.lock().await.as_ref() {
              return Err(AuthError::WithdrawalPending(format!(
                  "{} withdrawal for note {} is prepared; finish it before sending more requests",
-@@ -868,6 +1221,7 @@ impl AuthService {
+@@ -868,6 +1232,7 @@ impl AuthService {
          request: CoreRequest,
          session_id: Option<&str>,
      ) -> Result<StreamingCoreResponse, AuthError> {
@@ -3166,7 +3220,7 @@ index 6b0305d..5a46cd4 100644
          if let Some(plan) = self.prepared_withdrawal.lock().await.as_ref() {
              return Err(AuthError::WithdrawalPending(format!(
                  "{} withdrawal for note {} is prepared; finish it before sending more requests",
-@@ -937,7 +1291,7 @@ impl AuthService {
+@@ -937,7 +1302,7 @@ impl AuthService {
                  // the retryable prompt-free proof remains in the wallet
                  // journal. Use it to retire or recover the authoritative
                  // server-side lease.
@@ -3175,7 +3229,7 @@ index 6b0305d..5a46cd4 100644
                  let Some(lease) = self.find_direct_lease_for_withdrawal(&request).await? else {
                      tracing::warn!(
                          client_request_id = %request.client_request_id,
-@@ -951,7 +1305,10 @@ impl AuthService {
+@@ -951,7 +1316,10 @@ impl AuthService {
                      return Ok(status);
                  };
                  match lease.status.as_str() {
@@ -3187,7 +3241,7 @@ index 6b0305d..5a46cd4 100644
                          self.retire_direct_openrouter_lease(&request.client_request_id)
                              .await?;
                      }
-@@ -1091,6 +1448,7 @@ impl AuthService {
+@@ -1091,6 +1459,7 @@ impl AuthService {
          &self,
          lease_slot: &mut Option<ActiveOpenRouterLease>,
          session_id: &str,
@@ -3195,7 +3249,7 @@ index 6b0305d..5a46cd4 100644
      ) -> Result<(), AuthError> {
          if lease_slot
              .as_ref()
-@@ -1123,7 +1481,7 @@ impl AuthService {
+@@ -1123,7 +1492,7 @@ impl AuthService {
          // explicit settlement, credit exhaustion, or a key rejection.
          let _ = self.recover().await?;
          *lease_slot = Some(
@@ -3204,7 +3258,7 @@ index 6b0305d..5a46cd4 100644
                  .await?,
          );
          Ok(())
-@@ -1197,7 +1555,7 @@ impl AuthService {
+@@ -1197,7 +1566,7 @@ impl AuthService {
          loop {
              let request_guard = self.direct_request_mutex.clone().read_owned().await;
              let mut lease_slot = self.direct_lease.lock().await;
@@ -3213,7 +3267,7 @@ index 6b0305d..5a46cd4 100644
                  .await?;
              let lease = lease_slot
                  .as_mut()
-@@ -1208,15 +1566,17 @@ impl AuthService {
+@@ -1208,15 +1577,17 @@ impl AuthService {
                          "OA lease lost its verification evidence".to_string(),
                      )
                  })?;
@@ -3233,7 +3287,7 @@ index 6b0305d..5a46cd4 100644
              let client_request_id = lease.client_request_id.clone();
              let mut reserved_lease = lease.clone();
              lease.requests_served = lease.requests_served.saturating_add(1);
-@@ -1290,24 +1650,39 @@ impl AuthService {
+@@ -1290,24 +1661,39 @@ impl AuthService {
          }
      }
  
@@ -3275,7 +3329,7 @@ index 6b0305d..5a46cd4 100644
          }
          let url = format!(
              "{}{}",
-@@ -1326,8 +1701,7 @@ impl AuthService {
+@@ -1326,8 +1712,7 @@ impl AuthService {
          expires_at: u64,
      ) -> Result<reqwest::Response, AuthError> {
          for attempt in 1..=DIRECT_REMOTE_MAX_ATTEMPTS {
@@ -3285,7 +3339,7 @@ index 6b0305d..5a46cd4 100644
                  .post(url)
                  .bearer_auth(api_key)
                  .header("content-type", "application/json")
-@@ -1387,94 +1761,56 @@ impl AuthService {
+@@ -1387,94 +1772,56 @@ impl AuthService {
      async fn issue_direct_openrouter_lease(
          &self,
          session_id: String,
@@ -3407,7 +3461,7 @@ index 6b0305d..5a46cd4 100644
                  if error.error_code == "lease_pending" {
                      let lease_status = self
                          .fetch_direct_lease_status(&request.client_request_id)
-@@ -1530,122 +1866,206 @@ impl AuthService {
+@@ -1530,122 +1877,206 @@ impl AuthService {
          }
      }
  
@@ -3716,7 +3770,7 @@ index 6b0305d..5a46cd4 100644
          let config = self.config.clone();
          let wallet_mutex = self.wallet_mutex.clone();
          let indexer = self.indexer.clone();
-@@ -1655,6 +2075,7 @@ impl AuthService {
+@@ -1655,6 +2086,7 @@ impl AuthService {
                  .map_err(|error| AuthError::Wallet(error.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let mut wallet = load_wallet(&config, Vec::new())?;
@@ -3724,7 +3778,7 @@ index 6b0305d..5a46cd4 100644
              let authorization = serde_json::to_string(&OpenRouterLeaseAuthorization::default())
                  .map_err(|error| AuthError::Serialization(error.to_string()))?;
              if wallet.has_pending_request() {
-@@ -1663,7 +2084,7 @@ impl AuthService {
+@@ -1663,7 +2095,7 @@ impl AuthService {
                          "an older pending request has no retryable request body".to_string(),
                      )
                  })?;
@@ -3733,7 +3787,7 @@ index 6b0305d..5a46cd4 100644
                      return Err(AuthError::LeasePending(
                          "a non-lease zkAPI request is still pending".to_string(),
                      ));
-@@ -1676,6 +2097,13 @@ impl AuthService {
+@@ -1676,6 +2108,13 @@ impl AuthService {
              let (active_root, siblings) = runtime.block_on(async move {
                  Ok::<_, AuthError>((indexer.root().await?, indexer.note_path(note_id).await?))
              })?;
@@ -3747,7 +3801,7 @@ index 6b0305d..5a46cd4 100644
              let payload_hash = compute_payload_hash(authorization.as_bytes());
              wallet
                  .prepare_request(&authorization, payload_hash, active_root, siblings)
-@@ -1684,6 +2112,42 @@ impl AuthService {
+@@ -1684,6 +2123,42 @@ impl AuthService {
          .await
      }
  
@@ -3790,7 +3844,7 @@ index 6b0305d..5a46cd4 100644
      async fn clear_pending_request(&self) -> Result<(), AuthError> {
          let config = self.config.clone();
          let wallet_mutex = self.wallet_mutex.clone();
-@@ -1693,6 +2157,7 @@ impl AuthService {
+@@ -1693,6 +2168,7 @@ impl AuthService {
                  .map_err(|error| AuthError::Wallet(error.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let wallet = load_wallet(&config, Vec::new())?;
@@ -3798,7 +3852,7 @@ index 6b0305d..5a46cd4 100644
              wallet.clear_pending_request()?;
              Ok(())
          })
-@@ -1703,16 +2168,15 @@ impl AuthService {
+@@ -1703,16 +2179,15 @@ impl AuthService {
          &self,
          client_request_id: &str,
      ) -> Result<OpenRouterLeaseStatusResponse, AuthError> {
@@ -3818,7 +3872,7 @@ index 6b0305d..5a46cd4 100644
              .json()
              .await
              .map_err(|error| AuthError::Serialization(error.to_string()))
-@@ -1722,12 +2186,10 @@ impl AuthService {
+@@ -1722,12 +2197,10 @@ impl AuthService {
          &self,
          client_request_id: &str,
      ) -> Result<Option<OpenRouterLeaseStatusResponse>, AuthError> {
@@ -3833,7 +3887,7 @@ index 6b0305d..5a46cd4 100644
              .send()
              .await
              .map_err(|error| AuthError::Wallet(error.to_string()))?;
-@@ -1736,7 +2198,7 @@ impl AuthService {
+@@ -1736,7 +2209,7 @@ impl AuthService {
          }
          let response = response
              .error_for_status()
@@ -3842,7 +3896,7 @@ index 6b0305d..5a46cd4 100644
          response
              .json()
              .await
-@@ -1748,16 +2210,15 @@ impl AuthService {
+@@ -1748,16 +2221,15 @@ impl AuthService {
          &self,
          client_request_id: &str,
      ) -> Result<RecoveryResponseV2, AuthError> {
@@ -3862,7 +3916,7 @@ index 6b0305d..5a46cd4 100644
              .json()
              .await
              .map_err(|error| AuthError::Serialization(error.to_string()))
-@@ -1767,17 +2228,16 @@ impl AuthService {
+@@ -1767,17 +2239,16 @@ impl AuthService {
          &self,
          nullifier: &Felt252,
      ) -> Result<RecoveryResponseV2, AuthError> {
@@ -3883,7 +3937,7 @@ index 6b0305d..5a46cd4 100644
              .json()
              .await
              .map_err(|error| AuthError::Serialization(error.to_string()))
-@@ -1787,24 +2247,37 @@ impl AuthService {
+@@ -1787,24 +2258,37 @@ impl AuthService {
          &self,
          client_request_id: &str,
      ) -> Result<(), AuthError> {
@@ -3926,7 +3980,7 @@ index 6b0305d..5a46cd4 100644
              let http_status = response.status();
              let body = response
                  .text()
-@@ -1815,15 +2288,13 @@ impl AuthService {
+@@ -1815,15 +2299,13 @@ impl AuthService {
                      .map_err(|error| AuthError::Serialization(error.to_string()))?;
              }
              if let Ok(error) = serde_json::from_str::<ErrorResponse>(&body) {
@@ -3944,7 +3998,7 @@ index 6b0305d..5a46cd4 100644
                  }
                  return Err(AuthError::Wallet(format!(
                      "{}: {}",
-@@ -1832,18 +2303,22 @@ impl AuthService {
+@@ -1832,18 +2314,22 @@ impl AuthService {
              }
              return Err(AuthError::Wallet(format!("HTTP {http_status}: {body}")));
          };
@@ -3969,7 +4023,7 @@ index 6b0305d..5a46cd4 100644
      }
  
      async fn finish_direct_openrouter_lease(&self, client_request_id: String) {
-@@ -1903,6 +2378,7 @@ impl AuthService {
+@@ -1903,6 +2389,7 @@ impl AuthService {
          self.ensure_scheme_agreement().await?;
          let config = self.config.clone();
          let wallet_mutex = self.wallet_mutex.clone();
@@ -3977,7 +4031,7 @@ index 6b0305d..5a46cd4 100644
          let indexer = self.indexer.clone();
          let trusted_roots = self.trusted_roots();
          spawn_blocking(move || {
-@@ -1911,6 +2387,7 @@ impl AuthService {
+@@ -1911,6 +2398,7 @@ impl AuthService {
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let mut wallet = load_wallet(&config, trusted_roots)?;
@@ -3985,7 +4039,7 @@ index 6b0305d..5a46cd4 100644
              let payload = serde_json::to_string(&request)
                  .map_err(|err| AuthError::Serialization(err.to_string()))?;
              let payload_hash = hash_payload(&payload);
-@@ -1918,7 +2395,9 @@ impl AuthService {
+@@ -1918,7 +2406,9 @@ impl AuthService {
  
              runtime.block_on(async move {
                  if wallet.has_pending_request() {
@@ -3996,7 +4050,7 @@ index 6b0305d..5a46cd4 100644
                  }
  
                  let note_id = wallet.state().ok_or(AuthError::NoActiveNote)?.note_id;
-@@ -2033,6 +2512,7 @@ impl AuthService {
+@@ -2033,6 +2523,7 @@ impl AuthService {
                  .map_err(|err| AuthError::Wallet(err.to_string()))?;
              let _lockfile = acquire_wallet_lock(&config.state_dir)?;
              let wallet = load_wallet(&config, trusted_roots)?;
@@ -4004,7 +4058,7 @@ index 6b0305d..5a46cd4 100644
              let runtime = current_thread_runtime()?;
  
              runtime.block_on(async move {
-@@ -2164,8 +2644,7 @@ impl AuthService {
+@@ -2164,8 +2655,7 @@ impl AuthService {
                  "deployment does not advertise an RPC URL for withdrawal confirmation".to_string(),
              )
          })?;
@@ -4014,7 +4068,7 @@ index 6b0305d..5a46cd4 100644
              .post(rpc_url)
              .json(&serde_json::json!({
                  "jsonrpc": "2.0",
-@@ -2397,7 +2876,7 @@ fn hash_payload(payload: &str) -> Felt252 {
+@@ -2397,7 +2887,7 @@ fn hash_payload(payload: &str) -> Felt252 {
      compute_payload_hash(payload.as_bytes())
  }
  
@@ -4023,7 +4077,7 @@ index 6b0305d..5a46cd4 100644
      SystemTime::now()
          .duration_since(UNIX_EPOCH)
          .unwrap_or_default()
-@@ -2674,7 +3153,18 @@ fn load_wallet(
+@@ -2674,7 +3164,18 @@ fn load_wallet(
      config: &AuthConfig,
      trusted_epoch_roots: Vec<EpochRoots>,
  ) -> Result<Wallet, AuthError> {
@@ -4043,7 +4097,7 @@ index 6b0305d..5a46cd4 100644
  }
  
  fn acquire_wallet_lock(state_dir: &Path) -> Result<std::fs::File, AuthError> {
-@@ -2917,7 +3407,7 @@ mod wallet_lifecycle_tests {
+@@ -2917,7 +3418,7 @@ mod wallet_lifecycle_tests {
  
      #[tokio::test]
      async fn low_balance_note_is_preserved_and_active_slot_is_cleared() {
@@ -4052,7 +4106,7 @@ index 6b0305d..5a46cd4 100644
  
          let retired = service
              .retire_low_balance_note()
-@@ -2926,22 +3416,22 @@ mod wallet_lifecycle_tests {
+@@ -2926,22 +3427,22 @@ mod wallet_lifecycle_tests {
              .expect("low-balance note should be retired");
  
          assert_eq!(retired.note_id, 18);
@@ -4079,7 +4133,7 @@ index 6b0305d..5a46cd4 100644
          PendingRequestJournal::write(
              &pending_directory.path().join("pending_journal.json"),
              &PendingRequestJournal {
-@@ -3346,3 +3836,820 @@ mod tests {
+@@ -3346,3 +3847,820 @@ mod tests {
          assert!(!commitment.is_zero());
      }
  }

@@ -65,8 +65,8 @@ func parseConfigureOptions(args []string, out io.Writer) (configureOptions, erro
 	if selectors > 1 || selectors != 0 && (len(o.fields) != 0 || o.usd != "") {
 		return o, errors.New("use --status, --api-key, --edit, or --menu by itself, without other configuration options")
 	}
-	if o.fields["network"] && o.network != "mainnet" && o.network != "sepolia" {
-		return o, errors.New("network must be mainnet or sepolia")
+	if o.fields["network"] && o.network != "mainnet" && o.network != "sepolia" && o.network != "anvil" {
+		return o, errors.New("network must be mainnet, sepolia or anvil")
 	}
 	if o.fields["key-reuse-window-seconds"] && (o.keyReuseWindowSeconds < 0 || o.keyReuseWindowSeconds > config.MaxKeyReuseWindowSeconds) {
 		return o, errors.New("key-reuse-window-seconds must be between 0 and 300")

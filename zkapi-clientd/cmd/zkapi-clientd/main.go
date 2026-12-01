@@ -127,7 +127,7 @@ func initialize(dir string, args []string) error {
 		return err
 	}
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
-	f.StringVar(&c.ZKAPI.Network, "network", c.ZKAPI.Network, "mainnet or sepolia")
+	f.StringVar(&c.ZKAPI.Network, "network", c.ZKAPI.Network, "mainnet, sepolia or anvil (anvil test build)")
 	f.StringVar(&c.VerifierURL, "verifier-url", c.VerifierURL, "verifier HTTPS origin")
 	f.StringVar(&c.RelayURL, "relay-url", c.RelayURL, "Wisp relay URL or loopback SOCKS5 proxy (default: direct HTTPS)")
 	f.StringVar(&c.Listen, "listen", c.Listen, "legacy profile field; ignored (serve uses the private clientd.sock UDS)")
@@ -167,6 +167,10 @@ func serveConfig(c config.Config, args []string) (config.Config, error) {
 }
 
 func zkConfig(c config.Config, client *http.Client) zkapi.Config {
+	if zkapi.IsAnvil(c.ZKAPI.Network) {
+		// Anvil test build: the chain, server and provider are all on loopback.
+		client = relay.LoopbackClient()
+	}
 	socket, _ := zkapi.CompanionSocketPath(filepath.Join(c.ConfigDir, "zkapi"), c.ZKAPI.Network)
 	return zkapi.Config{ClientSocketPath: socket, BridgeToken: c.ZKAPI.BridgeToken, Network: c.ZKAPI.Network, HTTPClient: client, KeyReuseWindow: time.Duration(c.KeyReuseWindowSeconds) * time.Second}
 }
@@ -421,7 +425,7 @@ func resolveActiveConfig(ctx context.Context, c config.Config) (config.Config, e
 	var active server.ServiceStatus
 	if json.Unmarshal(data, &active) != nil ||
 		active.Backend != "zkapi" ||
-		(active.Network != "mainnet" && active.Network != "sepolia") {
+		(active.Network != "mainnet" && active.Network != "sepolia" && active.Network != zkapi.AnvilNetwork) {
 		return config.Config{}, errors.New("local service returned invalid active-mode metadata; restart it with the current client")
 	}
 	c.Backend = active.Backend

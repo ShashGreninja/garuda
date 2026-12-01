@@ -34,20 +34,32 @@ func CompanionCommand(ctx context.Context, config Config, companion CompanionCon
 	if _, err := New(config); err != nil {
 		return nil, err
 	}
+	anvil := IsAnvil(config.Network)
+	if config.InferenceBaseURL == "" && anvil {
+		base, err := AnvilInferenceBase()
+		if err != nil {
+			return nil, err
+		}
+		config.InferenceBaseURL = base
+	}
 	if config.InferenceBaseURL == "" {
 		config.InferenceBaseURL = DefaultInferenceBaseURL
 	}
 	if companion.Binary == "" {
 		companion.Binary = "zkapi-walletd"
 	}
-	proxy, err := url.Parse(companion.ProxyURL)
-	if err != nil || proxy.User == nil || proxy.User.Username() == "" {
-		return nil, errors.New("zkAPI companion requires an authenticated loopback CONNECT proxy")
-	}
-	proxyOrigin := *proxy
-	proxyOrigin.User = nil
-	if err := validateLoopbackURL(proxyOrigin.String()); err != nil {
-		return nil, err
+	// Anvil test build: every endpoint is on loopback, which the HTTPS-only
+	// CONNECT proxy refuses by design, so the anvil companion connects directly.
+	if !anvil {
+		proxy, err := url.Parse(companion.ProxyURL)
+		if err != nil || proxy.User == nil || proxy.User.Username() == "" {
+			return nil, errors.New("zkAPI companion requires an authenticated loopback CONNECT proxy")
+		}
+		proxyOrigin := *proxy
+		proxyOrigin.User = nil
+		if err := validateLoopbackURL(proxyOrigin.String()); err != nil {
+			return nil, err
+		}
 	}
 	binary, err := exec.LookPath(companion.Binary)
 	if err != nil {
@@ -93,15 +105,21 @@ func CompanionCommand(ctx context.Context, config Config, companion CompanionCon
 	if companion.VerifierURL == "" {
 		companion.VerifierURL = deployment.Privacy.VerifierURL
 	}
-	verifier, err := url.Parse(companion.VerifierURL)
-	if err != nil || verifier.Scheme != "https" || verifier.Host == "" || verifier.User != nil || verifier.RawQuery != "" || verifier.Fragment != "" {
-		return nil, errors.New("zkAPI verifier must be HTTPS")
+	if !anvil {
+		verifier, err := url.Parse(companion.VerifierURL)
+		if err != nil || verifier.Scheme != "https" || verifier.Host == "" || verifier.User != nil || verifier.RawQuery != "" || verifier.Fragment != "" {
+			return nil, errors.New("zkAPI verifier must be HTTPS")
+		}
 	}
 	manifestPath, err := writeDeploymentManifest(stateDir, manifest)
 	if err != nil {
 		return nil, err
 	}
 	args := []string{"--require-oa-org-key-source", "--oa-verifier-url", companion.VerifierURL, "--openrouter-inference-base", config.InferenceBaseURL, "client", "--deployment", manifestPath, "--mode", "direct-openrouter", "--no-fund", "--listen-uds", config.ClientSocketPath, "--state-dir", stateDir}
+	if anvil {
+		// No OA org keys exist locally: the local server issues plain leases.
+		args = args[3:]
+	}
 	cmd := exec.CommandContext(ctx, binary, args...)
 	// Explicit environment overrides prevent inherited testnet or legacy mode
 	// settings from silently changing the network and verification policy.
@@ -119,9 +137,15 @@ func CompanionCommand(ctx context.Context, config Config, companion CompanionCon
 		}
 	}
 	chain, _ := ChainID(config.Network)
-	cmd.Env = append(cmd.Env, "OA_ZKAPI_BRIDGE_TOKEN="+config.BridgeToken, "OA_ZKAPI_CHAIN_ID="+strconv.FormatUint(chain, 10), "ZKAPI_PROOF_SETUP_DIR="+companion.SetupDir, "ZKAPI_REQUIRE_OA_ORG_KEY_SOURCE=true")
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
-		cmd.Env = append(cmd.Env, name+"="+companion.ProxyURL)
+	require := "true"
+	if anvil {
+		require = "false"
+	}
+	cmd.Env = append(cmd.Env, "OA_ZKAPI_BRIDGE_TOKEN="+config.BridgeToken, "OA_ZKAPI_CHAIN_ID="+strconv.FormatUint(chain, 10), "ZKAPI_PROOF_SETUP_DIR="+companion.SetupDir, "ZKAPI_REQUIRE_OA_ORG_KEY_SOURCE="+require)
+	if !anvil {
+		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+			cmd.Env = append(cmd.Env, name+"="+companion.ProxyURL)
+		}
 	}
 	cmd.Env = append(cmd.Env, "NO_PROXY=", "no_proxy=")
 	cmd.Env = append(cmd.Env, companionTestnetEnvironment(config.Network, companion.TestnetPassword)...)

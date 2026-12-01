@@ -882,6 +882,14 @@ async fn run_one_command_client(options: OneCommandClientOptions<'_>) -> anyhow:
 
 fn validate_oa_bridge_transport() -> anyhow::Result<()> {
     if std::env::var_os("OA_ZKAPI_BRIDGE_TOKEN").is_none() { return Ok(()); }
+    // ANVIL TEST BUILD ONLY: on the local anvil chain every endpoint is on
+    // loopback, which the HTTPS-only CONNECT proxy refuses, so there is none.
+    if std::env::var("OA_ZKAPI_CHAIN_ID").as_deref() == Ok("31337") {
+        for key in ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"] {
+            anyhow::ensure!(std::env::var_os(key).is_none(), "the anvil test companion must not use a proxy");
+        }
+        return Ok(());
+    }
     let proxy = std::env::var("HTTPS_PROXY").map_err(|_| anyhow::anyhow!("OA companion requires the local authenticated CONNECT proxy"))?;
     let url = reqwest::Url::parse(&proxy)?;
     anyhow::ensure!(url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "::1"))
