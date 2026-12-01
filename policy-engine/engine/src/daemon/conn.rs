@@ -223,7 +223,8 @@ pub fn id_of(m: &ToEngine) -> &str {
         | ToEngine::Sequence { id, .. }
         | ToEngine::Query { id, .. }
         | ToEngine::Answer { id, .. }
-        | ToEngine::Strike { id, .. } => id,
+        | ToEngine::Strike { id, .. }
+        | ToEngine::Authorize { id, .. } => id,
     }
 }
 

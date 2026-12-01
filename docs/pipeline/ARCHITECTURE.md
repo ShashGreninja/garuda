@@ -59,7 +59,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the wallet relays), `context.py`; no socket |
-| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway, errors, progress, schemas, security, `nodump.py` |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 

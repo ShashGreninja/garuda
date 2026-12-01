@@ -394,6 +394,10 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
 - **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
 
+### D75. The wallet selects direct-provider or wallet-proxy inference for both roles (2026-11-27)
+- **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header; provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
+- **Why:** the Rust wallet owns the persisted mode and proxy listener; Python does not read wallet files. HTTPX's custom UDS transport has no TCP fallback. The wallet proxy currently returns an explicit 503 because the Go-client backend has not been connected.
+- **Follow-up:** I56 tracks Go-client UDS integration and readiness.
 ### D75. Ground rate requests and retry invalid program syntax (2026-11-29)
 
 - **Choice:** Rate asset symbols must occur in user conversation. The gate checks named USDC/USDT symbols and explicit numeric base amounts, including simple corrections and requests for both. The planner is instructed to preserve USDT so the engine can explain its unsupported status. Code-written memory records released rate pairs and amounts, never engine results. A program with invalid Python syntax gets one planner retry before interpretation; the interpreter and gate still validate the result.

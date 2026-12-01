@@ -124,6 +124,19 @@ pub enum ToEngine {
         id: String,
         why: String,
     },
+    /// Asks the user for the policy password on behalf of a wallet action the engine doesn't
+    /// run itself (a zkAPI deposit, withdrawal or return). The engine sends its usual
+    /// `password` prompt with `reason` (prefixed `zkAPI: `) and `details` (the client's own
+    /// lines, built from resolved data), counts wrong tries as any policy password (D90), and
+    /// answers `done` with `data: {"authorized": true}`, or `declined`, `wrong_password`,
+    /// `locked`, `no_password`. Changes nothing else. `reason` is cut to 120 characters,
+    /// `details` to 16 lines of 200.
+    Authorize {
+        id: String,
+        reason: String,
+        #[serde(default)]
+        details: Vec<String>,
+    },
 }
 
 /// One step of a `Sequence`: what a `submit` carries.

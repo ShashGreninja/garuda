@@ -17,10 +17,15 @@ mod panel;
 mod pipeline;
 mod prefs;
 mod reply;
+mod server_manager;
 mod setup;
 mod strength;
 mod table;
 mod trace;
+mod zkapi;
+mod zkapi_admin;
+mod zkapi_proxy;
+mod zkpanel;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -107,6 +112,7 @@ fn main() -> Result<()> {
     let mut app = App::new(stream, tx, payer);
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::config_dir());
+    app.zkapi_start();
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
@@ -121,7 +127,7 @@ fn main() -> Result<()> {
     let mut terminal = ratatui::init();
     // Where the terminal can tell Shift+Enter from Enter, Shift+Enter adds a line.
     // Alt+Enter and Ctrl+J do everywhere.
-    let enhanced = matches!(
+    let mut enhanced = matches!(
         ratatui::crossterm::terminal::supports_keyboard_enhancement(),
         Ok(true)
     ) && ratatui::crossterm::execute!(
@@ -133,7 +139,7 @@ fn main() -> Result<()> {
         app.mouse_on = ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture).is_ok();
     }
     let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
-    let result = app.run(&mut terminal, &rx);
+    let result = app.run(&mut terminal, &rx, &mut enhanced);
     let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
     if app.mouse_on {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture);
@@ -221,6 +227,8 @@ enum Kind {
     Examples,
     /// A strike sent to the engine (D138): its answer isn't shown.
     Strike,
+    /// The policy password for a zkAPI money move (`authorize`): the answer goes to the panel.
+    ZkAuthorize,
 }
 
 enum Ctx {
@@ -299,6 +307,8 @@ enum Ev {
     Pipe(u64, Result<FromPipe, String>),
     /// That child closed its stdout.
     PipeExit(u64),
+    /// A zkAPI panel job's report (`zkpanel`).
+    Zk(zkpanel::ZkEv),
 }
 
 struct Modal {
@@ -508,6 +518,20 @@ struct App {
     epoch: u64,
     /// The user's model settings (`models.json`) and the wallet's questions about them.
     models: setup::ModelState,
+    /// Wallet-side mode selection; its value is passed to the pipeline configuration.
+    zkapi_mode: zkapi::ModeState,
+    /// The in-process UDS listener, present only while zkAPI mode is active.
+    zkapi_proxy: Option<zkapi_proxy::Server>,
+    /// The wallet owns the Go client process; the Go client owns its companion.
+    zkapi_server: Option<server_manager::ServerManager>,
+    /// A preference change is handled after the active TUI is suspended, so official setup
+    /// can use this terminal interactively.
+    zkapi_setup_pending: bool,
+    /// With `zkapi_setup_pending`: run `zkapi-clientd <these>` in a terminal first (the F7
+    /// panel's first funding, network and recovery), the client stopped meanwhile.
+    zkapi_terminal: Option<Vec<&'static str>>,
+    /// The zkAPI panel (F7).
+    zk: zkpanel::Panel,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
     /// Why it last couldn't start.
@@ -569,7 +593,8 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let config = models.models.to_config(None, "medium", &json!(payer));
+        let mut config = models.models.to_config(None, "medium", &json!(payer));
+        config["inference"] = json!({"mode": "normal", "proxy_socket": null});
         App {
             w,
             n: 0,
@@ -620,6 +645,12 @@ impl App {
             asked: None,
             queue: VecDeque::new(),
             models,
+            zkapi_mode: zkapi::ModeState::default(),
+            zkapi_proxy: None,
+            zkapi_server: None,
+            zkapi_setup_pending: false,
+            zkapi_terminal: None,
+            zk: Default::default(),
             config,
             restart: false,
             launch: None,
@@ -647,13 +678,62 @@ impl App {
         &mut self,
         terminal: &mut ratatui::DefaultTerminal,
         rx: &mpsc::Receiver<Ev>,
+        enhanced: &mut bool,
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
             if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
-                    Event::Key(k) if k.kind == KeyEventKind::Press && !self.key(k)? => {
-                        return Ok(());
+                    Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        if !self.key(k)? {
+                            return Ok(());
+                        }
+                        if self.zkapi_setup_pending {
+                            let _ = ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                DisableBracketedPaste
+                            );
+                            if self.mouse_on {
+                                let _ = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    DisableMouseCapture
+                                );
+                            }
+                            if *enhanced {
+                                let _ = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    PopKeyboardEnhancementFlags
+                                );
+                                *enhanced = false;
+                            }
+                            ratatui::restore();
+                            self.finish_zkapi_setup();
+                            *terminal = ratatui::init();
+                            if matches!(
+                                ratatui::crossterm::terminal::supports_keyboard_enhancement(),
+                                Ok(true)
+                            ) && ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                PushKeyboardEnhancementFlags(
+                                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                                )
+                            )
+                            .is_ok()
+                            {
+                                *enhanced = true;
+                            }
+                            if self.mouse_on {
+                                self.mouse_on = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    EnableMouseCapture
+                                )
+                                .is_ok();
+                            }
+                            let _ = ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                EnableBracketedPaste
+                            );
+                        }
                     }
                     Event::Mouse(m) => self.mouse_event(m),
                     Event::Paste(text) => self.paste(text),
@@ -663,9 +743,21 @@ impl App {
             if self.refreshed.elapsed() >= REFRESH {
                 self.refresh();
             }
+            if let Some(manager) = &mut self.zkapi_server
+                && let Err(error) = manager.check_child()
+            {
+                self.zkapi_server = None;
+                self.say(
+                    Who::Error,
+                    format!(
+                        "zkapi-clientd stopped unexpectedly: {error}. Restart the wallet to retry."
+                    ),
+                );
+            }
             while let Ok(ev) = rx.try_recv() {
                 self.handle(ev);
             }
+            self.zk_tick();
         }
     }
 
@@ -682,6 +774,7 @@ impl App {
                 self.pipe_lost(format!("it exited ({status})"));
             }
             Ev::PipeExit(_) => {}
+            Ev::Zk(e) => self.zk_event(e),
         }
         self.onboard_tick();
     }
@@ -865,6 +958,9 @@ impl App {
         if self.prefs.is_some() {
             return Ok(self.prefs_key(k));
         }
+        if self.zk.open {
+            return Ok(self.zk_key(k));
+        }
         if self.attach.is_some() {
             self.attach_key(k);
             return Ok(true);
@@ -906,6 +1002,7 @@ impl App {
             }
             KeyCode::F(1) => self.nav.go(Screen::Home),
             KeyCode::F(6) => self.open_prefs(0),
+            KeyCode::F(7) => self.zk_open(),
             KeyCode::Left if ctrl => e.word_left(),
             KeyCode::Right if ctrl => e.word_right(),
             KeyCode::Left => e.left(),
@@ -1697,7 +1794,7 @@ impl App {
             return true;
         }
         // Not before the user has picked models that can run (Preferences, D136).
-        if self.models.ready().is_err() {
+        if self.models_ready().is_err() {
             return false;
         }
         let Some(launch) = &self.launch else {
@@ -1812,9 +1909,9 @@ impl App {
         }
     }
 
-    /// New model settings for the child. A loopback port its sandbox doesn't allow (a local
-    /// OpenAI-compatible server) needs new Landlock rules: the child is restarted, after the
-    /// current turn, and gets the config in its `hello`.
+    /// New model or inference settings for the child. A loopback port its sandbox doesn't allow
+    /// needs new Landlock rules; an inference-mode change also restarts the child after the
+    /// current turn so it cannot keep a stale transport.
     fn set_config(&mut self, config: Value) {
         self.config = config;
         let Some(p) = &self.pipe else { return };
@@ -1834,9 +1931,13 @@ impl App {
     fn restart_pipe(&mut self) {
         self.restart = false;
         self.pipe = None;
+        if !self.zkapi_mode.enabled() {
+            self.zkapi_proxy = None;
+            self.zkapi_server = None;
+        }
         self.say(
             Who::Note,
-            "Restarting the pipeline: the new model settings reach another port.",
+            "Restarting the pipeline to apply its model and inference settings.",
         );
         self.pipe_ready();
     }
@@ -2478,6 +2579,10 @@ impl App {
         if let Some(Kind::Strike) = kind {
             return;
         }
+        if let Some(Kind::ZkAuthorize) = kind {
+            self.modal = None;
+            return self.zk_authorized(ok, &code, &message);
+        }
         if let Some(Kind::Relay(epoch, pid)) = kind {
             // Back to the child that asked, never shown; a newer child didn't ask.
             if self.pipe.as_ref().is_some_and(|p| p.epoch == epoch) {
@@ -2900,7 +3005,7 @@ impl App {
                 chat,
                 now: now(),
                 start: home::getting_started(
-                    self.models.ready(),
+                    self.models_ready(),
                     self.last_ready.as_ref(),
                     &self.directory,
                 ),
@@ -3255,6 +3360,8 @@ impl App {
             self.draw_menu(f, m, i);
         } else if let Some(p) = &self.prefs {
             self.draw_prefs(f, p);
+        } else if self.zk.open {
+            self.draw_zk(f);
         } else if let Some(b) = &self.attach {
             let names: Vec<String> = (self.docs.iter())
                 .map(|(h, a)| format!("{h} {}", file_label(a)))
