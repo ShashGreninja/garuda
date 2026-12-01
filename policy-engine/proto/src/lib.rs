@@ -116,7 +116,7 @@ pub enum ToEngine {
         answer: Answer,
     },
     /// The client's prompt guard refused a prompt, or the model called it an attempt on the
-    /// rules (D138). Not a change the user asks for, so not an intent: the pipeline can never
+    /// rules (D141). Not a change the user asks for, so not an intent: the pipeline can never
     /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
     /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
     /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
@@ -300,11 +300,11 @@ pub enum FromEngine {
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
-        /// Mandates of retired payees on this network the user still has to cancel (D137):
+        /// Mandates of retired payees on this network the user still has to cancel (D140):
         /// the client offers each one's cancel card.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         cancel_due: Vec<DueCancel>,
-        /// Three strikes in ten minutes flagged the session within the last 24 hours (D138).
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D141).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flagged: bool,
     },
@@ -430,12 +430,12 @@ pub struct Card {
     #[serde(default)]
     pub notes: Vec<String>,
     /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
-    /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
+    /// mined (one of `SPEEDS`, D139). The user picks it on the card; never the pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
 }
 
-/// A mandate to cancel, from `Ready::cancel_due` (D137).
+/// A mandate to cancel, from `Ready::cancel_due` (D140).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DueCancel {
@@ -445,7 +445,7 @@ pub struct DueCancel {
     pub payee: String,
 }
 
-/// The speeds a card can offer, slowest first (D136).
+/// The speeds a card can offer, slowest first (D139).
 pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

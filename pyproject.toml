@@ -77,7 +77,14 @@ explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["pipeline/tests", "training/web_injection/tests"]
+addopts = "--strict-markers"
+# Tiers and tags: docs/TESTING.md. Every test has exactly one of unit, integration, e2e (conftest.py checks).
 markers = [
+  "unit: one module; no child process, network, chain or external tool (fakes are fine)",
+  "integration: several modules, or one real external piece (child process, engine binary, Chromium, tesseract, the classifier model)",
+  "e2e: the full user path: a front end, pipeline.serve, the daemon and anvil",
+  "regression(id, ...): pinned to a bug that happened, named by its id (pipeline D25, pipeline I48, PR #78)",
+  "block(id, ...): the functional block(s) when the test's path names the wrong one (docs/TESTING.md)",
   "live: calls real models (Ollama if running, else OpenRouter with the key in pipeline/.env); runs only with PIPELINE_LIVE_TESTS=1",
 ]
 filterwarnings = [
@@ -86,5 +93,6 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.24",
     "pytest>=9.2.0",
 ]

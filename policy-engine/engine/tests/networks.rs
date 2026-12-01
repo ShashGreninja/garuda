@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-SEND, PE-DAEMON
+//!
 //! Networks and RPC providers on the daemon (D92), over its socket: a provider whose chain ID
 //! isn't the network's is refused when added and when picked, an unpinned network is
 //! refused, presets can't be removed, and switching network changes the chain the next

@@ -24,3 +24,6 @@ extension/dist/
 
 # web injection dataset and model work (MVP_web, D75): downloads, builds, Kaggle outputs
 training/web_injection/data/
+
+security-audit/results
+security-audit/sandbox

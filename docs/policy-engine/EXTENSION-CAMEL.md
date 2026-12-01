@@ -17,7 +17,7 @@ The extension host reads `${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension/mod
 
 ## Running the host
 
-1. In the Linux or WSL checkout, run `uv sync` and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.
+1. In the Linux or WSL checkout, run `uv sync --extra cpu` (without a PyTorch extra the injection classifier can't run and every attached document is blocked; `--extra cuda` for CUDA) and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.
 2. Register the rebuilt binary with `extension/native-host/install.sh --mode demo --host /absolute/path/to/wallet-host`. The demo launcher selects the newest demo engine socket. In setgid mode the host uses the root-owned pipeline installed by `policy-engine/scripts/setup-engine-user.sh`.
 3. Reload the extension and open its side panel. Registration derives the extension ID from the manifest key.
 

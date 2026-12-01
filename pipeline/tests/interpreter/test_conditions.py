@@ -5,6 +5,8 @@ from pipeline.interpreter.runtime import check
 from pipeline.interpreter.values import ScriptError
 from pipeline.tests.interpreter.test_runtime import INVOICE, run
 
+pytestmark = pytest.mark.unit
+
 IF_ELSE = '''if read_balance("savings") > 1:
     pay(payees=["rahul"], amounts=["0.5"])
 else:
