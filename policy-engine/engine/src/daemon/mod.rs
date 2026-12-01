@@ -321,7 +321,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
-        // Counted only; no prompt and no lock: a strike never waits behind a card (D138).
+        // Counted only; no prompt and no lock: a strike never waits behind a card (D141).
         ToEngine::Strike { id, why } => {
             let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
             let r = storage::Writer::open(&ctx.db_path)
@@ -803,7 +803,7 @@ fn duplicate_payees(data: &store::Data, req: &DirectoryRequest) -> Result<(), St
     Ok(())
 }
 
-/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D138). The
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D141). The
 /// client decides what is a strike; the engine only counts them. A flag adds warnings in the
 /// client and changes nothing the engine decides.
 pub mod guard {
@@ -861,7 +861,7 @@ pub mod guard {
 }
 
 /// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
-/// as a retiring payee waits for them (D137).
+/// as a retiring payee waits for them (D140).
 pub fn retiring_mandates(
     history: &storage::Writer,
     chain_id: u64,
@@ -889,7 +889,7 @@ pub fn retiring_mandates(
     Ok(out)
 }
 
-/// The confirm line for a payee that retires once its mandates are done (D137).
+/// The confirm line for a payee that retires once its mandates are done (D140).
 fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
     let each: Vec<String> = live
         .iter()
@@ -1016,7 +1016,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             return Err(stop("bad_request", format!("there is no tag \"{t}\"")));
         }
     }
-    // A removed payee a live mandate still pays is retiring until the mandate is done (D137).
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D140).
     for change in &req.changes {
         let crate::types::DirectoryChange::PayeeRemove { name } = change else {
             continue;

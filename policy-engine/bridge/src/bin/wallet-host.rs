@@ -26,9 +26,20 @@ mod camel_helper;
 mod camel_models;
 #[path = "../pipeline_protocol.rs"]
 mod pipeline_protocol;
+#[path = "../../../wallet/src/server_manager.rs"]
+#[allow(dead_code)]
+mod server_manager;
 #[path = "../../../wallet/src/trace.rs"]
 #[allow(dead_code)]
 mod trace;
+#[path = "../zk.rs"]
+mod zk;
+#[path = "../../../wallet/src/zkapi_admin.rs"]
+#[allow(dead_code)]
+mod zkapi_admin;
+#[path = "../../../wallet/src/zkapi_proxy.rs"]
+#[allow(dead_code)]
+mod zkapi_proxy;
 
 enum Ev {
     Pipe(u64, Result<camel_helper::FromPipe, String>),
@@ -54,6 +65,10 @@ const UI_QUERIES: &[&str] = &[
 type Sh = Arc<Mutex<Shared>>;
 
 struct Shared {
+    zk_setup: Option<(String, bool)>,
+    zk_terminal_running: bool,
+    zk_move: Option<(String, zk::Move)>,
+    zk_client: Option<server_manager::ServerManager>,
     engine: UnixStream,
     prompts: HashSet<String>,
     busy: Option<String>,
@@ -157,6 +172,9 @@ fn clip(s: &str, max: usize) -> String {
 
 fn wipe(v: &mut Value) {
     if let Some(Value::String(x)) = v.pointer_mut("/answer/secret") {
+        x.zeroize();
+    }
+    if let Some(Value::String(x)) = v.get_mut("key") {
         x.zeroize();
     }
 }
@@ -396,6 +414,27 @@ fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
         }
         "recurring_rotate" => json!({"op":"recurring_rotate","payer":wallet()?}),
         "clear_pending" => json!({"op":"clear_pending"}),
+        "change_policy_password" => json!({"op":"password_set"}),
+        "pipeline_allow" | "pipeline_deny" | "clear_session_flag" => json!({"op":m["action"]}),
+        "speedup_limit" => {
+            let limit = a["limit"]
+                .as_str()
+                .filter(|v| matches!(*v, "economy" | "normal" | "express"))
+                .ok_or("choose economy, normal or express")?;
+            json!({"op":"speedup_limit","limit":limit})
+        }
+        action @ ("speed_up" | "cancel") => {
+            let hash = a["hash"]
+                .as_str()
+                .map(str::trim)
+                .filter(|v| {
+                    v.len() == 66
+                        && v.starts_with("0x")
+                        && v[2..].bytes().all(|c| c.is_ascii_hexdigit())
+                })
+                .ok_or("enter a transaction hash")?;
+            json!({"op":action,"hash":hash})
+        }
         "watchdog" => json!({"op":"watchdog","on":a["on"].as_bool().ok_or("say on or off")?}),
         "tag_remove" => {
             let name = a["name"]
@@ -419,6 +458,38 @@ fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
                 v["network"] = json!(n);
             }
             v
+        }
+        "rpc_add" => {
+            let name = a["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|x| plain_name(x, false))
+                .ok_or("that provider name isn't valid")?;
+            let network = a["network"]
+                .as_str()
+                .filter(|n| NETWORKS.contains(n))
+                .ok_or("that network isn't one of the pinned ones")?;
+            let url = a["url"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 2048
+                        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+                })
+                .filter(|s| {
+                    s.starts_with("https://")
+                        || (network == "anvil"
+                            && (s.starts_with("http://127.0.0.1:")
+                                || s.starts_with("http://localhost:")))
+                })
+                .filter(|s| {
+                    s.split('/')
+                        .nth(2)
+                        .is_some_and(|host| !host.is_empty() && !host.contains('@'))
+                })
+                .ok_or("enter an HTTPS provider URL, or an Anvil loopback URL")?;
+            json!({"op":"rpc_add","name":name,"network":network,"url":url})
         }
         "batch_mode" => {
             let mode = a["mode"]
@@ -705,6 +776,7 @@ fn admin_request(op: &Value, active: Option<&str>) -> Result<Value, &'static str
         "watchdog" => {
             json!({"intent":"preferences", "watchdog":op["on"].as_bool().ok_or("say on or off")?})
         }
+        "speedup_limit" => json!({"intent":"preferences", "speedup_limit":op["limit"]}),
         "batch_mode" => {
             json!({"intent":"preferences", "batch_mode":op["mode"].as_str().ok_or("a mode is required")?})
         }
@@ -714,9 +786,12 @@ fn admin_request(op: &Value, active: Option<&str>) -> Result<Value, &'static str
         "rpc_use" | "rpc_remove" => {
             json!({"intent":"network", "action":if name == "rpc_use" {"use"} else {"remove_rpc"}, "network":network()?, "rpc":op["name"].as_str().ok_or("a provider is required")?})
         }
+        "rpc_add" => json!({"intent":"network", "action":"add_rpc", "network":network()?,
+            "rpc":op["name"].as_str().ok_or("a provider is required")?,
+            "url":op["url"].as_str().ok_or("a provider URL is required")?}),
         "calibrate" => json!({"intent":"network", "action":"calibrate", "network":network()?}),
-        "password_set" | "pipeline_allow" | "pipeline_deny" => {
-            json!({"intent":"settings", "action":match name {"password_set" => "change_password", "pipeline_allow" => "allow_reads", _ => "deny_reads"}})
+        "password_set" | "pipeline_allow" | "pipeline_deny" | "clear_session_flag" => {
+            json!({"intent":"settings", "action":match name {"password_set" => "change_password", "pipeline_allow" => "allow_reads", "pipeline_deny" => "deny_reads", _ => "unflag"}})
         }
         _ => return Err("this action is no longer supported by the engine"),
     };
@@ -785,7 +860,49 @@ fn handle_engine_line(line: &str, sh: &Sh) {
             m["code"].as_str().unwrap_or("")
         ));
     }
-    to_chrome(&m);
+    if ty == "done" && s.zk_setup.as_ref().is_some_and(|(id, _)| id == re) {
+        let (_, recovery_menu) = s.zk_setup.take().unwrap();
+        let approved = zk::authorized(&m);
+        s.prompts.clear();
+        if !approved {
+            zk_job(sh.clone(), re.to_owned(), "zk_setup", || {
+                Err("Setup declined.".into())
+            });
+            return;
+        }
+        s.busy = None;
+        s.zk_terminal_running = true;
+        to_chrome(&json!({"type":"done","re":re,"ok":true,"code":"zk_setup",
+            "message":"Opening the zkAPI terminal. Keep it open while using its client from the panel."}));
+        let shared = sh.clone();
+        let network = s.network.clone();
+        std::thread::spawn(move || {
+            let result = zk::setup(recovery_menu, network.as_deref());
+            let mut state = shared.lock().unwrap();
+            state.zk_terminal_running = false;
+            let message = match result {
+                Ok(()) => {
+                    "The zkAPI terminal closed. Check client status before continuing.".to_string()
+                }
+                Err(e) => format!("The zkAPI terminal could not complete: {e}"),
+            };
+            notice("", &message);
+        });
+        return;
+    } else if ty == "done" && s.zk_move.as_ref().is_some_and(|(id, _)| id == re) {
+        let (_, movement) = s.zk_move.take().unwrap();
+        s.prompts.clear();
+        let approved = zk::authorized(&m);
+        zk_job(sh.clone(), re.to_owned(), "zk_funding", move || {
+            if !approved {
+                return Err("zkAPI funding was not authorized.".into());
+            }
+            movement.submit()
+        });
+        return;
+    } else {
+        to_chrome(&m);
+    }
     if ty == "done" && s.busy.as_deref() == Some(re) {
         s.busy = None;
         s.prompts.clear();
@@ -794,6 +911,25 @@ fn handle_engine_line(line: &str, sh: &Sh) {
         let _ = send_engine(&mut s, &hello);
         camel::engine_done(&mut s, &m);
     }
+}
+
+fn zk_job(
+    sh: Sh,
+    id: String,
+    code: &'static str,
+    job: impl FnOnce() -> Result<String, String> + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let result = job();
+        let mut s = sh.lock().unwrap();
+        if s.busy.as_deref() != Some(&id) {
+            return;
+        }
+        s.busy = None;
+        to_chrome(
+            &json!({"type":"done","re":id,"ok":result.is_ok(),"code":code,"message":result.unwrap_or_else(|e|e)}),
+        );
+    });
 }
 
 fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
@@ -815,11 +951,136 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
     }
     let mut s = sh.lock().unwrap();
     match ty.as_str() {
+        "zk_status" => {
+            to_chrome(&json!({"type":"model_settings","re":id,"ok":true,"message":zk::status()}))
+        }
+        "zk_start" => {
+            let result = (|| -> anyhow::Result<()> {
+                use server_manager::ReadinessProbe;
+                anyhow::ensure!(
+                    !s.turn && s.busy.is_none(),
+                    "Finish the open request first."
+                );
+                let (paths, _) = zk::profile()?;
+                if server_manager::UdsAdminReadiness.check(&paths).is_ok() {
+                    zk::require_stable_readiness(
+                        || {
+                            server_manager::UdsAdminReadiness
+                                .check(&paths)
+                                .map_err(Into::into)
+                        },
+                        || std::thread::sleep(std::time::Duration::from_secs(1)),
+                    )?;
+                    return Ok(());
+                }
+                if let Some(mut manager) = s.zk_client.take() {
+                    if manager.check_child().is_ok() {
+                        s.zk_client = Some(manager);
+                        anyhow::bail!("Client is running but not ready.");
+                    }
+                }
+                let (client, walletd) = server_manager::components_ready(&paths)?;
+                let mut manager = server_manager::ServerManager::start(
+                    &client,
+                    &walletd,
+                    paths.clone(),
+                    std::time::Duration::from_secs(105),
+                    &mut server_manager::UdsAdminReadiness,
+                )?;
+                // The upstream client briefly opens its sockets before rejecting an
+                // unfunded or reserved account. Do not report that transient as ready.
+                zk::require_stable_readiness(
+                    || {
+                        manager.check_child()?;
+                        server_manager::UdsAdminReadiness.check(&paths)?;
+                        Ok(())
+                    },
+                    || std::thread::sleep(std::time::Duration::from_secs(1)),
+                )?;
+                s.zk_client = Some(manager);
+                Ok(())
+            })();
+            to_chrome(
+                &json!({"type":"model_settings","re":id,"ok":result.is_ok(),"message":if result.is_ok() {"zkAPI client ready."} else {"Could not start zkAPI. Check the components and profile; an unfunded account or reserved withdrawal may need setup or recovery in a terminal."}}),
+            );
+        }
+        "zk_fund" => {
+            if s.turn || s.busy.is_some() {
+                notice(&id, "Finish the open request first.");
+                return Ok(());
+            }
+            let movement = match zk::Move::prepare(&m) {
+                Ok(v) => v,
+                Err(e) => {
+                    notice(&id, &e.to_string());
+                    return Ok(());
+                }
+            };
+            s.n += 1;
+            let auth = format!("z:{}", s.n);
+            send_engine(
+                &mut s,
+                &json!({"type":"authorize","id":auth,"reason":"approve a zkAPI funding operation","details":movement.details()}),
+            )?;
+            s.busy = Some(auth.clone());
+            s.zk_move = Some((auth.clone(), movement));
+            to_chrome(&json!({"type":"submitted","id":auth,"re":id,"intent":"zk_funding"}));
+        }
+        "zk_setup" | "zk_manage" => {
+            if s.turn || s.busy.is_some() || s.zk_client.is_some() || s.zk_terminal_running {
+                notice(
+                    &id,
+                    "Finish open requests and stop the managed client before setup.",
+                );
+                return Ok(());
+            }
+            s.n += 1;
+            let auth = format!("z:{}", s.n);
+            let recovery_menu = ty == "zk_manage";
+            send_engine(
+                &mut s,
+                &json!({"type":"authorize","id":auth,"reason":if recovery_menu {"open the zkAPI recovery menu in a desktop terminal"} else {"open zkAPI setup in a desktop terminal"},"details":["The upstream terminal can manage zkAPI funds outside wallet caps. Use the configured Sepolia or Anvil profile."]}),
+            )?;
+            s.busy = Some(auth.clone());
+            s.zk_setup = Some((auth.clone(), recovery_menu));
+            to_chrome(&json!({"type":"submitted","id":auth,"re":id,"intent":"zk_setup"}));
+        }
+        "zk_stop" => {
+            if s.turn || s.busy.is_some() {
+                notice(&id, "Finish the open request first.");
+                return Ok(());
+            }
+            s.zk_client = None;
+            s.camel.reset = true;
+            to_chrome(
+                &json!({"type":"model_settings","re":id,"ok":true,"message":"Released the client managed by the extension."}),
+            );
+        }
+        "model_get" | "model_set" => {
+            let result = camel::model_settings(&mut s, &m);
+            wipe(&mut m);
+            match result {
+                Ok(settings) => to_chrome(
+                    &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
+                ),
+                Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
+                    "message":"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
+            }
+        }
         "hello" => {
             send_engine(&mut s, &json!({"type":"hello","id":id,"version":2}))?;
         }
         "query" => {
             let what = m["query"]["what"].as_str().unwrap_or("");
+            if matches!(what, "recent" | "responses") {
+                let query = if what == "recent" {
+                    json!({"what":"recent","limit":20,"results":false})
+                } else {
+                    json!({"what":"responses","limit":20})
+                };
+                send_engine(&mut s, &json!({"type":"query","id":id,"query":query}))?;
+                return Ok(());
+            }
             if !ui_query_allowed(what) {
                 notice(&id, "That read isn't available here.");
                 return Ok(());
@@ -917,7 +1178,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             log(&format!("read {id} -> engine"));
             send_engine(&mut s, &json!({"type":"submit","id":id,"request":request}))?;
         }
-        "user_text" => {
+        "user_text" | "zk_turn" => {
             let text = m["text"].as_str().unwrap_or("").trim().to_string();
             if text.is_empty() || text.chars().count() > MAX_TEXT {
                 notice(&id, "Write something shorter, but not empty.");
@@ -935,8 +1196,50 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 }
             };
             let wallet = parse_wallet(&m);
-            let pasted = m["pasted"] == true;
-            camel::start_turn(sh, &mut s, &id, &text, pasted, wallet, attach);
+            let segments = if let Some(parts) = m.get("segments") {
+                let Some(parts) = parts.as_array().filter(|p| !p.is_empty() && p.len() <= 64)
+                else {
+                    notice(&id, "Invalid text segments.");
+                    return Ok(());
+                };
+                let mut joined = String::new();
+                for part in parts {
+                    if !matches!(part["kind"].as_str(), Some("paste" | "typed"))
+                        || part.as_object().map(|o| o.len()) != Some(2)
+                        || !part["text"].is_string()
+                    {
+                        notice(&id, "Invalid text segment.");
+                        return Ok(());
+                    }
+                    joined.push_str(part["text"].as_str().unwrap());
+                }
+                if joined != text {
+                    notice(&id, "Text segments do not match the message.");
+                    return Ok(());
+                }
+                json!(parts)
+            } else {
+                json!([{"kind":if m["pasted"] == true {"paste"} else {"typed"}, "text":text}])
+            };
+            let safety = m.get("safety").map_or(Some("medium"), Value::as_str);
+            let Some(level @ ("easy" | "medium" | "hard")) = safety else {
+                notice(&id, "Unknown document safety level.");
+                return Ok(());
+            };
+            let fallback = m["fallback_model"].as_str().unwrap_or("").trim();
+            if fallback.len() > 200 || fallback.chars().any(char::is_control) {
+                notice(&id, "Invalid fallback model.");
+                return Ok(());
+            }
+            camel::start_turn(
+                sh,
+                &mut s,
+                &id,
+                segments,
+                (level, fallback, ty == "zk_turn"),
+                wallet,
+                attach,
+            );
         }
         other => {
             log(&format!("refused a browser message of type {other:?}"));
@@ -967,6 +1270,10 @@ fn run() -> anyhow::Result<String> {
         camel: camel::State::new(launch),
         turn: false,
         held: None,
+        zk_move: None,
+        zk_setup: None,
+        zk_terminal_running: false,
+        zk_client: None,
     }));
 
     let sh_engine = sh.clone();
@@ -1091,6 +1398,24 @@ mod tests {
         );
         assert!(a(json!({"action":"batch_mode","args":{"mode":"B.2"}})).is_ok());
         assert!(a(json!({"action":"batch_mode","args":{"mode":"C"}})).is_err());
+        for action in ["pipeline_allow", "pipeline_deny"] {
+            let op = a(json!({"action":action,"args":{}})).unwrap().unwrap();
+            assert_eq!(op["op"], action);
+            assert!(confirm_text(&op).is_none());
+        }
+        let op = a(json!({"action":"speedup_limit","args":{"limit":"express"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(op["limit"], "express");
+        assert!(a(json!({"action":"speedup_limit","args":{"limit":"turbo"}})).is_err());
+        let hash = format!("0x{}", "ab".repeat(32));
+        assert_eq!(
+            a(json!({"action":"speed_up","args":{"hash":hash}}))
+                .unwrap()
+                .unwrap()["hash"],
+            hash
+        );
+        assert!(a(json!({"action":"cancel","args":{"hash":"0x123"}})).is_err());
         assert!(
             a(json!({"action":"rpc_use","args":{"name":"bordel","network":"mainnet"}})).is_err()
         );
@@ -1111,7 +1436,7 @@ mod tests {
             .unwrap();
         assert_eq!(confirm_text(&op), None);
         // not buttons at all
-        for op in ["password_set", "pipeline_allow", "calibrate"] {
+        for op in ["password_set", "calibrate"] {
             assert_eq!(a(json!({"action":op,"args":{}})).unwrap(), None);
         }
         assert_eq!(a(json!({"action":"payee_remove","args":{}})).unwrap(), None);
@@ -1163,6 +1488,7 @@ mod tests {
         }
     }
 
+    // regression: extension RED-TEAM finding 1
     #[test]
     fn prompts_only_for_the_open_submit() {
         assert!(prompt_allowed(Some("s3"), "s3"));

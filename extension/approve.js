@@ -94,9 +94,27 @@ function render(p) {
     if (p.kind === "keystore_file") return renderKeystoreFile(p);
     if (p.kind === "new_password") return renderNewPassword(p);
     if (p.kind === "confirm") return renderConfirm(p);
+    if (p.kind === "pipeline_choice") return renderPipelineChoice(p);
+    if (p.kind === "pipeline_fallback") {
+        $("title").textContent = "Use fallback model?";
+        main.append(el("div", "banner info", p.question));
+        for (const [value,label] of [["once","Once"],["always","Always this session"],["never","Decline for this session"]]) {
+            main.append(btn(label, "", () => answer({kind:"fallback",value})));
+        }
+        return;
+    }
     if (p.kind === "stuck") return renderStuck(p);
     $("title").textContent = "Unsupported question";
     main.append(el("div", "banner bad", `This window can't show a "${p.kind}" question. It will be declined.`), actions(btn("Decline", "", () => answer({ kind: "cancel" }))));
+}
+
+function renderPipelineChoice(p) {
+    $("title").textContent = "Choose a record";
+    main.append(el("div", "banner info", p.question || "Choose a record to continue."));
+    (p.options || []).forEach((option, index) => {
+        main.append(btn(option, "", () => answer({ kind: "choice", index })));
+    });
+    main.append(actions(btn("Cancel", "", () => answer({ kind: "cancel" }))));
 }
 
 /* ---------- approve ---------- */

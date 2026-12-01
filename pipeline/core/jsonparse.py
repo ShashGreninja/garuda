@@ -33,7 +33,7 @@ def extract_object(text: str) -> dict | None:
                 if depth == 0:
                     try:
                         obj = json.loads(text[start:i + 1])
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, RecursionError):  # I59: nesting too deep for json
                         break
                     return obj if isinstance(obj, dict) else None
         start = text.find("{", start + 1)

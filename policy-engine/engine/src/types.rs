@@ -88,7 +88,7 @@ pub enum Declared {
         /// `7702`, `batch_payer` or `ask`.
         recurring_method: Option<String>,
         watchdog: Option<bool>,
-        /// `economy`, `normal` or `express` (D139).
+        /// `economy`, `normal` or `express` (D142).
         speedup_limit: Option<String>,
     },
     /// A `directory` request holding a change kind that is declared but not live.

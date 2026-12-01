@@ -46,6 +46,8 @@ The system prompt is `pllm/prompts/system.txt` + `catalog.spec.render()` + `Plan
 
 With a remote model, wallet and payee names in all of this are replaced by `<WALLET_n>` / `<PAYEE_n>` and mapped back in the reply, including inside the script text.
 
+When a remote provider answers HTTP 413 (request too large), `core/models.py` retries the planner call once with `planner.compact_prompt()`: the system prompt without its EXAMPLES and `render(compact=True)`, which drops each intent's `e.g.` line but keeps every field description (D74). The context block, the conversation and the output schema are unchanged. A local Ollama model never sends 413; it cuts a long prompt instead (`PLLM_NUM_CTX`).
+
 ## Why one call
 
 - The P-LLM never sees untrusted data, so it can't be steered by a document. It plans before any document is read.

@@ -1,3 +1,4 @@
+//! tier: integration
 //! D158: `authorize`, the policy password for a money move the wallet runs itself (zkAPI).
 //! The daemon over its socket, as the wallet drives it: the usual `password` prompt with the
 //! client's reason and lines (cleaned and cut), a right password, a wrong one, cancel, the

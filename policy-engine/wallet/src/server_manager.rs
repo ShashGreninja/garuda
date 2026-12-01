@@ -207,12 +207,27 @@ pub fn open_config_terminal(
     config_dir: &Path,
     args: &[&str],
 ) -> io::Result<SetupExit> {
+    config_terminal(binary, config_dir, args, true)
+}
+
+/// Native messaging owns stdin and stdout. An interactive client must have a separate terminal.
+pub fn config_terminal(
+    binary: &Path,
+    config_dir: &Path,
+    args: &[&str],
+    allow_current: bool,
+) -> io::Result<SetupExit> {
     let desktop = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
         .any(|v| env::var_os(v).is_some_and(|v| !v.is_empty()));
     let terminal = match find_terminal_emulator() {
         Ok(terminal) if desktop => terminal,
-        _ => return run_config_here(binary, config_dir, args),
+        _ if allow_current => return run_config_here(binary, config_dir, args),
+        _ => {
+            return Err(io::Error::other(
+                "A desktop terminal is required for zkAPI setup.",
+            ));
+        }
     };
     {
         let (state_dir, status_path, started_path) = setup_status_files()?;
@@ -453,207 +468,220 @@ pub trait ReadinessProbe {
 }
 
 pub struct UdsReadiness;
+/// Authenticated service readiness for funding and recovery, including unfunded accounts.
+#[allow(dead_code)] // Used by the native host, which includes this module by path.
+pub struct UdsAdminReadiness;
 
 impl ReadinessProbe for UdsReadiness {
     fn check(&mut self, paths: &RuntimePaths) -> io::Result<()> {
-        verify_socket(&paths.client_socket).map_err(|error| {
-            io::Error::other(format!("zkapi-clientd API socket is not ready: {error}"))
-        })?;
-        verify_socket(&paths.wallet_socket).map_err(|error| {
-            io::Error::other(format!(
-                "zkapi-walletd companion socket is not ready: {error}"
-            ))
-        })?;
-        let health = request(&paths.client_socket, "GET", "/healthz", None).map_err(|error| {
-            io::Error::other(format!("zkapi-clientd API readiness check failed: {error}"))
-        })?;
-        if health.0 != 200 || !health.1.contains("\"status\":\"ok\"") {
-            return Err(io::Error::other("zkapi-clientd health check was not ready"));
-        }
-
-        let config_path = paths.config_dir.join("config.json");
-        let config_meta = fs::symlink_metadata(&config_path)?;
-        if !config_meta.is_file()
-            || config_meta.file_type().is_symlink()
-            || config_meta.permissions().mode() & 0o077 != 0
-            || config_meta.uid() != unsafe { libc::geteuid() }
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "zkapi-clientd config.json must be a private owner-owned regular file",
-            ));
-        }
-        let profile = fs::read(config_path)?;
-        let profile: serde_json::Value = serde_json::from_slice(&profile)
-            .map_err(|_| io::Error::other("zkapi-clientd config.json is invalid"))?;
-        let token = profile["zkapi"]["bridge_token"]
-            .as_str()
-            .filter(|token| token.len() >= 32 && !token.contains(['\r', '\n']))
-            .ok_or_else(|| io::Error::other("zkapi bridge token is missing or invalid"))?;
-        let status = request(&paths.wallet_socket, "GET", "/oa/v1/status", Some(token)).map_err(
-            |error| {
-                io::Error::other(format!(
-                    "zkapi-walletd companion readiness check failed: {error}"
-                ))
-            },
-        )?;
-        if status.0 != 200 {
-            return Err(io::Error::other(format!(
-                "zkapi-walletd status check returned HTTP {}",
-                status.0
-            )));
-        }
-        let status: serde_json::Value = serde_json::from_str(&status.1)
-            .map_err(|_| io::Error::other("zkapi-walletd returned invalid status JSON"))?;
-        let expected_chain = match profile["zkapi"]["network"].as_str() {
-            Some("mainnet") | None => 1,
-            Some("sepolia") => 11155111,
-            // The local anvil test client (~/zkapi-anvil-test): no OA verifier exists
-            // there, so it is the one network whose walletd may run without one.
-            Some("anvil") => crate::zkapi_admin::ANVIL,
-            Some(_) => return Err(io::Error::other("zkapi network setting is unsupported")),
-        };
-        let verifier_required = expected_chain != crate::zkapi_admin::ANVIL;
-        if status["bridge_version"] != 4
-            || status["mode"] != "direct_openrouter"
-            || status["require_oa_org_key_source"] != verifier_required
-            || status["chain_id"] != expected_chain
-        {
-            return Err(io::Error::other(
-                "zkapi-walletd policy readiness check failed",
-            ));
-        }
-        let wallet = request(&paths.wallet_socket, "GET", "/wallet/status", Some(token)).map_err(
-            |error| {
-                io::Error::other(format!(
-                    "zkapi-walletd account readiness check failed: {error}"
-                ))
-            },
-        )?;
-        if wallet.0 != 200 {
-            return Err(io::Error::other(format!(
-                "zkapi-walletd account readiness returned HTTP {}",
-                wallet.0
-            )));
-        }
-        let wallet: serde_json::Value = serde_json::from_str(&wallet.1)
-            .map_err(|_| io::Error::other("zkapi-walletd returned invalid account status"))?;
-        let has_note = wallet["has_note"]
-            .as_bool()
-            .ok_or_else(|| io::Error::other("zkapi-walletd account status is incomplete"))?;
-        let pending_request = wallet["pending_request"]
-            .as_bool()
-            .ok_or_else(|| io::Error::other("zkapi-walletd account status is incomplete"))?;
-        let note = if has_note {
-            let note = wallet["note"]
-                .as_object()
-                .ok_or_else(|| io::Error::other("zkapi-walletd active account note is missing"))?;
-            let id = note
-                .get("note_id")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|id| *id <= u32::MAX as u64)
-                .ok_or_else(|| io::Error::other("zkapi-walletd active account note is invalid"))?;
-            let balance = note
-                .get("current_balance")
-                .and_then(serde_json::Value::as_u64)
-                .ok_or_else(|| io::Error::other("zkapi-walletd account balance is invalid"))?;
-            Some((id, balance))
-        } else {
-            if !wallet.get("note").is_none_or(serde_json::Value::is_null) {
-                return Err(io::Error::other(
-                    "zkapi-walletd account status contradicts its active note",
-                ));
-            }
-            None
-        };
-        let withdrawal = request(
-            &paths.wallet_socket,
-            "GET",
-            "/oa/v1/withdraw/status",
-            Some(token),
-        )
-        .map_err(|error| {
-            io::Error::other(format!(
-                "zkapi-walletd recovery readiness check failed: {error}"
-            ))
-        })?;
-        if withdrawal.0 != 200 {
-            return Err(io::Error::other(format!(
-                "zkapi-walletd recovery readiness returned HTTP {}",
-                withdrawal.0
-            )));
-        }
-        let withdrawal: serde_json::Value = serde_json::from_str(&withdrawal.1)
-            .map_err(|_| io::Error::other("zkapi-walletd returned invalid recovery status"))?;
-        let withdrawal_phase = withdrawal["phase"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("zkapi-walletd recovery status is incomplete"))?;
-        let withdrawal_id = withdrawal
-            .get("note_id")
-            .and_then(serde_json::Value::as_u64);
-        let withdrawal_balance = withdrawal
-            .get("final_balance")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        let withdrawal_pending = match withdrawal_phase {
-            "none" => {
-                if withdrawal_id.is_some() || !withdrawal_balance.is_empty() {
-                    return Err(io::Error::other(
-                        "zkapi-walletd recovery status contradicts an empty reservation",
-                    ));
-                }
-                false
-            }
-            "reserved" | "complete" => {
-                let id = withdrawal_id
-                    .filter(|id| *id <= u32::MAX as u64)
-                    .ok_or_else(|| io::Error::other("zkapi-walletd recovery note is invalid"))?;
-                let balance = withdrawal_balance
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|balance| balance.to_string() == withdrawal_balance)
-                    .ok_or_else(|| io::Error::other("zkapi-walletd recovery balance is invalid"))?;
-                match withdrawal_phase {
-                    "reserved" => {
-                        if note.is_some_and(|(note_id, note_balance)| {
-                            note_id != id || note_balance != balance
-                        }) {
-                            return Err(io::Error::other(
-                                "zkapi-walletd recovery reservation does not match the active note",
-                            ));
-                        }
-                        true
-                    }
-                    _ => {
-                        if note.is_some_and(|(note_id, _)| note_id == id) {
-                            return Err(io::Error::other(
-                                "zkapi-walletd account still contains a completed withdrawal note",
-                            ));
-                        }
-                        false
-                    }
-                }
-            }
-            _ => {
-                return Err(io::Error::other(
-                    "zkapi-walletd recovery phase is unsupported",
-                ));
-            }
-        };
-        if withdrawal_pending || !has_note || note.is_none_or(|(_, balance)| balance == 0) {
-            return Err(io::Error::other(if withdrawal_pending {
-                "zkAPI account has a pending withdrawal and needs recovery"
-            } else if !has_note {
-                "zkAPI account has no private balance; complete account setup"
-            } else {
-                "zkAPI account private balance is empty"
-            }));
-        }
-        // A pending inference settlement is a supported ready state in upstream's readiness
-        // checker; new requests queue until that settlement clears.
-        let _ = pending_request;
-        Ok(())
+        check_uds_readiness(paths, true)
     }
+}
+
+impl ReadinessProbe for UdsAdminReadiness {
+    fn check(&mut self, paths: &RuntimePaths) -> io::Result<()> {
+        check_uds_readiness(paths, false)
+    }
+}
+
+fn check_uds_readiness(paths: &RuntimePaths, inference: bool) -> io::Result<()> {
+    verify_socket(&paths.client_socket).map_err(|error| {
+        io::Error::other(format!("zkapi-clientd API socket is not ready: {error}"))
+    })?;
+    verify_socket(&paths.wallet_socket).map_err(|error| {
+        io::Error::other(format!(
+            "zkapi-walletd companion socket is not ready: {error}"
+        ))
+    })?;
+    let health = request(&paths.client_socket, "GET", "/healthz", None).map_err(|error| {
+        io::Error::other(format!("zkapi-clientd API readiness check failed: {error}"))
+    })?;
+    if health.0 != 200 || !health.1.contains("\"status\":\"ok\"") {
+        return Err(io::Error::other("zkapi-clientd health check was not ready"));
+    }
+
+    let config_path = paths.config_dir.join("config.json");
+    let config_meta = fs::symlink_metadata(&config_path)?;
+    if !config_meta.is_file()
+        || config_meta.file_type().is_symlink()
+        || config_meta.permissions().mode() & 0o077 != 0
+        || config_meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "zkapi-clientd config.json must be a private owner-owned regular file",
+        ));
+    }
+    let profile = fs::read(config_path)?;
+    let profile: serde_json::Value = serde_json::from_slice(&profile)
+        .map_err(|_| io::Error::other("zkapi-clientd config.json is invalid"))?;
+    let token = profile["zkapi"]["bridge_token"]
+        .as_str()
+        .filter(|token| token.len() >= 32 && !token.contains(['\r', '\n']))
+        .ok_or_else(|| io::Error::other("zkapi bridge token is missing or invalid"))?;
+    let status =
+        request(&paths.wallet_socket, "GET", "/oa/v1/status", Some(token)).map_err(|error| {
+            io::Error::other(format!(
+                "zkapi-walletd companion readiness check failed: {error}"
+            ))
+        })?;
+    if status.0 != 200 {
+        return Err(io::Error::other(format!(
+            "zkapi-walletd status check returned HTTP {}",
+            status.0
+        )));
+    }
+    let status: serde_json::Value = serde_json::from_str(&status.1)
+        .map_err(|_| io::Error::other("zkapi-walletd returned invalid status JSON"))?;
+    let expected_chain = match profile["zkapi"]["network"].as_str() {
+        Some("mainnet") | None => 1,
+        Some("sepolia") => 11155111,
+        // The local anvil test client (~/zkapi-anvil-test): no OA verifier exists
+        // there, so it is the one network whose walletd may run without one.
+        Some("anvil") => crate::zkapi_admin::ANVIL,
+        Some(_) => return Err(io::Error::other("zkapi network setting is unsupported")),
+    };
+    let verifier_required = expected_chain != crate::zkapi_admin::ANVIL;
+    if status["bridge_version"] != 4
+        || status["mode"] != "direct_openrouter"
+        || status["require_oa_org_key_source"] != verifier_required
+        || status["chain_id"] != expected_chain
+    {
+        return Err(io::Error::other(
+            "zkapi-walletd policy readiness check failed",
+        ));
+    }
+    let wallet =
+        request(&paths.wallet_socket, "GET", "/wallet/status", Some(token)).map_err(|error| {
+            io::Error::other(format!(
+                "zkapi-walletd account readiness check failed: {error}"
+            ))
+        })?;
+    if wallet.0 != 200 {
+        return Err(io::Error::other(format!(
+            "zkapi-walletd account readiness returned HTTP {}",
+            wallet.0
+        )));
+    }
+    let wallet: serde_json::Value = serde_json::from_str(&wallet.1)
+        .map_err(|_| io::Error::other("zkapi-walletd returned invalid account status"))?;
+    let has_note = wallet["has_note"]
+        .as_bool()
+        .ok_or_else(|| io::Error::other("zkapi-walletd account status is incomplete"))?;
+    let pending_request = wallet["pending_request"]
+        .as_bool()
+        .ok_or_else(|| io::Error::other("zkapi-walletd account status is incomplete"))?;
+    let note = if has_note {
+        let note = wallet["note"]
+            .as_object()
+            .ok_or_else(|| io::Error::other("zkapi-walletd active account note is missing"))?;
+        let id = note
+            .get("note_id")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|id| *id <= u32::MAX as u64)
+            .ok_or_else(|| io::Error::other("zkapi-walletd active account note is invalid"))?;
+        let balance = note
+            .get("current_balance")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| io::Error::other("zkapi-walletd account balance is invalid"))?;
+        Some((id, balance))
+    } else {
+        if !wallet.get("note").is_none_or(serde_json::Value::is_null) {
+            return Err(io::Error::other(
+                "zkapi-walletd account status contradicts its active note",
+            ));
+        }
+        None
+    };
+    let withdrawal = request(
+        &paths.wallet_socket,
+        "GET",
+        "/oa/v1/withdraw/status",
+        Some(token),
+    )
+    .map_err(|error| {
+        io::Error::other(format!(
+            "zkapi-walletd recovery readiness check failed: {error}"
+        ))
+    })?;
+    if withdrawal.0 != 200 {
+        return Err(io::Error::other(format!(
+            "zkapi-walletd recovery readiness returned HTTP {}",
+            withdrawal.0
+        )));
+    }
+    let withdrawal: serde_json::Value = serde_json::from_str(&withdrawal.1)
+        .map_err(|_| io::Error::other("zkapi-walletd returned invalid recovery status"))?;
+    let withdrawal_phase = withdrawal["phase"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("zkapi-walletd recovery status is incomplete"))?;
+    let withdrawal_id = withdrawal
+        .get("note_id")
+        .and_then(serde_json::Value::as_u64);
+    let withdrawal_balance = withdrawal
+        .get("final_balance")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let withdrawal_pending = match withdrawal_phase {
+        "none" => {
+            if withdrawal_id.is_some() || !withdrawal_balance.is_empty() {
+                return Err(io::Error::other(
+                    "zkapi-walletd recovery status contradicts an empty reservation",
+                ));
+            }
+            false
+        }
+        "reserved" | "complete" => {
+            let id = withdrawal_id
+                .filter(|id| *id <= u32::MAX as u64)
+                .ok_or_else(|| io::Error::other("zkapi-walletd recovery note is invalid"))?;
+            let balance = withdrawal_balance
+                .parse::<u64>()
+                .ok()
+                .filter(|balance| balance.to_string() == withdrawal_balance)
+                .ok_or_else(|| io::Error::other("zkapi-walletd recovery balance is invalid"))?;
+            match withdrawal_phase {
+                "reserved" => {
+                    if note.is_some_and(|(note_id, note_balance)| {
+                        note_id != id || note_balance != balance
+                    }) {
+                        return Err(io::Error::other(
+                            "zkapi-walletd recovery reservation does not match the active note",
+                        ));
+                    }
+                    true
+                }
+                _ => {
+                    if note.is_some_and(|(note_id, _)| note_id == id) {
+                        return Err(io::Error::other(
+                            "zkapi-walletd account still contains a completed withdrawal note",
+                        ));
+                    }
+                    false
+                }
+            }
+        }
+        _ => {
+            return Err(io::Error::other(
+                "zkapi-walletd recovery phase is unsupported",
+            ));
+        }
+    };
+    if inference
+        && (withdrawal_pending || !has_note || note.is_none_or(|(_, balance)| balance == 0))
+    {
+        return Err(io::Error::other(if withdrawal_pending {
+            "zkAPI account has a pending withdrawal and needs recovery"
+        } else if !has_note {
+            "zkAPI account has no private balance; complete account setup"
+        } else {
+            "zkAPI account private balance is empty"
+        }));
+    }
+    // A pending inference settlement is a supported ready state in upstream's readiness
+    // checker; new requests queue until that settlement clears.
+    let _ = pending_request;
+    Ok(())
 }
 
 fn verify_socket(path: &Path) -> io::Result<()> {
@@ -1532,6 +1560,7 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    // regression: D165
     #[test]
     fn readiness_rejects_an_unfunded_account() {
         fn mock_companion(path: &Path) -> thread::JoinHandle<()> {
@@ -1592,27 +1621,36 @@ mod tests {
             wallet_socket: root.join("walletd.sock"),
             config_dir: root.clone(),
         };
-        let health = {
-            let listener = UnixListener::bind(&paths.client_socket).unwrap();
-            fs::set_permissions(&paths.client_socket, fs::Permissions::from_mode(0o600)).unwrap();
-            thread::spawn(move || {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = io::BufReader::new(&mut stream);
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" {
-                        break;
+        for inference in [true, false] {
+            let health = {
+                let listener = UnixListener::bind(&paths.client_socket).unwrap();
+                fs::set_permissions(&paths.client_socket, fs::Permissions::from_mode(0o600))
+                    .unwrap();
+                thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = io::BufReader::new(&mut stream);
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).unwrap();
+                        if line == "\r\n" {
+                            break;
+                        }
                     }
-                }
-                drop(reader);
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"status\":\"ok\"}}").unwrap();
-            })
-        };
-        let companion = mock_companion(&paths.wallet_socket);
-        assert!(UdsReadiness.check(&paths).is_err());
-        health.join().unwrap();
-        companion.join().unwrap();
+                    drop(reader);
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"status\":\"ok\"}}").unwrap();
+                })
+            };
+            let companion = mock_companion(&paths.wallet_socket);
+            if inference {
+                assert!(UdsReadiness.check(&paths).is_err());
+            } else {
+                UdsAdminReadiness.check(&paths).unwrap();
+            }
+            health.join().unwrap();
+            companion.join().unwrap();
+            fs::remove_file(&paths.client_socket).unwrap();
+            fs::remove_file(&paths.wallet_socket).unwrap();
+        }
         let _ = fs::remove_dir_all(root);
     }
 

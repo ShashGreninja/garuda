@@ -16,6 +16,7 @@ use crate::{
 };
 
 struct Peer {
+    proxy: Option<crate::zkapi_proxy::Server>,
     helper: Helper,
     session: Session,
     models: Models,
@@ -30,6 +31,10 @@ enum Item {
 }
 
 pub(super) struct State {
+    zk: bool,
+    safety: String,
+    fallback_model: String,
+    fallback_pending: bool,
     launch: Launch,
     ready: Option<Value>,
     peer: Option<Peer>,
@@ -38,6 +43,7 @@ pub(super) struct State {
     turn_id: String,
     query: Option<(String, String)>,
     confirm: Option<(String, String)>,
+    choice_count: Option<usize>,
     condition: Option<(String, Value, Vec<Item>, Vec<Item>)>,
     plan: VecDeque<Item>,
     results: Vec<Value>,
@@ -47,6 +53,10 @@ pub(super) struct State {
 impl State {
     pub(super) fn new(launch: Launch) -> Self {
         Self {
+            zk: false,
+            safety: "medium".into(),
+            fallback_model: String::new(),
+            fallback_pending: false,
             launch,
             ready: None,
             peer: None,
@@ -55,6 +65,7 @@ impl State {
             turn_id: String::new(),
             query: None,
             confirm: None,
+            choice_count: None,
             condition: None,
             plan: VecDeque::new(),
             results: Vec::new(),
@@ -104,6 +115,8 @@ fn finish(s: &mut Shared) {
 }
 
 fn fail(s: &mut Shared, message: &str) {
+    s.camel.fallback_pending = false;
+    s.camel.choice_count = None;
     if let Some((id, _)) = s.camel.confirm.take() {
         to_chrome(
             &json!({"type":"done","re":id,"ok":false,"code":"cancelled","message":"Pipeline confirmation closed."}),
@@ -124,33 +137,153 @@ fn model_dir() -> Option<std::path::PathBuf> {
     camel_models::config_dir().and_then(|wallet| Some(wallet.parent()?.join("wallet-extension")))
 }
 
+fn stored_models(dir: &std::path::Path) -> Result<Models> {
+    if let Some(models) = Models::load(dir)? {
+        return Ok(models);
+    }
+    let mut models = Models::default();
+    match std::fs::read_to_string(dir.join("ollama_model")) {
+        Ok(tag) => models.planner.model = tag.trim().to_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(models)
+}
+
+/// Fixed settings operations; model credentials are never included in the reply.
+pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
+    let dir = model_dir().context("model settings directory unavailable")?;
+    if m["type"] == "model_set" {
+        ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
+    }
+    let response = model_settings_in(&dir, m)?;
+    if m["type"] == "model_set" {
+        s.camel.peer = None;
+    }
+    Ok(response)
+}
+
+fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
+    let mut models = stored_models(dir)?;
+    if m["type"] == "model_set" {
+        let role = m["role"].as_str().context("choose a role")?;
+        ensure!(role == "planner" || role == "extractor", "unknown role");
+        let provider = m["provider"].as_str().context("choose a provider")?;
+        if role == "extractor" && provider == "same" {
+            models.extractor = None;
+        } else {
+            let p = camel_models::provider(provider).context("unknown provider")?;
+            let name = m["model"].as_str().unwrap_or("").trim();
+            ensure!(
+                !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control),
+                "invalid model name"
+            );
+            let url = if provider == "custom" {
+                camel_models::url(m["url"].as_str().unwrap_or(""), "the URL", false)
+                    .map_err(anyhow::Error::msg)?
+            } else {
+                String::new()
+            };
+            let key = m["key"].as_str().unwrap_or("").trim();
+            if !key.is_empty() {
+                ensure!(p.env.is_some(), "this provider does not use an API key");
+                camel_models::save_key(dir, provider, key)?;
+            }
+            let next = camel_models::Role {
+                provider: provider.into(),
+                model: name.into(),
+                url,
+            };
+            if role == "planner" {
+                models.planner = next;
+            } else {
+                models.extractor = Some(next);
+            }
+            models
+                .runnable(if role == "planner" { 0 } else { 1 }, Some(dir))
+                .map_err(anyhow::Error::msg)?;
+        }
+        models.save(dir)?;
+    }
+    let show = |role: &camel_models::Role| {
+        json!({
+            "provider": role.provider, "model": role.model,
+            "url": if role.provider == "custom" { camel_models::url(&role.url, "URL", false).unwrap_or_default() } else { String::new() },
+            "has_key": camel_models::key(dir, &role.provider).is_some()
+        })
+    };
+    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
+}
+
+#[cfg(test)]
+mod model_settings_tests {
+    use super::*;
+    #[test]
+    fn settings_keep_keys_private_and_validate_roles() {
+        let dir = std::env::temp_dir().join(format!("wallet-model-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = json!({"type":"model_set", "role":"planner", "provider":"openai",
+                          "model":"example", "key":"test-key-123"});
+        let view = model_settings_in(&dir, &save).unwrap();
+        assert_eq!(view["planner"]["provider"], "openai");
+        assert_eq!(view["planner"]["has_key"], true);
+        assert!(!view.to_string().contains("test-key-123"));
+        assert!(
+            !std::fs::read_to_string(dir.join("models.json"))
+                .unwrap()
+                .contains("test-key-123")
+        );
+        assert!(
+            model_settings_in(
+                &dir,
+                &json!({"type":"model_set", "role":"bad", "provider":"ollama", "model":"x"})
+            )
+            .is_err()
+        );
+        assert!(model_settings_in(&dir, &json!({"type":"model_set", "role":"extractor", "provider":"custom", "model":"x", "url":"https://user:secret@example.test"})).is_err());
+        model_settings_in(
+            &dir,
+            &json!({"type":"model_set", "role":"extractor", "provider":"same"}),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn configure_fallback(config: &mut Value, model: &str) {
+    if !model.is_empty() {
+        for role in ["pllm", "qllm"] {
+            config[role]["fallback"] = json!({"backend":"local","model":model});
+            config[role]["on_fail"] = json!("ask");
+        }
+    }
+}
+
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     let ready = s.camel.ready.clone().context("waiting for engine hello")?;
     let dir = model_dir();
-    let models = match dir.as_deref().map(Models::load).transpose()?.flatten() {
-        Some(models) => models,
-        None => {
-            let mut models = Models::default();
-            if let Some(dir) = &dir {
-                match std::fs::read_to_string(dir.join("ollama_model")) {
-                    Ok(tag) => models.planner.model = tag.trim().to_owned(),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e).context("reading extension Ollama model"),
-                }
-            }
-            models
-        }
+    let models = match dir.as_deref() {
+        Some(dir) => stored_models(dir)?,
+        None => Models::default(),
     };
-    for role in 0..2 {
+    for role in 0..if s.camel.zk { 0 } else { 2 } {
         models
             .runnable(role, dir.as_deref())
             .map_err(anyhow::Error::msg)?;
     }
-    let mut config = models.to_config(dir.as_deref(), "medium", &json!(wallet));
+    let mut config = models.to_config(dir.as_deref(), &s.camel.safety, &json!(wallet));
+    configure_fallback(&mut config, &s.camel.fallback_model);
     config["local"]["timeout"] = json!(240);
     let epoch = s.n + 1;
     let hello_id = next_id(s, "w:");
     let session = Session::new()?;
+    let proxy = if s.camel.zk {
+        let server = crate::zk::proxy(&session.0)?;
+        crate::zk::configure(&mut config, server.path());
+        Some(server)
+    } else {
+        None
+    };
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -160,6 +293,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         "config":config,"ready":ready
     }))?;
     s.camel.peer = Some(Peer {
+        proxy,
         helper,
         session,
         models,
@@ -195,21 +329,33 @@ pub(super) fn start_turn(
     sh: &Sh,
     s: &mut Shared,
     uid: &str,
-    text: &str,
-    pasted: bool,
+    segments: Value,
+    settings: (&str, &str, bool),
     wallet: Option<String>,
     attachments: Vec<Value>,
 ) {
     s.camel.uid = uid.to_owned();
     s.turn = true;
-    if std::mem::take(&mut s.camel.reset) {
+    let (safety, fallback, zk) = settings;
+    if std::mem::take(&mut s.camel.reset)
+        || s.camel.safety != safety
+        || s.camel.zk != zk
+        || s.camel.fallback_model != fallback
+    {
         s.camel.peer = None;
+        s.camel.safety = safety.to_owned();
+        s.camel.zk = zk;
+        s.camel.fallback_model = fallback.to_owned();
     }
-    if let Err(e) = queue_turn(sh, s, text, pasted, wallet, attachments) {
+    if let Err(e) = queue_turn(sh, s, segments, wallet, attachments) {
         log(&format!("starting CaMeL turn: {e:#}"));
         fail(
             s,
-            "Could not start the CaMeL turn. Check the native host setup and extension model settings.",
+            if zk {
+                "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
+            } else {
+                "Could not start the CaMeL turn. Check the native host setup and extension model settings."
+            },
         );
     }
 }
@@ -217,8 +363,7 @@ pub(super) fn start_turn(
 fn queue_turn(
     sh: &Sh,
     s: &mut Shared,
-    text: &str,
-    pasted: bool,
+    segments: Value,
     wallet: Option<String>,
     attachments: Vec<Value>,
 ) -> Result<()> {
@@ -232,9 +377,13 @@ fn queue_turn(
     {
         let id = next_id(s, "w:");
         let peer = s.camel.peer.as_mut().unwrap();
-        let mut config = peer
-            .models
-            .to_config(model_dir().as_deref(), "medium", &json!(wallet));
+        let mut config =
+            peer.models
+                .to_config(model_dir().as_deref(), &s.camel.safety, &json!(wallet));
+        configure_fallback(&mut config, &s.camel.fallback_model);
+        if let Some(proxy) = &peer.proxy {
+            crate::zk::configure(&mut config, proxy.path());
+        }
         config["local"]["timeout"] = json!(240);
         peer.helper
             .send(json!({"type":"config","id":id,"config":config}))?;
@@ -266,12 +415,7 @@ fn queue_turn(
     }
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
-    send(
-        s,
-        json!({"type":"turn","id":id,"segments":[{
-            "kind": if pasted {"paste"} else {"typed"}, "text":text
-        }]}),
-    )
+    send(s, json!({"type":"turn","id":id,"segments":segments}))
 }
 
 pub(super) fn ready(s: &mut Shared, ready: Value) {
@@ -310,16 +454,39 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             }}));
             s.camel.confirm = Some((prompt, id));
         }
-        FromPipe::Choose { id, question, .. } => {
-            assistant(
-                s,
-                &format!("{question}\nThis choice requires a pipeline picker in the extension."),
-                true,
+        FromPipe::Choose {
+            id,
+            question,
+            options,
+        } => {
+            ensure!(
+                s.turn && s.camel.confirm.is_none() && s.busy.is_none(),
+                "unexpected choice"
             );
-            send(s, json!({"type":"answer","re":id,"value":null}))?;
+            let prompt = next_id(s, "ca:");
+            to_chrome(&json!({"type":"prompt","id":prompt,"re":prompt,"prompt":{
+                "kind":"pipeline_choice","question":question,"options":options
+            }}));
+            s.camel.choice_count = Some(options.len());
+            s.camel.confirm = Some((prompt, id));
         }
-        FromPipe::Fallback { id, .. } => {
-            send(s, json!({"type":"answer","re":id,"value":"never"}))?;
+        FromPipe::Fallback {
+            id,
+            role,
+            failed,
+            error,
+            fallback,
+        } => {
+            ensure!(
+                s.turn && s.camel.confirm.is_none() && s.busy.is_none(),
+                "unexpected fallback"
+            );
+            let prompt = next_id(s, "ca:");
+            to_chrome(&json!({"type":"prompt","id":prompt,"re":prompt,"prompt":{
+                "kind":"pipeline_fallback","question":format!("{role}: {failed} failed ({error}). Use {fallback}?")
+            }}));
+            s.camel.fallback_pending = true;
+            s.camel.confirm = Some((prompt, id));
         }
         FromPipe::Query { id, mut query } => {
             if !s.turn || s.camel.query.is_some() || !allowed_query(&query) {
@@ -381,6 +548,31 @@ pub(super) fn answer(s: &mut Shared, re: &str, answer: &Value) -> bool {
         return false;
     }
     let (_, id) = s.camel.confirm.take().unwrap();
+    if std::mem::take(&mut s.camel.fallback_pending) {
+        let value = match (answer["kind"].as_str(), answer["value"].as_str()) {
+            (Some("fallback"), Some(v @ ("once" | "always"))) => v,
+            _ => "never",
+        };
+        to_chrome(
+            &json!({"type":"done","re":re,"ok":value!="never","code":"pipeline_fallback","message":"Fallback choice received."}),
+        );
+        if send(s, json!({"type":"answer","re":id,"value":value})).is_err() {
+            fail(s, "The CaMeL session ended. Try again.");
+        }
+        return true;
+    }
+    if let Some(count) = s.camel.choice_count.take() {
+        let choice = answer["index"]
+            .as_u64()
+            .filter(|n| answer["kind"] == "choice" && (*n as usize) < count);
+        to_chrome(
+            &json!({"type":"done","re":re,"ok":choice.is_some(),"code":"pipeline_choice","message":if choice.is_some() {"Choice received."} else {"Choice declined."}}),
+        );
+        if send(s, json!({"type":"answer","re":id,"value":choice})).is_err() {
+            fail(s, "The CaMeL session ended. Try again.");
+        }
+        return true;
+    }
     let yes = answer["kind"] == "yes";
     to_chrome(
         &json!({"type":"done","re":re,"ok":yes,"code":"pipeline_confirmation",
@@ -595,7 +787,11 @@ fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) 
     send_engine(s, &frame).map_err(anyhow::Error::msg)?;
     s.busy = Some(id.clone());
     s.camel.intents = intents;
-    let show = matches!(intent, "status" | "history" | "activity" | "insight" | "rate").then_some(intent);
+    let show = matches!(
+        intent,
+        "status" | "history" | "activity" | "insight" | "rate"
+    )
+    .then_some(intent);
     to_chrome(&json!({"type":"submitted","re":s.camel.uid,"id":id,"intent":intent,"show":show}));
     Ok(())
 }
