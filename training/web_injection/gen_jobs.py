@@ -177,6 +177,14 @@ RUN_ALL = '''# One notebook cell: runs {names} one after the other, each in its 
 import os, subprocess, sys, zipfile, glob
 from IPython.display import FileLink, display
 SCRIPTS = {scripts}
+# Install first, in this process: a package installed by a Python process only becomes importable in
+# processes started after the install (seen 2026-11-30: `cutlass` missing on every first run in a fresh
+# session). Each generator below then starts as a new process and sees everything.
+print("=== installing vLLM and the CUTLASS DSL", flush=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "vllm", "nvidia-cutlass-dsl"], check=False)
+check = subprocess.run([sys.executable, "-c", "import vllm, cutlass; print('vllm', vllm.__version__, 'cutlass ok')"],
+                       capture_output=True, text=True)
+print(check.stdout or check.stderr[-2000:], flush=True)
 os.makedirs("/kaggle/working/scripts", exist_ok=True)
 for name, code in SCRIPTS.items():
     path = f"/kaggle/working/scripts/{{name}}.py"
@@ -215,9 +223,14 @@ def write_run_all(spec: dict, names: list[str] | None = None) -> Path:
 def build() -> dict:
     spec = load_spec()
     done = answered()
-    jobs = [j for j in build_jobs(spec) if j["job_id"] not in done]
+    every = build_jobs(spec)
+    jobs = [j for j in every if j["job_id"] not in done]
     d = GEN / "jobs"
     d.mkdir(parents=True, exist_ok=True)
+    # jobs.jsonl: what is still to run (uploaded); all_jobs.jsonl: every job (the collector's lookup)
+    with (GEN / "all_jobs.jsonl").open("w") as f:
+        for j in every:
+            f.write(json.dumps(j) + "\n")
     with (d / "jobs.jsonl").open("w") as f:
         for j in jobs:
             f.write(json.dumps(j) + "\n")

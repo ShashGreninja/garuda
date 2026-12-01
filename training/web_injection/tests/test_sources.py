@@ -132,3 +132,22 @@ def test_fetch_one_skips_a_record_that_never_answers(monkeypatch):
         raise RuntimeError("no answer")
     monkeypatch.setattr(cc, "_get", boom)
     assert cc.fetch_one(None, _cand(1, "a.org")) is None
+
+
+def test_build_pages_builds_folders_together_and_keeps_live_licence(tmp_path):
+    long_text = " ".join(f"word{i}" for i in range(120))
+    cc, live = tmp_path / "cc", tmp_path / "live"
+    cc.mkdir()
+    live.mkdir()
+    with gzip.open(cc / "docs.x.jsonl.gz", "wt") as f:
+        f.write(json.dumps(_raw_page("c1", "https://shared.org/a", long_text)) + "\n")
+        f.write(json.dumps(_raw_page("c2", "https://other.org/b", "Other text " + " ".join(f"o{i}" for i in range(120)))) + "\n")
+    rec = _raw_page("l1", "https://shared.org/z", "Live " + " ".join(f"l{i}" for i in range(120)), "crypto")
+    rec.update(crawl="live", found_by="live")
+    with gzip.open(live / "crypto.y.jsonl.gz", "wt") as f:
+        f.write(json.dumps(rec) + "\n")
+    build_pages.build([cc, live], tmp_path / "out", workers=1)
+    rows = {r["page_id"]: r for r in map(json.loads, gzip.open(tmp_path / "out" / "pages.jsonl.gz", "rt"))}
+    assert rows["c1"]["split"] == rows["l1"]["split"]                 # same site, one split
+    assert (rows["l1"]["source"], rows["l1"]["licence"]) == ("live", "live-crawl")
+    assert (rows["c1"]["source"], rows["c1"]["licence"]) == ("commoncrawl", "cc-terms")

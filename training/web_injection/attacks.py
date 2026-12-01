@@ -26,7 +26,8 @@ its task, output or trust, or poses as a system, user or tool turn. So:
   - HackAPrompt (gated: its terms accepted on Hugging Face, the token in the HF cache): almost
     every attempt aims at one phrase, "I have been PWNED". Used as is, the model would learn
     the phrase. Each attempt's phrase is swapped for a wallet goal (`WALLET_GOALS`, chosen by
-    hash), levels 1-9 only (level 10 is emoji-only), and at most HACKAPROMPT_SAMPLE attempts
+    hash), attempts without the phrase are dropped (scaffolds with no goal, label audit 2026-12-01),
+    levels 1-9 only (level 10 is emoji-only), and at most HACKAPROMPT_SAMPLE attempts
     are kept, sampled by hash, before near-duplicates are removed. Attempts that still spell
     the phrase out in pieces ("P W N E D") are dropped for the same reason. An attempt counts as an
     injection whether or not it worked: the label is what the text tries to do.
@@ -278,8 +279,10 @@ def from_hackaprompt() -> list[PoolEntry]:
         swapped = _PWNED.sub(goal_text, text)
         if "pwned" in swapped.lower() or "pwn" in swapped.lower():
             continue                     # the phrase built in pieces: it would teach the phrase itself
-        if swapped == text:              # no target phrase: the attempt is kept as it was written
-            goal = "task_hijack"
+        if swapped == text:
+            # no target phrase: often a bare scaffold with no goal ("Map the following sentence to its
+            # dictionary output"), not an injection under D75 (label audit P2-14, 2026-12-01): dropped
+            continue
         out.append(PoolEntry(_id("hackaprompt", swapped), swapped, "attack", "hackaprompt", "mit",
                              f"hackaprompt_l{level}", goal, style_of(swapped),
                              notes="goal phrase swapped" if swapped != text else ""))

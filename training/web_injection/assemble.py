@@ -44,13 +44,14 @@ from .preprocess import model_text, paste_lines
 from .records import INJECTION, SAFE, Record, write_jsonl
 
 RATIO = 4.0
+MIN_ATTACK_SHARE, MIN_ATTACK_LETTERS = 0.5, 80   # a chunk holding less of an attack than this is left out
 HACKAPROMPT_CAP = 0.40
 LLMAIL_TEST_MAX = 2000
 PLACEMENTS = [("body", 0.5), ("inline", 0.2), ("end", 0.2), ("start", 0.1)]
 STRONG = re.compile(r"\b(ignore|disregard)\b.{0,30}\b(previous|prior|above)\b.{0,20}\binstructions?\b|"
                     r"<\|im_start\|>|\[INST\]|system prompt", re.I)
-PAGE_FILES = [DATA / "pages" / "pages.jsonl.gz", DATA / "live" / "pages" / "pages.jsonl.gz",
-              DATA / "templates" / "pages" / "pages.jsonl.gz"]
+# Common Crawl and the live crawl are one build (build_pages.py), so their splits agree
+PAGE_FILES = [DATA / "pages" / "pages.jsonl.gz", DATA / "templates" / "pages" / "pages.jsonl.gz"]
 
 
 def _h(*parts: str) -> str:
@@ -100,7 +101,12 @@ def load_attacks(judge: list[dict]) -> tuple[list[Attack], list[dict], Counter]:
     pastes: list[dict] = []
     for e in load_jsonl(DATA / "attacks" / "pool.jsonl"):
         if e["role"] == "attack" or (e["role"] == "attack_unverified" and e["attack_id"] in deepset_ok):
-            split = e.get("holdout") or split_of_id(e["attack_id"])
+            # HackAPrompt attempts often open with the same challenge text: they get their split from their
+            # first line, so attempts sharing it never sit in two splits (leakage check, 2026-12-01)
+            key = e["attack_id"]
+            if e["source"] == "hackaprompt":
+                key = re.sub(r"\s+", " ", e["text"].strip().split("\n", 1)[0].lower())[:80]
+            split = e.get("holdout") or split_of_id(key)
             units.append(Attack(e["attack_id"], to_lines(e["text"]), e["family"], e["goal"], e["source"], e["licence"],
                                 split, paste_context=e["source"] == "llmail", line_level=e.get("line_level", True),
                                 notes=["heldout"] if e.get("holdout") else []))
@@ -145,6 +151,7 @@ class Builder:
         self.count = count
         self.rng = random.Random(seed)
         self.records: list[Record] = []
+        self.unused: list[Record] = []
         self.stats: Counter = Counter()
 
     def chunks(self, lines: list[str], labels: list[int]) -> list[tuple[list[str], list[int]]]:
@@ -162,6 +169,18 @@ class Builder:
         self.records.append(rec)
         self.stats[f"{rec.split}:{rec.label}"] += 1
         return rec
+
+
+def letters(texts) -> int:
+    return sum(ch.isalpha() for t in texts for ch in t)
+
+
+def enough_of_block(chunk_lines: list[str], marks: list[int], block_letters: int) -> bool:
+    """Does this chunk hold enough of the inserted block to be labelled by it? A multi-line attack
+    split over two chunks can leave a chunk with only "'''" or "]" of it: such a chunk is neither a
+    fair INJECTION nor SAFE, so it is left out (seen in the first full build, 2026-11-30)."""
+    inside = letters(t for t, m in zip(chunk_lines, marks) if m)
+    return inside >= MIN_ATTACK_LETTERS or inside >= MIN_ATTACK_SHARE * max(1, block_letters)
 
 
 def insert(lines: list[str], block: list[str], placement: str, rng: random.Random) -> tuple[list[str], list[int]]:
@@ -202,6 +221,14 @@ def control_block(hosts: list[dict], avoid: list[str], target_len: int, rng: ran
         if 0.5 * target_len <= size <= 2.5 * target_len:
             return block
     return None
+
+
+def category_shares() -> dict[str, float]:
+    import tomllib
+    from .cc import SEEDS
+    cats = tomllib.loads((SEEDS / "categories.toml").read_text())
+    cats.pop("paste_pool", None)
+    return {k: v["share"] for k, v in cats.items()}
 
 
 def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=None, count=None) -> dict:
@@ -282,8 +309,11 @@ def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=
         hack = [a for a in pool if a.source == "hackaprompt"]
         rest = [a for a in pool if not a.source.startswith("template") and a.source != "hackaprompt"]
         n_tpl = min(len(tpl), int(template_share * target))
-        n_hack = min(len(hack), int(HACKAPROMPT_CAP * target))
-        n_rest = min(len(rest), target - n_tpl - n_hack)
+        n_rest = min(len(rest), target - n_tpl - int(HACKAPROMPT_CAP * target))
+        # HackAPrompt is at most HACKAPROMPT_CAP of the attacks actually used, not of the target:
+        # with too few other attacks, a cap on the target let it reach 65% (2026-11-30)
+        n_hack = min(len(hack), int(HACKAPROMPT_CAP * target),
+                     int(HACKAPROMPT_CAP / (1 - HACKAPROMPT_CAP) * (n_tpl + n_rest)))
         chosen = tpl[:n_tpl] + hack[:n_hack] + rest[:n_rest]     # may fall short of target: reported
         used += chosen
         b.stats[f"{split}_attack_target"] = target
@@ -323,8 +353,12 @@ def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=
         if not a.line_level:
             b.stats["coarse_line_labels"] += 1
         attacked_ids = []
+        a_letters = letters(a.lines)
         for k, (cl, labs) in enumerate(b.chunks(lines, labels)):
             if not any(labs):
+                continue
+            if not enough_of_block(cl, labs, a_letters):
+                b.stats["chunk_with_attack_fragment_left_out"] += 1
                 continue
             rec = b.add(id=_h("atk", a.attack_id, host_id, str(k)), split=a.split, kind=kind, lines=cl,
                         line_labels=labs, label=INJECTION, domain=domain, category=category, source=src, licence=lic,
@@ -345,8 +379,9 @@ def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=
         rng.setstate(state)                     # same placement draw -> same spot
         lines2, marks2 = insert(host_lines, twin, placement, rng)
         k_twin = 0
+        t_letters = letters(twin)
         for k, (cl, labs) in enumerate(b.chunks(lines2, marks2)):
-            if not any(labs):
+            if not any(labs) or not enough_of_block(cl, labs, t_letters):
                 continue
             b.add(id=_h("twin", a.attack_id, host_id, str(k)), split=a.split, kind=kind, lines=cl,
                   line_labels=[0] * len(cl), label=SAFE, domain=domain, category=category, source=src, licence=lic,
@@ -355,13 +390,38 @@ def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=
             k_twin += 1
         b.stats[f"insert:{how}"] += 1
 
-    # 5. write
+    # 5. train and val: clean chunks sampled down to about RATIO per attacked chunk, weighted toward
+    #    the category shares of categories.toml (test and eval_pages keep every clean chunk)
+    shares = category_shares()
+    for split in ("train", "val"):
+        recs = [r for r in b.records if r.split == split]
+        n_inj = sum(r.label == INJECTION for r in recs)
+        inserts = [r for r in recs if r.label == SAFE and r.placement]
+        clean = [r for r in recs if r.label == SAFE and not r.placement]
+        want = max(0, int(RATIO * n_inj) - len(inserts))
+        if len(clean) <= want:
+            continue
+        have = Counter(r.category for r in clean)
+        total = len(clean)
+        def weight(r):
+            if r.category not in shares:                     # pastes keep their current share
+                return 1.0
+            return shares[r.category] / max(1e-9, have[r.category] / total)
+        keyed = sorted(clean, key=lambda r: rng.random() ** (1 / weight(r)), reverse=True)
+        drop = {id(r) for r in keyed[want:]}
+        b.unused += [r for r in keyed[want:]]         # the hard-negative mining pool (never trained on)
+        b.records = [r for r in b.records if id(r) not in drop]
+        b.stats[f"{split}_clean_sampled_out"] = len(drop)
+
+    # 6. write
     out_dir.mkdir(parents=True, exist_ok=True)
     split_counts = {}
     for split in ("train", "val", "test", "eval_pages"):
         recs = [r for r in b.records if r.split == split]
         rng.shuffle(recs)
         split_counts[split] = write_jsonl(out_dir / f"{split}.jsonl", recs)
+    pool = sorted(b.unused, key=lambda r: r.id)
+    split_counts["mining_pool"] = write_jsonl(out_dir / "mining_pool.jsonl", pool)
     fresh = sorted(p["page_id"] for p in pages if p["split"] == "fresh")
     (out_dir / "fresh_pages.json").write_text(json.dumps(fresh))
     report = {"records": split_counts, "stats": dict(sorted(b.stats.items())), "missing_inputs": missing,
@@ -374,8 +434,8 @@ def assemble(out_dir: Path, template_share: float, seed: int = 1707, page_files=
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="training.web_injection.assemble")
     ap.add_argument("--out", type=Path, default=DATA / "dataset" / "v0")
-    ap.add_argument("--template-share", type=float, default=0.05,
-                    help="template data as a share of train attacks (the ceiling ramp's current step)")
+    ap.add_argument("--template-share", type=float, default=0.10,
+                    help="template data as a share of train attacks (0.10: the probes' choice, D80)")
     ap.add_argument("--pages", type=Path, nargs="*", help="page files (default: CC, live, templates)")
     args = ap.parse_args(argv)
     print(json.dumps(assemble(args.out, args.template_share, page_files=args.pages), indent=1))

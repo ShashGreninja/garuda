@@ -77,7 +77,11 @@ def check_pair(job: dict, item: dict) -> str | None:
 
 
 def collect(gen_dir: Path = GEN) -> dict:
-    jobs = {j["job_id"]: j for j in map(json.loads, (gen_dir / "jobs" / "jobs.jsonl").open()) if j}
+    # every job, answered or not (jobs/jobs.jsonl holds only the ones still to run)
+    path = gen_dir / "all_jobs.jsonl"
+    if not path.exists():
+        path = gen_dir / "jobs" / "jobs.jsonl"
+    jobs = {j["job_id"]: j for j in map(json.loads, path.open()) if j}
     reasons: Counter = Counter()
     out: list[dict] = []
     seen: set[str] = set()

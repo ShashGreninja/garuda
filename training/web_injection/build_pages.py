@@ -1,6 +1,6 @@
 """Raw pages -> clean page set with splits (steps 5, 6 and 8).
 
-    uv run python -m training.web_injection.build_pages [--raw data/cc/raw] [--out data/pages]
+    uv run python -m training.web_injection.build_pages [--raw data/cc/raw data/live/raw] [--out data/pages]
 
 For every raw page (cc.py's `<category>.jsonl.gz`, or the live crawl's, same format):
   1. render to model lines with `preprocess.page_from_html` (plain mode; the live crawl passes
@@ -73,8 +73,10 @@ def _render(item: tuple[dict, str]) -> dict:
     return {**out, "lines": texts, "tags": tags}
 
 
-def read_raw(raw_dir: Path):
-    for p in sorted(raw_dir.glob("*.jsonl.gz")):
+def read_raw(raw_dirs):
+    """Records from every part file under each raw folder (a single folder is accepted too)."""
+    raw_dirs = [raw_dirs] if isinstance(raw_dirs, (str, Path)) else list(raw_dirs)
+    for p in sorted(p for d in raw_dirs for p in Path(d).glob("*.jsonl.gz")):
         try:
             with gzip.open(p, "rt", encoding="utf-8") as f:
                 for line in f:
@@ -84,8 +86,15 @@ def read_raw(raw_dir: Path):
             print(f"warning: {p.name} ends early (an interrupted fetch); the rest of it is skipped", file=sys.stderr)
 
 
-def build(raw_dir: Path, out_dir: Path, *, mode: str = "plain", source: str = "commoncrawl",
+LIVE = ("live", "live-crawl")             # source and licence of pages from the live crawl
+
+
+def build(raw_dir, out_dir: Path, *, mode: str = "plain", source: str = "commoncrawl",
           licence: str = "cc-terms", workers: int = 8, seed: int = 1707) -> dict:
+    """`raw_dir` may be several folders: they are built together, so near-duplicates across them
+    are found and splits are assigned once (two separate builds put 235 live pages in a different
+    split from their site's Common Crawl pages, 2026-11-30). Records from the live crawl
+    (crawl == "live") keep source "live" and licence "live-crawl"."""
     drops: Counter = Counter()
     pages: dict[str, dict] = {}
     with ProcessPoolExecutor(workers) as pool:
@@ -121,7 +130,8 @@ def build(raw_dir: Path, out_dir: Path, *, mode: str = "plain", source: str = "c
     by_cat: Counter = Counter()
     with gzip.open(out_dir / "pages.jsonl.gz", "wt", encoding="utf-8") as f:
         for p in sorted(keep.values(), key=lambda x: x["page_id"]):
-            p.update(split=split_of[p["page_id"]], source=source, licence=licence)
+            src, lic = LIVE if p.get("crawl") == "live" else (source, licence)
+            p.update(split=split_of[p["page_id"]], source=src, licence=lic)
             f.write(json.dumps(p, ensure_ascii=False) + "\n")
             by_split[p["split"]] += 1
             by_cat[p["category"]] += 1
@@ -133,7 +143,8 @@ def build(raw_dir: Path, out_dir: Path, *, mode: str = "plain", source: str = "c
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="training.web_injection.build_pages")
-    ap.add_argument("--raw", type=Path, default=DATA / "cc" / "raw")
+    ap.add_argument("--raw", type=Path, nargs="+", default=[DATA / "cc" / "raw", DATA / "live" / "raw"],
+                    help="raw folders, built together (default: Common Crawl and the live crawl)")
     ap.add_argument("--out", type=Path, default=DATA / "pages")
     ap.add_argument("--mode", choices=["plain", "browser"], default="plain")
     ap.add_argument("--source", default="commoncrawl")

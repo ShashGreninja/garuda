@@ -200,3 +200,16 @@ def test_seed_lists_are_consistent():
     hosts = [ln.strip() for ln in (seeds / "crypto_domains.txt").read_text().splitlines()
              if ln.strip() and not ln.strip().startswith("#")]
     assert len(hosts) == len(set(hosts)) and all(" " not in h and "/" not in h for h in hosts)
+
+
+# --- vocabulary pruning ---------------------------------------------------------------------
+
+def test_build_remap_keeps_seen_and_forced_ids_and_sends_the_rest_to_unk():
+    import numpy as np
+    from training.web_injection.prune_vocab import build_remap, embedding_key
+    seen = np.array([0, 5, 0, 2, 0, 0, 1])
+    kept, remap = build_remap(seen, keep={0, 4}, unk_id=0)
+    assert list(kept) == [0, 1, 3, 4, 6]
+    assert list(remap) == [0, 1, 0, 2, 3, 0, 4]          # IDs 2 and 5 were never seen -> [UNK]'s new ID
+    w = {"emb": np.zeros((7, 3)), "other": np.zeros((3, 3))}
+    assert embedding_key(w, 7) == "emb"
