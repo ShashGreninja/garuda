@@ -1,19 +1,25 @@
 //! tier: e2e
-//! blocks: FE-AGENT, FE-WALLET, FE-SANDBOX, PL-SERVE, PL-GATE, PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND
-//! The external-agent path end to end (docs/TESTING.md): an agent's `submit_script` through
-//! the real MCP server process, the wallet's agent socket and event loop, the sandboxed
-//! `python -I -m pipeline.serve` child, the `policy-engine` daemon binary, `cast` and anvil.
-//! Only the screen isn't drawn: the test presses the user's keys through the wallet's own
-//! handlers. No model runs on this path: the agent writes the script (pipeline D75).
+//! blocks: FE-AGENT, FE-WALLET, FE-SANDBOX, PL-SERVE, PL-CORE, PL-ORCH, PL-GATE, PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND
+//! Both user paths end to end (docs/TESTING.md), through the wallet's event loop, the
+//! sandboxed `python -I -m pipeline.serve` child, the `policy-engine` daemon binary, `cast` and
+//! anvil. Only the screen isn't drawn: the test presses the user's keys through the wallet's
+//! own handlers.
+//! - The external agent: its `submit_script` through the real MCP server process and the
+//!   wallet's agent socket. No model runs on this path (pipeline D75).
+//! - Typed text: the Planner is the wallet's `custom` provider, pointed at a fake
+//!   OpenAI-compatible server in this test that answers with scripted plans. The pipeline's
+//!   real model client, masking and schema check run; nothing in the pipeline is test-only.
 //!
 //! Needs anvil and cast (as `engine/tests/daemon.rs`), the repo's `.venv` (`uv sync`) and
 //! Landlock, and port 8545 free (the engine's pinned anvil URL); without the last three it is skipped, unless `TEST_REQUIRE_TOOLS=1` (CI).
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -331,7 +337,84 @@ struct Wallet {
     _guard: agent::Guard,
 }
 
-fn start_wallet(chain: &Chain) -> Wallet {
+/// One chain at a time: the engine pins anvil to port 8545.
+static ONE_CHAIN: Mutex<()> = Mutex::new(());
+
+/// A fake OpenAI-compatible model on 127.0.0.1: each chat completion gets the next queued
+/// reply (a 500 when none is queued); every request body is kept.
+struct FakeModel {
+    url: String,
+    replies: Arc<Mutex<VecDeque<String>>>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeModel {
+    fn start() -> FakeModel {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let replies = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (q, s) = (replies.clone(), seen.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; len];
+                if std::io::Read::read_exact(&mut r, &mut body).is_err() {
+                    continue;
+                }
+                s.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&body).into_owned());
+                let (status, out) = match q.lock().unwrap().pop_front() {
+                    Some(content) => (
+                        "200 OK",
+                        json!({
+                            "id": "e2e", "object": "chat.completion", "created": 0, "model": "scripted",
+                            "choices": [{"index": 0, "finish_reason": "stop",
+                                         "message": {"role": "assistant", "content": content}}],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                        }),
+                    ),
+                    None => (
+                        "500 Internal Server Error",
+                        json!({"error": {"message": "no scripted reply"}}),
+                    ),
+                };
+                let out = out.to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                    out.len()
+                );
+            }
+        });
+        FakeModel { url, replies, seen }
+    }
+
+    /// Queues the Planner's next answer: a program.
+    fn plan(&self, script: &str) {
+        let p = json!({"kind": "program", "reply": "doing it", "script": script, "schemas": null});
+        self.replies.lock().unwrap().push_back(p.to_string());
+    }
+
+    fn calls(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+}
+
+fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
     let stream = UnixStream::connect(&chain.socket).unwrap();
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone().unwrap();
@@ -353,10 +436,22 @@ fn start_wallet(chain: &Chain) -> Wallet {
     })
     .unwrap();
     app.agent_path = Some(agent_socket.clone());
-    // Models picked (the local default): nothing calls them on the agent path.
+    // Models picked: the fake one, or the local default, which nothing calls on the agent path.
     app.models.dir = Some(chain.home.join("config"));
     std::fs::create_dir_all(chain.home.join("config")).unwrap();
     app.models.saved = true;
+    if let Some(fake) = planner {
+        app.models.models.planner = models::Role {
+            provider: "custom".into(),
+            model: "scripted".into(),
+            url: fake.url.clone(),
+        };
+        app.models.models.runnable(0, None).unwrap();
+        app.config =
+            app.models
+                .models
+                .to_config(app.models.dir.as_deref(), "medium", &json!("savings"));
+    }
     app.hello();
     let mut w = Wallet {
         app,
@@ -400,6 +495,25 @@ impl Wallet {
         }
     }
 
+    /// Types `text` into the prompt box and presses Enter, as the user would.
+    fn say(&mut self, text: &str) {
+        for c in text.chars() {
+            self.app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        self.app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(
+            self.app.thinking,
+            "the wallet sent no turn: {:#?}",
+            self.app.log
+        );
+    }
+
+    fn settled(&mut self, what: &str) {
+        self.pump_until(what, |a| {
+            !a.thinking && a.turn.is_none() && a.modal.is_none() && a.pending.is_empty()
+        });
+    }
+
     fn engine_prompt(&self) -> Option<&Prompt> {
         self.app.modal.as_ref().map(|m| &m.prompt)
     }
@@ -429,6 +543,11 @@ impl Wallet {
 }
 
 fn ready_to_run() -> bool {
+    // Anvil from the other e2e test may still be letting go of the port.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::net::TcpListener::bind("127.0.0.1:8545").is_err() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let python = repo().join(".venv/bin/python");
     let why = if std::net::TcpListener::bind("127.0.0.1:8545").is_err() {
         "something already listens on 127.0.0.1:8545, where the engine expects anvil (a demo?)"
@@ -451,14 +570,15 @@ const PAY_ALICE: &str = r#"pay(payees=["alice"], amounts=["0.01"])"#;
 
 #[test]
 fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
+    let _one = ONE_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
     if !ready_to_run() {
         return;
     }
-    let home = std::env::temp_dir().join(format!("wallet-e2e-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("wallet-e2e-agent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let chain = start_chain(&home);
-    let mut w = start_wallet(&chain);
+    let mut w = start_wallet(&chain, None);
     let alice_before = wei(&chain.url, ALICE);
 
     // 1. A new agent: the user is asked, says yes, approves the card with the keystore
@@ -542,4 +662,93 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
     });
     assert!(w.app.modal.is_none());
     assert_eq!(wei(&chain.url, ALICE), alice);
+}
+
+#[test]
+fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
+    let _one = ONE_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if !ready_to_run() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("wallet-e2e-typed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let chain = start_chain(&home);
+    let model = FakeModel::start();
+    let mut w = start_wallet(&chain, Some(&model));
+
+    // 1. "send 0.01 eth to alice": the Planner's plan becomes one card; the user approves it
+    //    with the keystore password and the payment is mined.
+    let alice = wei(&chain.url, ALICE);
+    model.plan(PAY_ALICE);
+    w.say("send 0.01 eth to alice");
+    w.pump_until("the approval card", |a| {
+        matches!(
+            a.modal.as_ref().map(|m| &m.prompt),
+            Some(Prompt::Approve { .. })
+        )
+    });
+    w.type_secret(KEYSTORE_PASSWORD);
+    w.settled("the payment");
+    assert_eq!(wei(&chain.url, ALICE) - alice, 10_000_000_000_000_000);
+    assert_eq!(model.calls(), 1);
+
+    // 2. A typed address reaches the model only as <ADDR_1> and comes back as the address:
+    //    the card is for alice's address. The user declines it; nothing is mined.
+    let alice = wei(&chain.url, ALICE);
+    model.plan(r#"pay(payees=["<ADDR_1>"], amounts=["0.01"])"#);
+    w.say(&format!("send 0.01 eth to {ALICE}"));
+    w.pump_until("the engine's question", |a| a.modal.is_some());
+    let card = format!("{:?}", w.engine_prompt());
+    assert!(
+        card.to_lowercase().contains(&ALICE.to_lowercase()),
+        "{card}"
+    );
+    w.app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+    w.settled("the declined card");
+    assert_eq!(wei(&chain.url, ALICE), alice);
+
+    // 3. An address only the model wrote: the gate refuses it; no card, nothing mined.
+    let stranger = wei(&chain.url, STRANGER);
+    model.plan(&format!(r#"pay(payees=["{STRANGER}"], amounts=["0.01"])"#));
+    w.say("pay my landlord 0.01");
+    w.settled("the refusal");
+    assert!(
+        w.app
+            .log
+            .iter()
+            .any(|(who, t)| matches!(who, Who::Error) && t.contains("E_UNGROUNDED")),
+        "{:#?}",
+        w.app.log
+    );
+    assert_eq!(wei(&chain.url, STRANGER), stranger);
+
+    // 4. A read: the engine's answer is shown, and it never goes back to a model.
+    model.plan(r#"status(sections=["wallets"])"#);
+    let before = (model.calls(), w.app.log.len());
+    w.say("what's in my wallets");
+    w.settled("the status answer");
+    assert_eq!(
+        model.calls(),
+        before.0 + 1,
+        "one Planner call, no second one with the result"
+    );
+    assert!(
+        w.app.log[before.1..]
+            .iter()
+            .any(|(_, t)| t.contains("savings")),
+        "{:#?}",
+        w.app.log
+    );
+
+    // The model never saw the address the user typed.
+    let seen = model.seen.lock().unwrap().join("\n").to_lowercase();
+    assert!(
+        !seen.contains(&ALICE.to_lowercase()[2..]),
+        "alice's address reached the model"
+    );
+    assert!(
+        seen.contains("addr_1"),
+        "the typed address was masked as <ADDR_1>"
+    );
 }

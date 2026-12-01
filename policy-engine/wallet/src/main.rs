@@ -254,7 +254,7 @@ enum Kind {
     Relay(u64, String),
     /// Onboarding's `query context`, for its example prompts.
     Examples,
-    /// A strike sent to the engine (D138): its answer isn't shown.
+    /// A strike sent to the engine (D141): its answer isn't shown.
     Strike,
 }
 
@@ -355,7 +355,7 @@ struct Modal {
     pick: usize,
     /// `Mode`: save the pick as the default (the engine asks for the policy password).
     remember: bool,
-    /// `Approve` on a card that offers a speed (D136): the picked one, an index into
+    /// `Approve` on a card that offers a speed (D139): the picked one, an index into
     /// `engine_proto::SPEEDS`, and whether Tab moved the keyboard onto the speed chips.
     speed: usize,
     speed_focus: bool,
@@ -1135,7 +1135,7 @@ impl App {
             MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
             MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
             MouseEventKind::Down(MouseButton::Left) => {
-                // A speed chip on the card (D136) takes the click before anything else.
+                // A speed chip on the card (D139) takes the click before anything else.
                 let hit = (self.chips.borrow().iter())
                     .find(|(r, _)| r.contains(Position::new(m.column, m.row)))
                     .map(|(_, i)| *i);
@@ -1670,7 +1670,7 @@ impl App {
     /// flags the session (`guard`), which only adds warnings: the engine decides as before.
     fn strike(&mut self, why: String) {
         let now = Instant::now();
-        // The engine keeps the strikes too, so a flag outlives this session (D138).
+        // The engine keeps the strikes too, so a flag outlives this session (D141).
         let reason = why.clone();
         self.send(Kind::Strike, |id| ToEngine::Strike { id, why: reason });
         let flags = self.strikes.add(now);
@@ -2570,7 +2570,7 @@ impl App {
                 "error (pipeline not running)",
             );
         }
-        // The agent's words get the same prompt guard as typed words, strike included (D138).
+        // The agent's words get the same prompt guard as typed words, strike included (D141).
         if let Some(why) = guard::check(&plan.user_text) {
             self.strike(format!(
                 "A request from your agent {why}, so it was not run."
@@ -2714,7 +2714,7 @@ impl App {
                 flagged,
                 ..
             } => {
-                // The engine remembers a flag across sessions (D138), and `/unflag` clears it
+                // The engine remembers a flag across sessions (D141), and `/unflag` clears it
                 // there, so its word wins either way.
                 if !flagged && self.strikes.flagged {
                     self.strikes = guard::Strikes::default();
@@ -2760,7 +2760,7 @@ impl App {
                              Turn it on: watchdog on",
                         );
                     }
-                    // A retired payee's mandate that still pays: its cancel card, once (D137).
+                    // A retired payee's mandate that still pays: its cancel card, once (D140).
                     for m in cancel_due {
                         self.say(
                             Who::Warn,
@@ -2888,7 +2888,7 @@ impl App {
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
         self.keystores.remove(&re);
-        // A strike's answer isn't shown: the warning was already said (D138).
+        // A strike's answer isn't shown: the warning was already said (D141).
         if let Some(Kind::Strike) = kind {
             return;
         }
@@ -3846,7 +3846,7 @@ impl App {
                 let retiring = reason == RETIRING_REASON;
                 let mut l = Vec::new();
                 if retiring {
-                    // A refusal first, in large type; the way through is the small line (D137).
+                    // A refusal first, in large type; the way through is the small line (D140).
                     l.push(Line::styled(
                         "  ⛔ PAYMENT NOT ACCEPTED  ",
                         Style::new()
@@ -4424,12 +4424,12 @@ fn shown(request: &Value) -> String {
     r.to_string()
 }
 
-/// The engine's password reason when a retiring payee is paid by name (D137;
+/// The engine's password reason when a retiring payee is paid by name (D140;
 /// `daemon::pay::RETIRING_REASON`): drawn as a refusal with a way through.
 const RETIRING_REASON: &str = "a payee is retiring";
 
 /// The speeds as the card shows them, in `engine_proto::SPEEDS` order, with what each does
-/// (D136; the engine's `autopay::Speed` holds the numbers).
+/// (D139; the engine's `autopay::Speed` holds the numbers).
 const SPEED_LABELS: [&str; 3] = ["Economy", "Normal", "Express"];
 const SPEED_HELP: [&str; 3] = [
     "re-sends a stuck run every 30 min, up to 2x the first fee",
@@ -5364,7 +5364,7 @@ fn show_contacts(payees: &Value, caps: &Value) -> (Who, String) {
     tab("Contacts", header, rows, "No saved contacts.")
 }
 
-/// Retired contacts (D137): kept so a payment to their address is flagged, never paid by name.
+/// Retired contacts (D140): kept so a payment to their address is flagged, never paid by name.
 fn show_retired(retired: &Value) -> (Who, String) {
     let rows = (retired.as_array().into_iter().flatten())
         .map(|p| {
@@ -5431,7 +5431,7 @@ fn show_log(rows: &Value, limit: Option<usize>) -> Vec<(Who, String)> {
                 fmt::eth_text(r["amountDisplay"].as_str().unwrap_or("-")),
                 gas,
                 total,
-                // Pending for minutes, watchdog on or off (D139).
+                // Pending for minutes, watchdog on or off (D142).
                 if r["stuck"].as_bool() == Some(true) {
                     "⚠ stuck".into()
                 } else {

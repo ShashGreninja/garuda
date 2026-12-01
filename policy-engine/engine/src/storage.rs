@@ -2094,7 +2094,7 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
-    /// How many cycles of a mandate were collected or paid (D137).
+    /// How many cycles of a mandate were collected or paid (D140).
     pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 \

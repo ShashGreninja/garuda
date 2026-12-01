@@ -13,7 +13,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME` and `TMPDIR` (both the session dir below), and the variables in section 6 |
 | Sandbox | Landlock applied by the wallet before `exec` (section 6). The child calls `prctl(PR_SET_DUMPABLE, 0)` as its first statement, so no other process of the user can attach to it |
 | Session dir | The wallet makes a private `0700` temp dir per run and passes it as `TMPDIR`. Attached files are copied into it before `attach` names them; it is the only place the child may write |
-| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so and restarts it on the next message (policy engine D137); the message it was working on is not re-run |
+| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so and restarts it on the next message (policy engine D110); the message it was working on is not re-run |
 | stderr | Logs only. The wallet writes it to `$TMPDIR/pipeline.log`, never to the screen |
 | Order | One `turn`, `attach`, `ping` or `config` at a time. The wallet sends the next only after the current one's final answer (`reply`, `attached`, `pong`, `ok` or `error`) |
 

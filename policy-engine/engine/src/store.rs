@@ -56,7 +56,7 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
-    /// Being retired while a mandate still pays it (D137): its name can't be paid without the
+    /// Being retired while a mandate still pays it (D140): its name can't be paid without the
     /// policy password, and it moves to `Data::retired` once its mandates are done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retiring: Option<Retiring>,
@@ -64,7 +64,7 @@ pub struct Payee {
 
 /// A live mandate needs no more than this many payments to finish: a payee retired with
 /// fewer left waits for them all; one with more retires after the next and the user is asked
-/// to cancel the mandate (D137).
+/// to cancel the mandate (D140).
 pub const RETIRE_WAIT_CYCLES: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,7 +89,7 @@ pub struct RetiringMandate {
 }
 
 /// A payee the user removed. Kept, never deleted, so a payment to its address is flagged on
-/// the card (D137). Its name can be saved again, for another address.
+/// the card (D140). Its name can be saved again, for another address.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RetiredPayee {
@@ -101,7 +101,7 @@ pub struct RetiredPayee {
 }
 
 /// A mandate of a retired payee the user still has to cancel: the wallet shows its cancel
-/// card when it next connects (D137). Dropped once the mandate is no longer live.
+/// card when it next connects (D140). Dropped once the mandate is no longer live.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CancelDue {
@@ -162,7 +162,7 @@ pub struct Data {
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
-    /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
+    /// `preferences` `speedup_limit` (D142): `economy`, `normal` or `express`, the most a
     /// speed-up or cancel may raise the max fee (2x, 4x or 8x the first send's). Absent is
     /// normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,10 +178,10 @@ pub struct Data {
     /// user (`setup-engine-user.sh`), never over the socket.
     #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
     pub access_mode: AccessMode,
-    /// Payees the user removed, oldest first (D137).
+    /// Payees the user removed, oldest first (D140).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<RetiredPayee>,
-    /// Mandates of retired payees waiting for the user's cancel (D137).
+    /// Mandates of retired payees waiting for the user's cancel (D140).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cancel_due: Vec<CancelDue>,
 }
@@ -255,17 +255,17 @@ impl Data {
         self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
     }
 
-    /// The latest retired payee with this address (D137).
+    /// The latest retired payee with this address (D140).
     pub fn retired_by_address(&self, address: Address) -> Option<&RetiredPayee> {
         self.retired.iter().rev().find(|p| p.address == address)
     }
 
-    /// The latest retired payee with this name (D137).
+    /// The latest retired payee with this name (D140).
     pub fn retired_by_name(&self, name: &str) -> Option<&RetiredPayee> {
         self.retired.iter().rev().find(|p| p.name == name)
     }
 
-    /// Moves the payee called `name` to `retired` (D137). None when there is none.
+    /// Moves the payee called `name` to `retired` (D140). None when there is none.
     pub fn retire(&mut self, name: &str, now: u64) -> Option<RetiredPayee> {
         let i = self.payees.iter().position(|p| p.name == name)?;
         let p = self.payees.remove(i);

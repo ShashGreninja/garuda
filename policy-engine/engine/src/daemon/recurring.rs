@@ -303,7 +303,7 @@ pub(super) fn send_all(
                 ));
             }
             watch::Waited::Unknown(why) => {
-                // With the watchdog off, why it isn't mined (D139).
+                // With the watchdog off, why it isn't mined (D142).
                 let why = why.map_or_else(String::new, |w| {
                     format!(". The watchdog is off, so you weren't asked: {w}")
                 });
@@ -443,7 +443,7 @@ pub fn create(
         tags: Vec::new(),
     };
     let (mut txs, ens_lines, retiring) = pay::resolve_all(&as_pay, &payer, &store, net)?;
-    // A retiring payee gets no new mandate (D137).
+    // A retiring payee gets no new mandate (D140).
     if let Some(why) = retiring.first() {
         return Err(stop("payee_retiring", why.clone()));
     }

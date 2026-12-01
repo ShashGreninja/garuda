@@ -71,6 +71,7 @@ The extension's JavaScript tests use Node's built-in runner, with no npm package
 
 | When | Read |
 |---|---|
+| Changing code: which tests to add, tag and run per commit and per PR | `.agents/skills/testing/SKILL.md` |
 | Committing or pushing | `.agents/skills/commit-and-push/SKILL.md` |
 | Opening a PR (only to request a merge) | `.agents/skills/create-pr/SKILL.md` |
 | Reviewing or merging a PR | `.agents/skills/merge-pr/SKILL.md` |

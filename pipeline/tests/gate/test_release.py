@@ -8,7 +8,7 @@ from hypothesis import given, settings, strategies as st
 
 from pipeline.core.errors import PipelineError
 from pipeline.core.security.vault import Vault
-from pipeline.gate.release import Gate, GateInput, typed_amounts
+from pipeline.gate.release import Gate, GateInput, _unmask, typed_amounts, typed_word
 from pipeline.interpreter.job import run_job
 from pipeline.interpreter.runtime import Deps
 from pipeline.interpreter.values import DocRef
@@ -69,6 +69,7 @@ def test_simple_pay_is_released_with_envelope_and_meta():
     assert r["intent"] == "pay" and r["payer"] == "savings" and r["payees"] == ["alice"] and r["amounts"] == ["0.01"]
     assert isinstance(r["requested_at"], int)
     assert r["meta"]["105"] == "pay alice 0.01 eth for rent" and r["meta"]["106"].startswith("pay(")
+    assert not {"200", "201", "202"} & set(r["meta"])   # part numbers are only for several requests
 
 
 def test_typed_address_token_is_unmasked():
@@ -80,7 +81,26 @@ def test_typed_address_token_is_unmasked():
 def test_invented_raw_address_is_refused():
     with pytest.raises(PipelineError) as e:
         release(f'pay(payees=["{A1}"], amounts=["0.2"])', "send 0.2 eth to my friend")
+    assert e.value.code == "E_UNGROUNDED" and "an address" in e.value.message
+
+
+def test_an_unknown_token_is_never_grounded_or_unmasked():
+    # The interpreter already refuses a token in typed fields; the gate must not rely on that.
+    vault = Vault()
+    known = vault.mask(TYPED)
+    g = GateInput(result={}, vault=vault, user_texts=["cancel <ADDR_7>"], wallets=[], default_payer=None,
+                  requested_at=0, prompt="", script="", model="")
+    with pytest.raises(PipelineError) as e:
+        Gate(ScriptedUI())._check_literal("target", "typed", "<ADDR_9>", g, set(), [])
     assert e.value.code == "E_UNGROUNDED"
+    Gate(ScriptedUI())._check_literal("target", "typed", known, g, set(), [])   # a token the user typed
+    assert _unmask("<ADDR_9>", vault) == "<ADDR_9>" and _unmask(" <ADDR_9> ", vault) == " <ADDR_9> "
+    assert _unmask(f"to {known} and <ADDR_9>", vault) == f"to {TYPED} and <ADDR_9>"
+
+
+def test_typed_word_never_grounds_an_empty_value():
+    assert not typed_word("", ["pay alice 1"]) and not typed_word("  ", ["pay alice 1"])
+    assert typed_word("Alice", ["pay alice 1"]) and not typed_word("ali", ["pay alice 1"])
 
 
 def test_unknown_token_is_refused():

@@ -35,7 +35,7 @@ pub enum Row {
     Batch,
     Recurring,
     Watchdog,
-    /// How far a speed-up or cancel may raise the fee (D139).
+    /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
     Reads,
     /// Of the Planner (0, P-LLM) or the Extractor (1, Q-LLM).

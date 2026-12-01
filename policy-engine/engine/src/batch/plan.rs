@@ -1,13 +1,8 @@
-//! f020202. Decides whether, when and which recurring payments to batch. Pure: no chain, no
-//! prompts. Every number is gas units from a measured [`GasProfile`].
-//!
-//! Over the whole schedule (every remaining cycle of every mandate) it prices:
-//! - **plain**: one ordinary transfer per payment;
-//! - **recurring**: one deployed contract per mandate, called once per cycle;
-//! - **BatchPayer** and **EIP-7702**: one-time setup, then per execution day the payments
-//!   worth batching go in as few transactions as the limits allow, and the rest go plain.
-//!
-//! Batching is recommended only when it beats the cheaper of plain and recurring.
+//! f020202. What a batch must fit: the per-transaction gas and calldata limits from a measured
+//! [`GasProfile`], the calldata length of `pay(address[],uint256[])`, the batch mode, and the
+//! chain facts about a payee read before batching. Pure: no chain, no prompts. Which payments of
+//! a multi-payee `pay` share a batch is decided in `multi::plan`; `daemon::autopay` uses the
+//! limits for recurring runs.
 
 use alloy_primitives::Address;
 

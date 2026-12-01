@@ -10,7 +10,7 @@ Every automated test has exactly one **tier** (unit, integration or e2e). `regre
 |---|---|---|
 | `unit` | It exercises one module. No child process, network, chain or external tool; fakes and in-memory doubles are fine | `gate/test_release.py`, `#[cfg(test)]` modules in `engine/src/` |
 | `integration` | It joins several modules, or one module with one real external piece: a child process, the real daemon binary, a fake HTTP server, anvil, tesseract, Chromium, forge. It stops short of the full user path | `flows/test_turns.py` (pipeline + fake engine), `engine/tests/daemon.rs` (daemon + anvil), `bridge/tests/native_camel.rs` |
-| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` → the daemon → anvil, ending in a mined transaction or an answered read. Only the screen may be left undrawn: the test presses the user's keys through the front end's own handlers | `wallet/src/e2e.rs`: an external agent through the real MCP server, the wallet's agent socket, the sandboxed pipeline, the daemon binary and anvil (no model runs on that path). The typed path still has none: it needs a scripted model |
+| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` → the daemon → anvil, ending in a mined transaction or an answered read. Only the screen may be left undrawn: the test presses the user's keys through the front end's own handlers | `wallet/src/e2e.rs`, both user paths through the sandboxed pipeline, the daemon binary and anvil: an external agent through the real MCP server and the wallet's agent socket (no model runs on that path), and typed text, with the Planner set to the wallet's `custom` provider pointed at a fake OpenAI-compatible server in the test that answers with scripted plans. The pipeline's own model client, masking and schema check run; nothing in the pipeline is test-only |
 | `regression` | It is pinned to a bug that happened, and names it: a DECISIONS id (`D63`, `pipeline D25`), an ISSUES id (`I48`), a pentest id (`BUG-04`) or a PR (`PR #78`). It must fail if the fix is reverted | `devtools/test_install.py` (pipeline D63) |
 | `live` | It needs a real model, a real testnet or the live indexer. Never in CI; run by hand before a PR when the change touches that path | `pipeline/tests/live/`, Rust `#[ignore]` tests |
 
@@ -65,7 +65,7 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 **Solidity and JavaScript.** The file starts with `// tier: <tier>`; a regression test has `// regression: <id>` on the line above it.
 
-**Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing.
+**Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing. A Rust `//! blocks:` line covers the whole file, so in-module tests in a shared file take its block: the agent-socket tests in `wallet/src/main.rs` are indexed under FE-WALLET, not FE-AGENT; the e2e file covers FE-AGENT.
 
 ## Running
 
@@ -83,6 +83,8 @@ CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` an
 
 ## Rules
 
+The per-commit and per-PR checklist that applies these rules is the `testing` skill (`.agents/skills/testing/SKILL.md`), which `commit-and-push`, `create-pr` and `adding-a-utility` point to.
+
 - A bug fix comes with a `regression` test that names the bug and fails without the fix.
 - A new function with logic gets a `unit` test. A new path between parts (a message, a child process, a chain call) gets an `integration` test.
 - A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.
@@ -95,7 +97,7 @@ CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` an
 - **Test pyramid.** Many fast unit tests, fewer integration tests, few e2e tests. Low tiers are fast and point at the broken line; high tiers prove the parts fit but are slow and flakier.
 - **Traceability matrix.** Block × tier in `docs/TEST-INDEX.md`, generated, so it cannot drift from the code.
 - **Coverage** (`pytest-cov`, `cargo-llvm-cov`). Shows code no test runs. Used to find gaps, never as a percentage target: a line can run without its result being checked.
-- **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below.
+- **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below ("Mutation testing and coverage").
 - **Property-based tests** (Hypothesis, proptest; forge fuzz). State an invariant and let the tool search for a counterexample. Used where hand-picked examples miss cases: parsers, money arithmetic, the gate.
 - **Regression pinning.** Every fixed bug keeps a test that names it.
 - **Contract tests.** Both sides of an interface agree: `catalog/test_contract.py` and `engine/test_real_engine.py` check pipeline output against the real Rust parser.
@@ -115,3 +117,57 @@ CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` an
 | `extension/` | no automated tests | |
 
 Some tests pass when their tool is missing instead of skipping (for example `daemon/sign.rs decrypts_a_foundry_keystore` and `batch/abi.rs add_mandates_calldata_matches_cast` without `cast`), so a green run doesn't prove they ran. Fixing that is part of the audit.
+
+### Mutation testing and coverage (2026-12-01)
+
+One-off runs, not in CI. Mutation testing is slow, so it was limited to the security-critical code.
+
+| Target | Tool | Mutants | Caught | Missed | Follow-up |
+|---|---|---|---|---|---|
+| `pipeline/gate/release.py` (PL-GATE) | `mutmut` 3, tests in `pipeline/tests/{gate,flows,catalog}` | 1342 | 985 | 357 | 146 of the missed ones only change message text. Of the rest, 15 loosened a real check (a document value in a condition, a malformed condition, an unknown `<ADDR_n>` token, an empty name, part numbers on a single request): `1c25d425` adds tests that catch all 15. The others change error details or are equivalent (same behaviour, for example a `continue` that can't be reached) |
+| `engine/src/caps.rs` (PE-POLICY) | `cargo-mutants` 27, `--lib` | 8 | 6 | 2 | Both were `>` → `>=` on the cap boundary: `724d09c6` adds `policy.rs a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over` |
+| `engine/src/policy.rs` (PE-POLICY), `daemon/sign.rs` (PE-SIGN) | `cargo-mutants` | not run | | | Skipped for time: each mutant rebuilds the engine. Next candidates |
+
+Python line coverage (`pytest-cov`, offline suite, 85.1% overall). Code run in a child process (the interpreter, `serve.py` under the wallet) isn't measured, so those files read lower than they are.
+
+| Block | Coverage | Block | Coverage |
+|---|---|---|---|
+| PL-QLLM | 96% | PL-PLLM | 91% |
+| PL-GATE | 94% | FE-AGENT | 85% |
+| PL-CAT | 92% | PL-SERVE | 84% |
+| PL-ORCH | 92% | PL-INT | 80% |
+| PL-CORE | 91% | PL-DEV | 79% |
+| | | PL-READ | 68% |
+
+Lowest files: `interpreter/__main__.py` 0% (child-process entry point only) and `readers/paste/terminal.py` 25%.
+
+Rust line coverage (`cargo llvm-cov --workspace`, offline tests, 87.3% overall; `bridge/` is its own workspace and was not measured). Child processes the tests start (the daemon, the wallet) are instrumented too, so they count.
+
+| File | Lines | Not run |
+|---|---|---|
+| `caps.rs`, `resolve.rs`, `daemon/tags.rs`, `multi/flow.rs`, `multi/send.rs` | 100% | |
+| `daemon/sign.rs` (PE-SIGN) | 95% | Error branches |
+| `policy.rs` (PE-POLICY) | 95% | Cedar schema, entity and request construction errors |
+| `password.rs` (PE-POLICY) | 79% | `create()` and `require_terminal()`: no test checks that the policy password can't be set without a terminal (needs a pty); rare pepper-file errors |
+| `batch/chain.rs`, `batch/state.rs` | 66%, 69% | Chain reads that need a live network |
+| `batch/calibrate.rs` | 0% | Gas calibration runs only against a real network (`network calibrate`) |
+| `engine/src/main.rs` | 0% | CLI entry point; tests call the library |
+
+To rerun, keeping the machine usable (each cargo-mutants job compiles on every core unless capped):
+
+```sh
+# Python: in a scratch worktree, add [tool.mutmut] to pyproject.toml with
+#   paths_to_mutate = ["pipeline/gate/release.py"]
+#   also_copy = ["pipeline/", "pipeline-outputs/", "schemas/", "policy-engine/proto/", "policy-engine/wallet/src/", "policy-engine/bridge/src/"]
+#   pytest_add_cli_args_test_selection = ["pipeline/tests/gate", "pipeline/tests/flows", "pipeline/tests/catalog"]
+nice -n 19 uv run --with 'mutmut>=3' mutmut run
+uv run --with 'mutmut>=3' mutmut results          # survivors only
+
+# Rust: TMPDIR off /tmp (the copies are large); input::tests::shared_examples reads ../pipeline-outputs
+cd policy-engine/engine && TMPDIR=~/.cache/mutants-tmp CARGO_BUILD_JOBS=4 nice -n 19 \
+  cargo mutants --gitignore=true -j 2 -f src/caps.rs -- --lib -- --skip input::tests::shared_examples
+
+# Coverage
+uv run --with pytest-cov pytest --cov=pipeline --cov-report=term-missing
+cd policy-engine && CARGO_BUILD_JOBS=6 nice -n 19 cargo llvm-cov --workspace --summary-only -- --test-threads=6   # about 4 min
+```

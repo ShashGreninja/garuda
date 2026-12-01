@@ -315,7 +315,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                     limit: MAX_ROWS as u32,
                     ..Default::default()
                 })?)?;
-            // Pending this long counts as stuck, watchdog on or off (D139).
+            // Pending this long counts as stuck, watchdog on or off (D142).
             let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
             for r in rows.as_array_mut().into_iter().flatten() {
                 let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
@@ -607,7 +607,7 @@ pub fn status(
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
     }
-    // Retired payees are kept (D137); the client shows them on request.
+    // Retired payees are kept (D140); the client shows them on request.
     if want("retired") {
         let retired: Vec<Value> = (data.retired.iter())
             .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
