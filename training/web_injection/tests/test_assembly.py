@@ -1,6 +1,8 @@
 """Offline tests for templates, insertion, assembly, quality checks and packaging."""
 from __future__ import annotations
 
+import pytest
+
 import gzip
 import json
 import random
@@ -10,6 +12,8 @@ import numpy as np
 from training.web_injection import assemble as asm
 from training.web_injection import package, quality, templates
 from training.web_injection.records import INJECTION, SAFE, read_jsonl
+
+pytestmark = pytest.mark.unit            # the tests that start processes or train are marked integration
 
 
 def words(t: str) -> int:

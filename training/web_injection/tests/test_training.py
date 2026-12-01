@@ -15,7 +15,8 @@ from pipeline.injection.model_dir import MODEL_DIR
 from training.web_injection import trainer
 from training.web_injection.model import LineChunkModel, pool_lines
 
-pytestmark = pytest.mark.skipif(not (MODEL_DIR / "tokenizer.json").exists(), reason="tokenizer files not installed")
+pytestmark = [pytest.mark.unit,           # the tests that train or export are marked integration
+              pytest.mark.skipif(not (MODEL_DIR / "tokenizer.json").exists(), reason="tokenizer files not installed")]
 
 
 def test_pool_lines_means_per_line():
@@ -72,6 +73,7 @@ def test_encoder_assigns_tokens_to_lines(tiny):
     assert it["label"] == 1 and it["line_labels"].tolist() == [0, 0, 1, 0]
 
 
+@pytest.mark.integration
 def test_train_score_and_probe_run_on_cpu(tiny, data, tmp_path):
     base = {**trainer.DEFAULTS, "base_dir": str(tiny), "data_dir": str(data), "batch_per_gpu": 4,
             "epochs": 1, "eval_every": 5, "seed": 3}
@@ -112,6 +114,7 @@ def test_encoder_without_remap_uses_tokenizer_ids(tmp_path):
     assert enc.remap is None and it["input_ids"][0] == enc.tok.cls_token_id
 
 
+@pytest.mark.integration
 def test_export_onnx_matches_pytorch(tiny, data, tmp_path):
     from training.web_injection import export
     base = {**trainer.DEFAULTS, "base_dir": str(tiny), "data_dir": str(data), "batch_per_gpu": 4,

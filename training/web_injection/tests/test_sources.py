@@ -1,6 +1,8 @@
 """Offline tests for the Common Crawl record parser, the page build and the attack pool."""
 from __future__ import annotations
 
+import pytest
+
 import gzip
 import json
 import random
@@ -8,6 +10,8 @@ import random
 from training.web_injection import build_pages
 from training.web_injection.attacks import PoolEntry, clean, looks_english, style_of
 from training.web_injection.cc import Candidate, _cap, charset_of, parse_warc_record
+
+pytestmark = pytest.mark.unit            # the tests that start processes or train are marked integration
 
 
 def _warc(http_headers: str, body: bytes) -> bytes:
@@ -46,6 +50,7 @@ def _raw_page(pid: str, url: str, body: str, category: str = "docs") -> dict:
                     f"<p>Third one.</p></main></body></html>"}
 
 
+@pytest.mark.integration
 def test_build_pages_filters_dedups_and_splits(tmp_path):
     raw = tmp_path / "raw"
     raw.mkdir()

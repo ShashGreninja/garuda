@@ -9,6 +9,8 @@ from training.web_injection.preprocess import domain_of, https_url, model_text, 
 from training.web_injection.records import INJECTION, SAFE, Record, read_jsonl, write_jsonl
 from training.web_injection.splits import PageMeta, assign_splits, check_leakage
 
+pytestmark = pytest.mark.unit            # the tests that start processes or train are marked integration
+
 
 def words(text: str) -> int:
     return len(text.split())

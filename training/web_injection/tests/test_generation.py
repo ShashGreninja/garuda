@@ -1,10 +1,14 @@
 """Offline tests for the generation jobs and the collector (no Kaggle, no model)."""
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from training.web_injection import gen_collect
 from training.web_injection.gen_jobs import build_jobs, load_spec
+
+pytestmark = pytest.mark.unit            # the tests that start processes or train are marked integration
 
 
 def test_jobs_cover_the_spec_and_mark_held_out_work():
@@ -89,7 +93,7 @@ def test_kernel_folders_get_their_generator_model_and_limit(monkeypatch, tmp_pat
             assert f"LIMIT = {limit} " in code
             meta = json.loads((tmp_path / "kernels" / name / "kernel-metadata.json").read_text())
             assert meta["id"].endswith(f"wi-generate-{name}") and meta["is_private"] == "true"
-            # the T4 x2 comes from `push --accelerator`; a machine_shape here kept jobs queued (I57)
+            # the T4 x2 comes from `push --accelerator`; a machine_shape here kept jobs queued (I61)
             assert meta["enable_gpu"] == "true" and "machine_shape" not in meta
 
 
