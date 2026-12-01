@@ -139,7 +139,19 @@ Python line coverage (`pytest-cov`, offline suite, 85.1% overall). Code run in a
 | PL-CORE | 91% | PL-DEV | 79% |
 | | | PL-READ | 68% |
 
-Lowest files: `interpreter/__main__.py` 0% (child-process entry point only) and `readers/paste/terminal.py` 25%. Rust coverage (`cargo llvm-cov`) was not run.
+Lowest files: `interpreter/__main__.py` 0% (child-process entry point only) and `readers/paste/terminal.py` 25%.
+
+Rust line coverage (`cargo llvm-cov --workspace`, offline tests, 87.3% overall; `bridge/` is its own workspace and was not measured). Child processes the tests start (the daemon, the wallet) are instrumented too, so they count.
+
+| File | Lines | Not run |
+|---|---|---|
+| `caps.rs`, `resolve.rs`, `daemon/tags.rs`, `multi/flow.rs`, `multi/send.rs` | 100% | |
+| `daemon/sign.rs` (PE-SIGN) | 95% | Error branches |
+| `policy.rs` (PE-POLICY) | 95% | Cedar schema, entity and request construction errors |
+| `password.rs` (PE-POLICY) | 79% | `create()` and `require_terminal()`: no test checks that the policy password can't be set without a terminal (needs a pty); rare pepper-file errors |
+| `batch/chain.rs`, `batch/state.rs` | 66%, 69% | Chain reads that need a live network |
+| `batch/calibrate.rs` | 0% | Gas calibration runs only against a real network (`network calibrate`) |
+| `engine/src/main.rs` | 0% | CLI entry point; tests call the library |
 
 To rerun, keeping the machine usable (each cargo-mutants job compiles on every core unless capped):
 
@@ -157,4 +169,5 @@ cd policy-engine/engine && TMPDIR=~/.cache/mutants-tmp CARGO_BUILD_JOBS=4 nice -
 
 # Coverage
 uv run --with pytest-cov pytest --cov=pipeline --cov-report=term-missing
+cd policy-engine && CARGO_BUILD_JOBS=6 nice -n 19 cargo llvm-cov --workspace --summary-only -- --test-threads=6   # about 4 min
 ```
