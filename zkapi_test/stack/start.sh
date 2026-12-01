@@ -86,6 +86,9 @@ else
     wait_for anvil 30 cast chain-id --rpc-url "$ANVIL_RPC_URL"
     [[ $(cast chain-id --rpc-url "$ANVIL_RPC_URL") == 31337 ]] || die "anvil is not on chain 31337"
 fi
+# Hold the base fee at 0.1 gwei: at anvil's natural 7 wei the zkAPI client's fee margin
+# is too small for its re-proved withdrawal and approvals fail (see basefee.sh).
+launch basefee "$STACK/basefee.sh"
 
 echo "2/6 server signing keys (fixed local seeds) and contracts"
 ZKAPI_PROOF_SETUP_DIR=$SETUP "$BIN/zkapi-walletd-anvil" signing-keys \

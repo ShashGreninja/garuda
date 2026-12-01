@@ -23,6 +23,7 @@ stop_pid() {
 
 stop_pid serverd
 stop_pid indexerd
+stop_pid basefee
 [[ -x $PROVIDER_RUN ]] && "$PROVIDER_RUN" stop
 # An anvil that start.sh reused (run/anvil.reused, e.g. demo.sh's) belongs to its owner: leave it.
 if [[ -f $RUN/anvil.reused ]]; then
