@@ -64,6 +64,15 @@ else
   echo "CPU-only PyTorch selected."
 fi
 
+# zkAPI: builds the client, its companion and the proof setup from the repo's zkapi-source
+# branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
+read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
+if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
+  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" \
+    "$HERE/install-zkapi-clientd.sh" "$REPO" ||
+    echo "zkAPI install failed; the rest of setup continues. Rerun policy-engine/scripts/install-zkapi-clientd.sh later." >&2
+fi
+
 if [[ $MODE != setgid ]]; then
   sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
     "$UV" sync --project "$REPO" --extra "$TORCH_EXTRA"

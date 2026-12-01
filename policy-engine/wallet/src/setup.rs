@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
+use serde_json::{Value, json};
 
 use crate::models::Models;
 use crate::{App, Who};
@@ -32,8 +33,24 @@ impl ModelState {
 
     /// Why the models can't run yet; Ok once both roles can.
     pub fn ready(&self) -> Result<(), String> {
+        self.ready_for_mode(false)
+    }
+
+    pub fn ready_for_mode(&self, zkapi: bool) -> Result<(), String> {
         if !self.saved {
             return Err("not picked yet".into());
+        }
+        if zkapi {
+            for role in 0..2 {
+                let model = self.models.role(role).unwrap_or(&self.models.planner);
+                if model.model.trim().is_empty() || model.model.chars().count() > 200 {
+                    return Err(format!(
+                        "{} model name is invalid",
+                        crate::models::ROLE_NAMES[role]
+                    ));
+                }
+            }
+            return Ok(());
         }
         for r in 0..2 {
             self.models.runnable(r, self.dir.as_deref())?;
@@ -43,6 +60,50 @@ impl ModelState {
 }
 
 impl App {
+    pub(crate) fn models_ready(&self) -> Result<(), String> {
+        self.models.ready_for_mode(self.zkapi_mode.enabled())
+    }
+
+    pub(crate) fn pipeline_config(&self) -> Value {
+        let safety = self.config["safety"].as_str().unwrap_or("medium");
+        let payer = self.config["default_payer"].clone();
+        let mut config = self
+            .models
+            .models
+            .to_config(self.models.dir.as_deref(), safety, &payer);
+        if self.zkapi_mode.enabled() {
+            // Keep provider settings on disk for normal mode, but do not pass their keys or
+            // endpoints to Python while the selected transport is zkAPI.
+            config["remote"] = json!({});
+            for role in ["pllm", "qllm"] {
+                let model = config[role]["primary"]["model"].clone();
+                config[role] = json!({
+                    "primary": {"backend": "local", "model": model},
+                    "fallback": null,
+                    "on_fail": "off",
+                });
+            }
+        }
+        let proxy_socket = self
+            .zkapi_proxy
+            .as_ref()
+            .map(|server| server.path().to_string_lossy().into_owned())
+            .or_else(|| {
+                self.session.as_ref().map(|session| {
+                    session
+                        .0
+                        .join("zkapi-proxy.sock")
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            });
+        config["inference"] = json!({
+            "mode": if self.zkapi_mode.enabled() { "zkapi" } else { "normal" },
+            "proxy_socket": if self.zkapi_mode.enabled() { proxy_socket } else { None },
+        });
+        config
+    }
+
     /// At startup: the saved settings (an MVP04 file is converted), else nothing until the
     /// user picks models in Preferences; the Getting started list on Home says so.
     pub(crate) fn models_start(&mut self, dir: Option<PathBuf>) {
@@ -89,22 +150,30 @@ impl App {
     /// The settings as `config`, to the child (started now if it can, restarted if it needs
     /// another port).
     pub(crate) fn send_models(&mut self) {
-        let safety = self.config["safety"]
-            .as_str()
-            .unwrap_or("medium")
-            .to_string();
-        let payer = self.config["default_payer"].clone();
-        let c = (self.models.models).to_config(self.models.dir.as_deref(), &safety, &payer);
+        let c = self.pipeline_config();
         self.set_config(c);
-        if self.models.ready().is_ok() && self.pipe_ready() {
+        if self.models_ready().is_ok() && self.pipe_ready() {
             self.maybe_start_onboarding();
         }
     }
 
     /// The status line's model part: red where a role goes remote.
     pub(crate) fn model_badge(&self) -> Vec<Span<'static>> {
-        if self.models.ready().is_err() {
+        if self.models_ready().is_err() {
             return vec![Span::raw(" · models: not set (F6)")];
+        }
+        if self.zkapi_mode.enabled() {
+            let mut out = vec![Span::raw(format!(
+                " · Planner: zkAPI {}",
+                self.models.models.planner.model
+            ))];
+            if let Some(extractor) = &self.models.models.extractor {
+                out.push(Span::raw(format!(
+                    " · Extractor: zkAPI {}",
+                    extractor.model
+                )));
+            }
+            return out;
         }
         (self.models.models.badge().into_iter())
             .map(|(text, remote)| {

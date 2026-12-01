@@ -13,6 +13,7 @@ let pendingN = 0;
 let sayN = 0;
 let workingOpen = true;
 let balances = [];
+let panelProtocol = null;
 const shows = new Map();
 const promptCards = new Map();
 
@@ -24,6 +25,7 @@ function connectWorker() {
     link = chrome.runtime.connect({ name: "panel" });
     link.onMessage.addListener((m) => {
         if (m.k === "snap") {
+            panelProtocol = m.protocol || 0;
             state = m.state;
             sess = m.sessions;
             renderAll(m.events);
@@ -40,6 +42,12 @@ function connectWorker() {
             onReadId(m);
         } else if (m.k === "read") {
             onReadDone(m);
+        } else if (m.k === "model_settings") {
+            onModelSettings(m);
+        } else if (m.k === "setup_action") {
+            onSetupAction(m);
+        } else if (m.k === "setup_progress") {
+            onSetupProgress(m);
         } else if (m.k === "toast") {
             toastMsg(m.text);
         }
@@ -52,9 +60,14 @@ function connectWorker() {
     });
 }
 
-function say(text, files) {
+function say(text, files, segments) {
     if (!link) return;
+    if (!routingPrefsLoaded) return toastMsg("Waiting for saved inference settings. Reopen the panel if settings failed to load.");
     const m = { t: "user_text", text, n: ++sayN };
+    m.safety = extensionPrefs.safety || "medium";
+    if (extensionPrefs.zkapi === true) m.t = "zk_turn";
+    if (extensionPrefs.fallbackModel) m.fallback_model = extensionPrefs.fallbackModel;
+    if (segments) m.segments = segments;
     const w = currentWallet();
     if (w) m.wallet = w;
     if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
@@ -133,6 +146,7 @@ function renderState() {
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
+    refreshSetupWallets();
 }
 
 /* ---------- network and provider switcher ---------- */
@@ -304,6 +318,7 @@ function showWelcome() {
 }
 
 function runAction(act) {
+    if (act.open) { openOverlay(act.open); return; }
     if (act.send) {
         if (chatBusy()) return toastMsg("Wait for the current request to finish.");
         say(act.send);
@@ -315,6 +330,7 @@ function runAction(act) {
 
 function fill(text, at) {
     ta.value = text;
+    resetOrigins(true);
     ta.focus();
     const c = at === undefined ? text.length : at;
     ta.setSelectionRange(c, c);
@@ -336,6 +352,7 @@ function apply(ev, replay) {
         if (!replay && pendingText !== null && (ev.n !== undefined ? ev.n === pendingN : pendingText === ev.text)) {
             pendingText = null;
             ta.value = "";
+            resetOrigins(true);
             attached = [];
             renderFiles();
             autosize();
@@ -386,7 +403,7 @@ function assistantMsg(text, isError) {
     acts.append(iconBtn("copy", "Copy", function () { copyText(text, this); }, 15));
     if (isError && lastUser) acts.append(iconBtn("retry", "Try again", () => {
         if (chatBusy()) return toastMsg("Wait for the current request to finish.");
-        say(lastUser);
+        say(lastUser, [], [{kind:"paste", text:lastUser}]);
     }, 15));
     body.append(acts);
     w.append(av, body);
@@ -486,7 +503,48 @@ function autosize() {
     ta.style.height = Math.min(ta.scrollHeight, 168) + "px";
     ta.style.overflowY = ta.scrollHeight > 168 ? "auto" : "hidden";
 }
-ta.addEventListener("input", autosize);
+// One marker per UTF-16 code unit, matching textarea selection offsets.
+let knownText = "", origins = [], beforeEdit;
+function resetOrigins(typed) {
+    knownText = ta.value;
+    origins = Array(knownText.length).fill(typed ? "typed" : "paste");
+    beforeEdit = null;
+}
+ta.addEventListener("beforeinput", () => {
+    if (knownText !== ta.value) resetOrigins(false);
+    beforeEdit = [ta.selectionStart, ta.selectionEnd];
+});
+ta.addEventListener("input", (event) => {
+    const next = ta.value;
+    let [start, end] = beforeEdit || [0, knownText.length];
+    const suffix = knownText.slice(end);
+    const count = next.length - start - suffix.length;
+    if (beforeEdit && count >= 0 && next.startsWith(knownText.slice(0, start)) && next.endsWith(suffix)) {
+        const kind = ["insertText","insertLineBreak"].includes(event.inputType) ? "typed" : "paste";
+        origins.splice(start, end - start, ...Array(count).fill(kind));
+        knownText = next;
+    } else if (beforeEdit && start === end && next.length < knownText.length && event.inputType.startsWith("delete")) {
+        const removed = knownText.length - next.length;
+        if (event.inputType.endsWith("Backward")) start -= removed;
+        if (start >= 0 && next === knownText.slice(0,start) + knownText.slice(start + removed)) {
+            origins.splice(start, removed);
+            knownText = next;
+        } else resetOrigins(false);
+    } else resetOrigins(false);
+    beforeEdit = null;
+    autosize();
+});
+function composerSegments(text) {
+    if (knownText !== ta.value) resetOrigins(false);
+    const offset = ta.value.length - ta.value.trimStart().length;
+    const segments = [];
+    for (let i = 0; i < text.length; i++) {
+        const kind = origins[offset + i] || "paste";
+        if (segments.at(-1)?.kind === kind) segments.at(-1).text += text[i];
+        else segments.push({kind, text:text[i]});
+    }
+    return segments.length <= 64 ? segments : [{kind:"paste", text}];
+}
 let taWidth = 0;
 new ResizeObserver(() => {
     if (ta.clientWidth === taWidth) return;
@@ -506,6 +564,7 @@ function remember(text) {
 }
 function recall(i) {
     ta.value = i < 0 ? histDraft : promptHist[i];
+    resetOrigins(false);
     histPos = i;
     autosize();
     ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -543,7 +602,7 @@ function submit() {
     pendingN = sayN + 1;
     remember(text);
     renderState();
-    say(text, attached);
+    say(text, attached, composerSegments(text));
     // The text stays in the box until the worker confirms it was sent; if not, it is still there.
     setTimeout(() => {
         if (pendingText === text) {
@@ -622,7 +681,7 @@ const CHIPS = [
     ["History", { send: "Show my last 10 payments" }],
     ["Request money", { fill: "Ask  to pay me  ETH", at: 4 }],
     ["Add payee", { fill: "Add payee  with address ", at: 10 }],
-    ["Commands", { send: "help" }],
+    ["Commands", { open: "Help" }],
 ];
 for (const [label, act] of CHIPS) {
     const b = el("button", "chip", label);
@@ -648,19 +707,18 @@ async function loadBalance() {
 /* ---------- the chosen wallet: shown on the front, the others in a dropdown ---------- */
 
 function walletNames() {
-    const fromBal = balances.map((b) => b.name);
-    return fromBal.length ? fromBal : (state.ready && state.ready.payers) || [];
+    return Array.isArray(state.ready?.payers) ? state.ready.payers : balances.map((b) => b.name);
 }
 
 function currentWallet() {
     const names = walletNames();
-    let pick = null;
-    try { pick = localStorage.getItem("wallet"); } catch { /* ignore */ }
+    const pick = extensionPrefs.wallet;
     return names.includes(pick) ? pick : names[0] || null;
 }
 
 function chooseWallet(name) {
-    try { localStorage.setItem("wallet", name); } catch { /* private window */ }
+    extensionPrefs.wallet = name;
+    chrome.storage.local.set({ extension_prefs: extensionPrefs }).catch(console.error);
     closeWalletPop();
     renderState();
     toastMsg(`Payments will come from ${short(name)} unless you name another wallet.`);
@@ -754,6 +812,6 @@ document.addEventListener("keydown", (e) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
 
-applyTheme(getTheme());
 autosize();
 connectWorker();
+loadExtensionPrefs();

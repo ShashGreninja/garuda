@@ -1078,31 +1078,42 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
-### D156. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+### D156. Wallet-side zkAPI mode is separate from model provider settings (MVP-zkapi-wallet-phase1) (2026-11-27)
+- **Choice:** the wallet stores an explicit zkAPI enabled flag in `~/.config/wallet/zkapi-mode.json`, separate from `models.json`. The Preferences card shows the mode and read-only availability of `zkapi-clientd`, `zkapi-walletd` and the required proof assets. Changing the flag does not start processes, configure a profile or change the pipeline's P-LLM/Q-LLM provider configuration.
+- **Proxy seam:** `wallet/src/zkapi_proxy.rs` defines a role-tagged raw OpenAI-compatible request and streaming response interface for the later UDS proxy. It is not connected to the pipeline or Go process in this phase. Normal provider calls therefore keep their existing direct route.
+- **Why:** provider credentials and endpoints remain the normal mode's configuration; a separately persisted mode avoids mutating those settings before the wallet-side UDS integration exists. Component status also makes the current installation gap visible: the setup helper installs the Go client only, while upstream runtime requires the companion and proof assets.
+- **Follow-up:** I49 tracks pipeline access to the wallet-owned UDS proxy and the Go-client UDS server/manager lifecycle.
 
-- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D75); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
-- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+### D157. zkAPI requests use the wallet-owned UDS proxy (MVP-zkapi-routing) (2026-11-27)
+- **Choice:** when the saved mode is enabled, the wallet starts a private `0600` UDS listener inside its `0700` run directory and passes the socket path and mode through the existing pipeline `config` message. A mode change restarts the pipeline after its current request. Normal mode keeps the existing provider config and direct calls.
+- **Credential handling:** while zkAPI mode is selected, the wallet omits provider API endpoints and keys from the Python config. The pipeline sends only an OpenAI-compatible request and the role tag over UDS. The wallet proxy currently uses an unavailable backend and answers 503; it does not start `zkapi-clientd` or fall back to provider APIs.
+- **Why:** the Rust wallet remains the mode authority and owns the local boundary; the pipeline reuses its existing `ChatOpenAI` request structure, while the future Go-client transport stays isolated behind `CompletionBackend`.
+- **Follow-up:** I49 covers the Go-client UDS protocol, readiness and process lifecycle.
 
-### D157. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+### D158. The wallet's zkAPI panel, funding in onboarding, and zkAPI built from the `zkapi-source` branch (MVP-zkapi-panel) (2026-11-30)
+- **Choice (controls):** a zkAPI panel (F7, `wallet/src/zkpanel.rs`) over the Go client's existing management API (`wallet/src/zkapi_admin.rs`: `/admin/*` and `/v1/models` on `clientd.sock`, the local bearer key and the owner-only `management-token`, the same calls as upstream's `fund`, `withdraw` and `fund return`). It shows status, private balance, payment address, any operation in progress and whether the configured models are offered, and has: on/off (also in F6), fund, top up, withdraw, public return, resume of an interrupted deposit, withdrawal or return, network (`config --edit` in a terminal), upstream's own wallet menu (`config --menu` in a terminal: the Sepolia password, recovery of a reverted withdrawal, the API key), log and restart. No change to the Go client.
+- **Approval:** each money move is quoted by the client, then approved with the **policy password** through a new socket message, `authorize` (ENGINE-SOCKET.md), which reuses `policy_password()` and its lock-out. The approval lines are built from the client's quote after it is checked against the configured chain and deployment fields, never from model text. zkAPI money is **outside the engine's caps**: the engine never signs it.
+- **Top up:** an active private note can't take more (`address_funding.go`: "a private note is already active"), so a top up is: withdraw the whole note to the client's payment address, the user sends the new ETH, then deposit old + new as one note. One approval covers the plan; zkAPI inference pauses between the steps.
+- **First funding:** `serve` refuses to start with an empty balance, so the panel can't fund a new account. Turning zkAPI on (onboarding step 6, F6 or F7) runs upstream's guided `zkapi-clientd config` in a terminal (network, Sepolia password, deposit with address or QR) when the start fails for want of a balance, then starts again. The client's output now goes to `clientd.log` (`0600`) in its config directory, so failures show its last line instead of only an exit status.
+- **Onboarding:** step 6, shown only when the client, companion and proof setup are installed: `set up` or `skip`.
+- **Install:** `scripts/install-zkapi-clientd.sh` builds `zkapi-clientd` and `zkapi-walletd` from the repo's orphan branch `zkapi-source` at a pinned commit (our patched sources; no upstream fetch), installs Go 1.25.14 (checksum pinned) or Rust (rustup) if missing, checks the proof setup against pinned hashes, removes the old binaries and proof files first, and installs to `~/.local`. It no longer asks about networks or funding; that is onboarding's job. A failed zkAPI install no longer stops `setup-engine-user.sh`. The vendored copy in `third_party/zkapi/` is removed: the zkAPI sources exist only on `zkapi-source` and are fetched at install time; this repo holds no zkAPI source or binary.
+- **Mainnet:** zkAPI may use Ethereum mainnet (real ETH), by the user's decision of 2026-11-30, as an exception to the testnets-only rule for payments: zkAPI's deposits pay for inference and are made by the Go client, never by the engine. The engine's own networks stay pinned to testnets.
+- **Why:** reuses the client's own API and guided setup instead of reimplementing funding; the policy password already guards loosening changes, so it guards these moves too, with one counter.
 
-Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D156 since the branch was merged into `MVP` (PR #82).
+### D159. zkAPI note expiry: reminders, and an automatic withdrawal approved once per note (MVP-zkapi-panel) (2026-12-02)
+- **Problem:** the vault gives each note an expiry (deposit + `noteTtl`, 30 days, rounded up to a whole day); from then on anyone may call `claimExpired`, which sends the whole deposit to the zkAPI treasury. A forgotten note is lost.
+- **Choice (timeline):** `wallet/src/zkexpiry.rs`, counted back from the note's expiry. From expiry − 16 days (day 14 of a 30-day note) the wallet reminds the user each time it starts. In the last 7 days: if the user approved an automatic withdrawal for that note, the first wallet start withdraws it with no further password; otherwise every start shows a red warning, and the F7 **Expires** row turns red. After the expiry: a red "withdraw at once".
+- **Choice (approval):** the destination is chosen by the user at deposit time (the panel asks when a deposit from F7 becomes active) or later with **[A]** in F7, and approved with the policy password through `authorize` (D158), with lines built from the companion's note and the typed address or saved name. The approval names one note of one deployment on one chain; a new note starts without one, and [A] turns it off. It is saved in a private `0600` file next to the zkAPI mode file (`zkapi-expiry[-<profile hash>].json`) and removed once the note is closed.
+- **Choice (the run):** the automatic withdrawal is the panel's withdraw (quote → client `approve` → followed to `complete`), checked against the approval: same note, same destination, the payment address covers the fee, and a fee of at most 10% of the note. Otherwise it stops, says why in red, and is tried again on the next start.
+- **Expiry source:** the companion's `/wallet/status` on `walletd.sock` (bridge token from `config.json`), which reports the note's `expiry_ts`; the client's management API doesn't, and the wallet has no RPC of its own.
+- **Testing:** `ZKAPI_TEST_CLOCK_OFFSET_DAYS` moves the wallet's clock forward, on chain 31337 only. Tested on anvil 2026-12-02: [A] → password → saved; `+15` days → reminder; `+25` days → withdrawn to `savings` (+0.008 ETH, the whole note) with no password; the file removed after.
+- **Alternatives rejected:** a smart contract that withdraws by itself (contracts don't run on a timer, the withdrawal needs a proof from the note's secret, and the vault is upstream's); a fixed day-29 run (too late if the wallet isn't opened that day); a background timer service (a new long-running process).
+- **Why:** the user's decision of 2026-12-01: reminders from day 14, an automatic withdrawal in the last week only if approved for that note, a red warning otherwise.
+### Extension D163. Persist browser setup separately from the engine (2026-11-30)
 
-- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
-- **Why.** D156 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
-- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
-
-### D158. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
-
-- **Choice.** A plan's `agent.key` (pipeline D77) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
-- **Why.** D156 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
-- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
-- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
-
-### D159. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
-
-- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
-- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
-- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).
+- **Choice:** The extension keeps onboarding progress, default wallet and appearance in profile-local extension storage. It offers existing wallet selection, pinned network selection and model review, all skippable. Settings can restart setup and edit the model roles through validated native-host messages; model keys stay in the extension-specific private host configuration, never in extension storage or returned settings.
+- **Reason:** Browser setup can be repeated after its storage is cleared without erasing wallet or model configuration. Engine network changes keep their normal approval and policy path; restarting the pipeline peer applies model configuration and sandbox ports together.
+- **Limit:** Ordinary website-cookie clearing does not reliably clear extension storage. Extension data reset and reinstall restart onboarding.
 
 ### D160. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
 - **Why:** PR #50's decisions were renumbered D139 to D142 when ported (`MVP-pr50-port`) and the `rate` decision became D143 (`MVP-intent-swap`), but several citations kept the numbers they had on their own branches, where D136 to D139 already meant other things here. The extension's labels (Extension D150 onwards, Extension 69 onwards, D155) left more stale citations in edit-in-place docs.
@@ -1138,3 +1149,85 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 ### D163. The extension's stand-in pipeline `mock_pipeline.py` is removed (`MVP-testing`) (2026-11-30)
 
 - `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.
+
+### D164. Browser zkAPI inference and funding (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension uses a distinct native message for zkAPI turns so an older host cannot silently route one to a normal provider. The host reuses the wallet's verified socket proxy. Funding sits outside engine caps, so the host holds each testnet quote until the engine confirms policy-password authorization. Approval covers only that quote ID.
+
+### D165. Separate zkAPI administration from inference readiness (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension starts and administers an unfunded client after verifying both sockets, authenticated service responses and account consistency. Inference still requires a nonzero private balance and no pending withdrawal. This allows the first deposit and recovery without allowing inference on an unready account.
+
+### D166. Resume a reserved withdrawal from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI tab offers a reserved withdrawal for review using the destination saved by the client. The host checks the reservation again, obtains a fresh quote for the saved destination and note, and requires policy-password authorization of that quote. A different destination is refused while a withdrawal is reserved. Recovery remains dependent on the client starting and serving its administration API.
+
+### D167. Open the upstream recovery menu from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+When the client cannot start to serve its administration API, the zkAPI tab can open the upstream recovery menu in a separate desktop terminal. The host uses a fixed command, checks for a Sepolia or Anvil profile, and requires the engine's policy-password authorization before opening it. The upstream menu can manage funds outside engine caps; the approval says so. Its recovery behavior requires a connected test.
+
+### D168. Permit verified stale sockets when opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-01)
+
+The browser host refuses setup or recovery when either client socket is active or fails the owner and permission checks. A verified socket that refuses connections is left in place for the upstream listener to clean up, matching the process manager's stale-socket handling. Other connection errors remain failures.
+
+### D169. Do not report transient zkAPI startup as ready (`MVP_ui_tweaks`) (2026-12-01)
+
+The upstream client can open its sockets before rejecting an unfunded account or reserved withdrawal. The browser host checks administrative readiness again after a short interval and verifies that its managed process is still running before reporting startup success. This detects the observed failure but does not make upstream `serve` support first funding; the user must start upstream setup or recovery to make its management API available.
+
+### D170. Use the panel while the authorized zkAPI setup terminal is open (`MVP_ui_tweaks`) (2026-12-01)
+
+After the engine authorizes opening setup or recovery, the native host releases its request lock while the separate terminal remains open. This lets the panel reach the management API that upstream setup runs during first funding. The host prevents a second setup terminal and reports when the first closes or fails. The panel tells the user to handle one funding operation at a time; each panel operation still requires its own quote and policy-password approval.
+
+### D171. Recurring controls cover wallets without a schedule (`MVP_ui_tweaks`) (2026-12-01)
+
+The recurring page includes saved wallets as well as mandate payers, so a deposit can be managed after its last schedule ends. It also offers a fixed-template partial withdrawal alongside withdrawing the full deposit and executor gas. The engine retains its approval flow.
+
+### D172. Clear a session flag from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension offers a fixed `settings` / `unflag` request without sending the command through a model. The daemon still checks whether a flag exists and requires the policy password before clearing it.
+
+### D173. Change the policy password from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension sends a fixed `settings` / `change_password` request. The daemon verifies the existing password and collects the replacement through its normal prompts; the panel does not handle either password.
+
+### D174. Show exact zkAPI quote amounts on the extension approval (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension formats the quoted principal, fee, shortfall and top-up total without rounding away gwei or wei. The engine still receives only details taken from the held quote, and the client approves its quote ID.
+
+### D175. Manage RPC providers directly from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The Wallets menu sends fixed add and remove requests for the active pinned network. Provider URLs go directly to the host and engine, without a model request; the form masks the URL because it may contain an API key. The daemon's existing policy-password, URL and chain-ID checks apply to additions, and removal uses the normal confirmation path.
+
+### D176. Select saved destinations for zkAPI moves (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI panel can read saved wallet and active payee addresses from the engine and fill a destination from the selected entry. The host still validates the address and checks it against the quote; the policy-password approval displays the full quoted destination.
+
+### D177. Pin the network before opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-02)
+
+The native host passes the engine's network explicitly when creating a zkAPI profile. It accepts Sepolia and local Anvil for this operation. For an existing profile, setup and recovery validate the saved network before opening the terminal. This prevents the upstream CLI's default network from deciding where the extension sets up its account.
+
+### D178. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D88); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
+- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+
+### D179. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+
+The first agent decision was D145 on the branch and D156 in PR #82. Its current number is D178.
+
+- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
+- **Why.** D178 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
+- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
+
+### D180. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** A plan's `agent.key` (pipeline D90) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
+- **Why.** D178 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
+- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
+- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
+
+### D181. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
+- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
+- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).

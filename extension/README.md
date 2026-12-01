@@ -109,6 +109,12 @@ To attach invoices, use the attach button: up to 8 files, 600 KB in all. The pip
 
 The menu's buttons cover batch mode, mandates, deposits, clearing pending payments, the watchdog, removing a tag and RPC providers. Each button sends a fixed request. The engine then asks for the policy password, a confirmation or an approval card, exactly as it does in the terminal.
 
+In Wallets, add or remove an RPC provider for the active network. The URL field is masked and goes straight to the host and engine; adding a provider requires the policy password and a chain-ID check.
+
+The Recurring page includes every saved wallet, even when it has no active schedule. You can withdraw part of a deposit or withdraw it all with the executor gas. In Settings you can change the policy password or clear a session flag; the engine asks for the current password when needed. **Commands** opens a guide to the chat and menu controls.
+
+Use the zkAPI tab to choose the inference route, check the client, and review funding, withdrawal or return quotes. For a withdrawal or return, enter an address or choose a saved wallet or payee. For first funding, open setup in the terminal and leave it open while using its client from the panel. Handle one funding operation at a time. The policy password is required to open setup or recovery and to approve a quote. Top-up withdraws first; review and approve the deposit separately. Returning all public ETH shows the amount after the estimated fees on the approval card.
+
 ## How it is built
 
 | File | What it does |

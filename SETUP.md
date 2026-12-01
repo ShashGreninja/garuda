@@ -172,7 +172,9 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then:
+The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
+
+The setup then:
 
 1. Creates the `policy-engine` user and the `pe-clients` group.
 2. Creates `/var/lib/policy-engine` (the engine's home: store, history, keystores), readable only by that user.

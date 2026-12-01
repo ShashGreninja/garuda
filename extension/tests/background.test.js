@@ -13,7 +13,10 @@ function worker() {
     const ev = () => ({ addListener() { } });
     const chrome = {
         sidePanel: { setPanelBehavior: async () => { } },
-        storage: { local: { get: async () => ({}), set: async () => { }, remove: async () => { } } },
+        storage: {
+            local: { get: async () => ({}), set: async () => { }, remove: async () => { } },
+            session: { set: async () => { } },
+        },
         runtime: {
             id: ID,
             getURL: url,
@@ -74,6 +77,22 @@ test("no answer is sent when no prompt is open", () => {
     assert.equal(answers(c).length, 0);
 });
 
+test("a zkAPI chat uses a dedicated native message for fail-closed routing", () => {
+    const c = worker();
+    c.onView("panel",{t:"zk_turn",text:"show wallets"});
+    assert.equal(c.sent.filter(m=>m.type==="zk_turn").length,1);
+    assert.equal(c.sent.filter(m=>m.type==="user_text").length,0);
+});
+
+test("a zkAPI startup error reaches the panel transcript", () => {
+    const c = worker();
+    c.onView("panel", {t:"zk_turn", text:"hello"});
+    c.onHost({type:"assistant", re:"u1", error:true, text:"zkAPI unavailable. Check the client."});
+    const event = c.get("events").find(e => e.t === "host" && e.m.type === "assistant");
+    assert.equal(event.m.error, true);
+    assert.match(event.m.text, /zkAPI unavailable/);
+});
+
 test("user text is trimmed, capped, and saved without URL secrets", () => {
     const c = worker();
     c.onView("panel", { t: "user_text", text: "  pay bob via https://rpc.x/KEY " + "y".repeat(5000) });
@@ -90,6 +109,17 @@ test("attachments are capped at 8 and must be strings", () => {
     files[0].content = { not: "a string" };
     c.onView("panel", { t: "user_text", text: "read these", files });
     assert.deepEqual(c.sent.find((m) => m.type === "user_text").attachments.map((f) => f.filename), ["f1", "f2", "f3", "f4", "f5", "f6", "f7"]);
+});
+
+test("mixed input carries clipboard boundaries and safety settings to the host", () => {
+    const c = worker();
+    const segments = [{kind:"typed", text:"read "}, {kind:"paste", text:"invoice"}];
+    c.onView("panel", {t:"user_text", text:"read invoice", segments, safety:"hard", fallback_model:"backup"});
+    const turn = c.sent.find(m => m.type === "user_text");
+    assert.deepEqual(turn.segments, segments);
+    assert.equal(turn.pasted, true);
+    assert.equal(turn.safety, "hard");
+    assert.equal(turn.fallback_model, "backup");
 });
 
 test("history sends user and assistant turns only, without errors", () => {
