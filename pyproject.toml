@@ -32,9 +32,12 @@ dependencies = [
     "python-docx>=1.2.0",
     "sentencepiece>=0.2.1",
     "tldextract>=5.4.0",
-    "torch>=2.9",
     "transformers>=4.57",
 ]
+
+[project.optional-dependencies]
+cpu = ["torch>=2.9"]
+cuda = ["torch>=2.9"]
 
 [build-system]
 requires = ["hatchling"]
@@ -49,10 +52,34 @@ packages = ["pipeline"]
 # `uv sync` installs `pipeline` into .venv, so the wallet can run `.venv/bin/python -I -m pipeline.serve`
 # from any directory (-I leaves the cwd off sys.path).
 package = true
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu128", extra = "cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["pipeline/tests"]
+addopts = "--strict-markers"
+# Tiers and tags: docs/TESTING.md. Every test has exactly one of unit, integration, e2e (conftest.py checks).
 markers = [
+  "unit: one module; no child process, network, chain or external tool (fakes are fine)",
+  "integration: several modules, or one real external piece (child process, engine binary, Chromium, tesseract, the classifier model)",
+  "e2e: the full user path: a front end, pipeline.serve, the daemon and anvil",
+  "regression(id, ...): pinned to a bug that happened, named by its id (pipeline D25, pipeline I48, PR #78)",
+  "block(id, ...): the functional block(s) when the test's path names the wrong one (docs/TESTING.md)",
   "live: calls real models (Ollama if running, else OpenRouter with the key in pipeline/.env); runs only with PIPELINE_LIVE_TESTS=1",
 ]
 filterwarnings = [
@@ -61,5 +88,6 @@ filterwarnings = [
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.24",
     "pytest>=9.2.0",
 ]

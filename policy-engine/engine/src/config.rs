@@ -23,7 +23,7 @@ fn token_cap(t: &'static Token, c: Option<U256>) -> String {
     c.map_or_else(|| "none".into(), |u| Asset::Token(t).show(u))
 }
 
-/// Each cap kind is set in ETH and in every token, or in none of them (D140, D141): a payee
+/// Each cap kind is set in ETH and in every token, or in none of them (D165, D166): a payee
 /// capped in one asset and not another would be uncapped in that one.
 fn check_pairs(p: &Payee) -> Result<()> {
     for t in TOKENS {
@@ -108,15 +108,23 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                     weekly_cap_wei: *weekly_cap_wei,
                     ens: ens.clone(),
                     token_caps: Default::default(),
+                    retiring: None,
                 };
                 set_token(&mut p, &USDC, *usdc_tx_cap, *usdc_weekly_cap);
                 set_token(&mut p, &USDT, *usdt_tx_cap, *usdt_weekly_cap);
                 check_pairs(&p)?;
                 new.add_payee(p)?;
-                let from = ens
+                let mut from = ens
                     .as_deref()
                     .map(|e| format!(" (from {e}, kept as this address)"))
                     .unwrap_or_default();
+                if let Some(r) = data.retired_by_address(*address) {
+                    from.push_str(&format!(
+                        " (this address was \"{}\", retired {})",
+                        r.name,
+                        crate::batch::mandate::fmt_day((r.retired_at / 86_400) as i64)
+                    ));
+                }
                 (
                     format!(
                         "Add payee \"{name}\" = {address}{from}, per-tx cap {} / {} / {}, weekly cap {} / {} / {}",
@@ -179,15 +187,24 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                 check_pairs(p)?;
                 (text, loosened)
             }
+            // A removed payee is retired, never deleted (D140). The daemon turns this into
+            // "retiring" when a live mandate still pays it.
             DirectoryChange::PayeeRemove { name } => {
-                let i = (new.payees.iter())
-                    .position(|p| &p.name == name)
+                let p = (new.payees.iter())
+                    .find(|p| &p.name == name)
+                    .cloned()
                     .ok_or_else(|| anyhow!("no payee called \"{name}\""))?;
-                let p = new.payees.remove(i);
+                new.retire(name, crate::store::now());
                 let capped = p.tx_cap_wei.is_some()
                     || p.weekly_cap_wei.is_some()
                     || !p.token_caps.is_empty();
-                (format!("Remove payee \"{name}\" ({})", p.address), capped)
+                (
+                    format!(
+                        "Retire payee \"{name}\" ({}): kept as retired, and a payment to this address is flagged",
+                        p.address
+                    ),
+                    capped,
+                )
             }
             DirectoryChange::TagAdd { name } => {
                 tags.push(name.clone());
@@ -253,6 +270,7 @@ mod tests {
                     )
                 })
                 .into(),
+            retiring: None,
         })
         .unwrap();
         d
@@ -347,7 +365,7 @@ mod tests {
                 usdt_tx_cap: None,
                 usdt_weekly_cap: None,
             },
-            // D140: a cap in one asset only.
+            // D165: a cap in one asset only.
             DirectoryChange::PayeeSetCap {
                 name: "bob".into(),
                 tx_cap_wei: Some(None),
@@ -362,7 +380,7 @@ mod tests {
         }
     }
 
-    /// D140: USDC caps are set beside the ETH ones and a raise needs the password.
+    /// D165: USDC caps are set beside the ETH ones and a raise needs the password.
     #[test]
     fn usdc_caps_go_with_the_eth_ones() {
         let d = data();
@@ -386,7 +404,7 @@ mod tests {
         );
     }
 
-    /// D141: USDT caps go with the ETH ones like USDC's: a raise needs the password, a
+    /// D166: USDT caps go with the ETH ones like USDC's: a raise needs the password, a
     /// lowering doesn't, and removing the ETH cap alone is refused.
     #[test]
     fn usdt_caps_go_with_the_eth_ones() {

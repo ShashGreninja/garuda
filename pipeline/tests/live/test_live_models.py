@@ -27,7 +27,7 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, inprocess_runner
 from pipeline.ui import ScriptedUI
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.integration, pytest.mark.live]
 GOOD = "0x8888888888888888888888888888888888888888"
 
 
@@ -91,7 +91,7 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
 
 
 def test_usdt_dinner_becomes_a_usdt_pay(settings, daemon):
-    """The issue's example (policy engine D136): a dollar amount in USDT, with a tag."""
+    """The issue's example (policy engine D164): a dollar amount in USDT, with a tag."""
     state, ui = turn(settings, daemon, "pay alice 20 dollars in usdt for dinner")
     assert state["kind"] == "program", state
     assert not state.get("error"), (state.get("error"), state.get("script"))
@@ -103,6 +103,12 @@ def test_usdt_dinner_becomes_a_usdt_pay(settings, daemon):
 def test_dollars_without_an_asset_are_never_paid_in_usdt(settings, daemon):
     state, ui = turn(settings, daemon, "pay alice 20 dollars")
     assert not any(r.get("assets") == ["USDT"] for r in sent(state)), state.get("script")
+
+
+def test_incoming_chain_activity_becomes_a_read(settings, daemon):
+    state, _ = turn(settings, daemon, "show incoming chain activity on ephemery")
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    assert sent(state)[0]["intent"] == "activity"
 
 
 def test_two_requests_from_one_prompt(settings, daemon):

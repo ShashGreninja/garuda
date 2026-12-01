@@ -1,7 +1,6 @@
-//! The mock pipeline. `interpret` turns what the user typed into one thing to do with fixed
-//! rules. It answers first; what it doesn't understand (`Unknown`, or a `Chat` hint) goes to
-//! the real pipeline child when one runs (`helper.rs`, docs/PIPELINE-STDIO.md), whose
-//! replies take the same shapes (`reply.rs`).
+//! The `/` command parser. `interpret` turns a `/` command into one thing to do with fixed
+//! rules. Words without `/` never come here: they go to the pipeline child (D137; `helper.rs`,
+//! docs/PIPELINE-STDIO.md), whose replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -41,6 +40,37 @@ pub enum Reply {
     /// The model refused: the request tried to get around the wallet's rules. Its reason
     /// is shown as a security warning and counts as a strike (`guard::Strikes`).
     Blocked(String),
+    /// A form the parser still has but `/help` doesn't list (`stale`, D138): never run.
+    Stale,
+}
+
+/// What a stale form gets instead of running.
+pub const STALE: &str = "That command isn't available. Use /help for all the available commands.";
+
+/// Forms the parser once accepted that `/help` doesn't list (D138). Their code stays in
+/// `one()` and `interpret()`, but they are never run, with or without `/`, and never go to a
+/// model: only the commands in `/help` are live.
+fn stale(text: &str, w: &[&str]) -> bool {
+    text.trim_start().starts_with('{')
+        || (w.first() == Some(&"pay") && w.contains(&"from"))
+        || (w.first() == Some(&"resume") && w.contains(&"missed"))
+        || matches!(
+            w,
+            ["send", ..]
+                | ["ask", _, "for", ..]
+                | ["swap", ..]
+                | ["rate", ..]
+                | ["every", "day" | "week" | "month", "pay", ..]
+                | ["revoke", "mandates", ..]
+                | ["rotate", "executor", ..]
+                | ["set", _, "weekly", "cap", ..]
+                | ["speed", "up"]
+                | ["cancel"]
+                | ["networks"]
+                | ["status", _, ..]
+                | ["recent" | "context" | "limits" | "payees" | "wallets" | "directory"]
+                | ["responses", ..]
+        )
 }
 
 /// One item of a plan.
@@ -83,7 +113,7 @@ impl Read {
         match self {
             Read::Balance(_) => json!({"intent": "status", "sections": ["wallets"]}),
             Read::WeeklyLeft(p) => json!({"intent": "status", "sections": ["caps"], "payees": [p]}),
-            Read::Sql(sql) => json!({"intent": "insight", "sql": sql}),
+            Read::Sql(sql) => json!({"intent": "insight", "sql": engine_proto::sql::repair(sql)}),
         }
     }
 
@@ -188,7 +218,10 @@ pub const TOPICS: &[Topic] = &[
                 "pay kabir 20 usdt [tag food]",
                 "in USDC or USDT (Sepolia, anvil); gas is ETH",
             ),
-            ("request 0.5 from alice", "ask someone to pay you"),
+            (
+                "request 0.5 from alice [into savings]",
+                "ask someone to pay you, into which wallet",
+            ),
             ("request 20 usdt from alice", "in USDC or USDT"),
             (
                 "requests",
@@ -212,9 +245,16 @@ pub const TOPICS: &[Topic] = &[
                 "… [start 2026-12-01] [from savings]",
                 "when it starts, which wallet",
             ),
+            (
+                "… by deposit [deposit 4] [align 3] [skip missed]",
+                "the engine pays from a deposit: runs it holds, days to align, skip missed runs",
+            ),
             ("mandates", "your schedules"),
             ("pause | resume | cancel mandate 3", "change one"),
-            ("fund [deposit 0.1] [gas 0.01]", "top up a deposit"),
+            (
+                "fund deposit 0.1 [gas 0.01] / fund gas 0.01",
+                "top up a deposit, its gas, or both",
+            ),
             ("withdraw [0.1|all] [and gas]", "take a deposit back"),
         ],
     ),
@@ -246,6 +286,10 @@ pub const TOPICS: &[Topic] = &[
                 "export history [7d] [tag rent] [csv|json]",
                 "save payments to a file in ~/wallet-exports",
             ),
+            (
+                "activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]",
+                "transfers the chain indexer saw (Ephemery), received ones too",
+            ),
             ("pending / clear pending", "payments not mined yet"),
             ("speed up 0x… / cancel 0x…", "a stuck payment"),
         ],
@@ -260,8 +304,13 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("network sepolia|ephemery|hoodi|anvil", "switch network"),
             ("use wallet travel", "default wallet, this session"),
-            ("/prefs or F6", "every preference in one card"),
+            ("prefs or F6", "every preference in one card"),
             ("rpcs / rpc add <network> <name> <url>", "RPC providers"),
+            (
+                "rpc use <name> / rpc remove <name>",
+                "route the network through a provider, or delete one",
+            ),
+            ("calibrate", "measure this network's gas again"),
             ("batch mode B|ask", "saved batching mode (policy password)"),
             (
                 "recurring method 7702|batch_payer|ask",
@@ -269,7 +318,14 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("set password", "change the policy password"),
             ("allow reads / deny reads", "let the pipeline read balances"),
-            ("watchdog on|off", "ask about stuck payments"),
+            (
+                "watchdog on|off",
+                "ask about stuck payments (off still reports them)",
+            ),
+            (
+                "speedup limit economy|normal|express",
+                "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
+            ),
         ],
     ),
     (
@@ -291,21 +347,10 @@ pub const TOPICS: &[Topic] = &[
         "models",
         "the pipeline's models, guided setup",
         &[
-            ("model", "show the model settings"),
             (
-                "model pllm|qllm local:<m> | remote[:<endpoint>]:<m>",
-                "the Planner's or the Extractor's model",
+                "prefs or F6",
+                "Planner and Extractor: provider, model, API key, URL",
             ),
-            ("model pllm|qllm fallback none|<same>", "a fallback model"),
-            (
-                "model pllm|qllm on_fail auto|ask|off",
-                "when the fallback is used",
-            ),
-            ("model remote <name> url <https-url>", "a remote endpoint"),
-            ("model remote <name> key", "its key (typed hidden)"),
-            ("model local host <url>", "where the local models run"),
-            ("model ping [pllm|qllm] [fallback]", "test a model"),
-            ("setup models", "the model wizard again"),
             ("onboard", "guided setup"),
         ],
     ),
@@ -376,6 +421,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -387,6 +433,7 @@ pub fn is_command(text: &str) -> bool {
             | ["withdraw", ..]
             | ["rotate", "executor", ..]
             | ["calibrate"]
+            | ["unflag"]
             | ["network", _]
             | ["rpcs" | "networks"]
             // Anything about providers stays local: a URL may hold an API key.
@@ -394,18 +441,42 @@ pub fn is_command(text: &str) -> bool {
             | ["recent" | "context"]
             | ["responses", ..]
             | ["onboard", ..]
-            // Model settings: a key or URL never goes to a model.
-            | ["model", ..]
-            | ["setup", "models"]
-    ) || lower.starts_with('{')
+    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if activity_words(rest))
+        || lower.starts_with('{')
+}
+
+/// Every word is one [`activity`] reads. Anything else ("incoming payments this week") is a
+/// question for the model, which would otherwise lose the words the mock drops.
+fn activity_words(w: &[&str]) -> bool {
+    let mut i = 0;
+    while i < w.len() {
+        i += match (w[i], w.get(i + 1)) {
+            ("in" | "out" | "new" | "unsynced" | "missing", _) => 1,
+            ("wallet" | "with" | "from" | "since", Some(_)) => 2,
+            ("last", Some(n)) if n.parse::<u32>().is_ok() => 2,
+            _ => return false,
+        };
+    }
+    true
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+    interpret_with(text, default_payer, true)
+}
+
+/// `live`: stale forms (D138) answer `Reply::Stale`. Tests pass false to keep checking the
+/// code those forms still have.
+fn interpret_with(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
+    let one = |p: &str| one(p, default_payer, live);
+    // `a & b` is stale (D138); the plan code below stays for when it comes back.
+    if live && text.contains(" & ") {
+        return Reply::Stale;
+    }
     // Independent parts: one submit each, sharing a prompt id (meta 200, D91).
     if text.contains(" & ") {
         let mut parts = Vec::new();
         for p in text.split(" & ").map(str::trim).filter(|p| !p.is_empty()) {
-            match one(p, default_payer) {
+            match one(p) {
                 Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
                 Reply::Submit(request) => parts.push(Item::Request(request)),
                 Reply::Unknown => return Reply::Unknown,
@@ -422,17 +493,18 @@ pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
         .filter(|p| !p.is_empty())
         .collect();
     if parts.len() < 2 {
-        return one(text, default_payer);
+        return one(text);
     }
     let mut steps = Vec::new();
     for p in parts {
-        match one(p, default_payer) {
+        match one(p) {
             Reply::Submit(r) if r["intent"] == "settings" => return alone(p),
             Reply::Submit(request) => steps.push(Step {
                 request,
                 attachments: vec![],
             }),
             Reply::Unknown => return Reply::Unknown,
+            Reply::Stale => return Reply::Stale,
             Reply::Chat(why) => return Reply::Chat(format!("\"{p}\": {why}")),
             _ => {
                 return Reply::Chat(format!(
@@ -463,11 +535,14 @@ pub fn slash(text: &str, default_payer: Option<&str>) -> Option<Reply> {
     }
 }
 
-fn one(text: &str, default_payer: Option<&str>) -> Reply {
+fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
     let lower = text.trim().to_lowercase();
     let w: Vec<&str> = lower.split_whitespace().collect();
     // Original spelling, for addresses and paths.
     let orig: Vec<&str> = text.split_whitespace().collect();
+    if live && stale(text, &w) {
+        return Reply::Stale;
+    }
     if text.trim_start().starts_with('{') {
         return match serde_json::from_str(text) {
             Ok(v) => Reply::Submit(v),
@@ -535,7 +610,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             };
             let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
             // `weekly cap 0.5 eth 500 usdc 500 usdt`: a cap is set in ETH and every token
-            // together (D140, D141).
+            // together (D165, D166).
             for kind in ["weekly", "tx"] {
                 if let Some(c) = after(&w, &[kind, "cap"]) {
                     change[format!("{kind}_cap")] = json!(c.trim_end_matches("eth"));
@@ -552,7 +627,7 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             let value = rest.iter().find(|t| **t != "to");
             let mut change = json!({"change": "payee_set_cap", "name": name});
             match value {
-                // Removing takes every asset, as they are set together (D140, D141).
+                // Removing takes every asset, as they are set together (D165, D166).
                 Some(&"none") => {
                     change[format!("{kind}_cap")] = json!("none");
                     for (word, _) in TOKENS {
@@ -678,6 +753,9 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
             Some(p) => Reply::Submit(json!({"intent": "mandate", "payer": p, "action": "revoke"})),
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
         },
+        ["speedup", "limit", l @ ("economy" | "normal" | "express")] => {
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": l}))
+        }
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
@@ -690,6 +768,8 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["export", ..] => {
             Reply::Chat("Say: export history [7d|2026-06] [tag rent] [to vinay] [csv|json]".into())
         }
+        ["activity", rest @ ..] => activity(rest, None),
+        ["incoming" | "inbound", rest @ ..] => activity(rest, Some("in")),
         ["add", "wallet", name, _path] => Reply::AddWallet {
             name: name.to_string(),
             path: orig[3].to_string(),
@@ -702,9 +782,15 @@ fn one(text: &str, default_payer: Option<&str>) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
+        // `--a` adds the retired ones (D140).
+        ["contacts", "--a" | "-a" | "--all"] => {
+            Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps", "retired"]}))
+        }
         ["set", "password"] => settings("change_password"),
         ["allow", "reads"] => settings("allow_reads"),
         ["deny", "reads"] => settings("deny_reads"),
+        // Clears the prompt guard's flag early (D141).
+        ["unflag"] => settings("unflag"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
     }
@@ -785,6 +871,7 @@ fn export(w: &[&str]) -> Reply {
         status,
         limit: if limit == 0 { MAX_LOG_ROWS } else { limit },
         format,
+        direction: None,
     })
 }
 
@@ -808,6 +895,7 @@ fn log_query(w: &[&str], format: LogFormat) -> Reply {
         status: None,
         limit,
         format,
+        direction: None,
     })
 }
 
@@ -841,7 +929,7 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     (
         "/contacts",
         "contacts",
-        "saved contacts with their tags and caps",
+        "saved contacts with their tags and caps (--a adds retired ones)",
     ),
     (
         "/history",
@@ -852,6 +940,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/export",
         "export history",
         "save your payments to a CSV file (/export json for JSON)",
+    ),
+    (
+        "/activity",
+        "activity",
+        "transfers the Ephemery indexer saw (/activity in new: received, not in history)",
     ),
     ("/tags", "tags", "your tags and how often each is used"),
     ("/pending", "pending", "payments not mined yet"),
@@ -867,6 +960,16 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/mouse",
         "",
         "/mouse off to select text, /mouse on for hover and wheel",
+    ),
+    (
+        "/unflag",
+        "unflag",
+        "clear the session flag (needs the policy password)",
+    ),
+    (
+        "/agent",
+        "",
+        "agents you allowed (--agent): /agent, /agent log, /agent revoke all, /agent off or on",
     ),
     (
         "/debug",
@@ -932,6 +1035,32 @@ pub fn quick(text: &str) -> Option<String> {
     }
 }
 
+/// `activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]`: the `activity` intent.
+fn activity(w: &[&str], direction: Option<&str>) -> Reply {
+    let mut r = json!({"intent": "activity"});
+    if let Some(d) = direction.or_else(|| w.iter().copied().find(|t| matches!(*t, "in" | "out"))) {
+        r["direction"] = json!(d);
+    }
+    if w.iter()
+        .any(|t| matches!(*t, "new" | "unsynced" | "missing"))
+    {
+        r["unsynced"] = json!(true);
+    }
+    if let Some(wallet) = after(w, &["wallet"]) {
+        r["wallets"] = json!([wallet]);
+    }
+    if let Some(c) = after(w, &["with"]).or_else(|| after(w, &["from"])) {
+        r["counterparty"] = json!(c);
+    }
+    if let Some(s) = after(w, &["since"]) {
+        r["since"] = json!(s);
+    }
+    if let Some(n) = after(w, &["last"]).and_then(|n| n.parse::<u32>().ok()) {
+        r["limit"] = json!(n);
+    }
+    Reply::Submit(r)
+}
+
 /// The word after the sequence `seq`, if any.
 fn after<'a>(w: &[&'a str], seq: &[&str]) -> Option<&'a str> {
     w.windows(seq.len() + 1)
@@ -945,7 +1074,7 @@ fn is_amount(t: &str) -> bool {
         && t.contains(|c: char| c.is_ascii_digit())
 }
 
-/// The tokens a typed command can name (D140, D141): the word typed and the engine's symbol.
+/// The tokens a typed command can name (D165, D166): the word typed and the engine's symbol.
 const TOKENS: &[(&str, &str)] = &[("usdc", "USDC"), ("usdt", "USDT")];
 
 /// An amount word: `0.01`, `0.01eth`, `5usdc`, `20usdt` or `$20`.
@@ -985,7 +1114,7 @@ fn token_cap<'a>(w: &[&'a str], kind: &str, token: &str) -> Option<&'a str> {
 /// Words that name an asset or the dollar, never a payee.
 const ASSET_WORDS: &[&str] = &["eth", "usdc", "usdt", "usd", "dollar", "dollars", "in", "$"];
 
-/// The token a typed payment names (D140, D141): `Ok(None)` for ETH, `Ok(Some(symbol))` for
+/// The token a typed payment names (D165, D166): `Ok(None)` for ETH, `Ok(Some(symbol))` for
 /// a token, or what to ask when it is unclear. Dollars alone aren't an asset, and a typed
 /// command pays in one asset.
 fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
@@ -1018,7 +1147,7 @@ fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
 }
 
 /// `pay vinay 0.01 [eth] [from savings]`, `pay 0.01 eth to vinay [from savings]`, or the same
-/// in a token: `pay vinay 5 usdc`, `pay kabir 20 usdt`, `pay kabir $20 in usdt` (D140, D141).
+/// in a token: `pay vinay 5 usdc`, `pay kabir 20 usdt`, `pay kabir $20 in usdt` (D165, D166).
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     let asset = match typed_asset(w) {
         Ok(a) => a,
@@ -1212,6 +1341,10 @@ pub fn today() -> String {
 /// "How much did I spend this week to vinay on rent": the model's job is to write this SQL
 /// from `query schema`; the mock fills a template. Names are checked before they go in.
 fn spent(w: &[&str]) -> Reply {
+    let safe = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
     let window = if w.contains(&"today") {
         "'start of day'"
     } else if w.contains(&"month") {
@@ -1221,19 +1354,30 @@ fn spent(w: &[&str]) -> Reply {
     } else {
         "'-7 days'"
     };
-    let mut sql = format!(
-        "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
-         FROM transactions t WHERE t.status IN ('sent','confirmed') \
-         AND t.occurred_at >= unixepoch('now', {window})"
-    );
-    let safe = |s: &str| {
-        s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    // Every payment from the user's addresses, this wallet's and other apps' (D147). A tag
+    // exists only on this wallet's payments, so `on <tag>` reads `transactions` alone.
+    let tag = after(w, &["on"]).filter(|n| safe(n));
+    let mut sql = if tag.is_some() {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM transactions t WHERE t.status IN ('sent','confirmed') \
+             AND t.occurred_at >= unixepoch('now', {window})"
+        )
+    } else {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM all_transfers t WHERE t.direction = 'out' AND t.asset = 'ETH' \
+             AND t.status IN ('sent','confirmed') AND t.at >= unixepoch('now', {window})"
+        )
     };
     if let Some(name) = after(w, &["to"]).filter(|n| safe(n)) {
-        sql += &format!(" AND t.payee_name = '{name}'");
+        sql += &if tag.is_some() {
+            format!(" AND t.payee_name = '{name}'")
+        } else {
+            format!(" AND t.counterparty_name = '{name}'")
+        };
     }
-    if let Some(tag) = after(w, &["on"]).filter(|n| safe(n)) {
+    if let Some(tag) = tag {
         sql +=
             &format!(" AND t.tx_id IN (SELECT tx_id FROM transaction_tags WHERE tag_id = '{tag}')");
     }
@@ -1244,7 +1388,7 @@ fn spent(w: &[&str]) -> Reply {
 mod tests {
     use super::*;
 
-    /// D141: typed USDT payments and requests; dollars need a token; one asset per command.
+    /// D166: typed USDT payments and requests; dollars need a token; one asset per command.
     #[test]
     fn typed_usdt_payments_and_requests() {
         let pay = |t: &str| slash(t, Some("savings"));
@@ -1293,6 +1437,116 @@ mod tests {
         );
     }
 
+    /// The parser with the stale forms on (D138): these tests keep checking their code.
+    fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
+        interpret_with(text, default_payer, false)
+    }
+
+    /// Every example `/help` shows runs as a `/` command: the help and the parser can't drift
+    /// apart (D138). Options in `[…]` are left out, `a|b` takes `a`, `x / y` is two examples;
+    /// rows the wallet itself handles (screens, files, keys) are skipped.
+    #[test]
+    fn every_help_example_runs() {
+        let mut checked = 0;
+        for (_, _, cmds) in TOPICS {
+            for (c, _) in cmds.iter() {
+                if c.starts_with(['…', 'C'])
+                    || ["use ", "prefs", "safety", "onboard"]
+                        .iter()
+                        .any(|p| c.starts_with(p))
+                {
+                    continue;
+                }
+                for example in c.replace(" | ", "|").split(" / ") {
+                    let mut words = Vec::new();
+                    let mut optional = false;
+                    for w in example.split_whitespace() {
+                        if w.starts_with('[') {
+                            optional = true;
+                        }
+                        if !optional {
+                            words.push(w.split('|').next().unwrap_or(w));
+                        }
+                        if w.ends_with(']') {
+                            optional = false;
+                        }
+                    }
+                    let typed = format!("/{}", words.join(" "));
+                    let reply = slash(&typed, Some("savings"));
+                    assert!(
+                        matches!(
+                            reply,
+                            Some(
+                                Reply::Submit(_)
+                                    | Reply::Query(_)
+                                    | Reply::Sequence(_)
+                                    | Reply::Networks
+                                    | Reply::AddWallet { .. }
+                            )
+                        ),
+                        "{typed}: {reply:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 30, "{checked}");
+        for (name, typed, _) in SLASH {
+            if !typed.is_empty() {
+                assert!(quick(name).is_some(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn stale_forms_are_never_run() {
+        for t in [
+            "send 1 eth to vinay",
+            "pay vinay 1 from savings",
+            "ask alice for 0.5",
+            "swap 1 eth to usdc",
+            "rate eth usd",
+            "every week pay vinay 0.01 4 times",
+            "resume mandate 3 missed",
+            "revoke mandates",
+            "rotate executor",
+            "set vinay weekly cap 1",
+            "speed up",
+            "cancel",
+            "networks",
+            "status caps",
+            "recent",
+            "responses 5",
+            "limits",
+            "payees",
+            "{\"intent\": \"status\"}",
+            "pay vinay 1 & pay rahul 1",
+            "pay vinay 1; send 1 to rahul",
+        ] {
+            assert_eq!(super::interpret(t, Some("savings")), Reply::Stale, "{t}");
+            assert_eq!(
+                slash(&format!("/{t}"), Some("savings")),
+                Some(Reply::Stale),
+                "/{t}"
+            );
+        }
+        // What /help lists still runs.
+        for t in [
+            "pay vinay 1",
+            "status",
+            "rpc add sepolia mine https://x.example",
+            "rpc use mine",
+            "rpc remove mine",
+            "calibrate",
+            "cancel 0xab",
+        ] {
+            assert!(
+                matches!(super::interpret(t, Some("savings")), Reply::Submit(_)),
+                "{t}"
+            );
+        }
+    }
+
     #[test]
     fn help_is_short_topics_then_one_topic() {
         let Reply::Table(all) = interpret("help", None) else {
@@ -1323,10 +1577,11 @@ mod tests {
             slash("/request 0.5 from alice", Some("savings")),
             Some(Reply::Submit(_))
         ));
-        assert!(matches!(
+        assert_eq!(
             slash("/every week pay vinay 0.01 4 times", Some("savings")),
-            Some(Reply::Submit(_))
-        ));
+            Some(Reply::Stale),
+            "not in /help (D138)"
+        );
         for (command, every, count) in [
             ("/recurring every week pay vinay 0.01 12 times", "7d", 12),
             ("/recurring every 3 days pay vinay 0.01 10 times", "3d", 10),
@@ -1533,6 +1788,35 @@ mod tests {
     }
 
     #[test]
+    fn activity_reads() {
+        assert!(is_command("activity in new"));
+        assert!(is_command("incoming since 7d last 5 with rahul"));
+        // Words the mock would drop go to the model.
+        assert!(!is_command("incoming payments this week"));
+        assert!(!is_command("activity last week"));
+        assert_eq!(
+            interpret(
+                "activity in new wallet savings with rahul since 7d last 5",
+                None
+            ),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "unsynced": true,
+                "wallets": ["savings"], "counterparty": "rahul", "since": "7d", "limit": 5})
+            )
+        );
+        assert_eq!(
+            interpret("incoming from rahul", None),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "counterparty": "rahul"})
+            )
+        );
+        assert_eq!(
+            interpret("activity", None),
+            Reply::Submit(json!({"intent": "activity"}))
+        );
+    }
+
+    #[test]
     fn tags_history_and_pending() {
         assert_eq!(
             interpret("pay vinay 0.01 tag rent tag Home", Some("savings")),
@@ -1593,6 +1877,13 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
+        // D142: how far a speed-up may raise the fee.
+        assert_eq!(
+            interpret("speedup limit express", None),
+            Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))
+        );
+        assert!(is_command("speedup limit economy"));
+        assert!(!is_command("speedup limit turbo"));
         assert_eq!(
             interpret("batch mode b.2", None),
             Reply::Submit(json!({"intent": "preferences", "batch_mode": "B.2"}))
@@ -1624,7 +1915,7 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
-        // D140: USDC after the amount, attached or not, in either order.
+        // D165: USDC after the amount, attached or not, in either order.
         for typed in [
             "pay vinay 5 usdc",
             "pay 5usdc to vinay",

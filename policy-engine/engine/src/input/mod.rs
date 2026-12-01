@@ -6,6 +6,8 @@ mod declared;
 mod directory;
 mod pay;
 mod read;
+/// The most rows one `activity` answers; the daemon clamps to it too.
+pub use read::MAX_ACTIVITY;
 mod recurring;
 mod request;
 
@@ -65,7 +67,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "request" => request::parse(&rest)?,
         "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" | "settings"
         | "preferences" => Request::Declared(declared::parse(&intent, &rest)?),
-        "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
+        "status" | "history" | "insight" | "rate" | "activity" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
     };
     Ok(Parsed {
@@ -189,7 +191,7 @@ fn non_eth(raw: &[String]) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Each `assets[i]` as an `Asset` (D140), or `Err(symbol)` for the first one the engine
+/// Each `assets[i]` as an `Asset` (D165), or `Err(symbol)` for the first one the engine
 /// doesn't know (answered `unsupported`). Shapes are checked first.
 fn known_assets(raw: &[String]) -> Result<std::result::Result<Vec<Asset>, String>> {
     let mut out = Vec::with_capacity(raw.len());
@@ -268,7 +270,7 @@ pub fn eth(s: &str) -> Result<U256> {
     units(s, 18)
 }
 
-/// Positive decimal string -> the smallest unit of an asset with `decimals` places (D140):
+/// Positive decimal string -> the smallest unit of an asset with `decimals` places (D165):
 /// `units("1.5", 6)` is 1,500,000. No sign, no exponent, at most `decimals` places.
 pub fn units(s: &str, decimals: u8) -> Result<U256> {
     let s = s.trim();
@@ -365,6 +367,7 @@ mod tests {
             "meta-object-value.json" => "a value is a string",
             "swap-bad-exact.json" => "exact",
             "status-unknown-section.json" => "is not one of",
+            "activity-bad-direction.json" => "direction",
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
@@ -570,7 +573,7 @@ mod tests {
         assert_eq!(name(" Bob_2 ").unwrap(), "bob_2");
     }
 
-    /// D140: amounts take the asset's decimals; USDC has 6.
+    /// D165: amounts take the asset's decimals; USDC has 6.
     #[test]
     fn usdc_amounts_use_six_decimals() {
         assert_eq!(units("1.5", 6).unwrap(), U256::from(1_500_000u64));
@@ -614,5 +617,18 @@ mod tests {
         }
         assert_eq!(fmt_eth(eth("1.25").unwrap()), "1.25");
         assert_eq!(fmt_eth(eth("3").unwrap()), "3");
+    }
+
+    proptest::proptest! {
+        /// Any wei amount prints as an ETH string that parses back to the same wei, and
+        /// `eth` never panics, whatever it is given.
+        #[test]
+        fn eth_amounts_round_trip(lo in proptest::num::u128::ANY, hi in proptest::num::u128::ANY, s in proptest::prelude::any::<String>()) {
+            let wei = (U256::from(hi) << 128usize) | U256::from(lo);
+            if !wei.is_zero() {
+                proptest::prop_assert_eq!(eth(&fmt_eth(wei)).unwrap(), wei);
+            }
+            let _ = eth(&s);
+        }
     }
 }

@@ -50,7 +50,7 @@ pub fn run(
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let files = check_files(attachments)?;
 
-    let (mut txs, ens_lines) = resolve_all(&req, &payer, &store, &ctx.net)?;
+    let (mut txs, ens_lines, retiring) = resolve_all(&req, &payer, &store, &ctx.net)?;
     // What live mandates can still collect counts toward the week like a payment (D85).
     for tx in txs.iter_mut().filter(|t| t.asset.is_eth()) {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
@@ -67,12 +67,23 @@ pub fn run(
     // After preflight, so the password popup can show the fee and a payment that can't go
     // never asks for it; before batching, so nothing is deployed without the password (D117).
     let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
+    // A retiring payee is paid by name only with the policy password (D140).
+    if !retiring.is_empty() {
+        policy_password_with(
+            c,
+            re,
+            &mut store,
+            RETIRING_REASON,
+            retiring,
+            Some(Box::new(summary.clone())),
+        )?;
+    }
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the batching mode the user picks now (D81, D123); a first batch
     // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     // Batching moves ETH only: a request with a token payment goes out one transaction per
-    // payment, as mode A would (D140; batching tokens is in docs/TOBEADDED.md).
+    // payment, as mode A would (D165; batching tokens is in docs/TOBEADDED.md).
     let tokens = txs.iter().any(|t| t.token.is_some());
     if txs.len() > 1 && !tokens {
         let estimates = batch::estimates(ctx, &payer, &txs, &pres);
@@ -87,7 +98,7 @@ pub fn run(
         Some(p) => batch::outs(ctx, p, run, &payer, &txs, &pres)?,
         None => (0..txs.len())
             .map(|i| match txs[i].token {
-                // An ERC-20 `transfer` to the token's contract, no ETH (D140).
+                // An ERC-20 `transfer` to the token's contract, no ETH (D165).
                 Some(token) => batch::Out {
                     items: vec![i],
                     to: token,
@@ -110,7 +121,7 @@ pub fn run(
         a.saturating_add(U256::from(o.gas).saturating_mul(fee))
     });
     // ETH covers the ETH payments and every transaction's gas; each token covers its own
-    // payments (D140).
+    // payments (D165).
     let total = txs
         .iter()
         .filter(|t| t.asset.is_eth())
@@ -159,6 +170,11 @@ pub fn run(
     }
     // How each ENS name was resolved, engine-written (D106), before the batching notes.
     card.notes.splice(0..0, ens_lines);
+    // Nonces are mined in order: say so when this payment would queue behind pending ones,
+    // whether or not the watchdog is on (D142).
+    if let Some(line) = queued_behind(&history, ctx.net.chain_id, &payer)? {
+        card.notes.insert(0, line);
+    }
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
         sign_all(key, &unsigned)
     })?;
@@ -277,17 +293,27 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
 
 /// One `ResolvedTx` per payment. A name must be saved already (adding one needs the policy
 /// password, through a `directory` request); a bare address is a one-off payee with no cap.
+/// The resolved payments, the card's lines about them, and the retiring payees' lines.
+pub(super) type Resolved = (Vec<ResolvedTx>, Vec<String>, Vec<String>);
+
+/// The password prompt's reason when a retiring payee is paid by name (D140). The wallet
+/// draws this prompt as a refusal with a way through.
+pub const RETIRING_REASON: &str = "a payee is retiring";
+
 /// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
 /// up now on Sepolia only (D106); a looked-up address that belongs to a saved payee pays that
-/// payee, caps included. The second list is the card's lines about the ENS names.
+/// payee, caps included. The second list is the card's lines: the ENS names, and a warning
+/// for an address that belongs to a retired payee (D140). The third says which payees are
+/// retiring, for the policy password.
 pub(super) fn resolve_all(
     req: &PayRequest,
     payer: &Payer,
     store: &Store,
     net: &Network,
-) -> Result<(Vec<ResolvedTx>, Vec<String>), Stop> {
+) -> Result<Resolved, Stop> {
     let mut txs: Vec<ResolvedTx> = Vec::with_capacity(req.payments.len());
     let mut ens_lines = Vec::new();
+    let mut retiring = Vec::new();
     for p in &req.payments {
         let (address, saved) = match resolve::lookup(&p.payee, &store.data) {
             resolve::Lookup::Saved(s) => {
@@ -302,7 +328,14 @@ pub(super) fn resolve_all(
             resolve::Lookup::UnknownName(name) => {
                 return Err(stop(
                     "unknown_payee",
-                    format!("\"{name}\" is not a saved payee; add it first"),
+                    match store.data.retired_by_name(&name) {
+                        Some(r) => format!(
+                            "\"{name}\" was retired on {}; pay {} by address if you mean it",
+                            day(r.retired_at),
+                            r.address
+                        ),
+                        None => format!("\"{name}\" is not a saved payee; add it first"),
+                    },
                 ));
             }
             resolve::Lookup::UnknownAddress(a) => (a, None),
@@ -325,7 +358,7 @@ pub(super) fn resolve_all(
                 format!("{address} appears twice in this request"),
             ));
         }
-        // A token is paid only where the engine pins its contract (D140).
+        // A token is paid only where the engine pins its contract (D165).
         let token = match p.asset {
             Asset::Eth => None,
             Asset::Token(t) => Some(cast::token_address(net, t).ok_or_else(|| {
@@ -339,7 +372,7 @@ pub(super) fn resolve_all(
             })?),
         };
         // A payee capped in ETH but saved before a token was added has no caps in it: paying
-        // it that token would be uncapped, so it waits until the caps are set (D140, D141).
+        // it that token would be uncapped, so it waits until the caps are set (D165, D166).
         if let Some(sym) = saved.as_ref().and_then(|s| s.missing_token_cap(p.asset)) {
             let name = saved.as_ref().map_or("", |s| s.name.as_str());
             let lower = sym.to_ascii_lowercase();
@@ -349,6 +382,29 @@ pub(super) fn resolve_all(
                     "\"{name}\" has ETH caps but no {sym} caps yet; set them first (`payee_set_cap` with {lower}_tx_cap / {lower}_weekly_cap)"
                 ),
             ));
+        }
+        if let Some(s) = &saved
+            && s.retiring.is_some()
+        {
+            retiring.push(format!(
+                "\"{}\" is retiring: a mandate still pays it, and new payments by name are refused",
+                s.name
+            ));
+        }
+        if saved.is_none()
+            && let Some(r) = store.data.retired_by_address(address)
+        {
+            ens_lines.push(format!(
+                "⚠ {address} was \"{}\"'s address, retired on {}. Check this is the payment you meant.",
+                r.name,
+                day(r.retired_at)
+            ));
+            if let Some(now) = store.data.payee_by_name(&r.name) {
+                ens_lines.push(format!(
+                    "\"{}\"'s current address is {}.",
+                    now.name, now.address
+                ));
+            }
         }
         txs.push(resolve::build(
             payer,
@@ -360,7 +416,12 @@ pub(super) fn resolve_all(
             store::now(),
         ));
     }
-    Ok((txs, ens_lines))
+    Ok((txs, ens_lines, retiring))
+}
+
+/// A unix time as its UTC day, `2026-11-16`.
+pub(super) fn day(t: u64) -> String {
+    crate::batch::mandate::fmt_day((t / 86_400) as i64)
 }
 
 /// Cedar per payment. Payments over a cap need the policy password (never created here).
@@ -487,7 +548,7 @@ fn card(
                 payee_name: t.payee_name.clone(),
                 payee_address: t.payee_address.to_string(),
                 saved: t.payee_known,
-                // In the payment's own asset (D140).
+                // In the payment's own asset (D165).
                 asset: t.asset.symbol().into(),
                 amount_eth: t.asset.plain(t.amount_wei),
                 tx_cap_eth: t.tx_cap_wei.map(|w| t.asset.plain(w)),
@@ -521,10 +582,11 @@ fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        speed: None,
     }
 }
 
-/// Per token in the request (D140): what its payments add up to and the smallest balance
+/// Per token in the request (D165): what its payments add up to and the smallest balance
 /// the preflights read, in request order of first appearance.
 fn token_totals(txs: &[ResolvedTx], pres: &[Preflight]) -> Vec<(Asset, U256, U256)> {
     let mut out: Vec<(Asset, U256, U256)> = Vec::new();
@@ -584,6 +646,19 @@ pub fn approve_tagged<T>(
     card: Card,
     then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
 ) -> Result<(T, Vec<TagEdit>), Stop> {
+    approve_choices(c, (re, store), payer, card, then).map(|(t, tags, _)| (t, tags))
+}
+
+/// `approve_tagged`, also returning the speed the user picked on a card that offers one
+/// (D139): one of `engine_proto::SPEEDS`, or the card's own when the answer names none.
+pub fn approve_choices<T>(
+    c: &mut Conn,
+    (re, store): (&str, &Path),
+    payer: &Payer,
+    card: Card,
+    then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
+) -> Result<(T, Vec<TagEdit>, Option<String>), Stop> {
+    let offered = card.speed.clone();
     let path = keystore_dir()?.join(&payer.account);
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
@@ -591,9 +666,13 @@ pub fn approve_tagged<T>(
             card: card.clone(),
             wrong_tries,
         };
-        let (password, edits) = match c.ask(re, prompt)? {
-            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new()),
-            Answer::Approve { secret, tags } => (Zeroizing::new(secret), tags),
+        let (password, edits, speed) = match c.ask(re, prompt)? {
+            Answer::Secret { secret } => (Zeroizing::new(secret), Vec::new(), None),
+            Answer::Approve {
+                secret,
+                tags,
+                speed,
+            } => (Zeroizing::new(secret), tags, speed),
             _ => return Err(stop("declined", "the user declined the payment")),
         };
         let Some(key) = sign::unlock_file(&path, &password)? else {
@@ -611,12 +690,55 @@ pub fn approve_tagged<T>(
                 ),
             ));
         }
-        return then(&key).map(|t| (t, edits));
+        // A speed only counts on a card that offered one, and only a known one.
+        let speed = match (&offered, speed) {
+            (Some(_), Some(s)) if engine_proto::SPEEDS.contains(&s.as_str()) => Some(s),
+            (Some(o), _) => Some(o.clone()),
+            (None, _) => None,
+        };
+        return then(&key).map(|t| (t, edits, speed));
     }
     Err(stop(
         "wrong_password",
         "three wrong keystore passwords; nothing was sent",
     ))
+}
+
+/// The card line for a payment that would wait behind `payer`'s pending ones on this chain
+/// (D142), counting the ones pending over `watch::STUCK_AGE_SECS` as stuck. None when
+/// nothing from this wallet is pending.
+fn queued_behind(
+    history: &storage::Writer,
+    chain_id: u64,
+    payer: &Payer,
+) -> anyhow::Result<Option<String>> {
+    let mine = |rows: Vec<storage::PendingTx>| -> std::collections::BTreeSet<String> {
+        (rows.into_iter())
+            .filter(|p| {
+                p.payer_address
+                    .eq_ignore_ascii_case(&payer.address.to_string())
+            })
+            .map(|p| p.tx_hash)
+            .collect()
+    };
+    let pending = mine(history.pending(chain_id, 0)?);
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let stuck = mine(history.pending(chain_id, watch::STUCK_AGE_SECS)?).len();
+    Ok(Some(format!(
+        "⚠ {} earlier transaction(s) from \"{}\" are still pending{}: this one is mined only after them. `speed up` or `cancel` a stuck one first, or approve to queue this behind it",
+        pending.len(),
+        payer.name,
+        if stuck > 0 {
+            format!(
+                ", {stuck} of them for over {} minutes",
+                watch::STUCK_AGE_SECS / 60
+            )
+        } else {
+            String::new()
+        }
+    )))
 }
 
 /// The engine user's Foundry keystores: `$HOME/.foundry/keystores`.
@@ -667,7 +789,7 @@ fn publish(
                 counterparty_type: None,
                 memo: None,
                 amount_wei: tx.amount_wei,
-                // NULL for a token: no ETH sum may count it (D140).
+                // NULL for a token: no ETH sum may count it (D165).
                 amount_gwei: tx
                     .asset
                     .is_eth()
@@ -717,6 +839,9 @@ fn publish(
     // What the node said when it refused a broadcast, for the answer (D103).
     let mut refused: Option<String> = None;
     let mut watching = !store.data.watchdog_off;
+    let limit = watch::limit(&store.data);
+    // Why a payment nobody was asked about isn't mined, for the answer (D142).
+    let mut quiet: Vec<String> = Vec::new();
     for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {
             for &i in &o.items {
@@ -794,7 +919,7 @@ fn publish(
             &hash,
             &what,
             behind,
-            &mut watching,
+            (&mut watching, limit),
         );
         let receipt = match waited {
             watch::Waited::Mined(r, false) => r,
@@ -816,15 +941,16 @@ fn publish(
                 continue;
             }
             // Left pending on purpose: an unknown outcome must never under-count.
-            watch::Waited::Unknown => {
+            watch::Waited::Unknown(why) => {
                 eprintln!("{hash}: outcome unknown");
+                quiet.extend(why);
                 continue;
             }
         };
         let hash = receipt.tx_hash.clone();
         let payees: Vec<_> = o.items.iter().map(|&i| txs[i].payee_address).collect();
         let mut paid = batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees);
-        // A token payment is paid only on its `Transfer` log (D140); logs that can't be read
+        // A token payment is paid only on its `Transfer` log (D165); logs that can't be read
         // leave it unknown, never paid.
         if let ([i], true) = (o.items.as_slice(), receipt.success)
             && let Some(token) = txs[*i].token
@@ -904,11 +1030,18 @@ fn publish(
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
     let data = json!({ "txs": results });
     if status.iter().any(|(s, _)| *s == "unknown") {
+        let mut message = "a payment may have gone out; it stays pending until reconciled                            (`speed up <hash>` or `cancel <hash>` if it is stuck)"
+            .to_string();
+        if !quiet.is_empty() {
+            message += &format!(
+                ". The watchdog is off, so you weren't asked: {}. Later payments from \"{}\" wait behind it",
+                quiet.join("; "),
+                payer.name
+            );
+        }
         return Err(Stop {
             code: "unknown_outcome",
-            message: "a payment may have gone out; it stays pending until reconciled \
-                      (`speed up <hash>` or `cancel <hash>` if it is stuck)"
-                .into(),
+            message,
             data,
         });
     }

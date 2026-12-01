@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-BATCH
+//!
 //! The contract bytecode embedded in the engine (`policy-engine/contracts/bytecode/`) must be
 //! exactly what forge builds from the reviewed source. The daemon deploys and calls these
 //! contracts, so stale bytecode would run code nobody reviewed. Needs `forge` on `PATH`.
@@ -32,7 +35,7 @@ fn bytecode_matches_forge() {
             abi::RECURRING_PAYER_RUNTIME,
             "deployedBytecode",
         ),
-        // Planted on anvil by scripts/demo.sh (D136); never deployed elsewhere.
+        // Planted on anvil by scripts/demo.sh (D164); never deployed elsewhere.
         (
             "TestUSDT",
             policy_engine::cast::TEST_USDT_RUNTIME,

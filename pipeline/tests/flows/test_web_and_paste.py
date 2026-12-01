@@ -8,6 +8,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import ScriptedGateway, fake_web, make_session, program, records
 from pipeline.ui import ScriptedUI
 
+pytestmark = pytest.mark.integration
+
 GOOD = "0x8888888888888888888888888888888888888888"
 EVIL = "0x7777777777777777777777777777777777777777"
 INVOICE = {"invoice": {"description": "the payment", "many": False,
@@ -115,6 +117,7 @@ def test_a_pasted_secret_is_refused_before_anything(daemon):
     assert state["error"]["code"] == "E_SENSITIVE_INPUT" and not g.calls
 
 
+@pytest.mark.regression("pipeline D65")
 def test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add(daemon):
     g, s, graph, web, _ = setup(daemon, {})
     state = run_turn(graph, s, "add rpc mynode on sepolia https://rpc.example.org/v2/sk-or-v1-" + "a" * 40)

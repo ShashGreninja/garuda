@@ -78,6 +78,8 @@ pub const PREFS: &[&str] = &[
     "recurring_method",
     "watchdog",
     "reads",
+    "planner_provider",
+    "extractor_provider",
     "planner_model",
     "extractor_model",
 ];

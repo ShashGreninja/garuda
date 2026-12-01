@@ -108,7 +108,7 @@ pub fn parse(json: &str) -> Result<Request> {
     if align_days > MAX_ALIGN_DAYS {
         bail!("align_days: {align_days} is above {MAX_ALIGN_DAYS}");
     }
-    // Recurring payments stay in ETH: their contracts move ETH only (D141).
+    // Recurring payments stay in ETH: their contracts move ETH only (D166).
     if let Some(asset) = super::non_eth(&assets)? {
         return Ok(Request::Declared(Declared::RecurringAsset { asset }));
     }

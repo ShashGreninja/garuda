@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-/// A test-only stand-in for USDC on anvil (D140). The e2e test and `demo.sh` put its runtime
+/// A test-only stand-in for USDC on anvil (D165). The e2e test and `demo.sh` put its runtime
 /// code at the Sepolia USDC address with `anvil_setCode`, so the engine's pinned address works
 /// on anvil too. No constructor runs that way, so nothing here may depend on one: the name,
 /// symbol and decimals are constants. Anyone can mint. Never deployed to a real network.

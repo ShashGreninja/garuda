@@ -10,6 +10,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, ScriptedGateway, chat, make_session, program, records
 from pipeline.ui import ScriptedUI
 
+pytestmark = pytest.mark.integration
+
 GOOD = "0x8888888888888888888888888888888888888888"
 INVOICE = {"invoice": {"description": "the payment", "many": False,
                        "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}
@@ -43,6 +45,15 @@ def test_chat_reply_sends_nothing(daemon):
     assert "saved payees: alice [rent], bob" in call["system"] and "INTENTS" in call["system"]
 
 
+def test_activity_turn_releases_a_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", wallets=["savings"])'))
+    state = run_turn(graph, s, "show incoming activity for savings")
+    assert not state.get("error"), state.get("error")
+    [request] = sent(state)
+    assert request["intent"] == "activity" and request["wallets"] == ["savings"]
+
+
 def test_payment_end_to_end(daemon):
     g, s, graph = setup(daemon)
     g.push("pllm", program('pay(payees=["alice"], amounts=["0.01"], tags=["rent"])'))
@@ -57,7 +68,7 @@ def test_payment_end_to_end(daemon):
 
 def test_usdt_dinner_end_to_end(daemon):
     """"pay alice 20 dollars in usdt for dinner": the model is told USDT exists here, and the
-    request the wallet gets is one USDT payment tagged by the model's suggestion (D136)."""
+    request the wallet gets is one USDT payment tagged by the model's suggestion (D164)."""
     g, s, graph = setup(daemon)
     g.push("pllm", program('pay(payees=["alice"], amounts=["20"], assets=["USDT"], tags=["food"])'))
     state = run_turn(graph, s, "pay alice 20 dollars in usdt for dinner")
@@ -289,3 +300,13 @@ def test_settings_with_another_request_is_refused_with_a_reason(daemon):
     err = state["error"]
     assert err["code"] == "E_PLAN_REJECTED" and "turning off pipeline reads has to be sent on its own" in err["message"]
     assert not sent(state)
+
+
+def test_did_x_pay_me_is_an_activity_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", counterparty="alice")'))
+    state = run_turn(graph, s, "did alice pay me?")
+    assert not state.get("error"), state.get("error")
+    [req] = sent(state)
+    assert req["intent"] == "activity" and req["direction"] == "in" and req["counterparty"] == "alice"
+    assert req["meta"]["700"] == "did alice pay me?"

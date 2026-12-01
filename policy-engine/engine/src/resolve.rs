@@ -75,6 +75,7 @@ mod tests {
             weekly_cap_wei: Some(U256::from(9u64)),
             ens: None,
             token_caps: Default::default(),
+            retiring: None,
         });
         d
     }

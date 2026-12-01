@@ -33,3 +33,7 @@ pub mod query;
 
 // policy-engine-daemon-features (ENS names as payees, D106)
 pub mod ens;
+
+// MVP-intent-swap (rates from Uniswap V3 on Sepolia, and the pinned assets swaps will use)
+pub mod rates;
+pub mod tokens;

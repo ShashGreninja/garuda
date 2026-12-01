@@ -26,10 +26,12 @@ REPO=$(cd "$HERE/.." && pwd)
 cargo build --release --quiet --manifest-path "$HERE/Cargo.toml" -p policy-engine -p wallet
 BIN=$HERE/target/release
 # The pipeline the wallet starts as its child, in dev mode: the repo's .venv.
-if command -v uv >/dev/null; then
-    (cd "$REPO" && uv sync --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
+if [ "${SKIP_UV_SYNC:-0}" = 1 ]; then
+    : # the environment is already synced (the agent-demo container)
+elif command -v uv >/dev/null; then
+    (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
-    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync in $REPO)." >&2
+    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
 fi
 
 DEMO=$(mktemp -d -t wallet-demo.XXXXXX)
@@ -55,12 +57,12 @@ if [ "$NET" = anvil ]; then
     ADDRESS=$(grep -oE '0x[0-9a-fA-F]{40}' "$DEMO/new.txt" | head -1)
     cast rpc anvil_setBalance "$ADDRESS" 0x56bc75e2d63100000 --rpc-url http://127.0.0.1:8545 >/dev/null # 100 ETH
     # A mock USDC at the address the engine pins for USDC, and 1000 of it for the demo wallet
-    # (D140). Anvil's first account is unlocked, so no key is involved.
+    # (D165). Anvil's first account is unlocked, so no key is involved.
     USDC=0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238
     CODE=$(cd "$HERE/contracts" && forge inspect MockUSDC deployedBytecode)
     cast rpc anvil_setCode "$USDC" "$CODE" --rpc-url http://127.0.0.1:8545 >/dev/null
     cast send "$USDC" "mint(address,uint256)" "$ADDRESS" 1000000000         --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --unlocked         --rpc-url http://127.0.0.1:8545 >/dev/null
-    # Test USDT (D141): TestUSDT's runtime at the address the engine pins for anvil
+    # Test USDT (D166): TestUSDT's runtime at the address the engine pins for anvil
     # (cast::USDT_ANVIL), then 500 USDT minted to the demo wallet by anvil's unlocked dev account 0.
     USDT=0x8e73cdddF734E804a63042b33004584dB1f7596F
     cast rpc anvil_setCode "$USDT" "$(cat "$HERE/contracts/bytecode/TestUSDT.runtime.hex")" --rpc-url http://127.0.0.1:8545 >/dev/null
@@ -96,9 +98,9 @@ qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth o
                                     anshika); approve. Then /pay anshika 0.01 again: travel, linked
  5. /pay parth 0.06                 over both of parth's caps: the policy password is asked
  6. /link rahul to food             a confirm, no password;  /unlink rahul
- 7. /pay rahul 5 usdc               USDC (D140): the card shows USDC and its own caps, gas in ETH
+ 7. /pay rahul 5 usdc               USDC (D165): the card shows USDC and its own caps, gas in ETH
     /balance                        the wallet's ETH, USDC and USDT
-    /pay kabir 20 usdt tag food     a USDT payment (D141): the card is in USDT, gas in ETH, and
+    /pay kabir 20 usdt tag food     a USDT payment (D166): the card is in USDT, gas in ETH, and
                                     kabir's USDT caps (25, 100 a week) apply, never his ETH ones
     /pay kabir 30 usdt              over his 25 USDT cap: the policy password
     /pay rahul 1 usdt and parth 2 usdt   one transfer each, no batching prompt
@@ -137,5 +139,7 @@ echo "open it in another terminal with: less $DEMO/checklist.txt"
 echo "The daemon's log is $DEMO/daemon.log; the pipeline's is pipeline.log in the wallet's"
 echo "session dir (the wallet names it if the pipeline stops). Press Enter to open the wallet."
 read -r _
-"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO"
+# PIPELINE_AGENT_SOCKET set: the wallet also takes scripts from an external agent (pipeline D75).
+"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO" \
+    ${PIPELINE_AGENT_SOCKET:+--agent-socket "$PIPELINE_AGENT_SOCKET"}
 cat "$DEMO/checklist.txt"

@@ -7,7 +7,7 @@ It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 ## How it works
 
 ```
- you ──▶ wallet (TUI) ──▶ mock: simple commands
+ you ──▶ wallet (TUI) ──▶ /commands: the wallet's parser
              │
              ├──stdin/stdout──▶ pipeline (Python, sandboxed child)
              │                    P-LLM plans · Q-LLM reads files and pages
@@ -20,20 +20,23 @@ It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 
 | Part | What it does |
 |---|---|
-| `wallet` | The only front end. A rule-based mock answers simple commands such as `pay rahul 0.01`. Everything else goes to the pipeline. |
-| The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. The wallet starts the pipeline as a child process under Landlock, so it can write only to a private session folder and connect only to port 443 and the local model's port. It never sees the engine socket, a prompt or a password. |
+| `wallet` | The terminal front end. A command that starts with `/`, such as `/pay rahul 0.01`, runs in the wallet itself. Anything else you type goes to the pipeline. |
+| The browser extension | The second front end: a Chrome side panel for the chat and a separate window for approvals. Its native host, `wallet-host`, starts the same sandboxed pipeline and talks to the engine for it. See [extension/README.md](extension/README.md). |
+| The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. Each front end starts the pipeline as a child process under Landlock, so it can write only to a private session folder and connect only to port 443 and the local model's port. It never sees the engine socket, a prompt or a password. |
 | The policy engine | Runs as a daemon under its own OS user. It resolves names from your payer and payee lists, enforces per-payment and weekly caps (going over one needs the policy password), and asks you through the wallet. The key is decrypted only inside its signing call and wiped when the call returns. |
 
 The model output is untrusted from start to finish, and the approval card never shows model text.
 
 ## Models
 
-The pipeline uses two models, and you choose each one the first time the wallet starts:
+The pipeline uses two models. The Planner (P-LLM) works out what each message asks for. The Extractor (Q-LLM) reads attached files and web pages. You choose both in the wallet's Preferences card (F6).
 
-- **Local:** an Ollama model on this machine.
-- **Remote:** any OpenAI-compatible endpoint, OpenRouter by default, with your own API key.
+For each model, set:
 
-Each can have a fallback for when it fails. Before a model goes remote, the wallet asks you to allow it, and names and addresses are masked before every remote call. The status line shows both models and turns red when either may go remote. After model setup, the wallet walks you through adding your wallets, payees, caps and network. `model` and `setup models` change the choice later.
+- Provider: `ollama` for a model on this machine, or `groq`, `openai`, `openrouter` or `custom` (any OpenAI-compatible URL) for a remote one.
+- Model and API key: type them in the card. The key is saved to `~/.config/wallet/<provider>.key`, or read from the provider's env var.
+
+The Extractor can use the Planner's settings or its own. A remote provider receives your prompts, with names and addresses masked first. The status line shows both models and turns red when one of them is remote. Until both models can run, Home shows a Getting started list that begins with the models. Only `/` commands work until then. After that, the wallet walks you through adding your wallets, payees, caps and network.
 
 ## Try it
 
@@ -43,7 +46,7 @@ You need Linux, Rust, [Foundry](https://getfoundry.sh) and [uv](https://docs.ast
 policy-engine/scripts/demo.sh
 ```
 
-This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, the wallet still works with the mock alone.
+This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, `/` commands still work.
 
 To send one real payment on Sepolia from a funded Foundry keystore:
 
@@ -59,7 +62,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 ```sh
 (cd policy-engine && cargo build --release)
-uv sync
+uv sync --extra cpu
 sudo policy-engine/scripts/setup-engine-user.sh --mode dev      # or --mode setgid
 ```
 
@@ -70,25 +73,31 @@ The script creates the `policy-engine` user, installs `policy-engine`, `wallet` 
 | `dev` | You and anything you run (your login joins `pe-clients`) | This checkout's `.venv` |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline`; run the script again after pulling pipeline changes |
 
-The pipeline's Python environment is large (about 6 GB, mostly PyTorch for the prompt-injection classifier).
+The pipeline's Python environment takes about 1.4 GB with the default CPU build of PyTorch, which the prompt-injection classifier needs. With the CUDA build (`--extra cuda`) it is about 6 GB.
 
 ## Tests
 
 ```sh
-cd policy-engine && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-uv run pytest                                            # pipeline, offline with fake models
-PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live  # real models
+cd policy-engine && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cd ..
+cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate Cargo workspace
+(cd policy-engine/contracts && forge test)                    # the Solidity contracts
+uv run pytest                                                 # pipeline, offline with fake models
+node --test extension/tests/*.test.js                         # the extension's JavaScript
+PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 ```
+
+[docs/TESTING.md](docs/TESTING.md) explains the test types and their tags, what each suite needs, and the rules for adding tests.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| [`policy-engine/`](policy-engine/README.md) | Cargo workspace: the engine and daemon, the socket messages, the `wallet` TUI, the Cedar policy, Solidity batch contracts and the setup scripts |
+| [`policy-engine/`](policy-engine/README.md) | Cargo workspace: the engine and daemon, the socket messages, the `wallet` TUI, the Cedar policy, Solidity batch contracts and the setup scripts. `bridge/` holds `wallet-host`, the extension's native host, in a Cargo workspace of its own |
+| [`extension/`](extension/README.md) | The Chrome extension: the side panel and the approval window |
 | [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
 | [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
-| [`offchain/`](offchain/) | Exchange-rate helper (`rates.py`) |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
+| [`frontend/ownrail/`](frontend/ownrail/) | The project's website (Astro). It isn't part of the wallet |
 | [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
 The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.

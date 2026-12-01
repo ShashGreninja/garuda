@@ -21,7 +21,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
-#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D66)
+#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D85)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
 #   never    refused (E_FLOW_BLOCKED)
@@ -142,16 +142,18 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("action", "free", "\"add\" (the only one)"),
         FieldSpec("name", "typed", "the new wallet's name the user typed (no spaces); never a file or path"),
     ), 'wallet(action="add", name="travel")'),
-    IntentSpec("settings", "action", "live", "Change the policy password or turn pipeline reads on or off. The "
-               "engine asks for any password itself. Must be the ONLY request in the program: never with "
+    IntentSpec("settings", "action", "live", "Change the policy password, turn pipeline reads on or off, or "
+               "clear the session flag (unflag). The engine asks for any password itself. Must be the ONLY request in the program: never with "
                "another call, in a sequence or in an if.", (
-        FieldSpec("action", "free", "\"change_password\", \"allow_reads\" or \"deny_reads\""),
+        FieldSpec("action", "free", "\"change_password\", \"allow_reads\", \"deny_reads\" or \"unflag\""),
     ), 'settings(action="allow_reads")'),
-    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog "
-               "(at least one). May share a program with other requests.", (
+    IntentSpec("preferences", "action", "live", "Save defaults: batching mode, recurring method, watchdog, "
+               "speed-up limit (at least one). May share a program with other requests.", (
         FieldSpec("batch_mode", "free", "\"A\", \"B\", \"B.1\", \"B.2\" or \"ask\" (clears it)", required=False),
         FieldSpec("recurring_method", "free", "\"7702\", \"batch_payer\" or \"ask\" (clears it)", required=False),
-        FieldSpec("watchdog", "free", "bool: watch for stuck payments", required=False),
+        FieldSpec("watchdog", "free", "bool: ask about stuck payments (off still reports them)", required=False),
+        FieldSpec("speedup_limit", "free", "\"economy\", \"normal\" or \"express\": the most a speed-up may "
+                  "raise the fee (2x, 4x or 8x the first)", required=False),
     ), 'preferences(batch_mode="B.1")'),
     IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),
@@ -165,13 +167,24 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payee", "payee", "name or <ADDR_n>", required=False),
         FieldSpec("status", "free", "pending, sent, reverted, ...", required=False),
         FieldSpec("limit", "free", "max rows (0 = 20)", required=False),
+        FieldSpec("direction", "free", "\"out\" (payments, spending), \"in\" (money received), \"all\" (default)", required=False),
     ), 'history(since="7d", tags=["rent"])'),
+    IntentSpec("activity", "read", "live", "Transfers the chain saw for the user's wallets (Ephemery only): money "
+               "received, payments sent from another app, transfers missing from history. \"Did X pay me\" is "
+               "direction \"in\" with counterparty X; \"not in my history\" is unsynced=True.", (
+        FieldSpec("wallets", "payer", "the user's wallet names; leave it out for all", required=False, many=True),
+        FieldSpec("direction", "free", "\"in\", \"out\" or \"all\" (default)", required=False),
+        FieldSpec("counterparty", "payee", "the other side: a saved payee or wallet name, or <ADDR_n>", required=False),
+        FieldSpec("unsynced", "free", "bool: only transfers the engine's history lacks", required=False),
+        FieldSpec("since", "free", "7d, 24h, 30m, 2w or YYYY-MM-DD", required=False),
+        FieldSpec("limit", "free", "max rows (default 50, at most 500)", required=False),
+    ), 'activity(direction="in", counterparty="rahul")'),
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "parsed", "Exchange rate between two assets.", (
-        FieldSpec("base", "free", "asset symbol"), FieldSpec("quote", "free", "asset symbol"),
-        FieldSpec("amount", "amount", "amount of base, default 1", required=False),
+    IntentSpec("rate", "read", "live", "Effective rate (pool fee and price impact included, indicative, testnet) between two assets, ETH and USDC only today.", (
+        FieldSpec("base", "free", "asset symbol: ETH or USDC"), FieldSpec("quote", "free", "asset symbol: ETH or USDC"),
+        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 
@@ -248,8 +261,9 @@ SCHEMA_TYPES = {
 }
 
 
-def render(available_only: bool = True) -> str:
-    """The catalog as the P-LLM reads it."""
+def render(available_only: bool = True, *, compact: bool = False) -> str:
+    """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
+    field docs carry values and units (rate's amount is in the base asset) the planner needs."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
@@ -258,7 +272,8 @@ def render(available_only: bool = True) -> str:
             opt = "" if f.required else " (optional)"
             lst = " [list]" if f.many else ""
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
-        out.append(f"    e.g. {s.example}")
+        if not compact:
+            out.append(f"    e.g. {s.example}")
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")

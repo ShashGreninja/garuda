@@ -1,0 +1,14 @@
+---
+const { text } = Astro.props;
+const angles = [-4, 2, -1, 4, -2, 1];
+---
+
+<span aria-hidden="true">
+  {Array.from(text).map((c, i) =>
+    c === ' ' ? (
+      ' '
+    ) : (
+      <i style={`--i:${i};--lean:${angles[i % angles.length]}deg`}>{c}</i>
+    ),
+  )}
+</span>

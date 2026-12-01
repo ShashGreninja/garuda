@@ -263,6 +263,7 @@ pub(super) fn send_all(
 ) -> Result<Vec<Receipt>, Stop> {
     let net = &ctx.net;
     let mut watching = !store.data.watchdog_off;
+    let limit = watch::limit(&store.data);
     let mut receipts = Vec::with_capacity(raws.len());
     for (n, (raw, what)) in raws.iter().zip(what).enumerate() {
         let hash = cast::raw_tx_hash(raw)?;
@@ -286,7 +287,7 @@ pub(super) fn send_all(
             &hash,
             &lines,
             behind,
-            &mut watching,
+            (&mut watching, limit),
         ) {
             watch::Waited::Mined(r, false) if r.success => receipts.push(r),
             watch::Waited::Mined(r, false) => {
@@ -301,12 +302,16 @@ pub(super) fn send_all(
                     format!("{what}: cancelled by {}; nothing changed", r.tx_hash),
                 ));
             }
-            watch::Waited::Unknown => {
+            watch::Waited::Unknown(why) => {
+                // With the watchdog off, why it isn't mined (D142).
+                let why = why.map_or_else(String::new, |w| {
+                    format!(". The watchdog is off, so you weren't asked: {w}")
+                });
                 return Err(stop(
                     "unknown_outcome",
                     format!(
                         "{what}: {hash} may still be mined; reconcile logs it if it is \
-                         (`speed up` or `cancel` it if it is stuck)"
+                         (`speed up` or `cancel` it if it is stuck){why}"
                     ),
                 ));
             }
@@ -335,6 +340,7 @@ pub(super) fn card(
         files: Vec::new(),
         notes,
         tokens: Vec::new(),
+        speed: None,
     }
 }
 
@@ -438,7 +444,11 @@ pub fn create(
             .collect(),
         tags: Vec::new(),
     };
-    let (mut txs, ens_lines) = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    let (mut txs, ens_lines, retiring) = pay::resolve_all(&as_pay, &payer, &store, net)?;
+    // A retiring payee gets no new mandate (D140).
+    if let Some(why) = retiring.first() {
+        return Err(stop("payee_retiring", why.clone()));
+    }
     let mut history = storage::Writer::open(&ctx.db_path)?;
     let now = store::now();
     for (tx, m) in txs.iter_mut().zip(&file.mandates) {
@@ -1484,6 +1494,7 @@ mod tests {
         assert_eq!(worst_week(Every::Monthly, 12, 0), 1);
     }
 
+    // regression: D107 BUG-01
     #[test]
     fn the_worst_week_counts_the_cycles_a_run_pays_early() {
         // BUG-01: a daily mandate with align 31 pays 32 cycles in one run, plus the rest of

@@ -41,7 +41,7 @@ def load_context(client: EngineClient | None, default_payer: str | None, documen
             ctx.networks = [{"name": str(n["name"]), "rpcs": [str(r) for r in n.get("rpcs") or []][:8]}
                             for n in d.get("networks") or [] if isinstance(n, dict) and n.get("name")][:8]
             ctx.requests = [str(r) for r in d.get("requests") or []][:30]
-            # Symbols only (D136); anything that isn't one is dropped.
+            # Symbols only (D164); anything that isn't one is dropped.
             ctx.assets = [str(a) for a in d.get("assets") or [] if isinstance(a, str) and ASSET_RE.fullmatch(a)][:8]
         else:
             ctx.engine_note = "pipeline reads are off in the engine: saved payees and tags aren't listed"

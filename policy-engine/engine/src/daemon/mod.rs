@@ -7,9 +7,12 @@
 //! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
 //! signing key exists only while the approval card's keystore password is being used.
 
+pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod graphql;
+pub mod indexer;
 pub mod net;
 pub mod pay;
 pub mod recurring;
@@ -25,7 +28,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,7 +42,7 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Status, Store};
 use crate::types::{Declared, DirectoryRequest, Network, ReadRequest, Request};
-use crate::{cast, config, input, password, query, storage};
+use crate::{cast, config, input, password, query, rates, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
@@ -51,7 +54,7 @@ const STALE_AFTER: u64 = 600;
 /// How far ahead of the engine's clock `requested_at` may be (clock skew).
 const FUTURE_SLACK: u64 = 60;
 /// Intents answered without a card or the busy lock.
-const READS: &[&str] = &["status", "history", "insight", "rate"];
+const READS: &[&str] = &["status", "history", "insight", "rate", "activity"];
 /// Open connections at once; more are closed at accept. Each is a thread (BUG-03).
 const MAX_CONNECTIONS: usize = 32;
 /// The wallets the engine keeps, and the largest keystore it copies in (BUG-09). Foundry's
@@ -211,6 +214,18 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        flagged: guard::flagged(&ctx.db_path, store::now()),
+                        cancel_due: (d.cancel_due.iter())
+                            .filter(|m| m.chain_id == chain_id)
+                            .filter_map(|m| {
+                                let payer = d.payers.iter().find(|p| p.address == m.payer)?;
+                                Some(engine_proto::DueCancel {
+                                    payer: payer.name.clone(),
+                                    id: m.id,
+                                    payee: m.payee.clone(),
+                                })
+                            })
+                            .collect(),
                     }
                 }
                 Err(e) => return c.done(&id, Err(e.into())),
@@ -258,6 +273,12 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
         ),
         ToEngine::Query { id, query } => {
             let r = ctx.request().and_then(|ctx| {
+                if matches!(
+                    query,
+                    engine_proto::Query::Log { .. } | engine_proto::Query::Sql { .. }
+                ) {
+                    refresh_chain(&ctx);
+                }
                 query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
                     .map(|data| (String::new(), data))
                     .map_err(|e| stop("refused", format!("{e:#}")))
@@ -300,6 +321,23 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
+        // Counted only; no prompt and no lock: a strike never waits behind a card (D141).
+        ToEngine::Strike { id, why } => {
+            let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
+            let r = storage::Writer::open(&ctx.db_path)
+                .and_then(|mut history| guard::strike(&mut history, store::now()))
+                .map(|newly| {
+                    eprintln!("request {id}: prompt guard strike: {why}");
+                    let message = if newly {
+                        "strike recorded; the session is flagged for 24 hours"
+                    } else {
+                        "strike recorded"
+                    };
+                    (message.to_string(), json!({ "flagged": newly }))
+                })
+                .map_err(Into::into);
+            c.done(&id, r);
+        }
     }
 }
 
@@ -459,11 +497,13 @@ fn run_parsed(
             batch_mode,
             recurring_method,
             watchdog,
+            speedup_limit,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
+            speedup_limit.as_deref(),
         ),
         Request::Declared(Declared::Mandate {
             payer,
@@ -507,33 +547,131 @@ fn run_parsed(
     }
 }
 
+/// On Ephemery, with the indexer's token set and reads allowed, stores the wallets' new chain
+/// transfers before a history or SQL read answers (D147), so "my last 5 transactions" includes
+/// money received and payments made outside the wallet. Best effort: a wallet synced in the
+/// last 30 s is skipped, and a failure is logged and the read answers from what is stored.
+/// The sync runs on its own thread and the read waits for it at most [`SYNC_WAIT`], so a slow
+/// indexer never holds a read for its 20 s timeouts; one sync runs at a time, and a read that
+/// finds one running answers at once. After a failure the indexer isn't asked again for
+/// [`SYNC_RETRY_SECS`]. The stored rows' names are brought up to date with the store first,
+/// whether or not the indexer is asked.
+fn refresh_chain(ctx: &Ctx) {
+    let Ok(data) = store::load(&ctx.store_path) else {
+        return;
+    };
+    if !data.reads_open() {
+        return;
+    }
+    if let Err(e) = storage::Writer::open(&ctx.db_path)
+        .and_then(|mut w| w.name_chain_counterparties(&activity::known_names(&data)))
+    {
+        eprintln!("chain names: {e:#}");
+    }
+    let now = store::now();
+    if ctx.net.name != "ephemery"
+        || data.payers.is_empty()
+        || now < SYNC_FAILED_AT.load(Ordering::Relaxed) + SYNC_RETRY_SECS
+        || SYNCING.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    let (net, db_path) = (ctx.net.clone(), ctx.db_path.clone());
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let wallets: Vec<_> = (data.payers.iter())
+            .map(|p| (p.name.clone(), p.address))
+            .collect();
+        // Caught so a panic can't leave SYNCING set and stop every later sync.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ix = indexer::connect().context("connecting")?;
+            activity::sync(&*ix, &net, &data, &wallets, &db_path, true)
+        }));
+        SYNCING.store(false, Ordering::Release);
+        if !matches!(r, Ok(Ok(_))) {
+            SYNC_FAILED_AT.store(now, Ordering::Relaxed);
+            let why = match r {
+                Ok(Err(e)) => format!("{e:#}"),
+                _ => "panicked".into(),
+            };
+            eprintln!("chain sync: {why} (not retried for {SYNC_RETRY_SECS} s)");
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(SYNC_WAIT);
+}
+
+/// How long `refresh_chain` leaves the indexer alone after a failed sync.
+const SYNC_RETRY_SECS: u64 = 60;
+/// How long a read waits for `refresh_chain`'s sync before answering from the stored rows.
+const SYNC_WAIT: Duration = Duration::from_secs(3);
+/// When `refresh_chain`'s last sync failed, in unix seconds.
+static SYNC_FAILED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether a `refresh_chain` sync is running.
+static SYNCING: AtomicBool = AtomicBool::new(false);
+
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
     let data = match r {
-        ReadRequest::Rate { base, quote, .. } => {
-            return Err(Stop {
-                code: "unsupported",
-                message: format!(
-                    "rates ({base}/{quote}) are not supported yet; they will come from Uniswap on Sepolia"
-                ),
+        // Planning and display, so a short-lived cached quote is fine; a swap quotes with
+        // `fresh: true` and checks the age (rates.rs).
+        ReadRequest::Rate {
+            base,
+            quote,
+            amount,
+        } => rates::quote(&ctx.net, &base, &quote, amount.as_deref(), false)
+            .map(|r| r.json())
+            .map_err(|e| Stop {
+                code: e.code(),
+                message: e.to_string(),
                 data: json!({ "intent": "rate" }),
-            });
-        }
+            })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
             query::status(ctx, &data, &sections, &payees).map_err(refused)?
         }
         ReadRequest::History(q) => {
+            refresh_chain(ctx);
             query::answer(&q, &ctx.store_path, &ctx.db_path, ctx.net.chain_id).map_err(refused)?
         }
-        ReadRequest::Insight { sql } => query::answer(
-            &engine_proto::Query::Sql { sql },
-            &ctx.store_path,
-            &ctx.db_path,
-            ctx.net.chain_id,
-        )
-        .map_err(refused)?,
+        ReadRequest::Activity {
+            wallets,
+            direction,
+            counterparty,
+            unsynced,
+            since,
+            limit,
+        } => {
+            let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            activity::on_ephemery(&ctx.net)?;
+            let ix =
+                indexer::connect().map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
+            activity::answer(
+                &*ix,
+                &ctx.net,
+                &data,
+                &ctx.db_path,
+                &activity::Ask {
+                    wallets,
+                    direction,
+                    counterparty,
+                    unsynced,
+                    since,
+                    limit,
+                },
+            )?
+        }
+        ReadRequest::Insight { sql } => {
+            refresh_chain(ctx);
+            query::answer(
+                &engine_proto::Query::Sql { sql },
+                &ctx.store_path,
+                &ctx.db_path,
+                ctx.net.chain_id,
+            )
+            .map_err(refused)?
+        }
     };
     Ok((String::new(), data))
 }
@@ -638,6 +776,169 @@ fn duplicate_payees(data: &store::Data, req: &DirectoryRequest) -> Result<(), St
     Ok(())
 }
 
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D141). The
+/// client decides what is a strike; the engine only counts them. A flag adds warnings in the
+/// client and changes nothing the engine decides.
+pub mod guard {
+    use std::path::Path;
+
+    use anyhow::Result;
+
+    use crate::storage;
+
+    /// Strikes within this many seconds count together.
+    pub const WINDOW: u64 = 10 * 60;
+    /// Strikes within `WINDOW` that flag the session.
+    pub const FLAG_AT: usize = 3;
+    /// How long a flag lasts unless cleared with the policy password.
+    pub const FLAG_SECS: u64 = 24 * 60 * 60;
+    const STRIKES: &str = "guard_strikes";
+    const FLAGGED_AT: &str = "guard_flagged_at";
+
+    /// Counts one strike at `now`; true when it flags the session.
+    pub fn strike(history: &mut storage::Writer, now: u64) -> Result<bool> {
+        let mut at: Vec<u64> = (history.meta(STRIKES)?)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        at.retain(|t| now.saturating_sub(*t) < WINDOW);
+        at.push(now);
+        history.set_meta(STRIKES, &serde_json::to_string(&at)?)?;
+        let was = history
+            .meta(FLAGGED_AT)?
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_some_and(|t| now.saturating_sub(t) < FLAG_SECS);
+        if at.len() >= FLAG_AT && !was {
+            history.set_meta(FLAGGED_AT, &now.to_string())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Whether the session was flagged in the last `FLAG_SECS`. A history that can't be read
+    /// reads as not flagged: the flag only adds warnings.
+    pub fn flagged(db: &Path, now: u64) -> bool {
+        let Ok(r) = storage::Reader::open(db) else {
+            return false;
+        };
+        (r.meta_like(FLAGGED_AT).unwrap_or_default().into_iter())
+            .filter(|(k, _)| k == FLAGGED_AT)
+            .filter_map(|(_, v)| v.parse::<u64>().ok())
+            .any(|t| now.saturating_sub(t) < FLAG_SECS)
+    }
+
+    /// Clears the flag and the strikes.
+    pub fn unflag(history: &mut storage::Writer) -> Result<()> {
+        history.drop_meta(FLAGGED_AT)?;
+        history.drop_meta(STRIKES)
+    }
+}
+
+/// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
+/// as a retiring payee waits for them (D140).
+pub fn retiring_mandates(
+    history: &storage::Writer,
+    chain_id: u64,
+    payee: Address,
+) -> Result<Vec<store::RetiringMandate>> {
+    let payee = format!("{payee:#x}");
+    let mut out = Vec::new();
+    for m in history.mandates(chain_id, None)? {
+        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+            continue;
+        }
+        let paid = history.cycles_paid(chain_id, &m.payer_address, m.mandate_id)?;
+        if paid >= m.count {
+            continue;
+        }
+        out.push(store::RetiringMandate {
+            chain_id,
+            payer: m.payer_address.parse()?,
+            id: m.mandate_id,
+            paid_at: paid,
+            count: m.count,
+            stop: m.count - paid > store::RETIRE_WAIT_CYCLES,
+        });
+    }
+    Ok(out)
+}
+
+/// The confirm line for a payee that retires once its mandates are done (D140).
+fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
+    let each: Vec<String> = live
+        .iter()
+        .map(|m| {
+            let left = m.count - m.paid_at;
+            if m.stop {
+                format!(
+                    "mandate #{} has {left} payments left, so it pays once more and the wallet then asks you to cancel it",
+                    m.id
+                )
+            } else {
+                format!("mandate #{} pays its last {left} payment(s) first", m.id)
+            }
+        })
+        .collect();
+    format!(
+        "Retire payee \"{name}\": {}. Until then it is retiring, and paying it by name needs the policy password.",
+        each.join("; ")
+    )
+}
+
+/// Retires each retiring payee whose mandates are done: ended, cancelled, paid in full, or,
+/// for one with more than `RETIRE_WAIT_CYCLES` left, paid once more since retiring began (that
+/// one is then due for the user's cancel). Drops due cancels whose mandate is no longer live.
+/// True when the store changed.
+pub fn settle_retiring(
+    data: &mut store::Data,
+    history: &storage::Writer,
+    now: u64,
+) -> Result<bool> {
+    let live = |chain_id: u64, payer: Address, id: u64| -> Result<Option<u32>> {
+        let payer = format!("{payer:#x}");
+        let row = (history.mandates(chain_id, Some(&payer))?.into_iter())
+            .find(|m| m.mandate_id == id)
+            .filter(|m| matches!(m.status.as_str(), "active" | "paused"));
+        let Some(m) = row else { return Ok(None) };
+        let paid = history.cycles_paid(chain_id, &payer, id)?;
+        Ok((paid < m.count).then_some(paid))
+    };
+    let mut done = Vec::new();
+    for p in &data.payees {
+        let Some(r) = &p.retiring else { continue };
+        let (mut waiting, mut cancels) = (false, Vec::new());
+        for m in &r.mandates {
+            match live(m.chain_id, m.payer, m.id)? {
+                None => {}
+                Some(paid) if m.stop && paid > m.paid_at => cancels.push(store::CancelDue {
+                    chain_id: m.chain_id,
+                    payer: m.payer,
+                    id: m.id,
+                    payee: p.name.clone(),
+                }),
+                Some(_) => waiting = true,
+            }
+        }
+        if !waiting {
+            done.push((p.name.clone(), cancels));
+        }
+    }
+    let mut changed = !done.is_empty();
+    for (name, cancels) in done {
+        data.retire(&name, now);
+        data.cancel_due.extend(cancels);
+    }
+    let mut keep = Vec::new();
+    for m in std::mem::take(&mut data.cancel_due) {
+        if live(m.chain_id, m.payer, m.id)?.is_some() {
+            keep.push(m);
+        } else {
+            changed = true;
+        }
+    }
+    data.cancel_due = keep;
+    Ok(changed)
+}
+
 /// Shows the proposed changes, asks yes/no, then the policy password when a change loosens
 /// policy or adds trust, then saves. Nothing changes before both.
 fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Outcome {
@@ -694,6 +995,34 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
     for t in &removed {
         if !tags.contains(t) && !history.tag_exists(t)? {
             return Err(stop("bad_request", format!("there is no tag \"{t}\"")));
+        }
+    }
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D140).
+    for change in &req.changes {
+        let crate::types::DirectoryChange::PayeeRemove { name } = change else {
+            continue;
+        };
+        let Some(old) = store.data.payee_by_name(name) else {
+            continue;
+        };
+        let live = retiring_mandates(&history, ctx.net.chain_id, old.address)?;
+        if live.is_empty() {
+            continue;
+        }
+        if let Some(i) = new.retired.iter().rposition(|r| &r.name == name) {
+            new.retired.remove(i);
+        }
+        let mut kept = old.clone();
+        kept.retiring = Some(store::Retiring {
+            since: store::now(),
+            mandates: live.clone(),
+        });
+        new.payees.push(kept);
+        let text = retiring_line(name, &live);
+        if let Some(l) =
+            (lines.iter_mut()).find(|l| l.0.starts_with(&format!("Retire payee \"{name}\"")))
+        {
+            l.0 = text;
         }
     }
     let lines: Vec<ConfigLine> = lines
@@ -998,6 +1327,11 @@ pub fn reconcile(
     if let Err(e) = recurring::scan(net, store, history) {
         eprintln!("recurring scan: {e:#}");
     }
+    match settle_retiring(&mut store.data, history, store::now()) {
+        Ok(true) => store.save()?,
+        Ok(false) => {}
+        Err(e) => eprintln!("retiring payees: {e:#}"),
+    }
     Ok(settled)
 }
 
@@ -1184,6 +1518,7 @@ mod duplicate_tests {
             weekly_cap_wei: None,
             ens: None,
             token_caps: Default::default(),
+            retiring: None,
         })
         .unwrap();
         let check = |changes| duplicate_payees(&d, &DirectoryRequest { changes });
@@ -1216,6 +1551,7 @@ mod duplicate_tests {
             weekly_cap_wei: None,
             ens: None,
             token_caps: Default::default(),
+            retiring: None,
         })
         .unwrap();
         let changes = vec![

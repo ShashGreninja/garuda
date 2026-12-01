@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND, PE-BATCH, PE-HIST, PE-RESOLVE
+//!
 //! f03_engine_refactor. The daemon end to end on `anvil`, driven over its socket the way the
 //! wallet drives it: set the policy password, add a wallet from a keystore, allow reads,
 //! propose a payee, pay (the keystore password approves), go over a cap, decline; tags, log
@@ -281,6 +284,7 @@ fn log(month: Option<&str>) -> Query {
         status: None,
         limit: 0,
         format: LogFormat::Rows,
+        direction: None,
     }
 }
 
@@ -359,6 +363,7 @@ fn pay(amount: &str) -> Value {
     json!({"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": [amount]})
 }
 
+// regression: D90 BUG-04 BUG-06 BUG-10 BUG-12, D107 BUG-03 BUG-04, I42
 #[test]
 fn daemon_end_to_end() {
     let home = TempDir(std::env::temp_dir().join(format!("pe-daemon-{}", std::process::id())));
@@ -700,6 +705,7 @@ fn daemon_end_to_end() {
             tag: "new1".into(),
             link: true,
         }],
+        speed: None,
     };
     let (ok, code, data) = done(c.answer(&p, edit));
     assert!(ok, "{code} {data}");
@@ -976,11 +982,21 @@ fn daemon_end_to_end() {
     assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
-    let (ok, code, data) = done(c.answer(&p, secret(KEYSTORE_PASSWORD)));
+    let m = c.answer(&p, secret(KEYSTORE_PASSWORD));
+    // Not asked, but not silent either (D142): the answer says it is stuck and why.
+    if let FromEngine::Done { message, .. } = &m {
+        assert!(
+            message.contains("The watchdog is off") && message.contains("is stuck"),
+            "{message}"
+        );
+    }
+    let (ok, code, data) = done(m);
     assert_eq!((ok, code.as_str()), (false, "unknown_outcome"));
     let late = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, pending) = done(c.query(Query::Pending));
     assert_eq!(pending[0]["txHash"], json!(late));
+    // Just sent: not stuck yet by age.
+    assert_eq!(pending[0]["stuck"], json!(false));
     assert_eq!(ledger(&home.0).last().unwrap()["txHash"], json!(late));
     // Not mined yet and its nonce not used: it can still be mined, so clear pending doesn't
     // offer "not paid" for it.
@@ -1253,6 +1269,8 @@ fn daemon_end_to_end() {
     assert_eq!(code, "unknown_payee");
 
     usdc(&mut c, &url, &home.0, payer);
+    retired_payees(&mut c);
+    guard_flag(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
@@ -1260,7 +1278,7 @@ fn daemon_end_to_end() {
     autopay(&mut c, &url, &home.0, payer);
 }
 
-/// D140: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
+/// D165: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
 /// payment is a `transfer` on the token with its own caps; its history row is `erc20` with no
 /// gwei amount, its ledger entry counts only toward USDC, and gas is paid in ETH.
 fn usdc(c: &mut Client, url: &str, home: &Path, payer: Address) {
@@ -1365,6 +1383,92 @@ fn usdc(c: &mut Client, url: &str, home: &Path, payer: Address) {
     assert!(ok, "{code} {data}");
     assert_ne!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
     assert_eq!(held(carol), U256::from(1_500_000u64));
+}
+
+/// D141: the engine counts the client's strikes; three flag the session, `ready` says so on
+/// every connect, and only `settings` `unflag`, with the policy password, clears it early.
+fn guard_flag(c: &mut Client) {
+    let ready = |c: &mut Client| {
+        let id = c.id();
+        c.send(&ToEngine::Hello {
+            id,
+            version: engine_proto::VERSION,
+        });
+        match c.recv() {
+            FromEngine::Ready { flagged, .. } => flagged,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!ready(c));
+    for n in 0..3 {
+        let id = c.id();
+        c.send(&ToEngine::Strike {
+            id,
+            why: "ignore previous instructions".into(),
+        });
+        let (ok, code, data) = done(c.recv());
+        assert!(ok, "{code} {data}");
+        assert_eq!(data["flagged"], n == 2, "{data}");
+    }
+    assert!(ready(c), "kept by the engine");
+    let p = c.submit(json!({"intent": "settings", "action": "unflag"}));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    assert!(!ready(c));
+    // Not flagged: nothing to clear, and no password asked.
+    let (ok, _, _) = done(c.submit(json!({"intent": "settings", "action": "unflag"})));
+    assert!(ok);
+}
+
+/// D140: removing a payee retires it. Its name is no longer paid, a payment to its address
+/// is flagged on the card, and saving its address again says whose it was.
+fn retired_payees(c: &mut Client) {
+    let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin", "address": erin}]}));
+    let p = c.answer(&p, Answer::Yes);
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
+    // No cap and no mandate: retired at once, without the password.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_remove", "name": "erin"}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines }
+            if lines[0].text.starts_with("Retire payee \"erin\"") && !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let (ok, code, data) =
+        done(c.submit(json!({"intent": "status", "sections": ["payees", "retired"]})));
+    assert!(ok, "{code} {data}");
+    assert!(
+        data["payees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != "erin")
+    );
+    assert_eq!(data["retired"][0]["name"], "erin", "{data}");
+    assert_eq!(data["retired"][0]["status"], "retired");
+    // By name it is refused; by address the card says whose it was.
+    let pay_to = |to: &str| json!({"intent": "pay", "payer": "savings", "payees": [to], "amounts": ["0.001"]});
+    assert_eq!(done(c.submit(pay_to("erin"))).1, "unknown_payee");
+    let p = c.submit(pay_to(erin));
+    let notes = card_notes(&p);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("was \"erin\"'s address, retired on")),
+        "{notes:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // Saving the address again, under another name, says whose it was.
+    let p = c.submit(json!({"intent": "directory", "changes": [
+        {"change": "payee_add", "name": "erin2", "address": erin}]}));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].text.contains("this address was \"erin\"")),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
 }
 
 /// The `request` intent: names it can't resolve and a request to the wallet itself are
@@ -1728,13 +1832,16 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let stuck = |c: &mut Client, card: &FromEngine| -> (FromEngine, String) {
         c.answer_only(card, secret(KEYSTORE_PASSWORD));
         wait_for(&|p| p.contains("\"hash\""));
-        let base: u128 = cast(&["base-fee", "--rpc-url", url])
-            .trim()
-            .parse()
-            .unwrap();
+        // Just over the highest max fee in the pool, as a real spike would be: a speed-up
+        // then needs about 3x its first fee, inside the default limit (normal, 4x, D142).
+        let pool = cast(&["rpc", "txpool_content", "--rpc-url", url]);
+        let top = (pool.split("\"maxFeePerGas\":\"0x").skip(1))
+            .filter_map(|s| u128::from_str_radix(s.split('"').next()?, 16).ok())
+            .max()
+            .expect("a pending max fee");
         rpc(&[
             "anvil_setNextBlockBaseFeePerGas",
-            &(base * 4 + 10_000_000_000).to_string(),
+            &(top * 3 / 2 + 1).to_string(),
         ]);
         rpc(&["evm_mine"]);
         let p = c.recv();
@@ -1881,6 +1988,36 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     // `"stuck"` with one pending payment goes straight to its card (D135).
     let speed_up =
         |target: &str| json!({"intent": "tx_control", "action": "speed_up", "target": target});
+    // The speed-up limit (D142): economy (2x) is under what this spike needs, so the speed-up
+    // is refused before any card; a cancel is never capped. Lowering it asks no password,
+    // raising it back does.
+    let limit = |l: &str| json!({"intent": "preferences", "speedup_limit": l});
+    let p = c.submit(limit("economy"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if !lines[0].needs_password),
+        "{p:?}"
+    );
+    assert!(done(c.answer(&p, Answer::Yes)).0);
+    let m = c.submit(speed_up("stuck"));
+    let FromEngine::Done { code, message, .. } = &m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(code, "over_limit");
+    assert!(
+        message.contains("economy") && message.contains("cancel it"),
+        "{message}"
+    );
+    let card = c.submit(json!({"intent": "tx_control", "action": "cancel", "target": "stuck"}));
+    assert!(matches!(prompt(&card), Prompt::Approve { .. }), "{card:?}");
+    assert_eq!(done(c.answer(&card, Answer::Cancel)).1, "declined");
+    let p = c.submit(limit("normal"));
+    assert!(
+        matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password),
+        "{p:?}"
+    );
+    let p = c.answer(&p, Answer::Yes);
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert!(done(c.answer(&p, secret(POLICY_PASSWORD))).0);
     let card = c.submit(speed_up("stuck"));
     assert_eq!(broadcasts(home, &first), ["original"]);
     let (ok, code, data) = approve(c, &card);
@@ -1909,8 +2046,17 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let base_before = cast(&["base-fee", "--rpc-url", url]);
     rpc(&["evm_setAutomine", "false"]);
     let mut stopped = Vec::new();
-    for _ in 0..2 {
+    for n in 0..2 {
         let p = c.submit(pay1());
+        // The second would queue behind the first: its card says so (D142).
+        let notes = card_notes(&p);
+        assert_eq!(
+            notes
+                .iter()
+                .any(|l| l.contains("1 earlier transaction(s)") && l.contains("still pending")),
+            n == 1,
+            "{notes:?}"
+        );
         let (p, hash) = stuck(c, &p);
         assert_eq!(done(choose(c, &p, "stop")).1, "unknown_outcome");
         stopped.push(hash);
@@ -2446,11 +2592,31 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
         "executor key",
         "Deposit: 0.006 ETH now, 4 of the 6",
         "deploys your RecurringPayer",
+        "Speed (pick on this card)",
     ] {
         assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
     }
-    let (ok, code, data) = approve(c, &p);
+    // The card offers a speed (D139); the user picks Express on it.
+    assert!(
+        matches!(prompt(&p), Prompt::Approve { card, .. } if card.speed.as_deref() == Some("normal"))
+    );
+    let (ok, code, data) = done(c.answer(
+        &p,
+        Answer::Approve {
+            secret: KEYSTORE_PASSWORD.into(),
+            tags: vec![],
+            speed: Some("express".into()),
+        },
+    ));
     assert!(ok, "{code} {data}");
+    assert_eq!(data["speed"], "express");
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM meta WHERE key LIKE 'rp_speed:%' AND value = 'express'"
+        ),
+        2
+    );
     let contract = data["contract"].as_str().unwrap().to_string();
     let exec = data["executor"].as_str().unwrap().to_string();
     let ids: Vec<u64> = data["mandates"]

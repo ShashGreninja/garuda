@@ -1,11 +1,17 @@
 """Web addresses in typed text, and the fetcher's rules (no network: fake transport and DNS)."""
+import json
 import socket
+import subprocess
+import sys
 
 import httpx
 import pytest
 
+from pipeline.orchestrator.session import prepare_web_subprocess
 from pipeline.readers.web.fetch import FetchBlocked, FetchError, registrable_domain, safe_fetch
 from pipeline.readers.web.urls import find_urls
+
+pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("text, urls", [
@@ -49,7 +55,8 @@ def private(host, port, type=0):
 
 def transport(routes):
     def handler(request: httpx.Request):
-        return routes[str(request.url)]
+        url = request.url.copy_with(host=request.headers["host"])
+        return routes[str(url)]
     return httpx.MockTransport(handler)
 
 
@@ -83,6 +90,30 @@ def test_fetch_refuses_a_name_that_resolves_to_a_private_address():
         safe_fetch("https://intranet.acme.org/", transport=transport({}), resolver=private)
 
 
+@pytest.mark.regression("pipeline D73")
+def test_fetch_connects_to_checked_address_with_original_tls_hostname():
+    def handler(request):
+        assert request.url.host == "93.184.215.14"
+        assert request.headers["host"] == "acme.org"
+        assert request.extensions["sni_hostname"] == "acme.org"
+        return HTML
+
+    assert safe_fetch("https://acme.org/", transport=httpx.MockTransport(handler), resolver=public).text == "<p>hi</p>"
+
+
+@pytest.mark.regression("pipeline D73")
+def test_fetch_rejects_compressed_body_before_reading_it():
+    class Unreadable(httpx.SyncByteStream):
+        def __iter__(self):
+            raise AssertionError("compressed body must not be read")
+            yield b""
+
+    response = httpx.Response(200, headers={"content-type": "text/html", "content-encoding": "gzip"},
+                              stream=Unreadable())
+    with pytest.raises(FetchBlocked, match="compressed"):
+        safe_fetch("https://acme.org/", transport=transport({"https://acme.org/": response}), resolver=public)
+
+
 def test_fetch_refuses_what_isnt_a_web_page_and_oversized_pages():
     t = transport({"https://acme.org/a": httpx.Response(200, headers={"content-type": "application/pdf"}, content=b"x"),
                    "https://acme.org/b": httpx.Response(200, headers={"content-type": "text/html"},
@@ -101,6 +132,7 @@ def test_http_errors_are_fetch_errors():
 
 # ---- hidden page furniture (D48): withheld, scored, not counted ---------------------------------
 
+@pytest.mark.regression("pipeline D48")
 def test_hidden_tags_for_menus_labels_and_real_hidden_text():
     from pipeline.core.doc_contract import LineTag
     from pipeline.readers.web.browser import HIDDEN_CLOSE as C, HIDDEN_OPEN as O, UI_CLOSE as UC, UI_OPEN as UO
@@ -113,6 +145,7 @@ def test_hidden_tags_for_menus_labels_and_real_hidden_text():
     assert not short_label("353M") and not short_label("vinay.eth") and short_label("Dark")
 
 
+@pytest.mark.regression("pipeline D48")
 def test_hidden_ui_lines_are_withheld_and_not_counted():
     from pipeline.core.doc_contract import DocLine, DocMessage, LineTag
     from pipeline.readers.document.decide import decide
@@ -126,3 +159,21 @@ def test_hidden_ui_lines_are_withheld_and_not_counted():
     assert len(easy.read) == 21
     flagged = decide(msg, {5}, 0.9, False, "medium")              # an injection in a menu still counts
     assert flagged.signals.Ic == 1 and flagged.band in ("ask", "block")
+
+
+# ---- the real child process (python -I -m pipeline.readers.web): refusals that need no network -----
+@pytest.mark.integration
+@pytest.mark.parametrize("url, words", [("http://acme.org/", "only https://"), ("https://10.0.0.1/", "IP addresses")])
+def test_web_child_refuses_before_any_connection(url, words):
+    out = prepare_web_subprocess(url, "medium")
+    assert not out["ok"] and out["code"] == "E_WEB_UNAVAILABLE" and out["kind"] == "web" and words in out["message"]
+
+
+@pytest.mark.integration
+def test_web_child_answers_bad_input_with_one_refusal_line():
+    proc = subprocess.run([sys.executable, "-I", "-m", "pipeline.readers.web"], input="not json",
+                          capture_output=True, text=True, timeout=120)
+    [line] = proc.stdout.splitlines()
+    out = json.loads(line)
+    assert proc.returncode == 0 and out["code"] == "E_WEB_UNAVAILABLE" and "web reader failed (JSONDecodeError)" in out["message"]
+

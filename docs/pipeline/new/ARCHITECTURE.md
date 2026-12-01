@@ -49,10 +49,10 @@ wallet: runs the reply on the engine (cards, passwords, done), then note{results
 
 ```
 pipeline/
-  serve.py               the wallet's child: PIPELINE-STDIO loop, strict parsing, reply_of, non-dumpable
+  serve.py               the front end's child (the wallet or wallet-host): PIPELINE-STDIO loop, strict parsing, reply_of, non-dumpable
   ui.py                  UI protocol, RelayUI (ui lines to the wallet), ScriptedUI (tests)
   core/                  config (roles pllm/qllm, primary/fallback, Ollama probe), models (gateway), nodump, errors, progress,
-                         schemas loader, jsonparse, provenance, doc_contract, security/{secrets,vault,logging}
+                         schemas loader, jsonparse, paths, doc_contract, security/{secrets,vault,logging}
   catalog/
     intents.py           pydantic model per intent = the engine contract (PIPELINE-OUTPUT §4.1)
     spec.py              intents + tools + schema field types; per-field kind and untrusted policy
@@ -84,7 +84,8 @@ pipeline/
     intake.py            splits a message into typed text, pastes and web pages, before any model
     session.py           Session (vault, documents, engine reads, UI, notes), make_session
     graph.py             LangGraph StateGraph: plan → interpret → release; run_turn returns the Released
-  tests/                 catalog, core, engine, flows, gate, ingest, interpreter, paste, qllm, results, serve, web, live, fixtures
+  devtools/flowtrace/    the dev-only flow tracer (FLOWTRACE.md)
+  tests/                 catalog, core, devtools, engine, flows, gate, ingest, interpreter, paste, qllm, serve, web, live, fixtures (docs/TESTING.md)
 schemas/pllm/output.llm.json      the P-LLM's output schema
 schemas/doc/*.schema.json         OCR and scan messages (unchanged)
 pipeline-outputs/                 imported from policy-engine-daemon-intents; schema/ generated here
@@ -127,11 +128,13 @@ Under the wallet, model settings, the default wallet and the safety level come f
 | `PIPELINE_INTERPRETER_TIMEOUT` | `600` | Seconds before the interpreter process is killed |
 | `PIPELINE_INJECTION_LEVEL` | `medium` | Document safety level: `easy`, `medium` or `hard` |
 | `PIPELINE_NETWORK` | `sepolia` | `sepolia` or `anvil`; the engine's own network setting is what counts |
+| `PIPELINE_ALLOW_TRACING` | unset | `1` keeps LangSmith/LangChain tracing variables; otherwise importing `core/config.py` sets them to `false` and drops their API keys, so no prompt reaches a tracing service |
+| `FLOWTRACE_FILE` | unset | With `FLOWTRACE=1`, write flow-trace events to this file instead of stderr (standalone runs and tests; FLOWTRACE.md) |
 
 ## Run
 
 ```sh
-uv sync                                                     # installs `pipeline` into .venv (editable)
+uv sync --extra cpu                                         # installs `pipeline` and CPU-only PyTorch into .venv (editable)
 policy-engine/scripts/demo.sh                               # the wallet on anvil, with the pipeline as its child
 .venv/bin/python -I -m pipeline.serve                       # the child by hand (JSON lines, RUN-E2E.md)
 uv run python -m pipeline.catalog.export                    # regenerate pipeline-outputs/schema/

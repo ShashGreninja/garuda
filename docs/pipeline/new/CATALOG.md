@@ -1,12 +1,12 @@
 # The catalog (`pipeline/catalog/`)
 
-One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (`render()`) and the gate (field kinds and untrusted policy). `intents.py` holds the pydantic models that *are* the engine contract on the pipeline side.
+One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (`render()`; `render(compact=True)`, without the per-intent `e.g.` lines, for the planner's one retry after an HTTP 413, D74) and the gate (field kinds and untrusted policy). `intents.py` holds the pydantic models that *are* the engine contract on the pipeline side.
 
 ## Intents (source: `policy-engine-daemon-intents`, docs/PIPELINE-OUTPUT.md section 3)
 
 | Intent | Kind | Engine status | Fields (pipeline call) |
 |---|---|---|---|
-| `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` (ETH, USDC or USDT per payment; each amount in its own asset, D66, D67, D68) |
+| `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` (ETH, USDC or USDT per payment; each amount in its own asset, D85, D86, D87) |
 | `recurring` | action | Live | `payer?`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`, `method?`, `deposit_cycles?`, `align_days?`, `skip_missed?` |
 | `directory` | action | Live | `changes[]`: `payee_add` (`address` or `ens`), `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `tag_remove`, `payee_rename`, `tag_rename`, `wallet_set_cap` (the last three Parsed). Was `config` (D65) |
 | `swap` | action | Parsed | `payer?`, `sell`, `buy`, `exact`, `amount` |
@@ -19,8 +19,9 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 | `request` | action | Live | `action?` (`create`, `mark_paid`, `cancel`); create: `wallet?` (default wallet), `counterparty`, `amount`, `asset?`; mark_paid / cancel: `id` only |
 | `wallet` | action | Live | `action` (`add`), `name` |
 | `status` | read | Live | `sections[]?`, `payees[]?` |
-| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?` |
+| `history` | read | Live | `since?`, `until?`, `month?`, `tags[]?`, `payee?`, `status?`, `limit?`, `direction?` (`in`/`out`/`all`) |
 | `insight` | read | Live | `sql` (one SELECT) |
+| `activity` | read | Live (Ephemery) | `wallets[]?` (kind `payer`), `direction?`, `counterparty?` (kind `payee`), `unsynced?`, `since?` (`7d` `24h` `30m` `2w` `YYYY-MM-DD`), `limit?` (at most 500) |
 | `rate` | read | Parsed | `base`, `quote`, `amount?` |
 
 "Parsed" intents are validated by the engine and answered `unsupported`; the pipeline emits them today and only the engine changes when they go live.
@@ -41,7 +42,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 - `status.sections` includes `requests`.
 - `mandate`: `revoke` takes no mandates, others need some; `pay_missed` only with `resume`; refs are payees or `#<digits>`.
 - `settings`: one `action`, nothing else (a `password` field is refused). `preferences`: at least one field.
-- `deposit` (`rotate` takes no other field), `tx_control` (`clear_pending` takes no `target`), `network` (`calibrate` takes no `rpc` or `url`), `history`, `insight`, `rate`: as the engine's parsers.
+- `deposit` (`rotate` takes no other field), `tx_control` (`clear_pending` takes no `target`), `network` (`calibrate` takes no `rpc` or `url`), `history`, `insight`, `activity`, `rate`: as the engine's parsers.
 - `meta`: ids `100`-`999`, ≤ 32 entries, scalars or lists of ≤ 16 scalars, strings ≤ 8 KiB, ≤ 32 KiB total.
 - `parse_output()` errors name the path and rule, never the value.
 
@@ -56,7 +57,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | `request_id` | a number the user typed, or one in a `query context` request label (`alice #3: ...`) |
 | `amount` | a number the user typed (unit conversion allowed), else confirmed by the user |
 | `typed` | text that appears in the user's messages (tx hashes, URLs, RPC names, new payee names); `"stuck"` allowed |
-| `asset` | `"ETH"`, or a token symbol the user typed as a word or after a number (`usdc`, `usdt`, `20usdt`): `pay.assets`, `request.asset` (D66, D68). Token caps are `usdc_*` / `usdt_*` amount fields beside the ETH ones (D67, D68) |
+| `asset` | `"ETH"`, or a token symbol the user typed as a word or after a number (`usdc`, `usdt`, `20usdt`): `pay.assets`, `request.asset` (D85, D87). Token caps are `usdc_*` / `usdt_*` amount fields beside the ETH ones (D86, D87) |
 | `free` | anything the model shape allows (enums, dates, tags, SQL, sections) |
 | `directory` | each change's fields checked with `DIRECTORY_CHANGE_FIELDS` |
 

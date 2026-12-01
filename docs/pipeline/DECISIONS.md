@@ -342,9 +342,138 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Preference replies:** I47's `{"intent": "preference"}` reply stays for what lives in the wallet (the default wallet, a role's model); engine preferences and settings are now ordinary intents the engine asks about.
 - **Reason:** the user wants every change available from a prompt; the engine's prompts and this gate are the guards (policy engine D135).
 
-### D66. USDT payments: the asset is grounded in what the user typed, and dollars never convert (`USDT`) (2026-11-18)
+### Policy engine D137: removed payees are retired (2026-11-16)
+- **Contract change, from the engine side:** `payee_remove` now retires a payee instead of deleting it. `status` gains a `retired` section and a `status` on each `payees` entry (`active` or `retiring`); see `PIPELINE-OUTPUT.md` 3.5. A retired name no longer resolves (`unknown_payee`), and a recurring request for a retiring payee is refused (`payee_retiring`).
+- **For the pipeline:** nothing it sends changes shape. It should not offer a retired name as a payee, and may read `retired` to tell the user who an address used to be (ISSUES row for the pipeline).
 
-- **Choice:** the pipeline emits USDT payments, requests and caps now that the engine pays USDT (policy engine D136): `pay(..., assets=["USDT"])`, `request(..., asset="USDT")` and `payee_set_cap` with `"asset": "USDT"`.
+### D66. `settings` `unflag` and `preferences` `speedup_limit` (policy engine D138, D139) (`MVP-pr50-port`) (2026-11-18)
+- **Contract change, from the engine side:** `SettingsOutput.action` gains `unflag` (clears the prompt guard's session flag, policy password; the gate's "must be alone" refusal names it "clearing the session flag"), and `PreferencesOutput` gains `speedup_limit` (`economy`, `normal`, `express`). Both are in the catalog spec and in the P-LLM's settings and preferences rule; the JSON Schemas are regenerated.
+- **For the pipeline:** nothing else changes shape. The engine's strike counting (policy engine D138) is a socket message the wallet sends, never an intent, so the pipeline can't emit one.
+### D67. `rate` is Live: the engine answers it, so the catalog marks it `live` and the same-asset check moves into the model (`MVP-intent-swap`) (2026-11-18)
+
+- **Choice:** `rate` in `catalog/spec.py` is `live` (it was `parsed`, which told the planner "not built yet"). Its `amount` doc now says the default is the engine's fixed quote size (0.01 ETH, 10 USDC), not 1, and the field docs say ETH or USDC only. `RateOutput` refuses `base == quote`, as `SwapOutput` refuses `sell == buy`, so the pipeline and the engine agree (`pipeline-outputs/invalid/rate-same-asset.json`). `valid/rate-usdc-eth.json` is the second example.
+- **Nothing else changes here:** the rate is produced and trusted by the engine (policy engine D136), shown to the user, and never fed back to a model: it travels the same relay-query route as other reads (`pipeline/engine/client.py`). The engine's payload field is `effective_rate`, not `rate`.
+- **`offchain/rates.py` is superseded** by the engine's `rates.rs` for the wallet. It stays until its owner removes it; it still uses the Trading API, an API key and the field name `rate`.
+- **Why:** the planner should offer `rate` now that it works, and a request the engine would refuse should fail at the model first.
+
+### D68. CPU PyTorch is the default; CUDA is opt-in (`MVP_fix_1`) (2026-11-17)
+
+- **Choice:** `torch` is an optional `cpu` or `cuda` extra. Setup and demo install the CPU wheel by default; `setup-engine-user.sh` asks whether to use the CUDA wheel. The classifier continues to choose CUDA only when `torch.cuda.is_available()`.
+- **Reason:** most users do not have an NVIDIA GPU, and CUDA packages add a large download; CPU inference remains supported.
+
+### D69. `activity`: what the chain saw, not what the engine sent (2026-11-15)
+
+- **Choice:** "money I received", "did X pay me", "payments from my other app", "transactions not in my history" are `{"intent":"activity","direction":"in"|"out"|"all","counterparty":...,"unsynced":true|false,"since":"7d"|"YYYY-MM-DD"|null}` (PIPELINE-OUTPUT 3.9, policy engine D145). "Show my payments" stays `history`. "Has X paid me" moves from `status` `requests` to `activity` with `direction: "in"` and `counterparty: X`; the engine says which open request the transfer fits. "X paid me" (the user says so) stays `request` `mark_paid`.
+- **Reason:** the engine can now look on chain (Ephemery, through the indexer), so a question about receiving money is answered from the chain, not from the user's word. The rows go to the user, never back to the model, like the other reads.
+
+### D70. "My transactions" is `history`, which now includes the chain (2026-11-15)
+
+- **Choice:** "my last N transactions", "recent payments" is `history` with `limit: N`, never `insight`. On Ephemery the engine adds the chain's transfers to the rows (policy engine D147). "How much did I spend / receive" and "how many transactions" are `insight` over the view `all_transfers`, never `transactions` alone: a payment from the same address through another app is still the user's.
+- **Reason:** one place for the list the user expects, with money received in it, and a table the model can SELECT from for totals. The model never sees the rows.
+
+### D71. Lists by direction, last-N in a subquery, and one retry after a refused read (2026-11-15)
+- **Merged into MVP (`MVP-pr48`, 2026-11-20):** written on `policy-engine-daemon-inbound` as D12-D14. On MVP the wallet's in-process model (`llm.rs`, policy engine D110) is gone, so these describe what the Python pipeline should do; pipeline I53-I55 carry the work.
+- **Choice:** "list my expenses / expenditure / outgoing payments" is `{"intent":"history","direction":"out"}`, "money I received" `direction: "in"` (policy engine D148); "the last transaction(s)" with no number is one. Totals of the last N choose the rows in a subquery: `SELECT coalesce(sum(amount_gwei),0) AS spent_gwei FROM (SELECT amount_gwei FROM all_transfers WHERE direction='out' ... ORDER BY at DESC LIMIT N)`; times compare with `unixepoch(...)`; counts are `count(*)`; the other side is named and grouped by `counterparty`; amounts keep a `_gwei` or `_wei` name and are never divided. The Groq/Ollama stub (`wallet/src/llm.rs`) carries these as rules and question → answer examples, and before sending: rewrites SQL with `engine_proto::sql` (`fix_sql`, also for `if` conditions) and drops a stray trailing `}`; reads an answer whose only key is a read intent (`{"status":["requests"]}`) as that intent; turns `history` `status: "sent"` into `direction: "out"`; and takes a request written inside a `chat` line. When the engine refuses the model's SQL (`refused`, "query refused") or its read (`bad_request`), the turn leaves the chat history and the model is asked once more with the engine's error (`retry_prompt`). The wallet shows `*_wei` columns in ETH, like `*_gwei`. `wallet/src/eval.rs` is the live check: `WALLET_LLM=ollama cargo test -p wallet --release eval -- --ignored --nocapture` (`EVAL_ONLY=<text>` for a subset).
+- **Reason:** the 9B local model copied example numbers, summed for "how many", grouped by a column that is NULL for unsaved addresses and compared Unix seconds with text; examples fixed most of it, and the code fixes the shapes no prompt makes reliable. 24 of the eval's 96 phrasings are held out (unlike any example); 23 pass. The engine still re-checks every request and every payment has a card.
+
+### D72. The pipeline emits `activity`, and `history` takes `direction` (`MVP-pr48`) (2026-11-20)
+
+- **Choice:** `catalog/intents.py` gains `ActivityOutput` (PIPELINE-OUTPUT 3.9, policy engine D145) with the engine's rules: `direction` one of `in`, `out`, `all`; `since` a span (`7d`, `24h`, `30m`, `2w`) or a UTC day; `limit` at most 500; at most 32 `wallets`, each a plain name; `counterparty` a payee name, ENS name or address. `HistoryOutput` gains `direction` (policy engine D148). The catalog entry tells the planner that "did X pay me" is `direction: "in"` with `counterparty` X and "not in my history" is `unsynced`.
+- **Provenance:** every `activity` field is `untrusted="never"`. `wallets` is kind `payer` and `counterparty` kind `payee`, so the gate grounds them like any wallet or payee name; a document value is `E_FLOW_BLOCKED`. It is a read: meta 700 carries the question, and the rows go to the user through the wallet, never back to a model.
+- **Reason:** the merge of PR #48 into MVP (policy engine D152) added `pipeline-outputs/valid/activity.json`, which the contract tests require the catalog to parse; and since policy engine D137 plain words reach only the pipeline, so without the intent "did rahul pay me?" could not be answered.
+- **Not done:** pipeline D70 and D71's routing and SQL guidance (I54, I55).
+
+### D73. Pin validated web addresses and refuse compressed bodies (2026-11-20)
+
+- Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.
+- Responses with a non-identity content encoding are refused before reading the body, so decompression cannot bypass the body size limit.
+
+### D74. The compact planner catalog keeps every field description (`MVP-compact-catalog`) (2026-11-20)
+
+- **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
+- **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
+- **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
+
+### D75. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
+- **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
+- **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
+- **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
+
+### D76. An agent's plan runs in a throwaway session; no web addresses, conditions or `insight` for agents (`MVP_harness_ingiration`) (2026-11-30)
+
+Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 since the branch was merged into `MVP` (PR #82).
+
+- **Choice.** `run_agent_script` (`orchestrator/agent.py`) runs each plan in `_scratch(session)`: a copy with a fresh vault and no earlier messages, documents, web pages or pastes. Only `released` is set on the wallet's session. Before `ingest`, a web address in `user_text` (the same `find_urls` intake uses) is `E_PLAN_REJECTED`. After the interpreter and before the gate, a result with a condition (`conds`, or a request with a `path`) or an `insight` request is `E_PLAN_REJECTED`.
+- **Why.** D75 ingested `user_text` into the wallet's session: the agent's words stayed in `user_texts` and its addresses in the vault, so a later typed message could be grounded in words the user never typed, and the agent's script got every document the user had attached. A link in `user_text` made the wallet fetch a page the agent chose. A condition's branch showed in the `[{intent, code}]` the agent gets back (one bit per plan, with no card, since reads need none), and an `insight` query can be written to fail on the user's data.
+- **Cost.** An agent can't name an address typed earlier in the wallet's chat (it must be in `user_text`, or saved as a payee), can't read documents or pages, and can't ask conditional or SQL questions; those stay typed requests.
+- **Tests.** `pipeline/tests/serve/test_agent_message.py` (the Phase A section).
+
+### D77. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
+- **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D158), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
+- **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
+
+### D78. `submit_script` answers within 45 s and never sends the same plan twice by accident (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D159).
+- **Why.** D75's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
+- **Rejected.** An idempotency key chosen by the agent (a manipulated agent picks a fresh one each time; the hash of what it sends can't be dodged without changing the words, which the gate then grounds again); answering only `pending` and always polling (the common fast case would need two calls).
+
+### D79. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
+
+- `offchain/rates.py`, its 13 tests and `.env.example` (which only set `UNISWAP_API_KEY` for it) are deleted. Nothing called the helper since the engine answers `rate` itself (pipeline D67, policy engine D143), and its tests were outside pytest's `testpaths`, so they never ran. Its limits (INADEQUACIES 12-14) go with it.
+- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `docs/TEST-INDEX.md` and CI runs replace them; `docs/TESTING.md` holds the repo-wide test rules.
+
+### D80. The injection classifier narrows a flagged chunk by halving; OCR no longer breaks a line at a wide gap (`MVP-testing`) (2026-11-30)
+
+- **Recorded late:** the change came in PR #77 (`MVP_fix_1`, commit `1a49b66c`, merged in `47f6703f`) with no decision entry; this entry records it as the code stands.
+- **Classifier (`injection/classifier.py` `_blame`):** a chunk scoring at or above `THRESHOLD` (0.5) is split into two halves and both are scored. If exactly one half scores at or above the threshold, that half is split again, down to one line, which is flagged. If both halves or neither do, the split did not isolate the attack (two attacks, or one that needs context across the split), so the whole current segment is flagged and W is set. `MAX_PICK` (8) and the old leave-one-line-out ranking are gone.
+- **What W means now:** "the classifier could not narrow a flagged chunk to one line": the flagged segment may be anything from 2 to 40 lines. W still blocks at every level (DOCUMENT-SAFETY.md). Before, W meant 8 lines were not enough and the whole 40-line chunk was flagged.
+- **OCR (`ocr/extract.py` `_page_lines`):** a text-layer line is no longer closed when the next character is more than 3 times the text height further along the baseline ("other column"). A line still ends when the direction or the baseline changes or the text jumps back (overprint). Table rows and lines with wide spacing stay one line; text in two columns on the same baseline is now one line (INADEQUACIES 38).
+- **Why (PR #77):** halving takes about two model calls per level instead of one per line, and is not capped at 8 lines. The gap rule split a row with wide spacing, such as an invoice table row, into several lines.
+- **Not protected:** when exactly one half scores high, the lines of the other half are no longer flagged, so a payload that scores high only with context from both halves could leave part of itself unflagged (INADEQUACIES 16).
+
+### D81. The pipeline has two front ends: the `wallet` and the extension's `wallet-host` (`MVP-testing`) (2026-11-30)
+
+- **Correction to D59:** D59 made the wallet TUI the only front end. Since policy engine Extension D162 (merged into MVP with PR #76 and #79), the browser extension's native host `wallet-host` (`policy-engine/bridge/src/bin/wallet-host.rs`) starts the same `python -I -m pipeline.serve` child, through the wallet's own launcher and Landlock sandbox (`wallet/src/helper.rs`, compiled into the host with `#[path]`), and speaks the same PIPELINE-STDIO protocol. Its model settings are its own (`wallet-extension/models.json`, EXTENSION-CAMEL.md).
+- **Nothing changes in the pipeline:** `serve.py` is still the only entry point, and the pipeline can't tell the two front ends apart. The docs that said "the wallet" (PIPELINE-STDIO.md, ARCHITECTURE.md, new/FRONTEND-INTEGRATION.md, ISSUES I37) now name both.
+- **Not yet in the extension:** the panel doesn't send `pasted: true` (the host accepts it), and a `choose` picker is declined (EXTENSION-CAMEL.md "UI handoff").
+
+### D82. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
+
+- **Why:** when PR #50's port and the `rate` work were merged, their policy engine decisions were renumbered (policy engine D139 to D143), but several citations kept the old numbers. Edit-in-place docs (ARCHITECTURE, FEATURES, ISSUES, INADEQUACIES, PIPELINE-OUTPUT, ENGINE-SOCKET) are fixed in place. The append-only entries below keep their text; read them with this table.
+
+| Old citation | Means | Correct |
+|---|---|---|
+| policy engine D136 for `rate` (D67, I14, I26, I51) | `rate` is Live | policy engine D143 |
+| policy engine D137 for retired payees (the "Policy engine D137" entry after D65, I50) | payees are retired | policy engine D140 |
+| policy engine D138 for strikes and `unflag` (D66) | the engine keeps the prompt guard's strikes | policy engine D141 |
+| policy engine D139 for `speedup_limit` and the watchdog (D66) | watchdog off and speed-up limit | policy engine D142 |
+| pipeline D66 for `rate` (I51) | `rate` is Live | pipeline D67 |
+| pipeline D68 for `activity` grounding (ARCHITECTURE.md) | the pipeline emits `activity` | pipeline D72 |
+
+- Policy engine D136 (models in the Preferences card), D137 (words without `/` go to the model), D138 (only what `/help` lists is live) and D139 (executor re-sends) are cited correctly where they mean those.
+
+### D83. Classifier chunks are 40 lines that overlap by 10, the last one aligned to the end (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the change came in commit `31bf44c9` (2026-11-14) with no decision entry; this entry records it as the code stands, and supersedes D25's even split.
+- **Choice (`injection/classifier.py` `chunks`):** a document of up to `CHUNK_LINES` (40) lines is one chunk. A longer one is cut into 40-line chunks whose neighbours share `OVERLAP_LINES` (10), and the last chunk is moved back so it ends on the last line: 121 lines give chunks starting at 0, 30, 60 and 81, all 40 long.
+- **Why:** every chunk is full length, so D25's lone short last block (a single row scored 0.83 on its own) can't happen, and a line near a boundary is scored with context on both sides. The model was trained on up to 40 consecutive lines. A flagged chunk is then narrowed by halving (D80).
+- **Test:** `test_chunks_overlap_and_align_to_the_end` (`tests/ingest/test_documents.py`, tagged `regression("pipeline D25")`). D25's results file was deleted with D79.
+
+### D84. A remote planner call that gets HTTP 413 is retried once with a compact prompt (`MVP-testing`) (2026-12-01)
+
+- **Recorded late:** the retry came in commit `6a9d3612` (2026-11-20) with no decision entry; D74 later changed what the compact catalog keeps.
+- **Choice (`core/models.py` `ModelGateway._call`):** when a remote P-LLM call fails with status 413 (the provider says the request is too large), the gateway rebuilds the system prompt with `pllm.planner.compact_prompt` and sends the same conversation once more. `compact_prompt` keeps the planner's rules, drops the EXAMPLES section and renders the catalog with `render(compact=True)`; the wallet context after the static prefix is kept whole. If the prompt can't be shortened, or the retry fails too, the call fails as before and the role's fallback, if any, applies.
+- **Why:** a request can exceed the provider's size limit when the prompt or the conversation is large (ARCHITECTURE.md, "Remote planner requests"); the worked examples are the part the planner can most easily do without.
+- **Limits:** remote planner calls only; the Q-LLM and local models never retry (D74's limit). Tests: the 413 cases in `tests/core/test_models_config.py`, tagged `regression("pipeline D74")`.
+
+### D85. USDT payments: the asset is grounded in what the user typed, and dollars never convert (`USDT`) (2026-11-18)
+
+- **Choice:** the pipeline emits USDT payments, requests and caps now that the engine pays USDT (policy engine D164): `pay(..., assets=["USDT"])`, `request(..., asset="USDT")` and `payee_set_cap` with `"asset": "USDT"`.
 - **New field kind `asset`** (`catalog/spec.py`) for `pay.assets`, `request.asset` and `payee_set_cap.asset`, untrusted `never`. The gate (`_check_literal`) lets a P-LLM literal through only if it is `ETH` or a token symbol the user typed (`typed_asset`: as a word, or right after a number, `20usdt`). Before, `assets` was `free`: the model could have turned "pay kabir 20" into a USDT payment. A document can never set the asset.
 - **Dollars:** "20 dollars in usdt" is amount `"20"` in USDT. The gate's typed-amount scan accepts `usdt`, `usd`, `dollar(s)` after a number (factor 1), so the amount needs no confirm. "20 dollars" with no asset, or "20 dollars in eth", is asked about in chat (system prompt rule 18): there is no exchange rate, and the planner never converts.
 - **Contract models:** `TOKEN_DECIMALS` mirrors the engine's registry (USDT: 6). `PayOutput` refuses a mix of assets and token amounts with more decimals than the token has, at the call's line in the interpreter; `RequestOutput` likewise; `PayeeSetCap` takes `asset`.
@@ -352,11 +481,11 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Wallet mock:** `/pay kabir 20 usdt`, `/pay kabir $20 in usdt`, `/pay rahul 1 usdt and parth 2 usdt` and `/request 20 usdt from alice` build the same intents locally; dollars without an asset ask which.
 - **Reason:** the user's example is "pay kabir 20 dollars in eth/usdc/usdt (the user picks one) for dinner"; this branch does USDT. The model may pick the wording apart, but the user, not the model, decides which asset leaves the wallet.
 
-### D67. USDC: the asset is grounded like an amount (policy engine D140) (`USDC`) (2026-11-19)
+### D86. USDC: the asset is grounded like an amount (policy engine D165) (`USDC`) (2026-11-19)
 - **Choice:** `pay` takes `assets` with `ETH` or `USDC`; `check_asset_amount` limits a USDC amount to 6 decimals. The gate (`_ground_assets`) refuses a token in `assets` the user never typed (`E_UNGROUNDED`), and refuses a plan that pays only ETH when the user typed `usdc` (`E_PLAN_REJECTED`). `payee_add` / `payee_set_cap` take `usdc_tx_cap` / `usdc_weekly_cap`, set with the ETH cap of the same kind. The P-LLM prompt's amount rule says to keep USDC in USDC and set `assets`, with a `pay alice 10 usdc` example.
 - **Reason:** before this "pay alice 10 usdc" with `assets` left out released 10 ETH: the amount `10` was grounded by the typed text, and `assets` was a free field. An asset changes what an amount means, so it is checked against what the user typed like the amount is.
 
-### D68. USDT follows D67's asset rules; D66's one-asset rule and `payee_set_cap.asset` are dropped (`USDT`) (2026-11-21)
-- **Choice:** merging `USDT` into `MVP-StableCoins_and_otherTokens` (policy engine D141). `ASSET_DECIMALS` lists `USDT: 6` beside USDC, so each `amounts[i]` is checked in its own asset and a `pay` may mix assets. `payee_add` / `payee_set_cap` take `usdt_tx_cap` / `usdt_weekly_cap`, set with the ETH cap of the same kind like `usdc_*`. D66's `asset` field kind stays for `pay.assets` and `request.asset` (a symbol the user typed), and D67's `_ground_assets` now covers `usdt` and `request` too. The typed-amount scan accepts `usdc` as well as `usdt` and dollars after a number.
-- **New rule:** with no token typed, a message that names dollars (`usd`, `dollar(s)`, `$20`) and a plan that pays or requests anything is `E_PLAN_REJECTED`. D66 relied on the prompt alone, while the gate still grounded "20 dollars" as an ETH amount of 20.
+### D87. USDT follows D86's asset rules; D85's one-asset rule and `payee_set_cap.asset` are dropped (`USDT`) (2026-11-21)
+- **Choice:** merging `USDT` into `MVP-StableCoins_and_otherTokens` (policy engine D166). `ASSET_DECIMALS` lists `USDT: 6` beside USDC, so each `amounts[i]` is checked in its own asset and a `pay` may mix assets. `payee_add` / `payee_set_cap` take `usdt_tx_cap` / `usdt_weekly_cap`, set with the ETH cap of the same kind like `usdc_*`. D85's `asset` field kind stays for `pay.assets` and `request.asset` (a symbol the user typed), and D86's `_ground_assets` now covers `usdt` and `request` too. The typed-amount scan accepts `usdc` as well as `usdt` and dollars after a number.
+- **New rule:** with no token typed, a message that names dollars (`usd`, `dollar(s)`, `$20`) and a plan that pays or requests anything is `E_PLAN_REJECTED`. D85 relied on the prompt alone, while the gate still grounded "20 dollars" as an ETH amount of 20.
 - **Reason:** one design for every token, the same as the engine's.

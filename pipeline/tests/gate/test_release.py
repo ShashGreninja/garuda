@@ -1,15 +1,20 @@
 """The release gate: grounding, trust rules, picks, unmasking, envelope and modes."""
 import time
+from decimal import Decimal
 
 import pytest
+from eth_utils import to_checksum_address
+from hypothesis import given, settings, strategies as st
 
 from pipeline.core.errors import PipelineError
 from pipeline.core.security.vault import Vault
-from pipeline.gate.release import Gate, GateInput, typed_amounts
+from pipeline.gate.release import Gate, GateInput, _unmask, typed_amounts, typed_word
 from pipeline.interpreter.job import run_job
 from pipeline.interpreter.runtime import Deps
 from pipeline.interpreter.values import DocRef
 from pipeline.ui import ScriptedUI
+
+pytestmark = pytest.mark.unit
 
 A1 = "0x1111111111111111111111111111111111111111"
 A2 = "0x2222222222222222222222222222222222222222"
@@ -43,6 +48,20 @@ def test_typed_amounts_with_units():
     assert __import__("decimal").Decimal("2") in s and __import__("decimal").Decimal("0.5") in s
 
 
+def test_activity_grounding_and_limits():
+    rel, _ = release('activity(wallets=["savings"], counterparty="alice", direction="in")',
+                     "show incoming activity with alice from savings")
+    assert rel.requests[0]["intent"] == "activity"
+    with pytest.raises(PipelineError):
+        release('activity(wallets=["invented"])', "show activity")
+    with pytest.raises(PipelineError):
+        release('activity(counterparty="mallory")', "show activity with alice")
+    with pytest.raises(PipelineError):
+        release('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\nactivity(counterparty=i.payee)',
+                "show activity with alice", schemas=INVOICE,
+                records=[{"payee": "alice", "amount": "1"}])
+
+
 def test_simple_pay_is_released_with_envelope_and_meta():
     rel, ui = release('pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', "pay alice 0.01 eth for rent")
     [r] = rel.requests
@@ -50,6 +69,7 @@ def test_simple_pay_is_released_with_envelope_and_meta():
     assert r["intent"] == "pay" and r["payer"] == "savings" and r["payees"] == ["alice"] and r["amounts"] == ["0.01"]
     assert isinstance(r["requested_at"], int)
     assert r["meta"]["105"] == "pay alice 0.01 eth for rent" and r["meta"]["106"].startswith("pay(")
+    assert not {"200", "201", "202"} & set(r["meta"])   # part numbers are only for several requests
 
 
 def test_typed_address_token_is_unmasked():
@@ -61,7 +81,26 @@ def test_typed_address_token_is_unmasked():
 def test_invented_raw_address_is_refused():
     with pytest.raises(PipelineError) as e:
         release(f'pay(payees=["{A1}"], amounts=["0.2"])', "send 0.2 eth to my friend")
+    assert e.value.code == "E_UNGROUNDED" and "an address" in e.value.message
+
+
+def test_an_unknown_token_is_never_grounded_or_unmasked():
+    # The interpreter already refuses a token in typed fields; the gate must not rely on that.
+    vault = Vault()
+    known = vault.mask(TYPED)
+    g = GateInput(result={}, vault=vault, user_texts=["cancel <ADDR_7>"], wallets=[], default_payer=None,
+                  requested_at=0, prompt="", script="", model="")
+    with pytest.raises(PipelineError) as e:
+        Gate(ScriptedUI())._check_literal("target", "typed", "<ADDR_9>", g, set(), [])
     assert e.value.code == "E_UNGROUNDED"
+    Gate(ScriptedUI())._check_literal("target", "typed", known, g, set(), [])   # a token the user typed
+    assert _unmask("<ADDR_9>", vault) == "<ADDR_9>" and _unmask(" <ADDR_9> ", vault) == " <ADDR_9> "
+    assert _unmask(f"to {known} and <ADDR_9>", vault) == f"to {TYPED} and <ADDR_9>"
+
+
+def test_typed_word_never_grounds_an_empty_value():
+    assert not typed_word("", ["pay alice 1"]) and not typed_word("  ", ["pay alice 1"])
+    assert typed_word("Alice", ["pay alice 1"]) and not typed_word("ali", ["pay alice 1"])
 
 
 def test_unknown_token_is_refused():
@@ -97,14 +136,14 @@ def test_gwei_conversion_counts_as_typed():
 
 
 def test_usdc_is_released_when_the_user_typed_it():
-    """Policy engine D140: a USDC payment keeps its amount in USDC."""
+    """Policy engine D165: a USDC payment keeps its amount in USDC."""
     rel, ui = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10 usdc")
     assert not ui.asked
     assert rel.requests[0]["assets"] == ["USDC"] and rel.requests[0]["amounts"] == ["10"]
 
 
 def test_usdc_typed_but_paid_as_eth_is_refused():
-    """The gap D140 closes: the amount is grounded, so 10 ETH would have gone out."""
+    """The gap D165 closes: the amount is grounded, so 10 ETH would have gone out."""
     with pytest.raises(PipelineError) as e:
         release('pay(payees=["alice"], amounts=["10"])', "pay alice 10 usdc")
     assert e.value.code == "E_PLAN_REJECTED"
@@ -311,7 +350,7 @@ def test_add_rpc_takes_the_url_the_user_typed():
     assert e.value.code == "E_UNGROUNDED"
 
 
-# ---- USDT (policy engine D136) ----------------------------------------------------------------
+# ---- USDT (policy engine D164) ----------------------------------------------------------------
 def test_usdt_pay_in_dollars_is_released_with_no_confirm():
     rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"])',
                       "pay kabir 20 dollars in usdt for dinner")
@@ -338,7 +377,7 @@ def test_eth_is_always_a_grounded_asset():
 
 
 def test_usdt_and_eth_in_one_pay_are_released():
-    # Policy engine D140: one pay may mix assets; each token is grounded by the user's text.
+    # Policy engine D165: one pay may mix assets; each token is grounded by the user's text.
     rel, _ = release('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])',
                      "pay kabir 20 usdt and alice 0.01 eth")
     assert rel.requests[0]["assets"] == ["USDT", "ETH"]
@@ -376,4 +415,65 @@ def test_usdt_request_and_usdt_caps():
     # A token the user never typed is not the model's to pick.
     with pytest.raises(PipelineError) as e:
         release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 from kabir")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_activity_is_a_read_with_grounded_names():
+    rel, _ = release('activity(direction="in", counterparty="rahul", unsynced=True, since="7d")',
+                     "did rahul pay me in the last week? only ones not in my history")
+    [req] = rel.requests
+    assert req["intent"] == "activity" and req["direction"] == "in" and req["counterparty"] == "rahul"
+    assert req["unsynced"] is True and req["meta"]["700"].startswith("did rahul pay me")
+
+
+def test_activity_names_the_model_invents_are_refused():
+    with pytest.raises(PipelineError) as e:
+        release('activity(direction="in", counterparty="mallory")', "did anyone pay me?")
+    assert e.value.code == "E_UNGROUNDED"
+    with pytest.raises(PipelineError) as e:
+        release('activity(wallets=["travel"])', "what came into my wallets?")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_activity_counterparty_from_a_document_is_blocked():
+    script = ('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\n'
+              'activity(direction="in", counterparty=i.payee)')
+    with pytest.raises(PipelineError) as e:
+        release(script, "did the sender of $doc1 pay me?", schemas=INVOICE,
+                records=[{"payee": A1, "amount": "1"}])
+    assert e.value.code == "E_FLOW_BLOCKED"
+
+
+def test_activity_bad_direction_stops_at_its_line():
+    result = interp('activity(direction="sideways")')
+    assert not result["ok"]
+
+
+# ---- properties: what the gate releases was typed by the user --------------------------------
+NOISE = st.text(alphabet="xyz ", max_size=30)           # no digits and no letter a payee name uses
+
+
+@settings(max_examples=60, deadline=None)
+@given(NOISE, st.text(alphabet="abc", min_size=3, max_size=8),
+       st.decimals(min_value=Decimal("0.000001"), max_value=1000, places=6), st.booleans(), st.booleans())
+def test_property_a_released_payee_and_amount_were_typed(noise, name, amount, name_typed, amount_typed):
+    a = format(amount, "f")
+    text = " ".join([noise, "pay"] + [name] * name_typed + [a] * amount_typed)
+    ui = ScriptedUI(confirms=[False])                       # the user says no to any value they didn't type
+    try:
+        rel, _ = release(f'pay(payees=["{name}"], amounts=["{a}"])', text, ui=ui)
+    except PipelineError as e:
+        assert e.code == ("E_UNGROUNDED" if not name_typed else "E_CANCELLED") and not (name_typed and amount_typed)
+        return
+    assert name_typed and amount_typed and not ui.asked
+    assert (rel.requests[0]["payees"], rel.requests[0]["amounts"]) == ([name], [a])
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.binary(min_size=20, max_size=20), NOISE, st.booleans())
+def test_property_a_raw_address_in_the_program_is_never_released(raw, noise, typed):
+    # Even when the user typed it: the P-LLM only ever sees <ADDR_n>, so a raw 0x in the program was invented.
+    addr = to_checksum_address(raw)
+    with pytest.raises(PipelineError) as e:
+        release(f'pay(payees=["{addr}"], amounts=["1"])', f"{noise} pay 1 eth" + f" to {addr}" * typed)
     assert e.value.code == "E_UNGROUNDED"

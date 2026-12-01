@@ -95,6 +95,7 @@ pub fn right(store: &Path, kind: &str) -> Result<(), Stop> {
 mod tests {
     use super::*;
 
+    // regression: D90 BUG-04
     #[test]
     fn waits_grow_after_three_and_a_right_guess_resets() {
         let dir = std::env::temp_dir().join(format!("pe-tries-{}", std::process::id()));

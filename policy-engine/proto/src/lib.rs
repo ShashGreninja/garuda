@@ -5,6 +5,8 @@
 //! handles one request at a time; while it waits on a prompt, other requests are refused
 //! with `busy`.
 
+pub mod sql;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,6 +39,44 @@ impl LogFormat {
     pub fn is_rows(&self) -> bool {
         *self == LogFormat::Rows
     }
+}
+
+/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: this machine. The one check both
+/// the engine (the indexer URL) and the wallet (a local model's URL) use before plain HTTP:
+/// the host is the whole authority, so a URL with userinfo (`http://127.0.0.1:9301@evil.example/`,
+/// whose real host is `evil.example`), a longer host (`127.0.0.1.evil.example`) or a port that
+/// isn't digits is not loopback.
+pub fn loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(p) => (h, Some(p)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 /// Client → engine.
@@ -74,6 +114,15 @@ pub enum ToEngine {
         id: String,
         re: String,
         answer: Answer,
+    },
+    /// The client's prompt guard refused a prompt, or the model called it an attempt on the
+    /// rules (D141). Not a change the user asks for, so not an intent: the pipeline can never
+    /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
+    /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
+    /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
+    Strike {
+        id: String,
+        why: String,
     },
 }
 
@@ -126,6 +175,8 @@ pub enum Query {
     /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
     /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
+    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
+    /// (absent).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -143,6 +194,8 @@ pub enum Query {
         limit: u32,
         #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
         format: LogFormat,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },
@@ -196,6 +249,10 @@ pub enum Answer {
         secret: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<TagEdit>,
+        /// The speed the user picked on a card that offers one (`Card::speed`), one of
+        /// `SPEEDS`. Absent: the card's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<String>,
     },
     Cancel,
     /// One of a `Stuck` prompt's `choices`, or a `Mode` option's `code`. `remember` (a `Mode`
@@ -243,6 +300,13 @@ pub enum FromEngine {
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
+        /// Mandates of retired payees on this network the user still has to cancel (D140):
+        /// the client offers each one's cancel card.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cancel_due: Vec<DueCancel>,
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D141).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flagged: bool,
     },
     /// A question for the user about the request `re`. Answer with `ToEngine::Answer`.
     Prompt {
@@ -355,7 +419,7 @@ pub struct Card {
     pub payments: Vec<CardPayment>,
     /// The ETH payments only; tokens are in `tokens`.
     pub total_eth: String,
-    /// Per token paid on this card (D140): its total and the wallet's balance of it.
+    /// Per token paid on this card (D165): its total and the wallet's balance of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tokens: Vec<CardToken>,
     /// Most the gas can cost, all payments together.
@@ -369,9 +433,13 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
+    /// mined (one of `SPEEDS`, D139). The user picks it on the card; never the pipeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
 
-/// One token on a card (D140), as exact decimals in the token's units.
+/// One token on a card (D165), as exact decimals in the token's units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardToken {
@@ -384,6 +452,19 @@ fn eth_symbol() -> String {
     "ETH".into()
 }
 
+/// A mandate to cancel, from `Ready::cancel_due` (D140).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DueCancel {
+    /// The wallet's name, as the `mandate` intent's `payer` takes it.
+    pub payer: String,
+    pub id: u64,
+    pub payee: String,
+}
+
+/// The speeds a card can offer, slowest first (D139).
+pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardPayment {
@@ -391,7 +472,7 @@ pub struct CardPayment {
     pub payee_address: String,
     /// In the saved payee list.
     pub saved: bool,
-    /// What the payment moves (D140): `ETH` or a token's symbol. `amount_eth`, the caps and
+    /// What the payment moves (D165): `ETH` or a token's symbol. `amount_eth`, the caps and
     /// `week_total_eth` are in this asset, despite their names; gas is always ETH.
     #[serde(default = "eth_symbol")]
     pub asset: String,

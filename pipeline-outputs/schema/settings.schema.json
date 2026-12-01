@@ -6,7 +6,8 @@
       "enum": [
         "change_password",
         "allow_reads",
-        "deny_reads"
+        "deny_reads",
+        "unflag"
       ],
       "title": "Action",
       "type": "string"

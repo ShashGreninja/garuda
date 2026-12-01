@@ -42,6 +42,10 @@ ASSET_RE = re.compile(r"^[A-Z0-9]{1,11}$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[dh]|[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?)$")
+# `activity.since` (daemon/activity.rs `since_secs`): a span back from now, or a UTC day.
+ACTIVITY_SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[mhdw]|[0-9]{4}-[0-9]{2}-[0-9]{2})$")
+DIRECTIONS = ("in", "out", "all")   # input/read.rs DIRECTIONS
+MAX_ACTIVITY = 500                  # input/read.rs MAX_ACTIVITY
 TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 MANDATE_ID_RE = re.compile(r"^#[0-9]{1,12}$")
 ENS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -102,7 +106,7 @@ def check_asset(v: str) -> str:
     return v
 
 
-# Decimals of the assets the engine pays (policy engine D140, D141); any other symbol is
+# Decimals of the assets the engine pays (policy engine D165, D166); any other symbol is
 # answered `unsupported` by the engine.
 ASSET_DECIMALS = {"ETH": 18, "USDC": 6, "USDT": 6}
 # The tokens among them, lowercase: each has caps beside the ETH ones (`usdc_tx_cap`, ...).
@@ -275,7 +279,7 @@ class PayeeAdd(_Change):
     ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
-    # In USDC and USDT (policy engine D140, D141): given exactly when the ETH cap of the same
+    # In USDC and USDT (policy engine D165, D166): given exactly when the ETH cap of the same
     # kind is.
     usdc_tx_cap: StrictStr | None = None
     usdc_weekly_cap: StrictStr | None = None
@@ -326,7 +330,7 @@ class _CapChange(_Change):
 
 class PayeeSetCap(_CapChange):
     change: Literal["payee_set_cap"]
-    # In USDC and USDT (policy engine D140, D141). The engine refuses a result that leaves a
+    # In USDC and USDT (policy engine D165, D166). The engine refuses a result that leaves a
     # cap kind set in only some of ETH, USDC and USDT.
     usdc_tx_cap: StrictStr | None = None
     usdc_weekly_cap: StrictStr | None = None
@@ -528,7 +532,7 @@ class RequestOutput(_Envelope):
             _at("counterparty", check_payee, self.counterparty)
             if self.asset is not None:
                 _at("asset", check_asset, self.asset)
-            # In the asset's decimals (D141): USDC and USDT have 6.
+            # In the asset's decimals (D166): USDC and USDT have 6.
             _at("amount", lambda v: check_asset_amount(v, self.asset or "ETH"), self.amount)
         else:
             if any(getattr(self, f) is not None for f in ("wallet", "counterparty", "amount", "asset")):
@@ -580,7 +584,7 @@ class NetworkOutput(_Envelope):
 class SettingsOutput(_Envelope):
     """PIPELINE-OUTPUT 3.7: one sensitive switch. Never a password: the engine asks for it."""
     intent: Literal["settings"]
-    action: Literal["change_password", "allow_reads", "deny_reads"]
+    action: Literal["change_password", "allow_reads", "deny_reads", "unflag"]
 
 
 class PreferencesOutput(_Envelope):
@@ -589,11 +593,14 @@ class PreferencesOutput(_Envelope):
     batch_mode: Literal["A", "B", "B.1", "B.2", "ask"] | None = None
     recurring_method: Literal["7702", "batch_payer", "ask"] | None = None
     watchdog: StrictBool | None = None
+    speedup_limit: Literal["economy", "normal", "express"] | None = None
 
     @model_validator(mode="after")
     def _check(self):
-        if self.batch_mode is None and self.recurring_method is None and self.watchdog is None:
-            raise ValueError("preferences changes nothing: give batch_mode, recurring_method or watchdog")
+        if (self.batch_mode is None and self.recurring_method is None and self.watchdog is None
+                and self.speedup_limit is None):
+            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog "
+                             "or speedup_limit")
         return self
 
 
@@ -619,6 +626,7 @@ class HistoryOutput(_Envelope):
     payee: StrictStr | None = None
     status: StrictStr | None = None
     limit: StrictInt | None = Field(default=None, ge=0, le=1000)
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
 
     @model_validator(mode="after")
     def _check(self):
@@ -634,6 +642,27 @@ class HistoryOutput(_Envelope):
             _at("payee", check_payee, self.payee)
         if self.status is not None and not re.fullmatch(r"[a-z_]{1,20}", self.status):
             raise ValueError("status is a word like pending or sent")
+        return self
+
+
+class ActivityOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.9: transfers the Ephemery chain indexer saw for the user's wallets."""
+    intent: Literal["activity"]
+    wallets: list[StrictStr] | None = Field(default=None, max_length=32)
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
+    counterparty: StrictStr | None = None
+    unsynced: StrictBool | None = None
+    since: StrictStr | None = None
+    limit: StrictInt | None = Field(default=None, ge=0, le=MAX_ACTIVITY)
+
+    @model_validator(mode="after")
+    def _check(self):
+        for i, w in enumerate(self.wallets or []):
+            _at(f"wallets[{i}]", check_name, w)
+        if self.counterparty is not None:
+            _at("counterparty", check_payee, self.counterparty)
+        if self.since is not None and not ACTIVITY_SINCE_RE.fullmatch(self.since.strip()):
+            raise ValueError("since is 7d, 24h, 30m, 2w or YYYY-MM-DD")
         return self
 
 
@@ -661,13 +690,15 @@ class RateOutput(_Envelope):
         _at("quote", check_asset, self.quote)
         if self.amount is not None:
             _at("amount", check_amount, self.amount)
+        if self.base == self.quote:
+            raise ValueError("base and quote are the same asset")
         return self
 
 
 PipelineOutput = Annotated[
     Union[PayOutput, RecurringOutput, DirectoryOutput, SwapOutput, MandateOutput, DepositOutput,
           TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, SettingsOutput, PreferencesOutput,
-          StatusOutput, HistoryOutput, InsightOutput, RateOutput],
+          StatusOutput, HistoryOutput, InsightOutput, ActivityOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
@@ -675,7 +706,7 @@ MODELS: dict[str, type[_Envelope]] = {
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
     "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput,
     "settings": SettingsOutput, "preferences": PreferencesOutput, "status": StatusOutput, "history": HistoryOutput,
-    "insight": InsightOutput, "rate": RateOutput,
+    "insight": InsightOutput, "activity": ActivityOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)
 

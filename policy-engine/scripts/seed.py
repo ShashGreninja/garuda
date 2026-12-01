@@ -143,7 +143,7 @@ else:
         ["rahul", "kabir"], ["0.02", "0.02"], ["subscriptions", "subscriptions"])
     pay("trip fuel: rahul 0.05, anshika 0.02, kabir 0.03",
         ["rahul", "anshika", "kabir"], ["0.05", "0.02", "0.03"], ["travel", "travel", "travel"])
-    # USDT (D141): demo.sh minted test USDT to the wallet; gas is still ETH.
+    # USDT (D166): demo.sh minted test USDT to the wallet; gas is still ETH.
     submit("pay kabir 20 dollars in usdt for dinner", {
         "intent": "pay", "payer": "savings", "payees": ["kabir"], "amounts": ["20"],
         "assets": ["USDT"], "tags": ["food"]})
