@@ -26,6 +26,7 @@ mod trace;
 mod zkapi;
 mod zkapi_admin;
 mod zkapi_proxy;
+mod zkexpiry;
 mod zkpanel;
 
 use std::collections::{HashMap, VecDeque};

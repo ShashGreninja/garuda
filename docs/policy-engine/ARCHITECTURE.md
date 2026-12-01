@@ -24,7 +24,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 ## Modules and owners
 
 | Module | Branch | Job |
-|---|---|---|
+| --- | --- | --- |
 | `types.rs`, `main.rs`, `lib.rs` | shared | Contract and wiring. Change only after agreeing. |
 | `input/` (`mod.rs`, `pay.rs`, `recurring.rs`, `request.rs`, `declared.rs`, `read.rs`) | f010201 (`pay`), f02_recurring (`recurring`), policy-engine-daemon-intents (`declared.rs`, `read.rs`, the envelope) | Intent dispatch, the envelope (`requested_at`, `meta`, D91), one strict parser per intent (the Parsed intents in `declared.rs`, the reads in `read.rs`), shared field parsers |
 | `store.rs` | f010201 | `store.json`: payers, payees, never-ask list, ledger, password hash, lock |
@@ -41,7 +41,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `query.rs`, `config.rs`, `input/directory.rs` | f03_engine_refactor | `query` answers (directory, caps, schema, sandboxed SQL, `log`, `tx`, `tags`, `responses`, `pending`, `recent`, `mandates`, `context`, and the `status` read) and the `directory` intent's preview (proposed payee and tag changes, tags to hide), D70, D71, D135 |
 | `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the `activity` read from the Ephemery chain indexer (`daemon/activity.rs`, `daemon/indexer.rs`, D145; its GraphQL backend `daemon/graphql.rs`, D153), the socket server and connections (`daemon/conn.rs`), prompts, the pay flow (`daemon/pay.rs`), the watchdog (`daemon/watch.rs`), the password back-off (`daemon/tries.rs`), `directory` approval, `settings` and `preferences` (`daemon/settings.rs`, D135), in-process signing from a keystore (`daemon/sign.rs`), several payees and batching (`daemon/batch.rs`), recurring mandates (`daemon/recurring.rs`), tags on the card (`daemon/tags.rs`, D91), deposit-paid recurring and the executor key (`daemon/autopay.rs`), networks and RPC providers (`daemon/net.rs`, `tests/networks.rs`), payment requests, marked paid or cancelled by the user (`daemon/request.rs`, D102), adding or creating a wallet from a prompt (`daemon/wallet.rs`, D105), D72-D74, D81, D85, D87, D88, D91, D92, D102, D105 |
 | `policy-engine/proto/` (`engine-proto`) | f03_engine_refactor | The `engine.sock` message types, shared by the daemon and its clients ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)); `sql.rs`: the two SQL mistakes the engine refuses (D148) |
-| `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI (`main.rs`), the side panel (`panel.rs`), Home (`home.rs`), the Preferences card (`prefs.rs`, D127, D130), the parser of `/` commands (`pipeline.rs`, the old mock pipeline; plain words never reach it, D137), the pipeline child's launcher and sandbox (`helper.rs`, D110), the parser of its replies (`reply.rs`), the model settings (`models.rs`, `setup.rs`, D136), the guided onboarding (`onboard.rs`, D112), zkAPI mode persistence, component discovery and the wallet-owned inference UDS proxy (`zkapi.rs`, `server_manager.rs`, `zkapi_proxy.rs`, D156-D157), and the zkAPI panel over the client's management API (`zkpanel.rs`, `zkapi_admin.rs`, D158) |
+| `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI (`main.rs`), the side panel (`panel.rs`), Home (`home.rs`), the Preferences card (`prefs.rs`, D127, D130), the parser of `/` commands (`pipeline.rs`, the old mock pipeline; plain words never reach it, D137), the pipeline child's launcher and sandbox (`helper.rs`, D110), the parser of its replies (`reply.rs`), the model settings (`models.rs`, `setup.rs`, D136), guided onboarding (`onboard.rs`, D112), zkAPI mode persistence, component discovery and the wallet-owned inference UDS proxy (`zkapi.rs`, `server_manager.rs`, `zkapi_proxy.rs`, D156-D157), and the zkAPI panel over the client's management API (`zkpanel.rs`, `zkapi_admin.rs`, D158), with the note's expiry reminders and automatic withdrawal (`zkexpiry.rs`, D159) |
 | `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` (`--mode dev\|setgid`, D93; prompts for CPU or CUDA PyTorch for the injection classifier, D144) + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user), `seed.py` (seeds the demo engine over the socket; `demo.sh` runs it) |
 | `policy-engine/bridge/` (its own Cargo workspace) | extension-wallet, MVP | The browser extension's native host `wallet-host` (`src/bin/wallet-host.rs`): native messaging with Chrome, the allow-listed browser messages, menu actions as fixed-template `submit` intents, approval prompts to the approval window; `src/camel.rs` runs the CaMeL `pipeline.serve` child through the wallet's `helper.rs`, `models.rs` and `trace.rs` (compiled in with `#[path]`) and evaluates plan conditions itself (Extension D150, D162; [EXTENSION-CAMEL.md](EXTENSION-CAMEL.md)). `tests/native_camel.rs` |
 | `tests/bytecode.rs`, `policy-engine/README.md` | f010202 | Embedded bytecode against `forge inspect`, setup guide |
@@ -63,7 +63,7 @@ Every intent, actions and reads, is a `submit` (D91): `{ "intent": "pay", "reque
 ## Resolution rules
 
 | Situation | Behaviour |
-|---|---|
+| --- | --- |
 | Payer name unknown | Stop with `unknown_payer`. Wallets are added with the `wallet` intent. |
 | Known payee name | Use the stored address and caps. |
 | Unknown payee name | Stop with `unknown_payee`; add it with a `directory` request. |
@@ -91,7 +91,7 @@ Each name maps to one address, and each address to one name.
 Every change is a `submit` intent (D135; there is no `admin` message any more), whether the wallet's slash command built it or the pipeline did. The engine can't tell them apart, so its own prompts are the guard:
 
 | Request | Asks |
-|---|---|
+| --- | --- |
 | `settings` `change_password` | the current policy password, then a new one (`prompt.new_password`). With none set: `no_password`. The first one is set only by `policy-engine password set` as the engine user, which `setup-engine-user.sh` and `demo.sh` run (D90) |
 | `settings` `allow_reads` / `deny_reads` | `allow`: the policy password (nothing when already on); `deny`: a confirm. Sets `pipelineReads` in `store.json`, which stays until changed (D70). Refused as a `sequence` step |
 | `preferences` (`batch_mode`, `recurring_method`, `watchdog`, `speedup_limit`) | one confirm, a line per real change, then the policy password once: any batching-mode or recurring-method change, `watchdog: false`, or a higher `speedup_limit` (D142). `ready.watchdog` reports the watchdog (D81, D90, D127) |
@@ -148,6 +148,7 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
 - **Model settings (D136):** `models.rs` keeps `models.json` (`$XDG_CONFIG_HOME/wallet/` or `~/.config/wallet/`, `0600` in a `0700` dir, written to a temp file and renamed): the Planner (P-LLM) and the Extractor (Q-LLM, or `null` for the same as the Planner), each `{provider, model, url}` with `url` only for `custom`. Keys are in `<provider>.key` (`0600`) or the provider's env var (`GROQ_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `CUSTOM_API_KEY`), which wins. An MVP04 file (`pllm`/`qllm`, keys inside, D111) is converted on load: its keys go to key files unless one exists, its fallbacks are dropped. Any other bad file is moved to `models.json.bad` on the next save. `to_config` builds PIPELINE-STDIO's `config`. `setup.rs` holds the loaded settings and `ready()` (saved, and both roles have a key or need none); the pipeline child starts only once it is Ok, and the mock answers until then. It also draws the status-line badge.
 - **zkAPI setup and process ownership (D156-D157):** `zkapi.rs` reads the wallet's persisted mode. On enable, `server_manager.rs` resolves the local client and companion assets, verifies client version `0.1.6`, creates/verifies the private profile/runtime directory, and runs the pinned client's `config --status`. Only its explicit `Configuration: not configured.` result opens the official `zkapi-clientd config --edit` flow in a new terminal, so the user chooses the network and other settings; the setup process is checked again before serving. The wallet starts and reaps only `zkapi-clientd serve`; upstream Go code starts and supervises `zkapi-walletd`. Readiness requires `/healthz` over `clientd.sock`, authenticated bridge policy and account/recovery status on `walletd.sock`, plus a nonempty private balance and no reserved withdrawal. Both sockets are expected in the same private config directory. The manager does not delete socket files; each upstream listener handles its own stale socket and inode-safe cleanup. Disabling zkAPI waits until any current pipeline turn is finished before the pipeline restarts and the owned Go process is stopped. Normal provider mode continues to use the existing direct provider path.
 - **zkAPI panel (D158):** F7 opens `zkpanel.rs`. Its jobs run on threads and report through `Ev::Zk`; each calls the Go client's management API through `zkapi_admin.rs` (bearer key from `config.json`, `management-token`, UDS only) and checks every status and quote against the configured chain. Fund, withdraw, return and top up go quote → `authorize` (the engine's policy-password prompt, lines from the checked quote) → the client's `approve` → polling to the end, as upstream's CLI does. Terminal actions (first funding, network, recovery) stop the client, run `zkapi-clientd config …` through `server_manager::open_config_terminal` with the TUI suspended, then start it again. The client's stdout and stderr go to `clientd.log` (`0600`); `last_log_line` shows its newest line on failure. Onboarding step 6 turns zkAPI on, which opens guided funding when the account has no balance.
+- **zkAPI note expiry (D159):** once per wallet run, when the client is up (or from the saved record when zkAPI is off), `zkpanel.rs` reads the note's `expiry_ts` from the companion's `/wallet/status` (`zkapi_admin::note_expiry`) and `zkexpiry.rs` decides the stage: a reminder from expiry − 16 days, and in the last 7 days either the automatic withdrawal approved for that note (no password; quote, checks, `approve`, followed to `complete`) or a red warning. The record (note, expiry, approved destination) is a private file next to the zkAPI mode file; each status refresh keeps it in step with the client. The F7 **Expires** row shows the date, the days left and the approval; **[A]** sets or clears it.
 - **Onboarding (D112):** `onboard.rs`, started by the first `ready`, or by saving models that can run, once per run on a fresh install (no policy password or no wallet) while the pipeline runs; `onboard` restarts it. Steps: password, wallets, payees, caps, network, examples. Each answer is a normal message, sent with the step's question as the turn's `hint`.
 - **Preferences (D126, D127, D129, D136):** `wallet/src/prefs.rs` draws the card (F6, `/prefs`, ⚙): default wallet (session only, also from the header's wallet list and `use wallet`; the child's `default_payer` follows it), batching mode, recurring method, watchdog, reads, then for the Planner and the Extractor: provider (←/→; the Extractor also has "same as Planner"), model, API key (typed masked, saved to `<provider>.key`) and URL (custom only). Engine settings apply through their typed commands, so the engine still asks for the policy password; a model change saves `models.json` and sends the new `config`, and the card shows why a role can't run. Picking a remote provider is the consent to send it prompts (masked). A `preference` reply only opens the card with a value staged. Home filters its queries and lists by the default wallet.
 - **Getting started (D136):** `home::getting_started` lists models, policy password, a wallet, payees (when reads are on) and the network, each with a ✓ or ✗ and how to do it; Home draws it on top until every item is done. Fixed text only.
@@ -198,7 +199,7 @@ when {
 Order matters:
 
 | Step | Check |
-|---|---|
+| --- | --- |
 | 1 | `cast chain-id` equals the configured chain ID |
 | 2 | Read the payer's balance |
 | 3 | Read `eth_gasPrice`; the max fee is twice that. Reject `balance < amount + 21,000 × maxFee` |
@@ -237,7 +238,7 @@ The rules, the commands and the tiers are in [../TESTING.md](../TESTING.md); the
 Two files, two jobs.
 
 | File | Holds | Path |
-|---|---|---|
+| --- | --- | --- |
 | `store.json` | Configuration: payers, payees, never-ask list, password hash, the ledger the weekly cap counts, RPC providers, the active network and the switches | `$XDG_CONFIG_HOME/policy-engine/store.json` (fallback `~/.config`; `--store`) |
 | `policy-engine.db` | Transaction history for the `log`, `tx` and `sql` queries, the tag list, requests and responses | `$XDG_STATE_HOME/policy-engine/policy-engine.db` (fallback `~/.local/state`; `--db`) |
 
@@ -284,7 +285,7 @@ Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, 
 `cast` talks to a node's HTTP JSON-RPC endpoint. **Signing happens locally**: in the daemon from the Foundry keystore (D74), so the provider only sees the signed transaction.
 
 | Step | cast | RPC |
-|---|---|---|
+| --- | --- | --- |
 | Network check | `cast chain-id` | `eth_chainId` |
 | Balance | `cast balance` | `eth_getBalance` |
 | Gas price | `cast gas-price` | `eth_gasPrice` |
@@ -296,7 +297,7 @@ Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, 
 **Networks are pinned in code; RPC providers are user data (D92).** `cast::PINS`:
 
 | Network | Chain ID check | Presets (first = default) |
-|---|---|---|
+| --- | --- | --- |
 | `sepolia` | 11155111 | `publicnode` `https://ethereum-sepolia-rpc.publicnode.com` |
 | `ephemery` | 39438165..=39438999 (39438000 + iteration; a new iteration at each ~28-day reset; the range starts at the iteration current when pinned) | `ephemery-dev` `https://rpc.ephemery.dev`, `bordel` `https://otter.bordel.wtf/erigon` (both community nodes; may be down) |
 | `hoodi` | 560048 | `publicnode` `https://ethereum-hoodi-rpc.publicnode.com` |
@@ -328,7 +329,7 @@ A **mandate** is a standing instruction: pay this payee this amount every interv
 ### Modules (`src/batch/`)
 
 | Module | Job |
-|---|---|
+| --- | --- |
 | `mandate.rs` | Mandates from a `recurring` request, calendar arithmetic, `due(cycle)`, `today`, `fmt_day` |
 | `profile.rs` | `GasProfile`: measured gas per chain; `fit_linear`; `TX_GAS_CAP` (2^24), `TXPOOL_MAX_TX_BYTES` (128 KiB) |
 | `calibrate.rs` | Measures a profile from receipts on a throwaway anvil fork of the target chain |
@@ -341,7 +342,7 @@ A **mandate** is a standing instruction: pay this payee this amount every interv
 ### Contracts (`policy-engine/contracts/`, solc 0.8.30 pinned, no dependencies)
 
 | Contract | Role |
-|---|---|
+| --- | --- |
 | `BatchPayer` | Deployed by one payer (`owner` immutable). `pay(to[], amounts[])` is owner-only, forwards exactly `msg.value`, all-or-nothing, 2300-gas stipend per payee, holds nothing, stores nothing. `payChunk` (f020203, D49) is described under "Several payees in one request". |
 | `BatchExecutor` | EIP-7702 delegate shared by every payer on a chain, deployed at a fixed CREATE2 address (`0xB26016289b4E1bbD38e252D2459f69cb3Ff3cc8A` since D49) through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with salt 0. `pay` only accepts `msg.sender == address(this)` (the account's own self-call). Stateless. Has `receive()` and the ERC-721 / ERC-1155 receiver hooks, so the delegated account still accepts ETH and NFTs. |
 | `RecurringPayment` | The "one contract per mandate" baseline. Only measured by `calibrate`, never deployed for real. |
@@ -355,7 +356,7 @@ A **mandate** is a standing instruction: pay this payee this amount every interv
 The `network` intent's `calibrate` (the wallet's `calibrate`) starts `anvil --fork-url <source> --enable-tx-gas-limit`, creates a throwaway keystore in a temp HOME, funds it on the fork, and measures from receipts:
 
 | Field | Measured as |
-|---|---|
+| --- | --- |
 | `plainExisting`, `plainNew` | One transfer to an existing and to an empty account |
 | `recurring.{deploy, firstPay, nextPay}` | Deploying `RecurringPayment` and calling `pay()` twice |
 | `batchPayer.setup` | Deploying `BatchPayer` |
@@ -370,7 +371,7 @@ The fork source is the network's first built-in preset (anvil: its own URL), nev
 Measured 2026-11-08 (anvil 1.9.0):
 
 | | osaka (mainnet rules) | Sepolia fork (Glamsterdam, EIP-8037) |
-|---|---|---|
+| --- | --- | --- |
 | Plain transfer, existing / new account | 21,000 / 21,000 | 21,000 / 204,600 |
 | `RecurringPayment` deploy / first pay / next pay | 359,766 / 53,244 / 36,144 | 2,399,330 / 143,964 / 46,044 |
 | `BatchPayer` deploy | 287,757 | 1,898,917 |
@@ -396,7 +397,7 @@ Each option on that prompt carries an estimate (`batch::estimates`, D133), worke
 ### Modes (D46)
 
 | Mode | Transactions | One payment fails |
-|---|---|---|
+| --- | --- | --- |
 | A | One per payment | Only that payment fails; the rest are still sent |
 | B (default) | One batch | The whole batch reverts |
 | B.1 | One batch per chunk | Its chunk reverts; other chunks are paid |
@@ -407,7 +408,7 @@ Payees with code are always separate transactions. A chunk of one becomes a plai
 ### Modules (`src/multi/`)
 
 | File | Job |
-|---|---|
+| --- | --- |
 | `settings.rs` | `settings.json` beside the store: the saved `Mode` (the daemon asks each time unless one is saved, D123), the saved recurring method (`recurring`, D123) and each wallet's `Method` (contract or EIP-7702). 0600, atomic rename, only under the store lock. |
 | `plan.rs` | The pure decider: `decide(mode, facts, costs, limits)` → chunks, separate transactions with reasons, estimated gas against mode A. |
 | `flow.rs` | `chunk_id` and the plain-transfer costs mode A uses. |

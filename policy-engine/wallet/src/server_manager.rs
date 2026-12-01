@@ -701,7 +701,7 @@ fn verify_socket(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn request(
+pub(crate) fn request(
     socket: &Path,
     method: &str,
     route: &str,

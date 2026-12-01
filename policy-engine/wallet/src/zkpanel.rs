@@ -21,7 +21,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use crate::server_manager::{self, RuntimePaths};
-use crate::zkapi_admin::{self, Admin, Quote, eth_gwei, eth_wei};
+use crate::zkapi_admin::{self, Admin, NoteExpiry, Quote, eth_gwei, eth_wei};
+use crate::zkexpiry::{self, Record, Stage};
 use crate::{App, Ev, Kind, Who};
 
 const POLL: Duration = if cfg!(test) {
@@ -40,6 +41,8 @@ pub enum Field {
     TopUpAmount,
     WithdrawTo,
     ReturnTo,
+    /// The destination of the note's automatic withdrawal in its last 7 days.
+    AutoTo,
 }
 
 impl Field {
@@ -49,6 +52,10 @@ impl Field {
             Field::TopUpAmount => "Add how much ETH? (e.g. 0.01)",
             Field::WithdrawTo => "Withdraw everything to (address, or a saved wallet/payee name):",
             Field::ReturnTo => "Return public ETH to (address or name) [amount ETH, empty = all]:",
+            Field::AutoTo => {
+                "Withdraw this note automatically in its last 7 days, to (address or saved \
+                 name)? Esc: not now ([A] sets it later)"
+            }
         }
     }
 }
@@ -85,6 +92,12 @@ pub enum ZkEv {
     Changed(Box<Flow>, String),
     /// A move ended: what to say, and for a top up's withdrawal, the deposit to follow.
     Finished(Result<String, String>, Option<u64>),
+    /// The status fetched for the once-per-run expiry check.
+    Expiry(Box<Status>),
+    /// The note an automatic withdrawal is being approved for (status fetched fresh).
+    AutoPlanned(Result<Box<(Status, Record)>, String>),
+    /// The automatic withdrawal ended.
+    AutoDone(Result<String, String>),
 }
 
 #[derive(Default, Clone)]
@@ -94,6 +107,8 @@ pub struct Status {
     pub ret: Value,
     pub models: Vec<String>,
     pub error: Option<String>,
+    /// The active note and its expiry, from the companion (None: no note, or unknown).
+    pub note: Option<NoteExpiry>,
 }
 
 #[derive(Default)]
@@ -117,6 +132,17 @@ pub struct Panel {
     pub menu_approved: bool,
     /// A status fetch is running.
     refreshing: bool,
+    /// The expiry check of this wallet run was done (it runs once, when the client is up,
+    /// or from the saved record when zkAPI is off).
+    pub expiry_checked: bool,
+    /// What the wallet keeps for the active note (its expiry, an approved auto-withdrawal).
+    pub record: Option<Record>,
+    /// Waiting for the policy password for this automatic withdrawal.
+    pub auto_authorizing: Option<Record>,
+    /// The last-week automatic withdrawal is due; it starts once the panel is idle.
+    pub auto_due: bool,
+    /// The running job is a deposit: when it is active, offer the automatic withdrawal.
+    pub after_deposit: bool,
     /// Tests: act as if the client runs (they can't start the Go process).
     #[cfg(test)]
     pub test_running: bool,
@@ -157,7 +183,50 @@ fn fetch_status(a: &Admin) -> Status {
             .collect();
     }
     s.error = errors.into_iter().next();
+    // The expiry is the companion's (it holds the note); unknown if it doesn't answer.
+    s.note = RuntimePaths::resolve()
+        .ok()
+        .and_then(|p| zkapi_admin::note_expiry(&p).ok().flatten());
     s
+}
+
+/// The last-week automatic withdrawal, approved earlier for this note and destination: a
+/// quote, checked against the approval (same note, same destination, a covered fee of at
+/// most `AUTO_FEE_PERCENT` of the note), then the client's approve, followed to the end.
+fn auto_withdraw(a: &Admin, r: &Record, tx: &Sender<Ev>) -> Result<String, String> {
+    let dest = r
+        .auto
+        .clone()
+        .ok_or("no automatic withdrawal is approved")?;
+    let q = quote_withdrawal(a, &dest)?;
+    if q.note_id != r.note_id
+        || !q
+            .destination
+            .as_deref()
+            .unwrap_or("")
+            .eq_ignore_ascii_case(&dest)
+    {
+        return Err("the note or destination changed since the approval; withdraw by hand".into());
+    }
+    if q.short() {
+        return Err(format!(
+            "the payment address {} needs {} ETH more for the network fee; the private balance \
+             is now reserved for {dest} and [F] in F7 resumes it once the ETH is there",
+            q.address,
+            eth_shown(&q.shortfall_wei)
+        ));
+    }
+    let fee = q.expected_fee_wei.parse::<u128>().unwrap_or(u128::MAX);
+    let cap = u128::from(q.amount) * 1_000_000_000 * zkexpiry::AUTO_FEE_PERCENT / 100;
+    if fee > cap {
+        return Err(format!(
+            "the network fee (about {} ETH) is more than {}% of the note; approve it by hand \
+             (F7 → [F] resumes the reserved withdrawal)",
+            eth_shown(&q.expected_fee_wei),
+            zkexpiry::AUTO_FEE_PERCENT
+        ));
+    }
+    approve_withdrawal(a, &q, tx)
 }
 
 /// The deposit follows to `active`, as `zkapi-clientd fund` does.
@@ -408,7 +477,8 @@ impl App {
         });
     }
 
-    /// Called every loop: the status, again, while the panel is open.
+    /// Called every loop: the status, again, while the panel is open; the expiry check once
+    /// per run; a due automatic withdrawal once the panel is idle.
     pub(crate) fn zk_tick(&mut self) {
         if self.zk.open
             && self
@@ -418,6 +488,121 @@ impl App {
         {
             self.zk_refresh();
         }
+        if !self.zk.expiry_checked {
+            self.zk_expiry_check();
+        }
+        if self.zk.auto_due && self.zk_idle() && self.zk_running() {
+            self.zk_auto_withdraw();
+        }
+    }
+
+    fn zk_idle(&self) -> bool {
+        self.zk.busy.is_none()
+            && !self.zk.authorizing
+            && self.zk.flow.is_none()
+            && self.zk.input.is_none()
+            && !self.zk.refreshing
+    }
+
+    /// Once per wallet run: with the client up, a fresh status (the companion's expiry); with
+    /// zkAPI off, the record saved last time. Waits while zkAPI is still starting.
+    fn zk_expiry_check(&mut self) {
+        if self.zk_running() {
+            if !self.zk_idle() {
+                return;
+            }
+            let Ok(a) = admin() else { return };
+            self.zk.expiry_checked = true;
+            self.zk.refreshing = true;
+            let tx = self.tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(Ev::Zk(ZkEv::Expiry(Box::new(fetch_status(&a)))));
+            });
+        } else if !self.zkapi_mode.enabled() && !self.zkapi_setup_pending {
+            self.zk.expiry_checked = true;
+            let Some(dir) = self.models.dir.clone() else {
+                return;
+            };
+            match Record::load(&dir) {
+                Ok(Some(r)) => {
+                    let now = zkexpiry::now_secs(r.chain_id);
+                    self.zk.record = Some(r.clone());
+                    if let Some((red, text)) = zkexpiry::notice(&r, now, false) {
+                        self.say(if red { Who::Error } else { Who::Note }, text);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => self.say(Who::Error, format!("zkAPI expiry reminder: {e}")),
+            }
+        }
+    }
+
+    /// Keeps the saved record in step with the client: a new note starts without an
+    /// approval, a closed note's record is removed.
+    fn zk_observe(&mut self) {
+        let chain = admin().map(|a| a.chain_id).unwrap_or_default();
+        let s = &self.zk.status;
+        if s.funding.is_null() || s.withdrawal.is_null() {
+            return; // the client didn't answer: keep what we have
+        }
+        let deployment = s.funding["deployment_id"].as_str().unwrap_or_default();
+        let note = match s.withdrawal["phase"].as_str() {
+            Some("no_note" | "complete") => None,
+            _ if s.note.is_none() => return, // the companion didn't answer
+            _ => s.note.as_ref(),
+        };
+        let next = zkexpiry::observe(self.zk.record.as_ref(), chain, deployment, note);
+        if next == self.zk.record {
+            return;
+        }
+        if let Some(dir) = self.models.dir.clone() {
+            let saved = match &next {
+                Some(r) => r.save(&dir),
+                None => Record::clear(&dir),
+            };
+            if let Err(e) = saved {
+                self.zk.push_log(format!("error: {e}"));
+            }
+        }
+        self.zk.record = next;
+    }
+
+    /// The once-per-run check's answer: tell the user, and start a due auto-withdrawal.
+    fn zk_expiry_status(&mut self, s: Status) {
+        self.zk.refreshing = false;
+        self.zk.status = s;
+        // The saved approval, before the record follows the client.
+        if self.zk.record.is_none()
+            && let Some(dir) = self.models.dir.clone()
+        {
+            self.zk.record = Record::load(&dir).ok().flatten();
+        }
+        self.zk_observe();
+        let Some(r) = self.zk.record.clone() else {
+            return;
+        };
+        let now = zkexpiry::now_secs(r.chain_id);
+        if let Some((red, text)) = zkexpiry::notice(&r, now, true) {
+            self.say(if red { Who::Error } else { Who::Note }, text);
+        }
+        if r.stage(now) == Stage::LastWeek && r.auto.is_some() {
+            self.zk.auto_due = true;
+        }
+    }
+
+    fn zk_auto_withdraw(&mut self) {
+        self.zk.auto_due = false;
+        let Some(r) = self.zk.record.clone().filter(|r| r.auto.is_some()) else {
+            return;
+        };
+        self.zk.push_log(format!(
+            "automatic withdrawal of note #{} to {}",
+            r.note_id,
+            r.auto.as_deref().unwrap_or("?")
+        ));
+        self.zk_spawn("Automatic withdrawal…", move |a, tx| {
+            ZkEv::AutoDone(auto_withdraw(&a, &r, tx))
+        });
     }
 
     pub(crate) fn zk_event(&mut self, ev: ZkEv) {
@@ -425,9 +610,48 @@ impl App {
             ZkEv::Status(s) => {
                 self.zk.refreshing = false;
                 self.zk.status = *s;
+                self.zk_observe();
+            }
+            ZkEv::Expiry(s) => self.zk_expiry_status(*s),
+            ZkEv::AutoPlanned(r) => {
+                self.zk.busy = None;
+                match r {
+                    Ok(plan) => {
+                        let (status, record) = *plan;
+                        self.zk.status = status;
+                        self.zk_observe();
+                        self.zk_authorize_auto(record);
+                    }
+                    Err(e) => self.zk_fail(e),
+                }
+            }
+            ZkEv::AutoDone(r) => {
+                self.zk.busy = None;
+                match r {
+                    Ok(text) => {
+                        self.zk.push_log(&text);
+                        self.say(
+                            Who::Note,
+                            format!("zkAPI: automatic withdrawal done. {text}"),
+                        );
+                        self.zk.note = Some((true, text));
+                    }
+                    Err(e) => {
+                        self.zk_fail(e.clone());
+                        self.say(
+                            Who::Error,
+                            format!(
+                                "zkAPI: the automatic withdrawal did not finish: {e}. It is \
+                                 tried again the next time the wallet starts."
+                            ),
+                        );
+                    }
+                }
+                self.zk_refresh_now();
             }
             ZkEv::Quoted(r) => {
                 self.zk.busy = None;
+                self.zk.after_deposit = false;
                 match r {
                     Ok(flow) => self.zk.flow = Some(*flow),
                     Err(e) => self.zk_fail(e),
@@ -435,6 +659,7 @@ impl App {
             }
             ZkEv::Changed(flow, why) => {
                 self.zk.busy = None;
+                self.zk.after_deposit = false;
                 self.zk.flow = Some(*flow);
                 self.zk_fail(why);
             }
@@ -444,6 +669,7 @@ impl App {
             }
             ZkEv::Finished(r, then_deposit) => {
                 self.zk.busy = None;
+                let deposited = std::mem::take(&mut self.zk.after_deposit);
                 match r {
                     Ok(text) => {
                         self.zk.push_log(&text);
@@ -455,6 +681,9 @@ impl App {
                         });
                         if let Some(amount) = then_deposit {
                             self.zk_quote_topup_deposit(amount);
+                        } else if deposited {
+                            // A new note: choose its automatic withdrawal now (or [A] later).
+                            self.zk.input = Some((Field::AutoTo, String::new()));
                         }
                     }
                     Err(e) => {
@@ -572,6 +801,7 @@ impl App {
                     );
                 }
             }
+            KeyCode::Char('a' | 'A') if idle && self.zk_running() => self.zk_auto_key(),
             KeyCode::Char('n' | 'N') if idle => self.zk_terminal(&["config", "--edit"]),
             // Upstream's own wallet menu: the Sepolia password, recovery of a reverted
             // withdrawal (a reviewed retry, or confirming an independent payout), the API key.
@@ -582,6 +812,67 @@ impl App {
             _ => {}
         }
         true
+    }
+
+    /// [A]: turns the note's automatic withdrawal off, or asks where it should go.
+    fn zk_auto_key(&mut self) {
+        if let Some(r) = self.zk.record.clone().filter(|r| r.auto.is_some()) {
+            let off = Record { auto: None, ..r };
+            let saved = match self.models.dir.clone() {
+                Some(dir) => off.save(&dir),
+                None => Err("wallet config directory is unavailable".into()),
+            };
+            return match saved {
+                Ok(()) => {
+                    let text = format!("Automatic withdrawal of note #{} is off.", off.note_id);
+                    self.zk.push_log(&text);
+                    self.zk.note = Some((true, text));
+                    self.zk.record = Some(off);
+                }
+                Err(e) => self.zk_fail(e),
+            };
+        }
+        if note_id(&self.zk.status.withdrawal).is_none() {
+            return self.zk_fail("There is no private note to withdraw automatically.".into());
+        }
+        self.zk.input = Some((Field::AutoTo, String::new()));
+    }
+
+    /// The approval of an automatic withdrawal: the policy password, with lines built from
+    /// the companion's note and the destination the user typed.
+    fn zk_authorize_auto(&mut self, r: Record) {
+        let network = admin().map(|a| a.network).unwrap_or_default();
+        let to = r.auto.clone().unwrap_or_default();
+        let pay = self.zk.status.funding["address"]
+            .as_str()
+            .unwrap_or("?")
+            .to_string();
+        let details = vec![
+            format!("Network: {network} (chain {})", r.chain_id),
+            format!(
+                "Automatic withdrawal of all of note #{} (now {} ETH)",
+                r.note_id,
+                eth_gwei(r.balance)
+            ),
+            format!("To: {to}"),
+            format!(
+                "When: the first wallet start on or after {} (the note expires on {})",
+                zkexpiry::date(r.last_week_from()),
+                zkexpiry::date(r.expiry_ts)
+            ),
+            format!(
+                "Network fee: from the payment address {pay}, at most {}% of the note",
+                zkexpiry::AUTO_FEE_PERCENT
+            ),
+            "No password is asked again for it. [A] in F7 turns it off.".into(),
+        ];
+        self.zk.auto_authorizing = Some(r);
+        self.zk.authorizing = true;
+        self.send(Kind::ZkAuthorize, |id| ToEngine::Authorize {
+            id,
+            reason: "approve an automatic zkAPI withdrawal".into(),
+            details,
+        });
     }
 
     fn zk_fund(&mut self) {
@@ -601,6 +892,7 @@ impl App {
             "Resume deposit" => {
                 let amount = self.zk.status.funding["amount"].as_u64().unwrap_or(0);
                 let state = self.zk.status.funding.clone();
+                self.zk.after_deposit = true;
                 self.zk_spawn("Resuming the deposit…", move |a, tx| {
                     ZkEv::Finished(follow_deposit(&a, amount, state, tx), None)
                 });
@@ -694,6 +986,32 @@ impl App {
                     )
                 });
             }
+            Field::AutoTo => {
+                let Some(dest) = self.zk_destination(text) else {
+                    return self.zk_fail(format!("{text:?} is not an address or a saved name"));
+                };
+                // The note as the client and companion hold it now (a deposit may have just
+                // become active): the approval is for exactly that note.
+                self.zk_spawn("Reading the note…", move |a, _| {
+                    let s = fetch_status(&a);
+                    let deployment = s.funding["deployment_id"].as_str().unwrap_or_default();
+                    let plan = match (&s.note, note_id(&s.withdrawal)) {
+                        (Some(n), Some(id)) if n.note_id == id => {
+                            zkexpiry::observe(None, a.chain_id, deployment, Some(n)).map(|r| {
+                                Record {
+                                    auto: Some(dest),
+                                    ..r
+                                }
+                            })
+                        }
+                        _ => None,
+                    };
+                    ZkEv::AutoPlanned(
+                        plan.map(|r| Box::new((s, r)))
+                            .ok_or_else(|| "no active private note to approve this for".into()),
+                    )
+                });
+            }
         }
     }
 
@@ -761,6 +1079,7 @@ impl App {
             Flow::TopUp { add, .. } => self.zk_quote_topup(add),
             // Approved with the plan: a fresh quote, deposited at once if the ETH is there.
             Flow::TopUpDeposit { amount, .. } => {
+                self.zk.after_deposit = true;
                 self.zk_spawn("Depositing…", move |a, tx| {
                     match quote_deposit(&a, amount) {
                         Err(e) => ZkEv::Finished(Err(e), None),
@@ -833,7 +1152,30 @@ impl App {
         self.zk.authorizing = false;
         if !ok {
             self.zk.menu_authorizing = false;
+            self.zk.auto_authorizing = None;
             return self.zk_fail(format!("not approved: {message} ({code})"));
+        }
+        if let Some(r) = self.zk.auto_authorizing.take() {
+            let saved = match self.models.dir.clone() {
+                Some(dir) => r.save(&dir),
+                None => Err("wallet config directory is unavailable".into()),
+            };
+            return match saved {
+                Ok(()) => {
+                    let text = format!(
+                        "Automatic withdrawal set: note #{} goes to {} the first time the \
+                         wallet starts on or after {}.",
+                        r.note_id,
+                        r.auto.as_deref().unwrap_or("?"),
+                        zkexpiry::date(r.last_week_from())
+                    );
+                    self.zk.push_log(&text);
+                    self.say(Who::Note, format!("zkAPI: {text}"));
+                    self.zk.note = Some((true, text));
+                    self.zk.record = Some(r);
+                }
+                Err(e) => self.zk_fail(format!("the approval could not be saved: {e}")),
+            };
         }
         if std::mem::take(&mut self.zk.menu_authorizing) {
             self.zk.menu_approved = true;
@@ -845,16 +1187,19 @@ impl App {
         // The approved quote has likely expired by now (30 s upstream): each job quotes
         // again and approves only the same move at a fee close to the approved one.
         match flow {
-            Flow::Fund(q) => self.zk_spawn("Depositing…", move |a, tx| {
-                match quote_deposit(&a, q.amount).map(|f| checked(&q, f)) {
-                    Err(e) => ZkEv::Finished(Err(e), None),
-                    Ok(Err(changed)) => {
-                        let (f, why) = *changed;
-                        ZkEv::Changed(Box::new(Flow::Fund(f)), why)
+            Flow::Fund(q) => {
+                self.zk.after_deposit = true;
+                self.zk_spawn("Depositing…", move |a, tx| {
+                    match quote_deposit(&a, q.amount).map(|f| checked(&q, f)) {
+                        Err(e) => ZkEv::Finished(Err(e), None),
+                        Ok(Err(changed)) => {
+                            let (f, why) = *changed;
+                            ZkEv::Changed(Box::new(Flow::Fund(f)), why)
+                        }
+                        Ok(Ok(f)) => ZkEv::Finished(approve_deposit(&a, &f.id, f.amount, tx), None),
                     }
-                    Ok(Ok(f)) => ZkEv::Finished(approve_deposit(&a, &f.id, f.amount, tx), None),
-                }
-            }),
+                })
+            }
             Flow::Withdraw(q) => self.zk_spawn("Withdrawing…", move |a, tx| {
                 let dest = q.destination.clone().unwrap_or_default();
                 match quote_withdrawal(&a, &dest).map(|f| checked(&q, f)) {
@@ -990,6 +1335,9 @@ impl App {
                 .next()
                 .unwrap_or_else(|| "none".into());
             lines.push(row("In progress", pending));
+            if let Some(line) = self.expiry_line() {
+                lines.push(line);
+            }
             let model = |role: &str| {
                 self.config[role]["primary"]["model"]
                     .as_str()
@@ -1072,8 +1420,13 @@ impl App {
         let hints = vec![
             Line::styled(
                 format!(
-                    " [O] on/off  [F] {}  [W] withdraw{}",
+                    " [O] on/off  [F] {}  [W] withdraw{}{}",
                     self.zk_fund_label(),
+                    if self.zk_running() {
+                        "  [A] auto-withdraw"
+                    } else {
+                        ""
+                    },
                     if self.zk_running() && return_allowed(s) {
                         "  [R] return"
                     } else {
@@ -1128,6 +1481,47 @@ impl App {
                 foot_h,
             ),
         );
+    }
+
+    /// The note's expiry row: yellow from the reminders on, red in the last week without an
+    /// approved automatic withdrawal (and once expired).
+    fn expiry_line(&self) -> Option<Line<'static>> {
+        let r = self.zk.record.as_ref()?;
+        let now = zkexpiry::now_secs(r.chain_id);
+        let stage = r.stage(now);
+        let auto = match &r.auto {
+            Some(to) => format!(
+                "auto-withdraw → {to} from {}",
+                zkexpiry::date(r.last_week_from())
+            ),
+            None => "auto-withdraw off: [A] sets it".into(),
+        };
+        let text = if stage == Stage::Expired {
+            format!(
+                "{} EXPIRED: withdraw now ([W])",
+                zkexpiry::date(r.expiry_ts)
+            )
+        } else {
+            format!(
+                "{} ({} days left) · {auto}",
+                zkexpiry::date(r.expiry_ts),
+                zkexpiry::days_left(now, r.expiry_ts)
+            )
+        };
+        let style = match (stage, &r.auto) {
+            (Stage::Expired, _) | (Stage::LastWeek, None) => {
+                Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+            }
+            (Stage::LastWeek | Stage::Remind, _) => Style::new().fg(Color::Yellow),
+            (Stage::Early, _) => Style::new(),
+        };
+        Some(Line::from(vec![
+            Span::styled(
+                format!(" {:<17}", "Expires"),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(text, style),
+        ]))
     }
 
     fn flow_lines(&self, flow: &Flow, network: &str) -> Vec<Line<'static>> {
@@ -1462,6 +1856,44 @@ mod tests {
     /// Overrides `GET /admin/withdrawal` (and the withdrawal quote's note) when set.
     static WITHDRAWAL: Mutex<Option<Value>> = Mutex::new(None);
 
+    /// What the mock companion's `GET /wallet/status` answers.
+    static NOTE: Mutex<Value> = Mutex::new(Value::Null);
+
+    /// A mock `zkapi-walletd` companion on `walletd.sock`: `/wallet/status` answers `NOTE`
+    /// when the request carries the profile's bridge token.
+    fn mock_companion(dir: &std::path::Path) {
+        let path = dir.join("walletd.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                let Ok(mut s) = s else { return };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut l = String::new();
+                    if r.read_line(&mut l).unwrap_or(0) == 0 || l == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&l);
+                }
+                let ok = head.starts_with("GET /wallet/status ")
+                    && head.contains(&format!("Authorization: Bearer {}", "b".repeat(40)));
+                let reply = if ok {
+                    NOTE.lock().unwrap().to_string()
+                } else {
+                    "{}".into()
+                };
+                let code = if ok { "200 OK" } else { "401 Unauthorized" };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+    }
+
     /// The amount of the last deposit quote: what its approve answers with.
     static QUOTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1540,8 +1972,9 @@ mod tests {
             (
                 "config.json",
                 format!(
-                    r#"{{"api_key":"{}","zkapi":{{"network":"sepolia"}}}}"#,
-                    "k".repeat(40)
+                    r#"{{"api_key":"{}","zkapi":{{"network":"sepolia","bridge_token":"{}"}}}}"#,
+                    "k".repeat(40),
+                    "b".repeat(40)
                 ),
             ),
             ("management-token", "t".repeat(64)),
@@ -1740,6 +2173,10 @@ mod tests {
             app.zk.note,
             Some((true, "Deposit of 0.01 ETH is active.".into()))
         );
+        // A new note: its automatic withdrawal is offered at once; Esc is "not now".
+        assert_eq!(app.zk.input.as_ref().map(|i| i.0), Some(Field::AutoTo));
+        key(&mut app, KeyCode::Esc);
+        assert!(app.zk.input.is_none());
         let p = paths(&calls);
         let approve = p
             .iter()
@@ -1906,6 +2343,8 @@ mod tests {
             app.zk.note,
             Some((true, "Deposit of 0.014 ETH is active.".into()))
         );
+        assert_eq!(app.zk.input.as_ref().map(|i| i.0), Some(Field::AutoTo));
+        key(&mut app, KeyCode::Esc);
         engine.get_ref().set_nonblocking(true).unwrap();
         let mut extra = String::new();
         assert!(
@@ -1926,6 +2365,8 @@ mod tests {
             a.zk.busy.is_none() && a.zk.note.is_some()
         });
         assert!(matches!(&app.zk.note, Some((true, t)) if t.contains("active")));
+        assert_eq!(app.zk.input.as_ref().map(|i| i.0), Some(Field::AutoTo));
+        key(&mut app, KeyCode::Esc);
         assert!(
             !paths(&calls)
                 .iter()
@@ -2042,6 +2483,170 @@ mod tests {
         assert!(!app.zk.menu_approved);
         app.zkapi_terminal = None;
         app.zkapi_setup_pending = false;
+
+        // Automatic withdrawal: approved once for the note, with the policy password, and
+        // saved privately; in its last week the wallet's start withdraws it, no password.
+        settle(&mut app, &rx);
+        let wallet_dir = dir.join("wallet-config");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&wallet_dir)
+            .unwrap();
+        app.models.dir = Some(wallet_dir.clone());
+        mock_companion(&dir);
+        let now = zkexpiry::now_secs(zkapi_admin::SEPOLIA);
+        let note = |expiry: u64| {
+            json!({"has_note": true, "note": {"note_id": 4, "current_balance": 4_000_000,
+                   "expiry_ts": expiry}})
+        };
+        *NOTE.lock().unwrap() = note(now + 20 * zkexpiry::DAY);
+        app.zk.status.withdrawal =
+            json!({"phase": "ready", "note_id": 4, "private_balance": 4_000_000});
+        app.zk.status.funding = state("active", 4_000_000);
+        app.zk.note = None;
+        key(&mut app, KeyCode::Char('a'));
+        assert_eq!(app.zk.input.as_ref().map(|i| i.0), Some(Field::AutoTo));
+        typed(&mut app, "mallory");
+        assert!(matches!(&app.zk.note, Some((false, t)) if t.contains("not an address")));
+        key(&mut app, KeyCode::Char('a'));
+        typed(&mut app, "alice");
+        wait(&mut app, &rx, |a| a.zk.authorizing);
+        // Declined: nothing is saved.
+        authorize_for(
+            &mut app,
+            &mut engine,
+            false,
+            "approve an automatic zkAPI withdrawal",
+        );
+        assert_eq!(
+            Record::load(&wallet_dir).unwrap().and_then(|r| r.auto),
+            None
+        );
+        key(&mut app, KeyCode::Char('a'));
+        typed(&mut app, "alice");
+        wait(&mut app, &rx, |a| a.zk.authorizing);
+        let details = authorize_for(
+            &mut app,
+            &mut engine,
+            true,
+            "approve an automatic zkAPI withdrawal",
+        );
+        assert!(details.contains(&format!("To: {ALICE}")), "{details:?}");
+        assert!(
+            details
+                .iter()
+                .any(|d| d.contains("note #4 (now 0.004 ETH)")),
+            "{details:?}"
+        );
+        let saved = Record::load(&wallet_dir).unwrap().unwrap();
+        assert_eq!(saved.auto.as_deref(), Some(ALICE));
+        assert_eq!(
+            (saved.note_id, saved.expiry_ts),
+            (4, now + 20 * zkexpiry::DAY)
+        );
+        let file = wallet_dir.join(crate::zkapi::profile_file_name("zkapi-expiry"));
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // [A] again turns it off.
+        key(&mut app, KeyCode::Char('a'));
+        assert_eq!(Record::load(&wallet_dir).unwrap().unwrap().auto, None);
+        Record {
+            auto: Some(ALICE.into()),
+            ..saved
+        }
+        .save(&wallet_dir)
+        .unwrap();
+
+        // Day 14 (16 days left): a reminder that names the automatic withdrawal.
+        let start = |app: &mut App, expiry: u64| {
+            *NOTE.lock().unwrap() = note(expiry);
+            app.zk.expiry_checked = false;
+            app.zk.record = None;
+            app.zk.note = None;
+            app.zk.status_at = Some(Instant::now());
+            app.zk_tick();
+            assert!(app.zk.expiry_checked && app.zk.refreshing);
+        };
+        settle(&mut app, &rx);
+        calls.lock().unwrap().clear();
+        start(&mut app, now + 16 * zkexpiry::DAY - 60);
+        settle(&mut app, &rx);
+        let last = app.log.last().unwrap().1.clone();
+        assert!(
+            last.contains("expires on") && last.contains("automatically"),
+            "{last}"
+        );
+        assert!(!app.zk.auto_due);
+        assert!(!paths(&calls).iter().any(|p| p.contains("quote")));
+
+        // The last week: the start withdraws it, with no password asked.
+        start(&mut app, now + 3 * zkexpiry::DAY);
+        settle(&mut app, &rx);
+        assert!(app.zk.auto_due);
+        app.zk_tick();
+        wait(&mut app, &rx, |a| {
+            a.zk.busy.is_none() && a.zk.note.is_some()
+        });
+        assert!(
+            matches!(&app.zk.note, Some((true, t)) if t.contains(&format!("Withdrawn to {ALICE}"))),
+            "{:?}",
+            app.zk.note
+        );
+        let p = paths(&calls);
+        assert!(
+            p.iter().any(|x| x == "POST /admin/withdrawal/approve"),
+            "{p:?}"
+        );
+        let body = (calls.lock().unwrap().iter())
+            .find(|c| c.1 == "/admin/withdrawal/quote")
+            .unwrap()
+            .2
+            .clone();
+        assert_eq!(body["destination"], ALICE);
+        engine.get_ref().set_nonblocking(true).unwrap();
+        let mut extra = String::new();
+        assert!(
+            engine.read_line(&mut extra).is_err(),
+            "no authorize: {extra}"
+        );
+        engine.get_ref().set_nonblocking(false).unwrap();
+        assert!(
+            app.log
+                .iter()
+                .any(|(_, t)| t.contains("automatic withdrawal done"))
+        );
+
+        // The last week without an approval: a red warning at each start, and in F7.
+        settle(&mut app, &rx);
+        Record::clear(&wallet_dir).unwrap();
+        calls.lock().unwrap().clear();
+        start(&mut app, now + 3 * zkexpiry::DAY);
+        settle(&mut app, &rx);
+        let (who, last) = app.log.last().unwrap();
+        assert!(matches!(who, Who::Error), "{last}");
+        assert!(
+            last.contains("expires in 3 days") && last.contains("Withdraw it now"),
+            "{last}"
+        );
+        assert!(!app.zk.auto_due);
+        assert!(!paths(&calls).iter().any(|p| p.contains("quote")));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 40)).unwrap();
+        term.draw(|f| app.draw_zk(f)).unwrap();
+        let screen: String = (term.backend().buffer().content.iter())
+            .map(|c| c.symbol())
+            .collect();
+        for want in [
+            "Expires",
+            "(3 days left)",
+            "auto-withdraw off",
+            "[A] auto-withdraw",
+        ] {
+            assert!(screen.contains(want), "{want} missing:\n{screen}");
+        }
+        app.models.dir = None;
+        *NOTE.lock().unwrap() = Value::Null;
 
         // The box grows with wrapped rows: long lines never push the key hints or the last
         // error out of it.

@@ -48,6 +48,64 @@ fn private_file(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
+/// The active private note as the companion holds it: its id, balance (gwei) and the
+/// vault's expiry for it (unix seconds). After that time anyone may call the vault's
+/// `claimExpired`, which sends the whole deposit to the zkAPI treasury.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoteExpiry {
+    pub note_id: u64,
+    pub balance: u64,
+    pub expiry_ts: u64,
+}
+
+/// Reads the companion's `/wallet/status` (on `walletd.sock`, with the profile's bridge
+/// token, as the client does). `Ok(None)`: no active note.
+pub fn note_expiry(paths: &RuntimePaths) -> Result<Option<NoteExpiry>, String> {
+    let config: Value = private_file(&paths.config_dir.join("config.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .ok_or("zkapi-clientd config.json is unreadable")?;
+    let token = config["zkapi"]["bridge_token"]
+        .as_str()
+        .filter(|t| t.len() >= 32 && !t.contains(['\r', '\n']))
+        .ok_or("the zkAPI bridge token is missing")?;
+    crate::zkapi_proxy::verify_peer_socket(&paths.wallet_socket)
+        .map_err(|e| format!("zkAPI companion unavailable: {e}"))?;
+    let (status, body) =
+        crate::server_manager::request(&paths.wallet_socket, "GET", "/wallet/status", Some(token))
+            .map_err(|e| format!("zkAPI companion unavailable: {e}"))?;
+    if status != 200 {
+        return Err(format!("zkAPI companion status: HTTP {status}"));
+    }
+    parse_note_expiry(&serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
+fn parse_note_expiry(v: &Value) -> Result<Option<NoteExpiry>, String> {
+    match v["has_note"].as_bool() {
+        Some(false) => Ok(None),
+        Some(true) => {
+            let n = &v["note"];
+            match (
+                n["note_id"].as_u64(),
+                n["current_balance"].as_u64(),
+                n["expiry_ts"].as_u64(),
+            ) {
+                (Some(note_id), Some(balance), Some(expiry_ts))
+                    if note_id <= u64::from(u32::MAX) && expiry_ts > 0 =>
+                {
+                    Ok(Some(NoteExpiry {
+                        note_id,
+                        balance,
+                        expiry_ts,
+                    }))
+                }
+                _ => Err("the zkAPI companion's note status is invalid".into()),
+            }
+        }
+        None => Err("the zkAPI companion's status is invalid".into()),
+    }
+}
+
 impl Admin {
     pub fn load(paths: &RuntimePaths) -> io::Result<Admin> {
         let config: Value =

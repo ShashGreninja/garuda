@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decision: pipeline D75. Status: prototype on `MVP_harness_ingiration`.
+Decision: pipeline D88. Status: prototype on `MVP_harness_ingiration`.
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 
@@ -30,21 +30,21 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
-## The server's identity (policy engine D158)
+## The server's identity (policy engine D180)
 
-The server sends the wallet two things with every plan: its agent's name, from MCP `initialize` (`clientInfo.name`, cleaned to `[a-z0-9._-]{1,32}`; `PIPELINE_AGENT_NAME` overrides it), and a random key (`secrets.token_hex(32)`) made when the process starts. The key stays in the process's memory: it is never written to disk, never in a tool result and never shown to the agent's model. The first plan from a key the wallet hasn't seen this session asks the user in the wallet; restarting the agent (a new key) or the wallet (it forgets) asks again. Meta 101 of the released requests is `mcp:<name>` (pipeline D77).
+The server sends the wallet two things with every plan: its agent's name, from MCP `initialize` (`clientInfo.name`, cleaned to `[a-z0-9._-]{1,32}`; `PIPELINE_AGENT_NAME` overrides it), and a random key (`secrets.token_hex(32)`) made when the process starts. The key stays in the process's memory: it is never written to disk, never in a tool result and never shown to the agent's model. The first plan from a key the wallet hasn't seen this session asks the user in the wallet; restarting the agent (a new key) or the wallet (it forgets) asks again. Meta 101 of the released requests is `mcp:<name>` (pipeline D90).
 
 ## What the pipeline child does with `agent{script, user_text, agent_name}`
 
 1. `check_script`: not empty, at most 8000 characters, no secret, the language check.
-2. A web address in `user_text` refuses the plan (`E_PLAN_REJECTED`); nothing is fetched for an agent (pipeline D76).
-3. A throwaway copy of the session (`_scratch`): a fresh vault, no earlier messages, no documents, web pages or pastes. Only the gate's result is copied back for the reply, so the agent's words never ground a later typed message and the user's earlier words never ground the agent's script (D76).
+2. A web address in `user_text` refuses the plan (`E_PLAN_REJECTED`); nothing is fetched for an agent (pipeline D89).
+3. A throwaway copy of the session (`_scratch`): a fresh vault, no earlier messages, no documents, web pages or pastes. Only the gate's result is copied back for the reply, so the agent's words never ground a later typed message and the user's earlier words never ground the agent's script (D89).
 4. `ingest(user_text)` on that copy: the same as a typed message (secret scan, address masking into the copy's vault, `user_texts` for grounding).
 5. Addresses in the script that the user typed (in `user_text`) become their `<ADDR_n>`. An address only the agent wrote stays raw and is never added to the vault, so the gate refuses it (`E_UNGROUNDED`).
 6. The engine context (`load_context`), the interpreter child with no documents.
-7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back) and an `insight` request (its SQL can be written to succeed or fail on the user's data) (D76).
+7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back) and an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89).
 8. The gate in its normal mode: names and amounts must be in the user's words; anything else is the one usual check.
-9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D77), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
+9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D90), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
 
 ## Trying it (Docker on macOS or Windows; Linux runs it natively)
 
@@ -85,7 +85,7 @@ On Linux without Docker: `PIPELINE_AGENT_SOCKET=... policy-engine/scripts/demo.s
 ## Limits
 
 - The user's words come from the agent: a manipulated agent could send words the user didn't type, and the gate would ground the script in them. The caps, the Cedar policy and the approval card (with the user's password) still stand between it and a payment.
-- The agent gets codes only, never read results (balances, history): every read answers `done` whatever the engine said, and a plan of reads alone answers `sent`; the numbers show in the wallet (policy engine D157).
+- The agent gets codes only, never read results (balances, history): every read answers `done` whatever the engine said, and a plan of reads alone answers `sent`; the numbers show in the wallet (policy engine D179).
 - No documents, web pages or pastes for the agent: a web address in `user_text` is refused, and the script can't read a file attached in the wallet. Addresses in `user_text` are handled as typed. An address typed earlier in the wallet's chat isn't available to the agent: include it in `user_text`, or save it as a payee first.
 - No conditions (`if`) and no `insight` for agents: ask those in the wallet.
 - The wallet's prompt guard checks `user_text` as it checks typed words; a hit is a strike (D138) and the agent hears `error`.
