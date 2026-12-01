@@ -97,7 +97,7 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 - **Test pyramid.** Many fast unit tests, fewer integration tests, few e2e tests. Low tiers are fast and point at the broken line; high tiers prove the parts fit but are slow and flakier.
 - **Traceability matrix.** Block × tier in `docs/TEST-INDEX.md`, generated, so it cannot drift from the code.
 - **Coverage** (`pytest-cov`, `cargo-llvm-cov`). Shows code no test runs. Used to find gaps, never as a percentage target: a line can run without its result being checked.
-- **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below.
+- **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below ("Mutation testing and coverage").
 - **Property-based tests** (Hypothesis, proptest; forge fuzz). State an invariant and let the tool search for a counterexample. Used where hand-picked examples miss cases: parsers, money arithmetic, the gate.
 - **Regression pinning.** Every fixed bug keeps a test that names it.
 - **Contract tests.** Both sides of an interface agree: `catalog/test_contract.py` and `engine/test_real_engine.py` check pipeline output against the real Rust parser.
@@ -117,3 +117,44 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 | `extension/` | no automated tests | |
 
 Some tests pass when their tool is missing instead of skipping (for example `daemon/sign.rs decrypts_a_foundry_keystore` and `batch/abi.rs add_mandates_calldata_matches_cast` without `cast`), so a green run doesn't prove they ran. Fixing that is part of the audit.
+
+### Mutation testing and coverage (2026-12-01)
+
+One-off runs, not in CI. Mutation testing is slow, so it was limited to the security-critical code.
+
+| Target | Tool | Mutants | Caught | Missed | Follow-up |
+|---|---|---|---|---|---|
+| `pipeline/gate/release.py` (PL-GATE) | `mutmut` 3, tests in `pipeline/tests/{gate,flows,catalog}` | 1342 | 985 | 357 | 146 of the missed ones only change message text. Of the rest, 15 loosened a real check (a document value in a condition, a malformed condition, an unknown `<ADDR_n>` token, an empty name, part numbers on a single request): `1c25d425` adds tests that catch all 15. The others change error details or are equivalent (same behaviour, for example a `continue` that can't be reached) |
+| `engine/src/caps.rs` (PE-POLICY) | `cargo-mutants` 27, `--lib` | 8 | 6 | 2 | Both were `>` → `>=` on the cap boundary: `724d09c6` adds `policy.rs a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over` |
+| `engine/src/policy.rs` (PE-POLICY), `daemon/sign.rs` (PE-SIGN) | `cargo-mutants` | not run | | | Skipped for time: each mutant rebuilds the engine. Next candidates |
+
+Python line coverage (`pytest-cov`, offline suite, 85.1% overall). Code run in a child process (the interpreter, `serve.py` under the wallet) isn't measured, so those files read lower than they are.
+
+| Block | Coverage | Block | Coverage |
+|---|---|---|---|
+| PL-QLLM | 96% | PL-PLLM | 91% |
+| PL-GATE | 94% | FE-AGENT | 85% |
+| PL-CAT | 92% | PL-SERVE | 84% |
+| PL-ORCH | 92% | PL-INT | 80% |
+| PL-CORE | 91% | PL-DEV | 79% |
+| | | PL-READ | 68% |
+
+Lowest files: `interpreter/__main__.py` 0% (child-process entry point only) and `readers/paste/terminal.py` 25%. Rust coverage (`cargo llvm-cov`) was not run.
+
+To rerun, keeping the machine usable (each cargo-mutants job compiles on every core unless capped):
+
+```sh
+# Python: in a scratch worktree, add [tool.mutmut] to pyproject.toml with
+#   paths_to_mutate = ["pipeline/gate/release.py"]
+#   also_copy = ["pipeline/", "pipeline-outputs/", "schemas/", "policy-engine/proto/", "policy-engine/wallet/src/", "policy-engine/bridge/src/"]
+#   pytest_add_cli_args_test_selection = ["pipeline/tests/gate", "pipeline/tests/flows", "pipeline/tests/catalog"]
+nice -n 19 uv run --with 'mutmut>=3' mutmut run
+uv run --with 'mutmut>=3' mutmut results          # survivors only
+
+# Rust: TMPDIR off /tmp (the copies are large); input::tests::shared_examples reads ../pipeline-outputs
+cd policy-engine/engine && TMPDIR=~/.cache/mutants-tmp CARGO_BUILD_JOBS=4 nice -n 19 \
+  cargo mutants --gitignore=true -j 2 -f src/caps.rs -- --lib -- --skip input::tests::shared_examples
+
+# Coverage
+uv run --with pytest-cov pytest --cov=pipeline --cov-report=term-missing
+```
