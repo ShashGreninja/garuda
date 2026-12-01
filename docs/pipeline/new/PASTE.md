@@ -20,7 +20,7 @@ Every paste is secret-scanned first (`E_SENSITIVE_INPUT`, as for typed text). We
 
 ## Lines and the decision (`readers/paste/prepare.py`)
 
-In its own process (`python -m pipeline.readers.paste`, `{"text", "level", "handle"}` on stdin):
+In its own process (`python -m pipeline.readers.paste`, `{"text", "handle"}` on stdin; it returns the lines, D96):
 
 | Line | Tag |
 |---|---|
@@ -28,4 +28,4 @@ In its own process (`python -m pipeline.readers.paste`, `{"text", "level", "hand
 | a line with invisible characters (zero-width, bidi controls, tag characters) | `white_text`, hidden part made readable (tag characters decoded), as for `.txt` |
 | a table paste (TSV from a spreadsheet, CSV, Markdown table, columns aligned with spaces) | Markdown rows with a header and `| --- |` |
 
-Then `prepare_message` (the document path): classifier, `decide` with the session's level, sanitise, secret scan. `Session` shows "Pasted text safety report", asks on `ask`, and stops the message on `block` or "no" (unlike a web page, the user pasted it on purpose for this request). The P-LLM reads it with `parse_document("$paste1")`; the gate says "read from pasted text $paste1, line 3". Meta 105 keeps the placeholder: pasted text never appears there (PIPELINE-OUTPUT).
+Then, in the session (`finish_paste`, D96): the web model's worker scores the lines (look-alike letters folded, as the model was trained), and `prepare_message` (the document path) runs with that verdict: `decide` with the session's level, sanitise, secret scan. `Session` shows "Pasted text safety report", asks on `ask`, and stops the message on `block` or "no" (unlike a web page, the user pasted it on purpose for this request). The P-LLM reads it with `parse_document("$paste1")`; the gate says "read from pasted text $paste1, line 3". Meta 105 keeps the placeholder: pasted text never appears there (PIPELINE-OUTPUT).

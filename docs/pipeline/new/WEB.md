@@ -8,11 +8,12 @@ Branch `f010104_web_copy_pipeline_integration` (from `f0101_pipeline_policy_engi
 you> pay what acme.org/payouts asks
 Session.ingest (before any model)
   ├─ orchestrator/intake.py   web addresses -> $webN (P-LLM sees "pay what $web1 asks")
-  └─ for each new $webN, in its own process (python -m pipeline.readers.web):
+  └─ for each new $webN, in its own process (python -m pipeline.readers.web, web_lines):
         1. readers/web/fetch.py     safe_fetch(url)                 HTTPS, public IPs, same site, caps
         2. readers/web/browser.py   render(page)                     Chromium, page JS off: what is hidden
-        3. readers/web/page.py      page_lines(...)                  tagged lines (DocMessage)
-        4. injection/classifier.py  classify_lines(folded lines)     same model as documents
+        3. readers/web/page.py      page_lines(...)                  tagged lines (DocMessage) + folded copy
+  └─ in the session (finish_web, D96):
+        4. injection/web_worker.py  the web model's verdict          its own model, kept loaded in one worker
         5. readers/document/decide.py  decide(...)                   same formula, same safety level
         6. sanitise + secret scan   -> prepared JSON (kind "web", host, url)
      Session shows the report / asks / blocks, exactly as for an attached document
@@ -20,6 +21,8 @@ P-LLM: page = fetch_web("$web1"); rows = qllm_extract(page, "<schema>")
 interpreter: fetch_web returns the DocRef of the readable lines; the Q-LLM reads them in chunks
 gate: "payees[0] = 0x… (read from acme.org, line 8, verified)"; meta 603 = acme.org
 ```
+
+**The web model (D85, D94-D96):** web pages and pastes are always scored by their own model (mine1: int8 ONNX, a per-line head and a chunk head, about 384-token chunks), never by the document classifier. The reader child stops after step 3 and returns the lines as plain JSON; the session sends the folded lines to the web model's worker (`injection/web_worker.py`, one long-lived child), gets a verdict back and runs steps 5-6 itself (`finish_web`), with the model's calibrated `m_cutoff`. A worker that fails, times out or answers badly blocks the page (the handle is unusable). Install once: `uv run python -m pipeline.injection.web_download` (pinned revision and SHA-256); without it every page is blocked with that command in the message.
 
 A page that can't be fetched, can't be checked, is blocked or is declined does **not** stop the message: its handle is marked unusable (`Session.unusable`), the P-LLM sees `$web1 (web page, could not be read)`, and a program that calls `fetch_web("$web1")` stops with the reason (D44).
 
@@ -58,11 +61,11 @@ Playwright's own pinned headless Chromium (`playwright install chromium --only-s
 | text colour alpha < 0.1 | transparent text |
 | every box outside the page | off the page |
 | every box under 2 px | tiny box |
-| an `overflow`/`clip` ancestor cuts it away (screen-reader-only text, collapsed menus) | clipped away |
+| an `overflow`/`clip` box, its own element or an ancestor, cuts it away (screen-reader-only text, collapsed menus; the own element since D97, so a plain `sr-only` span counts) | clipped away |
 | WCAG contrast with the background colour under it < 1.25 (skipped over background images) | same colour as the background |
 | an opaque element (or image) is on top of every box | covered by another element |
 
-   Hidden text is wrapped in private-use markers (the page's own copies are stripped first): U+E005/U+E006 when it is hidden by no layout box, visibility, clipping or a tiny box **and** sits inside page furniture (`nav`, `menu`, `dialog`, `details`, `[popover]`, `role=navigation|menu|menubar|menuitem|dialog|alertdialog|tooltip|listbox|tabpanel`, or an element named by `aria-controls`, `popovertarget`, `data-bs-target`, `data-target`); U+E000/U+E001 otherwise. `aria-hidden` text that is drawn on screen is visible: the rule is what a person sees.
+   Hidden text is wrapped in private-use markers (the page's own copies are stripped first): U+E005/U+E006 when it is hidden by no layout box, visibility, clipping or a tiny box **and** sits inside page furniture (`nav`, `menu`, `dialog`, `details`, `[popover]`, `role=navigation|menu|menubar|menuitem|dialog|alertdialog|tooltip|listbox|tabpanel`, or an element named by `aria-controls`, `popovertarget`, `data-bs-target`, `data-target`); also U+E005/U+E006 for **screen-reader labels** (D97): text clipped away or in a tiny box whose element or one of its 2 parents is the `sr-only` / visually-hidden box (absolute or fixed, ≤ 2 × 2 px, overflow hidden) and that is a known accessibility phrase ("opens in a new tab", "external link", "skip to content", "current page", "required", "close menu", …) or at most 3 words with no digit, address or ENS name (reported as "screen-reader label"); U+E000/U+E001 otherwise, so longer screen-reader text still counts. `aria-hidden` text that is drawn on screen is visible: the rule is what a person sees.
 3. Visible images of 24 px or more are numbered; their bytes (or `data:` URI) go to OCR.
 4. The marked DOM is serialised for `page.py`. Pages taller than 16,000 px: text below is checked against a viewport that ends there (a note is added).
 
@@ -74,7 +77,7 @@ The source branch's Markdown builder: headings `#`, paragraphs, lists, definitio
 |---|---|
 | visible text | `verified` |
 | a line with hidden text that counts (the whole line, hidden part included) | `white_text` |
-| a line whose only hidden text is page furniture (hidden by no layout box, visibility, clipping or a tiny box inside a menu, navigation, dialog, closed `<details>`, popover or a control's target) or one short label (≤ 4 words, no digits, no address/ENS) | `hidden_ui`: withheld on medium/hard, read on easy, classified, addresses suspect, **not counted** in S (D48) |
+| a line whose only hidden text is page furniture (hidden by no layout box, visibility, clipping or a tiny box inside a menu, navigation, dialog, closed `<details>`, popover or a control's target), screen-reader labels (D97) or one short label (≤ 4 words, no digits, no address/ENS) | `hidden_ui`: withheld on medium/hard, read on easy, classified, addresses suspect, **not counted** in S (D48) |
 | a visible line that carries a link target with an address, ENS name or e-mail (`… Etherscan <https://etherscan.io/address/0x65C5…>`; the target isn't drawn, the link is never visited) | `unverified` |
 | text OCR'd from a visible image, placed after the image | `ocr_only` (origin image) |
 | a hidden line that only repeats a visible line (a mobile copy of the menu) | dropped, counted |
