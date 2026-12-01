@@ -215,41 +215,6 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
     Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
 }
 
-#[cfg(test)]
-mod model_settings_tests {
-    use super::*;
-    #[test]
-    fn settings_keep_keys_private_and_validate_roles() {
-        let dir = std::env::temp_dir().join(format!("wallet-model-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let save = json!({"type":"model_set", "role":"planner", "provider":"openai",
-                          "model":"example", "key":"test-key-123"});
-        let view = model_settings_in(&dir, &save).unwrap();
-        assert_eq!(view["planner"]["provider"], "openai");
-        assert_eq!(view["planner"]["has_key"], true);
-        assert!(!view.to_string().contains("test-key-123"));
-        assert!(
-            !std::fs::read_to_string(dir.join("models.json"))
-                .unwrap()
-                .contains("test-key-123")
-        );
-        assert!(
-            model_settings_in(
-                &dir,
-                &json!({"type":"model_set", "role":"bad", "provider":"ollama", "model":"x"})
-            )
-            .is_err()
-        );
-        assert!(model_settings_in(&dir, &json!({"type":"model_set", "role":"extractor", "provider":"custom", "model":"x", "url":"https://user:secret@example.test"})).is_err());
-        model_settings_in(
-            &dir,
-            &json!({"type":"model_set", "role":"extractor", "provider":"same"}),
-        )
-        .unwrap();
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
 fn configure_fallback(config: &mut Value, model: &str) {
     if !model.is_empty() {
         for role in ["pllm", "qllm"] {
@@ -866,5 +831,40 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
     if let Err(e) = advance(s) {
         assistant(s, &format!("The plan stopped: {e:#}"), true);
         finish(s);
+    }
+}
+
+#[cfg(test)]
+mod model_settings_tests {
+    use super::*;
+    #[test]
+    fn settings_keep_keys_private_and_validate_roles() {
+        let dir = std::env::temp_dir().join(format!("wallet-model-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = json!({"type":"model_set", "role":"planner", "provider":"openai",
+                          "model":"example", "key":"test-key-123"});
+        let view = model_settings_in(&dir, &save).unwrap();
+        assert_eq!(view["planner"]["provider"], "openai");
+        assert_eq!(view["planner"]["has_key"], true);
+        assert!(!view.to_string().contains("test-key-123"));
+        assert!(
+            !std::fs::read_to_string(dir.join("models.json"))
+                .unwrap()
+                .contains("test-key-123")
+        );
+        assert!(
+            model_settings_in(
+                &dir,
+                &json!({"type":"model_set", "role":"bad", "provider":"ollama", "model":"x"})
+            )
+            .is_err()
+        );
+        assert!(model_settings_in(&dir, &json!({"type":"model_set", "role":"extractor", "provider":"custom", "model":"x", "url":"https://user:secret@example.test"})).is_err());
+        model_settings_in(
+            &dir,
+            &json!({"type":"model_set", "role":"extractor", "provider":"same"}),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

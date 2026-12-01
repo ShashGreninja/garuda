@@ -973,11 +973,11 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     )?;
                     return Ok(());
                 }
-                if let Some(mut manager) = s.zk_client.take() {
-                    if manager.check_child().is_ok() {
-                        s.zk_client = Some(manager);
-                        anyhow::bail!("Client is running but not ready.");
-                    }
+                if let Some(mut manager) = s.zk_client.take()
+                    && manager.check_child().is_ok()
+                {
+                    s.zk_client = Some(manager);
+                    anyhow::bail!("Client is running but not ready.");
                 }
                 let (client, walletd) = server_manager::components_ready(&paths)?;
                 let mut manager = server_manager::ServerManager::start(

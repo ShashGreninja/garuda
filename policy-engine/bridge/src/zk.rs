@@ -70,99 +70,6 @@ fn ensure_setup_socket_free(path: &Path) -> Result<()> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn zk_config_removes_provider_secrets_and_fallbacks_for_both_roles() {
-        let mut config = json!({"remote":{"custom":{"key":"secret","base_url":"private-url"}},"pllm":{"primary":{"model":"p"},"fallback":{"model":"backup"}},"qllm":{"primary":{"model":"q"}}});
-        configure(&mut config, Path::new("/test/proxy.sock"));
-        assert_eq!(
-            config["inference"],
-            json!({"mode":"zkapi","proxy_socket":"/test/proxy.sock"})
-        );
-        assert_eq!(config["remote"], json!({}));
-        for (role, name) in [("pllm", "p"), ("qllm", "q")] {
-            assert_eq!(
-                config[role],
-                json!({"primary":{"backend":"local","model":name},"fallback":null,"on_fail":"off"})
-            );
-        }
-    }
-    #[test]
-    fn only_explicit_engine_authorization_releases_a_quote() {
-        let mut m = json!({"ok":true,"code":"ok","data":{"authorized":true}});
-        assert!(authorized(&m));
-        m["ok"] = json!(false);
-        assert!(!authorized(&m));
-        m["ok"] = json!(true);
-        m["data"] = Value::Null;
-        assert!(!authorized(&m));
-    }
-    // regression: D166
-    #[test]
-    fn resume_requires_a_valid_reserved_destination() {
-        let address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
-        assert_eq!(
-            saved_withdrawal_destination(&json!({"phase":"quoted","destination":address})).unwrap(),
-            address
-        );
-        assert!(
-            saved_withdrawal_destination(&json!({"phase":"ready","destination":address})).is_err()
-        );
-        assert!(
-            saved_withdrawal_destination(&json!({"phase":"waiting_funds","destination":"bad"}))
-                .is_err()
-        );
-    }
-
-    // regression: D168
-    #[test]
-    fn setup_allows_only_a_verified_stale_socket() {
-        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-        let dir = std::env::temp_dir().join(format!(
-            "zk-setup-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let socket = dir.join("client.sock");
-        ensure_setup_socket_free(&socket).unwrap();
-        let listener = UnixListener::bind(&socket).unwrap();
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(ensure_setup_socket_free(&socket).is_err());
-        drop(listener);
-        ensure_setup_socket_free(&socket).unwrap();
-        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)).unwrap();
-        assert!(ensure_setup_socket_free(&socket).is_err());
-        assert!(socket.exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    // regression: D169
-    #[test]
-    fn startup_rejects_a_client_that_disappears_after_initial_readiness() {
-        let mut checks = 0;
-        let result = require_stable_readiness(
-            || {
-                checks += 1;
-                if checks == 1 {
-                    Ok(())
-                } else {
-                    anyhow::bail!("client exited")
-                }
-            },
-            || {},
-        );
-        assert!(result.is_err());
-        assert_eq!(checks, 2);
-    }
-}
-
 pub fn setup(recovery_menu: bool, engine_network: Option<&str>) -> Result<()> {
     let paths = RuntimePaths::resolve()?;
     paths.prepare()?;
@@ -533,5 +440,98 @@ impl Move {
         } else {
             Ok(format!("zkAPI {}: {phase}", self.quote.kind))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zk_config_removes_provider_secrets_and_fallbacks_for_both_roles() {
+        let mut config = json!({"remote":{"custom":{"key":"secret","base_url":"private-url"}},"pllm":{"primary":{"model":"p"},"fallback":{"model":"backup"}},"qllm":{"primary":{"model":"q"}}});
+        configure(&mut config, Path::new("/test/proxy.sock"));
+        assert_eq!(
+            config["inference"],
+            json!({"mode":"zkapi","proxy_socket":"/test/proxy.sock"})
+        );
+        assert_eq!(config["remote"], json!({}));
+        for (role, name) in [("pllm", "p"), ("qllm", "q")] {
+            assert_eq!(
+                config[role],
+                json!({"primary":{"backend":"local","model":name},"fallback":null,"on_fail":"off"})
+            );
+        }
+    }
+    #[test]
+    fn only_explicit_engine_authorization_releases_a_quote() {
+        let mut m = json!({"ok":true,"code":"ok","data":{"authorized":true}});
+        assert!(authorized(&m));
+        m["ok"] = json!(false);
+        assert!(!authorized(&m));
+        m["ok"] = json!(true);
+        m["data"] = Value::Null;
+        assert!(!authorized(&m));
+    }
+    // regression: D166
+    #[test]
+    fn resume_requires_a_valid_reserved_destination() {
+        let address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        assert_eq!(
+            saved_withdrawal_destination(&json!({"phase":"quoted","destination":address})).unwrap(),
+            address
+        );
+        assert!(
+            saved_withdrawal_destination(&json!({"phase":"ready","destination":address})).is_err()
+        );
+        assert!(
+            saved_withdrawal_destination(&json!({"phase":"waiting_funds","destination":"bad"}))
+                .is_err()
+        );
+    }
+
+    // regression: D168
+    #[test]
+    fn setup_allows_only_a_verified_stale_socket() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let dir = std::env::temp_dir().join(format!(
+            "zk-setup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = dir.join("client.sock");
+        ensure_setup_socket_free(&socket).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(ensure_setup_socket_free(&socket).is_err());
+        drop(listener);
+        ensure_setup_socket_free(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(ensure_setup_socket_free(&socket).is_err());
+        assert!(socket.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // regression: D169
+    #[test]
+    fn startup_rejects_a_client_that_disappears_after_initial_readiness() {
+        let mut checks = 0;
+        let result = require_stable_readiness(
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    anyhow::bail!("client exited")
+                }
+            },
+            || {},
+        );
+        assert!(result.is_err());
+        assert_eq!(checks, 2);
     }
 }
