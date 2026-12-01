@@ -33,6 +33,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, plus EXTENSION-CAMEL and INDEXER-API |
 | `docs/pipeline/` | The same set for the pipeline, plus `new/` (per-module notes) |
+| `docs/packaging/` | Packaging findings for Linux and macOS; start with `HANDOFF.md` |
 | `pipeline/` | Pipeline code: `serve.py` (the only entry point, run as a front end's child), `catalog/`, `pllm/`, `qllm/`, `interpreter/`, `gate/`, `orchestrator/`, `readers/`, `ocr/`, `injection/`, `engine/`, `core/`, `devtools/` (flowtrace), `tests/` |
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `.agents/skills/` | Workflows every agent must follow (below) |
