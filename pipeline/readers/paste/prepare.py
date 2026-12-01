@@ -1,8 +1,10 @@
 """Prepare pasted text: paste -> lines -> injection check -> safety decision.
 
-Same path as documents (readers/document/prepare.py `prepare_message`): the same
-classifier, the same formula and safety levels. Runs in its own short process
-(`python -m pipeline.readers.paste`) so the session never loads the classifier model.
+The decision is the documents' (readers/document/prepare.py `prepare_message`: the same formula
+and safety levels); the classifier is the web model (D96). The reader child
+(`python -m pipeline.readers.paste`) cuts the lines (`paste_lines`); the session gets the web
+model worker's verdict and calls `finish_paste`. Lines are scored with look-alike letters
+folded, as the web model was trained.
 
 Lines:
   - every non-empty line of the paste is a `verified` line (plain text: nothing is drawn
@@ -18,10 +20,12 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import re
 
 from ...core.doc_contract import MAX_LINE_CHARS, DocLine, DocMessage, LineOrigin, LineTag
 from ..document.prepare import _blocked, prepare_message
+from ..web.normalize import fold_homoglyphs
 
 _MD_TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 _ALIGNED = re.compile(r"\s{2,}|\t")
@@ -91,16 +95,26 @@ def paste_message(text: str, name: str) -> DocMessage:
     return DocMessage(file=name, lines=lines, pages=1, delta=float(removed))
 
 
-def prepare_paste(text: str, level: str, handle: str, scorer=None) -> dict:
-    """The prepared paste as a dict. Never raises for content problems."""
+def paste_lines(text: str, handle: str) -> dict:
+    """The paste as tagged lines, no injection check yet (the web model's worker scores them, D94)."""
     name = f"pasted text {handle}"
     if not text.strip():
         return _blocked(name, "the paste is empty")
     msg = paste_message(text, name)
-    out = prepare_message(msg, level, name, scorer=scorer, label="Pasted text")
+    return {"ok": True, "stage": "lines", "name": name, "message": msg.model_dump(mode="json"),
+            "classifier_input": [fold_homoglyphs(ln.content) for ln in msg.lines],   # as in training
+            "extras": {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}}
+
+
+def finish_paste(lines: dict, level: str, verdict) -> dict:
+    """paste_lines' result and the web model's verdict on its `classifier_input` -> the prepared paste."""
+    if not lines.get("ok"):
+        return lines
+    msg = DocMessage.model_validate_json(json.dumps(lines["message"]))
+    out = prepare_message(msg, level, lines["name"], label="Pasted text", verdict=verdict)
     if out.get("ok"):
-        out.update(kind="paste", path="", sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+        out.update(kind="paste", path="", sha256=lines["extras"]["sha256"])
     return out
 
 
-__all__ = ["paste_message", "prepare_paste", "rows_if_table"]
+__all__ = ["finish_paste", "paste_lines", "paste_message", "rows_if_table"]

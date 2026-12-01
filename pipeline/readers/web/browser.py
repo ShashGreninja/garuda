@@ -19,6 +19,11 @@ How:
      inside a menu, navigation, dialog, closed <details>, popover or an element a control
      opens (aria-controls, popovertarget, data-bs-target), another pair for everything else
      (D48). Colour, transparency, tiny text, off-page and covered text always use the second.
+     Screen-reader-only text (the sr-only / visually-hidden pattern: a clipped box of at most
+     2 x 2 px) uses the first pair when it is a known accessibility phrase ("opens in a new
+     tab", "skip to content", "external link", ...) or at most 3 words with no digit, address
+     or ENS name (D97); longer screen-reader text still counts. Either way it is withheld from
+     the Q-LLM and scored by the classifier, and a flagged line counts as injection.
   3. Visible images (24 px or more) are listed with the bytes the browser loaded, for OCR.
   4. The marked DOM is serialised and handed to page.py, which turns it into tagged lines.
 
@@ -83,6 +88,23 @@ _CHECK_JS = r"""
 ([OPEN, CLOSE, UOPEN, UCLOSE, IMG]) => {
   const strip = s => [OPEN, CLOSE, UOPEN, UCLOSE].reduce((t, m) => t.split(m).join(''), s);
   const REVEALABLE = new Set(['not displayed', 'visibility hidden', 'clipped away', 'tiny box']);
+  // Screen-reader-only text (D97): the standard sr-only / visually-hidden box (absolute or fixed,
+  // at most 2 x 2 px, overflow hidden) on the text's element or one of its 2 parents. Such text is
+  // page furniture only when it is a known accessibility phrase or at most 3 words with no digit,
+  // address or ENS name; anything longer still counts.
+  const SR_PHRASE = new RegExp('^[\\s(\\[,.:;–—-]*(' + [
+    'opens? (in )?(a )?new (browser )?(tab|window)', '(link )?opens in (a )?new (tab|window)',
+    'external( link| site| website)?', 'skip to( the)? (main )?(content|navigation|search|footer|menu)',
+    'current( page| section| step)?', 'required( field)?', '(close|open|toggle|show|hide)( the)?( main)? (menu|navigation|dialog|search|sidebar)',
+    'loading', 'new (tab|window)', 'download( file)?', 'pdf', 'video', 'image', 'permalink', 'copy( link| code)?',
+  ].join('|') + ')[\\s)\\].,:;]*$', 'i');
+  const srOnly = el => { for (let e = el, k = 0; e && e.nodeType === 1 && k < 3; e = e.parentElement, k++) {
+    const cs = getComputedStyle(e), b = e.getBoundingClientRect();
+    if ((cs.position === 'absolute' || cs.position === 'fixed') && b.width <= 2 && b.height <= 2 &&
+        (cs.overflowX === 'hidden' || cs.overflowY === 'hidden' || cs.overflowX === 'clip')) return true; }
+    return false; };
+  const srLabel = t => { const x = t.trim().replace(/\s+/g, ' ');
+    return SR_PHRASE.test(x) || (x.split(' ').length <= 3 && !/\d|\.eth\b|0x/i.test(x)); };
   const UI_SEL = 'nav, menu, dialog, details, [popover], [role=navigation], [role=menu], [role=menubar], ' +
                  '[role=menuitem], [role=dialog], [role=alertdialog], [role=tooltip], [role=listbox], [role=tabpanel]';
   const opened = id => { const q = CSS.escape(id);
@@ -108,7 +130,8 @@ _CHECK_JS = r"""
     return [255, 255, 255, 1];
   };
   const clippedAway = (el, rects) => {
-    for (let e = el.parentElement; e && e !== document.body && e !== root; e = e.parentElement) {
+    // from the text's own element: an overflow box clips its own text too (a plain sr-only span, D97)
+    for (let e = el; e && e !== document.body && e !== root; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || (cs.clip && cs.clip !== 'auto')) {
         const b = e.getBoundingClientRect();
@@ -158,9 +181,10 @@ _CHECK_JS = r"""
     if (!el || SKIP.has(el.tagName.toUpperCase())) continue;
     const why = reason(node, el);
     if (why) {
-      const ui = REVEALABLE.has(why) && inUi(el);
+      const sr = (why === 'clipped away' || why === 'tiny box') && srOnly(el) && srLabel(clean);
+      const ui = sr || (REVEALABLE.has(why) && inUi(el));
       node.nodeValue = (ui ? UOPEN : OPEN) + clean + (ui ? UCLOSE : CLOSE);
-      const key = ui ? why + ' (menu or dialog)' : why;
+      const key = sr ? 'screen-reader label' : ui ? why + ' (menu or dialog)' : why;
       hidden[key] = (hidden[key] || 0) + 1;
     }
   }
