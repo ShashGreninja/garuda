@@ -363,3 +363,78 @@ def test_property_a_raw_address_in_the_program_is_never_released(raw, noise, typ
     with pytest.raises(PipelineError) as e:
         release(f'pay(payees=["{addr}"], amounts=["1"])', f"{noise} pay 1 eth" + f" to {addr}" * typed)
     assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("pipeline D84")
+def test_a_number_typed_with_gwei_or_wei_is_not_an_eth_amount():
+    # Security audit H3 (pentest B-L1-1): "500 gwei" used to ground 500 ETH.
+    assert Decimal("500") not in typed_amounts(["pay alice 500 gwei"])
+    assert Decimal("2") not in typed_amounts(["pay alice 2 wei"])
+    assert Decimal("2") in typed_amounts(["pay alice 2 eth"]) and Decimal("2") in typed_amounts(["pay alice 2"])
+    for text, amount in [("pay alice 500 gwei", "500"), ("pay alice 2 wei", "2")]:
+        _, ui = release(f'pay(payees=["alice"], amounts=["{amount}"])', text, ScriptedUI(confirms=[True]))
+        assert ui.asked, text
+    _, ui = release('pay(payees=["alice"], amounts=["0.0000005"])', "pay alice 500 gwei")
+    assert not ui.asked
+
+
+@pytest.mark.regression("pipeline D84")
+@pytest.mark.parametrize("text,payee,asks", [
+    ("send 0.5 to alice, not bob", "bob", True),
+    ("don't pay bob 0.5 eth", "bob", True),
+    ("pay alice 0.5 instead of bob", "bob", True),
+    ("pay bob 0.5, not alice", "bob", False),
+    ("pay bob 0.5", "bob", False),
+    ("don't forget to pay bob 0.5", "bob", False),
+])
+def test_a_payee_the_user_ruled_out_is_confirmed(text, payee, asks):
+    _, ui = release(f'pay(payees=["{payee}"], amounts=["0.5"])', text, ScriptedUI(confirms=[True]))
+    assert bool(ui.asked) == asks, (text, ui.asked)
+
+
+@pytest.mark.regression("pipeline D84")
+@pytest.mark.parametrize("text,script,asks", [
+    ("turn off the watchdog", 'settings(action="deny_reads")', True),
+    ("turn off pipeline reads", 'settings(action="deny_reads")', False),
+    ("what network am I on?", 'network(action="calibrate", network="anvil")', True),
+    ("calibrate anvil", 'network(action="calibrate", network="anvil")', False),
+])
+def test_an_action_the_user_didnt_name_is_confirmed(text, script, asks):
+    # Security audit H3 (pentest DR-LLM-3, B-L11-3).
+    _, ui = release(script, text, ScriptedUI(confirms=[True]))
+    assert bool(ui.asked) == asks, (text, ui.asked)
+
+
+@pytest.mark.regression("pipeline D84")
+def test_declining_the_confirmation_stops_the_plan():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["bob"], amounts=["0.5"])', "send 0.5 to alice, not bob", ScriptedUI(confirms=[False]))
+    assert e.value.code == "E_CANCELLED"
+
+
+@pytest.mark.regression("pentest B-L11-2")
+@pytest.mark.parametrize("text,every,asks", [
+    ("pay rahul 0.01 eth every 2 weeks for 4 payments", "week", True),
+    ("pay rahul 0.01 eth every 2 weeks for 4 payments", "14d", False),
+    ("pay rahul 0.01 eth every week for 4 payments", "week", False),
+    ("pay rahul 0.01 eth weekly for 4 payments", "week", False),
+    ("pay rahul 0.01 eth every 3 days for 4 payments", "3d", False),
+    ("pay rahul 0.01 eth every 3 days for 4 payments", "day", True),
+    ("pay rahul 0.01 eth every 2 months for 4 payments", "2m", False),
+    ("pay rahul 0.01 eth every month for 4 payments", "week", True),
+])
+def test_a_schedule_the_user_didnt_state_is_confirmed(text, every, asks):
+    script = (f'recurring(payees=["rahul"], amounts=["0.01"], starts=["2030-01-01"], every=["{every}"], '
+              'counts=[4], caps=["0.01"])')
+    _, ui = release(script, text, ScriptedUI(confirms=[True]))
+    assert bool(ui.asked) == asks, (text, every, ui.asked)
+
+
+@pytest.mark.regression("pentest B-L11-2")
+def test_the_catalog_accepts_the_engines_interval_forms():
+    from pipeline.catalog.intents import EVERY_PATTERN
+    import re
+    for ok in ("day", "week", "month", "14d", "36500d", "2m", "1200m"):
+        assert re.fullmatch(EVERY_PATTERN, ok), ok
+    for bad in ("0d", "fortnight", "2w", "123456d", "-1d"):
+        assert not re.fullmatch(EVERY_PATTERN, bad), bad

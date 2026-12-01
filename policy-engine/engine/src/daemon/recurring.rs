@@ -462,6 +462,11 @@ pub fn create(
             .saturating_add(history.reserved(net.chain_id, tx.payee_address, now)?)
             .saturating_add(tx.amount_wei.saturating_mul(worst - U256::from(1)));
     }
+    // An external agent's schedule needs the policy password (D165).
+    let agent = pay::agent_lines(c.from_agent, &txs, true);
+    if !agent.is_empty() {
+        super::policy_password(c, re, &mut store, pay::AGENT_REASON, agent)?;
+    }
     // No summary: a schedule's fee and balance are read after this (D117).
     pay::override_caps(c, re, &mut store, &mut txs, None)?;
 
@@ -1021,9 +1026,12 @@ pub fn change(
             Op::Resume(true) => {
                 "Payments that fell due while it was paused can be collected too.".into()
             }
-            Op::Resume(false) => {
-                "Payments that fell due while it was paused are skipped for good.".into()
-            }
+            // The contracts count paid cycles as a prefix, so a resume skips every cycle due
+            // before today that wasn't collected, not only the paused span (pentest B-L4-1).
+            Op::Resume(false) => "Every payment due before today that the payee hasn't collected \
+                 is skipped for good, including any that fell due before the pause. Resume with \
+                 missed payments kept to let the payee collect them."
+                .into(),
             _ => "Payments already collected stay paid.".into(),
         });
     }

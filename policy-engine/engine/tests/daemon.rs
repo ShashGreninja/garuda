@@ -1267,6 +1267,7 @@ fn daemon_end_to_end() {
     assert_eq!(code, "unknown_payee");
 
     retired_payees(&mut c);
+    agent_plans(&mut c);
     guard_flag(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
@@ -1312,6 +1313,68 @@ fn guard_flag(c: &mut Client) {
 
 /// D140: removing a payee retires it. Its name is no longer paid, a payment to its address
 /// is flagged on the card, and saving its address again says whose it was.
+/// D165 (security audit H1): an external agent's plan (meta 102 `agent`, which the wallet
+/// stamps) pays a saved payee on its card alone, but an address nobody saved, or any schedule,
+/// needs the policy password first. The same one-off payment typed in the wallet doesn't.
+fn agent_plans(c: &mut Client) {
+    use policy_engine::batch::mandate;
+    use policy_engine::daemon::pay::AGENT_REASON;
+    let stranger = "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"; // anvil's account 7
+    let agent = |mut r: Value| {
+        r["meta"] = json!({"102": "agent", "101": "mcp:test"});
+        r
+    };
+    let pay_to = |to: &str| json!({"intent": "pay", "payer": "savings", "payees": [to], "amounts": ["0.001"]});
+    let is_agent_password = |p: &FromEngine| matches!(prompt(p), Prompt::Password { reason, .. } if reason == AGENT_REASON);
+    // A saved payee: no agent password.
+    let p = c.submit(agent(pay_to("vinay")));
+    assert!(!is_agent_password(&p), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // A one-off address typed in the wallet: the card, as before.
+    let p = c.submit(pay_to(stranger));
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // The same from an agent: the policy password first, naming the address, with the card's
+    // summary; cancelling it stops the request before any card.
+    let p = c.submit(agent(pay_to(stranger)));
+    let Prompt::Password {
+        reason,
+        details,
+        summary,
+        ..
+    } = prompt(&p)
+    else {
+        panic!("{p:?}")
+    };
+    assert_eq!(reason, AGENT_REASON);
+    assert!(
+        details
+            .iter()
+            .any(|d| d.to_lowercase().contains(&stranger.to_lowercase())),
+        "{details:?}"
+    );
+    assert!(summary.is_some());
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // With the password, the card follows.
+    let p = c.submit(agent(pay_to(stranger)));
+    let p = c.answer(&p, secret(POLICY_PASSWORD));
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // A schedule from an agent asks for it even when the payee is saved.
+    let start = mandate::fmt_day(mandate::today() + 1);
+    let p = c.submit(agent(json!({"intent": "recurring", "payer": "savings", "payees": ["vinay"],
+        "amounts": ["0.001"], "starts": [start], "every": ["week"], "counts": [2], "caps": ["0.001"]})));
+    let Prompt::Password {
+        reason, details, ..
+    } = prompt(&p)
+    else {
+        panic!("{p:?}")
+    };
+    assert_eq!(reason, AGENT_REASON);
+    assert!(details.iter().any(|d| d.contains("repeat")), "{details:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+}
+
 fn retired_payees(c: &mut Client) {
     let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
     let p = c.submit(json!({"intent": "directory", "changes": [

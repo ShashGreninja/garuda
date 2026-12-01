@@ -78,6 +78,17 @@ pub fn run(
             Some(Box::new(summary.clone())),
         )?;
     }
+    let agent = agent_lines(c.from_agent, &txs, false);
+    if !agent.is_empty() {
+        policy_password_with(
+            c,
+            re,
+            &mut store,
+            AGENT_REASON,
+            agent,
+            Some(Box::new(summary.clone())),
+        )?;
+    }
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the batching mode the user picks now (D81, D123); a first batch
     // deploys the payer's BatchPayer on its own card before the payments' card.
@@ -261,6 +272,41 @@ pub(super) type Resolved = (Vec<ResolvedTx>, Vec<String>, Vec<String>);
 /// The password prompt's reason when a retiring payee is paid by name (D137). The wallet
 /// draws this prompt as a refusal with a way through.
 pub const RETIRING_REASON: &str = "a payee is retiring";
+
+/// The password prompt's reason when an external agent's plan (meta 102 `agent`, stamped by
+/// the wallet) pays an address that isn't a saved payee or sets up recurring payments (D165).
+pub const AGENT_REASON: &str = "an external agent asked for this, not you in the wallet";
+
+/// The lines of the agent's password prompt, empty when none is needed: an agent's plan pays
+/// a saved payee after the card alone, but an address nobody saved, or a schedule that keeps
+/// paying (`ongoing`), needs the policy password too (D165, security audit H1). Text an
+/// injected agent writes can ground any address in the gate, so the card's password alone
+/// would let one careless approval send to the attacker or grant a lasting pull.
+pub(super) fn agent_lines(from_agent: bool, txs: &[ResolvedTx], ongoing: bool) -> Vec<String> {
+    if !from_agent {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = (txs.iter())
+        .filter(|t| !t.payee_known)
+        .map(|t| {
+            format!(
+                "Pays {}, which is not a saved payee: check every character.",
+                t.payee_address
+            )
+        })
+        .collect();
+    if ongoing {
+        lines.push("Sets up payments that repeat without asking you again.".into());
+    }
+    if !lines.is_empty() {
+        lines.insert(
+            0,
+            "This request came from an external agent (MCP), not from what you typed in the wallet."
+                .into(),
+        );
+    }
+    lines
+}
 
 /// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
 /// up now on Sepolia only (D106); a looked-up address that belongs to a saved payee pays that
@@ -945,6 +991,32 @@ fn record_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which agent plans need the policy password: one-off addresses and schedules only, and
+    /// never a request typed in the wallet.
+    // regression: D165
+    #[test]
+    fn agent_plans_need_the_password_for_strangers_and_schedules() {
+        let saved = policy::tests::tx(1, 1, None, None);
+        let mut stranger = policy::tests::tx(1, 1, None, None);
+        stranger.payee_known = false;
+        stranger.payee_name = None;
+        stranger.payee_address = alloy_primitives::Address::repeat_byte(9);
+        assert!(
+            agent_lines(false, &[stranger.clone()], true).is_empty(),
+            "typed"
+        );
+        assert!(
+            agent_lines(true, &[saved.clone()], false).is_empty(),
+            "a saved payee"
+        );
+        let l = agent_lines(true, &[saved.clone(), stranger.clone()], false);
+        assert_eq!(l.len(), 2, "{l:?}");
+        assert!(l[0].contains("external agent"));
+        assert!(l[1].contains(&stranger.payee_address.to_string()));
+        let l = agent_lines(true, &[saved], true);
+        assert!(l.iter().any(|x| x.contains("repeat")), "{l:?}");
+    }
 
     #[test]
     fn the_card_adds_up() {

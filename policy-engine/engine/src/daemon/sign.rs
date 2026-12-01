@@ -386,6 +386,41 @@ pub fn authority(a: &Authorization) -> Result<Address> {
     signer(auth_hash(a.chain_id, a.address, a.nonce), a.y, a.r, a.s)
 }
 
+/// The fields of an unsigned type 2 (EIP-1559) transaction: what the engine decided to send.
+pub struct Eip1559<'a> {
+    pub chain_id: u64,
+    pub nonce: u64,
+    pub tip: alloy_primitives::U256,
+    pub max_fee: alloy_primitives::U256,
+    pub gas: u64,
+    /// `None` creates a contract (`data` is then the init code).
+    pub to: Option<Address>,
+    pub value: alloy_primitives::U256,
+    pub data: &'a [u8],
+}
+
+/// An unsigned EIP-1559 transaction with an empty access list, as `0x02 || rlp([...])`.
+/// `cast::mktx_call` requires `cast mktx` to print exactly these bytes, so a replaced `cast`
+/// can't change the recipient, amount, calldata or chain behind the card.
+pub fn unsigned_1559(t: &Eip1559<'_>) -> String {
+    let int = |v: alloy_primitives::U256| trim(&v.to_be_bytes::<32>());
+    let mut s = RlpStream::new_list(UNSIGNED_FIELDS);
+    s.append(&t.chain_id)
+        .append(&t.nonce)
+        .append(&int(t.tip))
+        .append(&int(t.max_fee))
+        .append(&t.gas);
+    match t.to {
+        Some(to) => s.append(&to.as_slice()),
+        None => s.append_empty_data(),
+    };
+    s.append(&int(t.value)).append(&t.data.to_vec());
+    s.begin_list(0); // access list
+    let mut raw = vec![TYPE_2];
+    raw.extend_from_slice(&s.out());
+    format!("0x{}", alloy_primitives::hex::encode(raw))
+}
+
 /// The fields of an unsigned type 4 transaction.
 pub struct SetCode<'a> {
     pub chain_id: u64,
@@ -676,6 +711,63 @@ mod tests {
         assert_eq!(priced(&r).unwrap().tip, gwei(3));
         assert_eq!(repriced(&r, gwei(1), gwei(2)).unwrap(), u);
         check(&r, &sign(&k, &r).unwrap(), me).unwrap();
+    }
+
+    /// The engine's own type 2 encoding is byte for byte what `cast mktx --raw-unsigned`
+    /// prints (vectors taken from Foundry 1.5) for a transfer, a call and a creation, and it
+    /// signs and checks like `cast`'s.
+    // regression: D164
+    #[test]
+    fn unsigned_1559_matches_cast_mktx() {
+        use alloy_primitives::U256;
+        let to: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+            .parse()
+            .unwrap();
+        let tx = |chain_id, nonce, tip: u64, max_fee: u64, gas, to, value: u128, data| {
+            unsigned_1559(&Eip1559 {
+                chain_id,
+                nonce,
+                tip: U256::from(tip),
+                max_fee: U256::from(max_fee),
+                gas,
+                to,
+                value: U256::from(value),
+                data,
+            })
+        };
+        assert_eq!(
+            tx(
+                31337,
+                7,
+                1_000_000_000,
+                2_000_000_000,
+                21000,
+                Some(to),
+                10u128.pow(16),
+                &[]
+            ),
+            "0x02f0827a6907843b9aca0084773594008252089470997970c51812dc3a010c7d01b50e0d17dc79c8872386f26fc1000080c0"
+        );
+        assert_eq!(
+            tx(
+                11155111,
+                0,
+                0,
+                3,
+                50000,
+                Some(to),
+                0,
+                &[0xde, 0xad, 0xbe, 0xef]
+            ),
+            "0x02e683aa36a780800382c3509470997970c51812dc3a010c7d01b50e0d17dc79c88084deadbeefc0"
+        );
+        assert_eq!(
+            tx(31337, 1, 1, 3, 500000, None, 0, &[0x60, 0x80]),
+            "0x02d0827a690101038307a1208080826080c0"
+        );
+        let k = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let u = tx(31337, 0, 1, 2, 21000, Some(to), 1, &[]);
+        check(&u, &sign(&k, &u).unwrap(), address_of(&k)).unwrap();
     }
 
     /// BUG-01: a client's keystore sets scrypt's memory; anything over the bound is refused

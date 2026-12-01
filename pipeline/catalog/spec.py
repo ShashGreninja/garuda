@@ -20,6 +20,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   payee    a name or an ENS name (alice.eth) the user typed, or an <ADDR_n> token the user typed
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
+#   every    a schedule the user's words state ("every 2 weeks" is 14d, never week); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
@@ -69,7 +70,8 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payees", "payee", "payee names, ENS names or <ADDR_n> tokens", many=True, untrusted="confirm"),
         FieldSpec("amounts", "amount", "ETH per payment", many=True, untrusted="confirm"),
         FieldSpec("starts", "free", "first payment date YYYY-MM-DD, not in the past", many=True, untrusted="confirm"),
-        FieldSpec("every", "free", "\"day\", \"week\" or \"month\"", many=True),
+        FieldSpec("every", "every", "\"day\", \"week\", \"month\", or \"Nd\" / \"Nm\" for every N days / "
+                  "months (\"every 2 weeks\" is \"14d\")", many=True),
         FieldSpec("counts", "amount", "number of payments in total (integer >= 1)", many=True),
         FieldSpec("caps", "amount", "most one deduction may ever be, >= the amount (use the amount if the user gave none)", many=True, untrusted="confirm"),
         FieldSpec("method", "free", "\"7702\" (default, payees collect) or \"batch_payer\" (paid from a deposit)", required=False),

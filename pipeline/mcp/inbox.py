@@ -60,11 +60,14 @@ class InboxError(Exception):
 
 def socket_path() -> Path:
     """`PIPELINE_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`, else
-    `<tempdir>/ef-wallet-<uid>/agent.sock`. The wallet uses the same rule."""
+    `$HOME/.local/state/ef-wallet/agent.sock`, else `<tempdir>/ef-wallet-<uid>/agent.sock`.
+    The wallet uses the same rule (policy engine D170: home before the shared temp directory)."""
     if env := os.environ.get("PIPELINE_AGENT_SOCKET"):
         return Path(env)
     if base := os.environ.get("XDG_RUNTIME_DIR"):
         return Path(base) / "ef-wallet" / "agent.sock"
+    if home := os.environ.get("HOME"):
+        return Path(home) / ".local" / "state" / "ef-wallet" / "agent.sock"
     return Path(tempfile.gettempdir()) / f"ef-wallet-{os.getuid()}" / "agent.sock"
 
 

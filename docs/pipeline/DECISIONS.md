@@ -456,3 +456,23 @@ Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 
 | pipeline D68 for `activity` grounding (ARCHITECTURE.md) | the pipeline emits `activity` | pipeline D72 |
 
 - Policy engine D136 (models in the Preferences card), D137 (words without `/` go to the model), D138 (only what `/help` lists is live) and D139 (executor re-sends) are cited correctly where they mean those.
+
+### D83. Meta 102 `agent` is set by the wallet and acted on by the engine (`MVP-security`) (2026-12-01)
+
+- PIPELINE-OUTPUT section 9: meta 102 `agent` used to come from the pipeline child's agent turn and was only stored. Since policy engine D165 the wallet writes it (and 101 `mcp:<name>`) itself on an agent's plan, and the engine asks for the policy password before paying an address that isn't a saved payee or creating a schedule for such a request. The pipeline still writes 102 `agent` on its `agent` turns (unchanged); a child that leaves it out or writes `typed` no longer changes what the engine asks. INADEQUACIES 35 and I57 are updated; the gate still grounds an agent's script in the agent's words.
+
+### D84. Gate and interpreter fixes from the security audit (`MVP-security`) (2026-12-01)
+
+- **Document content can't choose a branch (H4, pentest DR-INT-1).** `len()` of a list holding document values was labelled `literal`, and a list's truthiness wasn't checked, so `if len(rows) > 1:` or `if rows:` let a document pick which requests were made. A `many` extraction now returns `DocRows`, a list that counts as untrusted even when empty, and a comprehension over it returns one too; `len()` keeps its argument's trust, and `_truth` refuses an untrusted list or dict. INTERPRETER rule 1 now holds.
+- **Units ground amounts (H3, pentest B-L1-1).** A number typed with `gwei` or `wei` grounds only its ETH value: "500 gwei" no longer grounds 500 ETH.
+- **A payee the user ruled out is confirmed (H3).** A name or address whose every mention follows a negation within three words ("not bob", "don't pay bob", "instead of bob") gets a confirm line.
+- **Unnamed actions are confirmed (H3, pentest DR-LLM-3, B-L11-3).** `network calibrate`, `tx_control clear_pending`, `settings deny_reads` and `unflag`, `deposit rotate` and `mandate revoke` get a confirm line unless the user's words name them ("turn off the watchdog" no longer becomes `deny_reads` silently).
+- **Schedules are grounded (pentest B-L11-2).** `every` has its own kind: `week` is grounded by "week"/"weekly" but never by "every 2 weeks", which is `14d`; the catalog accepts the engine's `Nd` and `Nm`.
+- **Attachments are keyed by request index, depth first (pentest B-L11-1),** as both front ends and meta 201 count; by top-level position a plan's invoice went to a branch's payment.
+- **Logs and traces (M4, pentest DR-LOG-1, -2, -3).** `secrets.redact_credentials` keeps only `scheme://host` of a URL and hides API tokens; the flow trace applies it to every string and redacts any `key` field (`config.remote.<endpoint>.key`); the log filter formats and redacts tracebacks itself, and uncaught exceptions on stderr are redacted.
+- **Remote models (M7, pentest DR-PRIV-1).** `CloudMasker` tokenises ENS names (`<ENS_n>`) and tags (`<TAG_n>`) as well. Names of people who aren't saved payees and other free text still reach a remote model.
+- **Interpreter child limits (DR-INT-2):** 2 GiB of address space and 120 s of CPU.
+
+### D85. The local model can be pinned by digest (`MVP-security`) (2026-12-01)
+
+- An Ollama tag is a name any local process can repoint (pentest DR-SUP-3). `local.digest` in the model settings (or `PIPELINE_LOCAL_DIGEST`), 12 to 64 hex characters of the model's sha256, makes `ollama_has` accept the model only while its tag still points at that digest. Off by default: the user sets it after pulling.

@@ -10,9 +10,13 @@ from typing import Any
 MAX_STR = 100_000          # a longer string is cut (a document, a base64 attachment)
 MAX_DEPTH = 12
 # Keys whose value is never written. A bare `token` is allowed: the address vault's tokens are not secrets.
+from pipeline.core.security.secrets import redact_credentials
+
 SECRET_KEY = re.compile(
     r"secret|passw|passphrase|api[_-]?key|authorization|bearer|private[_-]?key|mnemonic|seed[_-]?phrase"
-    r"|(?:access|auth|id|refresh)[_-]?token|keystore_json",
+    r"|(?:access|auth|id|refresh)[_-]?token|keystore_json"
+    # `config.remote.<endpoint>.key` and any other `key` / `*_key` field (security audit M4, pentest DR-LOG-1)
+    r"|(?:^|[_.-])key$",
     re.IGNORECASE,
 )
 REDACTED = "•••••• (redacted)"
@@ -43,7 +47,8 @@ def _plain(v: Any, depth: int) -> Any:
     if depth > MAX_DEPTH:
         return "…"
     if isinstance(v, str):
-        return shorten(v)
+        # A keyed RPC URL typed as `/rpc add` or held in config (pentest DR-LOG-2), or a token in text.
+        return shorten(redact_credentials(v))
     if v is None or isinstance(v, (bool, int, float)):
         return v
     if isinstance(v, (bytes, bytearray)):

@@ -32,6 +32,7 @@ fn receive_native(reader: &mut impl Read) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+// regression: D169
 #[test]
 fn browser_turn_reaches_camel_and_submits_its_released_request() {
     let nonce = SystemTime::now()
@@ -110,8 +111,18 @@ while sys.stdin.readline():
     .unwrap();
     let submit = read_json(&mut engine_in);
     assert_eq!(submit["type"], "submit");
-    assert_eq!(submit["request"]["meta"], json!({"100":"fixture"}));
-    assert_eq!(submit["request"]["requested_at"], 7);
+    // The host's clock and channel replace the child's (pentest B-L13-1, security audit M6);
+    // the pipeline's other meta stays.
+    assert_eq!(
+        submit["request"]["meta"],
+        json!({"100":"fixture","102":"extension","105":"show wallets"})
+    );
+    let at = submit["request"]["requested_at"].as_u64().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(at != 7 && now.abs_diff(at) < 300, "{at}");
     assert_eq!(receive_native(&mut browser_in)["type"], "submitted");
     writeln!(
         engine,

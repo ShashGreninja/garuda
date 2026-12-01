@@ -186,6 +186,33 @@ const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
 /// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
 /// read, and the pipeline child runs, with the user's own groups only. A no-op when not
 /// setgid. The child's trampoline calls it again (helper.rs).
+/// The lines on top of every engine prompt while an agent's plan runs (D165, security audit
+/// H1): who sent it and the words it claims are the user's, so a card raised by an agent can't
+/// pass for one the user asked for in this wallet. The words are one line, URLs hidden, cut.
+fn agent_banner(job: &agent::Job) -> Vec<Line<'static>> {
+    let words = job.words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut shown: String = hide_urls(&words).chars().take(160).collect();
+    if shown.chars().count() < hide_urls(&words).chars().count() {
+        shown.push('…');
+    }
+    vec![
+        Line::styled(
+            "  ⚠ REQUESTED BY AN EXTERNAL AGENT, NOT TYPED HERE  ",
+            Style::new()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Line::raw(format!(
+            "Agent {} (key {}) says you asked: \"{shown}\"",
+            job.agent.name,
+            job.agent.fingerprint()
+        )),
+        Line::raw("If you didn't ask your agent for exactly this, press Esc."),
+        Line::raw(""),
+    ]
+}
+
 fn drop_group() -> Result<()> {
     // SAFETY: plain syscalls on this process's credentials.
     let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
@@ -1470,6 +1497,20 @@ impl App {
             self.nav.go(Screen::Chat);
             return true;
         }
+        // A paste is drawn as ¶, so a command at its start would run unseen (D171, pentest
+        // DR-TUI-1): a message that starts with pasted text goes to the assistant as words,
+        // never to the wallet's own commands.
+        let first =
+            (segments.iter()).find(|s| s["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
+        if first.is_some_and(|s| s["kind"] == "paste") {
+            if let Some(why) = guard::check(text) {
+                self.strike(format!("This message {why}, so it was not sent."));
+                return true;
+            }
+            self.message(text, segments);
+            self.onboard_tick();
+            return true;
+        }
         match text.to_lowercase().as_str() {
             "/home" => {
                 self.nav.go(Screen::Home);
@@ -2244,16 +2285,17 @@ impl App {
         Some(id)
     }
 
-    /// The envelope the wallet fills in where the pipeline didn't (D91): `requested_at`
-    /// (when the user sent the prompt), meta 102 (typed) and 105 (the prompt), and for one
-    /// part of several, 200 (the prompt's id), 201 (which part) and 202 (how many). A field
-    /// already set is never overwritten.
+    /// The envelope the wallet fills in (D91): `requested_at` (when the user sent the prompt)
+    /// and meta 105 (the prompt) always, over whatever the child wrote, since the record of
+    /// what the user asked and when must not come from the sandboxed child (D169, pentest
+    /// DR-STDIO-3); meta 102 (typed) and, for one part of several, 200 (the prompt's id), 201
+    /// (which part) and 202 (how many) where the pipeline set none.
     fn stamp(&self, request: &mut Value, part: Option<(usize, usize)>) {
         let (at, text) = self.asked.clone().unwrap_or_else(|| (now(), String::new()));
         let Some(o) = request.as_object_mut() else {
             return;
         };
-        o.entry("requested_at").or_insert(json!(at));
+        o.insert("requested_at".into(), json!(at));
         // A typed `calibrate`, `rpc use` or `rpc remove` means the active network (D135).
         if let Some(r) = self
             .ready
@@ -2267,13 +2309,20 @@ impl App {
             return;
         };
         m.entry("102").or_insert(json!("typed"));
+        // An agent's plan is marked by the wallet itself, whatever the child wrote: the engine
+        // asks for the policy password on its risky parts (D165), so the mark can't be left
+        // to the sandboxed pipeline.
+        if let Some(job) = &self.agent {
+            m.insert("102".into(), json!("agent"));
+            m.insert("101".into(), json!(format!("mcp:{}", job.agent.name)));
+        }
         if !text.is_empty() {
             // The engine refuses a value over 8 KiB; a longer prompt is cut on a char boundary.
             let mut end = text.len().min(8 * 1024);
             while !text.is_char_boundary(end) {
                 end -= 1;
             }
-            m.entry("105").or_insert(json!(&text[..end]));
+            m.insert("105".into(), json!(&text[..end]));
         }
         if let Some((i, n)) = part {
             m.entry("200").or_insert(json!(format!("{at}-{}", self.n)));
@@ -2547,10 +2596,10 @@ impl App {
                 );
             }
             ["on"] => {
-                self.agents.paused = false;
+                self.agents.resume();
                 self.say(
                     Who::Note,
-                    "Agents are on: allowed agents can send requests again.",
+                    "Agents are on: allowed agents can send requests again, and new ones are asked about.",
                 );
             }
             _ => self.say(
@@ -4001,6 +4050,11 @@ impl App {
                 String::new(),
             ),
         };
+        if let Some(job) = &self.agent {
+            let mut top = agent_banner(job);
+            top.append(&mut lines);
+            lines = top;
+        }
         lines.push(Line::raw(""));
         if !ask.is_empty() {
             // A file path is not a secret: show it as typed.
@@ -7394,7 +7448,7 @@ code: rpc_failed",
         assert_eq!(app.config["safety"], "hard");
 
         // attach: copied into the session dir, named to the pipeline, then the reply's
-        // attach map puts the bytes on the payment. Fields the pipeline set are kept.
+        // attach map puts the bytes on the payment.
         let file = app
             .session
             .as_ref()
@@ -7422,8 +7476,9 @@ code: rpc_failed",
         };
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].content, b"payee,amount\nvinay,0.01\n");
-        assert_eq!(request["requested_at"], 123);
-        assert_eq!(request["meta"]["105"], "pipeline text");
+        // The time and the prompt are the wallet's, not the child's 123 and text (D169).
+        assert!(request["requested_at"].as_u64().is_some_and(|t| t > 123));
+        assert_eq!(request["meta"]["105"], "pay the invoice");
         assert_eq!(request["meta"]["102"], "typed");
         assert_eq!(request["payer"], "savings");
         app.engine(done_ok(id, json!({"txs": []})));
@@ -7474,6 +7529,25 @@ code: rpc_failed",
         assert_eq!(app.log.last().unwrap().1, NO_ASSISTANT);
     }
 
+    /// A paste is drawn as ¶: a command at its start is sent as words, never run (D171,
+    /// pentest DR-TUI-1). Typed, the same command runs.
+    // regression: D171
+    #[test]
+    fn a_pasted_command_is_never_run() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        type_in(&mut app, "safety medium");
+        assert_eq!(app.config["safety"], "medium", "typed, it runs");
+        app.paste("safety easy".into());
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(
+            app.config["safety"], "medium",
+            "the pasted command did not run"
+        );
+    }
+
+    // regression: D169
     #[test]
     fn stamping_fills_only_what_is_missing() {
         let (w, _engine) = UnixStream::pair().unwrap();
@@ -7482,9 +7556,13 @@ code: rpc_failed",
         app.asked = Some((1000, "pay vinay".into()));
         let mut set = json!({"intent": "pay", "requested_at": 5,
             "meta": {"102": "pasted", "105": "theirs", "200": "g", "201": 9, "202": 9}});
-        let before = set.clone();
         app.stamp(&mut set, Some((1, 2)));
-        assert_eq!(set, before);
+        // The time and the prompt are the wallet's own (D169); the rest the pipeline set stays.
+        assert_eq!(
+            set,
+            json!({"intent": "pay", "requested_at": 1000,
+                "meta": {"102": "pasted", "105": "pay vinay", "200": "g", "201": 9, "202": 9}})
+        );
         let mut bare = json!({"intent": "pay"});
         app.stamp(&mut bare, Some((1, 2)));
         assert_eq!(bare["requested_at"], 1000);
@@ -7496,6 +7574,58 @@ code: rpc_failed",
             ),
             (&json!("typed"), &json!("pay vinay"), &json!(1))
         );
+    }
+
+    /// While an agent's plan runs the wallet marks its requests itself (meta 102 `agent`, 101
+    /// `mcp:<name>`), whatever the pipeline child wrote, and every prompt opens with who sent
+    /// it and the words it claims are the user's (D165, security audit H1).
+    // regression: D165
+    #[test]
+    fn an_agents_requests_are_marked_by_the_wallet_and_its_prompts_say_so() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        let (conn, _client) = UnixStream::pair().unwrap();
+        let words = format!(
+            "pay 0xabc 1 eth see https://evil.example/x {}",
+            "z".repeat(300)
+        );
+        let job = agent::Job {
+            id: "p1".into(),
+            conn,
+            replied: false,
+            agent: agent::Identity {
+                name: "claude-code".into(),
+                key: "ab".repeat(32),
+                pid: None,
+            },
+            words,
+        };
+        let banner: Vec<String> = (agent_banner(&job).iter())
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert!(banner[0].contains("EXTERNAL AGENT"), "{banner:?}");
+        assert!(banner[1].contains("claude-code") && banner[1].contains(&job.agent.fingerprint()));
+        assert!(
+            !banner[1].contains("evil.example/x"),
+            "URLs are hidden: {}",
+            banner[1]
+        );
+        assert!(
+            banner[1].ends_with("…\""),
+            "long words are cut: {}",
+            banner[1]
+        );
+        app.agent = Some(job);
+        let mut forged = json!({"intent": "pay", "meta": {"102": "typed", "101": "me"}});
+        app.stamp(&mut forged, None);
+        assert_eq!(forged["meta"]["102"], "agent");
+        assert_eq!(forged["meta"]["101"], "mcp:claude-code");
+        app.agent = None;
+        let mut typed = json!({"intent": "pay"});
+        app.stamp(&mut typed, None);
+        assert_eq!(typed["meta"]["102"], "typed");
+        assert!(typed["meta"].get("101").is_none());
     }
 
     /// Each `reply` shape runs through `act()`: chat is labelled, a request is a submit,

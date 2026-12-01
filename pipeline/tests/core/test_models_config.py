@@ -286,7 +286,7 @@ def test_cloud_allowed_false_keeps_the_call_off_remote_models():
 
 def test_per_role_local_check(monkeypatch):
     asked = []
-    monkeypatch.setattr(models.config, "ollama_has", lambda host, model: asked.append(model) or model == "small")
+    monkeypatch.setattr(models.config, "ollama_has", lambda host, model, digest="": asked.append(model) or model == "small")
     s = Settings(pllm=RoleModels(LOCAL), qllm=RoleModels(ModelRef("local", "missing")))
     g = ModelGateway(s, factory=lambda ref, role, schema, timeout: Recorder(['{"n": 1}']))
     assert call(g, "pllm").data == {"n": 1}     # a missing Q-LLM model doesn't block the P-LLM
@@ -298,7 +298,7 @@ def test_per_role_local_check(monkeypatch):
 
 def test_ollama_has_checks_one_model_and_caches():
     assert not ollama_has("http://127.0.0.1:9", "qwen2.5:7b-instruct", timeout=0.2)
-    assert config.OLLAMA_CACHE[("http://127.0.0.1:9", "qwen2.5:7b-instruct")][1] is False
+    assert config.OLLAMA_CACHE[("http://127.0.0.1:9", "qwen2.5:7b-instruct", "")][1] is False
 
 
 # ---- ping ------------------------------------------------------------------------
@@ -454,3 +454,21 @@ def test_disable_tracing_respects_opt_in(monkeypatch):
     monkeypatch.setenv("LANGSMITH_TRACING", "true")
     config.disable_tracing()
     assert os.environ["LANGSMITH_TRACING"] == "true"
+
+
+@pytest.mark.regression("pipeline D85")
+def test_a_pinned_local_digest_refuses_a_retagged_model(monkeypatch):
+    # Security audit, low (pentest DR-SUP-3): a tag is only a name; any local process can repoint it.
+    import io
+    import json as _json
+    import urllib.request
+
+    tags = {"models": [{"name": "qwen2.5:7b-instruct", "digest": "aabbccddeeff00112233"}]}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(_json.dumps(tags).encode()))
+    config.OLLAMA_CACHE.clear()
+    assert config.ollama_has("http://127.0.0.1:11434", "qwen2.5:7b-instruct")
+    assert config.ollama_has("http://127.0.0.1:11434", "qwen2.5:7b-instruct", digest="aabbccddeeff")
+    assert not config.ollama_has("http://127.0.0.1:11434", "qwen2.5:7b-instruct", digest="ffffffffffff")
+    with pytest.raises(Exception):
+        config._digest("xyz")
+    assert config._digest("sha256:AABBCCDDEEFF") == "aabbccddeeff"

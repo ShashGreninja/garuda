@@ -77,3 +77,17 @@ def test_attachments_are_document_handles_per_top_level_request():
     rel, _ = release(script, "pay $doc1", ui=ScriptedUI(confirms=[True]), schemas=INVOICE,
                      records=[{"payee": a1, "amount": "0.5"}], vault=Vault())
     assert rel.mode == "parts" and rel.attachments == {1: ["$doc1"]}
+
+
+@pytest.mark.regression("pentest B-L11-1")
+def test_an_attached_invoice_goes_with_its_own_payment_after_an_if_else():
+    # Keys count requests depth first, as the front ends do: then (0), else (1), the invoice's pay (2).
+    script = ('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\n'
+              'if read_balance() > 1000:\n    pay(payees=["rahul"], amounts=["0.01"])\n'
+              'else:\n    pay(payees=["anshika"], amounts=["0.01"])\n'
+              'pay(payees=[i.payee], amounts=[i.amount])')
+    a1 = "0x1111111111111111111111111111111111111111"
+    rel, _ = release(script, "if my balance is above 1000 pay rahul 0.01, otherwise pay anshika 0.01; and pay $doc1",
+                     ui=ScriptedUI(confirms=[True]), schemas=INVOICE, records=[{"payee": a1, "amount": "0.02"}],
+                     vault=Vault())
+    assert rel.mode == "plan" and rel.attachments == {2: ["$doc1"]}, rel.attachments

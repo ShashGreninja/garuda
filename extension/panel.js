@@ -495,10 +495,16 @@ new ResizeObserver(() => {
 }).observe(ta);
 /* up/down arrows walk through earlier prompts, like a shell */
 let promptHist = [];
-try { promptHist = JSON.parse(localStorage.getItem("promptHistory") || "[]").filter((x) => typeof x === "string").slice(-50); } catch { /* none */ }
+/** A URL in a prompt may hold an API key in its path or query: history keeps scheme://host only
+ *  (security audit, low: pentest DR-EXT-1), as the chat itself does (background.js hideUrls). */
+function histSafe(text) {
+    return text.replace(/\b(https?:\/\/)([^\s/?#@]*@)?([^\s/?#]+)[^\s]*/gi, "$1$3");
+}
+try { promptHist = JSON.parse(localStorage.getItem("promptHistory") || "[]").filter((x) => typeof x === "string").map(histSafe).slice(-50); } catch { /* none */ }
 let histPos = -1;
 let histDraft = "";
 function remember(text) {
+    text = histSafe(text);
     if (promptHist[promptHist.length - 1] !== text) promptHist.push(text);
     promptHist = promptHist.slice(-50);
     histPos = -1;

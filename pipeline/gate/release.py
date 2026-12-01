@@ -11,6 +11,7 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
             0x address in the program is always refused: the P-LLM never saw one)
     request_id  a number the user typed, or one of the engine's payment request labels
     amount  a number the user typed (unit conversions allowed), else the user confirms it
+    every   a schedule the user's words state ("every 2 weeks" is 14d, not week), else the user confirms it
     typed   appears in what the user typed
     free    the P-LLM's choice (enums, dates, tags, SQL)
 - then tokens become real addresses (vault), the envelope and meta are added, and the
@@ -78,7 +79,7 @@ class GateInput:
 class Released:
     requests: list[dict]   # final requests, or if-items (mode "plan")
     mode: str              # "single" | "parts" | "sequence" | "plan"
-    attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
+    attachments: dict[int, list[str]] = field(default_factory=dict)  # request index (depth first) -> ["$doc1", ...]
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -89,10 +90,82 @@ def typed_amounts(texts: list[str]) -> set[Decimal]:
                 n = Decimal(m.group(1))
             except InvalidOperation:
                 continue
-            out.add(n.normalize())
-            if m.group(2):
-                out.add((n * UNIT[m.group(2).lower()]).normalize())
+            unit = (m.group(2) or "").lower()
+            # "500 gwei" grounds 0.0000005 ETH only, never 500 ETH (security audit H3, pentest B-L1-1).
+            if unit in ("", "eth", "ether"):
+                out.add(n.normalize())
+            if unit:
+                out.add((n * UNIT[unit]).normalize())
     return out
+
+
+# Words that, just before a name, mean the user does NOT want it ("not bob", "don't pay bob").
+_NEGATION = re.compile(r"\b(?:not|don'?t|do\s+not|never|except|instead\s+of|rather\s+than|no\s+longer|without|nor"
+                       r"|isn'?t|aren'?t|won'?t|shouldn'?t|cancel)\b")
+
+
+def only_negated(value: str, texts: list[str]) -> bool:
+    """True when every place the user typed `value` follows a negation within three words, so
+    the plan uses a name the user ruled out ("send 0.5 to alice, not bob" planned as bob)."""
+    v = value.strip().lower()
+    if not v:
+        return False
+    pat = re.compile(rf"(?<![a-z0-9_]){re.escape(v)}(?![a-z0-9_])")
+    seen = False
+    for t in texts:
+        low = t.lower()
+        for m in pat.finditer(low):
+            seen = True
+            before = re.findall(r"[a-z']+(?:\s+(?:not|of|than|longer))?", low[max(0, m.start() - 60):m.start()])
+            window = " ".join(before[-3:])
+            if not _NEGATION.search(window):
+                return False
+    return seen
+
+
+# Actions with an effect the user may not expect, and the words that name them: one the
+# planner picked without the user typing such a word gets a confirm line (security audit H3,
+# pentest DR-LLM-3, B-L11-3: "turn off the watchdog" became `deny_reads`).
+_NAMED_ACTIONS = {
+    ("network", "calibrate"): ("calibrat",),
+    ("tx_control", "clear_pending"): ("clear",),
+    ("settings", "deny_reads"): ("read",),
+    ("settings", "unflag"): ("flag",),
+    ("deposit", "rotate"): ("rotate", "executor"),
+    ("mandate", "revoke"): ("revoke",),
+}
+
+
+_EVERY_WORDS = {"day": ("day", "daily"), "week": ("week", "weekly"), "month": ("month", "monthly")}
+_EVERY_N = re.compile(r"\b([0-9]+)\s*(day|week|month|fortnight)s?\b")
+
+
+def typed_every(value: str, texts: list[str]) -> bool:
+    """A schedule the user's words state (pentest B-L11-2): `week` from "every week" or
+    "weekly" but never from "every 2 weeks", which is `14d`."""
+    low = " ".join(t.lower() for t in texts)
+    said = {(int(n), unit) for n, unit in _EVERY_N.findall(low)}
+    if "fortnight" in low:
+        said.add((2, "week"))
+    v = value.strip().lower()
+    if v in _EVERY_WORDS:
+        if any(unit == v and n != 1 for n, unit in said):
+            return False
+        return any(re.search(rf"\b{w}\b", low) for w in _EVERY_WORDS[v])
+    m = re.fullmatch(r"([0-9]+)([dm])", v)
+    if not m:
+        return False
+    n = int(m.group(1))
+    if m.group(2) == "m":
+        return (n, "month") in said or (n == 1 and bool(re.search(r"\bmonth(ly)?\b", low)))
+    return (n, "day") in said or (n % 7 == 0 and (n // 7, "week") in said) or (n == 1 and "daily" in low)
+
+
+def unnamed_action(intent: str, action: object, texts: list[str]) -> bool:
+    words = _NAMED_ACTIONS.get((intent, action if isinstance(action, str) else ""))
+    if not words:
+        return False
+    return not any(w in t.lower() for t in texts for w in words)
 
 
 def typed_word(value: str, texts: list[str]) -> bool:
@@ -131,6 +204,9 @@ class Gate:
             args = req["args"]
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
+            if unnamed_action(intent, plain.get("action"), g.user_texts):
+                confirm_lines.append(f"{intent}: {plain.get('action')}   (chosen by the assistant: "
+                                     "your words don't name this action)")
             plains.append(self._finish(plain, g))
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
@@ -159,12 +235,14 @@ class Gate:
                 raise PipelineError("E_PAYLOAD_INVALID", detail=str(exc)) from None
         top = _tree(reqs, ifs) if mode == "plan" else list(range(len(out)))
         attachments = {}
-        for pos, item in enumerate(top):
+        for item in top:
             if isinstance(item, int) and out[item]["intent"] == "pay":
                 files = [h for h in reqs[item].get("docs") or []
                          if docs.get(h, {}).get("kind", "document") == "document"]   # pages, pastes: no file
                 if files:
-                    attachments[pos] = files
+                    # Keyed by request index, depth first, as both front ends and meta 201 count:
+                    # by top-level position the file went to a branch's payment (pentest B-L11-1).
+                    attachments[item] = files
         return Released(_items(top, out), mode, attachments)
 
     # ---- conditions ----------------------------------------------------------------------------
@@ -275,6 +353,9 @@ class Gate:
             if TOKEN.fullmatch(text.strip()):
                 if g.vault.get(text.strip()) is None:
                     raise PipelineError("E_UNGROUNDED", what="an address")
+                if only_negated(text, g.user_texts):
+                    confirm.append(f"{where} = {g.vault.get(text.strip())}   (your words say not to: "
+                                   "check this is who you mean)")
                 return
             if text.lower().startswith("0x"):
                 raise PipelineError("E_UNGROUNDED", what="an address")
@@ -286,6 +367,8 @@ class Gate:
                 return
             if not typed_word(text, g.user_texts):
                 raise PipelineError("E_UNGROUNDED", what=f"a payee name ('{text}')")
+            if only_negated(text, g.user_texts):
+                confirm.append(f"{where} = {text}   (your words say not to: check this is who you mean)")
             return
         if kind == "amount":
             if text == "all" or text == "none":
@@ -296,6 +379,10 @@ class Gate:
                 return  # the model check reports the bad shape
             if d not in amounts:
                 confirm.append(f"{where} = {text}   (worked out by the assistant, not typed by you)")
+            return
+        if kind == "every":
+            if not typed_every(text, g.user_texts):
+                confirm.append(f"{where} = {text}   (the schedule was worked out by the assistant, not typed by you)")
             return
         if kind == "request_id":
             labelled = {m for lb in g.request_labels for m in _LABEL_ID.findall(lb)}
@@ -460,4 +547,5 @@ def _taint_note(doc: dict) -> str:
     return " (Parts of this document couldn't be verified.)" if doc.get("tainted") else ""
 
 
-__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "typed_amounts", "typed_ens", "typed_word"]
+__all__ = ["Gate", "GateInput", "PIPELINE_VERSION", "Released", "only_negated", "typed_amounts", "typed_ens",
+           "typed_word", "unnamed_action"]

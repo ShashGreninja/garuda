@@ -36,6 +36,10 @@ pub(super) struct State {
     pub(super) reset: bool,
     uid: String,
     turn_id: String,
+    /// When the user sent this turn and what they typed: the host's own envelope for every
+    /// request the pipeline releases from it (pentest B-L13-1).
+    turn_at: u64,
+    turn_text: String,
     query: Option<(String, String)>,
     confirm: Option<(String, String)>,
     condition: Option<(String, Value, Vec<Item>, Vec<Item>)>,
@@ -53,6 +57,8 @@ impl State {
             reset: false,
             uid: String::new(),
             turn_id: String::new(),
+            turn_at: 0,
+            turn_text: String::new(),
             query: None,
             confirm: None,
             condition: None,
@@ -266,6 +272,8 @@ fn queue_turn(
     }
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
+    s.camel.turn_at = crate::now();
+    s.camel.turn_text = text.to_string();
     send(
         s,
         json!({"type":"turn","id":id,"segments":[{
@@ -489,7 +497,23 @@ fn request_item(
         handles.iter().all(|h| peer.files.contains_key(h)),
         "unknown attachment handle"
     );
-    Ok(Item::Submit(request, handles))
+    Ok(Item::Submit(envelope(s, request), handles))
+}
+
+/// The host's clock and channel on a released request, over whatever the child wrote: the
+/// record of what the user asked and when must not come from the sandboxed child (security
+/// audit M6, pentest B-L13-1). The pipeline's other meta (model, parts, documents) is kept.
+fn envelope(s: &Shared, mut request: Value) -> Value {
+    if let Some(o) = request.as_object_mut() {
+        o.insert("requested_at".into(), json!(s.camel.turn_at));
+        let meta = o.entry("meta").or_insert(json!({}));
+        if !meta.is_object() {
+            *meta = json!({});
+        }
+        meta["102"] = json!("extension");
+        meta["105"] = json!(clip(&s.camel.turn_text, 2000));
+    }
+    request
 }
 
 fn plan_items(

@@ -206,13 +206,17 @@ class PayOutput(_Envelope):
         return self
 
 
+EVERY_PATTERN = r"^(day|week|month|[1-9][0-9]{0,4}d|[1-9][0-9]{0,3}m)$"
+
+
 class RecurringOutput(_Envelope):
     intent: Literal["recurring"]
     payer: StrictStr
     payees: list[StrictStr] = Field(min_length=1, max_length=MAX_PAYEES)
     amounts: list[StrictStr] = Field(min_length=1, max_length=MAX_PAYEES)
     starts: list[StrictStr] = Field(min_length=1, max_length=MAX_PAYEES)
-    every: list[Literal["day", "week", "month"]] = Field(min_length=1, max_length=MAX_PAYEES)
+    # The engine's own forms (input/recurring.rs): every N days (1-36500) or N months (1-1200) too (pentest B-L11-2).
+    every: list[Annotated[StrictStr, Field(pattern=EVERY_PATTERN)]] = Field(min_length=1, max_length=MAX_PAYEES)
     counts: list[StrictInt] = Field(min_length=1, max_length=MAX_PAYEES)
     caps: list[StrictStr] = Field(min_length=1, max_length=MAX_PAYEES)
     method: Literal["7702", "batch_payer"] | None = None

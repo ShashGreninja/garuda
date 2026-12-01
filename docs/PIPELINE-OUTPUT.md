@@ -530,7 +530,7 @@ Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.
 |---|---|---|---|---|
 | 100 | Pipeline version | string | user | Assigned |
 | 101 | Model that planned the request | string | user | Assigned |
-| 102 | Channel: `typed`, `voice`, `extension`, `agent` (a script an external agent wrote over MCP, pipeline D75), ... | string | user | Assigned |
+| 102 | Channel: `typed`, `voice`, `extension`, `agent` (a script an external agent wrote over MCP, pipeline D75; the wallet sets it itself, and the engine then asks the policy password for unsaved addresses and schedules, policy engine D165), ... | string | user | Assigned |
 | 103 | | | | Unassigned |
 | 104 | User's timezone (IANA name) | string | user | Assigned |
 | 105 | The prompt as the user typed it. Pasted text is an attachment and never appears here | string | user | Assigned |

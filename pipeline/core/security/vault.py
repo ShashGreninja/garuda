@@ -16,6 +16,7 @@ from ..errors import PipelineError
 ADDRESS = re.compile(r"(?<![0-9A-Za-z])0[xX][0-9a-fA-F]{40}(?![0-9A-Za-z])")
 HEXISH = re.compile(r"(?<![0-9A-Za-z])0[xX][0-9a-fA-F]{8,}(?![0-9A-Za-z])")
 TOKEN = re.compile(r"<ADDR_[0-9]{1,3}>")
+ENS_NAME = re.compile(r"(?<![A-Za-z0-9_.@-])(?:[A-Za-z0-9-]+\.)+eth(?![A-Za-z0-9_-])", re.IGNORECASE)
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 # Needs a leading + or separators, so plain amounts like "1000000000 wei" are never masked.
 PHONE = re.compile(r"(?<![0-9A-Za-z])(?:\+[0-9][0-9 ()-]{7,}[0-9]|[0-9]{3}[ -][0-9]{3}[ -][0-9]{4})(?![0-9A-Za-z])")
@@ -83,28 +84,25 @@ class CloudMasker:
     ingest), except in document chunks, where `mask_addresses=True` handles them.
     """
 
-    def __init__(self, wallet_names: list[str] = (), payee_names: list[str] = (), mask_addresses: bool = False):
+    def __init__(self, wallet_names: list[str] = (), payee_names: list[str] = (), mask_addresses: bool = False,
+                 tag_names: list[str] = ()):
         self.forward: dict[str, str] = {}
         self.back: dict[str, str] = {}
         self._mask_addresses = mask_addresses
-        for prefix, names in (("WALLET", wallet_names), ("PAYEE", payee_names)):
+        # Tags say what a payment is for ("rent", "medical"): masked like names (security audit M7).
+        for prefix, names in (("WALLET", wallet_names), ("PAYEE", payee_names), ("TAG", tag_names)):
             for i, name in enumerate(sorted({n for n in names if n}, key=len, reverse=True), start=1):
                 tok = f"<{prefix}_{i}>"
                 self.forward[name] = tok
                 self.back[tok] = name
-        self._pii = 0
-        self._addr = 0
+        self._count: dict[str, int] = {}
 
     def _new(self, kind: str, value: str) -> str:
         for tok, original in self.back.items():
             if original == value and tok.startswith(f"<{kind}_"):
                 return tok
-        if kind == "PII":
-            self._pii += 1
-            tok = f"<PII_{self._pii}>"
-        else:
-            self._addr += 1
-            tok = f"<CADDR_{self._addr}>"
+        self._count[kind] = self._count.get(kind, 0) + 1
+        tok = f"<{kind}_{self._count[kind]}>"
         self.back[tok] = value
         return tok
 
@@ -113,6 +111,8 @@ class CloudMasker:
             text = ADDRESS.sub(lambda m: self._new("CADDR", m.group(0)), text)
         text = EMAIL.sub(lambda m: self._new("PII", m.group(0)), text)
         text = PHONE.sub(lambda m: self._new("PII", m.group(0)), text)
+        # An ENS name is a public identity: it links the user to whoever they pay (security audit M7).
+        text = ENS_NAME.sub(lambda m: self._new("ENS", m.group(0)), text)
         for name, tok in self.forward.items():
             text = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", tok, text, flags=re.IGNORECASE)
         return text

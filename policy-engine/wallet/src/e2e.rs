@@ -508,13 +508,40 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         &format!(r#"pay(payees=["{STRANGER}"], amounts=["0.01"])"#),
         "send 0.01 eth to alice",
     );
-    let (_agent, r) = w.finish(call);
+    let (agent, r) = w.finish(call);
     assert_eq!(r["outcome"], "error", "{r}");
     assert!(
         r["message"].as_str().unwrap().starts_with("E_UNGROUNDED"),
         "{r}"
     );
     assert!(w.app.modal.is_none(), "no card for it");
+    assert_eq!(wei(&chain.url, STRANGER), stranger);
+
+    // 3b. The same address in words the agent forged (a prompt injection writes both): the
+    //     gate grounds it, so the engine asks for the policy password before any card, the
+    //     prompt is drawn under the agent's banner, and cancelling sends nothing (D165).
+    let call = agent.submit(
+        &format!(r#"pay(payees=["{STRANGER}"], amounts=["0.01"])"#),
+        &format!("send 0.01 eth to {STRANGER}"),
+    );
+    w.pump_until("the engine's question", |a| {
+        a.modal.is_some() || a.ask.is_some()
+    });
+    if w.app.modal.is_none() {
+        // The pipeline's usual check about the address: the user says yes.
+        w.app.ask_key(KeyCode::Char('y'));
+        w.pump_until("the engine's question", |a| a.modal.is_some());
+    }
+    assert!(
+        matches!(w.engine_prompt(), Some(Prompt::Password { reason, .. })
+            if reason == policy_engine::daemon::pay::AGENT_REASON),
+        "{:?}",
+        w.engine_prompt()
+    );
+    assert!(w.app.agent.is_some(), "drawn with the agent's banner");
+    w.app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+    let (_agent, r) = w.finish(call);
+    assert_eq!(r["outcome"], "cancelled", "{r}");
     assert_eq!(wei(&chain.url, STRANGER), stranger);
 
     // 4. Another agent (another process, another key), and the user says no: it is refused,

@@ -433,7 +433,9 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     let meta = std::mem::take(&mut parsed.meta);
     c.decided_at = None;
     c.runs.push(run.clone());
+    c.from_agent = from_agent(&meta);
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
+    c.from_agent = false;
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     let kept: &[(u16, String)] = if out.is_ok() { &meta } else { &[] };
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
@@ -442,6 +444,13 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         eprintln!("request {re}: could not record its outcome: {e:#}");
     }
     out
+}
+
+/// Whether meta 102 says an external agent made the request (D165). The engine acts on no
+/// other meta: this one only ever adds a password, so a client that leaves it out gains
+/// nothing it couldn't do from the wallet itself.
+fn from_agent(meta: &[(u16, String)]) -> bool {
+    meta.iter().any(|(id, v)| *id == 102 && v == "agent")
 }
 
 /// A request runs within `STALE_AFTER` of the prompt that made it, and not from the future.
@@ -570,6 +579,7 @@ fn refresh_chain(ctx: &Ctx) {
     }
     let now = store::now();
     if ctx.net.name != "ephemery"
+        || !indexer::enabled()
         || data.payers.is_empty()
         || now < SYNC_FAILED_AT.load(Ordering::Relaxed) + SYNC_RETRY_SECS
         || SYNCING.swap(true, Ordering::AcqRel)

@@ -37,7 +37,8 @@ pub const MAX_META_TOTAL: usize = 32 * 1024;
 pub const MAX_META_LIST: usize = 16;
 
 /// The envelope (`intent`, `requested_at`, `meta`), then the intent's strict parse on what
-/// is left. `meta` is checked for shape only: the engine stores it and never acts on it.
+/// is left. `meta` is checked for shape only: the engine stores it and acts on one entry,
+/// meta 102 `agent`, which only adds the policy password to an agent's risky requests (D165).
 pub fn parse_full(json: &str) -> Result<Parsed> {
     let mut v: serde_json::Value =
         serde_json::from_str(json).context("not a single JSON object")?;

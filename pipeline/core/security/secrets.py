@@ -120,8 +120,27 @@ def hint(text: str) -> str:
     return RPC_HINT if _URL.search(text) else ""
 
 
+# A URL's credentials live in its userinfo, path or query (`https://eth-sepolia.g.alchemy.com/v2/<key>`,
+# `https://user:pass@host`, `?apikey=`): logs keep the scheme and host only (security audit M4).
+_URL_PARTS = re.compile(r"\b((?:https?|wss?)://)(?:[^\s/@?#]*@)?([^\s/?#]+)([/?#][^\s\"'<>]*)?", re.IGNORECASE)
+
+
+def _url_host(m: re.Match) -> str:
+    rest = m.group(3) or ""
+    return f"{m.group(1)}{m.group(2)}" + ("/…" if rest.strip("/") else rest)
+
+
+def redact_credentials(text: str) -> str:
+    """Hide credentials but keep ordinary values (hashes, addresses) readable: API tokens,
+    password phrases, and the userinfo, path and query of every URL. For dev traces."""
+    text = _URL_PARTS.sub(_url_host, text)
+    text = _EXTRA_TOKENS.sub("<redacted-token>", text)
+    return _PASSWORD_PHRASE.sub("<redacted-password>", text)
+
+
 def redact(text: str) -> str:
     """Replace secret-shaped spans for logs. Coarser than scan(): it errs towards hiding."""
+    text = redact_credentials(text)
     text = _HEX64.sub("<redacted-hex64>", text)
     text = _XPRV.sub("<redacted-xprv>", text)
     text = _EXTRA_TOKENS.sub("<redacted-token>", text)

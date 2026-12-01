@@ -110,3 +110,41 @@ def test_log_filter_redacts_secrets_and_addresses():
     RedactingFilter().filter(rec)
     msg = rec.getMessage()
     assert "4c0883" not in msg and ADDR not in msg
+
+
+@pytest.mark.regression("pipeline D84")
+def test_traces_and_logs_hide_model_keys_keyed_urls_and_tracebacks():
+    # Security audit M4 (pentest DR-LOG-1, -2, -3).
+    import logging as std_logging
+
+    from pipeline.core.security import logging as safe_logging
+    from pipeline.devtools.flowtrace.plain import plain
+
+    out = plain({"config": {"remote": {"openrouter": {"key": "sk-or-v1-" + "a" * 40, "url": "https://openrouter.ai/api/v1"}}},
+                 "text": "/rpc add https://eth-sepolia.g.alchemy.com/v2/ABCDEFGHIJKLMNOPQRSTUV now",
+                 "tx": "0x" + "ab" * 32})
+    flat = repr(out)
+    assert "sk-or-v1" not in flat and "ABCDEFGHIJKLMNOPQRSTUV" not in flat, flat
+    assert "eth-sepolia.g.alchemy.com" in flat, "the host stays readable"
+    assert "ab" * 32 in flat, "hashes stay readable in traces"
+
+    record = std_logging.LogRecord("pipeline", std_logging.ERROR, __file__, 1, "failed", None, None)
+    try:
+        raise RuntimeError("calling https://u:p@rpc.example/v2/SECRETSECRETSECRET1234")
+    except RuntimeError:
+        import sys
+        record.exc_info = sys.exc_info()
+    safe_logging.RedactingFilter().filter(record)
+    assert record.exc_info is None and "RuntimeError" in record.msg
+    assert "SECRETSECRET" not in record.msg and "u:p@" not in record.msg, record.msg
+
+
+@pytest.mark.regression("pipeline D84")
+def test_cloud_masker_hides_ens_names_and_tags_and_maps_them_back():
+    # Security audit M7 (pentest DR-PRIV-1).
+    m = CloudMasker(payee_names=["alice"], tag_names=["rent"])
+    text = m.mask("pay alice 1 eth for rent and 0.1 to bob.vitalik.eth, mail me at x@y.com")
+    for leaked in ("alice", "rent", "vitalik", "x@y.com"):
+        assert leaked not in text, text
+    assert "<ENS_1>" in text and "<TAG_1>" in text
+    assert m.unmask_obj({"payees": ["<ENS_1>"], "tag": "<TAG_1>"}) == {"payees": ["bob.vitalik.eth"], "tag": "rent"}

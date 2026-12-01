@@ -1138,3 +1138,69 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 ### D163. The extension's stand-in pipeline `mock_pipeline.py` is removed (`MVP-testing`) (2026-11-30)
 
 - `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.
+
+### D164. The daemon builds every type 2 transaction itself; `cast mktx` must print the same bytes (`MVP-security`) (2026-12-01)
+
+- **Problem:** the pentest's F-SIGN-1 (`security-audit/findings/S08-S09-signing-contracts.md`, security audit H2). `cast` is found on PATH, `cast::mktx_call` only checked that its output started with `0x02`, and `sign::check` compared the signed bytes with `cast`'s unsigned bytes. A replaced `cast` (any program running as the user in demo mode, or one copied by the installer into `/usr/local/bin`) could change the recipient behind a correct card, or have the key sign for chain 1. INADEQUACIES 7 said this could not happen.
+- **Choice:** `sign::unsigned_1559` encodes the unsigned EIP-1559 transaction from the engine's own fields (chain ID of the pinned network, nonce, tip, max fee, gas, `to` or a creation, value, calldata, empty access list), as `unsigned_7702` already did for type 4. `cast::mktx_call` still runs `cast mktx --raw-unsigned` and accepts its output only when it is byte for byte that encoding (case aside), then returns the engine's bytes; a difference is refused before any card's password is used. Every type 2 the daemon signs (payments, batches, BatchPayer deploys, mandates, deposits, executor runs, cancels) goes through `mktx_call`; speed-ups re-price an already-checked transaction (`sign::repriced`).
+- **Why keep calling `cast`:** the comparison doubles as a check that the encoding is right for every shape the daemon sends, on every Foundry version, and drops nothing if they ever disagree (the request fails, nothing is signed). Calling `cast` by absolute path was not needed for this guarantee; a replaced `cast` can still lie about reads (nonce, balance, gas price, receipts) and can keep a signed testnet transaction instead of publishing it (INADEQUACIES 7).
+- **Tests:** `sign::tests::unsigned_1559_matches_cast_mktx` (vectors from Foundry 1.5 for a transfer, a call and a creation) and `engine/tests/fake_cast.rs` (an honest wrapper passes; one that swaps the recipient and one that switches to chain 1 are refused).
+
+### D165. External agents' requests are marked by the wallet, labelled on every prompt, and need the policy password for unsaved addresses and schedules (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit H1, pipeline INADEQUACIES 35, issue I49. An agent writes both the script and `user_text`, so an agent steered by a prompt injection (a README, an issue, a tool result) can ground any address in the gate. The only checks left were the approval card and the keystore password, and the card didn't say the request came from an agent; meta 102 `agent` was written by the pipeline child, not the wallet.
+- **Choice:**
+  - **The wallet marks agent requests itself.** While an agent's plan runs, `App::stamp` sets meta 102 `agent` and 101 `mcp:<name>` over whatever the child wrote.
+  - **Every engine prompt says so.** While an agent's plan runs, every prompt the wallet draws (card, confirm, password) opens with a yellow "REQUESTED BY AN EXTERNAL AGENT, NOT TYPED HERE" line, the agent's name and key fingerprint, and the words it claims the user typed (one line, URLs cut to their host, at most 160 characters).
+  - **The engine acts on meta 102 `agent`.** It is the one meta entry the engine acts on, and it can only add a step. For such a request, `pay` to an address that isn't a saved payee, and every `recurring` schedule, ask for the policy password before the card (reason `pay::AGENT_REASON`, the addresses listed; the pay prompt carries the card's summary). A saved payee is paid on the card alone, as when typed.
+- **Why the policy password and not a confirm:** a yes/no is what a hurried user gives a card; the policy password is the second secret the engine already uses for anything that adds trust (D69), and an unsaved address or a lasting pull is exactly that. A client that leaves meta 102 out gains nothing: it reaches the engine through the wallet only, and the wallet sets it.
+- **Not done (I49 stays open for it):** a named `origin` field in the engine's card (a shared `types.rs` and proto change) and a Cedar rule with lower caps for agents. Pairing still trusts any process of the user that connects to the agent socket (the prompt shows its pid and parent).
+- **Tests:** `pay::tests::agent_plans_need_the_password_for_strangers_and_schedules`, `engine/tests/daemon.rs` `agent_plans`, `wallet` `an_agents_requests_are_marked_by_the_wallet_and_its_prompts_say_so`.
+
+### D166. The pipeline child can't create Unix sockets; setgid mode needs Landlock ABI 4; dev mode won't run unsandboxed unless asked (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit M1 and M2 (pentest DR-SBX-1, DR-SBX-2). In dev mode the user is in `pe-clients` and a process can't drop a supplementary group, so the sandboxed child keeps access to `engine.sock`; Landlock below ABI 9 doesn't stop a `connect()` to a socket file, so a compromised child (a reader bug, Chromium on a hostile page) could open the socket and answer confirm-only prompts itself. `--require` accepted a partly enforced ruleset, so setgid mode ran with no port limit on ABI 1-3. On a kernel without Landlock, dev mode only warned.
+- **Choice:**
+  - `wallet --sandbox-exec` installs a seccomp filter after Landlock: `socket(2)` with `AF_UNIX` fails with `EACCES`; `socketpair(2)` and every other family still work; syscalls of another ABI (i386, x32) fail with `ENOSYS`. It applies in both modes and on every kernel. Nothing in the child needs a Unix socket (it talks to the front end on stdio and to models over TCP; NSS and D-Bus lookups fail over).
+  - `--require` (setgid mode) refuses below Landlock ABI 4 (Linux 6.7), the first that limits TCP ports, and the launcher checks the same before starting the child.
+  - Dev mode on a kernel without Landlock refuses to start the child unless `WALLET_ALLOW_UNSANDBOXED=1`.
+- **Not done:** the filter can't tell `engine.sock` from other Unix sockets, so it blocks all; Chromium still runs with its own sandbox off (Playwright's default) inside the child's.
+- **Tests:** `wallet/tests/sandbox.rs` `a_sandboxed_child_cant_open_unix_sockets`.
+
+### D167. The wrong-password backoff fails closed (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit M9 (pentest DR-ENG-1): `tries.json` that couldn't be read or parsed loaded as no wrong guesses, so breaking the file reset the backoff.
+- **Choice:** a missing file is still no guesses. A file that can't be read refuses every password (`locked`) until it can. A corrupt one is moved to `tries.corrupt` and replaced by a full wait (900 s) for both kinds. **Test:** `tries::tests::a_broken_tries_file_fails_closed`.
+
+### D168. No chain indexer unless the user chooses one (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit M3 and INADEQUACIES 78: the hosted indexer (`rpc.tanishq.fyi`, behind a token the team holds) was the default, so every history, `insight` and `activity` read on Ephemery sent the user's wallet addresses to it. The FAQ caps User Control at 5/20 when the core flow relies on a provider the team runs.
+- **Choice:** `indexer::enabled()` is true only with `POLICY_INDEXER_URL` or `POLICY_INDEXER_GRAPHQL_URL` set (the user's own, for example `http://127.0.0.1:9301` on the indexer's host), or `POLICY_INDEXER=default` (the hosted one, by name). Otherwise `refresh_chain` does nothing and `activity` answers `indexer_unavailable` with how to turn it on. Sending, caps, signing and the engine's own history never used it.
+
+### D169. Both front ends write the request's time and prompt themselves (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit M6 (pentest DR-STDIO-3, B-L13-1). The TUI kept a `requested_at` and meta 105 the pipeline child set (D91 "never overwritten"), and `wallet-host` passed the CaMeL child's requests on with the child's envelope. The record of what the user asked and when was partly written by the untrusted component.
+- **Choice:** the TUI sets `requested_at` (when the user sent the prompt) and meta 105 (the prompt) over the child's; meta 102 and 200-202 stay the child's where set (102 `agent` is the wallet's since D165). `wallet-host` sets `requested_at` (when the turn was sent), meta 102 `extension` and 105 (the turn's text) on every released request and keeps the pipeline's other meta. Supersedes D91's "a field already set is never overwritten" for those two. **Tests:** `stamping_fills_only_what_is_missing`, `bridge/tests/native_camel.rs`.
+
+### D170. Agent socket: `/agent on` ends the quiet period, name codes are hidden, the fallback path is in the home directory (`MVP-security`) (2026-12-01)
+
+- **Problems (security audit, low):** any program of the user's could draw three refusals and keep the user's own agent out for ten minutes; an agent heard `unknown_payee` with no card shown, so it could probe which names are saved; without `XDG_RUNTIME_DIR` the socket went in the shared temp directory, where another local user could create `ef-wallet-<uid>` first.
+- **Choice:** `/agent on` clears the pause, the quiet period and the refusal count. `unknown_payee`, `unknown_payer`, `payee_retiring` and `duplicate_payee` reach an agent as `refused` (the user still sees the reason in the wallet). The fallback path is `$HOME/.local/state/ef-wallet/agent.sock`, then the temp directory, in both `agent.rs` and `pipeline/mcp/inbox.py`. **Test:** `agent::tests::name_codes_are_hidden_and_agent_on_ends_the_quiet`.
+
+### D171. A message that starts with pasted text never runs a wallet command (`MVP-security`) (2026-12-01)
+
+- **Problem:** pentest DR-TUI-1: a paste is drawn as `¶`, and `enter` matched the joined text against local commands, so a pasted `safety easy` or `/…` ran unseen. **Choice:** when the first non-blank segment is a paste, the message goes to the assistant as words (after the prompt guard). **Test:** `a_pasted_command_is_never_run`.
+
+### D172. The resume card says what a resume really skips (`MVP-security`) (2026-12-01)
+
+- **Problem:** pentest B-L4-1: the contracts count paid cycles as a prefix, so a resume without `pay_missed` skips every cycle due before today that wasn't collected, including ones due before the pause; the card said only the paused period was skipped. **Choice:** the card now says so and points at keeping missed payments. **Not done:** the contract change that would skip only the paused span (store the pause day).
+
+### D173. The root installer runs only a root-owned `uv`, keeps the lockfile's hashes, and asks before installing binaries from the user's account (`MVP-security`) (2026-12-01)
+
+- **Problem:** security audit M8 (pentest DR-SUP-1, DR-SUP-2): setgid mode ran `uv` from the user's home as root, exported requirements without hashes from two indexes, and copied `policy-engine`, `wallet` and `cast` from user-writable paths into root-owned locations.
+- **Choice:** in setgid mode `uv` must be owned by root and not group- or other-writable, else the script stops and says how to install it system-wide. The export keeps hashes and `uv pip install --require-hashes` installs it; the app itself goes in with `--no-deps`. Before installing, the script refuses group- or other-writable binaries, prints the SHA-256 of `policy-engine`, `wallet` and `cast`, and asks. **Not done:** building the binaries in a root-owned tree (what the user built is still what is installed).
+
+### D174. The extension keeps fewer secrets on disk and no longer says "nothing was sent" after a drop (`MVP-security`) (2026-12-01)
+
+- **Problems (pentest DR-EXT-1, -2, -3):** the prompt history in `localStorage` kept RPC URLs with their API keys; saved chats stored whole engine answers (balances, addresses, history and SQL rows); a disconnect with an approval open said "Nothing was sent" even if the payment had gone out.
+- **Choice:** history entries keep `scheme://host` of a URL, also for entries saved before. A saved chat keeps an answer's outcome and only `txs`, `steps` and a rate's fields; read results stay in memory for the session. The disconnect notice says the payment may have gone out and to check History. **Test:** `extension/tests/background.test.js`.

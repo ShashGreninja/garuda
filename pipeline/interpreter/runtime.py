@@ -40,7 +40,7 @@ from ..catalog.spec import CONDITION_ARGS, INTENTS, TOOLS
 from ..core.doc_contract import RELIABILITY, LineTag, worst
 from ..core.errors import PipelineError
 from .schema_types import SchemaSpec
-from .values import (CONFIG, TOOL, UNTRUSTED, DocRef, Pick, Record, RecordChoice, ScriptError, Tracked, project,
+from .values import (CONFIG, TOOL, UNTRUSTED, DocRef, DocRows, Pick, Record, RecordChoice, ScriptError, Tracked, project,
                      to_wire)
 
 MAX_SCRIPT_CHARS = 6000
@@ -269,8 +269,9 @@ class Interpreter:
             return self._index(self._expr(node.value), self._expr(node.slice), line)
         if isinstance(node, ast.ListComp):
             gen = node.generators[0]
-            out = []
-            for item in self._iterable(self._expr(gen.iter), line):
+            source = self._expr(gen.iter)
+            out = DocRows() if _is_untrusted(source) else []
+            for item in self._iterable(source, line):
                 self.vars[gen.target.id] = item
                 if all(self._truth(self._expr(c), line) for c in gen.ifs):
                     out.append(self._expr(node.elt))
@@ -306,6 +307,9 @@ class Interpreter:
         if isinstance(value, (Pick, Record, RecordChoice, DocRef)):
             raise ScriptError("the program may not branch on document content", line)
         if isinstance(value, (list, dict)):
+            # Whether a document's list is empty is document content too (security audit H4).
+            if _is_untrusted(value):
+                raise ScriptError("the program may not branch on document content", line)
             return bool(value)
         raise ScriptError("can't test that value", line)  # pragma: no cover
 
@@ -364,6 +368,10 @@ class Interpreter:
         if name == "len":
             if len(args) != 1 or kwargs or not isinstance(args[0], list):
                 raise ScriptError("len() takes one list", line)
+            # How many records a document holds is document content: the count keeps the
+            # list's trust, so it can't choose a branch or fill a field as if typed (H4).
+            if _is_untrusted(args[0]):
+                return Tracked(len(args[0]), UNTRUSTED, "the number of records in a document", True)
             return Tracked(len(args[0]))
         if name in INTENTS:
             if args:
@@ -459,9 +467,7 @@ class Interpreter:
         records = [Record({k: tracked(r, k, v) for k, v in r.items()}, source, doc.handle, doc.tainted)
                    for r in rows]
         if spec.many:
-            if len(records) > MAX_LOOP:
-                records = records[:MAX_LOOP]
-            return records
+            return DocRows(records[:MAX_LOOP])
         if len(records) == 1:
             return records[0]
         group = f"g{len(self.groups) + 1}"
@@ -582,8 +588,12 @@ def _amount_text(value):
 def _is_untrusted(v) -> bool:
     if isinstance(v, Tracked):
         return v.untrusted
+    if isinstance(v, DocRows):
+        return True
     if isinstance(v, list):
         return any(_is_untrusted(x) for x in v)
+    if isinstance(v, dict):
+        return any(_is_untrusted(x) for x in v.values())
     return isinstance(v, (Pick, Record, RecordChoice, DocRef))
 
 

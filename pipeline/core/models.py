@@ -195,7 +195,7 @@ class ModelGateway(PhaseEmitter):
         if remote and not cloud_allowed:
             raise _Failed("remote models aren't allowed for this call")
         s = self.settings
-        if not remote and s.local_probe and not config.ollama_has(s.local_host, ref.model):
+        if not remote and s.local_probe and not config.ollama_has(s.local_host, ref.model, digest=s.local_digest):
             raise _Failed(f"Ollama isn't running or {ref.model} isn't pulled")
         mask = (masker or CloudMasker()) if remote else None
         sys_text = system + SCHEMA_INSTRUCTION + json.dumps(schema, separators=(",", ":"))

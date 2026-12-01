@@ -22,6 +22,11 @@ from dataclasses import dataclass, field
 LITERAL, CONFIG, TOOL, UNTRUSTED = "literal", "config", "tool", "untrusted"
 
 
+class DocRows(list):
+    """The records a `many` extraction found, or a list built from them. Even empty, it is
+    document content: how many there are must not choose a branch (security audit H4)."""
+
+
 @dataclass(frozen=True)
 class Tracked:
     value: object
@@ -147,5 +152,5 @@ def leaves(wire, path: str = ""):
             yield from leaves(v, f"{path}.{k}" if path else k)
 
 
-__all__ = ["CONFIG", "DocRef", "LEAF_KEYS", "is_leaf", "LITERAL", "Pick", "Record", "RecordChoice", "ScriptError", "TOOL", "Tracked",
+__all__ = ["CONFIG", "DocRef", "DocRows", "LEAF_KEYS", "is_leaf", "LITERAL", "Pick", "Record", "RecordChoice", "ScriptError", "TOOL", "Tracked",
            "UNTRUSTED", "leaf", "leaves", "project", "to_wire"]

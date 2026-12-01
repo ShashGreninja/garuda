@@ -102,3 +102,16 @@ test("history sends user and assistant turns only, without errors", () => {
     );
     assert.deepEqual(JSON.parse(JSON.stringify(c.history())), [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }]);
 });
+
+// regression: D174
+test("a saved chat keeps an answer's outcome and drawn fields, not read results", () => {
+    const c = worker();
+    const done = { t: "host", m: { type: "done", re: "r1", ok: true, code: "ok", message: "",
+        data: { wallets: [{ name: "savings", address: "0xabc", balance: "1" }], rows: [[1]], txs: [{ tx_hash: "0x1" }] } } };
+    const kept = c.storedEvent(done);
+    assert.deepEqual(Object.keys(kept.m.data), ["txs"]);
+    assert.equal(kept.m.code, "ok");
+    assert.equal(done.m.data.wallets.length, 1, "the live event is untouched");
+    const user = { t: "user", text: "hi" };
+    assert.equal(c.storedEvent(user), user);
+});

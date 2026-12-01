@@ -72,11 +72,7 @@
     },
     "every": {
       "items": {
-        "enum": [
-          "day",
-          "week",
-          "month"
-        ],
+        "pattern": "^(day|week|month|[1-9][0-9]{0,4}d|[1-9][0-9]{0,3}m)$",
         "type": "string"
       },
       "maxItems": 100,

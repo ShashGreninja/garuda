@@ -54,12 +54,29 @@ impl std::error::Error for RpcError {}
 /// The indexer backend `POLICY_INDEXER_API` names: `jsonrpc` (the default, [`Indexer`]) or
 /// `graphql` ([`super::graphql::GraphQl`]).
 pub fn connect() -> Result<Box<dyn Source>> {
+    if !enabled() {
+        bail!(
+            "no chain indexer is set: point POLICY_INDEXER_URL at your own (http://127.0.0.1:9301 on its host), or set POLICY_INDEXER=default for the team's hosted one"
+        );
+    }
     let api = std::env::var("POLICY_INDEXER_API").unwrap_or_default();
     match api.trim().to_ascii_lowercase().as_str() {
         "" | "jsonrpc" | "json-rpc" => Ok(Box::new(Indexer::from_env()?)),
         "graphql" => Ok(Box::new(super::graphql::GraphQl::from_env()?)),
         other => bail!("POLICY_INDEXER_API is {other:?}: use jsonrpc or graphql"),
     }
+}
+
+/// Whether the user chose an indexer: their own URL (`POLICY_INDEXER_URL`,
+/// `POLICY_INDEXER_GRAPHQL_URL`) or, by name, the hosted default (`POLICY_INDEXER=default`).
+/// Off otherwise (security audit M3): the hosted one learns every wallet address on each sync
+/// (INADEQUACIES 78), and sending, caps and signing never need it.
+pub fn enabled() -> bool {
+    let set = |n: &str| std::env::var(n).is_ok_and(|v| !v.trim().is_empty());
+    set("POLICY_INDEXER_URL")
+        || set("POLICY_INDEXER_GRAPHQL_URL")
+        || std::env::var("POLICY_INDEXER")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "default" | "on"))
 }
 
 /// The HTTPS side both backends share: the URL, the access token and `curl`.

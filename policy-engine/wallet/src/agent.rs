@@ -128,6 +128,14 @@ impl Agents {
         }
     }
 
+    /// `/agent on`: plans run again and the quiet period ends, so a program that drew three
+    /// refusals can't keep the user's own agent out for ten minutes (security audit, low).
+    pub(crate) fn resume(&mut self) {
+        self.paused = false;
+        self.quiet_until = None;
+        self.refusals.clear();
+    }
+
     /// The user said no to this key. True when this refusal starts a quiet period.
     pub(crate) fn refuse(&mut self, id: &Identity, now: Instant) -> bool {
         self.refused.push(id.key.clone());
@@ -326,7 +334,10 @@ fn uid() -> u32 {
 }
 
 /// `--agent-socket`, else `$PIPELINE_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`,
-/// else `<tempdir>/ef-wallet-<uid>/agent.sock` (the rule `pipeline/mcp/inbox.py` uses).
+/// else `$HOME/.local/state/ef-wallet/agent.sock`, else `<tempdir>/ef-wallet-<uid>/agent.sock`
+/// (the rule `pipeline/mcp/inbox.py` uses). The home directory comes before the shared temp
+/// directory, where another local user could create `ef-wallet-<uid>` first and keep the
+/// socket from starting (D170).
 pub(crate) fn socket_path(arg: Option<PathBuf>) -> PathBuf {
     if let Some(p) = arg {
         return p;
@@ -336,6 +347,9 @@ pub(crate) fn socket_path(arg: Option<PathBuf>) -> PathBuf {
     }
     if let Some(base) = std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
         return PathBuf::from(base).join("ef-wallet").join("agent.sock");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|p| !p.is_empty()) {
+        return PathBuf::from(home).join(".local/state/ef-wallet/agent.sock");
     }
     std::env::temp_dir()
         .join(format!("ef-wallet-{}", uid()))
@@ -544,6 +558,13 @@ fn has_control(s: &str) -> bool {
 /// Reads answer without a card, so their codes would tell the agent about the user's data
 /// (a payee that isn't saved, reads switched off): the agent hears `done` for every read.
 const READS: &[&str] = &["status", "history", "activity", "rate", "insight"];
+/// Engine codes an agent hears only as `refused`: they would tell it which names exist.
+const HIDDEN: &[&str] = &[
+    "unknown_payee",
+    "unknown_payer",
+    "payee_retiring",
+    "duplicate_payee",
+];
 
 /// What the agent hears for a pipeline error: the code and a fixed sentence, never the
 /// pipeline's own message, which can quote names, amounts or what a document said.
@@ -645,10 +666,15 @@ pub(crate) fn clean(results: &[Value]) -> Vec<Value> {
         .take(32)
         .map(|r| {
             let intent = word(r["intent"].as_str().unwrap_or(""));
+            let code = word(r["code"].as_str().unwrap_or(""));
             let code = if READS.contains(&intent.as_str()) {
                 "done".to_string()
+            } else if HIDDEN.contains(&code.as_str()) {
+                // Which names the user saved is the user's: an agent probing names would learn
+                // it from `unknown_payee`, with no card shown (security audit, low).
+                "refused".to_string()
             } else {
-                word(r["code"].as_str().unwrap_or(""))
+                code
             };
             json!({"intent": intent, "code": code})
         })
@@ -1038,5 +1064,34 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(listen(&dir.join("a.sock"), |_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent hears `refused` for codes that would tell it which names the user saved, and
+    /// `/agent on` ends a quiet period three refusals started (security audit, low).
+    // regression: D170
+    #[test]
+    fn name_codes_are_hidden_and_agent_on_ends_the_quiet() {
+        let got = clean(&[
+            json!({"intent": "pay", "code": "unknown_payee"}),
+            json!({"intent": "pay", "code": "declined"}),
+            json!({"intent": "status", "code": "unknown_payer"}),
+        ]);
+        assert_eq!(
+            got,
+            vec![
+                json!({"intent": "pay", "code": "refused"}),
+                json!({"intent": "pay", "code": "declined"}),
+                json!({"intent": "status", "code": "done"}),
+            ]
+        );
+        let mut a = Agents::default();
+        let now = Instant::now();
+        for k in ["aa", "bb", "cc"] {
+            a.refuse(&id("x", &k.repeat(32)), now);
+        }
+        let fresh = id("y", &"dd".repeat(32));
+        assert_eq!(a.verdict(&fresh, now), Verdict::Quiet);
+        a.resume();
+        assert_eq!(a.verdict(&fresh, now), Verdict::Ask);
     }
 }

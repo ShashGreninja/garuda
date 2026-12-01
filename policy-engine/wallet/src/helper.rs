@@ -106,9 +106,10 @@ impl Launch {
             ),
             Mode::Setgid => {
                 let i = Path::new(INSTALL);
-                if landlock_abi() < 1 {
+                if landlock_abi() < MIN_REQUIRED_ABI {
                     bail!(
-                        "this kernel has no Landlock, and setgid mode runs the pipeline only inside it"
+                        "this kernel's Landlock (ABI {}) can't limit the network, and setgid mode runs the pipeline only inside it (ABI {MIN_REQUIRED_ABI}, Linux 6.7, or later)",
+                        landlock_abi()
                     );
                 }
                 let python = i.join("venv/bin/python");
@@ -144,6 +145,16 @@ impl Launch {
                     Mode::Setgid.install_hint()
                 ),
             });
+        }
+        // Without Landlock the child could read every file the user can (keystores included)
+        // and reach any port: refuse unless the user says so (security audit, low: no sandbox).
+        if self.mode == Mode::Dev
+            && landlock_abi() < 1
+            && std::env::var("WALLET_ALLOW_UNSANDBOXED").as_deref() != Ok("1")
+        {
+            bail!(
+                "this kernel has no Landlock, so the pipeline would run without its sandbox; set WALLET_ALLOW_UNSANDBOXED=1 to run it anyway"
+            );
         }
         let mut ro: Vec<PathBuf> = [
             "/usr",
@@ -302,7 +313,97 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
         }
         eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
     }
+    // A partly enforced ruleset can leave out the network rules (ABI 1-3): setgid mode then
+    // ran with no port limit at all (security audit M2, pentest DR-SBX-2).
+    if require && landlock_abi() < MIN_REQUIRED_ABI {
+        bail!(
+            "this kernel's Landlock (ABI {}) can't limit the network; setgid mode needs ABI {MIN_REQUIRED_ABI} (Linux 6.7) or later",
+            landlock_abi()
+        );
+    }
+    deny_unix_sockets()?;
     Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
+}
+
+/// The Landlock ABI setgid mode needs: 4 is the first that limits TCP ports.
+pub const MIN_REQUIRED_ABI: i64 = 4;
+
+/// A classic BPF instruction, as `struct sock_filter`.
+#[repr(C)]
+struct Filter {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+}
+
+/// `struct sock_fprog`.
+#[repr(C)]
+struct Program {
+    len: u16,
+    filter: *const Filter,
+}
+
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH: u32 = 0xC000_003E;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH: u32 = 0xC000_00B7;
+
+/// The pipeline child may not create Unix-domain sockets (security audit M1, pentest
+/// DR-SBX-1). Landlock below ABI 9 doesn't stop a `connect()` to a socket file, and in dev
+/// mode the child keeps the `pe-clients` group (a process can't drop a supplementary group),
+/// so it could open `engine.sock` and answer the engine's confirm prompts itself. `socket(2)`
+/// with `AF_UNIX` now fails with `EACCES`; `socketpair(2)` (pipes between its own threads and
+/// children) still works, and so does every other family. Syscalls of another ABI (i386, x32)
+/// fail with `ENOSYS`, so the filter can't be stepped around.
+fn deny_unix_sockets() -> Result<()> {
+    const LD_W_ABS: u16 = 0x20; // BPF_LD (0) | BPF_W (0) | BPF_ABS
+    const JEQ_K: u16 = 0x05 | 0x10; // BPF_JMP | BPF_JEQ | BPF_K
+    const JGE_K: u16 = 0x05 | 0x30; // BPF_JMP | BPF_JGE | BPF_K
+    const RET_K: u16 = 0x06; // BPF_RET | BPF_K
+    const ALLOW: u32 = 0x7fff_0000; // SECCOMP_RET_ALLOW
+    const ERRNO: u32 = 0x0005_0000; // SECCOMP_RET_ERRNO
+    const X32_BIT: u32 = 0x4000_0000;
+    let f = |code, k, jt, jf| Filter { code, jt, jf, k };
+    // seccomp_data: nr at 0, arch at 4, args[0] at 16 (its low 32 bits: little-endian).
+    let prog = [
+        f(LD_W_ABS, 4, 0, 0),
+        f(JEQ_K, AUDIT_ARCH, 1, 0),
+        f(RET_K, ERRNO | libc::ENOSYS as u32, 0, 0),
+        f(LD_W_ABS, 0, 0, 0),
+        f(JGE_K, X32_BIT, 3, 0),
+        f(JEQ_K, libc::SYS_socket as u32, 0, 3),
+        f(LD_W_ABS, 16, 0, 0),
+        f(JEQ_K, libc::AF_UNIX as u32, 0, 1),
+        f(RET_K, ERRNO | libc::EACCES as u32, 0, 0),
+        f(RET_K, ALLOW, 0, 0),
+    ];
+    let fprog = Program {
+        len: prog.len() as u16,
+        filter: prog.as_ptr(),
+    };
+    // SAFETY: prctl with valid arguments; `fprog` and `prog` outlive the call, and the kernel
+    // copies the program. No new privileges is already set by Landlock's `restrict_self`; set
+    // again here so the filter installs on a kernel without Landlock too.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+            bail!("no_new_privs: {}", std::io::Error::last_os_error());
+        }
+        if libc::prctl(
+            libc::PR_SET_SECCOMP,
+            2, // SECCOMP_MODE_FILTER
+            &fprog as *const Program,
+            0,
+            0,
+        ) != 0
+        {
+            bail!(
+                "installing the socket filter: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The private `0700` directory of one wallet run: the child's `TMPDIR`, attached files and

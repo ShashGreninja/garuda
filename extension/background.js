@@ -64,10 +64,23 @@ function saveSoon() {
     clearTimeout(saveT);
     saveT = setTimeout(flush, 250);
 }
+/**
+ * What a saved chat keeps of an event (security audit, low: pentest DR-EXT-2). An engine answer
+ * on disk keeps its outcome and only what a reopened chat draws again (sent transactions, a
+ * plan's steps, a rate); read results (balances, history rows, SQL rows, chain rows) stay in
+ * memory for this session only.
+ */
+const KEPT_DATA = ["txs", "steps", "effective_rate", "pair", "fee_tier", "price_impact"];
+function storedEvent(ev) {
+    if (!ev || ev.t !== "host" || !ev.m || ev.m.type !== "done" || !ev.m.data || typeof ev.m.data !== "object") return ev;
+    const data = {};
+    for (const k of KEPT_DATA) if (k in ev.m.data) data[k] = ev.m.data[k];
+    return { ...ev, m: { ...ev.m, data } };
+}
 async function flush() {
     clearTimeout(saveT);
     try {
-        await chrome.storage.local.set({ [S_KEY]: sessions, ["ev_" + sessions.active]: events });
+        await chrome.storage.local.set({ [S_KEY]: sessions, ["ev_" + sessions.active]: events.map(storedEvent) });
     } catch (e) { console.error(e); }
 }
 
@@ -227,7 +240,9 @@ function connect() {
         reads.clear();
         setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
         closeApprove();
-        if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
+        // The engine may have signed and sent before the line dropped, so "nothing was sent"
+        // could be false (security audit, low: pentest DR-EXT-3).
+        if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed while an approval was open. If you had already entered your password, the payment may have gone out: check History before trying again." } });
         setTimeout(connect, 3000);
     });
     setState({ conn: "up", why: "" });

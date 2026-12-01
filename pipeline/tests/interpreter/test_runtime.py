@@ -188,3 +188,26 @@ def test_document_values_carry_their_lines_and_reliability():
     args = r["requests"][0]["args"]
     assert args["payees"][0]["l"] == [3] and args["payees"][0]["r"] == "unreliable_unverified"
     assert args["amounts"][0]["l"] == [4] and args["amounts"][0]["r"] == "verified"
+
+
+@pytest.mark.regression("pipeline D84")
+@pytest.mark.parametrize("cond", ["len(rows) > 1", "rows", "not rows", "[x.payee for x in rows]",
+                                  "len([x.payee for x in rows]) == 0"])
+@pytest.mark.parametrize("records", [[], [{"payee": A1, "amount": "0.5"}, {"payee": A2, "amount": "0.7"}]])
+def test_a_documents_record_count_cant_choose_a_branch(cond, records):
+    # Security audit H4: len() and a list's truthiness used to re-label document content as typed.
+    r = run('d = parse_document("$doc1")\nrows = qllm_extract(d, "rows")\n'
+            f'if {cond}:\n    pay(payees=["alice"], amounts=["0.1"])\nelse:\n    pay(payees=["bob"], amounts=["0.1"])',
+            ROWS, records)
+    assert not r["ok"] and "document" in r["error"]["message"], r
+
+
+@pytest.mark.regression("pipeline D84")
+def test_a_record_count_stays_untrusted_as_a_value():
+    r = run('d = parse_document("$doc1")\nrows = qllm_extract(d, "rows")\n'
+            'history(limit=len(rows))', ROWS, [{"payee": A1, "amount": "0.5"}])
+    if r["ok"]:
+        assert r["requests"][0]["args"]["limit"]["p"] == "untrusted", r
+    # a plain list's length is still the plan's own
+    r = run('history(limit=len(["a", "b"]))')
+    assert r["ok"] and r["requests"][0]["args"]["limit"]["p"] == "literal", r

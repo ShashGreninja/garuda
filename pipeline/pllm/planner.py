@@ -122,7 +122,8 @@ class Planner:
         return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
-        masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees])
+        masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees],
+                             tag_names=ctx.tags + [p["tag"] for p in ctx.payees if p.get("tag")])
         msgs = [*memory, HumanMessage(message)]
         result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), msgs, self.schema, masker=masker)
         try:

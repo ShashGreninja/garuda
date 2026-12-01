@@ -17,7 +17,30 @@ from ..core.security import logging as safe_logging
 from .job import MAX_RESULT_BYTES, real_deps, run_job
 
 
+# The interpreter child's own ceilings (security audit DR-INT-2): address space and CPU time,
+# so a program or a parser can't take the machine's memory or spin forever. The parent's
+# timeout still applies; these hold even if it doesn't fire.
+MAX_ADDRESS_SPACE = 2 << 30
+MAX_CPU_SECONDS = 120
+
+
+def limit_resources() -> None:
+    try:
+        import resource
+    except ImportError:          # not on this OS
+        return
+    for what, cap in ((resource.RLIMIT_AS, MAX_ADDRESS_SPACE), (resource.RLIMIT_CPU, MAX_CPU_SECONDS)):
+        try:
+            soft, hard = resource.getrlimit(what)
+            new = cap if hard == resource.RLIM_INFINITY else min(cap, hard)
+            if soft == resource.RLIM_INFINITY or soft > new:
+                resource.setrlimit(what, (new, hard))
+        except (ValueError, OSError):
+            pass
+
+
 def main() -> int:
+    limit_resources()
     safe_logging.setup()
     import os
     if os.environ.get("FLOWTRACE_CHILD_FILE"):     # the parent runs in dev mode

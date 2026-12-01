@@ -12,6 +12,8 @@ PIPELINE_ALLOW_TRACING=1.
 """
 from __future__ import annotations
 
+import logging
+
 import json
 import os
 import re
@@ -118,6 +120,9 @@ class Settings:
     qllm: RoleModels = _LOCAL
     local_host: str = "http://127.0.0.1:11434"
     local_timeout: float = 60.0
+    # The local model's Ollama digest (sha256 hex, or its first 12+ characters): when set, a model
+    # whose tag now points elsewhere is not used (security audit, low: pentest DR-SUP-3).
+    local_digest: str = ""
     remote: dict[str, Endpoint] = field(default_factory=dict)
     qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
     pllm_num_ctx: int = 16384    # local P-LLM context (tokens): the system prompt and catalog alone are ~7000
@@ -158,7 +163,8 @@ class Settings:
     # Only the old CLI banner (pipeline/__main__.py) reads these two; delete them with it.
     def local_enabled(self) -> bool:
         p = self.pllm.primary
-        return p.backend == "local" and (not self.local_probe or ollama_has(self.local_host, p.model))
+        return p.backend == "local" and (not self.local_probe
+                                         or ollama_has(self.local_host, p.model, digest=self.local_digest))
 
     def cloud_enabled(self, role: str) -> bool:
         rm = self.role(role)
@@ -168,7 +174,7 @@ class Settings:
     def from_config(cls, cfg: dict) -> "Settings":
         """The wallet's `config` object (PIPELINE-STDIO section 5), strictly: unknown keys are refused."""
         _obj(cfg, "config", ("pllm", "qllm"), ("local", "remote", "safety", "default_payer"))
-        local = _obj(cfg.get("local", {}), "local", (), ("host", "timeout"))
+        local = _obj(cfg.get("local", {}), "local", (), ("host", "timeout", "digest"))
         remote_raw = cfg.get("remote", {})
         if not isinstance(remote_raw, dict):
             raise _bad("remote must be an object")
@@ -193,6 +199,7 @@ class Settings:
             qllm=_role(cfg["qllm"], "qllm"),
             local_host=_url(local.get("host", cls.local_host), "local.host", loopback_only=True),
             local_timeout=_timeout(local.get("timeout", 60), "local.timeout"),
+            local_digest=_digest(local.get("digest", "")),
             remote=remote,
             injection_level=safety,
             default_payer=(payer or "").strip().lower() or None,
@@ -232,6 +239,7 @@ class Settings:
             qllm=role("qllm"),
             local_host=e("OLLAMA_HOST") or cls.local_host,
             local_timeout=_float("PIPELINE_LOCAL_TIMEOUT", 60.0),
+            local_digest=_digest(e("PIPELINE_LOCAL_DIGEST") or ""),
             remote={"openrouter": Endpoint(OPENROUTER_BASE_URL, SecretStr(key),
                                            _float("PIPELINE_CLOUD_TIMEOUT", 90.0))} if cloud else {},
             qllm_num_ctx=int(_float("QLLM_NUM_CTX", 16384)),
@@ -304,12 +312,21 @@ def _role(v, role: str) -> RoleModels:
                       v.get("on_fail", "off"))
 
 
-OLLAMA_CACHE: dict[tuple[str, str], tuple[float, bool]] = {}
+log = logging.getLogger("pipeline.config")
+OLLAMA_CACHE: dict[tuple[str, str, str], tuple[float, bool]] = {}
 _OLLAMA_TTL = 60.0
 
 
-def ollama_has(host: str, model: str, timeout: float = 1.5) -> bool:
-    """Is an Ollama server reachable at `host` with `model` pulled?
+def _digest(v: object) -> str:
+    d = v.strip().lower().removeprefix("sha256:") if isinstance(v, str) else None
+    if d is None or (d and not (12 <= len(d) <= 64 and all(c in "0123456789abcdef" for c in d))):
+        raise _bad("local.digest is 12 to 64 hex characters of the model's sha256 digest")
+    return d
+
+
+def ollama_has(host: str, model: str, timeout: float = 1.5, digest: str = "") -> bool:
+    """Is an Ollama server reachable at `host` with `model` pulled (and, with `digest`, is the
+    tag still that exact model)?
 
     Cached per (host, model) for a minute so a missing server costs one short timeout,
     not one per call. The answer is never logged with the host.
@@ -317,7 +334,7 @@ def ollama_has(host: str, model: str, timeout: float = 1.5) -> bool:
     import time
     import urllib.request
 
-    key = (host, model)
+    key = (host, model, digest)
     now = time.monotonic()
     hit = OLLAMA_CACHE.get(key)
     if hit is not None and now - hit[0] < _OLLAMA_TTL:
@@ -326,8 +343,12 @@ def ollama_has(host: str, model: str, timeout: float = 1.5) -> bool:
     try:
         with urllib.request.urlopen(host.rstrip("/") + "/api/tags", timeout=timeout) as resp:  # noqa: S310 - fixed path
             data = json.loads(resp.read(1_000_000) or b"{}")
-        names = {m.get("name", "") for m in data.get("models", []) if isinstance(m, dict)}
-        ok = model in names or f"{model}:latest" in names
+        found = [m for m in data.get("models", []) if isinstance(m, dict)
+                 and m.get("name", "") in (model, f"{model}:latest")]
+        ok = bool(found) and (not digest or any(str(m.get("digest", "")).lower().removeprefix("sha256:")
+                                                .startswith(digest) for m in found))
+        if found and not ok:
+            log.warning("the local model's tag no longer points at the pinned digest; it is not used")
     except Exception:  # noqa: BLE001 - not running, refused, bad JSON: all mean "no local model"
         ok = False
     OLLAMA_CACHE[key] = (now, ok)

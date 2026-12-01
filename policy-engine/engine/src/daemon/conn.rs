@@ -83,6 +83,9 @@ pub struct Conn {
     pub decided_at: Option<u64>,
     /// The `requests.run_id`s the message being answered ran, for its `responses` row (D103).
     pub runs: Vec<String>,
+    /// The request being run came from an external agent: meta 102 is `agent`, which the
+    /// wallet stamps itself on an agent's plans (D165). Its risky parts need the policy password.
+    pub from_agent: bool,
 }
 
 impl Conn {
@@ -100,6 +103,7 @@ impl Conn {
             peer,
             decided_at: None,
             runs: Vec::new(),
+            from_agent: false,
         })
     }
 

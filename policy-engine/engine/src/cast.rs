@@ -474,6 +474,16 @@ pub fn mktx_call(
     tip_wei: U256,
     nonce: u64,
 ) -> Result<String> {
+    let want = crate::daemon::sign::unsigned_1559(&crate::daemon::sign::Eip1559 {
+        chain_id: net.chain_id,
+        nonce,
+        tip: tip_wei,
+        max_fee: max_fee_wei,
+        gas,
+        to,
+        value,
+        data,
+    });
     let data = format!("0x{}", alloy_primitives::hex::encode(data));
     let (from, value, nonce, chain, gas, fee, tip) = (
         from.to_string(),
@@ -519,7 +529,21 @@ pub fn mktx_call(
     if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("cast mktx returned {text:?}, not an unsigned type 2 transaction");
     }
-    Ok(text)
+    same_as_asked(&text, &want)
+}
+
+/// `cast`'s unsigned transaction, accepted only when it is byte for byte the one the engine
+/// built from its own fields (`want`). `cast` is found on PATH, so a replaced binary must not
+/// be able to change the chain, nonce, fees, gas, recipient, value or calldata of what the
+/// user then signs (security audit H2, pentest F-SIGN-1). Returns the engine's own bytes.
+fn same_as_asked(got: &str, want: &str) -> Result<String> {
+    if !got.eq_ignore_ascii_case(want) {
+        bail!(
+            "`cast mktx` built a different transaction from the one the engine asked for \
+             (check which `cast` is on the daemon's PATH); nothing was signed"
+        );
+    }
+    Ok(want.to_string())
 }
 
 /// How many of `who`'s transactions are mined: every nonce below it is used for good.

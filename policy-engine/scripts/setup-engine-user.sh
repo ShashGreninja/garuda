@@ -47,11 +47,32 @@ if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
   echo "setfacl not found: install the acl package (setgid mode limits wallet to $HUMAN with an ACL)" >&2
   exit 1
 fi
+# A file only root can change: owned by root, not group- or other-writable (D173).
+root_owned() { [[ $(stat -Lc '%u' "$1") == 0 ]] && (( ((8#$(stat -Lc '%a' "$1")) & 8#022) == 0 )); }
 UV=
 for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
   if [[ -n $c && -x $c ]]; then UV=$c; break; fi
 done
 [[ -n $UV ]] || { echo "uv not found: install it from https://docs.astral.sh/uv/" >&2; exit 1; }
+# setgid mode runs uv as root: a uv any of your programs could have replaced would run as root
+# (security audit M8, pentest DR-SUP-2). Dev mode runs it as you, below.
+if [[ $MODE == setgid ]] && ! root_owned "$UV"; then
+  echo "setgid mode runs uv as root, and $UV can be changed by your account. Install uv system-wide first," >&2
+  echo "for example: sudo install -o root -g root -m 0755 \"$UV\" /usr/local/bin/uv (check it first)" >&2
+  exit 1
+fi
+# The binaries below come from your account (target/release, Foundry's cast) and become
+# root-owned system files: show what is about to be installed and ask (D173).
+for f in "$BIN/policy-engine" "$BIN/wallet" "$CAST_BIN"; do
+  if (( (8#$(stat -Lc '%a' "$f")) & 8#022 )); then
+    echo "$f is group- or other-writable: refusing to install it as root" >&2
+    exit 1
+  fi
+done
+echo "These files will be installed as root-owned system binaries:"
+sha256sum "$BIN/policy-engine" "$BIN/wallet" "$CAST_BIN"
+read -r -p "Install them? Check the cast hash against Foundry's release if in doubt. [y/N] " BIN_ANSWER
+[[ $BIN_ANSWER =~ ^[Yy]$ ]] || { echo "nothing installed" >&2; exit 1; }
 [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
   { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
 
@@ -89,11 +110,13 @@ install_pipeline() {
   export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
   [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
   if [[ -f $REPO/uv.lock ]]; then
-    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url \
+    # With the lockfile's hashes, so a package of the same name on another index can't be
+    # installed instead (security audit M8, pentest DR-SUP-1).
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --emit-index-url \
       --extra "$TORCH_EXTRA") >"$app/requirements.lock"
-    "$UV" pip install --python "$py" -r "$app/requirements.lock"
+    "$UV" pip install --python "$py" --require-hashes -r "$app/requirements.lock"
   fi
-  "$UV" pip install --python "$py" -e "$app"
+  "$UV" pip install --python "$py" --no-deps -e "$app"
   PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
   INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
   rm -rf "$PIPELINE/.uv-cache"
