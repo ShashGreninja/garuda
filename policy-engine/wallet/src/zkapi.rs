@@ -3,7 +3,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,15 +24,87 @@ pub fn mode_file_name() -> String {
 fn mode_file_for(profile: Option<std::ffi::OsString>) -> String {
     match profile {
         None => MODE_FILE.to_string(),
+        some => profile_file_for("zkapi-mode", some),
+    }
+}
+
+/// `<stem>.json` for the default zkAPI profile, `<stem>-<hash>.json` for one chosen with
+/// `ZKAPI_CLIENTD_CONFIG_DIR`, so each profile keeps its own wallet-side files.
+pub fn profile_file_name(stem: &str) -> String {
+    profile_file_for(
+        stem,
+        std::env::var_os("ZKAPI_CLIENTD_CONFIG_DIR").filter(|v| !v.is_empty()),
+    )
+}
+
+fn profile_file_for(stem: &str, profile: Option<std::ffi::OsString>) -> String {
+    match profile {
+        None => format!("{stem}.json"),
         Some(dir) => {
             use std::os::unix::ffi::OsStrExt;
             // FNV-1a: stable across builds, unlike std's hasher.
             let hash = (dir.as_bytes().iter()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
                 (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
             });
-            format!("zkapi-mode-{hash:016x}.json")
+            format!("{stem}-{hash:016x}.json")
         }
     }
+}
+
+/// Reads a private (0600, not a symlink) JSON file of the wallet config dir. `Ok(None)` when
+/// it doesn't exist.
+pub fn read_private_json(dir: &Path, file: &str) -> Result<Option<Value>, String> {
+    let path = dir.join(file);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("could not inspect {file}: {error}")),
+        Ok(meta) if !meta.is_file() || meta.mode() & 0o077 != 0 => {
+            Err(format!("{file} must be a private regular file"))
+        }
+        Ok(_) => fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .map(Some)
+            .ok_or_else(|| format!("{file} is invalid")),
+    }
+}
+
+/// Writes `value` to `dir/file` atomically with mode 0600, in a private (0700) directory.
+pub fn write_private_json(dir: &Path, file: &str, value: &Value) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|error| format!("could not create wallet config directory: {error}"))?;
+    let metadata = fs::symlink_metadata(dir)
+        .map_err(|error| format!("could not inspect wallet config directory: {error}"))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() || metadata.mode() & 0o077 != 0 {
+        return Err("wallet config directory must be a private real directory".into());
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = dir.join(format!(".{file}.{}.{stamp}.tmp", std::process::id()));
+    let result = (|| {
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+            .map_err(|error| format!("could not create {file}: {error}"))?;
+        let encoded = serde_json::to_string(value)
+            .map_err(|error| format!("could not encode {file}: {error}"))?;
+        out.write_all(encoded.as_bytes())
+            .map_err(|error| format!("could not write {file}: {error}"))?;
+        out.sync_all()
+            .map_err(|error| format!("could not sync {file}: {error}"))?;
+        fs::rename(&temp, dir.join(file)).map_err(|error| format!("could not save {file}: {error}"))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 #[derive(Clone, Debug, Default)]

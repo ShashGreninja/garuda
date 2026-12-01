@@ -21,3 +21,6 @@ pipeline/injection/models/
 node_modules/
 extension/dist/
 .DS_Store
+
+# test reports: kept locally, not in the repo
+*TEST-REPORT*.md
