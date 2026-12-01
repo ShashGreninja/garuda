@@ -43,6 +43,24 @@ def test_typed_amounts_with_units():
     assert __import__("decimal").Decimal("2") in s and __import__("decimal").Decimal("0.5") in s
 
 
+def test_rate_preserves_assets_and_explicit_amount():
+    with pytest.raises(PipelineError):
+        release('rate(base="USDC", quote="ETH")', "what is 1 USDT in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH")', "what is 1 USDT in ETH")
+    assert rel.requests[0]["amount"] == "1"
+    with pytest.raises(PipelineError):
+        release('rate(base="USDT", quote="ETH", amount="10")', "what is 1 USDT in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH", amount="1")', "what is 1 USDT in ETH")
+    assert rel.requests[0]["base"] == "USDT" and rel.requests[0]["amount"] == "1"
+
+
+def test_rate_correction_does_not_silently_keep_wrong_asset():
+    with pytest.raises(PipelineError):
+        release('rate(base="USDC", quote="ETH")', "I asked for USDT, you gave me USDC in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH")', "I asked for USDT, you gave me USDC in ETH")
+    assert rel.requests[0]["base"] == "USDT"
+
+
 def test_activity_grounding_and_limits():
     rel, _ = release('activity(wallets=["savings"], counterparty="alice", direction="in")',
                      "show incoming activity with alice from savings")

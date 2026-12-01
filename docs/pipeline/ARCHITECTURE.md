@@ -3,7 +3,7 @@
 The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to the `wallet`, which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
 
 ```
-user text → ingest (secret rejection, address masking) → P-LLM, once: chat reply | program + schemas
+user text → ingest (secret rejection, address masking) → P-LLM: chat reply | program + schemas (one syntax retry)
           → interpreter process (documents: OCR → injection scan → Q-LLM with the P-LLM's schema)
           → release gate (trust rules, user confirmations, unmasking, envelope, final check)
           → reply to the wallet → policy engine daemon (card, passwords, caps, Cedar, sending)
@@ -12,6 +12,10 @@ user text → ingest (secret rejection, address masking) → P-LLM, once: chat r
 It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decides what to do; the quarantined Q-LLM reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. **The detailed description is [new/](new/README.md)**: architecture, P-LLM, interpreter, catalog, documents and Q-LLM, gate, engine layer, security, testing, the web placeholder and the change list. This file is the summary.
 
 The catalog includes the Ephemery `activity` read and the `history.direction` filter. Their wallet and counterparty fields use the same grounding rules as other reads (D68).
+
+Rate asset symbols are grounded in user messages. The gate also checks named USDC/USDT assets and explicitly typed base amounts for rate requests. Conversation memory records the released rate pair and amount, not the engine's result. An invalid program syntax gets one planner retry before interpretation (D75).
+
+The planner receives a code-written summary of rate and payment asset support. When wallet result notes match the released requests in order, the pipeline pairs rate symbols with coarse outcome codes for follow-ups; quote values and engine messages stay out of model context (D76).
 
 ## Docs in this folder
 

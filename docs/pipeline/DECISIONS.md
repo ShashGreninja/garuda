@@ -398,3 +398,20 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header; provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
 - **Why:** the Rust wallet owns the persisted mode and proxy listener; Python does not read wallet files. HTTPX's custom UDS transport has no TCP fallback. The wallet proxy currently returns an explicit 503 because the Go-client backend has not been connected.
 - **Follow-up:** I56 tracks Go-client UDS integration and readiness.
+### D75. Ground rate requests and retry invalid program syntax (2026-11-29)
+
+- **Choice:** Rate asset symbols must occur in user conversation. The gate checks named USDC/USDT symbols and explicit numeric base amounts, including simple corrections and requests for both. The planner is instructed to preserve USDT so the engine can explain its unsupported status. Code-written memory records released rate pairs and amounts, never engine results. A program with invalid Python syntax gets one planner retry before interpretation; the interpreter and gate still validate the result.
+- **Reason:** A model substituted USDC for USDT, omitted an explicitly requested amount, and generated invalid syntax for a multi-rate follow-up.
+- **Limit:** Natural-language grounding is heuristic; other phrasings and symbols may need clarification or further checks. The syntax retry does not guarantee a valid or complete plan.
+
+### D76. Give chat fixed asset capabilities and rate outcomes (2026-11-29)
+
+- **Choice:** The planner receives a code-written capability summary distinguishing ETH-only payments from Sepolia ETH/USDC rates. A wallet `note` is paired with the prior released rate requests only when intent order matches, and converted to a fixed outcome label. No quote, engine message or other read data enters model context; unmatched notes retain only their existing intent/code summary.
+- **Reason:** In a live extension test, the model asserted that USDC payments were supported and claimed it had substituted USDC after an unsupported USDT rate. Explicit capability facts and request-specific outcomes give follow-ups the information needed to avoid those assertions.
+- **Limit:** Free-form chat is still model-generated and is not fact-checked against the capability summary.
+
+### D77. Guard common stablecoin chat claims and recover typed rate amounts (2026-11-29)
+
+- **Choice:** For USDC/USDT comparisons and corrections, replace model replies that discuss wallet capabilities with fixed text about rate and payment support. If a rate program omits a numeric amount immediately before its base symbol in the current message, the gate copies that amount directly from the user's text; a conflicting amount is refused.
+- **Reason:** Live retesting still produced incorrect advice to use ETH for an unsupported USDT quote, and the local planner omitted a typed amount. These checks require no engine result text in model context.
+- **Limit:** The chat guard covers those specific phrasings, not every possible capability claim; amount extraction covers only this numeric pattern.
