@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 217 | 131 | — | — | 16 | 10 | 348 |
+| python | 221 | 131 | — | — | 16 | 10 | 352 |
 | rust | 355 | 7 | 2 | — | 26 | 4 | 364 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 651 | 138 | 2 | — | 42 | 14 | 791 |
+| **all** | 655 | 138 | 2 | — | 42 | 14 | 795 |
 
 ## Blocks × tiers
 
@@ -25,7 +25,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-PLLM](#pl-pllm) | 2 | 10 | — | — | 2 | 10 |
 | [PL-QLLM](#pl-qllm) | 18 | 10 | — | — | — | 10 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
-| [PL-GATE](#pl-gate) | 41 | — | 2 | — | — | — |
+| [PL-GATE](#pl-gate) | 45 | — | 2 | — | — | — |
 | [PL-ORCH](#pl-orch) | — | 31 | 2 | — | 1 | — |
 | [PL-READ](#pl-read) | 44 | 16 | — | — | 5 | — |
 | [PL-SERVE](#pl-serve) | 1 | 41 | 2 | — | — | — |
@@ -226,47 +226,51 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_if_else_is_released_as_a_plan | `pipeline/tests/gate/test_plan.py:15` | unit |  |  |  |
-| test_nested_conditions_and_an_empty_else | `pipeline/tests/gate/test_plan.py:28` | unit |  |  |  |
-| test_requests_in_a_branch_are_grounded_like_any_other | `pipeline/tests/gate/test_plan.py:40` | unit |  |  |  |
-| test_condition_arguments_are_grounded | `pipeline/tests/gate/test_plan.py:46` | unit |  |  |  |
-| test_an_untyped_threshold_needs_a_yes | `pipeline/tests/gate/test_plan.py:56` | unit |  |  |  |
-| test_document_values_in_a_branch_still_need_a_yes | `pipeline/tests/gate/test_plan.py:63` | unit |  |  |  |
-| test_attachments_are_document_handles_per_top_level_request | `pipeline/tests/gate/test_plan.py:73` | unit |  |  |  |
+| test_if_else_is_released_as_a_plan | `pipeline/tests/gate/test_plan.py:16` | unit |  |  |  |
+| test_nested_conditions_and_an_empty_else | `pipeline/tests/gate/test_plan.py:29` | unit |  |  |  |
+| test_requests_in_a_branch_are_grounded_like_any_other | `pipeline/tests/gate/test_plan.py:41` | unit |  |  |  |
+| test_condition_arguments_are_grounded | `pipeline/tests/gate/test_plan.py:47` | unit |  |  |  |
+| test_an_untyped_threshold_needs_a_yes | `pipeline/tests/gate/test_plan.py:57` | unit |  |  |  |
+| test_document_values_in_a_branch_still_need_a_yes | `pipeline/tests/gate/test_plan.py:64` | unit |  |  |  |
+| test_attachments_are_document_handles_per_top_level_request | `pipeline/tests/gate/test_plan.py:74` | unit |  |  |  |
+| test_a_document_value_in_a_condition_is_blocked_by_the_gate | `pipeline/tests/gate/test_plan.py:93` | unit |  |  | 2 cases |
+| test_a_malformed_condition_is_refused_by_the_gate | `pipeline/tests/gate/test_plan.py:107` | unit |  |  | 6 cases |
 | test_typed_amounts_with_units | `pipeline/tests/gate/test_release.py:45` | unit |  |  |  |
 | test_activity_grounding_and_limits | `pipeline/tests/gate/test_release.py:51` | unit |  |  |  |
 | test_simple_pay_is_released_with_envelope_and_meta | `pipeline/tests/gate/test_release.py:65` | unit |  |  |  |
-| test_typed_address_token_is_unmasked | `pipeline/tests/gate/test_release.py:74` | unit |  |  |  |
-| test_invented_raw_address_is_refused | `pipeline/tests/gate/test_release.py:80` | unit |  |  |  |
-| test_unknown_token_is_refused | `pipeline/tests/gate/test_release.py:86` | unit |  |  |  |
-| test_payee_name_not_typed_is_refused | `pipeline/tests/gate/test_release.py:92` | unit |  |  |  |
-| test_wallet_not_listed_is_refused | `pipeline/tests/gate/test_release.py:98` | unit |  |  |  |
-| test_untyped_amount_needs_confirmation | `pipeline/tests/gate/test_release.py:103` | unit |  |  |  |
-| test_gwei_conversion_counts_as_typed | `pipeline/tests/gate/test_release.py:113` | unit |  |  |  |
-| test_document_values_need_the_users_yes | `pipeline/tests/gate/test_release.py:118` | unit |  |  |  |
-| test_pick_one_record_when_the_document_states_several | `pipeline/tests/gate/test_release.py:131` | unit |  |  |  |
-| test_document_value_cant_become_a_saved_payee_address | `pipeline/tests/gate/test_release.py:145` | unit |  |  |  |
-| test_directory_then_pay_is_one_sequence | `pipeline/tests/gate/test_release.py:153` | unit |  |  |  |
-| test_independent_parts_and_read_meta | `pipeline/tests/gate/test_release.py:162` | unit |  |  |  |
-| test_same_wallet_both_sides | `pipeline/tests/gate/test_release.py:169` | unit |  |  |  |
-| test_tx_hash_must_be_typed | `pipeline/tests/gate/test_release.py:175` | unit |  |  |  |
-| test_ens_payee_must_be_typed_whole | `pipeline/tests/gate/test_release.py:183` | unit |  |  |  |
-| test_payee_add_by_ens_name | `pipeline/tests/gate/test_release.py:192` | unit |  |  |  |
-| test_request_create_fills_the_default_wallet | `pipeline/tests/gate/test_release.py:199` | unit |  |  |  |
-| test_request_id_comes_from_the_user_or_a_label | `pipeline/tests/gate/test_release.py:209` | unit |  |  |  |
-| test_wallet_add_name_must_be_typed | `pipeline/tests/gate/test_release.py:221` | unit |  |  |  |
-| test_network_is_never_a_sequence_step | `pipeline/tests/gate/test_release.py:228` | unit |  |  |  |
-| test_document_values_never_reach_settings_or_admin_intents | `pipeline/tests/gate/test_release.py:242` | unit |  |  | 9 cases |
-| test_settings_must_be_the_only_request | `pipeline/tests/gate/test_release.py:260` | unit |  |  | 5 cases |
-| test_settings_alone_and_preferences_with_others | `pipeline/tests/gate/test_release.py:274` | unit |  |  |  |
-| test_widened_admin_intents_release | `pipeline/tests/gate/test_release.py:282` | unit |  |  |  |
-| test_add_rpc_takes_the_url_the_user_typed | `pipeline/tests/gate/test_release.py:296` | unit |  |  |  |
-| test_activity_is_a_read_with_grounded_names | `pipeline/tests/gate/test_release.py:307` | unit |  |  |  |
-| test_activity_names_the_model_invents_are_refused | `pipeline/tests/gate/test_release.py:315` | unit |  |  |  |
-| test_activity_counterparty_from_a_document_is_blocked | `pipeline/tests/gate/test_release.py:324` | unit |  |  |  |
-| test_activity_bad_direction_stops_at_its_line | `pipeline/tests/gate/test_release.py:333` | unit |  |  |  |
-| test_property_a_released_payee_and_amount_were_typed | `pipeline/tests/gate/test_release.py:342` | unit |  |  |  |
-| test_property_a_raw_address_in_the_program_is_never_released | `pipeline/tests/gate/test_release.py:358` | unit |  |  |  |
+| test_typed_address_token_is_unmasked | `pipeline/tests/gate/test_release.py:75` | unit |  |  |  |
+| test_invented_raw_address_is_refused | `pipeline/tests/gate/test_release.py:81` | unit |  |  |  |
+| test_an_unknown_token_is_never_grounded_or_unmasked | `pipeline/tests/gate/test_release.py:87` | unit |  |  |  |
+| test_typed_word_never_grounds_an_empty_value | `pipeline/tests/gate/test_release.py:101` | unit |  |  |  |
+| test_unknown_token_is_refused | `pipeline/tests/gate/test_release.py:106` | unit |  |  |  |
+| test_payee_name_not_typed_is_refused | `pipeline/tests/gate/test_release.py:112` | unit |  |  |  |
+| test_wallet_not_listed_is_refused | `pipeline/tests/gate/test_release.py:118` | unit |  |  |  |
+| test_untyped_amount_needs_confirmation | `pipeline/tests/gate/test_release.py:123` | unit |  |  |  |
+| test_gwei_conversion_counts_as_typed | `pipeline/tests/gate/test_release.py:133` | unit |  |  |  |
+| test_document_values_need_the_users_yes | `pipeline/tests/gate/test_release.py:138` | unit |  |  |  |
+| test_pick_one_record_when_the_document_states_several | `pipeline/tests/gate/test_release.py:151` | unit |  |  |  |
+| test_document_value_cant_become_a_saved_payee_address | `pipeline/tests/gate/test_release.py:165` | unit |  |  |  |
+| test_directory_then_pay_is_one_sequence | `pipeline/tests/gate/test_release.py:173` | unit |  |  |  |
+| test_independent_parts_and_read_meta | `pipeline/tests/gate/test_release.py:182` | unit |  |  |  |
+| test_same_wallet_both_sides | `pipeline/tests/gate/test_release.py:189` | unit |  |  |  |
+| test_tx_hash_must_be_typed | `pipeline/tests/gate/test_release.py:195` | unit |  |  |  |
+| test_ens_payee_must_be_typed_whole | `pipeline/tests/gate/test_release.py:203` | unit |  |  |  |
+| test_payee_add_by_ens_name | `pipeline/tests/gate/test_release.py:212` | unit |  |  |  |
+| test_request_create_fills_the_default_wallet | `pipeline/tests/gate/test_release.py:219` | unit |  |  |  |
+| test_request_id_comes_from_the_user_or_a_label | `pipeline/tests/gate/test_release.py:229` | unit |  |  |  |
+| test_wallet_add_name_must_be_typed | `pipeline/tests/gate/test_release.py:241` | unit |  |  |  |
+| test_network_is_never_a_sequence_step | `pipeline/tests/gate/test_release.py:248` | unit |  |  |  |
+| test_document_values_never_reach_settings_or_admin_intents | `pipeline/tests/gate/test_release.py:262` | unit |  |  | 9 cases |
+| test_settings_must_be_the_only_request | `pipeline/tests/gate/test_release.py:280` | unit |  |  | 5 cases |
+| test_settings_alone_and_preferences_with_others | `pipeline/tests/gate/test_release.py:294` | unit |  |  |  |
+| test_widened_admin_intents_release | `pipeline/tests/gate/test_release.py:302` | unit |  |  |  |
+| test_add_rpc_takes_the_url_the_user_typed | `pipeline/tests/gate/test_release.py:316` | unit |  |  |  |
+| test_activity_is_a_read_with_grounded_names | `pipeline/tests/gate/test_release.py:327` | unit |  |  |  |
+| test_activity_names_the_model_invents_are_refused | `pipeline/tests/gate/test_release.py:335` | unit |  |  |  |
+| test_activity_counterparty_from_a_document_is_blocked | `pipeline/tests/gate/test_release.py:344` | unit |  |  |  |
+| test_activity_bad_direction_stops_at_its_line | `pipeline/tests/gate/test_release.py:353` | unit |  |  |  |
+| test_property_a_released_payee_and_amount_were_typed | `pipeline/tests/gate/test_release.py:362` | unit |  |  |  |
+| test_property_a_raw_address_in_the_program_is_never_released | `pipeline/tests/gate/test_release.py:378` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
