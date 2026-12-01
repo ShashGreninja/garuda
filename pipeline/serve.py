@@ -270,6 +270,24 @@ class Server:
             if self.session is not None and msg["results"]:
                 done = "; ".join(f"{r['intent']}: {r['code']}" for r in msg["results"])
                 self.session.notes.append(f"[engine answered: {done}]")
+                released = self.session.released
+                if released and released.mode in ("single", "parts"):
+                    requests = released.requests
+                    results = msg["results"]
+                    if len(results) <= len(requests) and all(
+                        req.get("intent") == result["intent"]
+                        for req, result in zip(requests, results)
+                    ):
+                        outcomes = []
+                        for req, result in zip(requests, results):
+                            if req.get("intent") != "rate":
+                                continue
+                            code = result["code"]
+                            outcome = {"ok": "succeeded", "unsupported": "unsupported", "refused": "refused",
+                                       "bad_request": "rejected"}.get(code, "did not report success")
+                            outcomes.append(f"{req['base']} to {req['quote']}: {outcome}")
+                        if outcomes:
+                            self.session.notes.append("[rate request outcomes: " + "; ".join(outcomes) + "]")
             return
         if kind in ("answer", "done"):
             raise BadMessage(f"no question is waiting for this {kind}")

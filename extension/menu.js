@@ -362,7 +362,7 @@ function amountInput(placeholder) {
 /* ---------- settings ---------- */
 
 function getTheme() {
-    try { return localStorage.getItem("theme") || "auto"; } catch { return "auto"; }
+    return extensionPrefs.theme || "auto";
 }
 
 function effectiveTheme() {
@@ -373,7 +373,8 @@ function effectiveTheme() {
 function applyTheme(t) {
     if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
     else delete document.documentElement.dataset.theme;
-    try { localStorage.setItem("theme", t); } catch { /* private window */ }
+    extensionPrefs.theme = t;
+    chrome.storage.local.set({ extension_prefs: extensionPrefs }).catch(console.error);
     const useEl = $("themeBtn").querySelector("use");
     if (useEl) useEl.setAttribute("href", effectiveTheme() === "dark" ? "#sun" : "#moon");
 }
@@ -393,19 +394,7 @@ function settingsPage() {
     }
     theme.append(seg);
 
-    const priv = actionBox("Privacy");
-    priv.append(el("div", "line", "What you type, and your wallet and payee names, are sent to the language model so it can understand you. Balances, history and addresses are not."));
-    priv.append(el("div", "line", "Passwords are typed only in the approval window and go straight to your wallet engine. The assistant never sees them."));
-
-    const sec = actionBox("What this panel can and can't do");
-    for (const t of [
-        "It can ask your wallet to pay, read balances and history, ask people to pay you, and manage payees, tags and wallets.",
-        "Every payment still needs your keystore password in the approval window, and your wallet's caps and policy apply.",
-        "It can pause, resume and cancel recurring payments, and move your recurring deposit. Each asks for your keystore password in the approval window.",
-        "It can turn the stuck-payment watchdog on or off and hide a tag. You confirm each one in the approval window.",
-        "It can't change your policy password, caps policy, batching or access settings. Those stay in the command line.",
-        "Testnets only: " + NETS.join(", ") + ".",
-    ]) sec.append(el("div", "line", t));
+    const setup = settingsControls();
 
     const data = actionBox("Your conversations");
     data.append(el("div", "line", "Conversations are saved in this browser profile only. They hold what you saw in the chat, never passwords or file contents."));
@@ -419,7 +408,7 @@ function settingsPage() {
     act.append(clear);
     data.append(act);
 
-    wrap.append(theme, priv, sec, data);
+    wrap.append(setup, theme, data);
     return wrap;
 }
 

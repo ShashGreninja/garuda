@@ -393,3 +393,21 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** on the HTTP 413 retry, `render(compact=True)` keeps each intent's summary and every field description and drops only the per-intent `e.g.` lines; `compact_prompt()` still drops the system prompt's EXAMPLES. The static prefix goes from ~20.0k to ~15.5k chars (it was ~11.5k when the compact catalog listed field names only).
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
 - **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
+
+### D75. Ground rate requests and retry invalid program syntax (2026-11-29)
+
+- **Choice:** Rate asset symbols must occur in user conversation. The gate checks named USDC/USDT symbols and explicit numeric base amounts, including simple corrections and requests for both. The planner is instructed to preserve USDT so the engine can explain its unsupported status. Code-written memory records released rate pairs and amounts, never engine results. A program with invalid Python syntax gets one planner retry before interpretation; the interpreter and gate still validate the result.
+- **Reason:** A model substituted USDC for USDT, omitted an explicitly requested amount, and generated invalid syntax for a multi-rate follow-up.
+- **Limit:** Natural-language grounding is heuristic; other phrasings and symbols may need clarification or further checks. The syntax retry does not guarantee a valid or complete plan.
+
+### D76. Give chat fixed asset capabilities and rate outcomes (2026-11-29)
+
+- **Choice:** The planner receives a code-written capability summary distinguishing ETH-only payments from Sepolia ETH/USDC rates. A wallet `note` is paired with the prior released rate requests only when intent order matches, and converted to a fixed outcome label. No quote, engine message or other read data enters model context; unmatched notes retain only their existing intent/code summary.
+- **Reason:** In a live extension test, the model asserted that USDC payments were supported and claimed it had substituted USDC after an unsupported USDT rate. Explicit capability facts and request-specific outcomes give follow-ups the information needed to avoid those assertions.
+- **Limit:** Free-form chat is still model-generated and is not fact-checked against the capability summary.
+
+### D77. Guard common stablecoin chat claims and recover typed rate amounts (2026-11-29)
+
+- **Choice:** For USDC/USDT comparisons and corrections, replace model replies that discuss wallet capabilities with fixed text about rate and payment support. If a rate program omits a numeric amount immediately before its base symbol in the current message, the gate copies that amount directly from the user's text; a conflicting amount is refused.
+- **Reason:** Live retesting still produced incorrect advice to use ETH for an unsupported USDT quote, and the local planner omitted a typed amount. These checks require no engine result text in model context.
+- **Limit:** The chat guard covers those specific phrasings, not every possible capability claim; amount extraction covers only this numeric pattern.

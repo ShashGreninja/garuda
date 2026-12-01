@@ -1078,3 +1078,9 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
+### Extension D163. Persist browser setup separately from the engine (2026-11-30)
+
+- **Choice:** The extension keeps onboarding progress, default wallet and appearance in profile-local extension storage. It offers existing wallet selection, pinned network selection and model review, all skippable. Settings can restart setup and edit the model roles through validated native-host messages; model keys stay in the extension-specific private host configuration, never in extension storage or returned settings.
+- **Reason:** Browser setup can be repeated after its storage is cleared without erasing wallet or model configuration. Engine network changes keep their normal approval and policy path; restarting the pipeline peer applies model configuration and sandbox ports together.
+- **Limit:** Ordinary website-cookie clearing does not reliably clear extension storage. Extension data reset and reinstall restart onboarding.
+

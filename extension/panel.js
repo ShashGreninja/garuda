@@ -13,6 +13,7 @@ let pendingN = 0;
 let sayN = 0;
 let workingOpen = true;
 let balances = [];
+let panelProtocol = null;
 const shows = new Map();
 const promptCards = new Map();
 
@@ -24,6 +25,7 @@ function connectWorker() {
     link = chrome.runtime.connect({ name: "panel" });
     link.onMessage.addListener((m) => {
         if (m.k === "snap") {
+            panelProtocol = m.protocol || 0;
             state = m.state;
             sess = m.sessions;
             renderAll(m.events);
@@ -40,6 +42,12 @@ function connectWorker() {
             onReadId(m);
         } else if (m.k === "read") {
             onReadDone(m);
+        } else if (m.k === "model_settings") {
+            onModelSettings(m);
+        } else if (m.k === "setup_action") {
+            onSetupAction(m);
+        } else if (m.k === "setup_progress") {
+            onSetupProgress(m);
         } else if (m.k === "toast") {
             toastMsg(m.text);
         }
@@ -133,6 +141,7 @@ function renderState() {
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
+    refreshSetupWallets();
 }
 
 /* ---------- network and provider switcher ---------- */
@@ -648,19 +657,18 @@ async function loadBalance() {
 /* ---------- the chosen wallet: shown on the front, the others in a dropdown ---------- */
 
 function walletNames() {
-    const fromBal = balances.map((b) => b.name);
-    return fromBal.length ? fromBal : (state.ready && state.ready.payers) || [];
+    return Array.isArray(state.ready?.payers) ? state.ready.payers : balances.map((b) => b.name);
 }
 
 function currentWallet() {
     const names = walletNames();
-    let pick = null;
-    try { pick = localStorage.getItem("wallet"); } catch { /* ignore */ }
+    const pick = extensionPrefs.wallet;
     return names.includes(pick) ? pick : names[0] || null;
 }
 
 function chooseWallet(name) {
-    try { localStorage.setItem("wallet", name); } catch { /* private window */ }
+    extensionPrefs.wallet = name;
+    chrome.storage.local.set({ extension_prefs: extensionPrefs }).catch(console.error);
     closeWalletPop();
     renderState();
     toastMsg(`Payments will come from ${short(name)} unless you name another wallet.`);
@@ -754,6 +762,6 @@ document.addEventListener("keydown", (e) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
 
-applyTheme(getTheme());
 autosize();
 connectWorker();
+loadExtensionPrefs();
