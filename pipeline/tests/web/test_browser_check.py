@@ -1,6 +1,7 @@
 """The browser check on the source branch's payout_site sample (needs Playwright's Chromium;
 skipped when it isn't installed). No network: the page and its images are served from the fixture."""
 import mimetypes
+import shutil
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,8 @@ def _chromium_ready() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _chromium_ready(), reason="Playwright's Chromium isn't installed")
+pytestmark = [pytest.mark.integration,
+              pytest.mark.skipif(not _chromium_ready(), reason="Playwright's Chromium isn't installed")]
 
 
 def fake_fetch(url, policy):
@@ -62,6 +64,7 @@ def test_comments_scripts_and_metadata_never_become_lines(page):
         assert absent not in text
 
 
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")   # OCRs the image
 def test_visible_content_tables_and_images(page):
     rendered, pl = page
     assert _tag(pl, "Vinay Kumar") == ["verified"]

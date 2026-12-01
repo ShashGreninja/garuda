@@ -6,6 +6,8 @@ from pipeline.interpreter.job import run_job
 from pipeline.interpreter.runtime import Deps, check
 from pipeline.interpreter.values import DocRef, ScriptError
 
+pytestmark = pytest.mark.unit
+
 INVOICE = {"invoice": {"description": "the payment", "many": False,
                        "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}
 ROWS = {"rows": {"many": True, "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}

@@ -2094,7 +2094,7 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
-    /// How many cycles of a mandate were collected or paid (D137).
+    /// How many cycles of a mandate were collected or paid (D140).
     pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 \
@@ -2701,6 +2701,7 @@ mod tests {
     /// base's v8 and v9 tables, and the v10 step merges the rows an older sync stored for
     /// EIP-7708 logs (token 0xff…fe): the copy of an ETH row goes, a lone log becomes the ETH
     /// row, and the view counts each once.
+    // regression: D148, D150
     #[test]
     fn a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged() {
         let path = temp_path("7708");
@@ -2827,6 +2828,7 @@ mod tests {
     /// D150: the engine paying one of the user's own wallets keeps the receiving wallet's
     /// `in` row (only the sender's copy is the engine's own); `failed` filters reverted
     /// transfers; a row without a block time is in no time range and has no `at`.
+    // regression: D150, D154
     #[test]
     fn chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times() {
         let path = temp_path("chain-sides");
@@ -3289,6 +3291,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    // regression: D65
     #[test]
     fn wal_and_shm_are_0600_in_a_shared_directory() {
         use std::os::unix::fs::PermissionsExt;
@@ -3318,6 +3321,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // regression: D65
     #[test]
     fn control_characters_never_reach_the_terminal() {
         let path = temp_path("clean");
@@ -3643,7 +3647,7 @@ mod tests {
         assert_eq!(n, 6);
     }
 
-    /// D137: a retiring payee with a short mandate waits for its last payment; one with more
+    /// D140: a retiring payee with a short mandate waits for its last payment; one with more
     /// than `RETIRE_WAIT_CYCLES` left retires after one more and its mandate is due a cancel,
     /// dropped once the mandate is cancelled.
     #[test]
@@ -3714,7 +3718,7 @@ mod tests {
         assert!(retiring_mandates(&w, 31337, alice).unwrap().is_empty());
     }
 
-    /// D138: three strikes in ten minutes flag the session for 24 hours; older strikes are
+    /// D141: three strikes in ten minutes flag the session for 24 hours; older strikes are
     /// forgotten; a flag is set once and cleared by `unflag`.
     #[test]
     fn guard_strikes_flag_the_session_for_a_day() {

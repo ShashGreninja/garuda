@@ -1,7 +1,6 @@
-//! The mock pipeline. `interpret` turns what the user typed into one thing to do with fixed
-//! rules. It answers first; what it doesn't understand (`Unknown`, or a `Chat` hint) goes to
-//! the real pipeline child when one runs (`helper.rs`, docs/PIPELINE-STDIO.md), whose
-//! replies take the same shapes (`reply.rs`).
+//! The `/` command parser. `interpret` turns a `/` command into one thing to do with fixed
+//! rules. Words without `/` never come here: they go to the pipeline child (D137; `helper.rs`,
+//! docs/PIPELINE-STDIO.md), whose replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -744,14 +743,14 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
-        // `--a` adds the retired ones (D137).
+        // `--a` adds the retired ones (D140).
         ["contacts", "--a" | "-a" | "--all"] => {
             Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps", "retired"]}))
         }
         ["set", "password"] => settings("change_password"),
         ["allow", "reads"] => settings("allow_reads"),
         ["deny", "reads"] => settings("deny_reads"),
-        // Clears the prompt guard's flag early (D138).
+        // Clears the prompt guard's flag early (D141).
         ["unflag"] => settings("unflag"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
@@ -923,6 +922,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/unflag",
         "unflag",
         "clear the session flag (needs the policy password)",
+    ),
+    (
+        "/agent",
+        "",
+        "agents you allowed (--agent): /agent, /agent log, /agent revoke all, /agent off or on",
     ),
     (
         "/debug",
@@ -1682,7 +1686,7 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
-        // D139: how far a speed-up may raise the fee.
+        // D142: how far a speed-up may raise the fee.
         assert_eq!(
             interpret("speedup limit express", None),
             Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))

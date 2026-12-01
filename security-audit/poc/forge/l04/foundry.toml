@@ -1,0 +1,14 @@
+# L4/L12 differential: MandateLib (audited source, by relative path) vs the engine's Mandate::due.
+[profile.default]
+src = "test"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = []
+remappings = ["audited/=../../../../policy-engine/contracts/src/"]
+allow_paths = ["../../../../policy-engine/contracts"]
+solc_version = "0.8.30"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 10000
+gas_limit = "18446744073709551615"

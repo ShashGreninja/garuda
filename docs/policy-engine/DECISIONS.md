@@ -1105,3 +1105,63 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Reason:** Browser setup can be repeated after its storage is cleared without erasing wallet or model configuration. Engine network changes keep their normal approval and policy path; restarting the pipeline peer applies model configuration and sandbox ports together.
 - **Limit:** Ordinary website-cookie clearing does not reliably clear extension storage. Extension data reset and reinstall restart onboarding.
 
+### D156. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D75); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
+- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+
+### D157. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+
+Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D156 since the branch was merged into `MVP` (PR #82).
+
+- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
+- **Why.** D156 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
+- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
+
+### D158. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** A plan's `agent.key` (pipeline D77) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
+- **Why.** D156 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
+- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
+- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
+
+### D159. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
+- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
+- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).
+
+### D160. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
+- **Why:** PR #50's decisions were renumbered D139 to D142 when ported (`MVP-pr50-port`) and the `rate` decision became D143 (`MVP-intent-swap`), but several citations kept the numbers they had on their own branches, where D136 to D139 already meant other things here. The extension's labels (Extension D150 onwards, Extension 69 onwards, D155) left more stale citations in edit-in-place docs.
+- **Fixed in place:** ARCHITECTURE, FEATURES, ISSUES I47, INADEQUACIES 13, 53, 70 and 74 to 76, ENGINE-SOCKET, PIPELINE-OUTPUT, `extension/README.md`, and pipeline ISSUES I14, I26, I50 and I51. ARCHITECTURE's "Extension D131" (no such entry) is Extension D162.
+- **Append-only entries keep their text; read them with this table:**
+
+| Old citation | Where | Correct |
+|---|---|---|
+| D136 for the executor's speeds | D139 ("one written before D136"), D142 ("the executor's speeds (D136)") | D139 |
+| D136 for `rate` | pipeline D67 | D143 |
+| D137 for retired payees | pipeline's "Policy engine D137" entry after its D65 | D140 |
+| D138 for strikes and `unflag` | pipeline D66 | D141 |
+| D139 for the watchdog and `speedup_limit` | pipeline D66 | D142 |
+| D146 for the merged engine | Extension D155 ("the merged engine (D145, D146)") | D145, D147 |
+| D119 to D128 | Extension limits 69 to 76 and the extension's README (before this change), `docs/EXTENSION-TEST-REPORT.md` | Extension D150 to D159 (add 31) |
+
+- Inside the Extension entries, a bare D150 to D162 means Extension D<n> (D155's note). D136 (models in the Preferences card), D137 (words without `/` go to the model) and D138 (only what `/help` lists is live) are cited correctly where they mean those.
+
+### D161. Extension limits closed by the CaMeL host and D135 (`MVP-testing`) (2026-11-30)
+- **Extension 69 (the child isn't sandboxed):** fixed by Extension D162. `wallet-host` starts `pipeline.serve` through the wallet's own launcher (`wallet/src/helper.rs`, `Launch` and `sandbox_exec`, compiled in with `#[path]`): Landlock, the cleared environment and the setgid ownership check, as for the terminal wallet (D110).
+- **Extension 72 (attachments aren't read):** fixed by Extension D162. `bridge/src/camel.rs` copies each file into the child's session dir and sends `attach`, so the pipeline's OCR, injection check and Q-LLM read it like a wallet attachment; the reply's `attach` map says which request carries it.
+- **Extension 74 (admin ops without a prompt):** fixed by D135 and the host. The engine has no `admin` message; `wallet-host` refuses a raw `admin` from the page and turns its menu buttons into fixed-template `submit` intents (`admin_request`), and every change intent asks a confirm or a password (ARCHITECTURE "Changing settings, preferences and records"). The assistant's requests are released by the CaMeL gate and asked about the same way. Only `network` `calibrate` runs without a prompt, as it does from the terminal, and it moves no money.
+- **Extension 75 (what the assistant gets back):** fixed by Extension D162. The host evaluates plan conditions itself (`camel.rs`, `cond_value`), so the child never sees the value it compares; `tag_remove` is a `directory` change, which asks a confirm (D135).
+- **Extension 76 (the model writes `chat` lines and picks the kind):** no longer applies. The stand-in `mock_pipeline.py` is not started any more; its chat and kind choices are the CaMeL planner's, whose limits are in pipeline INADEQUACIES (6: chat replies are model text).
+- **INADEQUACIES 57** ("There is no browser front end") is narrowed: the extension is a second front end (Extension D150, D162); what stays is that its approval window is a browser page.
+- `extension/README.md` is rewritten for the CaMeL host: setup with `wallet-extension/models.json` (EXTENSION-CAMEL.md), not the stand-in's `groq_key` and `mock_pipeline.py`.
+
+### D162. The WebSocket dev bridge is removed; `wallet-host` is the only extension path (`MVP-testing`) (2026-11-30)
+- **Choice:** `policy-engine/bridge/src/main.rs` (a WebSocket bridge from a browser page to `engine.sock`) and its dependencies are deleted. The native-messaging host `wallet-host` (`bridge/src/bin/wallet-host.rs`, Extension D150, D162) is the only way the extension reaches the engine.
+- **Why:** the side panel no longer used it (the extension's README said it "no longer works with this panel"), nothing in the repo started it, it had no tests, and it failed clippy. The user decided to remove it (2026-11-30).
+- **Docs:** `extension/README.md` no longer mentions it; `extension/RED-TEAM.md` keeps its scope line as a record, with a dated note.
+
+### D163. The extension's stand-in pipeline `mock_pipeline.py` is removed (`MVP-testing`) (2026-11-30)
+
+- `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.

@@ -7,6 +7,8 @@ from pipeline.core.errors import PipelineError
 from pipeline.core.security import secrets
 from pipeline.core.security.logging import RedactingFilter
 from pipeline.core.security.vault import CloudMasker, Vault
+
+pytestmark = pytest.mark.unit
 ADDR = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"   # valid EIP-55
 ADDR2 = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359"  # valid EIP-55
 

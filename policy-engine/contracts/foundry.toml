@@ -3,7 +3,7 @@ src = "src"
 test = "test"
 out = "out"
 libs = []
-# Pinned so the bytecode embedded in the engine (see engine/src/batch/bytecode.rs) is reproducible.
+# Pinned so the bytecode embedded in the engine (bytecode/*.hex, included by engine/src/batch/abi.rs) is reproducible.
 solc_version = "0.8.30"
 evm_version = "prague"
 optimizer = true

@@ -1,3 +1,5 @@
+//! tier: integration
+//! blocks: FE-BRIDGE
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Read, Write};

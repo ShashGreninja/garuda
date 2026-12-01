@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .core import STAGES
 
-COLORS = {"user": "#0369a1", "wire": "#64748b", "ingest": "#0e7490", "context": "#1d4ed8", "pllm": "#9333ea",
+COLORS = {"user": "#0369a1", "wire": "#64748b", "ingest": "#0e7490", "context": "#1d4ed8", "pllm": "#9333ea", "agent": "#c2410c",
           "interpret": "#b45309", "document": "#be123c", "qllm": "#dc2626", "intents": "#15803d", "gate": "#047857",
           "ui": "#7c3aed", "engine": "#2563eb", "result": "#475467", "meta": "#94a3b8"}
 

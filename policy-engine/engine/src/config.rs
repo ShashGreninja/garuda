@@ -111,7 +111,7 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                     loosens(old_tx, p.tx_cap_wei) || loosens(old_weekly, p.weekly_cap_wei),
                 )
             }
-            // A removed payee is retired, never deleted (D137). The daemon turns this into
+            // A removed payee is retired, never deleted (D140). The daemon turns this into
             // "retiring" when a live mandate still pays it.
             DirectoryChange::PayeeRemove { name } => {
                 let p = (new.payees.iter())

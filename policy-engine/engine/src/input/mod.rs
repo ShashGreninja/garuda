@@ -559,4 +559,17 @@ mod tests {
         assert_eq!(fmt_eth(eth("1.25").unwrap()), "1.25");
         assert_eq!(fmt_eth(eth("3").unwrap()), "3");
     }
+
+    proptest::proptest! {
+        /// Any wei amount prints as an ETH string that parses back to the same wei, and
+        /// `eth` never panics, whatever it is given.
+        #[test]
+        fn eth_amounts_round_trip(lo in proptest::num::u128::ANY, hi in proptest::num::u128::ANY, s in proptest::prelude::any::<String>()) {
+            let wei = (U256::from(hi) << 128usize) | U256::from(lo);
+            if !wei.is_zero() {
+                proptest::prop_assert_eq!(eth(&fmt_eth(wei)).unwrap(), wei);
+            }
+            let _ = eth(&s);
+        }
+    }
 }

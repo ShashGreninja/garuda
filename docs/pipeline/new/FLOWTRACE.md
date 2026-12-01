@@ -58,7 +58,7 @@ watch_all("pipeline.interpreter.runtime:Interpreter", "interpret", prefix="_tool
 
 ## How it works
 
-The pipeline's stdout is the protocol, so the pipeline writes `FT <json>` lines on stderr. The wallet reads that pipe, keeps the `FT ` lines in the trace file with its own events, and the rest in `pipeline.log`. The interpreter child is started with `FLOWTRACE_CHILD_FILE` (a temp file in the session dir); the parent reads it back after the run and writes the events into its own stream, so one file shows the whole turn in time order. Landlock and the environment clearing are unchanged except that the wallet passes `FLOWTRACE=1`.
+The pipeline's stdout is the protocol, so the pipeline writes `FT <json>` lines on stderr. The wallet reads that pipe, keeps the `FT ` lines in the trace file with its own events, and the rest in `pipeline.log`. Run outside the wallet (standalone or in tests), `FLOWTRACE_FILE=<path>` sends the events to that file instead of stderr. The interpreter child is started with `FLOWTRACE_CHILD_FILE` (a temp file in the session dir); the parent reads it back after the run and writes the events into its own stream, so one file shows the whole turn in time order. Landlock and the environment clearing are unchanged except that the wallet passes `FLOWTRACE=1`.
 
 ## Limits
 - A turn's text is logged only if it passed the secret scan; a rejected turn shows as rejected.

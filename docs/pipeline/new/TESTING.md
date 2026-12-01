@@ -1,5 +1,7 @@
 # Testing
 
+Repo-wide rules (test types, tags, blocks) are in `docs/TESTING.md`; the list of tests is generated into `docs/TEST-INDEX.md`. This file keeps the pipeline's suite notes and the history of recorded runs.
+
 ## Suites
 
 | Folder | What | Needs |
@@ -21,7 +23,6 @@
 ```sh
 uv run pytest                                                      # offline
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live            # live
-PIPELINE_TEST_RESULTS=1 uv run pytest                              # also writes pipeline/tests/results/*.md|json
 ```
 
 ## Results
@@ -34,7 +35,7 @@ PIPELINE_TEST_RESULTS=1 uv run pytest                              # also writes
 | Offline, 2026-11-14 (document safety) | 272 passed, 8 skipped (live); tesseract 5.5 and the new model present, so the real-file and real-model tests ran |
 | Live, 2026-11-14 | 8 passed (one retry after an OpenRouter rate limit) |
 | Offline, 2026-11-13 | 298 passed, 18 skipped (8 live, 10 need tesseract or the downloaded injection model) |
-| Live, OpenRouter `openrouter/free` (Ollama not running, so the probe fell through to the cloud) | 8 passed, twice: `pipeline/tests/results/live.md` |
+| Live, OpenRouter `openrouter/free` (Ollama not running, so the probe fell through to the cloud) | 8 passed, twice (the results files were removed on MVP-testing) |
 | Real engine daemon (debug build from `policy-engine-daemon-intents`) | all 15 valid examples accepted by its parser; included in the offline count |
 | **End to end on anvil** (`pipeline/scripts/e2e.sh`, removed in D55, release engine, OpenRouter models) | wallet added, reads allowed, payees saved; `pay vinay 0.01 eth` sent; `pay vinay 0.01 and alice 0.02 for rent` → BatchPayer deploy card, then one batched transaction with both payees tagged `rent`; `add payee bob 0x… and pay bob 0.05` → one `sequence` (confirm + policy password, then the card), both steps ok; caps `status`; `insight` total 0.09 ETH (correct); `history`; invoice `$doc1` → user confirmed the document values → card showed the unsaved address and the attached file → sent; an injected text file → blocked at injection score 1.00, no Q-LLM call |
 | CLI smoke run against the real daemon (the CLI was removed in D55) | chat reply; `pay alice 0.01 eth` → engine `unknown_payer` (empty store); `show my caps` → `refused` (reads off) |

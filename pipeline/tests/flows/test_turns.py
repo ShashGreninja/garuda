@@ -10,6 +10,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, ScriptedGateway, chat, make_session, program, records
 from pipeline.ui import ScriptedUI
 
+pytestmark = pytest.mark.integration
+
 GOOD = "0x8888888888888888888888888888888888888888"
 INVOICE = {"invoice": {"description": "the payment", "many": False,
                        "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}
