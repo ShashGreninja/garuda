@@ -37,9 +37,9 @@
      "url": "https://garuda.example/upstream/ollama-linux-amd64.tgz", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "dest": "/opt/garuda/ollama", "size_mb": 1700, "when": {"ollama": "yes"}},
     {"id": "ollama-rocm", "name": "Ollama ROCm runner", "version": "pinned", "source": "upstream: github.com/ollama/ollama",
      "url": "https://garuda.example/upstream/ollama-linux-amd64-rocm.tgz", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "dest": "/opt/garuda/ollama", "size_mb": 1100, "when": {"ollama": "yes", "accel": "rocm"}},
-    {"id": "qllm-9b", "name": "Document reader model", "version": "qwen3.5:9b", "source": "Ollama registry",
+    {"id": "qllm-9b", "name": "Extractor model", "version": "qwen3.5:9b", "source": "Ollama registry",
      "model": "qwen3.5:9b", "size_mb": 6600, "when": {"qmodel": "qwen3.5:9b"}},
-    {"id": "qllm-4b", "name": "Document reader model", "version": "qwen3.5:4b", "source": "Ollama registry",
+    {"id": "qllm-4b", "name": "Extractor model", "version": "qwen3.5:4b", "source": "Ollama registry",
      "model": "qwen3.5:4b", "size_mb": 3300, "when": {"qmodel": "qwen3.5:4b"}},
     {"id": "pllm-27b", "name": "Planner model", "version": "qwen3.8:27b", "source": "Ollama registry",
      "model": "qwen3.8:27b", "size_mb": 18000, "when": {"pmodel": "qwen3.8:27b"}}

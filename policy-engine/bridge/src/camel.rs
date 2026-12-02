@@ -20,6 +20,8 @@ struct Peer {
     helper: Helper,
     session: Session,
     models: Models,
+    /// The `config` the child has, to know whether a turn needs Garuda's Ollama.
+    config: Value,
     wallet: Option<String>,
     attaching: HashMap<String, Value>,
     files: HashMap<String, Value>,
@@ -38,6 +40,8 @@ pub(super) struct State {
     launch: Launch,
     ready: Option<Value>,
     peer: Option<Peer>,
+    /// Garuda's Ollama, started while the host runs (policy-engine D194).
+    ollama: camel_helper::Ollama,
     pub(super) reset: bool,
     uid: String,
     turn_id: String,
@@ -100,6 +104,11 @@ impl State {
             launch,
             ready: None,
             peer: None,
+            ollama: camel_helper::Ollama::new(
+                camel_models::GARUDA_OLLAMA_BIN,
+                camel_models::GARUDA_OLLAMA_MODELS,
+                camel_models::local_host(),
+            ),
             reset: false,
             uid: String::new(),
             turn_id: String::new(),
@@ -298,19 +307,22 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     } else {
         None
     };
+    // Starting now, without waiting: it is usually up by the first turn.
+    s.camel.ollama.ensure(&config, false)?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
     let mut helper = Helper::spawn(cmd, &session.0.join("pipeline.log"), epoch, tx)?;
     helper.send(json!({
         "type":"hello","id":hello_id,"version":1,"mode":launch.mode.name(),
-        "config":config,"ready":ready
+        "config":config.clone(),"ready":ready
     }))?;
     s.camel.peer = Some(Peer {
         proxy,
         helper,
         session,
         models,
+        config,
         wallet,
         attaching: HashMap::new(),
         files: HashMap::new(),
@@ -400,7 +412,8 @@ fn queue_turn(
         }
         config["local"]["timeout"] = json!(240);
         peer.helper
-            .send(json!({"type":"config","id":id,"config":config}))?;
+            .send(json!({"type":"config","id":id,"config":config.clone()}))?;
+        peer.config = config;
         peer.wallet = wallet;
     }
 
@@ -427,6 +440,9 @@ fn queue_turn(
             .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
         peer.attaching.insert(id, attachment);
     }
+    // Up before the turn, so the first model call finds it (a cold start waits here).
+    let config = s.camel.peer.as_ref().map(|p| p.config.clone()).unwrap_or_default();
+    s.camel.ollama.ensure(&config, true)?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});

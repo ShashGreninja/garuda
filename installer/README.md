@@ -36,16 +36,18 @@ Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested mode
 
 ## The installation map
 
-The user sees whether the document reader (Q-LLM) runs locally or remotely. The model stays hidden until they press `m`, which shows the model and why it was picked.
+The user sees whether the extractor runs locally or remotely. The model stays hidden until they press `m`, which shows the model and why it was picked.
 
-| Machine | Q-LLM |
+| Machine | Extractor |
 |---|---|
 | GPU with 12 GB or more | `qwen3.5:9b` on the GPU |
 | GPU with 6 to 12 GB | `qwen3.5:4b` on the GPU |
 | No usable GPU, 16 GB of memory and AVX2 | `qwen3.5:4b` on the processor |
 | Anything weaker | remote |
 
-Below the last tier, extraction isn't reliable enough to run locally. The user can still choose local, and the map warns them. The planner (P-LLM) stays remote unless the GPU has 32 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. Thinking stays off for the Q-LLM.
+Below the last tier, extraction is not reliable enough to run locally. The user can still pick local, and the map warns them. The planner stays remote unless the GPU has 32 GB, which is enough to hold `qwen3.8:27b` and the extractor together. Thinking stays off for the extractor.
+
+The wallet and the extension use Garuda's own Ollama, on port 11435. They never use the one the user may already run on 11434. They start it while they run and stop it when they exit, so it holds no memory the rest of the time. The first turn after a start waits for it.
 
 NVIDIA cards use CUDA. If the driver is older than 570, Garuda asks before it falls back to CPU PyTorch. AMD cards on Ollama's ROCm list use ROCm. Any other AMD card runs the model through Vulkan and keeps PyTorch on the CPU.
 
@@ -55,7 +57,7 @@ Without Landlock, Garuda warns first. The screen's first choice is to quit. Goin
 
 1. Installs each component in the manifest that matches the map, in the manifest's order. A file is downloaded and kept only if its SHA-256 matches. It is then unpacked into its `dest`, and its `run` command runs. A package goes through `apt-get` or `dnf`. A model is pulled by a private Ollama that Garuda starts and stops again.
 2. Runs the system setup that `policy-engine/scripts/setup-engine-user.sh` performs in setgid mode: the `policy-engine` user and the `pe-clients` group, the engine and its service, `wallet` and `wallet-host` setgid to `pe-clients` with an ACL so only the owner can run them, and `/opt/ef-pipeline` and `/opt/garuda` owned by root.
-3. Sets up the owner's files: the extension's native host for each Chromium-family browser they have, and the privacy mode in `~/.config/wallet/zkapi-mode.json`.
+3. Sets up the owner's files: the extension's native host for each Chromium-family browser they have, the privacy mode in `~/.config/wallet/zkapi-mode.json`, and the model settings from the map in `~/.config/wallet/models.json` and `~/.config/wallet-extension/models.json`. Settings the owner already has stay as they are. A remote extractor uses the planner's provider, so one API key covers both.
 4. Writes `/opt/garuda/install.json`, the record that uninstall reads.
 5. After the screens close, the policy password is typed in the terminal. Then the engine starts.
 
@@ -82,4 +84,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192 and D193, and its limits are listed as INADEQUACIES 93, 94 and 95.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192, D193 and D194, and its limits are listed as INADEQUACIES 93, 94 and 95.

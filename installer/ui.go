@@ -293,7 +293,7 @@ type mapRow struct {
 func (m model) rows() []mapRow {
 	p := m.plan
 	rows := []mapRow{{
-		label: "Document reader (Q-LLM)", opts: []string{"local", "remote"},
+		label: "Extractor", opts: []string{"local", "remote"},
 		get: func(p Plan) string { return p.QLLM }, set: func(p *Plan, v string) { p.QLLM = v },
 	}}
 	planner := []string{"remote"}
@@ -301,7 +301,7 @@ func (m model) rows() []mapRow {
 		planner = []string{"remote", "local"}
 	}
 	rows = append(rows,
-		mapRow{label: "Planner (P-LLM)", opts: planner,
+		mapRow{label: "Planner", opts: planner,
 			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }},
 		mapRow{label: "PyTorch build", opts: p.Torches,
 			get: func(p Plan) string { return p.Torch }, set: func(p *Plan, v string) { p.Torch = v }})
@@ -378,8 +378,8 @@ func choiceList(cursor int, items ...string) string {
 
 func (m model) viewLandlock() string {
 	msg := sWarn.Bold(true).Render("This kernel has no Landlock.") + "\n\n" +
-		sText.Render("Garuda's document reader reads untrusted files and web pages inside a Landlock\n"+
-			"sandbox. Without Landlock it runs with your user's full file access. A newer kernel\n"+
+		sText.Render("The extractor reads untrusted files and web pages inside a Landlock sandbox.\n"+
+			"Without Landlock it runs with your user's full file access. A newer kernel\n"+
 			"(5.13 or later, with Landlock enabled) fixes this.") + "\n\n"
 	return sPanel.BorderForeground(cWarn).Render(msg+choiceList(m.cursor,
 		"Quit, I'll update the kernel first",
@@ -475,7 +475,7 @@ func (m model) viewModel() string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(sTitle.Render("Suggested document reader model") + "\n")
+	b.WriteString(sTitle.Render("Suggested extractor model") + "\n")
 	b.WriteString(sAccent.Render(p.QModel) + sMuted.Render(fmt.Sprintf("  %.1f GB · thinking off · runs on %s", modelSizeGB[p.QModel], where)) + "\n")
 	b.WriteString(sText.Render("Why: "+p.QReason) + "\n")
 	if p.QLLM == "remote" {

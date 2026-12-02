@@ -52,6 +52,7 @@ var setupSteps = []setupStep{
 	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
 	{"Register the extension's native host", (*Installer).nativeHost},
 	{"Save the privacy mode", (*Installer).privacy},
+	{"Save the model settings", (*Installer).models},
 }
 
 func (in *Installer) users() error {
@@ -235,6 +236,51 @@ func (in *Installer) privacy() error {
 	}
 	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "enhanced"})
 	return ownerWrite(home, filepath.Join(home, ".config", "wallet", "zkapi-mode.json"), b, 0o600, uid, gid)
+}
+
+// The remote provider and model: the wallet's own defaults (wallet/src/models.rs, PROVIDERS and
+// Models::default), written out so the settings file is complete.
+const remoteProvider, remoteModel = "openrouter", "meta-llama/llama-3.3-70b-instruct"
+
+// models writes the model settings the wallet and the extension read (models.json in
+// ~/.config/wallet and ~/.config/wallet-extension), unless the owner already has them. A local
+// role runs on Garuda's Ollama with the model Garuda pulled; a remote extractor is the planner
+// (null: "the same as the planner"), so one API key covers both. The key itself is asked on the
+// wallet's first run.
+func (in *Installer) models() error {
+	home, uid, gid, err := ownerHome(in.Owner)
+	if err != nil {
+		return err
+	}
+	b := modelSettings(in.Plan)
+	for _, d := range []string{"wallet", "wallet-extension"} {
+		f := filepath.Join(home, ".config", d, "models.json")
+		if _, err := os.Lstat(f); err == nil {
+			continue // the owner's own settings win
+		}
+		if err := ownerWrite(home, f, b, 0o600, uid, gid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// modelSettings is models.json for a plan, in the wallet's format (wallet/src/models.rs).
+func modelSettings(p Plan) []byte {
+	role := func(local bool, model string) map[string]string {
+		if local {
+			return map[string]string{"provider": "ollama", "model": model, "url": ""}
+		}
+		return map[string]string{"provider": remoteProvider, "model": remoteModel, "url": ""}
+	}
+	var extractor any // null: the planner's
+	if p.QLLM == "local" {
+		extractor = role(true, p.QModel)
+	} else if p.PLLM == "local" {
+		extractor = role(false, "") // a remote extractor beside a local planner
+	}
+	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": false}, "", "  ")
+	return b
 }
 
 // finish runs after the UI, in the terminal: the policy password (only the engine sets it, never

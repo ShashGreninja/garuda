@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -77,5 +78,30 @@ func TestFacts(t *testing.T) {
 	p.PLLM = "local"
 	if f := p.Facts("deb"); f["ollama"] != "yes" || f["pmodel"] != plannerLocal {
 		t.Fatalf("a local planner needs Ollama: %v", f)
+	}
+}
+
+// regression: policy-engine D194
+func TestModelSettings(t *testing.T) {
+	type role struct{ Provider, Model string }
+	read := func(p Plan) (planner role, extractor *role) {
+		var v struct {
+			Planner   role  `json:"planner"`
+			Extractor *role `json:"extractor"`
+		}
+		if err := json.Unmarshal(modelSettings(p), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Planner, v.Extractor
+	}
+	pl, ex := read(Plan{QLLM: "local", QModel: "qwen3.5:9b", PLLM: "remote"})
+	if pl.Provider != "openrouter" || ex == nil || *ex != (role{"ollama", "qwen3.5:9b"}) {
+		t.Errorf("local extractor: %+v %+v", pl, ex)
+	}
+	if pl, ex := read(Plan{QLLM: "remote", PLLM: "remote"}); pl.Provider != "openrouter" || ex != nil {
+		t.Errorf("a remote extractor is the planner's (null): %+v %+v", pl, ex)
+	}
+	if pl, ex := read(Plan{QLLM: "remote", PLLM: "local"}); pl != (role{"ollama", plannerLocal}) || ex == nil || ex.Provider != "openrouter" {
+		t.Errorf("a remote extractor beside a local planner: %+v %+v", pl, ex)
 	}
 }

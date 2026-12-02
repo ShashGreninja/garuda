@@ -39,6 +39,9 @@ func TestContainerInstall(t *testing.T) {
 	must("useradd", "-m", "-G", clientsGroup, "alice")
 	must("useradd", "-m", "bob")
 	os.MkdirAll("/home/alice/.config/chromium", 0o700) // alice has used Chromium, not Chrome
+	// alice already set the extension's models; Garuda must leave them.
+	os.MkdirAll("/home/alice/.config/wallet-extension", 0o700)
+	os.WriteFile("/home/alice/.config/wallet-extension/models.json", []byte("mine"), 0o600)
 
 	engineFake := `#!/bin/sh
 case "$1" in
@@ -61,7 +64,7 @@ esac
 		{ID: "cast", URL: srv.URL + "/cast.tar.gz", SHA256: sum(cast), Dest: castDir},
 		{ID: "acl", Packages: map[string]string{"deb": "acl", "rpm": "acl"}},
 	}}
-	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced"}, Family: Detect().Family, Owner: "alice"}
+	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
 	for _, c := range man.Components {
 		if err := in.Component(c); err != nil {
 			t.Fatal(err)
@@ -145,8 +148,20 @@ esac
 	if b, _ := os.ReadFile(mode); string(b) != `{"enabled":true}` {
 		t.Errorf("privacy mode %q", b)
 	}
+	var models struct {
+		Planner   map[string]string  `json:"planner"`
+		Extractor *map[string]string `json:"extractor"`
+	}
+	b, _ = os.ReadFile("/home/alice/.config/wallet/models.json")
+	if json.Unmarshal(b, &models) != nil || models.Planner["provider"] != remoteProvider ||
+		models.Extractor == nil || (*models.Extractor)["provider"] != "ollama" || (*models.Extractor)["model"] != "qwen3.5:4b" {
+		t.Errorf("wallet models.json: %s", b)
+	}
+	if b, _ := os.ReadFile("/home/alice/.config/wallet-extension/models.json"); string(b) != "mine" {
+		t.Errorf("Garuda overwrote the extension's own settings: %q", b)
+	}
 	alice, _ := user.Lookup("alice")
-	for _, p := range []string{host, mode, "/home/alice/.config/wallet"} {
+	for _, p := range []string{host, mode, "/home/alice/.config/wallet", "/home/alice/.config/wallet/models.json"} {
 		if st := stat(t, p); strconv.Itoa(int(st.Uid)) != alice.Uid {
 			t.Errorf("%s belongs to uid %d, not alice", p, st.Uid)
 		}

@@ -605,6 +605,8 @@ struct App {
     zk: zkpanel::Panel,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
+    /// Garuda's Ollama, started while the wallet runs (policy-engine D194).
+    ollama: helper::Ollama,
     /// Why it last couldn't start.
     pipe_error: Option<String>,
     session: Option<helper::Session>,
@@ -738,6 +740,11 @@ impl App {
             pipe: None,
             epoch: 0,
             pipe_tried: false,
+            ollama: helper::Ollama::new(
+                models::GARUDA_OLLAMA_BIN,
+                models::GARUDA_OLLAMA_MODELS,
+                models::local_host(),
+            ),
             pipe_error: None,
             session: None,
             last_ready: None,
@@ -1863,6 +1870,10 @@ impl App {
             );
             return;
         }
+        // Up before the turn, so the first model call finds it (a cold start waits here).
+        if let Err(e) = self.ollama.ensure(&self.config, true) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         let id = self.id();
         self.turn = Some(text.to_string());
         self.thinking = true;
@@ -2022,6 +2033,10 @@ impl App {
             self.session = Some(helper::Session::new()?);
         }
         let log = self.session.as_ref().map(|s| s.0.join("pipeline.log"));
+        // Starting now, without waiting: it is usually up by the first turn.
+        if let Err(e) = self.ollama.ensure(&self.config, false) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         self.epoch += 1;
         let spawned = Helper::spawn(cmd, &log.unwrap_or_default(), self.epoch, self.tx.clone());
         match spawned {

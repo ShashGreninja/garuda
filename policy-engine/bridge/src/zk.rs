@@ -179,7 +179,7 @@ pub fn status() -> String {
             phase(&withdrawal),
             returned
                 .as_ref()
-                .map(&phase)
+                .map(phase)
                 .unwrap_or_else(|| "unknown".into()),
             address,
             public_balance,
