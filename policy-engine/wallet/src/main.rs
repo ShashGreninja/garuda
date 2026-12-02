@@ -478,7 +478,7 @@ struct Ready {
     rpc: String,
     pipeline_reads: bool,
     watchdog: bool,
-    /// Chain traffic through Tor (D154).
+    /// Chain traffic through Tor (D185).
     tor: bool,
 }
 

@@ -119,8 +119,8 @@ class Settings:
     local_host: str = "http://127.0.0.1:11434"
     local_timeout: float = 60.0
     remote: dict[str, Endpoint] = field(default_factory=dict)
-    # socks5h:// on this machine: remote model calls go through Tor (policy engine D154,
-    # pipeline D73). None: direct. Local (Ollama) calls never use it.
+    # socks5h:// on this machine: remote model calls go through Tor (policy engine D185,
+    # pipeline D94). None: direct. Local (Ollama) calls never use it.
     proxy: str | None = None
     qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
     pllm_num_ctx: int = 16384    # local P-LLM context (tokens): the system prompt and catalog alone are ~7000
@@ -143,6 +143,8 @@ class Settings:
         if self.inference_mode not in ("normal", "zkapi"):
             raise _bad("inference.mode must be normal or zkapi")
         if self.inference_mode == "zkapi":
+            if self.proxy is not None:
+                raise _bad("proxy is only available in normal inference mode")
             if (not isinstance(self.wallet_proxy_socket, str)
                     or not self.wallet_proxy_socket.startswith("/")
                     or "\x00" in self.wallet_proxy_socket

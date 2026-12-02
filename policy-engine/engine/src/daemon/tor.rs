@@ -1,4 +1,4 @@
-//! MVP-pr48. Tor for chain traffic (D154): every `cast` and `curl` the engine runs against a
+//! MVP-pr48. Tor for chain traffic (D185): every `cast` and `curl` the engine runs against a
 //! remote RPC or the indexer goes through a local Tor SOCKS proxy while the
 //! `Tor for chain traffic` preference is on (the default). A loopback URL (anvil, a local
 //! indexer) always stays direct. Tor being down fails the call; nothing falls back to a

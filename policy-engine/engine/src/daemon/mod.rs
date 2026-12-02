@@ -79,7 +79,7 @@ pub struct Ctx {
 
 pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     harden();
-    // Tor for chain traffic as saved (on unless turned off), before any call goes out (D154).
+    // Tor for chain traffic as saved (on unless turned off), before any call goes out (D185).
     tor::init(!Store::open(&ctx.store_path)?.data.tor_off)?;
     if let Some(dir) = socket.parent() {
         std::fs::DirBuilder::new()

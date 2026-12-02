@@ -108,7 +108,7 @@ def _remote(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout:
     if urlsplit(ep.base_url).hostname == "openrouter.ai":
         extra["extra_body"] = {"provider": {"data_collection": "deny"}}
     if settings.proxy and not config.is_loopback(ep.base_url):
-        # Through Tor (D154): explicit clients, so no environment variable decides the route.
+        # Through Tor (D185): explicit clients, so no environment variable decides the route.
         import httpx
 
         extra["http_client"] = httpx.Client(proxy=settings.proxy, timeout=timeout)
@@ -276,7 +276,7 @@ class ModelGateway(PhaseEmitter):
                     reply = llm.invoke(convo)
             except Exception as exc:  # noqa: BLE001 - network, auth, rate limit, provider errors
                 log.warning("model call failed role=%s backend=%s error=%s", role, backend_name, type(exc).__name__)
-                raise _Failed(describe(exc)) from None
+                raise _Failed(self._why(exc, ref)) from None
             text = reply.content if isinstance(reply.content, str) else _join_content(reply.content)
             obj = extract_object(text)
             if obj is not None and mask is not None:
@@ -297,9 +297,11 @@ class ModelGateway(PhaseEmitter):
         raise _Failed("output didn't match the schema")
 
     def _why(self, exc: Exception, ref: ModelRef) -> str:
-        """describe(), naming Tor when a call through it couldn't connect (D154)."""
+        """describe(), naming Tor when a call through it couldn't connect (D185)."""
         why = describe(exc)
-        if why == "unreachable" and ref.backend == "remote" and self.settings.proxy:
+        if (why == "unreachable" and self.settings.inference_mode == "normal"
+                and ref.backend == "remote" and self.settings.proxy
+                and not config.is_loopback(self.settings.remote[ref.endpoint].base_url)):
             return ("unreachable through Tor: is tor running? Or turn \"Tor · model calls\" off "
                     "in Preferences (F6)")
         return why

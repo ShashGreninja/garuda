@@ -126,6 +126,9 @@ pub fn proxy(dir: &Path) -> Result<zkapi_proxy::Server> {
 
 pub fn configure(config: &mut Value, path: &Path) {
     config["remote"] = json!({});
+    if let Some(object) = config.as_object_mut() {
+        object.remove("proxy");
+    }
     for role in ["pllm", "qllm"] {
         config[role] = json!({"primary":{"backend":"local","model":config[role]["primary"]["model"]},"fallback":null,"on_fail":"off"});
     }
@@ -448,13 +451,19 @@ mod tests {
     use super::*;
     #[test]
     fn zk_config_removes_provider_secrets_and_fallbacks_for_both_roles() {
-        let mut config = json!({"remote":{"custom":{"key":"secret","base_url":"private-url"}},"pllm":{"primary":{"model":"p"},"fallback":{"model":"backup"}},"qllm":{"primary":{"model":"q"}}});
+        let mut config = json!({
+            "remote": {"custom": {"key": "secret", "base_url": "private-url"}},
+            "proxy": "socks5h://127.0.0.1:9050",
+            "pllm": {"primary": {"model": "p"}, "fallback": {"model": "backup"}},
+            "qllm": {"primary": {"model": "q"}}
+        });
         configure(&mut config, Path::new("/test/proxy.sock"));
         assert_eq!(
             config["inference"],
             json!({"mode":"zkapi","proxy_socket":"/test/proxy.sock"})
         );
         assert_eq!(config["remote"], json!({}));
+        assert!(config.get("proxy").is_none());
         for (role, name) in [("pllm", "p"), ("qllm", "q")] {
             assert_eq!(
                 config[role],

@@ -353,8 +353,12 @@ pub fn loopback(url: &str) -> bool {
 
 /// The TCP ports the child may connect to under `config`: 443, the local model's port, the
 /// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
-/// Tor proxy's while model calls go through Tor (D154).
+/// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
+/// for inference and only keeps the HTTPS port for web reading.
 pub fn ports(config: &Value) -> Vec<u16> {
+    if config["inference"]["mode"] == "zkapi" {
+        return vec![443];
+    }
     let mut ports = vec![
         443,
         port_of(config["local"]["host"].as_str().unwrap_or(OLLAMA)),
@@ -847,6 +851,14 @@ mod tests {
         assert_eq!(port_of("https://ollama.example/v1"), 443);
         assert_eq!(port_of("http://localhost"), 80);
         assert_eq!(port_of("http://u:p@[::1]:8787/v1"), 8787);
+        assert_eq!(
+            ports(&serde_json::json!({
+                "inference": {"mode": "zkapi", "proxy_socket": "/tmp/zkapi.sock"},
+                "proxy": "socks5h://127.0.0.1:9050",
+                "local": {"host": "http://127.0.0.1:11434"}
+            })),
+            [443]
+        );
         for (url, yes) in [
             ("http://127.0.0.1:11434", true),
             ("http://localhost:8787/v1", true),
@@ -866,7 +878,7 @@ mod tests {
         assert_eq!(
             ports(&c),
             [443, 8787, 9050, 11434],
-            "the Tor proxy's port (D154)"
+            "the Tor proxy's port (D185)"
         );
     }
 

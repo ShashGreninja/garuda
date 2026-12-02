@@ -5,7 +5,7 @@
 //! pipeline child (D136). Picking a remote provider is the user's consent to send it prompts,
 //! names and addresses masked. The model never changes anything here: a `preference` intent
 //! only opens the card with a value staged (D129), never a URL or a key. The two Tor rows
-//! (D154) are the user's alone: chain traffic is an engine setting (off takes the password),
+//! (D185) are the user's alone: chain traffic is an engine setting (off takes the password),
 //! model calls a wallet one saved in `models.json`; no `preference` stages either.
 
 use ratatui::Frame;
@@ -41,9 +41,9 @@ pub enum Row {
     /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
     Reads,
-    /// Chain traffic (RPC, indexer) through Tor, an engine setting (D154).
+    /// Chain traffic (RPC, indexer) through Tor, an engine setting (D185).
     TorChain,
-    /// Remote model calls through Tor, a wallet setting (D154).
+    /// Remote model calls through Tor, a wallet setting (D185).
     TorModels,
     ZkApiMode,
     ZkApiComponents,
@@ -54,7 +54,7 @@ pub enum Row {
     Url(usize),
 }
 
-pub const ROWS: [Row; 16] = [
+pub const ROWS: [Row; 18] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
@@ -118,7 +118,9 @@ impl App {
             Row::Wallet => self.payers.clone(),
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
-            Row::Watchdog | Row::Reads | Row::TorChain | Row::TorModels | Row::ZkApiMode => list(&["on", "off"]),
+            Row::Watchdog | Row::Reads | Row::TorChain | Row::TorModels | Row::ZkApiMode => {
+                list(&["on", "off"])
+            }
             Row::SpeedupLimit => list(&["economy", "normal", "express"]),
             Row::Provider(r) => {
                 let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
@@ -471,26 +473,15 @@ impl App {
         let mut lines = Vec::new();
         let mut at = Vec::new();
         for (i, row) in ROWS.into_iter().enumerate() {
-          match row {
-                          Row::Wallet => lines.push(head(" Wallet and payments", None)),
-                          Row::TorChain => lines.push(head(" Privacy · Tor", None)),
-                          Row::ZkApiMode => {
-                              lines.push(head(" zkAPI · optional inference provider", None));
-                          }
-                          Row::Provider(0) => lines.push(head(
-                              " Planner · reads your words, writes requests",
-                              (!self.zkapi_mode.enabled())
-                                  .then(|| self.models.models.runnable(0, self.models.dir.as_deref()).err())
-                                  .flatten(),
-                          )),
-                          Row::Provider(1) => lines.push(head(
-                              " Extractor · reads attached files and data",
-                              (!self.zkapi_mode.enabled() && self.role(1).is_some())
-                                  .then(|| self.models.models.runnable(1, self.models.dir.as_deref()).err())
-                                  .flatten(),
-                          )),
-                          _ => {}
-                      } 
+            match row {
+                Row::Wallet => lines.push(head(" Wallet and payments", None)),
+                Row::TorChain => lines.push(head(" Privacy · Tor", None)),
+                Row::ZkApiMode => {
+                    lines.push(head(" zkAPI · optional inference provider", None));
+                }
+                Row::Provider(0) => lines.push(head(
+                    " Planner · reads your words, writes requests",
+                    (!self.zkapi_mode.enabled())
                         .then(|| {
                             self.models
                                 .models
@@ -499,18 +490,14 @@ impl App {
                         })
                         .flatten(),
                 )),
-                12 => lines.push(head(
+                Row::Provider(1) => lines.push(head(
                     " Extractor · reads attached files and data",
-                    (self.role(1).is_some())
+                    (!self.zkapi_mode.enabled() && self.role(1).is_some())
                         .then(|| {
-                            (!self.zkapi_mode.enabled())
-                                .then(|| {
-                                    self.models
-                                        .models
-                                        .runnable(1, self.models.dir.as_deref())
-                                        .err()
-                                })
-                                .flatten()
+                            self.models
+                                .models
+                                .runnable(1, self.models.dir.as_deref())
+                                .err()
                         })
                         .flatten(),
                 )),
@@ -703,10 +690,9 @@ mod tests {
         assert!(app.prefs.is_some(), "the card stays open");
 
         // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        // Past the recurring method, watchdog, speed-up limit (D139), reads, the two Tor rows
-        // (D154), provider and model rows.
-        // Past the recurring method, watchdog, speed-up limit (D142), reads, zkAPI, provider and model rows.
-        for _ in 0..9 {
+        let planner_key_row = ROWS.iter().position(|row| *row == Row::Key(0)).unwrap();
+        let current_row = app.prefs.as_ref().unwrap().row;
+        for _ in current_row..planner_key_row {
             press(&mut app, KeyCode::Down);
         }
         assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));
@@ -772,16 +758,18 @@ mod tests {
         app.models.models = models::Models {
             planner: Role::of(models::provider("openrouter").unwrap()),
             extractor: Some(Role::of(models::provider("groq").unwrap())),
+            tor: true,
         };
         models::save_key(&dir, "openrouter", "normal-openrouter-secret").unwrap();
         models::save_key(&dir, "groq", "normal-groq-secret").unwrap();
         app.config = app.pipeline_config();
         app.zkapi_start();
         let pipeline_config = app.config.clone();
+        assert!(pipeline_config["proxy"].is_string());
         std::fs::remove_file(dir.join("openrouter.key")).unwrap();
         std::fs::remove_file(dir.join("groq.key")).unwrap();
 
-        app.open_prefs(6);
+        app.open_prefs(ROWS.iter().position(|row| *row == Row::ZkApiMode).unwrap());
         assert_eq!(app.current(Row::ZkApiMode), "off");
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
@@ -794,6 +782,7 @@ mod tests {
         let zkapi_config = app.pipeline_config();
         assert_eq!(zkapi_config["inference"]["mode"], "zkapi");
         assert_eq!(zkapi_config["remote"], serde_json::json!({}));
+        assert!(zkapi_config.get("proxy").is_none());
         assert_eq!(
             zkapi_config["pllm"]["primary"]["model"],
             pipeline_config["pllm"]["primary"]["model"]

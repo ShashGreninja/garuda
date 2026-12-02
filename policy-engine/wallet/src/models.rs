@@ -112,7 +112,7 @@ impl Role {
 pub struct Models {
     pub planner: Role,
     pub extractor: Option<Role>,
-    /// Remote model calls through the local Tor proxy (D154). Off by default; a local model
+    /// Remote model calls through the local Tor proxy (D185). Off by default; a local model
     /// never goes through it.
     pub tor: bool,
 }
@@ -462,8 +462,9 @@ mod tests {
         let c = m.to_config(Some(&dir), "medium", &json!("savings"));
         assert_eq!(c["proxy"], "socks5h://127.0.0.1:9050");
         let local = Models {
+            planner: Role::of(provider("ollama").unwrap()),
+            extractor: None,
             tor: true,
-            ..Models::default()
         };
         let lc = local.to_config(Some(&dir), "medium", &json!("savings"));
         assert_eq!(

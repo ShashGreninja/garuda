@@ -725,7 +725,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
-        // D154: the engine routes its RPC and indexer calls through Tor.
+        // D185: the engine routes its RPC and indexer calls through Tor.
         ["tor", "chain", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "tor": *on == "on"}))
         }

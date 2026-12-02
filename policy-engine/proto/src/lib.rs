@@ -307,7 +307,7 @@ pub enum FromEngine {
         /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
         #[serde(default = "on")]
         watchdog: bool,
-        /// Whether chain traffic (RPC, indexer) goes through Tor (D154); off needs the policy
+        /// Whether chain traffic (RPC, indexer) goes through Tor (D185); off needs the policy
         /// password.
         #[serde(default = "on")]
         tor: bool,

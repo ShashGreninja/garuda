@@ -145,7 +145,7 @@ pub fn preferences(
     }
     if let Some(on) = tor {
         // Off sends the RPC and the indexer this machine's IP, so it takes the password; on
-        // doesn't (D154).
+        // doesn't (D185).
         lines.push(ConfigLine {
             text: format!(
                 "Tor for chain traffic: {} (RPC and indexer see {})",

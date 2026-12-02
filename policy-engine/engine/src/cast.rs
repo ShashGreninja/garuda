@@ -289,7 +289,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
     let mut cmd = Command::new("cast");
-    // Through Tor unless the preference is off or the RPC is on this machine (D154).
+    // Through Tor unless the preference is off or the RPC is on this machine (D185).
     crate::daemon::tor::apply(&mut cmd, &net.rpc_url);
     let out = cmd
         .args(args)

@@ -165,10 +165,18 @@ def test_from_config_defaults_optional_parts():
     assert s.pllm.fallback is None and s.pllm.on_fail == "off" and s.remote == {} and s.default_payer is None
 
 
-# ---- Tor for model calls (policy engine D154, pipeline D73) -------------------------
+# ---- Tor for model calls (policy engine D185, pipeline D94) -------------------------
 
 def test_proxy_is_off_unless_the_wallet_sends_one():
     assert Settings.from_config(GOOD).proxy is None
+
+
+@pytest.mark.regression("pipeline D94")
+def test_zkapi_config_rejects_tor_proxy():
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["inference"] = {"mode": "zkapi", "proxy_socket": "/tmp/wallet.sock"}
+    with pytest.raises(PipelineError, match="proxy is only available in normal inference mode"):
+        Settings.from_config(cfg)
 
 
 @pytest.mark.parametrize("proxy", ["socks5h://127.0.0.1:9050", "socks5h://localhost:9150", "socks5h://[::1]:9050"])
@@ -209,11 +217,26 @@ def test_remote_calls_go_through_the_proxy_and_local_ones_never():
 
 
 def test_an_unreachable_proxy_names_tor():
-    g = gateway(primary=REMOTE, fallback=None, on_fail="off", remote=Recorder([ConnectionError("x")]),
-                proxy="socks5h://127.0.0.1:9050")
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+    remote = Recorder([ConnectionError("x")])
+    g = ModelGateway(Settings.from_config(cfg), factory=lambda *args: remote)
     with pytest.raises(PipelineError) as e:
         call(g)
     assert "through Tor" in e.value.message and "F6" in e.value.message
+
+
+@pytest.mark.regression("pipeline D94")
+def test_unreachable_loopback_endpoint_does_not_name_tor():
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["remote"]["openrouter"]["base_url"] = "http://127.0.0.1:9000"
+    cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+    remote = Recorder([ConnectionError("x")])
+    g = ModelGateway(Settings.from_config(cfg), factory=lambda *args: remote)
+    with pytest.raises(PipelineError) as error:
+        call(g)
+    assert "unreachable" in error.value.message
+    assert "Tor" not in error.value.message
 
 
 # ---- the gateway -----------------------------------------------------------------

@@ -163,7 +163,7 @@ pub struct Data {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
     /// `preferences` `tor: false`: chain traffic (RPC, indexer) goes direct instead of through
-    /// the local Tor proxy (D154). Tor is on by default.
+    /// the local Tor proxy (D185). Tor is on by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tor_off: bool,
     /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
