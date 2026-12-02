@@ -60,17 +60,17 @@ pub static PINS: [Pin; 4] = [
 ];
 
 /// Circle's test USDC on Sepolia. Anvil uses the same address: the e2e test and `demo.sh`
-/// put a mock token there (D165).
+/// put a mock token there (D187).
 pub const USDC_SEPOLIA: Address =
     alloy_primitives::address!("1c7D4B196Cb0C7B01d743Fbc6116a902379C7238");
 
-/// Aave's faucet USDT on Sepolia (6 decimals, minted at app.aave.com/faucet), D166. Checked
+/// Aave's faucet USDT on Sepolia (6 decimals, minted at app.aave.com/faucet), D188. Checked
 /// on chain when pinned (2026-11-18): `symbol()` "USDT", `decimals()` 6.
 pub const USDT_SEPOLIA: Address =
     alloy_primitives::address!("aA8E23Fb1079EA71e0a56F48a2aA51851D8433D0");
 
 /// Where `scripts/demo.sh` and `tests/usdt.rs` plant `contracts/src/TestUSDT.sol` on anvil
-/// (`anvil_setCode`, D166): the last 20 bytes of keccak256("policy-engine anvil USDT"), so no
+/// (`anvil_setCode`, D188): the last 20 bytes of keccak256("policy-engine anvil USDT"), so no
 /// key controls it.
 pub const USDT_ANVIL: Address =
     alloy_primitives::address!("8e73cdddF734E804a63042b33004584dB1f7596F");
@@ -78,7 +78,7 @@ pub const USDT_ANVIL: Address =
 /// The TestUSDT runtime planted at `USDT_ANVIL`; `tests/bytecode.rs` checks it against forge.
 pub const TEST_USDT_RUNTIME: &str = include_str!("../../contracts/bytecode/TestUSDT.runtime.hex");
 
-/// Where `token` lives on `net` (D165). Pinned in the code like the networks themselves, so
+/// Where `token` lives on `net` (D187). Pinned in the code like the networks themselves, so
 /// no request, provider or file can point a payment at a look-alike contract. `None`: the
 /// token isn't paid on that network.
 pub fn token_address(net: &Network, token: &Token) -> Option<Address> {
@@ -104,7 +104,7 @@ pub fn transfer_data(to: Address, amount: U256) -> Vec<u8> {
 pub const TRANSFER_TOPIC: alloy_primitives::B256 =
     alloy_primitives::b256!("ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
 
-/// Whether `logs` hold `token` emitting `Transfer(from, to, amount)` (D165). A token
+/// Whether `logs` hold `token` emitting `Transfer(from, to, amount)` (D187). A token
 /// transfer counts as paid only on this log, never on the receipt's status alone: some
 /// tokens return false instead of reverting.
 pub fn transferred(
@@ -315,7 +315,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     let minimum_gas = U256::from(21_000u64)
         .checked_mul(gas_price_wei)
         .ok_or_else(|| anyhow!("minimum gas cost does not fit in 256 bits"))?;
-    // A token payment moves no ETH: the ETH balance only has to cover the gas (D165).
+    // A token payment moves no ETH: the ETH balance only has to cover the gas (D187).
     let value = if tx.token.is_some() {
         U256::ZERO
     } else {
@@ -351,7 +351,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
 
     let estimate = match tx.token {
         // The token's own `transfer`: a blacklisted payee or a paused token fails here,
-        // before any card (D165).
+        // before any card (D187).
         Some(token) => cast(
             net,
             &[
@@ -411,7 +411,10 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
 }
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
-    let out = Command::new("cast")
+    let mut cmd = Command::new("cast");
+    // Through Tor unless the preference is off or the RPC is on this machine (D185).
+    crate::daemon::tor::apply(&mut cmd, &net.rpc_url);
+    let out = cmd
         .args(args)
         // Every call names the RPC explicitly (cast would otherwise default to localhost),
         // through the env so a keyed URL stays out of argv.
@@ -434,6 +437,9 @@ fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
     let detail = scrub(&detail, &net.rpc_url);
+    if let Some(tor) = crate::daemon::tor::explain(&detail) {
+        return anyhow!("cast {what} failed: {tor}");
+    }
     anyhow!("cast {what} failed ({}): {detail}", out.status)
 }
 
@@ -768,7 +774,7 @@ pub fn block_time(net: &Network, n: u64) -> Result<u64> {
 mod tests {
     use super::*;
 
-    /// D166: USDT is pinned on Sepolia and anvil only, at different addresses.
+    /// D188: USDT is pinned on Sepolia and anvil only, at different addresses.
     #[test]
     fn usdt_is_pinned_on_sepolia_and_anvil_only() {
         let usdt = &crate::types::USDT;

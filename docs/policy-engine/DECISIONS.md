@@ -1078,31 +1078,42 @@ The entries below keep the extension branch's own numbers: cite them as Extensio
 - **Approval.** The child can ask for grounding reads and return released requests. The policy engine opens transaction approval cards and signs. Pipeline confirmations use a fixed yes/no prompt and show the question in chat.
 - [Browser extension setup and protocol details](EXTENSION-CAMEL.md)
 
-### D156. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+### D156. Wallet-side zkAPI mode is separate from model provider settings (MVP-zkapi-wallet-phase1) (2026-11-27)
+- **Choice:** the wallet stores an explicit zkAPI enabled flag in `~/.config/wallet/zkapi-mode.json`, separate from `models.json`. The Preferences card shows the mode and read-only availability of `zkapi-clientd`, `zkapi-walletd` and the required proof assets. Changing the flag does not start processes, configure a profile or change the pipeline's P-LLM/Q-LLM provider configuration.
+- **Proxy seam:** `wallet/src/zkapi_proxy.rs` defines a role-tagged raw OpenAI-compatible request and streaming response interface for the later UDS proxy. It is not connected to the pipeline or Go process in this phase. Normal provider calls therefore keep their existing direct route.
+- **Why:** provider credentials and endpoints remain the normal mode's configuration; a separately persisted mode avoids mutating those settings before the wallet-side UDS integration exists. Component status also makes the current installation gap visible: the setup helper installs the Go client only, while upstream runtime requires the companion and proof assets.
+- **Follow-up:** I49 tracks pipeline access to the wallet-owned UDS proxy and the Go-client UDS server/manager lifecycle.
 
-- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D75); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
-- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+### D157. zkAPI requests use the wallet-owned UDS proxy (MVP-zkapi-routing) (2026-11-27)
+- **Choice:** when the saved mode is enabled, the wallet starts a private `0600` UDS listener inside its `0700` run directory and passes the socket path and mode through the existing pipeline `config` message. A mode change restarts the pipeline after its current request. Normal mode keeps the existing provider config and direct calls.
+- **Credential handling:** while zkAPI mode is selected, the wallet omits provider API endpoints and keys from the Python config. The pipeline sends only an OpenAI-compatible request and the role tag over UDS. The wallet proxy currently uses an unavailable backend and answers 503; it does not start `zkapi-clientd` or fall back to provider APIs.
+- **Why:** the Rust wallet remains the mode authority and owns the local boundary; the pipeline reuses its existing `ChatOpenAI` request structure, while the future Go-client transport stays isolated behind `CompletionBackend`.
+- **Follow-up:** I49 covers the Go-client UDS protocol, readiness and process lifecycle.
 
-### D157. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+### D158. The wallet's zkAPI panel, funding in onboarding, and zkAPI built from the `zkapi-source` branch (MVP-zkapi-panel) (2026-11-30)
+- **Choice (controls):** a zkAPI panel (F7, `wallet/src/zkpanel.rs`) over the Go client's existing management API (`wallet/src/zkapi_admin.rs`: `/admin/*` and `/v1/models` on `clientd.sock`, the local bearer key and the owner-only `management-token`, the same calls as upstream's `fund`, `withdraw` and `fund return`). It shows status, private balance, payment address, any operation in progress and whether the configured models are offered, and has: on/off (also in F6), fund, top up, withdraw, public return, resume of an interrupted deposit, withdrawal or return, network (`config --edit` in a terminal), upstream's own wallet menu (`config --menu` in a terminal: the Sepolia password, recovery of a reverted withdrawal, the API key), log and restart. No change to the Go client.
+- **Approval:** each money move is quoted by the client, then approved with the **policy password** through a new socket message, `authorize` (ENGINE-SOCKET.md), which reuses `policy_password()` and its lock-out. The approval lines are built from the client's quote after it is checked against the configured chain and deployment fields, never from model text. zkAPI money is **outside the engine's caps**: the engine never signs it.
+- **Top up:** an active private note can't take more (`address_funding.go`: "a private note is already active"), so a top up is: withdraw the whole note to the client's payment address, the user sends the new ETH, then deposit old + new as one note. One approval covers the plan; zkAPI inference pauses between the steps.
+- **First funding:** `serve` refuses to start with an empty balance, so the panel can't fund a new account. Turning zkAPI on (onboarding step 6, F6 or F7) runs upstream's guided `zkapi-clientd config` in a terminal (network, Sepolia password, deposit with address or QR) when the start fails for want of a balance, then starts again. The client's output now goes to `clientd.log` (`0600`) in its config directory, so failures show its last line instead of only an exit status.
+- **Onboarding:** step 6, shown only when the client, companion and proof setup are installed: `set up` or `skip`.
+- **Install:** `scripts/install-zkapi-clientd.sh` builds `zkapi-clientd` and `zkapi-walletd` from the repo's orphan branch `zkapi-source` at a pinned commit (our patched sources; no upstream fetch), installs Go 1.25.14 (checksum pinned) or Rust (rustup) if missing, checks the proof setup against pinned hashes, removes the old binaries and proof files first, and installs to `~/.local`. It no longer asks about networks or funding; that is onboarding's job. A failed zkAPI install no longer stops `setup-engine-user.sh`. The vendored copy in `third_party/zkapi/` is removed: the zkAPI sources exist only on `zkapi-source` and are fetched at install time; this repo holds no zkAPI source or binary.
+- **Mainnet:** zkAPI may use Ethereum mainnet (real ETH), by the user's decision of 2026-11-30, as an exception to the testnets-only rule for payments: zkAPI's deposits pay for inference and are made by the Go client, never by the engine. The engine's own networks stay pinned to testnets.
+- **Why:** reuses the client's own API and guided setup instead of reimplementing funding; the policy password already guards loosening changes, so it guards these moves too, with one counter.
 
-Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D156 since the branch was merged into `MVP` (PR #82).
+### D159. zkAPI note expiry: reminders, and an automatic withdrawal approved once per note (MVP-zkapi-panel) (2026-12-02)
+- **Problem:** the vault gives each note an expiry (deposit + `noteTtl`, 30 days, rounded up to a whole day); from then on anyone may call `claimExpired`, which sends the whole deposit to the zkAPI treasury. A forgotten note is lost.
+- **Choice (timeline):** `wallet/src/zkexpiry.rs`, counted back from the note's expiry. From expiry − 16 days (day 14 of a 30-day note) the wallet reminds the user each time it starts. In the last 7 days: if the user approved an automatic withdrawal for that note, the first wallet start withdraws it with no further password; otherwise every start shows a red warning, and the F7 **Expires** row turns red. After the expiry: a red "withdraw at once".
+- **Choice (approval):** the destination is chosen by the user at deposit time (the panel asks when a deposit from F7 becomes active) or later with **[A]** in F7, and approved with the policy password through `authorize` (D158), with lines built from the companion's note and the typed address or saved name. The approval names one note of one deployment on one chain; a new note starts without one, and [A] turns it off. It is saved in a private `0600` file next to the zkAPI mode file (`zkapi-expiry[-<profile hash>].json`) and removed once the note is closed.
+- **Choice (the run):** the automatic withdrawal is the panel's withdraw (quote → client `approve` → followed to `complete`), checked against the approval: same note, same destination, the payment address covers the fee, and a fee of at most 10% of the note. Otherwise it stops, says why in red, and is tried again on the next start.
+- **Expiry source:** the companion's `/wallet/status` on `walletd.sock` (bridge token from `config.json`), which reports the note's `expiry_ts`; the client's management API doesn't, and the wallet has no RPC of its own.
+- **Testing:** `ZKAPI_TEST_CLOCK_OFFSET_DAYS` moves the wallet's clock forward, on chain 31337 only. Tested on anvil 2026-12-02: [A] → password → saved; `+15` days → reminder; `+25` days → withdrawn to `savings` (+0.008 ETH, the whole note) with no password; the file removed after.
+- **Alternatives rejected:** a smart contract that withdraws by itself (contracts don't run on a timer, the withdrawal needs a proof from the note's secret, and the vault is upstream's); a fixed day-29 run (too late if the wallet isn't opened that day); a background timer service (a new long-running process).
+- **Why:** the user's decision of 2026-12-01: reminders from day 14, an automatic withdrawal in the last week only if approved for that note, a red warning otherwise.
+### Extension D163. Persist browser setup separately from the engine (2026-11-30)
 
-- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
-- **Why.** D156 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
-- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
-
-### D158. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
-
-- **Choice.** A plan's `agent.key` (pipeline D77) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
-- **Why.** D156 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
-- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
-- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
-
-### D159. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
-
-- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
-- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
-- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).
+- **Choice:** The extension keeps onboarding progress, default wallet and appearance in profile-local extension storage. It offers existing wallet selection, pinned network selection and model review, all skippable. Settings can restart setup and edit the model roles through validated native-host messages; model keys stay in the extension-specific private host configuration, never in extension storage or returned settings.
+- **Reason:** Browser setup can be repeated after its storage is cleared without erasing wallet or model configuration. Engine network changes keep their normal approval and policy path; restarting the pipeline peer applies model configuration and sandbox ports together.
+- **Limit:** Ordinary website-cookie clearing does not reliably clear extension storage. Extension data reset and reinstall restart onboarding.
 
 ### D160. Decision numbers corrected after the renumbering (`MVP-testing`) (2026-11-30)
 - **Why:** PR #50's decisions were renumbered D139 to D142 when ported (`MVP-pr50-port`) and the `rate` decision became D143 (`MVP-intent-swap`), but several citations kept the numbers they had on their own branches, where D136 to D139 already meant other things here. The extension's labels (Extension D150 onwards, Extension 69 onwards, D155) left more stale citations in edit-in-place docs.
@@ -1139,7 +1150,111 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 
 - `extension/native-host/mock_pipeline.py` was the extension's assistant before the CaMeL host (Extension D162). `wallet-host` starts `python -I -m pipeline.serve` through the wallet's launcher and never runs it; nothing else did, and it had no tests. The decisions, EXTENSION-TEST-REPORT.md and RED-TEAM.md that name it are records of that time and stay as they are.
 
-### D164. USDT payments: a pinned token registry, separate USDT caps, one transfer per payee (`USDT`) (2026-11-18)
+### D164. Browser zkAPI inference and funding (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension uses a distinct native message for zkAPI turns so an older host cannot silently route one to a normal provider. The host reuses the wallet's verified socket proxy. Funding sits outside engine caps, so the host holds each testnet quote until the engine confirms policy-password authorization. Approval covers only that quote ID.
+
+### D165. Separate zkAPI administration from inference readiness (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension starts and administers an unfunded client after verifying both sockets, authenticated service responses and account consistency. Inference still requires a nonzero private balance and no pending withdrawal. This allows the first deposit and recovery without allowing inference on an unready account.
+
+### D166. Resume a reserved withdrawal from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI tab offers a reserved withdrawal for review using the destination saved by the client. The host checks the reservation again, obtains a fresh quote for the saved destination and note, and requires policy-password authorization of that quote. A different destination is refused while a withdrawal is reserved. Recovery remains dependent on the client starting and serving its administration API.
+
+### D167. Open the upstream recovery menu from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+When the client cannot start to serve its administration API, the zkAPI tab can open the upstream recovery menu in a separate desktop terminal. The host uses a fixed command, checks for a Sepolia or Anvil profile, and requires the engine's policy-password authorization before opening it. The upstream menu can manage funds outside engine caps; the approval says so. Its recovery behavior requires a connected test.
+
+### D168. Permit verified stale sockets when opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-01)
+
+The browser host refuses setup or recovery when either client socket is active or fails the owner and permission checks. A verified socket that refuses connections is left in place for the upstream listener to clean up, matching the process manager's stale-socket handling. Other connection errors remain failures.
+
+### D169. Do not report transient zkAPI startup as ready (`MVP_ui_tweaks`) (2026-12-01)
+
+The upstream client can open its sockets before rejecting an unfunded account or reserved withdrawal. The browser host checks administrative readiness again after a short interval and verifies that its managed process is still running before reporting startup success. This detects the observed failure but does not make upstream `serve` support first funding; the user must start upstream setup or recovery to make its management API available.
+
+### D170. Use the panel while the authorized zkAPI setup terminal is open (`MVP_ui_tweaks`) (2026-12-01)
+
+After the engine authorizes opening setup or recovery, the native host releases its request lock while the separate terminal remains open. This lets the panel reach the management API that upstream setup runs during first funding. The host prevents a second setup terminal and reports when the first closes or fails. The panel tells the user to handle one funding operation at a time; each panel operation still requires its own quote and policy-password approval.
+
+### D171. Recurring controls cover wallets without a schedule (`MVP_ui_tweaks`) (2026-12-01)
+
+The recurring page includes saved wallets as well as mandate payers, so a deposit can be managed after its last schedule ends. It also offers a fixed-template partial withdrawal alongside withdrawing the full deposit and executor gas. The engine retains its approval flow.
+
+### D172. Clear a session flag from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension offers a fixed `settings` / `unflag` request without sending the command through a model. The daemon still checks whether a flag exists and requires the policy password before clearing it.
+
+### D173. Change the policy password from extension settings (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension sends a fixed `settings` / `change_password` request. The daemon verifies the existing password and collects the replacement through its normal prompts; the panel does not handle either password.
+
+### D174. Show exact zkAPI quote amounts on the extension approval (`MVP_ui_tweaks`) (2026-12-01)
+
+The extension formats the quoted principal, fee, shortfall and top-up total without rounding away gwei or wei. The engine still receives only details taken from the held quote, and the client approves its quote ID.
+
+### D175. Manage RPC providers directly from the extension (`MVP_ui_tweaks`) (2026-12-01)
+
+The Wallets menu sends fixed add and remove requests for the active pinned network. Provider URLs go directly to the host and engine, without a model request; the form masks the URL because it may contain an API key. The daemon's existing policy-password, URL and chain-ID checks apply to additions, and removal uses the normal confirmation path.
+
+### D176. Select saved destinations for zkAPI moves (`MVP_ui_tweaks`) (2026-12-01)
+
+The zkAPI panel can read saved wallet and active payee addresses from the engine and fill a destination from the selected entry. The host still validates the address and checks it against the quote; the policy-password approval displays the full quoted destination.
+
+### D177. Pin the network before opening zkAPI setup (`MVP_ui_tweaks`) (2026-12-02)
+
+The native host passes the engine's network explicitly when creating a zkAPI profile. It accepts Sepolia and local Anvil for this operation. For an existing profile, setup and recovery validate the saved network before opening the terminal. This prevents the upstream CLI's default network from deciding where the extension sets up its account.
+
+### D178. The wallet's second input: an agent socket behind `--agent` (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** `wallet --agent` (or `--agent-socket PATH`) listens on a Unix socket in a `0700` directory (`wallet/src/agent.rs`), accepts only a peer of its own uid, and takes one `plan{script, user_text}` per connection while nothing else is open (else `busy`). The plan goes to the pipeline child as `agent` (pipeline D88); the reply runs through `act()` unchanged, and after the last engine answer (where `note()` fires) the outcome and the engine's codes go back on the connection. Without the flag nothing listens. The engine, `engine.sock`, Cedar and the shared `types.rs`/`lib.rs`/`main.rs` are unchanged.
+- **Demo.** `scripts/demo.sh` passes `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set; `scripts/agent-demo/` runs the demo in Docker for macOS and Windows users, where the pipeline runs without Landlock (dev mode only).
+
+### D179. The agent socket: the prompt guard, reads reported as `done`, fixed error text (`MVP_harness_ingiration`) (2026-11-30)
+
+The first agent decision was D145 on the branch and D156 in PR #82. Its current number is D178.
+
+- **Choice.** In the wallet (`wallet/src/agent.rs`, `main.rs` `agent_plan`): `parse_plan` refuses control characters (other than a newline in `user_text`, newline and tab in the script) and hidden characters in the script; `agent_plan` runs `guard::check` on `user_text` and a hit is a strike (D138), the security warning and an `error` to the agent, with nothing sent to the pipeline; the user's words are shown on one line. Every read intent (`status`, `history`, `activity`, `rate`, `insight`) reaches the agent with code `done`, and `outcome` ignores read codes. A pipeline error reaches the agent as `agent::error_message(code)`: the code (or `E_UNKNOWN`) and a fixed sentence.
+- **Why.** D178 sent the agent's words to the pipeline without the guard typed words get. A read's code (`refused` for an unsaved payee, or reads off) told the agent about the user's data with no card. The pipeline's error messages can quote names, amounts and what a document said.
+- **Tests.** `agent.rs` tests and `main.rs` `agent_tests`, with `tests/fake_pipeline.py`.
+
+### D180. Agents are allowed in the wallet, once per session (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** A plan's `agent.key` (pipeline D90) the wallet hasn't seen this session opens an "An agent asks" question (`AskKind::Pair`, answered in the wallet and never sent to the pipeline) showing the name the agent gave, the connecting process (pid from `SO_PEERCRED`, name and parent from `/proc`; Linux) and the key's fingerprint. `y` allows the key until the wallet closes (`agent::Agents`) and runs the plan if the agent is still waiting; `n` answers `cancelled` and refuses the key for the session; three refusals in ten minutes stop the questions for ten minutes. `/agent` lists allowed agents, `/agent revoke <name|fingerprint|all>` forgets them, `/agent off` / `on` pause and resume. The chat labels each plan `[from your agent <name> · <fingerprint>]`. In setgid mode the wallet says at start that agents need the user's yes. Nothing is saved (the plan's G7).
+- **Why.** D178 accepted any process of the same uid. In setgid mode only the wallet binary reaches the engine, and `--agent` opened a way around that for every program the user runs. A question in the wallet is answered at the keyboard, which a stray process can't do.
+- **Rejected.** "Always allow" (needs a saved file, G7); refusing `--agent` in setgid mode (the question gives the same protection and keeps the feature).
+- **Limit.** A same-user process that can read the MCP server's memory can take an allowed key; an allowed agent that was manipulated is still caught only by caps, Cedar and the approval card. See docs/pipeline/new/MCP.md.
+
+### D181. The agent socket: a reader per connection, a `partial` outcome, and `/agent log` (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
+- **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
+- **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).
+
+### D182. The planner defaults to OpenRouter and the extractor to Ollama (2026-12-02)
+
+- First-run Preferences select OpenRouter for planning and Ollama for local document extraction. Press Enter on the Planner Provider row or enter the planner API key to save the choices. The browser extension uses the same defaults with its own saved settings. Its installer option --local-model sets the extractor model. Existing model preferences load as saved.
+
+### D183. Fetch USDT pool quotes on Sepolia (`MVP-default-changes`) (2026-12-02)
+
+- Supersedes D143's blanket USDT rejection. The pinned USDT address can be used for rate lookups in either direction. The existing pool selection and 5% disagreement guard apply to it. The default input is 10 USDT.
+- Live QuoterV2 calls for 10 USDC returned about 27,589 to 140,096 USDT across fee tiers. The read can return `refused` for those pools. No payment or swap capability follows from adding the rate lookup.
+
+### D184. Show individual pool quotes when a rate is refused (`MVP-default-changes`) (2026-12-02)
+
+- When Sepolia pools disagree by more than the allowed spread, return each usable pool's fee, output amount and effective rate in the refusal. The terminal wallet and browser extension highlight the refusal and show the pool quotes, including when the refusal is a step in a sequence. The engine still returns `ok: false` and selects no rate.
+
+### D185. Tor for chain traffic (on by default) and for model calls (off by default), two Preferences rows (`MVP-pr48`) (2026-11-21)
+- **Choice:** two toggles on the Preferences card, under a "Privacy · Tor" heading.
+  - **Tor · chain traffic** (engine setting, `store.json` `tor_off`, absent = on): `daemon/tor.rs` holds the switch for the process (read from the store at daemon start, changed by `preferences` `tor`). `tor::apply` gives every `cast` (`cast::cast`, `batch::Chain::command`), calibration's `anvil --fork-url` and the indexer's `curl` (`indexer::Http::post`, also `--proxy`) the proxy in `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` (both cases) and removes `NO_PROXY`, so a proxy variable in the daemon's environment can't route around it. The proxy is `socks5h://` (names resolve over Tor too) at `POLICY_TOR_SOCKS` (`host:port`, loopback only, checked at start: a bad value stops the daemon), default `127.0.0.1:9050` (the `tor` service; Tor Browser is 9150). A loopback URL (anvil, a local indexer) always goes direct. `ready.tor` and `status settings` `tor` report it; `tor chain on|off` is the typed command.
+  - **Tor · model calls** (wallet setting, `models.json` `tor`, default false): when on and a role is remote, the wallet adds `proxy: "socks5h://<WALLET_TOR_SOCKS or 127.0.0.1:9050>"` to the child's `config` (PIPELINE-STDIO 5), and `helper::ports` adds its port to the Landlock connect list, so the child restarts (pipeline D94). Ollama and loopback endpoints never go through it. The status line adds "via Tor".
+- **Fail closed:** Tor on and unreachable fails the call with "Tor isn't reachable at <addr>: start tor, or turn … off in Preferences (F6)" (`tor::explain`, the pipeline's `_why`); nothing falls back to a direct connection.
+- **Password:** turning chain Tor off takes the policy password (it hands the RPC and the indexer the user's IP), turning it on doesn't, as for the watchdog (D139). The model toggle is the user's like the provider rows and takes none. No `preference` intent stages either row: the model can't propose turning Tor off.
+- **Why:** the RPC provider and the indexer could link the machine's IP to every wallet address read and every transaction broadcast; chain traffic carries no secret, so Tor costs only latency and is the default. Model calls are slower and some providers refuse Tor exits, so they are opt-in. Checked on a live machine: `cast` 1.9.0 and anvil honour `socks5h` in `ALL_PROXY`; the ignored test `tor::tests::live_sepolia_read_goes_through_tor_and_fails_closed` read Sepolia with every `cast` connection going to 127.0.0.1:9050, and failed with the Tor message on a dead proxy.
+- **Shared file:** `types.rs` `Declared::Preferences` gains `tor: Option<bool>`.
+- zkAPI inference uses the wallet-owned Unix socket. Its config omits the Tor model proxy, and the child keeps TCP port 443 for HTTPS.
+### D186. USDT payments: a pinned token registry, separate USDT caps, one transfer per payee (`USDT`) (2026-11-18)
 
 - **Choice:** the engine pays in USDT as well as ETH: `pay` (one payee or several), `request` (create) and `status`/history reads. `token.rs` holds a closed registry: a symbol with its decimals (USDT: 6) and its contract on each pinned network. Sepolia: Aave's faucet USDT `0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0` (checked on chain: `symbol()` USDT, `decimals()` 6). anvil: `contracts/src/TestUSDT.sol`, whose runtime `scripts/demo.sh` plants at `0x8e73cdddF734E804a63042b33004584dB1f7596F` (the last 20 bytes of keccak256("policy-engine anvil USDT"), so no key controls it) with `anvil_setCode`; `tests/bytecode.rs` checks the runtime against forge. Ephemery (resets) and Hoodi (no common test USDT) have none: a USDT request there is `unsupported`, naming the networks that have it.
 - **The payload names a symbol, never a contract.** `assets[]` on `pay` and `asset` on `request` stay as they were in the contract; a listed token puts that request's amounts in its decimals (more decimals than the token has is `bad_request`). Every entry of `assets` must be the same: one request pays in one asset (`bad_request` otherwise), so a card, its caps and its total have one unit. A symbol the engine doesn't list is still `unsupported`. `recurring` stays ETH (its contracts move ETH): `unsupported` for any other asset.
@@ -1150,7 +1265,7 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 - **Why:** the user asked for USDT payments ("pay kabir 20 dollars in usdt for dinner"), with separate USDT caps over converting to ETH at a rate: exact, no oracle, and testnet prices mean nothing. A registry keyed by symbol keeps the model and the payload from ever naming a contract, and USDC (its own branch) is one more entry.
 - **Shared files:** `types.rs` changed (`PayRequest.asset`, `PaymentRequest::Create.asset`, `ResolvedTx.token`, `DirectoryChange::PayeeSetCap.asset`, `Declared::RecurringAsset`) and `lib.rs` (`pub mod token`). Tell the USDC branch's owner: it should add its symbol to `token::ASSETS` and `DEPLOYED` instead of a second path.
 
-### D165. USDC payments: a pinned token, its own caps, one transfer per payment (`USDC`) (2026-11-19)
+### D187. USDC payments: a pinned token, its own caps, one transfer per payment (`USDC`) (2026-11-19)
 - **Choice:** `pay` pays USDC as well as ETH. `types::Asset` is ETH or a known `Token` (`USDC`, 6 decimals); each `Payment` and `ResolvedTx` carries one, and the amount, caps and week total travel in that asset's smallest unit. `input::units` parses an amount with the asset's decimals. Where a token lives is `cast::token_address`, pinned in the code: Circle's test USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` on Sepolia and the same address on anvil, where the e2e test and `demo.sh` set a test-only `MockUSDC` (`contracts/test/`); elsewhere `unsupported`. Any other symbol stays `unsupported`, and so do non-ETH assets on `recurring` and `request`.
 - **Sending:** a USDC payment is an ERC-20 `transfer(payee, amount)` to the token, value 0. Preflight reads the token balance (`balanceOf`), checks the ETH balance for gas only, and estimates the token's own `transfer`, so a blacklisted payee or a paused token fails before any card. It counts as paid only on a matching `Transfer(payer, payee, amount)` log from the token (`cast::transferred`); logs that can't be read leave it unknown, never paid. A request with any token payment is never batched: one transaction per payment, said on the card, which also says gas is paid in ETH.
 - **Caps (the user's rules):** USDC caps live on the payee (`store.json` `tokenCaps.USDC.{tx, weekly}`), and each cap kind is set in ETH and USDC together or in neither: `payee_add` takes `usdc_tx_cap` / `usdc_weekly_cap` exactly when it takes `tx_cap` / `weekly_cap`, and `payee_set_cap` refuses a result with a kind in only one asset. A payee saved with ETH caps before this has none in USDC; paying it USDC is `missing_cap` until they are set, so ETH caps never leave USDC uncapped. Raising or removing a USDC cap needs the policy password, as for ETH. Ledger entries carry `asset` (absent = ETH) and `week_total_of` counts each asset on its own; mandate reservations count toward ETH only.
@@ -1159,19 +1274,26 @@ Numbered after `MVP`'s D155. The first agent decision, D145 on the branch, is D1
 - **Why:** the user asked for USDC (2026-11-18) and chose: one-off payments first, separate caps per asset that are always set together ("cases where there's a cap for only one shouldn't exist"), Sepolia plus an anvil mock, mixed ETH and USDC requests allowed without batching, and asset-tagged atomic units in Cedar. The pipeline grounds the asset (pipeline D86). What waits is in `docs/TOBEADDED.md`.
 - **Rejected:** converting USDC to an ETH value for the ETH caps (caps would depend on an off-chain price), user-added token addresses (look-alike tokens), and a separate USDC history table (every read, export and Home query would be duplicated).
 
-### D166. USDT moves onto the D165 token design; D164's own registry, caps and card fields are dropped (`USDT`) (2026-11-21)
-- **Choice:** USDT and USDC (D165) were built in parallel on two designs. Merging `USDT` into `MVP-StableCoins_and_otherTokens` keeps D165's and adds USDT to it. Supersedes D164 where they differ:
-  - **Registry:** `token.rs` is gone. USDT is `types::USDT` (6 decimals) in `TOKENS`, and its contracts are pinned in `cast::token_address`: Aave's test USDT on Sepolia (`cast::USDT_SEPOLIA`, `0xaA8E…33D0`) and TestUSDT on anvil (`cast::USDT_ANVIL`, the D164 hash address, planted by `demo.sh` and `tests/usdt.rs`).
-  - **Requests:** `pay` may mix ETH, USDC and USDT, one transaction per payment when any is a token (D165). D164's one-asset-per-request rule and the `pay-mixed-assets.json` invalid example are dropped.
-  - **Caps:** each cap kind is set in ETH, USDC and USDT together, or in none, through `usdt_tx_cap` / `usdt_weekly_cap` beside the `usdc_*` fields (D165's rule, chosen by the user for USDT too). D164's `payee_set_cap` `"asset"` field is gone. A payee with ETH caps and no USDT caps gets `missing_cap` for a USDT payment, with a message naming `usdt_tx_cap` / `usdt_weekly_cap`.
-  - **Cedar:** D165's per-asset permit gains a USDT branch against `usdtTxCap` / `usdtWeeklyCap`; `POLICY_VERSION` is `cedar-3`. D164's reuse of the gwei fields in token units is dropped.
-  - **Card:** D165's `payments[].asset` and `tokens[]`; D164's `Card.asset`, `Card.token_balance` and the boxed `Prompt::Approve` card are dropped.
-- **Kept from D164, now generic over `TOKENS`:** payment requests in a token (`PaymentRequest::Create.asset`, an EIP-681 `transfer` link, history schema v10 `payment_requests.asset` (v11 since D167) with `amount_gwei` 0 for a token); `query context` `assets` (ETH plus the tokens pinned on the network); `status` `caps` `tokens` per payee; `pending` rows carry `token_symbol`, so the stuck-payment prompt and its card show the token; a token payment's `total_cost_wei` is its gas only; `Declared::RecurringAsset`; and `tests/usdt.rs` on anvil.
-- **Why:** D165 was merged first and already handles any `Asset::Token`; a second registry would have meant two answers to "which contract is USDT". The user chose to port USDT onto it, with paired caps.
+### D188. USDT moves onto the D187 token design; D186's own registry, caps and card fields are dropped (`USDT`) (2026-11-21)
+- **Choice:** USDT and USDC (D187) were built in parallel on two designs. Merging `USDT` into `MVP-StableCoins_and_otherTokens` keeps D187's and adds USDT to it. Supersedes D186 where they differ:
+  - **Registry:** `token.rs` is gone. USDT is `types::USDT` (6 decimals) in `TOKENS`, and its contracts are pinned in `cast::token_address`: Aave's test USDT on Sepolia (`cast::USDT_SEPOLIA`, `0xaA8E…33D0`) and TestUSDT on anvil (`cast::USDT_ANVIL`, the D186 hash address, planted by `demo.sh` and `tests/usdt.rs`).
+  - **Requests:** `pay` may mix ETH, USDC and USDT, one transaction per payment when any is a token (D187). D186's one-asset-per-request rule and the `pay-mixed-assets.json` invalid example are dropped.
+  - **Caps:** each cap kind is set in ETH, USDC and USDT together, or in none, through `usdt_tx_cap` / `usdt_weekly_cap` beside the `usdc_*` fields (D187's rule, chosen by the user for USDT too). D186's `payee_set_cap` `"asset"` field is gone. A payee with ETH caps and no USDT caps gets `missing_cap` for a USDT payment, with a message naming `usdt_tx_cap` / `usdt_weekly_cap`.
+  - **Cedar:** D187's per-asset permit gains a USDT branch against `usdtTxCap` / `usdtWeeklyCap`; `POLICY_VERSION` is `cedar-3`. D186's reuse of the gwei fields in token units is dropped.
+  - **Card:** D187's `payments[].asset` and `tokens[]`; D186's `Card.asset`, `Card.token_balance` and the boxed `Prompt::Approve` card are dropped.
+- **Kept from D186, now generic over `TOKENS`:** payment requests in a token (`PaymentRequest::Create.asset`, an EIP-681 `transfer` link, history schema v10 `payment_requests.asset` (v11 since D189) with `amount_gwei` 0 for a token); `query context` `assets` (ETH plus the tokens pinned on the network); `status` `caps` `tokens` per payee; `pending` rows carry `token_symbol`, so the stuck-payment prompt and its card show the token; a token payment's `total_cost_wei` is its gas only; `Declared::RecurringAsset`; and `tests/usdt.rs` on anvil.
+- **Why:** D187 was merged first and already handles any `Asset::Token`; a second registry would have meant two answers to "which contract is USDT". The user chose to port USDT onto it, with paired caps.
 
-### D167. MVP merged into `MVP-StableCoins_and_otherTokens` (2026-12-02)
-- **Renumbering:** both branches had used the same numbers, so this branch's own entries now come after MVP's. Policy engine D136, D140, D141 are D164, D165, D166; pipeline D66, D67, D68 are D85, D86, D87; ISSUES I47, I48 are I52, I53 here and pipeline I51 is I60; INADEQUACIES 73 to 75 are 86 to 88 here and pipeline 35, 36 are 39, 40. References in the code and docs moved with them. MVP's D136 to D163 keep their numbers.
-- **Schema:** MVP's `chain_transfers` stays v10 and `payment_requests.asset` (D166) becomes v11. A history this branch wrote as v10 before the merge has the column and no `chain_transfers`: the v10 step runs again for it (its tables are `IF NOT EXISTS`), and v11 adds the column only where it is missing.
+### D189. MVP merged into `MVP-StableCoins_and_otherTokens` (2026-12-02)
+- **Renumbering:** both branches had used the same numbers, so this branch's own entries now come after MVP's. Policy engine D136, D140, D141 are D186, D187, D188; pipeline D66, D67, D68 are D95, D96, D97; ISSUES I47, I48 are I55, I56 here and pipeline I51 is I61; INADEQUACIES 73 to 75 are 90 to 92 here and pipeline 35, 36 are 45, 46. References in the code and docs moved with them. MVP's own entries keep their numbers; a later merge of MVP moved this branch's again (D190).
+- **Schema:** MVP's `chain_transfers` stays v10 and `payment_requests.asset` (D188) becomes v11. A history this branch wrote as v10 before the merge has the column and no `chain_transfers`: the v10 step runs again for it (its tables are `IF NOT EXISTS`), and v11 adds the column only where it is missing.
 - **Token requests and chain activity:** `activity` (D145) matches an open payment request to an incoming ETH transfer by amount. A request in a token holds the token's atomic units in the same column, so only ETH requests (`asset` NULL) are matched now.
-- **Payees:** a payee keeps its token caps (D165) and gains `retiring` (D140). Retiring a payee with only token caps asks for the policy password as an ETH-capped one does.
+- **Payees:** a payee keeps its token caps (D187) and gains `retiring` (D140). Retiring a payee with only token caps asks for the policy password as an ETH-capped one does.
 - **Tests:** MVP's `input::pay` test now checks the unpinned DAI as the declared asset, since USDC is paid. `tests/usdt.rs` is tagged `integration`. New: `either_v10_history_reaches_v11`, `a_token_request_is_never_matched_to_an_eth_transfer`.
+
+### D190. MVP merged into `MVP-StableCoins_and_otherTokens` again; the token entries move to D186-D189 (2026-12-02)
+
+- **Renumbering:** MVP reached D185, so this branch's own entries move past it: D164 to D167 are D186 to D189. The pipeline's D85 to D87 are D95 to D97, ISSUES I52 and I53 are I55 and I56, pipeline I60 is I61, INADEQUACIES 86 to 88 are 90 to 92, and pipeline 39 and 40 are 45 and 46. References in the code and docs moved with them. MVP's own entries keep their numbers, including its D164 to D167 (zkAPI) and D183 and D184 (USDT rates).
+- **Schema:** unchanged from D189: MVP's `chain_transfers` is v10 and the token requests' `payment_requests.asset` is v11, applied in that order, so a v10 history from either side reaches v11.
+- **Tokens:** D186 to D188 stand: ETH, USDC and USDT on `pay` and `request`, ETH only on `recurring`, caps in all three assets set together. The `unsupported` row in ENGINE-SOCKET and the payments row in FEATURES now say that, with MVP's D183 rate rule kept beside them.
+- **Merge only:** no behaviour changed beyond the docs; the code conflicts were the gate running both checks and the prompt's rule numbers.

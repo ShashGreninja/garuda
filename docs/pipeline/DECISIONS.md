@@ -394,32 +394,14 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** field descriptions carry the allowed values, units and per-field rules (`rate.amount` is in the base asset while rule 1 says amounts are ETH; the `action` values of mandate, deposit, tx_control, network and settings; the networks; the preferences values). With names only, the retried planner had to guess them. Examples teach shape, which the output schema and the rules still cover.
 - **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
 
-### D75. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
-
-- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
-- **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
-- **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
-- **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
-
-### D76. An agent's plan runs in a throwaway session; no web addresses, conditions or `insight` for agents (`MVP_harness_ingiration`) (2026-11-30)
-
-Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 since the branch was merged into `MVP` (PR #82).
-
-- **Choice.** `run_agent_script` (`orchestrator/agent.py`) runs each plan in `_scratch(session)`: a copy with a fresh vault and no earlier messages, documents, web pages or pastes. Only `released` is set on the wallet's session. Before `ingest`, a web address in `user_text` (the same `find_urls` intake uses) is `E_PLAN_REJECTED`. After the interpreter and before the gate, a result with a condition (`conds`, or a request with a `path`) or an `insight` request is `E_PLAN_REJECTED`.
-- **Why.** D75 ingested `user_text` into the wallet's session: the agent's words stayed in `user_texts` and its addresses in the vault, so a later typed message could be grounded in words the user never typed, and the agent's script got every document the user had attached. A link in `user_text` made the wallet fetch a page the agent chose. A condition's branch showed in the `[{intent, code}]` the agent gets back (one bit per plan, with no card, since reads need none), and an `insight` query can be written to fail on the user's data.
-- **Cost.** An agent can't name an address typed earlier in the wallet's chat (it must be in `user_text`, or saved as a payee), can't read documents or pages, and can't ask conditional or SQL questions; those stay typed requests.
-- **Tests.** `pipeline/tests/serve/test_agent_message.py` (the Phase A section).
-
-### D77. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
-
-- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
-- **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D158), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
-- **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
-
+### D75. The wallet selects direct-provider or wallet-proxy inference for both roles (2026-11-27)
+- **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header; provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
+- **Why:** the Rust wallet owns the persisted mode and proxy listener; Python does not read wallet files. HTTPX's custom UDS transport has no TCP fallback. The wallet proxy currently returns an explicit 503 because the Go-client backend has not been connected.
+- **Follow-up:** I56 tracks Go-client UDS integration and readiness.
 ### D78. `submit_script` answers within 45 s and never sends the same plan twice by accident (`MVP_harness_ingiration`) (2026-11-30)
 
-- **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D159).
-- **Why.** D75's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
+- **Choice.** `Harness.submit_script` hands the plan to the wallet on a background thread and waits `PIPELINE_AGENT_WAIT` seconds (45); if the user is still deciding it answers `outcome: "pending"` with a `ticket`, and the new tool `get_result(ticket)` waits again. Plans are keyed by a hash of the script and the user's words: the same plan while one is pending answers that ticket; the same plan within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answers that result with `repeat: true` and sends nothing, unless `new_request: true` (the user asked again). `busy` and `error` ran nothing, so they can be retried. `pipeline.mcp.server.serve` runs each `tools/call` on its own thread with one lock for stdout, so `ping` is answered while a call waits. `inbox` reads the wallet's new `partial` outcome (policy engine D181).
+- **Why.** D88's call blocked for up to 600 s, longer than many MCP clients wait for a tool; the agent then saw a timeout and could submit again, and a second submit after the first finished paid twice.
 - **Rejected.** An idempotency key chosen by the agent (a manipulated agent picks a fresh one each time; the hash of what it sends can't be dodged without changing the words, which the gate then grounds again); answering only `pending` and always polling (the common fast case would need two calls).
 
 ### D79. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
@@ -471,9 +453,67 @@ Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 
 - **Why:** a request can exceed the provider's size limit when the prompt or the conversation is large (ARCHITECTURE.md, "Remote planner requests"); the worked examples are the part the planner can most easily do without.
 - **Limits:** remote planner calls only; the Q-LLM and local models never retry (D74's limit). Tests: the 413 cases in `tests/core/test_models_config.py`, tagged `regression("pipeline D74")`.
 
-### D85. USDT payments: the asset is grounded in what the user typed, and dollars never convert (`USDT`) (2026-11-18)
+### D85. Ground rate requests and retry invalid program syntax (2026-11-29)
 
-- **Choice:** the pipeline emits USDT payments, requests and caps now that the engine pays USDT (policy engine D164): `pay(..., assets=["USDT"])`, `request(..., asset="USDT")` and `payee_set_cap` with `"asset": "USDT"`.
+- **Choice:** Rate asset symbols must occur in user conversation. The gate checks named USDC/USDT symbols and explicit numeric base amounts, including simple corrections and requests for both. The planner is instructed to preserve USDT so the engine can explain its unsupported status. Code-written memory records released rate pairs and amounts, never engine results. A program with invalid Python syntax gets one planner retry before interpretation; the interpreter and gate still validate the result.
+- **Reason:** A model substituted USDC for USDT, omitted an explicitly requested amount, and generated invalid syntax for a multi-rate follow-up.
+- **Limit:** Natural-language grounding is heuristic; other phrasings and symbols may need clarification or further checks. The syntax retry does not guarantee a valid or complete plan.
+
+### D86. Give chat fixed asset capabilities and rate outcomes (2026-11-29)
+
+- **Choice:** The planner receives a code-written capability summary distinguishing ETH-only payments from Sepolia ETH/USDC rates. A wallet `note` is paired with the prior released rate requests only when intent order matches, and converted to a fixed outcome label. No quote, engine message or other read data enters model context; unmatched notes retain only their existing intent/code summary.
+- **Reason:** In a live extension test, the model asserted that USDC payments were supported and claimed it had substituted USDC after an unsupported USDT rate. Explicit capability facts and request-specific outcomes give follow-ups the information needed to avoid those assertions.
+- **Limit:** Free-form chat is still model-generated and is not fact-checked against the capability summary.
+
+### D87. Guard common stablecoin chat claims and recover typed rate amounts (2026-11-29)
+
+- **Choice:** For USDC/USDT comparisons and corrections, replace model replies that discuss wallet capabilities with fixed text about rate and payment support. If a rate program omits a numeric amount immediately before its base symbol in the current message, the gate copies that amount directly from the user's text; a conflicting amount is refused.
+- **Reason:** Live retesting still produced incorrect advice to use ETH for an unsupported USDT quote, and the local planner omitted a typed amount. These checks require no engine result text in model context.
+- **Limit:** The chat guard covers those specific phrasings, not every possible capability claim; amount extraction covers only this numeric pattern.
+
+### D88. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
+
+- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
+- **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
+- **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
+- **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
+
+### D89. An agent's plan runs in a throwaway session; no web addresses, conditions or `insight` for agents (`MVP_harness_ingiration`) (2026-11-30)
+
+The first agent decision was D71 on the branch and D75 in PR #82. Its current number is D88.
+
+- **Choice.** `run_agent_script` (`orchestrator/agent.py`) runs each plan in `_scratch(session)`: a copy with a fresh vault and no earlier messages, documents, web pages or pastes. Only `released` is set on the wallet's session. Before `ingest`, a web address in `user_text` (the same `find_urls` intake uses) is `E_PLAN_REJECTED`. After the interpreter and before the gate, a result with a condition (`conds`, or a request with a `path`) or an `insight` request is `E_PLAN_REJECTED`.
+- **Why.** D88 ingested `user_text` into the wallet's session: the agent's words stayed in `user_texts` and its addresses in the vault, so a later typed message could be grounded in words the user never typed, and the agent's script got every document the user had attached. A link in `user_text` made the wallet fetch a page the agent chose. A condition's branch showed in the `[{intent, code}]` the agent gets back (one bit per plan, with no card, since reads need none), and an `insight` query can be written to fail on the user's data.
+- **Cost.** An agent can't name an address typed earlier in the wallet's chat (it must be in `user_text`, or saved as a payee), can't read documents or pages, and can't ask conditional or SQL questions; those stay typed requests.
+- **Tests.** `pipeline/tests/serve/test_agent_message.py` (the Phase A section).
+
+### D90. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
+
+- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
+- **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D180), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
+- **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
+
+### D91. OpenRouter plans and Ollama extracts by default (2026-12-02)
+
+- **Choice:** the development environment tries OpenRouter for the planner when cloud use is enabled and a key is set. Ollama is the planner fallback and the default extractor, keeping document extraction local. Explicit backend and role settings still take precedence. The wallet sends its own role configuration (policy engine D182).
+
+### D92. Request USDT pool quotes on Sepolia (`MVP-default-changes`) (2026-12-02)
+
+- Supersedes D85's USDT support statement. The planner preserves the requested symbol and amount and calls `rate` for USDT. The engine decides whether a usable pool quote exists (policy engine D183).
+
+### D93. Pool disagreement details are for display (`MVP-default-changes`) (2026-12-02)
+
+- The engine's `refused` rate response may carry individual pool quotes (policy engine D184). The wallet and extension render them. The planner receives only the existing request outcome label.
+
+### D94. Remote model calls through a Tor proxy from `config.proxy` (`MVP-pr48`) (2026-11-21)
+
+- **Choice:** `Settings.from_config` accepts an optional top-level `proxy`: `socks5h://` to `127.0.0.1`, `localhost` or `[::1]` with a port and nothing else (no user, path, query); anything else is `E_CONFIG`. `core/models.py::_remote` then gives `ChatOpenAI` explicit `httpx.Client` / `httpx.AsyncClient` with that proxy, so no environment variable decides the route; an endpoint on loopback stays direct, and Ollama never uses it. A connect failure through the proxy reads "unreachable through Tor: is tor running? Or turn "Tor · model calls" off in Preferences (F6)" (`ModelGateway._why`). `httpx[socks]` (socksio) is a dependency. Flowtrace notes "Remote calls go through Tor / direct" on each model call, never the address.
+- **Reason:** policy engine D185, the wallet's "Tor · model calls" row. Explicit clients over `ALL_PROXY`: the child's environment is cleared by the wallet anyway, and a per-client proxy keeps the web reader (`trust_env=False`) and local calls unchanged.
+- **Not done:** the web reader still fetches pages directly (INADEQUACIES 44).
+- zkAPI mode uses the wallet-owned Unix socket (D75). The wallet and native host strip the Tor proxy when building a zkAPI config, and the pipeline rejects a config that supplies both routes.
+### D95. USDT payments: the asset is grounded in what the user typed, and dollars never convert (`USDT`) (2026-11-18)
+
+- **Choice:** the pipeline emits USDT payments, requests and caps now that the engine pays USDT (policy engine D186): `pay(..., assets=["USDT"])`, `request(..., asset="USDT")` and `payee_set_cap` with `"asset": "USDT"`.
 - **New field kind `asset`** (`catalog/spec.py`) for `pay.assets`, `request.asset` and `payee_set_cap.asset`, untrusted `never`. The gate (`_check_literal`) lets a P-LLM literal through only if it is `ETH` or a token symbol the user typed (`typed_asset`: as a word, or right after a number, `20usdt`). Before, `assets` was `free`: the model could have turned "pay kabir 20" into a USDT payment. A document can never set the asset.
 - **Dollars:** "20 dollars in usdt" is amount `"20"` in USDT. The gate's typed-amount scan accepts `usdt`, `usd`, `dollar(s)` after a number (factor 1), so the amount needs no confirm. "20 dollars" with no asset, or "20 dollars in eth", is asked about in chat (system prompt rule 18): there is no exchange rate, and the planner never converts.
 - **Contract models:** `TOKEN_DECIMALS` mirrors the engine's registry (USDT: 6). `PayOutput` refuses a mix of assets and token amounts with more decimals than the token has, at the call's line in the interpreter; `RequestOutput` likewise; `PayeeSetCap` takes `asset`.
@@ -481,11 +521,18 @@ Numbered after `MVP`'s D74. The first agent decision, D71 on the branch, is D75 
 - **Wallet mock:** `/pay kabir 20 usdt`, `/pay kabir $20 in usdt`, `/pay rahul 1 usdt and parth 2 usdt` and `/request 20 usdt from alice` build the same intents locally; dollars without an asset ask which.
 - **Reason:** the user's example is "pay kabir 20 dollars in eth/usdc/usdt (the user picks one) for dinner"; this branch does USDT. The model may pick the wording apart, but the user, not the model, decides which asset leaves the wallet.
 
-### D86. USDC: the asset is grounded like an amount (policy engine D165) (`USDC`) (2026-11-19)
+### D96. USDC: the asset is grounded like an amount (policy engine D187) (`USDC`) (2026-11-19)
 - **Choice:** `pay` takes `assets` with `ETH` or `USDC`; `check_asset_amount` limits a USDC amount to 6 decimals. The gate (`_ground_assets`) refuses a token in `assets` the user never typed (`E_UNGROUNDED`), and refuses a plan that pays only ETH when the user typed `usdc` (`E_PLAN_REJECTED`). `payee_add` / `payee_set_cap` take `usdc_tx_cap` / `usdc_weekly_cap`, set with the ETH cap of the same kind. The P-LLM prompt's amount rule says to keep USDC in USDC and set `assets`, with a `pay alice 10 usdc` example.
 - **Reason:** before this "pay alice 10 usdc" with `assets` left out released 10 ETH: the amount `10` was grounded by the typed text, and `assets` was a free field. An asset changes what an amount means, so it is checked against what the user typed like the amount is.
 
-### D87. USDT follows D86's asset rules; D85's one-asset rule and `payee_set_cap.asset` are dropped (`USDT`) (2026-11-21)
-- **Choice:** merging `USDT` into `MVP-StableCoins_and_otherTokens` (policy engine D166). `ASSET_DECIMALS` lists `USDT: 6` beside USDC, so each `amounts[i]` is checked in its own asset and a `pay` may mix assets. `payee_add` / `payee_set_cap` take `usdt_tx_cap` / `usdt_weekly_cap`, set with the ETH cap of the same kind like `usdc_*`. D85's `asset` field kind stays for `pay.assets` and `request.asset` (a symbol the user typed), and D86's `_ground_assets` now covers `usdt` and `request` too. The typed-amount scan accepts `usdc` as well as `usdt` and dollars after a number.
-- **New rule:** with no token typed, a message that names dollars (`usd`, `dollar(s)`, `$20`) and a plan that pays or requests anything is `E_PLAN_REJECTED`. D85 relied on the prompt alone, while the gate still grounded "20 dollars" as an ETH amount of 20.
+### D97. USDT follows D96's asset rules; D95's one-asset rule and `payee_set_cap.asset` are dropped (`USDT`) (2026-11-21)
+- **Choice:** merging `USDT` into `MVP-StableCoins_and_otherTokens` (policy engine D188). `ASSET_DECIMALS` lists `USDT: 6` beside USDC, so each `amounts[i]` is checked in its own asset and a `pay` may mix assets. `payee_add` / `payee_set_cap` take `usdt_tx_cap` / `usdt_weekly_cap`, set with the ETH cap of the same kind like `usdc_*`. D95's `asset` field kind stays for `pay.assets` and `request.asset` (a symbol the user typed), and D96's `_ground_assets` now covers `usdt` and `request` too. The typed-amount scan accepts `usdc` as well as `usdt` and dollars after a number.
+- **New rule:** with no token typed, a message that names dollars (`usd`, `dollar(s)`, `$20`) and a plan that pays or requests anything is `E_PLAN_REJECTED`. D95 relied on the prompt alone, while the gate still grounded "20 dollars" as an ETH amount of 20.
 - **Reason:** one design for every token, the same as the engine's.
+
+### D98. MVP merged into this branch again: the asset entries move to D95-D97 (2026-12-02)
+
+- **Renumbering:** MVP reached pipeline D94 and policy engine D185, so this branch's D85, D86 and D87 are D95, D96 and D97, and policy engine D164 to D167 are D186 to D189. ISSUES I60 is I61 here, and policy engine I52 and I53 are I55 and I56; INADEQUACIES 39 and 40 are 45 and 46, and policy engine 86 to 88 are 90 to 92. References in the code, prompts and tests moved with them. MVP's own entries keep their numbers.
+- **Prompt:** system.txt keeps this branch's rule 18 (USDC and USDT) and adds MVP's rate rule as 19, so a USDT rate request and a USDC payment are both described, and rule 1 still points at rule 18 for the asset.
+- **Gate:** `Gate.release` runs `_ground_assets` and `_check_rate_request` on every plan: a rate request keeps MVP's symbol grounding, correction and typed-amount rules, and a payment keeps this branch's asset grounding.
+- **Tests:** `pipeline/tests/gate`, `pipeline/tests/flows`, `pipeline/tests/catalog` and `pipeline/tests/test_planner_prompt.py` pass (247 tests), asset and rate cases included.

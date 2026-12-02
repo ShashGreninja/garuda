@@ -124,6 +124,19 @@ pub enum ToEngine {
         id: String,
         why: String,
     },
+    /// Asks the user for the policy password on behalf of a wallet action the engine doesn't
+    /// run itself (a zkAPI deposit, withdrawal or return). The engine sends its usual
+    /// `password` prompt with `reason` (prefixed `zkAPI: `) and `details` (the client's own
+    /// lines, built from resolved data), counts wrong tries as any policy password (D90), and
+    /// answers `done` with `data: {"authorized": true}`, or `declined`, `wrong_password`,
+    /// `locked`, `no_password`. Changes nothing else. `reason` is cut to 120 characters,
+    /// `details` to 16 lines of 200.
+    Authorize {
+        id: String,
+        reason: String,
+        #[serde(default)]
+        details: Vec<String>,
+    },
 }
 
 /// One step of a `Sequence`: what a `submit` carries.
@@ -294,6 +307,10 @@ pub enum FromEngine {
         /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
         #[serde(default = "on")]
         watchdog: bool,
+        /// Whether chain traffic (RPC, indexer) goes through Tor (D185); off needs the policy
+        /// password.
+        #[serde(default = "on")]
+        tor: bool,
         /// The provider the active network goes through (D92).
         #[serde(default)]
         rpc: String,
@@ -419,7 +436,7 @@ pub struct Card {
     pub payments: Vec<CardPayment>,
     /// The ETH payments only; tokens are in `tokens`.
     pub total_eth: String,
-    /// Per token paid on this card (D165): its total and the wallet's balance of it.
+    /// Per token paid on this card (D187): its total and the wallet's balance of it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tokens: Vec<CardToken>,
     /// Most the gas can cost, all payments together.
@@ -439,7 +456,7 @@ pub struct Card {
     pub speed: Option<String>,
 }
 
-/// One token on a card (D165), as exact decimals in the token's units.
+/// One token on a card (D187), as exact decimals in the token's units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardToken {
@@ -472,7 +489,7 @@ pub struct CardPayment {
     pub payee_address: String,
     /// In the saved payee list.
     pub saved: bool,
-    /// What the payment moves (D165): `ETH` or a token's symbol. `amount_eth`, the caps and
+    /// What the payment moves (D187): `ETH` or a token's symbol. `amount_eth`, the caps and
     /// `week_total_eth` are in this asset, despite their names; gas is always ETH.
     #[serde(default = "eth_symbol")]
     pub asset: String,

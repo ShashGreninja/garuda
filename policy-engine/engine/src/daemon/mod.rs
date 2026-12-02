@@ -20,6 +20,7 @@ pub mod request;
 pub mod settings;
 pub mod sign;
 pub mod tags;
+pub mod tor;
 pub mod tries;
 pub mod wallet;
 pub mod watch;
@@ -78,6 +79,8 @@ pub struct Ctx {
 
 pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     harden();
+    // Tor for chain traffic as saved (on unless turned off), before any call goes out (D185).
+    tor::init(!Store::open(&ctx.store_path)?.data.tor_off)?;
     if let Some(dir) = socket.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -94,10 +97,15 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     unsafe { libc::umask(old) };
     let listener = listener.with_context(|| format!("binding {}", socket.display()))?;
     eprintln!(
-        "policy-engine daemon: {} on {}, store {}",
+        "policy-engine daemon: {} on {}, store {}, chain traffic {}",
         socket.display(),
         ctx.net.name,
-        ctx.store_path.display()
+        ctx.store_path.display(),
+        if tor::on() {
+            format!("through Tor at {}", tor::addr())
+        } else {
+            "direct (Tor off)".into()
+        }
     );
     let ctx = Arc::new(ctx);
     {
@@ -214,6 +222,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        tor: !d.tor_off,
                         flagged: guard::flagged(&ctx.db_path, store::now()),
                         cancel_due: (d.cancel_due.iter())
                             .filter(|m| m.chain_id == chain_id)
@@ -336,6 +345,33 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                     (message.to_string(), json!({ "flagged": newly }))
                 })
                 .map_err(Into::into);
+            c.done(&id, r);
+        }
+        // The policy password for a wallet-run action (a zkAPI money move): the same prompt,
+        // check and lock-out as any other, and nothing else changes. Under the lock, like a
+        // card, so a legacy hash upgrade can't race another request's store save.
+        ToEngine::Authorize {
+            id,
+            reason,
+            details,
+        } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let clean = |s: String, n: usize| -> String {
+                s.chars().filter(|c| !c.is_control()).take(n).collect()
+            };
+            let reason = format!("zkAPI: {}", clean(reason, 120));
+            let details: Vec<String> = details
+                .into_iter()
+                .take(16)
+                .map(|d| clean(d, 200))
+                .collect();
+            let r = Store::open(&ctx.store_path)
+                .map_err(Stop::from)
+                .and_then(|mut store| {
+                    policy_password(c, &id, &mut store, &reason, details)?;
+                    store.save()?;
+                    Ok(("authorized".to_string(), json!({ "authorized": true })))
+                });
             c.done(&id, r);
         }
     }
@@ -498,12 +534,13 @@ fn run_parsed(
             recurring_method,
             watchdog,
             speedup_limit,
+            tor,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
-            speedup_limit.as_deref(),
+            (speedup_limit.as_deref(), tor),
         ),
         Request::Declared(Declared::Mandate {
             payer,
@@ -625,7 +662,7 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             .map_err(|e| Stop {
                 code: e.code(),
                 message: e.to_string(),
-                data: json!({ "intent": "rate" }),
+                data: e.into_data(),
             })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;

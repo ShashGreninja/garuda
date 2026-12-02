@@ -81,6 +81,8 @@ struct Preferences {
     watchdog: Option<bool>,
     #[serde(default)]
     speedup_limit: Option<String>,
+    #[serde(default)]
+    tor: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -293,9 +295,10 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 && r.recurring_method.is_none()
                 && r.watchdog.is_none()
                 && r.speedup_limit.is_none()
+                && r.tor.is_none()
             {
                 bail!(
-                    "preferences needs at least one of batch_mode, recurring_method, watchdog, speedup_limit"
+                    "preferences needs at least one of batch_mode, recurring_method, watchdog, speedup_limit, tor"
                 );
             }
             let speedup_limit = r
@@ -325,6 +328,7 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 recurring_method,
                 watchdog: r.watchdog,
                 speedup_limit,
+                tor: r.tor,
             }
         }
         other => bail!("unknown intent {other:?}"),
@@ -367,6 +371,17 @@ mod tests {
                 recurring_method: Some("ask".into()),
                 watchdog: None,
                 speedup_limit: None,
+                tor: None,
+            }
+        );
+        assert_eq!(
+            declared(r#""intent":"preferences","tor":false"#).unwrap(),
+            Declared::Preferences {
+                batch_mode: None,
+                recurring_method: None,
+                watchdog: None,
+                speedup_limit: None,
+                tor: Some(false),
             }
         );
         refused(r#""intent":"preferences","batch_mode":"C""#, "batch_mode");

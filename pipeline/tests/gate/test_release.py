@@ -48,6 +48,24 @@ def test_typed_amounts_with_units():
     assert __import__("decimal").Decimal("2") in s and __import__("decimal").Decimal("0.5") in s
 
 
+def test_rate_preserves_assets_and_explicit_amount():
+    with pytest.raises(PipelineError):
+        release('rate(base="USDC", quote="ETH")', "what is 1 USDT in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH")', "what is 1 USDT in ETH")
+    assert rel.requests[0]["amount"] == "1"
+    with pytest.raises(PipelineError):
+        release('rate(base="USDT", quote="ETH", amount="10")', "what is 1 USDT in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH", amount="1")', "what is 1 USDT in ETH")
+    assert rel.requests[0]["base"] == "USDT" and rel.requests[0]["amount"] == "1"
+
+
+def test_rate_correction_does_not_silently_keep_wrong_asset():
+    with pytest.raises(PipelineError):
+        release('rate(base="USDC", quote="ETH")', "I asked for USDT, you gave me USDC in ETH")
+    rel, _ = release('rate(base="USDT", quote="ETH")', "I asked for USDT, you gave me USDC in ETH")
+    assert rel.requests[0]["base"] == "USDT"
+
+
 def test_activity_grounding_and_limits():
     rel, _ = release('activity(wallets=["savings"], counterparty="alice", direction="in")',
                      "show incoming activity with alice from savings")
@@ -136,14 +154,14 @@ def test_gwei_conversion_counts_as_typed():
 
 
 def test_usdc_is_released_when_the_user_typed_it():
-    """Policy engine D165: a USDC payment keeps its amount in USDC."""
+    """Policy engine D187: a USDC payment keeps its amount in USDC."""
     rel, ui = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10 usdc")
     assert not ui.asked
     assert rel.requests[0]["assets"] == ["USDC"] and rel.requests[0]["amounts"] == ["10"]
 
 
 def test_usdc_typed_but_paid_as_eth_is_refused():
-    """The gap D165 closes: the amount is grounded, so 10 ETH would have gone out."""
+    """The gap D187 closes: the amount is grounded, so 10 ETH would have gone out."""
     with pytest.raises(PipelineError) as e:
         release('pay(payees=["alice"], amounts=["10"])', "pay alice 10 usdc")
     assert e.value.code == "E_PLAN_REJECTED"
@@ -350,7 +368,7 @@ def test_add_rpc_takes_the_url_the_user_typed():
     assert e.value.code == "E_UNGROUNDED"
 
 
-# ---- USDT (policy engine D164) ----------------------------------------------------------------
+# ---- USDT (policy engine D186) ----------------------------------------------------------------
 def test_usdt_pay_in_dollars_is_released_with_no_confirm():
     rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"])',
                       "pay kabir 20 dollars in usdt for dinner")
@@ -377,7 +395,7 @@ def test_eth_is_always_a_grounded_asset():
 
 
 def test_usdt_and_eth_in_one_pay_are_released():
-    # Policy engine D165: one pay may mix assets; each token is grounded by the user's text.
+    # Policy engine D187: one pay may mix assets; each token is grounded by the user's text.
     rel, _ = release('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])',
                      "pay kabir 20 usdt and alice 0.01 eth")
     assert rel.requests[0]["assets"] == ["USDT", "ETH"]

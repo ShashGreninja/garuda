@@ -115,9 +115,9 @@ Under the wallet, model settings, the default wallet and the safety level come f
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PIPELINE_BACKENDS` | `local,cloud` | The first is the primary, the second the fallback (`on_fail` `auto`) |
+| `PIPELINE_BACKENDS` | `cloud,local` | The first usable backend is the primary, the second the fallback (`on_fail` `auto`) |
 | `PIPELINE_ALLOW_CLOUD` | `0` | Must be `1`, with `OPENROUTER_API_KEY`, for an OpenRouter model |
-| `PIPELINE_CLOUD_ROLES` | `pllm,qllm` | Roles allowed on OpenRouter (drop `qllm` to keep documents local) |
+| `PIPELINE_CLOUD_ROLES` | `pllm` | Roles allowed on OpenRouter. The extractor uses Ollama by default. |
 | `OPENROUTER_API_KEY` | none | Never logged or printed |
 | `OPENROUTER_MODEL` / `OPENROUTER_MODEL_PLLM` / `OPENROUTER_MODEL_QLLM` | `openrouter/free` | Remote model, per role if set |
 | `PLLM_MODEL` / `QLLM_MODEL` / `OLLAMA_HOST` | `qwen2.5:7b-instruct` / same as P-LLM / `http://127.0.0.1:11434` | Local models |

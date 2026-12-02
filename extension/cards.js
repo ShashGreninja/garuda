@@ -35,6 +35,18 @@ function rateCard(d) {
     return c;
 }
 
+function refusedRateCard(d, warning) {
+    const c = engineCard("Indicative pool quotes", chip("Rate refused", "bad"), true);
+    c.body.append(el("div", "banner bad", warning));
+    for (const pool of d.pool_quotes) {
+        const fee = (pool.fee_tier / 10000).toFixed(2);
+        const rate = typeof pool.effective_rate === "string"
+            ? ` (${pool.effective_rate} ${d.quote} per ${d.base})` : "";
+        c.body.append(row(`${fee}% fee`, `${d.amount_in} ${d.base} ≈ ${pool.amount_out} ${d.quote}${rate}`));
+    }
+    return c;
+}
+
 /** A sequence's steps, as the engine answered each one (ENGINE-SOCKET `sequence`). */
 function stepLines(body, steps) {
     const net = state.ready && state.ready.network;
@@ -43,6 +55,9 @@ function stepLines(body, steps) {
         line.append(chip(`Step ${i + 1}`, st.ok ? "ok" : "bad"), document.createTextNode(" " + (st.message || st.code || "")));
         body.append(line);
         if (st.ok && st.data && typeof st.data.effective_rate === "string") body.append(rateCard(st.data).card);
+        if (st.code === "refused" && Array.isArray(st.data?.pool_quotes)) {
+            body.append(refusedRateCard(st.data, st.message).card);
+        }
         const txs = st.data && Array.isArray(st.data.txs) ? st.data.txs : [];
         for (const t of txs) if (t.tx_hash) body.append(txRow(t.tx_hash, net));
     });
@@ -154,6 +169,7 @@ function statusKind(txs) {
 }
 
 function errorCard(m) {
+    if (m.code === "refused" && Array.isArray(m.data?.pool_quotes)) return refusedRateCard(m.data, m.message);
     const c = engineCard("Not completed", chip("Refused", "bad"), true);
     c.body.append(el("div", "line", codeWords(m)));
     if (m.message && !(m.code in CODE_WORDS && m.message === m.code)) c.body.append(el("div", "note", m.message));

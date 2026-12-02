@@ -112,16 +112,47 @@ impl Role {
 pub struct Models {
     pub planner: Role,
     pub extractor: Option<Role>,
+    /// Remote model calls through the local Tor proxy (D185). Off by default; a local model
+    /// never goes through it.
+    pub tor: bool,
 }
 
+/// The Tor SOCKS proxy the pipeline's remote model calls use: `WALLET_TOR_SOCKS`
+/// (`host:port`), else the system `tor` service's `127.0.0.1:9050` (Tor Browser: 9150). The
+/// pipeline refuses anything but a loopback address, so a bad value fails the calls instead
+/// of sending them direct.
+pub fn tor_proxy() -> String {
+    let addr = std::env::var("WALLET_TOR_SOCKS")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| TOR_DEFAULT.into());
+    format!("socks5h://{addr}")
+}
+
+const TOR_DEFAULT: &str = "127.0.0.1:9050";
+
 impl Default for Models {
-    /// Before anything is saved: the local model, so nothing leaves the machine.
+    /// Before anything is saved: OpenRouter plans and Ollama reads untrusted content.
     fn default() -> Models {
         Models {
-            planner: Role::of(provider("ollama").expect("ollama")),
-            extractor: None,
+            planner: Role::of(provider("openrouter").expect("openrouter")),
+            extractor: Some(Role::of(provider("ollama").expect("ollama"))),
+            tor: false,
         }
     }
+}
+
+#[cfg(test)]
+// regression: policy engine D182
+#[test]
+fn fresh_model_config_uses_remote_planner_and_local_extractor() {
+    let config = Models::default().to_config(None, "medium", &Value::Null);
+    assert_eq!(config["pllm"]["primary"]["backend"], "remote");
+    assert_eq!(config["pllm"]["primary"]["endpoint"], "openrouter");
+    assert_eq!(config["qllm"]["primary"]["backend"], "local");
+    assert_eq!(config["qllm"]["primary"]["model"], "qwen2.5:7b-instruct");
+    assert!(config["qllm"]["fallback"].is_null());
 }
 
 /// `$XDG_CONFIG_HOME/wallet`, else `~/.config/wallet`: `models.json` and the key files.
@@ -179,6 +210,7 @@ impl Models {
             return Ok(Some(Models {
                 planner,
                 extractor: Role::from_json(&v["extractor"]),
+                tor: v["tor"].as_bool().unwrap_or(false),
             }));
         }
         let m = from_mvp(&v, dir).ok_or_else(|| anyhow!("{} is not valid", path.display()))?;
@@ -190,6 +222,7 @@ impl Models {
         let v = json!({
             "planner": self.planner.json(),
             "extractor": self.extractor.as_ref().map(Role::json),
+            "tor": self.tor,
         });
         write_private(&dir.join("models.json"), &serde_json::to_vec_pretty(&v)?)
     }
@@ -233,14 +266,20 @@ impl Models {
         let role = |primary: Value| json!({"primary": primary, "fallback": null, "on_fail": "off"});
         let p = role(side(0, &self.planner));
         let q = role(side(1, self.extractor.as_ref().unwrap_or(&self.planner)));
-        json!({
+        let any_remote = !remote.is_empty();
+        let mut c = json!({
             "pllm": p,
             "qllm": q,
             "local": {"host": OLLAMA, "timeout": 60},
             "remote": remote,
             "safety": safety,
             "default_payer": default_payer,
-        })
+        });
+        // Only when something goes remote: a local model never needs it (D154).
+        if self.tor && any_remote {
+            c["proxy"] = json!(tor_proxy());
+        }
+        c
     }
 
     /// The status line: each role's provider and model, and whether it goes remote.
@@ -249,6 +288,11 @@ impl Models {
         let mut out = vec![show(ROLE_NAMES[0], &self.planner)];
         if let Some(e) = &self.extractor {
             out.push(show(ROLE_NAMES[1], e));
+        }
+        if self.tor
+            && (self.planner.is_remote() || self.extractor.as_ref().is_some_and(Role::is_remote))
+        {
+            out.push(("via Tor".into(), false));
         }
         out
     }
@@ -292,6 +336,7 @@ fn from_mvp(v: &Value, dir: &Path) -> Option<Models> {
     Some(Models {
         extractor: (q != planner).then_some(q),
         planner,
+        tor: false,
     })
 }
 
@@ -375,6 +420,7 @@ mod tests {
         let m = Models {
             planner: Role::of(provider("openrouter").unwrap()),
             extractor: Some(Role::of(provider("ollama").unwrap())),
+            tor: true,
         };
         m.save(&dir).unwrap();
         assert_eq!(mode(&dir.join("models.json")), 0o600);
@@ -404,7 +450,29 @@ mod tests {
         let mut m = Models {
             planner: Role::of(provider("openrouter").unwrap()),
             extractor: None,
+            tor: false,
         };
+        let c = m.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(
+            c["proxy"],
+            Value::Null,
+            "Tor for model calls is off by default"
+        );
+        m.tor = true;
+        let c = m.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(c["proxy"], "socks5h://127.0.0.1:9050");
+        let local = Models {
+            planner: Role::of(provider("ollama").unwrap()),
+            extractor: None,
+            tor: true,
+        };
+        let lc = local.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(
+            lc["proxy"],
+            Value::Null,
+            "a local model never goes through Tor"
+        );
+        m.tor = false;
         let c = m.to_config(Some(&dir), "medium", &json!("savings"));
         assert_eq!(c["pllm"], c["qllm"], "the Extractor is the Planner");
         assert_eq!(c["pllm"]["primary"]["backend"], "remote");

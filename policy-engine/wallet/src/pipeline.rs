@@ -323,6 +323,10 @@ pub const TOPICS: &[Topic] = &[
                 "ask about stuck payments (off still reports them)",
             ),
             (
+                "tor chain on|off",
+                "chain traffic (RPC, indexer) through Tor (off: policy password)",
+            ),
+            (
                 "speedup limit economy|normal|express",
                 "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
             ),
@@ -421,6 +425,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["tor", "chain", "on" | "off"]
             | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
@@ -610,7 +615,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             };
             let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
             // `weekly cap 0.5 eth 500 usdc 500 usdt`: a cap is set in ETH and every token
-            // together (D165, D166).
+            // together (D187, D188).
             for kind in ["weekly", "tx"] {
                 if let Some(c) = after(&w, &[kind, "cap"]) {
                     change[format!("{kind}_cap")] = json!(c.trim_end_matches("eth"));
@@ -627,7 +632,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             let value = rest.iter().find(|t| **t != "to");
             let mut change = json!({"change": "payee_set_cap", "name": name});
             match value {
-                // Removing takes every asset, as they are set together (D165, D166).
+                // Removing takes every asset, as they are set together (D187, D188).
                 Some(&"none") => {
                     change[format!("{kind}_cap")] = json!("none");
                     for (word, _) in TOKENS {
@@ -758,6 +763,10 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         }
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
+        }
+        // D185: the engine routes its RPC and indexer calls through Tor.
+        ["tor", "chain", on @ ("on" | "off")] => {
+            Reply::Submit(json!({"intent": "preferences", "tor": *on == "on"}))
         }
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
@@ -1074,7 +1083,7 @@ fn is_amount(t: &str) -> bool {
         && t.contains(|c: char| c.is_ascii_digit())
 }
 
-/// The tokens a typed command can name (D165, D166): the word typed and the engine's symbol.
+/// The tokens a typed command can name (D187, D188): the word typed and the engine's symbol.
 const TOKENS: &[(&str, &str)] = &[("usdc", "USDC"), ("usdt", "USDT")];
 
 /// An amount word: `0.01`, `0.01eth`, `5usdc`, `20usdt` or `$20`.
@@ -1114,7 +1123,7 @@ fn token_cap<'a>(w: &[&'a str], kind: &str, token: &str) -> Option<&'a str> {
 /// Words that name an asset or the dollar, never a payee.
 const ASSET_WORDS: &[&str] = &["eth", "usdc", "usdt", "usd", "dollar", "dollars", "in", "$"];
 
-/// The token a typed payment names (D165, D166): `Ok(None)` for ETH, `Ok(Some(symbol))` for
+/// The token a typed payment names (D187, D188): `Ok(None)` for ETH, `Ok(Some(symbol))` for
 /// a token, or what to ask when it is unclear. Dollars alone aren't an asset, and a typed
 /// command pays in one asset.
 fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
@@ -1147,7 +1156,7 @@ fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
 }
 
 /// `pay vinay 0.01 [eth] [from savings]`, `pay 0.01 eth to vinay [from savings]`, or the same
-/// in a token: `pay vinay 5 usdc`, `pay kabir 20 usdt`, `pay kabir $20 in usdt` (D165, D166).
+/// in a token: `pay vinay 5 usdc`, `pay kabir 20 usdt`, `pay kabir $20 in usdt` (D187, D188).
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     let asset = match typed_asset(w) {
         Ok(a) => a,
@@ -1388,7 +1397,7 @@ fn spent(w: &[&str]) -> Reply {
 mod tests {
     use super::*;
 
-    /// D166: typed USDT payments and requests; dollars need a token; one asset per command.
+    /// D188: typed USDT payments and requests; dollars need a token; one asset per command.
     #[test]
     fn typed_usdt_payments_and_requests() {
         let pay = |t: &str| slash(t, Some("savings"));
@@ -1877,7 +1886,12 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
-        // D142: how far a speed-up may raise the fee.
+        assert_eq!(
+            interpret("tor chain off", None),
+            Reply::Submit(json!({"intent": "preferences", "tor": false}))
+        );
+        assert!(is_command("tor chain on"));
+        // D139: how far a speed-up may raise the fee.
         assert_eq!(
             interpret("speedup limit express", None),
             Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))
@@ -1915,7 +1929,7 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
-        // D165: USDC after the amount, attached or not, in either order.
+        // D187: USDC after the amount, attached or not, in either order.
         for typed in [
             "pay vinay 5 usdc",
             "pay 5usdc to vinay",

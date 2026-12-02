@@ -83,7 +83,7 @@ pub fn run(
     // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     // Batching moves ETH only: a request with a token payment goes out one transaction per
-    // payment, as mode A would (D165; batching tokens is in docs/TOBEADDED.md).
+    // payment, as mode A would (D187; batching tokens is in docs/TOBEADDED.md).
     let tokens = txs.iter().any(|t| t.token.is_some());
     if txs.len() > 1 && !tokens {
         let estimates = batch::estimates(ctx, &payer, &txs, &pres);
@@ -98,7 +98,7 @@ pub fn run(
         Some(p) => batch::outs(ctx, p, run, &payer, &txs, &pres)?,
         None => (0..txs.len())
             .map(|i| match txs[i].token {
-                // An ERC-20 `transfer` to the token's contract, no ETH (D165).
+                // An ERC-20 `transfer` to the token's contract, no ETH (D187).
                 Some(token) => batch::Out {
                     items: vec![i],
                     to: token,
@@ -121,7 +121,7 @@ pub fn run(
         a.saturating_add(U256::from(o.gas).saturating_mul(fee))
     });
     // ETH covers the ETH payments and every transaction's gas; each token covers its own
-    // payments (D165).
+    // payments (D187).
     let total = txs
         .iter()
         .filter(|t| t.asset.is_eth())
@@ -358,7 +358,7 @@ pub(super) fn resolve_all(
                 format!("{address} appears twice in this request"),
             ));
         }
-        // A token is paid only where the engine pins its contract (D165).
+        // A token is paid only where the engine pins its contract (D187).
         let token = match p.asset {
             Asset::Eth => None,
             Asset::Token(t) => Some(cast::token_address(net, t).ok_or_else(|| {
@@ -372,7 +372,7 @@ pub(super) fn resolve_all(
             })?),
         };
         // A payee capped in ETH but saved before a token was added has no caps in it: paying
-        // it that token would be uncapped, so it waits until the caps are set (D165, D166).
+        // it that token would be uncapped, so it waits until the caps are set (D187, D188).
         if let Some(sym) = saved.as_ref().and_then(|s| s.missing_token_cap(p.asset)) {
             let name = saved.as_ref().map_or("", |s| s.name.as_str());
             let lower = sym.to_ascii_lowercase();
@@ -548,7 +548,7 @@ fn card(
                 payee_name: t.payee_name.clone(),
                 payee_address: t.payee_address.to_string(),
                 saved: t.payee_known,
-                // In the payment's own asset (D165).
+                // In the payment's own asset (D187).
                 asset: t.asset.symbol().into(),
                 amount_eth: t.asset.plain(t.amount_wei),
                 tx_cap_eth: t.tx_cap_wei.map(|w| t.asset.plain(w)),
@@ -586,7 +586,7 @@ fn card(
     }
 }
 
-/// Per token in the request (D165): what its payments add up to and the smallest balance
+/// Per token in the request (D187): what its payments add up to and the smallest balance
 /// the preflights read, in request order of first appearance.
 fn token_totals(txs: &[ResolvedTx], pres: &[Preflight]) -> Vec<(Asset, U256, U256)> {
     let mut out: Vec<(Asset, U256, U256)> = Vec::new();
@@ -789,7 +789,7 @@ fn publish(
                 counterparty_type: None,
                 memo: None,
                 amount_wei: tx.amount_wei,
-                // NULL for a token: no ETH sum may count it (D165).
+                // NULL for a token: no ETH sum may count it (D187).
                 amount_gwei: tx
                     .asset
                     .is_eth()
@@ -950,7 +950,7 @@ fn publish(
         let hash = receipt.tx_hash.clone();
         let payees: Vec<_> = o.items.iter().map(|&i| txs[i].payee_address).collect();
         let mut paid = batch::outcomes(net, &ctx.store_path, &receipt, payer.address, run, &payees);
-        // A token payment is paid only on its `Transfer` log (D165); logs that can't be read
+        // A token payment is paid only on its `Transfer` log (D187); logs that can't be read
         // leave it unknown, never paid.
         if let ([i], true) = (o.items.as_slice(), receipt.success)
             && let Some(token) = txs[*i].token

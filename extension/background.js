@@ -13,7 +13,9 @@ const HOST = "com.ef.wallet";
 const EVENTS_MAX = 300;
 const HISTORY_TURNS = 10;
 const S_KEY = "sessions_v1";
+const SESSION_STARTED_KEY = "chat_session_started";
 const ROLE_PAGES = { panel: "panel.html", approve: "approve.html" };
+const PANEL_PROTOCOL = 2;
 
 let port = null;
 let n = 0;
@@ -24,6 +26,10 @@ let thinkTimer = null;
 let approveWin = null;
 const views = new Set();
 const reads = new Set();
+const modelReads = new Map();
+const setupActions = new Map();
+let lastWindowCheck = Promise.resolve();
+let startOnNextPanel = false;
 
 const nid = (p) => `${p}${++n}`;
 const busy = () => !!(state.thinking || state.open || state.prompt);
@@ -44,12 +50,25 @@ function makeSession() {
 }
 
 const loaded = (async () => {
+    let started = false;
     try {
-        const r = await chrome.storage.local.get(S_KEY);
+        const [r, session] = await Promise.all([
+            chrome.storage.local.get(S_KEY),
+            chrome.storage.session.get(SESSION_STARTED_KEY),
+        ]);
         if (r[S_KEY] && r[S_KEY].items) sessions = r[S_KEY];
+        started = !!session[SESSION_STARTED_KEY];
     } catch { /* storage unavailable: start fresh */ }
     if (!sessions.active || !sessions.items[sessions.active]) makeSession();
-    else events = await loadEvents(sessions.active);
+    else {
+        events = await loadEvents(sessions.active);
+        // Session storage survives worker suspension, but clears on browser restart or extension reload.
+        if (!started && events.length) makeSession();
+    }
+    try {
+        await chrome.storage.local.set({ [S_KEY]: sessions, ["ev_" + sessions.active]: events });
+        await chrome.storage.session.set({ [SESSION_STARTED_KEY]: true });
+    } catch (e) { console.error(e); }
 })();
 
 async function loadEvents(id) {
@@ -78,7 +97,7 @@ function sendSessions() {
     broadcast({ k: "sessions", active: sessions.active, list: sessionList() }, "panel");
 }
 function snapshot() {
-    return { k: "snap", state, events, sessions: { active: sessions.active, list: sessionList() } };
+    return { k: "snap", protocol: PANEL_PROTOCOL, state, events, sessions: { active: sessions.active, list: sessionList() } };
 }
 
 function history() {
@@ -225,6 +244,14 @@ function connect() {
         port = null;
         const hadPrompt = !!state.prompt;
         reads.clear();
+        for (const target of modelReads.values()) {
+            try { target.port.postMessage({ k: "model_settings", tag: target.tag, ok: false, message: "The wallet connection closed. Try again after it reconnects." }); } catch { /* panel closed */ }
+        }
+        modelReads.clear();
+        for (const target of setupActions.values()) {
+            try { target.port.postMessage({ k: "setup_action", tag: target.tag, ok: false, message: "The wallet connection closed before the network change completed." }); } catch { /* panel closed */ }
+        }
+        setupActions.clear();
         setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
         closeApprove();
         if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
@@ -236,6 +263,28 @@ function connect() {
 
 function onHost(m) {
     if (!m || typeof m.type !== "string") return;
+    if ((m.type === "model_settings" || m.type === "notice") && modelReads.has(m.re)) {
+        const target = modelReads.get(m.re);
+        modelReads.delete(m.re);
+        const message = m.type === "notice" ? "The installed wallet host doesn't support model settings. Rebuild and register the current host, then reload the extension." : m.message;
+        try { target.port.postMessage({ k: "model_settings", tag: target.tag, ok: m.type === "model_settings" && m.ok, settings: m.settings, message }); } catch { /* panel closed */ }
+        return;
+    }
+    if (m.type === "submitted" && setupActions.has(m.re) && typeof m.id === "string") {
+        const target = setupActions.get(m.re);
+        setupActions.delete(m.re);
+        setupActions.set(m.id, target);
+        try { target.port.postMessage({ k: "setup_progress", tag: target.tag, message: "Waiting for the wallet. If a confirmation window opens, approve or decline the network change there." }); } catch { /* panel closed */ }
+    }
+    if (m.type === "prompt" && setupActions.has(m.re)) {
+        const target = setupActions.get(m.re);
+        try { target.port.postMessage({ k: "setup_progress", tag: target.tag, message: "Confirm the network change in the wallet approval window." }); } catch { /* panel closed */ }
+    }
+    if ((m.type === "done" || m.type === "notice") && setupActions.has(m.re)) {
+        const target = setupActions.get(m.re);
+        setupActions.delete(m.re);
+        try { target.port.postMessage({ k: "setup_action", tag: target.tag, ok: m.type === "done" && m.ok, message: m.message || m.text }); } catch { /* panel closed */ }
+    }
     // Menu reads answer the panel only: they are not part of the thread and don't touch the prompt state.
     if ((m.type === "done" || m.type === "notice") && reads.has(m.re)) {
         reads.delete(m.re);
@@ -294,6 +343,15 @@ function closeApprove() {
 }
 
 chrome.windows.onRemoved.addListener((id) => {
+    // Chrome can keep running in the background after its last window closes.
+    // Treat reopening a normal window as a new browser session in that case too.
+    lastWindowCheck = lastWindowCheck.then(async () => {
+        const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
+        if (windows.length === 0) {
+            startOnNextPanel = true;
+            await chrome.storage.session.remove(SESSION_STARTED_KEY);
+        }
+    }).catch(console.error);
     if (id !== approveWin) return;
     approveWin = null;
     // Closing the window without answering is a decline; otherwise the engine waits ten minutes.
@@ -319,10 +377,16 @@ chrome.runtime.onConnect.addListener(async (p) => {
     const role = trusted(p);
     if (!role) { p.disconnect(); return; }
     await loaded;
+    await lastWindowCheck;
+    if (role === "panel" && startOnNextPanel && !busy()) {
+        await newSession();
+        await chrome.storage.session.set({ [SESSION_STARTED_KEY]: true });
+        startOnNextPanel = false;
+    }
     const view = { port: p, role };
     views.add(view);
     p.onDisconnect.addListener(() => views.delete(view));
-    p.onMessage.addListener((m) => onView(role, m));
+    p.onMessage.addListener((m) => onView(role, m, p));
     p.postMessage(role === "panel" ? snapshot() : { k: "snap", state, events: [], sessions: null });
     connect();
 });
@@ -331,15 +395,45 @@ function cleanTitle(t) {
     return typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, 80) : "";
 }
 
-function onView(role, m) {
+function onView(role, m, source) {
     if (!m || typeof m.t !== "string") return;
     if (role === "panel") {
-        if (m.t === "user_text" && typeof m.text === "string" && m.text.trim()) {
+        if (m.t === "setup_network" && typeof m.id === "string" && ["sepolia", "ephemery", "hoodi", "anvil"].includes(m.network)) {
+            if (busy()) return source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Finish the open request first." });
+            const id = nid("x");
+            setupActions.set(id, { port: source, tag: m.id });
+            if (!toHost({ type: "action", id, action: "network_use", args: { network: m.network } })) {
+                setupActions.delete(id);
+                source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Not connected to the wallet." });
+            }
+        } else if (m.t === "zk_fund" || m.t === "zk_setup" || m.t === "zk_manage") {
+            if (busy()) return pushEvent({t:"host",m:{type:"notice",text:"Finish the open request first."}});
+            if (!toHost({type:m.t,id:nid("z"),operation:m.operation,amount:m.amount,destination:m.destination})) pushEvent({t:"host",m:{type:"notice",text:"Wallet disconnected."}});
+        } else if (["model_get","model_set","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
+            if (m.t === "model_set" && busy()) return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
+            const id = nid("m");
+            const msg = { type: m.t, id };
+            if (m.t === "model_set") for (const k of ["role", "provider", "model", "url", "key"]) {
+                if (typeof m[k] === "string") msg[k] = m[k];
+            }
+            modelReads.set(id, { port: source, tag: m.id });
+            if (!toHost(msg)) {
+                modelReads.delete(id);
+                source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Not connected to the wallet." });
+            }
+        } else if ((m.t === "user_text" || m.t === "zk_turn") && typeof m.text === "string" && m.text.trim()) {
             const text = m.text.trim().slice(0, 4000);
             const files = Array.isArray(m.files)
                 ? m.files.slice(0, 8).filter((f) => f && typeof f.filename === "string" && typeof f.content === "string")
                 : [];
-            const msg = { type: "user_text", id: nid("u"), text };
+            const msg = { type: m.t, id: nid("u"), text };
+            if (m.segments !== undefined) {
+                msg.segments = m.segments;
+                // Older hosts understand only the whole-message provenance flag.
+                msg.pasted = Array.isArray(m.segments) && m.segments.some(s => s?.kind === "paste");
+            }
+            if (m.safety !== undefined) msg.safety = m.safety;
+            if (typeof m.fallback_model === "string") msg.fallback_model = m.fallback_model;
             if (typeof m.wallet === "string" && m.wallet.length <= 32) msg.wallet = m.wallet;
             if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
             if (!toHost(msg)) {
@@ -351,7 +445,8 @@ function onView(role, m) {
             pushEvent({ t: "user", text: hideUrls(text), files: files.map((f) => f.filename), n: typeof m.n === "number" ? m.n : undefined });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {
             const id = nid("r");
-            if (toHost({ type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit })) {
+            const request = m.query ? {type:"query", id, query:m.query} : { type: "read", id, intent: m.intent, sections: m.sections, limit: m.limit };
+            if (toHost(request)) {
                 reads.add(id);
                 broadcast({ k: "readid", tag: m.id, re: id }, "panel");
             }

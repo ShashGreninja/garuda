@@ -13,7 +13,7 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
     asset   "ETH", or a token symbol the user typed as a word ("usdt"): the model never picks
-            the asset a payment is in (D85)
+            the asset a payment is in (D95)
     free    the P-LLM's choice (enums, dates, tags, SQL)
 - then tokens become real addresses (vault), the envelope and meta are added, and the
   request is validated one last time with the pipeline-output models.
@@ -54,12 +54,12 @@ from ..ui import UI
 PIPELINE_VERSION = "pipeline 0.2.0 (pllm-interpreter)"
 _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|ether|gwei|wei|usdc|usdt|usd|dollars?)?\b",
                   re.IGNORECASE)
-# Tokens the engine pays (policy engine D165, D166). A symbol is grounded only if the user typed
+# Tokens the engine pays (policy engine D187, D188). A symbol is grounded only if the user typed
 # it, as a word or right after a number ("20usdt").
 _TOKENS = re.compile(r"(?<![a-z_])(usdc|usdt)(?![a-z0-9_])", re.IGNORECASE)
 _DOLLARS = re.compile(r"(?<![a-z_])(usd|dollars?)(?![a-z0-9_])|\$\s*[0-9]", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18,
-        # A token or dollar amount is the same number in the token; it never converts to ETH (D85).
+        # A token or dollar amount is the same number in the token; it never converts to ETH (D95).
         "usdc": Decimal(1), "usdt": Decimal(1), "usd": Decimal(1), "dollar": Decimal(1), "dollars": Decimal(1)}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
@@ -92,7 +92,7 @@ class Released:
 
 def _ground_assets(plains: list[dict], texts: list[str]) -> None:
     """A token in `assets` (or a request's `asset`) must be one the user typed, and a token the
-    user typed must be paid as that token (policy engine D165, D166). Without the second rule
+    user typed must be paid as that token (policy engine D187, D188). Without the second rule
     "pay alice 10 usdc" with `assets` left out would release 10 ETH: the amount is grounded,
     the asset is not."""
     typed = {m.group(1).upper() for t in texts for m in _TOKENS.finditer(TOKEN.sub(" ", t))}
@@ -110,7 +110,7 @@ def _ground_assets(plains: list[dict], texts: list[str]) -> None:
     if missing and any(p.get("intent") in ("pay", "request") for p in plains):
         raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
                                                       "pays ETH; nothing was sent")
-    # Dollars name no asset and there is no exchange rate (D85, D87): with no token typed, a plan
+    # Dollars name no asset and there is no exchange rate (D95, D97): with no token typed, a plan
     # that pays or requests anything would turn "20 dollars" into 20 ETH.
     if not typed and any(_DOLLARS.search(TOKEN.sub(" ", t)) for t in texts) and any(
             p.get("intent") in ("pay", "request") for p in plains):
@@ -153,6 +153,31 @@ def typed_ens(value: str, texts: list[str]) -> bool:
     return bool(v) and any(pat.search(t.lower()) for t in texts)
 
 
+def _check_rate_request(requests: list[dict], texts: list[str]) -> None:
+    """Catch rate substitutions and dropped explicit amounts before release."""
+    rates = [r for r in requests if r.get("intent") == "rate"]
+    if not rates or not texts:
+        return
+    latest = texts[-1]
+    symbols = lambda text: set(re.findall(r"\b(?:USDT|USDC)\b", text.upper()))
+    named = symbols(latest)
+    correction = re.search(r"\b(?:asked for|wanted|meant)\s+(USDT|USDC)\b", latest, re.I)
+    if correction:
+        named = {correction.group(1).upper()}
+    if re.search(r"\bboth\b", latest, re.I) and not named:
+        named = next((found for text in reversed(texts[:-1]) if len(found := symbols(text)) >= 2), set())
+    used = {str(r.get(k, "")).upper() for r in rates for k in ("base", "quote")}
+    if not named <= used:
+        raise PipelineError("E_PLAN_REJECTED", detail="the rate request omitted an asset you named; please specify the pair again")
+    for rate in rates:
+        base = str(rate.get("base", ""))
+        match = re.search(rf"\b(\d+(?:\.\d+)?)\s+{re.escape(base)}\b", latest, re.I)
+        if match and "amount" not in rate:
+            rate["amount"] = match.group(1)
+        elif match and Decimal(str(rate["amount"])) != Decimal(match.group(1)):
+            raise PipelineError("E_PLAN_REJECTED", detail="the rate request did not preserve your specified amount; please try again")
+
+
 class Gate:
     def __init__(self, ui: UI):
         self.ui = ui
@@ -176,6 +201,7 @@ class Gate:
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
         _ground_assets(plains, g.user_texts)
+        _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)

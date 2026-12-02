@@ -661,7 +661,7 @@ pub fn answer(
         ) else {
             continue;
         };
-        // A token request's amount is in the token's units (D166): never an ETH transfer's.
+        // A token request's amount is in the token's units (D188): never an ETH transfer's.
         if r.asset.is_some() || !addrs.contains(&to) {
             continue;
         }
@@ -1308,7 +1308,7 @@ mod tests {
         assert_eq!(v["requests_matched"], json!([{"id": 1, "tx_hash": h(1)}]));
     }
 
-    // regression: D166
+    // regression: D188
     #[test]
     fn a_token_request_is_never_matched_to_an_eth_transfer() {
         let db = Db::new("token-requests");
@@ -1322,7 +1322,7 @@ mod tests {
             approver: None,
         })
         .unwrap();
-        // The same number as h(1)'s ETH amount, but in USDT's atomic units (D166).
+        // The same number as h(1)'s ETH amount, but in USDT's atomic units (D188).
         w.add_payment_request(&storage::NewPaymentRequest {
             run_id: &run,
             chain_id: ID,

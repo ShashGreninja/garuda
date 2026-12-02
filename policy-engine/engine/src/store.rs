@@ -56,7 +56,7 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
-    /// Caps in tokens, by symbol, in the token's smallest unit (D165). A payee with an ETH
+    /// Caps in tokens, by symbol, in the token's smallest unit (D187). A payee with an ETH
     /// cap of a kind also has that kind for each token, and the reverse: the `directory`
     /// intent sets them together.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -67,7 +67,7 @@ pub struct Payee {
     pub retiring: Option<Retiring>,
 }
 
-/// One token's caps on a payee (D165), in the token's smallest unit.
+/// One token's caps on a payee (D187), in the token's smallest unit.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TokenCaps {
@@ -78,7 +78,7 @@ pub struct TokenCaps {
 }
 
 impl Payee {
-    /// The per-payment and weekly caps for `asset`, in its smallest unit (D165).
+    /// The per-payment and weekly caps for `asset`, in its smallest unit (D187).
     pub fn caps(&self, asset: crate::types::Asset) -> (Option<U256>, Option<U256>) {
         match asset {
             crate::types::Asset::Eth => (self.tx_cap_wei, self.weekly_cap_wei),
@@ -89,7 +89,7 @@ impl Payee {
         }
     }
 
-    /// The first token missing a cap of a kind the payee has in ETH (D165): such a payee
+    /// The first token missing a cap of a kind the payee has in ETH (D187): such a payee
     /// predates USDC, and paying it USDC would be uncapped. `None` when it is consistent.
     pub fn missing_token_cap(&self, asset: crate::types::Asset) -> Option<&'static str> {
         let (tx, weekly) = self.caps(asset);
@@ -177,7 +177,7 @@ pub struct LedgerEntry {
     /// one settles the other even before a hash exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
-    /// The token's symbol (D165); absent for ETH. `wei` is then in the token's smallest unit.
+    /// The token's symbol (D187); absent for ETH. `wei` is then in the token's smallest unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
 }
@@ -202,7 +202,11 @@ pub struct Data {
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
-    /// `preferences` `speedup_limit` (D142): `economy`, `normal` or `express`, the most a
+    /// `preferences` `tor: false`: chain traffic (RPC, indexer) goes direct instead of through
+    /// the local Tor proxy (D185). Tor is on by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tor_off: bool,
+    /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
     /// speed-up or cancel may raise the max fee (2x, 4x or 8x the first send's). Absent is
     /// normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,7 +328,7 @@ impl Data {
         self.week_total_of(payee, chain_id, crate::types::Asset::Eth, now)
     }
 
-    /// The rolling 7-day total to `payee` in `asset` (D165): each asset counts on its own.
+    /// The rolling 7-day total to `payee` in `asset` (D187): each asset counts on its own.
     pub fn week_total_of(
         &self,
         payee: Address,

@@ -191,7 +191,7 @@ fn non_eth(raw: &[String]) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Each `assets[i]` as an `Asset` (D165), or `Err(symbol)` for the first one the engine
+/// Each `assets[i]` as an `Asset` (D187), or `Err(symbol)` for the first one the engine
 /// doesn't know (answered `unsupported`). Shapes are checked first.
 fn known_assets(raw: &[String]) -> Result<std::result::Result<Vec<Asset>, String>> {
     let mut out = Vec::with_capacity(raw.len());
@@ -270,7 +270,7 @@ pub fn eth(s: &str) -> Result<U256> {
     units(s, 18)
 }
 
-/// Positive decimal string -> the smallest unit of an asset with `decimals` places (D165):
+/// Positive decimal string -> the smallest unit of an asset with `decimals` places (D187):
 /// `units("1.5", 6)` is 1,500,000. No sign, no exponent, at most `decimals` places.
 pub fn units(s: &str, decimals: u8) -> Result<U256> {
     let s = s.trim();
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(name(" Bob_2 ").unwrap(), "bob_2");
     }
 
-    /// D165: amounts take the asset's decimals; USDC has 6.
+    /// D187: amounts take the asset's decimals; USDC has 6.
     #[test]
     fn usdc_amounts_use_six_decimals() {
         assert_eq!(units("1.5", 6).unwrap(), U256::from(1_500_000u64));

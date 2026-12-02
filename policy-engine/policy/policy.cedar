@@ -1,7 +1,7 @@
 // Conditional permit only, no forbid: Cedar skips a policy that errors, so an error
 // here falls through to default-deny instead of silently disabling a block.
 // `if has then ... else true` (not `!has || ...`) so strict validation can prove the access safe.
-// Each asset is checked against its own caps (D165); an asset with no rule here is denied.
+// Each asset is checked against its own caps (D187); an asset with no rule here is denied.
 @id("send-within-caps-or-overridden")
 permit (principal, action == Action::"send", resource)
 when {

@@ -40,7 +40,7 @@ pub fn amount_gwei(wei: U256) -> Result<i64> {
     Ok(q.to::<u64>() as i64)
 }
 
-/// An amount in the Cedar unit of `asset` (D165): gwei for ETH (rounded up), the token's
+/// An amount in the Cedar unit of `asset` (D187): gwei for ETH (rounded up), the token's
 /// smallest unit for a token (exact). Too big for i64 is an error.
 pub fn cedar_amount(asset: Asset, units: U256) -> Result<i64> {
     match asset {

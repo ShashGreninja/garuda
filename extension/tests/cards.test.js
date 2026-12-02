@@ -107,6 +107,29 @@ test("errorCard is a refusal and shows the code", () => {
     assert.match(e.card.textContent, /policy_denied$/);
 });
 
+// regression: policy engine D184
+test("refused rates show a highlighted warning and all pool quotes", () => {
+    const c = ui();
+    const refused = {
+        ok: false, code: "refused", message: "The pools disagree by 20.48%, above the 5.00% limit.",
+        data: {
+            intent: "rate", base: "USDT", quote: "USDC", amount_in: "10",
+            pool_quotes: [
+                { fee_tier: 500, amount_out: "0.000698", effective_rate: "0.0000698" },
+                { fee_tier: 3000, amount_out: "0.000555", effective_rate: "0.0000555" },
+            ],
+        },
+    };
+    const card = c.errorCard(refused);
+    assert.ok(card.body.firstChild.classList.contains("bad"));
+    assert.match(card.body.firstChild.textContent, /20\.48%/);
+    assert.match(card.body.textContent, /0\.05% fee10 USDT ≈ 0\.000698 USDC/);
+    assert.match(card.body.textContent, /0\.0000555 USDC per USDT/);
+    const sequence = c.errorCard({ code: "refused", data: { steps: [refused] } });
+    assert.match(sequence.body.textContent, /Indicative pool quotes/);
+    assert.match(sequence.body.textContent, /0\.30% fee/);
+});
+
 test("insightCard shows wei and gwei columns in ETH", () => {
     const c = ui();
     const one = c.insightCard({ columns: ["total_gwei"], rows: [["2500000000"]] });

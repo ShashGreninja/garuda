@@ -119,10 +119,15 @@ class Settings:
     local_host: str = "http://127.0.0.1:11434"
     local_timeout: float = 60.0
     remote: dict[str, Endpoint] = field(default_factory=dict)
+    # socks5h:// on this machine: remote model calls go through Tor (policy engine D185,
+    # pipeline D94). None: direct. Local (Ollama) calls never use it.
+    proxy: str | None = None
     qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
     pllm_num_ctx: int = 16384    # local P-LLM context (tokens): the system prompt and catalog alone are ~7000
     default_payer: str | None = None
     engine_socket: str = "/run/policy-engine/engine.sock"
+    inference_mode: str = "normal"
+    wallet_proxy_socket: str | None = None
     network: str = "sepolia"
     max_message_chars: int = 2000
     memory_messages: int = 12
@@ -135,6 +140,18 @@ class Settings:
             raise _bad("the safety level must be easy, medium or hard")
         if self.network not in NETWORKS:
             raise _bad(f"network must be one of {', '.join(NETWORKS)}")
+        if self.inference_mode not in ("normal", "zkapi"):
+            raise _bad("inference.mode must be normal or zkapi")
+        if self.inference_mode == "zkapi":
+            if self.proxy is not None:
+                raise _bad("proxy is only available in normal inference mode")
+            if (not isinstance(self.wallet_proxy_socket, str)
+                    or not self.wallet_proxy_socket.startswith("/")
+                    or "\x00" in self.wallet_proxy_socket
+                    or len(self.wallet_proxy_socket.encode()) >= 108):
+                raise _bad("inference.proxy_socket must be an absolute Unix socket path")
+        elif self.wallet_proxy_socket is not None:
+            raise _bad("inference.proxy_socket is only available in zkapi mode")
         for role in ROLES:
             rm = self.role(role)
             if rm.on_fail not in ON_FAIL:
@@ -167,7 +184,7 @@ class Settings:
     @classmethod
     def from_config(cls, cfg: dict) -> "Settings":
         """The wallet's `config` object (PIPELINE-STDIO section 5), strictly: unknown keys are refused."""
-        _obj(cfg, "config", ("pllm", "qllm"), ("local", "remote", "safety", "default_payer"))
+        _obj(cfg, "config", ("pllm", "qllm"), ("local", "remote", "safety", "default_payer", "proxy", "inference"))
         local = _obj(cfg.get("local", {}), "local", (), ("host", "timeout"))
         remote_raw = cfg.get("remote", {})
         if not isinstance(remote_raw, dict):
@@ -188,6 +205,13 @@ class Settings:
         safety = cfg.get("safety", "medium")
         if safety not in LEVELS:
             raise _bad("safety must be easy, medium or hard")
+        inference = _obj(cfg.get("inference", {}), "inference", (), ("mode", "proxy_socket"))
+        mode = inference.get("mode", "normal")
+        socket = inference.get("proxy_socket")
+        if mode == "zkapi" and not isinstance(socket, str):
+            raise _bad("inference.proxy_socket is required in zkapi mode")
+        if mode == "normal" and socket is not None:
+            raise _bad("inference.proxy_socket is only available in zkapi mode")
         return cls(
             pllm=_role(cfg["pllm"], "pllm"),
             qllm=_role(cfg["qllm"], "qllm"),
@@ -196,19 +220,23 @@ class Settings:
             remote=remote,
             injection_level=safety,
             default_payer=(payer or "").strip().lower() or None,
+            proxy=None if cfg.get("proxy") is None else _proxy(cfg["proxy"]),
+            inference_mode=mode,
+            wallet_proxy_socket=socket,
         )
 
     @classmethod
     def from_env(cls, env_file: Path | None = ENV_FILE) -> "Settings":
         """Dev and test seed. PIPELINE_BACKENDS gives the order (first = primary, second =
-        fallback, on_fail auto); OpenRouter counts only with PIPELINE_ALLOW_CLOUD=1 and a key."""
+        fallback, on_fail auto). By default OpenRouter is tried first for the planner
+        only, and requires PIPELINE_ALLOW_CLOUD=1 and a key."""
         if env_file is not None:
             load_env_file(env_file)
         e = os.environ.get
-        order = tuple(dict.fromkeys(_list(e("PIPELINE_BACKENDS"), ("local", "cloud"))))
+        order = tuple(dict.fromkeys(_list(e("PIPELINE_BACKENDS"), ("cloud", "local"))))
         if not order or any(b not in ("local", "cloud") for b in order):
             raise _bad("PIPELINE_BACKENDS must list local and/or cloud")
-        cloud_roles = _list(e("PIPELINE_CLOUD_ROLES"), ROLES)
+        cloud_roles = _list(e("PIPELINE_CLOUD_ROLES"), ("pllm",))
         if any(r not in ROLES for r in cloud_roles):
             raise _bad(f"unknown role(s) in PIPELINE_CLOUD_ROLES: {cloud_roles}")
         key = (e("OPENROUTER_API_KEY") or "").strip()
@@ -279,6 +307,30 @@ def _url(v, where: str, loopback_only: bool) -> str:
         allowed = "http://127.0.0.1 or http://localhost" if loopback_only else \
             "https://, or http://127.0.0.1 / http://localhost,"
         raise _bad(f"{where} must be {allowed} with no user, query or fragment")
+    return v.rstrip("/")
+
+
+def is_loopback(url: str) -> bool:
+    """Whether a URL points at this machine: such an endpoint never goes through Tor."""
+    try:
+        return urlsplit(url).hostname in (*LOOPBACK, "::1")
+    except ValueError:
+        return False
+
+
+def _proxy(v) -> str:
+    """The Tor proxy: socks5h:// (names resolved over Tor) to this machine with a port, and
+    nothing else, so a remote proxy can't be slipped in. The value is never echoed."""
+    ok = False
+    if isinstance(v, str):
+        try:
+            u = urlsplit(v)
+            ok = (u.scheme == "socks5h" and u.hostname in (*LOOPBACK, "::1") and bool(u.port)
+                  and not (u.username or u.password or u.path.strip("/") or u.query or u.fragment))
+        except ValueError:
+            ok = False
+    if not ok:
+        raise _bad("proxy must be socks5h://127.0.0.1:<port> (or localhost) with nothing else")
     return v.rstrip("/")
 
 

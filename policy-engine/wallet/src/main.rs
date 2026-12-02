@@ -18,10 +18,16 @@ mod panel;
 mod pipeline;
 mod prefs;
 mod reply;
+mod server_manager;
 mod setup;
 mod strength;
 mod table;
 mod trace;
+mod zkapi;
+mod zkapi_admin;
+mod zkapi_proxy;
+mod zkexpiry;
+mod zkpanel;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -142,6 +148,7 @@ fn main() -> Result<()> {
     };
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::config_dir());
+    app.zkapi_start();
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
@@ -156,7 +163,7 @@ fn main() -> Result<()> {
     let mut terminal = ratatui::init();
     // Where the terminal can tell Shift+Enter from Enter, Shift+Enter adds a line.
     // Alt+Enter and Ctrl+J do everywhere.
-    let enhanced = matches!(
+    let mut enhanced = matches!(
         ratatui::crossterm::terminal::supports_keyboard_enhancement(),
         Ok(true)
     ) && ratatui::crossterm::execute!(
@@ -168,7 +175,7 @@ fn main() -> Result<()> {
         app.mouse_on = ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture).is_ok();
     }
     let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
-    let result = app.run(&mut terminal, &rx);
+    let result = app.run(&mut terminal, &rx, &mut enhanced);
     let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
     if app.mouse_on {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture);
@@ -256,6 +263,8 @@ enum Kind {
     Examples,
     /// A strike sent to the engine (D141): its answer isn't shown.
     Strike,
+    /// The policy password for a zkAPI money move (`authorize`): the answer goes to the panel.
+    ZkAuthorize,
 }
 
 enum Ctx {
@@ -336,6 +345,8 @@ enum Ev {
     Pipe(u64, Result<FromPipe, String>),
     /// That child closed its stdout.
     PipeExit(u64),
+    /// A zkAPI panel job's report (`zkpanel`).
+    Zk(zkpanel::ZkEv),
 }
 
 struct Modal {
@@ -467,6 +478,8 @@ struct Ready {
     rpc: String,
     pipeline_reads: bool,
     watchdog: bool,
+    /// Chain traffic through Tor (D185).
+    tor: bool,
 }
 
 /// Attached files the pipeline named for a request: `$docN` handle and file.
@@ -552,6 +565,20 @@ struct App {
     epoch: u64,
     /// The user's model settings (`models.json`) and the wallet's questions about them.
     models: setup::ModelState,
+    /// Wallet-side mode selection; its value is passed to the pipeline configuration.
+    zkapi_mode: zkapi::ModeState,
+    /// The in-process UDS listener, present only while zkAPI mode is active.
+    zkapi_proxy: Option<zkapi_proxy::Server>,
+    /// The wallet owns the Go client process; the Go client owns its companion.
+    zkapi_server: Option<server_manager::ServerManager>,
+    /// A preference change is handled after the active TUI is suspended, so official setup
+    /// can use this terminal interactively.
+    zkapi_setup_pending: bool,
+    /// With `zkapi_setup_pending`: run `zkapi-clientd <these>` in a terminal first (the F7
+    /// panel's first funding, network and recovery), the client stopped meanwhile.
+    zkapi_terminal: Option<Vec<&'static str>>,
+    /// The zkAPI panel (F7).
+    zk: zkpanel::Panel,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
     /// Why it last couldn't start.
@@ -621,7 +648,8 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let config = models.models.to_config(None, "medium", &json!(payer));
+        let mut config = models.models.to_config(None, "medium", &json!(payer));
+        config["inference"] = json!({"mode": "normal", "proxy_socket": null});
         App {
             w,
             n: 0,
@@ -672,6 +700,12 @@ impl App {
             asked: None,
             queue: VecDeque::new(),
             models,
+            zkapi_mode: zkapi::ModeState::default(),
+            zkapi_proxy: None,
+            zkapi_server: None,
+            zkapi_setup_pending: false,
+            zkapi_terminal: None,
+            zk: Default::default(),
             config,
             restart: false,
             launch: None,
@@ -703,13 +737,62 @@ impl App {
         &mut self,
         terminal: &mut ratatui::DefaultTerminal,
         rx: &mpsc::Receiver<Ev>,
+        enhanced: &mut bool,
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
             if event::poll(Duration::from_millis(50))? {
                 match event::read()? {
-                    Event::Key(k) if k.kind == KeyEventKind::Press && !self.key(k)? => {
-                        return Ok(());
+                    Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        if !self.key(k)? {
+                            return Ok(());
+                        }
+                        if self.zkapi_setup_pending {
+                            let _ = ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                DisableBracketedPaste
+                            );
+                            if self.mouse_on {
+                                let _ = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    DisableMouseCapture
+                                );
+                            }
+                            if *enhanced {
+                                let _ = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    PopKeyboardEnhancementFlags
+                                );
+                                *enhanced = false;
+                            }
+                            ratatui::restore();
+                            self.finish_zkapi_setup();
+                            *terminal = ratatui::init();
+                            if matches!(
+                                ratatui::crossterm::terminal::supports_keyboard_enhancement(),
+                                Ok(true)
+                            ) && ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                PushKeyboardEnhancementFlags(
+                                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                                )
+                            )
+                            .is_ok()
+                            {
+                                *enhanced = true;
+                            }
+                            if self.mouse_on {
+                                self.mouse_on = ratatui::crossterm::execute!(
+                                    std::io::stdout(),
+                                    EnableMouseCapture
+                                )
+                                .is_ok();
+                            }
+                            let _ = ratatui::crossterm::execute!(
+                                std::io::stdout(),
+                                EnableBracketedPaste
+                            );
+                        }
                     }
                     Event::Mouse(m) => self.mouse_event(m),
                     Event::Paste(text) => self.paste(text),
@@ -719,9 +802,21 @@ impl App {
             if self.refreshed.elapsed() >= REFRESH {
                 self.refresh();
             }
+            if let Some(manager) = &mut self.zkapi_server
+                && let Err(error) = manager.check_child()
+            {
+                self.zkapi_server = None;
+                self.say(
+                    Who::Error,
+                    format!(
+                        "zkapi-clientd stopped unexpectedly: {error}. Restart the wallet to retry."
+                    ),
+                );
+            }
             while let Ok(ev) = rx.try_recv() {
                 self.handle(ev);
             }
+            self.zk_tick();
         }
     }
 
@@ -740,6 +835,7 @@ impl App {
                 self.pipe_lost(format!("it exited ({status})"));
             }
             Ev::PipeExit(_) => {}
+            Ev::Zk(e) => self.zk_event(e),
         }
         self.onboard_tick();
     }
@@ -923,6 +1019,9 @@ impl App {
         if self.prefs.is_some() {
             return Ok(self.prefs_key(k));
         }
+        if self.zk.open {
+            return Ok(self.zk_key(k));
+        }
         if self.attach.is_some() {
             self.attach_key(k);
             return Ok(true);
@@ -964,6 +1063,7 @@ impl App {
             }
             KeyCode::F(1) => self.nav.go(Screen::Home),
             KeyCode::F(6) => self.open_prefs(0),
+            KeyCode::F(7) => self.zk_open(),
             KeyCode::Left if ctrl => e.word_left(),
             KeyCode::Right if ctrl => e.word_right(),
             KeyCode::Left => e.left(),
@@ -1759,7 +1859,7 @@ impl App {
             return true;
         }
         // Not before the user has picked models that can run (Preferences, D136).
-        if self.models.ready().is_err() {
+        if self.models_ready().is_err() {
             return false;
         }
         let Some(launch) = &self.launch else {
@@ -1879,9 +1979,9 @@ impl App {
         }
     }
 
-    /// New model settings for the child. A loopback port its sandbox doesn't allow (a local
-    /// OpenAI-compatible server) needs new Landlock rules: the child is restarted, after the
-    /// current turn, and gets the config in its `hello`.
+    /// New model or inference settings for the child. A loopback port its sandbox doesn't allow
+    /// needs new Landlock rules; an inference-mode change also restarts the child after the
+    /// current turn so it cannot keep a stale transport.
     fn set_config(&mut self, config: Value) {
         self.config = config;
         let Some(p) = &self.pipe else { return };
@@ -1901,9 +2001,13 @@ impl App {
     fn restart_pipe(&mut self) {
         self.restart = false;
         self.pipe = None;
+        if !self.zkapi_mode.enabled() {
+            self.zkapi_proxy = None;
+            self.zkapi_server = None;
+        }
         self.say(
             Who::Note,
-            "Restarting the pipeline: the new model settings reach another port.",
+            "Restarting the pipeline to apply its model and inference settings.",
         );
         self.pipe_ready();
     }
@@ -2707,6 +2811,7 @@ impl App {
                 pipeline_reads,
                 password_set,
                 watchdog,
+                tor,
                 rpc,
                 networks,
                 re,
@@ -2794,6 +2899,7 @@ impl App {
                     rpc,
                     pipeline_reads,
                     watchdog,
+                    tor,
                 });
                 // The saved names, for duplicate checks and full addresses: on every `ready`
                 // (after each change).
@@ -2892,6 +2998,10 @@ impl App {
         if let Some(Kind::Strike) = kind {
             return;
         }
+        if let Some(Kind::ZkAuthorize) = kind {
+            self.modal = None;
+            return self.zk_authorized(ok, &code, &message);
+        }
         if let Some(Kind::Relay(epoch, pid)) = kind {
             // Back to the child that asked, never shown; a newer child didn't ask.
             if self.pipe.as_ref().is_some_and(|p| p.epoch == epoch) {
@@ -2976,6 +3086,12 @@ impl App {
         }
         if !ok {
             match code.as_str() {
+                "refused" if data["pool_quotes"].is_array() => {
+                    self.say(
+                        Who::Warn,
+                        format!("⚠ RATE REFUSED\n{message}{}", show_pool_quotes(&data)),
+                    );
+                }
                 c if POLICY_CODES.contains(&c) => self.say(
                     Who::Block,
                     format!(
@@ -2998,8 +3114,8 @@ impl App {
             if let Some(txs) = data.get("txs") {
                 self.say(Who::Wallet, show_txs(txs));
             }
-            if data.get("steps").is_some() {
-                self.say(Who::Wallet, show_steps(&data["steps"]));
+            for (who, text) in show_steps(&data["steps"]) {
+                self.say(who, text);
             }
             // Kept attached for a retry.
             self.carried.clear();
@@ -3032,7 +3148,7 @@ impl App {
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
             Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
-            Some(Kind::Submit) if data.get("steps").is_some() => wallet(show_steps(&data["steps"])),
+            Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
             _ => wallet(message),
         };
         for (who, text) in entries {
@@ -3314,7 +3430,7 @@ impl App {
                 chat,
                 now: now(),
                 start: home::getting_started(
-                    self.models.ready(),
+                    self.models_ready(),
                     self.last_ready.as_ref(),
                     &self.directory,
                 ),
@@ -3669,6 +3785,8 @@ impl App {
             self.draw_menu(f, m, i);
         } else if let Some(p) = &self.prefs {
             self.draw_prefs(f, p);
+        } else if self.zk.open {
+            self.draw_zk(f);
         } else if let Some(b) = &self.attach {
             let names: Vec<String> = (self.docs.iter())
                 .map(|(h, a)| format!("{h} {}", file_label(a)))
@@ -4655,7 +4773,7 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         row("From", format!("{}  {}", c.payer_name, c.payer_address)),
         row("Balance", format!("{} ETH", c.balance_eth)),
     ];
-    // A token the card pays: the wallet's balance of it (D165).
+    // A token the card pays: the wallet's balance of it (D187).
     for t in &c.tokens {
         l.push(row("", format!("{} {}", t.balance, t.asset)));
     }
@@ -4668,7 +4786,7 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         l.push(Line::raw(""));
         l.push(row("To", who));
         l.push(row("", p.payee_address.clone()));
-        // Amount and caps in the payment's own asset (D165).
+        // Amount and caps in the payment's own asset (D187).
         let a = p.asset.clone();
         l.push(row("Amount", format!("{} {a}", p.amount_eth)));
         let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} {a}"));
@@ -4758,7 +4876,7 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         Span::styled(format!("{:<9}", "Total"), bold),
         Span::styled(
             {
-                // Tokens are never added to ETH: each is its own line (D165).
+                // Tokens are never added to ETH: each is its own line (D187).
                 let tokens: String = (c.tokens.iter())
                     .map(|t| format!(" and {} {}", t.total, t.asset))
                     .collect();
@@ -5665,7 +5783,7 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
             )),
             "requests" => out.push((Who::Wallet, show_requests(v))),
             "wallets" => {
-                // A column per token the network pins, only where it does (D165, D166).
+                // A column per token the network pins, only where it does (D187, D188).
                 let tokens: Vec<&str> = ["USDC", "USDT"]
                     .into_iter()
                     .filter(|t| {
@@ -5860,8 +5978,32 @@ fn show_rate(data: &Value) -> String {
     )
 }
 
+fn show_pool_quotes(data: &Value) -> String {
+    let base = data["base"].as_str().unwrap_or("?");
+    let quote = data["quote"].as_str().unwrap_or("?");
+    let amount = data["amount_in"].as_str().unwrap_or("?");
+    let lines = data["pool_quotes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pool| {
+            let fee = pool["fee_tier"].as_u64()?;
+            let out = pool["amount_out"].as_str()?;
+            let rate = pool["effective_rate"]
+                .as_str()
+                .map_or_else(String::new, |rate| format!(" ({rate} {quote} per {base})"));
+            Some(format!(
+                "{}.{:02}% fee: {amount} {base} ≈ {out} {quote}{rate}",
+                fee / 10_000,
+                fee % 10_000 / 100,
+            ))
+        })
+        .collect::<Vec<_>>();
+    format!("\nIndicative pool quotes\n{}", lines.join("\n"))
+}
+
 /// What each step of a sequence did.
-fn show_steps(steps: &Value) -> String {
+fn show_steps(steps: &Value) -> Vec<(Who, String)> {
     steps
         .as_array()
         .into_iter()
@@ -5877,13 +6019,18 @@ fn show_steps(steps: &Value) -> String {
             if let Some(txs) = s["data"].get("txs") {
                 line += &format!("\n{}", show_txs(txs));
             }
+            if s["code"] == "refused" && s["data"]["pool_quotes"].is_array() {
+                return (
+                    Who::Warn,
+                    format!("⚠ RATE REFUSED\n{line}{}", show_pool_quotes(&s["data"])),
+                );
+            }
             if s["data"]["effective_rate"].is_string() {
                 line += &format!("\n{}", show_rate(&s["data"]));
             }
-            line
+            (Who::Wallet, line)
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 fn show_txs(txs: &Value) -> String {
@@ -5956,6 +6103,7 @@ mod tests {
             password_set: true,
             pipeline_reads: reads,
             watchdog: true,
+            tor: true,
             rpc: "local".into(),
             networks: Vec::new(),
             cancel_due: Vec::new(),
@@ -6233,6 +6381,7 @@ mod tests {
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let type_in = |app: &mut App, text: &str| {
             for c in text.chars() {
@@ -6327,6 +6476,7 @@ mod tests {
             password_set: true,
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
             cancel_due: vec![],
             flagged: false,
         };
@@ -6439,7 +6589,7 @@ mod tests {
         );
     }
 
-    /// D166: a USDT payment's card shows USDT amounts and caps, and gas in ETH.
+    /// D188: a USDT payment's card shows USDT amounts and caps, and gas in ETH.
     #[test]
     fn a_usdt_card_shows_usdt_amounts_and_eth_gas() {
         let card = Card {
@@ -6622,6 +6772,7 @@ mod tests {
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let head: String = app
             .header()
@@ -6875,6 +7026,7 @@ code: rpc_failed",
             rpc: "local".into(),
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
         });
         let draw = |app: &App| {
             let mut t =
@@ -7113,6 +7265,7 @@ code: rpc_failed",
             rpc: "publicnode".into(),
             pipeline_reads: true,
             watchdog: true,
+            tor: true,
         });
         app.wallets = json!([{"name": "savings", "balance_eth": "1.23456789"}]);
         let head: String = app
@@ -7229,6 +7382,7 @@ code: rpc_failed",
             rpc: "local".into(),
             pipeline_reads: false,
             watchdog: true,
+            tor: true,
         });
         let submitted = |app: &mut App, engine: &mut BufReader<UnixStream>, typed: &str| {
             type_in(app, typed);
@@ -7356,6 +7510,38 @@ code: rpc_failed",
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    // regression: policy engine D184
+    #[test]
+    fn refused_rate_shows_pool_quotes_in_a_warning() {
+        let (stream, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(stream, tx, None);
+        let data = json!({
+            "intent": "rate", "base": "USDT", "quote": "USDC", "amount_in": "10",
+            "pool_quotes": [
+                {"fee_tier": 500, "amount_out": "0.000698", "effective_rate": "0.0000698"},
+                {"fee_tier": 3000, "amount_out": "0.000555", "effective_rate": "0.0000555"}
+            ]
+        });
+        let message = "The pools disagree by 20.48%, above the 5.00% limit.";
+        app.done(
+            "rate".into(),
+            false,
+            "refused".into(),
+            message.into(),
+            data.clone(),
+        );
+        assert!(logged(&app, Who::Warn, message));
+        assert!(logged(
+            &app,
+            Who::Warn,
+            "0.05% fee: 10 USDT ≈ 0.000698 USDC"
+        ));
+        let steps = json!([{"ok": false, "code": "refused", "message": message, "data": data}]);
+        let rendered = show_steps(&steps);
+        assert!(matches!(&rendered[..], [(Who::Warn, text)] if text.contains("0.30% fee")));
     }
 
     #[test]

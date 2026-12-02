@@ -30,7 +30,7 @@ pub fn parse(json: &str) -> Result<Request> {
         // Lists are length-checked before any element is parsed.
         super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
     }
-    // ETH and the pinned tokens are paid (D165); any other symbol is `unsupported`.
+    // ETH and the pinned tokens are paid (D187); any other symbol is `unsupported`.
     let assets = match super::known_assets(&assets)? {
         Ok(a) => a,
         Err(asset) => {
@@ -72,7 +72,7 @@ mod tests {
         // A tag follows the name rules, and names its index.
         let e = format!("{:#}", pay(r#","tags":[null,"rent!"]"#).unwrap_err());
         assert!(e.contains("tags[1]"), "{e}");
-        // Any asset the engine doesn't pin (ETH, USDC, USDT; D165, D166) is declared, never
+        // Any asset the engine doesn't pin (ETH, USDC, USDT; D187, D188) is declared, never
         // paid as ETH.
         assert!(matches!(
             pay(r#","assets":["ETH","dai"]"#).unwrap(),

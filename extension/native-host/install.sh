@@ -4,7 +4,7 @@
 #   setgid: extension/native-host/install.sh [--mode setgid] [--host /usr/local/bin/wallet-host]
 #   demo:   extension/native-host/install.sh --mode demo [--host ~/wallet-host]
 # Options: --id <extension id> (default: derived from the `key` in extension/manifest.json), --browser chrome|chromium|brave,
-#          --local-model <ollama tag> (use this local model when models.json is absent)
+#          --local-model <ollama tag> (use this extractor model when models.json is absent)
 set -euo pipefail
 
 # The ID Chrome gives the extension is a function of the public `key` in manifest.json: SHA-256 of

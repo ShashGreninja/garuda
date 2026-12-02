@@ -90,12 +90,14 @@ pub enum Declared {
         watchdog: Option<bool>,
         /// `economy`, `normal` or `express` (D142).
         speedup_limit: Option<String>,
+        /// Tor for chain traffic, RPC and indexer (D154); off needs the policy password.
+        tor: Option<bool>,
     },
     /// A `directory` request holding a change kind that is declared but not live.
     DirectoryChange { change: &'static str },
     /// A payment in an asset the engine doesn't list (`TOKENS`).
     Asset { asset: String },
-    /// A recurring payment in anything but ETH (D166).
+    /// A recurring payment in anything but ETH (D188).
     RecurringAsset { asset: String },
     /// Suggested tags on a `recurring` request (its cycles aren't tagged yet).
     RecurringTags,
@@ -204,10 +206,10 @@ pub enum DirectoryChange {
         weekly_cap_wei: Option<U256>,
         /// The ENS name the address was looked up from, kept with the payee (D106).
         ens: Option<String>,
-        /// USDC caps in 10^-6 USDC (D165), set together with the ETH caps of the same kind.
+        /// USDC caps in 10^-6 USDC (D187), set together with the ETH caps of the same kind.
         usdc_tx_cap: Option<U256>,
         usdc_weekly_cap: Option<U256>,
-        /// USDT caps in 10^-6 USDT (D166), the same rule as USDC.
+        /// USDT caps in 10^-6 USDT (D188), the same rule as USDC.
         usdt_tx_cap: Option<U256>,
         usdt_weekly_cap: Option<U256>,
     },
@@ -228,10 +230,10 @@ pub enum DirectoryChange {
         name: String,
         tx_cap_wei: Option<Option<U256>>,
         weekly_cap_wei: Option<Option<U256>>,
-        /// In 10^-6 USDC (D165).
+        /// In 10^-6 USDC (D187).
         usdc_tx_cap: Option<Option<U256>>,
         usdc_weekly_cap: Option<Option<U256>>,
-        /// In 10^-6 USDT (D166).
+        /// In 10^-6 USDT (D188).
         usdt_tx_cap: Option<Option<U256>>,
         usdt_weekly_cap: Option<Option<U256>>,
     },
@@ -269,12 +271,12 @@ pub struct PayRequest {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     pub payee: PayeeRef,
-    /// In `asset`'s smallest unit: wei for ETH, 10^-6 for USDC (D165).
+    /// In `asset`'s smallest unit: wei for ETH, 10^-6 for USDC (D187).
     pub amount_wei: U256,
     pub asset: Asset,
 }
 
-/// An ERC-20 the engine can pay (D165): its symbol and decimals. Where it lives on each
+/// An ERC-20 the engine can pay (D187): its symbol and decimals. Where it lives on each
 /// network is `cast::token_address`; a network with none answers `unsupported`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Token {
@@ -288,7 +290,7 @@ pub static USDC: Token = Token {
     decimals: 6,
 };
 
-/// Tether's USDT: 6 decimals (D166).
+/// Tether's USDT: 6 decimals (D188).
 pub static USDT: Token = Token {
     symbol: "USDT",
     decimals: 6,
@@ -297,7 +299,7 @@ pub static USDT: Token = Token {
 /// Every token the engine knows. Anything else is `unsupported`.
 pub static TOKENS: [&Token; 2] = [&USDC, &USDT];
 
-/// What a payment moves (D165). Amounts travel in its smallest unit.
+/// What a payment moves (D187). Amounts travel in its smallest unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Asset {
     #[default]
@@ -377,9 +379,9 @@ pub enum PaymentRequest {
         wallet: String,
         /// Who is asked: a saved payee name or an address.
         counterparty: PayeeRef,
-        /// In `asset`'s smallest unit (D166).
+        /// In `asset`'s smallest unit (D188).
         amount_wei: U256,
-        /// ETH or a token in `TOKENS` (D166).
+        /// ETH or a token in `TOKENS` (D188).
         asset: Asset,
     },
     /// The user says request `id` (the engine's number for it) was paid.
@@ -457,7 +459,7 @@ pub struct ResolvedTx {
     pub payee_address: Address,
     /// True when the payee is in the saved payee list.
     pub payee_known: bool,
-    /// What it pays (D165). The amount, caps and week total below are all in this asset's
+    /// What it pays (D187). The amount, caps and week total below are all in this asset's
     /// smallest unit: wei for ETH.
     pub asset: Asset,
     /// The token's contract on this network; `None` for ETH.
@@ -499,7 +501,7 @@ pub struct Preflight {
     pub gas_units: u64,
     /// Max fee per gas that `cast::send` signs with (an upper bound, not the price paid).
     pub gas_price_wei: U256,
-    /// A token payment's token balance, in its smallest unit (D165); `None` for ETH.
+    /// A token payment's token balance, in its smallest unit (D187); `None` for ETH.
     pub token_balance: Option<U256>,
 }
 

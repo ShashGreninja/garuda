@@ -48,7 +48,7 @@ fn create(
     (wallet, counterparty, amount_wei, asset): (&str, &PayeeRef, U256, Asset),
     run: &str,
 ) -> Outcome {
-    // A token must be pinned on this network before anything is asked (D166).
+    // A token must be pinned on this network before anything is asked (D188).
     let token = match asset {
         Asset::Eth => None,
         Asset::Token(t) => Some(crate::cast::token_address(&ctx.net, t).ok_or_else(|| {

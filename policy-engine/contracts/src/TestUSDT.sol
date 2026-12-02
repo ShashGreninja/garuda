@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-/// A stand-in for USDT on the local anvil network only (policy engine D164). No constructor
+/// A stand-in for USDT on the local anvil network only (policy engine D186). No constructor
 /// and no immutables: `scripts/demo.sh` plants its runtime code at the address the engine
 /// pins for anvil (`anvil_setCode`), so every storage slot starts at zero. Anyone can mint:
 /// it is worth nothing and never deployed to a public network. 6 decimals, like USDT.

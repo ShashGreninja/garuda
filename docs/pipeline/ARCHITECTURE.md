@@ -3,7 +3,7 @@
 The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D81), which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
 
 ```
-user text → ingest (secret rejection, address masking) → P-LLM, once: chat reply | program + schemas
+user text → ingest (secret rejection, address masking) → P-LLM: chat reply | program + schemas (one syntax retry)
           → interpreter process (documents: OCR → injection scan → Q-LLM with the P-LLM's schema)
           → release gate (trust rules, user confirmations, unmasking, envelope, final check)
           → reply to the front end → policy engine daemon (card, passwords, caps, Cedar, sending)
@@ -12,6 +12,10 @@ user text → ingest (secret rejection, address masking) → P-LLM, once: chat r
 It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decides what to do; the quarantined Q-LLM reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. **The detailed description is [new/](new/README.md)**: architecture, P-LLM, interpreter, catalog, documents and Q-LLM, gate, engine layer, security, testing, the web placeholder and the change list. This file is the summary.
 
 The catalog includes the Ephemery `activity` read and the `history.direction` filter. Their wallet and counterparty fields use the same grounding rules as other reads (D72).
+
+Rate asset symbols are grounded in user messages. The gate also checks named USDC/USDT assets and explicitly typed base amounts for rate requests. Conversation memory records the released rate pair and amount, not the engine's result. An invalid program syntax gets one planner retry before interpretation (D75).
+
+The planner receives a code-written summary of rate and payment asset support. When wallet result notes match the released requests in order, the pipeline pairs rate symbols with coarse outcome codes for follow-ups; quote values and engine messages stay out of model context (D76).
 
 ## Docs in this folder
 
@@ -38,7 +42,7 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
 Never call `python` directly. Python 3.14, uv project with `package = true` (so `python -I -m pipeline.serve` imports the installed package). Configuration: [new/ARCHITECTURE.md](new/ARCHITECTURE.md#configuration-pipelineenv-or-environment).
 
-**Assets (D85, D86, D87).** A payment or a payment request can be in ETH or, where `query context` lists them, USDC or USDT (policy engine D165, D166); a payee's caps are set in all three together. The planner writes `assets=["USDT"]` only when the user named the token, and the gate checks that the user typed it (field kind `asset`, `_ground_assets`); a dollar amount is the same number in the token the user named and is never converted to ETH.
+**Assets (D95, D96, D97).** A payment or a payment request can be in ETH or, where `query context` lists them, USDC or USDT (policy engine D187, D188); a payee's caps are set in all three together. The planner writes `assets=["USDT"]` only when the user named the token, and the gate checks that the user typed it (field kind `asset`, `_ground_assets`); a dollar amount is the same number in the token the user named and is never converted to ETH.
 
 ## Layout
 
@@ -57,7 +61,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
-| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway, errors, progress, schemas, security, `nodump.py` |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 

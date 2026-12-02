@@ -473,7 +473,7 @@ fn recent(conn: &Connection, limit: u32) -> Result<Value> {
     Ok(Value::Array(out))
 }
 
-/// `{symbol: amount}` for each token pinned on `net` (D165), as exact decimals; a read that
+/// `{symbol: amount}` for each token pinned on `net` (D187), as exact decimals; a read that
 /// fails is left out rather than shown as 0.
 fn token_balances(net: &crate::types::Network, holder: alloy_primitives::Address) -> Value {
     let mut m = serde_json::Map::new();
@@ -538,7 +538,7 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
-                    // Each token pinned on this network (D165); absent where none is.
+                    // Each token pinned on this network (D187); absent where none is.
                     "balances": token_balances(&ctx.net, p.address),
                 })
             })
@@ -608,6 +608,7 @@ pub fn status(
                 "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
                 "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "tor": !data.tor_off,
                 "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
@@ -726,7 +727,7 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "mandates": mandates,
         "pending": pending,
         "requests": requests,
-        // What a payment can be in on this network (D166): symbols only.
+        // What a payment can be in on this network (D188): symbols only.
         "assets": std::iter::once("ETH")
             .chain(
                 crate::types::TOKENS
@@ -824,7 +825,7 @@ fn caps(
                 .week_total(p.address, chain_id, now)
                 .saturating_add(held);
             // Caps and this week's total per token the payee has a cap in or was paid in on
-            // this chain (D166), in the token's units.
+            // this chain (D188), in the token's units.
             let tokens: serde_json::Map<String, Value> = crate::types::TOKENS
                 .iter()
                 .filter_map(|t| {

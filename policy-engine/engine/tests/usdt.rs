@@ -1,7 +1,7 @@
 //! tier: integration
 //! blocks: PE-DAEMON, PE-POLICY, PE-SEND, PE-HIST
 //!
-//! USDT (D166). USDT payments end to end on `anvil`, driven over the daemon's socket
+//! USDT (D188). USDT payments end to end on `anvil`, driven over the daemon's socket
 //! like the wallet: TestUSDT is planted at the address the engine pins for anvil, the payer
 //! gets test USDT, then payee caps in USDT (set with the ETH and USDC ones), a payment, the weekly USDT cap and its password,
 //! a payment that the USDT balance can't cover, several payees (one transfer each, no batch),
@@ -317,7 +317,7 @@ fn usdt_end_to_end() {
     let mut c = Client::connect(&socket);
 
     // kabir, with USDT caps of 25 per payment and 40 a week. Each cap kind is set in ETH,
-    // USDC and USDT together (D165, D166); adding a payee needs the password.
+    // USDC and USDT together (D187, D188); adding a payee needs the password.
     let p = c.submit(json!({"intent": "directory", "changes": [
         {"change": "payee_add", "name": "kabir", "address": KABIR,
          "tx_cap": "1", "usdc_tx_cap": "25", "usdt_tx_cap": "25",
@@ -463,7 +463,7 @@ fn usdt_end_to_end() {
     );
     assert_eq!(done(c.answer(&p, Answer::No)).1, "declined");
 
-    // USDT and ETH in one request (D165): one card, each payment its own transaction.
+    // USDT and ETH in one request (D187): one card, each payment its own transaction.
     let mixed = json!({"intent": "pay", "payer": "savings", "payees": ["kabir", RIYA],
         "amounts": ["1", "0.001"], "assets": ["USDT", "ETH"]});
     let p = c.submit(mixed);

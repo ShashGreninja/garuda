@@ -31,7 +31,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
 
     let wallet = format!("{:#x}", tx.payer_address);
     let payee = format!("{:#x}", tx.payee_address);
-    // Only the caps of the asset being paid (D165); the policy reads the ones that match.
+    // Only the caps of the asset being paid (D187); the policy reads the ones that match.
     let (tx_attr, weekly_attr) = match tx.asset {
         Asset::Eth => ("txCapGwei", "weeklyCapGwei"),
         Asset::Token(t) if t.symbol == "USDC" => ("usdcTxCap", "usdcWeeklyCap"),
@@ -130,7 +130,7 @@ pub(crate) mod tests {
         assert!(!allows(&t, false).unwrap());
     }
 
-    /// D165: USDC is compared in its own unit against its own caps; ETH caps don't apply.
+    /// D187: USDC is compared in its own unit against its own caps; ETH caps don't apply.
     #[test]
     fn usdc_has_its_own_caps() {
         let usdc = |amount: u64, week: u64, tx_cap: Option<u64>, weekly: Option<u64>| {
@@ -149,7 +149,7 @@ pub(crate) mod tests {
         assert!(allows(&usdc(10_000_001, 10_000_001, Some(10_000_000), None), true).unwrap());
     }
 
-    /// D166: USDT is compared against the USDT caps only, never the USDC or ETH ones.
+    /// D188: USDT is compared against the USDT caps only, never the USDC or ETH ones.
     #[test]
     fn usdt_has_its_own_caps() {
         let usdt = |amount: u64, week: u64, tx_cap: Option<u64>, weekly: Option<u64>| {

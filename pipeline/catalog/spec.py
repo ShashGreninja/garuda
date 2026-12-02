@@ -21,7 +21,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
-#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D85)
+#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D95)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
 #   never    refused (E_FLOW_BLOCKED)
@@ -182,9 +182,9 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "live", "Effective rate (pool fee and price impact included, indicative, testnet) between two assets, ETH and USDC only today.", (
-        FieldSpec("base", "free", "asset symbol: ETH or USDC"), FieldSpec("quote", "free", "asset symbol: ETH or USDC"),
-        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC)", required=False),
+    IntentSpec("rate", "read", "live", "Indicative Sepolia pool quote for ETH, USDC, or USDT, including fee and price impact. The engine may refuse a quote when pools disagree or have no usable liquidity. Never substitute another asset.", (
+        FieldSpec("base", "typed", "asset symbol the user requested"), FieldSpec("quote", "typed", "asset symbol the user requested"),
+        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC or 10 USDT)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 

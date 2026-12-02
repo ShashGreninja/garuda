@@ -106,7 +106,7 @@ def check_asset(v: str) -> str:
     return v
 
 
-# Decimals of the assets the engine pays (policy engine D165, D166); any other symbol is
+# Decimals of the assets the engine pays (policy engine D187, D188); any other symbol is
 # answered `unsupported` by the engine.
 ASSET_DECIMALS = {"ETH": 18, "USDC": 6, "USDT": 6}
 # The tokens among them, lowercase: each has caps beside the ETH ones (`usdc_tx_cap`, ...).
@@ -279,7 +279,7 @@ class PayeeAdd(_Change):
     ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
-    # In USDC and USDT (policy engine D165, D166): given exactly when the ETH cap of the same
+    # In USDC and USDT (policy engine D187, D188): given exactly when the ETH cap of the same
     # kind is.
     usdc_tx_cap: StrictStr | None = None
     usdc_weekly_cap: StrictStr | None = None
@@ -330,7 +330,7 @@ class _CapChange(_Change):
 
 class PayeeSetCap(_CapChange):
     change: Literal["payee_set_cap"]
-    # In USDC and USDT (policy engine D165, D166). The engine refuses a result that leaves a
+    # In USDC and USDT (policy engine D187, D188). The engine refuses a result that leaves a
     # cap kind set in only some of ETH, USDC and USDT.
     usdc_tx_cap: StrictStr | None = None
     usdc_weekly_cap: StrictStr | None = None
@@ -532,7 +532,7 @@ class RequestOutput(_Envelope):
             _at("counterparty", check_payee, self.counterparty)
             if self.asset is not None:
                 _at("asset", check_asset, self.asset)
-            # In the asset's decimals (D166): USDC and USDT have 6.
+            # In the asset's decimals (D188): USDC and USDT have 6.
             _at("amount", lambda v: check_asset_amount(v, self.asset or "ETH"), self.amount)
         else:
             if any(getattr(self, f) is not None for f in ("wallet", "counterparty", "amount", "asset")):

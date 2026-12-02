@@ -1278,7 +1278,7 @@ fn daemon_end_to_end() {
     autopay(&mut c, &url, &home.0, payer);
 }
 
-/// D165: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
+/// D187: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
 /// payment is a `transfer` on the token with its own caps; its history row is `erc20` with no
 /// gwei amount, its ledger entry counts only toward USDC, and gas is paid in ETH.
 fn usdc(c: &mut Client, url: &str, home: &Path, payer: Address) {

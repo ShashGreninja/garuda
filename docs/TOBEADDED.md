@@ -1,6 +1,6 @@
 # To be added after the first USDC PR
 
-The first USDC PR pays USDC one payment at a time, on Sepolia (Circle's test USDC) and on anvil (a mock token). What it leaves for later is below, with the files each item touches and a rough size. Add to the list as USDC work turns up more. USDT (policy engine D166) uses the same design and has the same gaps, except that payment requests now work in both tokens.
+The first USDC PR pays USDC one payment at a time, on Sepolia (Circle's test USDC) and on anvil (a mock token). What it leaves for later is below, with the files each item touches and a rough size. Add to the list as USDC work turns up more. USDT (policy engine D188) uses the same design and has the same gaps, except that payment requests now work in both tokens.
 
 | What | Why it waits | Where | Size |
 |---|---|---|---|
@@ -11,7 +11,7 @@ The first USDC PR pays USDC one payment at a time, on Sepolia (Circle's test USD
 | Swapping ETH for USDC | `swap` is declared but not built. Uniswap on Sepolia could do it, and `offchain/rates.py` already quotes ETH/USDC. | `daemon/` (new), `offchain/rates.py` | Large |
 | Incoming USDC | The Ephemery indexer work (PR #48) reads ETH only; incoming USDC needs ERC-20 `Transfer` logs. | the indexer, `query.rs` | Medium |
 | Token allowances | The wallet can't list or revoke `approve`s it has given. | new read and intent | Medium |
-| Other tokens | USDT is done (policy engine D166). Another token is one `Token` in `types::TOKENS`, its addresses in `cast::token_address`, a Cedar branch with its caps, and its `<symbol>_tx_cap` / `<symbol>_weekly_cap` fields in `directory` and the pipeline. | `types.rs`, `cast.rs`, `policy/`, `input/directory.rs`, `config.rs`, `pipeline/catalog/` | Small per token |
+| Other tokens | USDT is done (policy engine D188). Another token is one `Token` in `types::TOKENS`, its addresses in `cast::token_address`, a Cedar branch with its caps, and its `<symbol>_tx_cap` / `<symbol>_weekly_cap` fields in `directory` and the pipeline. | `types.rs`, `cast.rs`, `policy/`, `input/directory.rs`, `config.rs`, `pipeline/catalog/` | Small per token |
 | User-added tokens | The registry is pinned in the code. A user-added token list behind the policy password would be a new trust surface (look-alike tokens). | `cast.rs`, the `directory` or `network` intent | Medium |
 | Paying gas in USDC | Gas is always paid in ETH. Paying it in USDC needs an ERC-4337 paymaster (or EIP-3009 with a relayer), which brings a bundler and trust in the paymaster's operator. | new | Large, research first |
 | Onboarding for USDC | Onboarding doesn't ask for USDC caps or show the USDC balance, and doesn't point to Circle's faucet on Sepolia. | `wallet/src/onboard.rs` | Small |

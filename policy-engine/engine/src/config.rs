@@ -23,7 +23,7 @@ fn token_cap(t: &'static Token, c: Option<U256>) -> String {
     c.map_or_else(|| "none".into(), |u| Asset::Token(t).show(u))
 }
 
-/// Each cap kind is set in ETH and in every token, or in none of them (D165, D166): a payee
+/// Each cap kind is set in ETH and in every token, or in none of them (D187, D188): a payee
 /// capped in one asset and not another would be uncapped in that one.
 fn check_pairs(p: &Payee) -> Result<()> {
     for t in TOKENS {
@@ -365,7 +365,7 @@ mod tests {
                 usdt_tx_cap: None,
                 usdt_weekly_cap: None,
             },
-            // D165: a cap in one asset only.
+            // D187: a cap in one asset only.
             DirectoryChange::PayeeSetCap {
                 name: "bob".into(),
                 tx_cap_wei: Some(None),
@@ -380,7 +380,7 @@ mod tests {
         }
     }
 
-    /// D165: USDC caps are set beside the ETH ones and a raise needs the password.
+    /// D187: USDC caps are set beside the ETH ones and a raise needs the password.
     #[test]
     fn usdc_caps_go_with_the_eth_ones() {
         let d = data();
@@ -404,7 +404,7 @@ mod tests {
         );
     }
 
-    /// D166: USDT caps go with the ETH ones like USDC's: a raise needs the password, a
+    /// D188: USDT caps go with the ETH ones like USDC's: a raise needs the password, a
     /// lowering doesn't, and removing the ETH cap alone is refused.
     #[test]
     fn usdt_caps_go_with_the_eth_ones() {

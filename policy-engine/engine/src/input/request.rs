@@ -2,7 +2,7 @@
 //! `action` is `create` (the default), `mark_paid` or `cancel`. A create takes `wallet` (the
 //! user's own wallet that receives; section 1's `payer` name rules), `counterparty` (who is
 //! asked; section 1's `payee` rules), `amount` and an optional `asset` (absent = ETH; a token
-//! in `types::TOKENS` puts `amount` in its decimals, D166).
+//! in `types::TOKENS` puts `amount` in its decimals, D188).
 //! `mark_paid` and `cancel` take only `id`, the engine's number for the request.
 //! Nothing is sent or signed: the engine records the request and builds a payment link.
 

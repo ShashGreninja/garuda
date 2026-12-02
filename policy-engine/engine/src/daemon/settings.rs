@@ -79,14 +79,14 @@ fn method_name(m: Option<&str>) -> &str {
 
 /// One confirm listing the real changes, then the policy password once if any needs it
 /// (a saved batching mode or recurring method, any value; the watchdog off; a higher
-/// speed-up limit). Unchanged
+/// speed-up limit; Tor for chain traffic off). Unchanged
 /// fields are left out; with nothing left, nothing is asked.
 pub fn preferences(
     c: &mut Conn,
     ctx: &Ctx,
     re: &str,
     (batch_mode, recurring_method, watchdog): (Option<&str>, Option<&str>, Option<bool>),
-    speedup_limit: Option<&str>,
+    (speedup_limit, tor): (Option<&str>, Option<bool>),
 ) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let path = saved::path_for(&ctx.store_path);
@@ -105,6 +105,7 @@ pub fn preferences(
         .map(|m| (m != "ask").then(|| m.to_string()))
         .filter(|m| *m != s.recurring);
     let watchdog = watchdog.filter(|on| *on == store.data.watchdog_off);
+    let tor = tor.filter(|on| *on == store.data.tor_off);
     let old_limit = super::watch::limit(&store.data);
     let limit = speedup_limit
         .map(super::autopay::Speed::parse)
@@ -138,6 +139,22 @@ pub fn preferences(
                 "watchdog: {} (ask about stuck payments: {})",
                 if on { "on" } else { "off" },
                 if on { "yes" } else { "no" }
+            ),
+            needs_password: !on,
+        });
+    }
+    if let Some(on) = tor {
+        // Off sends the RPC and the indexer this machine's IP, so it takes the password; on
+        // doesn't (D185).
+        lines.push(ConfigLine {
+            text: format!(
+                "Tor for chain traffic: {} (RPC and indexer see {})",
+                if on { "on" } else { "off" },
+                if on {
+                    "a Tor exit, not your IP"
+                } else {
+                    "your IP address"
+                }
             ),
             needs_password: !on,
         });
@@ -193,6 +210,18 @@ pub fn preferences(
     if let Some(l) = limit {
         store.data.speedup_limit = Some(l.name().into());
     }
+    if let Some(on) = tor {
+        eprintln!(
+            "request {re}: tor {} by {}",
+            if on { "on" } else { "off" },
+            c.peer.as_deref().unwrap_or("?")
+        );
+        store.data.tor_off = !on;
+    }
     store.save()?;
+    if let Some(on) = tor {
+        // Only once saved: a failed save leaves both as they were.
+        super::tor::set(on);
+    }
     Ok((summary.join("; "), Value::Null))
 }

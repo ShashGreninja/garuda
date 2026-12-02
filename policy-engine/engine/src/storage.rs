@@ -50,8 +50,8 @@ pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-/// `cedar-2`: payments carry an asset and USDC has its own caps (D165).
-/// `cedar-3`: USDT has its own caps too (D166).
+/// `cedar-2`: payments carry an asset and USDC has its own caps (D187).
+/// `cedar-3`: USDT has its own caps too (D188).
 pub const POLICY_VERSION: &str = "cedar-3";
 
 // Several daemon threads can open a fresh history at once. Serialize the version check and
@@ -415,7 +415,7 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 ) STRICT;
 "#;
 
-/// v11 (D166): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
+/// v11 (D188): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
 /// otherwise; its `amount_wei` then holds the token's atomic units and its `amount_gwei` is 0,
 /// so no ETH sum counts it. Payments already had
 /// `asset_type`, `token_address`, `token_symbol` and `token_decimals`. It was v10 on the
@@ -800,7 +800,7 @@ pub struct NewPaymentRequest<'a> {
     pub counterparty_address: Address,
     /// Wei, or `asset`'s atomic units.
     pub amount_wei: U256,
-    /// A token symbol (`USDT`), `None` for ETH (D166).
+    /// A token symbol (`USDT`), `None` for ETH (D188).
     pub asset: Option<&'a str>,
     pub uri: &'a str,
 }
@@ -850,7 +850,7 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
-    /// A token payment's `(symbol, contract, decimals)` (D165); `None` for ETH. The row is
+    /// A token payment's `(symbol, contract, decimals)` (D187); `None` for ETH. The row is
     /// then `erc20`, `amount_atomic` is in the token's smallest unit, and `amount_gwei` is
     /// left NULL so no ETH sum ever counts it.
     pub token: Option<(&'a str, Address, u8)>,
@@ -925,7 +925,7 @@ pub struct PendingTx {
     pub payee_name: Option<String>,
     /// Wei, or `token_symbol`'s atomic units.
     pub amount_wei: String,
-    /// The token paid (D166), `None` for ETH.
+    /// The token paid (D188), `None` for ETH.
     pub token_symbol: Option<String>,
 }
 
@@ -1460,7 +1460,7 @@ impl Writer {
         let gas_price = receipt.gas_price_wei.or(max_fee_wei);
         let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
         // A reverted transfer moved no value, so its only cost is gas; so is a token
-        // payment's ETH cost (`total_cost_wei` is in wei, D166).
+        // payment's ETH cost (`total_cost_wei` is in wei, D188).
         let total = gas_cost.map(|c| {
             if receipt.success && asset == "native" {
                 amount.saturating_add(c)
@@ -2701,7 +2701,7 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
             _ => return amount.to_string(),
         },
     };
-    // A token row is named by its symbol, filled in by the caller (D165).
+    // A token row is named by its symbol, filled in by the caller (D187).
     let symbol = if asset == "native" { "ETH" } else { "TOKEN" };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
@@ -3985,7 +3985,7 @@ mod tests {
 
     /// Both v10 histories reach v11: MVP's (`chain_transfers`, no `payment_requests.asset`)
     /// and `MVP-StableCoins_and_otherTokens`'s from before it merged MVP (the reverse).
-    // regression: D166
+    // regression: D188
     #[test]
     fn either_v10_history_reaches_v11() {
         for (name, change) in [

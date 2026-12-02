@@ -6,7 +6,7 @@ One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (
 
 | Intent | Kind | Engine status | Fields (pipeline call) |
 |---|---|---|---|
-| `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` (ETH, USDC or USDT per payment; each amount in its own asset, D85, D86, D87) |
+| `pay` | action | Live | `payer?`, `payees[]`, `amounts[]`, `tags[]?`, `assets[]?` (ETH, USDC or USDT per payment; each amount in its own asset, D95, D96, D97) |
 | `recurring` | action | Live | `payer?`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`, `method?`, `deposit_cycles?`, `align_days?`, `skip_missed?` |
 | `directory` | action | Live | `changes[]`: `payee_add` (`address` or `ens`), `payee_set_cap`, `payee_remove`, `tag_add`, `tag_link`, `tag_unlink`, `tag_remove`, `payee_rename`, `tag_rename`, `wallet_set_cap` (the last three Parsed). Was `config` (D65) |
 | `swap` | action | Parsed | `payer?`, `sell`, `buy`, `exact`, `amount` |
@@ -57,7 +57,7 @@ Every request also gets the envelope from the gate: `requested_at` (unix seconds
 | `request_id` | a number the user typed, or one in a `query context` request label (`alice #3: ...`) |
 | `amount` | a number the user typed (unit conversion allowed), else confirmed by the user |
 | `typed` | text that appears in the user's messages (tx hashes, URLs, RPC names, new payee names); `"stuck"` allowed |
-| `asset` | `"ETH"`, or a token symbol the user typed as a word or after a number (`usdc`, `usdt`, `20usdt`): `pay.assets`, `request.asset` (D85, D87). Token caps are `usdc_*` / `usdt_*` amount fields beside the ETH ones (D86, D87) |
+| `asset` | `"ETH"`, or a token symbol the user typed as a word or after a number (`usdc`, `usdt`, `20usdt`): `pay.assets`, `request.asset` (D95, D97). Token caps are `usdc_*` / `usdt_*` amount fields beside the ETH ones (D96, D97) |
 | `free` | anything the model shape allows (enums, dates, tags, SQL, sections) |
 | `directory` | each change's fields checked with `DIRECTORY_CHANGE_FIELDS` |
 

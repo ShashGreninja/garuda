@@ -29,10 +29,10 @@ enum RawChange {
         ens: Option<String>,
         tx_cap: Option<String>,
         weekly_cap: Option<String>,
-        /// In USDC (D165). Given exactly when the ETH cap of the same kind is.
+        /// In USDC (D187). Given exactly when the ETH cap of the same kind is.
         usdc_tx_cap: Option<String>,
         usdc_weekly_cap: Option<String>,
-        /// In USDT (D166), the same rule.
+        /// In USDT (D188), the same rule.
         usdt_tx_cap: Option<String>,
         usdt_weekly_cap: Option<String>,
     },
@@ -89,7 +89,7 @@ pub fn parse(json: &str) -> Result<Request> {
         bail!("at most {MAX_CHANGES} changes are allowed");
     }
     let eth = |s: Option<String>| s.map(|s| super::eth(&s)).transpose();
-    // USDC and USDT both have 6 decimals (D165, D166).
+    // USDC and USDT both have 6 decimals (D187, D188).
     let token = |s: Option<String>, t: &crate::types::Token| {
         s.map(|s| super::units(&s, t.decimals)).transpose()
     };
@@ -122,7 +122,7 @@ pub fn parse(json: &str) -> Result<Request> {
                     usdt_tx_cap,
                     usdt_weekly_cap,
                 } => {
-                    // A cap is set in ETH, USDC and USDT together, or in none (D165, D166).
+                    // A cap is set in ETH, USDC and USDT together, or in none (D187, D188).
                     if tx_cap.is_some() != usdc_tx_cap.is_some()
                         || tx_cap.is_some() != usdt_tx_cap.is_some()
                     {
@@ -341,7 +341,7 @@ mod tests {
                 usdt_weekly_cap: Some(U256::from(20_000_000u64)),
             }
         );
-        // D165: an ETH cap without its USDC twin (or the reverse) is refused.
+        // D187: an ETH cap without its USDC twin (or the reverse) is refused.
         assert!(
             ens(&format!(
                 r#"{{"change":"payee_add","name":"x","address":"{A}","tx_cap":"1"}}"#
@@ -354,7 +354,7 @@ mod tests {
             ))
             .is_err()
         );
-        // D166: the same for USDT; and its amounts have 6 decimals.
+        // D188: the same for USDT; and its amounts have 6 decimals.
         assert!(
             ens(&format!(
                 r#"{{"change":"payee_add","name":"x","address":"{A}","tx_cap":"1","usdc_tx_cap":"1"}}"#

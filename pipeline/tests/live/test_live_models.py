@@ -91,7 +91,7 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
 
 
 def test_usdt_dinner_becomes_a_usdt_pay(settings, daemon):
-    """The issue's example (policy engine D164): a dollar amount in USDT, with a tag."""
+    """The issue's example (policy engine D186): a dollar amount in USDT, with a tag."""
     state, ui = turn(settings, daemon, "pay alice 20 dollars in usdt for dinner")
     assert state["kind"] == "program", state
     assert not state.get("error"), (state.get("error"), state.get("script"))

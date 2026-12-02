@@ -18,7 +18,7 @@ Plain code between the interpreter and the engine. Input: the interpreter's JSON
    | `literal` + `request_id` | a number the user typed, or the `#<n>` of a `query context` request label (`GateInput.request_labels`) |
    | `literal` + `amount` | equal to a number the user typed (bare = ETH; `gwei`/`wei` converted); otherwise a confirmation line "worked out by the assistant, not typed by you" |
    | `literal` + `typed` | appears in the user's messages (`"stuck"` allowed) |
-   | `literal` + `asset` | `ETH`, or a token symbol the user typed (`usdc`, `usdt`, `20usdt`); the model never picks a token on its own (D85, D87). Amounts typed as `20 usdt`, `20 dollars`, `$20` count as typed `20`. After all fields, `_ground_assets` refuses a typed token the plan pays as ETH (D86), and dollars with no token typed (D87) |
+   | `literal` + `asset` | `ETH`, or a token symbol the user typed (`usdc`, `usdt`, `20usdt`); the model never picks a token on its own (D95, D97). Amounts typed as `20 usdt`, `20 dollars`, `$20` count as typed `20`. After all fields, `_ground_assets` refuses a typed token the plan pays as ETH (D96), and dollars with no token typed (D97) |
    | `literal` + `free` | accepted |
 
 3. **Confirmations.** All lines in one `UI.confirm`; no → `E_CANCELLED`.

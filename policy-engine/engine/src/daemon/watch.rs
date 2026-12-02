@@ -271,7 +271,7 @@ pub fn pick_stuck(c: &mut Conn, ctx: &Ctx, re: &str, store: &Store) -> Result<St
             let sent = (store.data.ledger.iter())
                 .find(|e| e.tx_hash.as_deref() == Some(hash))
                 .map(|e| e.timestamp);
-            // One transaction pays one asset: a token payment is a single `transfer` (D166).
+            // One transaction pays one asset: a token payment is a single `transfer` (D188).
             let asset = rows.first().and_then(|p| p.token_symbol.as_deref());
             engine_proto::ModeOption {
                 code: hash.clone(),
@@ -412,7 +412,7 @@ fn replace(
         sign::repriced(raw, new.tip, new.max_fee)?
     };
     let rows = pending_rows(history, ctx, first)?;
-    // One transaction pays one asset: a token payment is a single `transfer` (D166).
+    // One transaction pays one asset: a token payment is a single `transfer` (D188).
     let asset = rows
         .first()
         .and_then(|r| r.token_symbol.as_deref())
@@ -469,7 +469,7 @@ fn replace(
             .balance(payer.address)?,
         ),
         payments: Vec::new(),
-        // A token payment moves no ETH; its amount is under `tokens` (D165, D166).
+        // A token payment moves no ETH; its amount is under `tokens` (D187, D188).
         total_eth: if cancel || asset.is_some() {
             "0".into()
         } else {
