@@ -308,10 +308,10 @@ def main() -> int:
     if untagged:
         print("untagged tests: " + ", ".join(f"{k} {v}" for k, v in sorted(untagged.items())), file=sys.stderr)
     if "--check" not in sys.argv[1:]:
-        OUT.write_text(text)
+        OUT.write_text(text, encoding="utf-8")
         print(f"wrote {OUT.relative_to(ROOT)}: {len(tests)} tests")
         return 0
-    old = OUT.read_text() if OUT.exists() else ""
+    old = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
     if old == text:
         print(f"{OUT.relative_to(ROOT)} is up to date ({len(tests)} tests)")
         return 0
