@@ -11,8 +11,8 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | python | 234 | 141 | — | — | 20 | 10 | 375 |
 | rust | 419 | 10 | 2 | — | 37 | 7 | 431 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 36 | — | — | — | 1 | — | 36 |
-| **all** | 741 | 151 | 2 | — | 58 | 17 | 894 |
+| js | 37 | — | — | — | 1 | — | 37 |
+| **all** | 742 | 151 | 2 | — | 58 | 17 | 895 |
 
 ## Blocks × tiers
 
@@ -44,7 +44,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-WALLET](#fe-wallet) | 143 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
 | [FE-BRIDGE](#fe-bridge) | 29 | 3 | — | — | 6 | — |
-| [FE-EXT](#fe-ext) | 36 | — | — | — | 1 | — |
+| [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -444,8 +444,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_ping_without_a_test_call_answers_not_ok | `pipeline/tests/serve/test_serve.py:258` | integration |  |  |  |
 | test_ping_and_fallback_through_the_gateway | `pipeline/tests/serve/test_serve.py:265` | integration |  |  |  |
 | test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:281` | integration |  |  |  |
-| test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:30` | integration |  |  |  |
-| test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:44` | integration |  |  |  |
+| test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:31` | integration |  |  |  |
+| test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:50` | integration |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
@@ -1032,12 +1032,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | pipeline choices send the selected record index | `extension/tests/approve.test.js:14` | unit |  | node |  |
 | pipeline choice can be cancelled | `extension/tests/approve.test.js:20` | unit |  | node |  |
-| the card shows the resolved payee, amount and warnings | `extension/tests/approve.test.js:38` | unit |  | node |  |
-| approve without a password sends nothing | `extension/tests/approve.test.js:50` | unit |  | node |  |
-| approve sends the password as the answer to the open prompt, then clears the field | `extension/tests/approve.test.js:57` | unit |  | node |  |
-| decline sends a cancel | `extension/tests/approve.test.js:66` | unit |  | node |  |
-| an unknown prompt kind can only be declined | `extension/tests/approve.test.js:72` | unit |  | node |  |
-| a new policy password needs 4 characters and a matching repeat | `extension/tests/approve.test.js:78` | unit |  | node |  |
+| confirmation opens with focus on No | `extension/tests/approve.test.js:38` | unit |  | node |  |
+| the card shows the resolved payee, amount and warnings | `extension/tests/approve.test.js:52` | unit |  | node |  |
+| approve without a password sends nothing | `extension/tests/approve.test.js:64` | unit |  | node |  |
+| approve sends the password as the answer to the open prompt, then clears the field | `extension/tests/approve.test.js:71` | unit |  | node |  |
+| decline sends a cancel | `extension/tests/approve.test.js:80` | unit |  | node |  |
+| an unknown prompt kind can only be declined | `extension/tests/approve.test.js:86` | unit |  | node |  |
+| a new policy password needs 4 characters and a matching repeat | `extension/tests/approve.test.js:92` | unit |  | node |  |
 | hideUrls keeps only scheme and host of a URL (D125) | `extension/tests/background.test.js:33` | unit |  | node |  |
 | cleanTitle collapses whitespace and caps the length | `extension/tests/background.test.js:40` | unit |  | node |  |
 | trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:47` | unit |  | node |  |

@@ -2,7 +2,7 @@
 // approve.js: the approval card is drawn from the engine's resolved card, and the password goes out only on approve.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { load, find } = require("./dom.js");
+const { load, find, makeDocument } = require("./dom.js");
 
 const ADDR = "0x2222222222222222222222222222222222222222";
 const CARD = {
@@ -24,16 +24,30 @@ test("pipeline choice can be cancelled", () => {
 });
 
 /** The approval window with one open prompt; `posted` collects what it sends to the service worker. */
-function approval(prompt) {
+function approval(prompt, document = makeDocument()) {
     const posted = [];
     let onMsg;
     const chrome = { runtime: { connect: () => ({ postMessage: (m) => posted.push(m), onMessage: { addListener: (f) => { onMsg = f; } }, onDisconnect: { addListener() { } } }) } };
-    const c = load(["common.js", "approve.js"], { chrome });
+    const c = load(["common.js", "approve.js"], { chrome, document });
     onMsg({ k: "state", state: { prompt: { id: "p1", at: Date.now(), prompt } } });
     c.main = c.document.getElementById("main");
     c.posted = posted;
     return c;
 }
+
+test("confirmation opens with focus on No", () => {
+    const focused = [];
+    const document = makeDocument();
+    const createElement = document.createElement;
+    document.createElement = tag => {
+        const element = createElement(tag);
+        element.focus = () => focused.push(element.textContent);
+        return element;
+    };
+    const c = approval({ kind: "confirm", lines: [{ text: "Chain Tor", needs_password: true }] }, document);
+    assert.equal(focused.at(-1), "No");
+    assert.ok(find(c.main, "button", "Yes"));
+});
 
 test("the card shows the resolved payee, amount and warnings", () => {
     const c = approval({ kind: "approve", card: CARD });
