@@ -142,8 +142,20 @@ pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
 
 /// `unlock` from a file.
 pub fn unlock_file(path: &Path, password: &str) -> Result<Option<SigningKey>> {
+    // Only whether it opened and how long scrypt took; nothing about the key or the password.
+    let mut span = telemetry::Span::start("engine.unlock");
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    unlock(&bytes, password)
+    let key = unlock(&bytes, password);
+    let outcome = match &key {
+        Ok(Some(_)) => "ok",
+        Ok(None) => "wrong_password",
+        Err(_) => "error",
+    };
+    span.set("unlock.outcome", outcome);
+    if outcome != "ok" {
+        span.fail();
+    }
+    key
 }
 
 pub fn address_of(key: &SigningKey) -> Address {

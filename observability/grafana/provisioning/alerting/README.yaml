@@ -1,0 +1,2 @@
+# Alert rules live in Prometheus (observability/alerts.yml); this folder only keeps Grafana from logging that it is missing.
+apiVersion: 1

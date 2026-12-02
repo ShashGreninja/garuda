@@ -87,6 +87,35 @@ pub fn wait(
     first: &str,
     what: &[String],
     behind: usize,
+    watch: (&mut bool, Speed),
+) -> Waited {
+    let mut span = telemetry::Span::start("engine.wait_receipt");
+    let _in = span.enter();
+    let waited = wait_inner(c, ctx, re, history, payer, first, what, behind, watch);
+    let outcome = match &waited {
+        Waited::Mined(_, true) => "cancelled",
+        Waited::Mined(r, false) if r.success => "success",
+        Waited::Mined(..) => "reverted",
+        Waited::Unknown(_) => "pending",
+    };
+    span.set("tx.outcome", outcome);
+    if outcome == "reverted" {
+        span.fail();
+    }
+    telemetry::count("ef_engine_tx_receipts_total", &[("outcome", outcome)]);
+    waited
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_inner(
+    c: &mut Conn,
+    ctx: &Ctx,
+    re: &str,
+    history: &mut storage::Writer,
+    payer: &Payer,
+    first: &str,
+    what: &[String],
+    behind: usize,
     (watching, limit): (&mut bool, Speed),
 ) -> Waited {
     let net = &ctx.net;
@@ -156,6 +185,7 @@ pub fn wait(
         let choices = ["wait", "speed_up", "cancel", "stop"]
             .map(String::from)
             .to_vec();
+        telemetry::count("ef_engine_tx_receipts_total", &[("outcome", "stuck")]);
         let answer = c.ask(re, Prompt::Stuck { lines, choices });
         match answer {
             Ok(Answer::Choice { choice, .. }) if choice == "speed_up" || choice == "cancel" => {

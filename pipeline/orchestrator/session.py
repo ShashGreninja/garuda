@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ..core import telemetry
 from ..core.config import Settings
 from ..core.errors import PipelineError
 from ..core.models import ModelGateway
@@ -85,6 +86,7 @@ class Session:
     requested_at: int = 0
     context: PlannerContext | None = None                     # this turn's engine context (names only)
     released: Released | None = None                          # this turn's gate result, for serve.py's reply
+    otel_parent: str | None = None                            # this turn's span, for the graph's nodes (telemetry)
     notes: list[str] = field(default_factory=list)            # engine answers (`note`) for the next turn's memory
     config: dict | None = None                                # the wallet's model settings (PIPELINE-STDIO section 5)
     _browser_ready: bool = False
@@ -187,6 +189,13 @@ class Session:
     def _admit(self, handle: str, prepared: dict, what: str, title: str, name: str) -> None:
         """Show the report, ask or block as the decision says, then keep the readable lines."""
         band = prepared.get("band")
+        # Only the kind of source and the band: never the content, its name or its host.
+        source = {"document": "document", "web page": "web", "pasted text": "paste"}.get(what, "other")
+        telemetry.count("ef_pipeline_reader_verdicts_total", source=source, band=band or "proceed")
+        with telemetry.span("pipeline.reader", **{"doc.source": source, "doc.band": band or "proceed"}):
+            self._admit_checked(handle, prepared, what, title, name, band)
+
+    def _admit_checked(self, handle: str, prepared: dict, what: str, title: str, name: str, band) -> None:
         if band in ("report", "ask", "block"):
             self.ui.show(title, prepared.get("report_text", ""))
         if band == "block":

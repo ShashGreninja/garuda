@@ -131,3 +131,15 @@ Wrong policy passwords and wrong keystore passwords on an `approve` card count a
 - Read passwords without echo, send them once, wipe the buffer. Never log them or put them in a model's context.
 - Show query rows and the SQL to the user; never send rows back to the model.
 - Warn the user before sending a prompt to a non-local model (I36). In the `wallet`, picking a remote provider for a role in the Preferences card is that consent; the card says names and addresses are masked, and the status line shows a remote role in red (D136).
+
+## 5. Tracing
+
+A `submit`, `sequence` or `query` may carry a top-level `trace`: a W3C `traceparent` (`00-<32 hex>-<16 hex>-<2 hex>`, lower case), the client's span the request belongs to (policy-engine D186, [OBSERVABILITY.md](OBSERVABILITY.md)).
+
+```json
+{"type":"submit","id":"w7","request":{"intent":"pay", ...},"trace":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+```
+
+- Clients send it only while their telemetry is on (`EF_OTEL=1`); otherwise the line is exactly as before. `engine_proto::line_traced` writes it, `engine_proto::parse_client` reads it.
+- The engine takes it off before parsing the message, so it never reaches a request, the history or a response row. An invalid value is ignored, never a reason to refuse the request.
+- On any other message (`answer` above all, which can hold a password) `trace` is an unknown field, as before: `bad_message`. A line without a `"trace":` key is parsed straight from its bytes, exactly as before.

@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 304 | 150 | — | — | 21 | 10 | 454 |
-| rust | 417 | 10 | 2 | — | 38 | 7 | 429 |
+| python | 314 | 154 | — | — | 21 | 10 | 468 |
+| rust | 440 | 11 | 2 | — | 38 | 7 | 453 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 807 | 160 | 2 | — | 60 | 17 | 969 |
+| **all** | 840 | 165 | 2 | — | 60 | 17 | 1007 |
 
 ## Blocks × tiers
 
@@ -21,17 +21,17 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
-| [PL-CORE](#pl-core) | 64 | 3 | 2 | — | 7 | — |
+| [PL-CORE](#pl-core) | 74 | 3 | 2 | — | 7 | — |
 | [PL-PLLM](#pl-pllm) | 2 | 10 | — | — | 2 | 10 |
 | [PL-QLLM](#pl-qllm) | 18 | 10 | — | — | — | 10 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
 | [PL-GATE](#pl-gate) | 47 | — | 2 | — | — | — |
 | [PL-ORCH](#pl-orch) | — | 35 | 2 | — | 1 | — |
 | [PL-READ](#pl-read) | 66 | 23 | — | — | 7 | — |
-| [PL-SERVE](#pl-serve) | 1 | 43 | 2 | — | — | — |
+| [PL-SERVE](#pl-serve) | 1 | 47 | 2 | — | — | — |
 | [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
-| [PE-PROTO](#pe-proto) | 9 | 2 | — | — | 4 | — |
+| [PE-PROTO](#pe-proto) | 12 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 23 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
 | [PE-POLICY](#pe-policy) | 12 | 1 | 2 | — | 1 | — |
@@ -47,6 +47,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
+| [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -142,6 +143,16 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_cloud_masker_hides_names_and_pii_but_not_amounts | `pipeline/tests/core/test_security.py:93` | unit |  |  |  |
 | test_cloud_masker_tokenises_addresses_for_readers | `pipeline/tests/core/test_security.py:101` | unit |  |  |  |
 | test_log_filter_redacts_secrets_and_addresses | `pipeline/tests/core/test_security.py:108` | unit |  |  |  |
+| test_off_by_default_nothing_is_written | `pipeline/tests/core/test_telemetry.py:31` | unit |  |  |  |
+| test_a_span_is_a_child_of_the_front_ends_traceparent_and_nests | `pipeline/tests/core/test_telemetry.py:42` | unit |  |  |  |
+| test_an_exception_marks_the_span_with_its_code_and_is_raised | `pipeline/tests/core/test_telemetry.py:56` | unit |  |  |  |
+| test_text_that_could_carry_an_address_or_words_is_redacted | `pipeline/tests/core/test_telemetry.py:66` | unit |  |  |  |
+| test_bad_traceparents_are_not_parents | `pipeline/tests/core/test_telemetry.py:75` | unit |  |  | 5 cases |
+| test_a_child_process_gets_the_span_and_its_lines_are_forwarded | `pipeline/tests/core/test_telemetry.py:80` | unit |  |  |  |
+| test_every_span_metric_and_attribute_the_pipeline_uses_is_on_the_allow_list | `pipeline/tests/core/test_telemetry.py:100` | unit |  |  |  |
+| test_the_rust_side_uses_only_listed_names | `pipeline/tests/core/test_telemetry.py:118` | unit |  |  |  |
+| test_the_collector_keeps_the_same_keys_and_labels | `pipeline/tests/core/test_telemetry.py:136` | unit |  |  |  |
+| test_the_dashboards_and_alerts_name_only_metrics_that_exist | `pipeline/tests/core/test_telemetry.py:146` | unit |  |  |  |
 | test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket | `pipeline/tests/core/test_zkapi_routing.py:153` | unit |  |  |  |
 | test_normal_mode_uses_direct_provider_api_without_wallet_socket | `pipeline/tests/core/test_zkapi_routing.py:169` | integration |  |  | 2 cases |
 | test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response | `pipeline/tests/core/test_zkapi_routing.py:184` | integration |  |  | 2 cases |
@@ -475,6 +486,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:281` | integration |  |  |  |
 | test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:30` | integration |  |  |  |
 | test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:44` | integration |  |  |  |
+| test_a_program_turn_is_one_trace_under_the_wallets_span | `pipeline/tests/serve/test_telemetry_serve.py:27` | integration |  |  |  |
+| test_a_turn_that_fails_records_its_code | `pipeline/tests/serve/test_telemetry_serve.py:49` | integration |  |  |  |
+| test_a_chat_turn_and_a_bad_trace | `pipeline/tests/serve/test_telemetry_serve.py:59` | integration |  |  |  |
+| test_without_ef_otel_the_trace_field_is_still_accepted_and_nothing_is_written | `pipeline/tests/serve/test_telemetry_serve.py:69` | integration |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
@@ -558,7 +573,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | test_every_intent_passes_the_real_parser | `pipeline/tests/engine/test_real_engine.py:67` | integration |  | anvil, policy-engine binary | 29 cases |
 | test_stale_request_is_refused_by_the_engine | `pipeline/tests/engine/test_real_engine.py:83` | integration |  | anvil, policy-engine binary |  |
-| wire_shapes | `policy-engine/proto/src/lib.rs:521` | unit |  |  |  |
+| wire_shapes | `policy-engine/proto/src/lib.rs:581` | unit |  |  |  |
+| a_traced_submit_carries_its_traceparent_and_parses_back | `policy-engine/proto/src/lib.rs:666` | unit |  |  |  |
+| without_a_valid_trace_or_on_an_answer_the_line_is_unchanged | `policy-engine/proto/src/lib.rs:680` | unit |  |  |  |
+| trace_on_another_message_is_refused_and_a_bad_value_is_ignored | `policy-engine/proto/src/lib.rs:702` | unit |  |  |  |
 | repair_fixes_both_mistakes_and_leaves_a_good_query_alone | `policy-engine/proto/src/sql.rs:367` | unit | D154 |  |  |
 | a_time_column_compared_with_text_is_read_as_unix_seconds | `policy-engine/proto/src/sql.rs:381` | unit | D148 |  |  |
 | right_time_comparisons_are_left_alone | `policy-engine/proto/src/sql.rs:417` | unit |  |  |  |
@@ -630,11 +648,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | hash_and_verify | `policy-engine/engine/src/password.rs:175` | unit |  |  |  |
 | the_hash_is_useless_without_its_pepper | `policy-engine/engine/src/password.rs:205` | unit |  |  |  |
 | a_hash_from_before_the_pepper_still_works | `policy-engine/engine/src/password.rs:235` | unit |  |  |  |
-| caps | `policy-engine/engine/src/policy.rs:95` | unit |  |  |  |
-| one_wei_over_is_denied | `policy-engine/engine/src/policy.rs:116` | unit |  |  |  |
-| evaluation_error_is_not_an_allow | `policy-engine/engine/src/policy.rs:123` | unit |  |  |  |
-| a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over | `policy-engine/engine/src/policy.rs:133` | unit |  |  |  |
-| no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:161` | unit |  |  |  |
+| caps | `policy-engine/engine/src/policy.rs:108` | unit |  |  |  |
+| one_wei_over_is_denied | `policy-engine/engine/src/policy.rs:129` | unit |  |  |  |
+| evaluation_error_is_not_an_allow | `policy-engine/engine/src/policy.rs:136` | unit |  |  |  |
+| a_payment_exactly_at_a_cap_is_within_it_and_one_wei_more_is_over | `policy-engine/engine/src/policy.rs:146` | unit |  |  |  |
+| no_allow_over_a_cap | `policy-engine/engine/src/policy.rs:174` | unit |  |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
@@ -643,14 +661,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| a_new_keystore_unlocks_with_its_password_only | `policy-engine/engine/src/daemon/sign.rs:500` | unit |  | anvil, cast |  |
-| signs_and_checks | `policy-engine/engine/src/daemon/sign.rs:532` | unit |  | anvil, cast |  |
-| many_keys_and_nonces_sign_canonically | `policy-engine/engine/src/daemon/sign.rs:550` | unit |  | anvil, cast |  |
-| decrypts_a_foundry_keystore | `policy-engine/engine/src/daemon/sign.rs:569` | unit |  | anvil, cast |  |
-| a_speed_up_changes_only_the_fees | `policy-engine/engine/src/daemon/sign.rs:600` | unit |  | anvil, cast |  |
-| a_set_code_transaction_signs_checks_and_reprices | `policy-engine/engine/src/daemon/sign.rs:623` | unit |  | anvil, cast |  |
-| scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign.rs:685` | unit | D90 BUG-01 | anvil, cast |  |
-| waits_grow_after_three_and_a_right_guess_resets | `policy-engine/engine/src/daemon/tries.rs:100` | unit | D90 BUG-04 |  |  |
+| a_new_keystore_unlocks_with_its_password_only | `policy-engine/engine/src/daemon/sign.rs:512` | unit |  | anvil, cast |  |
+| signs_and_checks | `policy-engine/engine/src/daemon/sign.rs:544` | unit |  | anvil, cast |  |
+| many_keys_and_nonces_sign_canonically | `policy-engine/engine/src/daemon/sign.rs:562` | unit |  | anvil, cast |  |
+| decrypts_a_foundry_keystore | `policy-engine/engine/src/daemon/sign.rs:581` | unit |  | anvil, cast |  |
+| a_speed_up_changes_only_the_fees | `policy-engine/engine/src/daemon/sign.rs:612` | unit |  | anvil, cast |  |
+| a_set_code_transaction_signs_checks_and_reprices | `policy-engine/engine/src/daemon/sign.rs:635` | unit |  | anvil, cast |  |
+| scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign.rs:697` | unit | D90 BUG-01 | anvil, cast |  |
+| waits_grow_after_three_and_a_right_guess_resets | `policy-engine/engine/src/daemon/tries.rs:102` | unit | D90 BUG-04 |  |  |
 | daemon_end_to_end | `policy-engine/engine/tests/daemon.rs:366` | integration | D107 BUG-03, D107 BUG-04, D90 BUG-04, D90 BUG-06, D90 BUG-10, D90 BUG-12, I42 | anvil, cast |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
@@ -659,14 +677,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| only_test_nets_are_reachable | `policy-engine/engine/src/cast.rs:655` | unit |  | anvil |  |
-| rpc_urls_are_http_and_never_echoed | `policy-engine/engine/src/cast.rs:687` | unit |  | anvil |  |
-| payment_gas_ceiling | `policy-engine/engine/src/cast.rs:698` | unit | D149, D154 | anvil |  |
-| scrub_hides_the_key_in_any_form | `policy-engine/engine/src/cast.rs:716` | unit |  | anvil |  |
-| redact_drops_keys | `policy-engine/engine/src/cast.rs:728` | unit |  | anvil |  |
-| quantities_parse_as_hex_or_decimal | `policy-engine/engine/src/cast.rs:741` | unit |  | anvil |  |
-| receipts_keep_reverts_apart_from_failures | `policy-engine/engine/src/cast.rs:749` | unit |  | anvil |  |
-| error_envelopes_are_unwrapped | `policy-engine/engine/src/cast.rs:782` | unit |  | anvil |  |
+| only_test_nets_are_reachable | `policy-engine/engine/src/cast.rs:708` | unit |  | anvil |  |
+| rpc_urls_are_http_and_never_echoed | `policy-engine/engine/src/cast.rs:740` | unit |  | anvil |  |
+| payment_gas_ceiling | `policy-engine/engine/src/cast.rs:751` | unit | D149, D154 | anvil |  |
+| scrub_hides_the_key_in_any_form | `policy-engine/engine/src/cast.rs:769` | unit |  | anvil |  |
+| redact_drops_keys | `policy-engine/engine/src/cast.rs:781` | unit |  | anvil |  |
+| quantities_parse_as_hex_or_decimal | `policy-engine/engine/src/cast.rs:794` | unit |  | anvil |  |
+| receipts_keep_reverts_apart_from_failures | `policy-engine/engine/src/cast.rs:802` | unit |  | anvil |  |
+| error_envelopes_are_unwrapped | `policy-engine/engine/src/cast.rs:835` | unit |  | anvil |  |
 | providers_and_the_pick | `policy-engine/engine/src/daemon/net.rs:412` | unit |  | anvil |  |
 | the_store_refuses_unpinned_or_shadowing_providers | `policy-engine/engine/src/daemon/net.rs:453` | unit |  | anvil |  |
 | background_passes_serve_every_network_with_work | `policy-engine/engine/src/daemon/net.rs:482` | unit |  | anvil |  |
@@ -738,9 +756,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | selectors_are_the_keccak_of_their_signatures | `policy-engine/engine/src/batch/abi.rs:426` | unit |  | anvil, cast |  |
 | embedded_bytecode_decodes_and_executor_address_is_stable | `policy-engine/engine/src/batch/abi.rs:431` | unit |  | anvil, cast |  |
 | add_mandates_calldata_matches_cast | `policy-engine/engine/src/batch/abi.rs:446` | unit |  | anvil, cast |  |
-| receipts_with_and_without_a_contract | `policy-engine/engine/src/batch/chain.rs:344` | unit |  |  |  |
-| logs_are_parsed_from_the_receipt | `policy-engine/engine/src/batch/chain.rs:361` | unit |  |  |  |
-| redaction_drops_keys | `policy-engine/engine/src/batch/chain.rs:375` | unit |  |  |  |
+| receipts_with_and_without_a_contract | `policy-engine/engine/src/batch/chain.rs:348` | unit |  |  |  |
+| logs_are_parsed_from_the_receipt | `policy-engine/engine/src/batch/chain.rs:365` | unit |  |  |  |
+| redaction_drops_keys | `policy-engine/engine/src/batch/chain.rs:379` | unit |  |  |  |
 | osaka_report_names_break_even_day_and_both_baselines | `policy-engine/engine/src/batch/explain.rs:250` | unit |  |  |  |
 | sepolia_report_says_the_deploy_does_not_pay_back | `policy-engine/engine/src/batch/explain.rs:264` | unit |  |  |  |
 | explanations_cover_the_risks_in_plain_words | `policy-engine/engine/src/batch/explain.rs:272` | unit |  |  |  |
@@ -897,10 +915,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| an_over_long_line_is_dropped_without_losing_the_next_one | `policy-engine/engine/src/daemon/conn.rs:344` | unit |  |  |  |
-| a_prompt_refuses_other_requests_until_answered | `policy-engine/engine/src/daemon/conn.rs:359` | unit |  |  |  |
-| lines_sent_during_a_prompt_dont_extend_its_deadline | `policy-engine/engine/src/daemon/conn.rs:393` | unit | D107 BUG-02 |  |  |
-| a_saved_address_or_name_is_its_own_refusal | `policy-engine/engine/src/daemon/mod.rs:1537` | unit |  |  |  |
+| an_over_long_line_is_dropped_without_losing_the_next_one | `policy-engine/engine/src/daemon/conn.rs:399` | unit |  |  |  |
+| a_prompt_refuses_other_requests_until_answered | `policy-engine/engine/src/daemon/conn.rs:414` | unit |  |  |  |
+| lines_sent_during_a_prompt_dont_extend_its_deadline | `policy-engine/engine/src/daemon/conn.rs:448` | unit | D107 BUG-02 |  |  |
+| a_saved_address_or_name_is_its_own_refusal | `policy-engine/engine/src/daemon/mod.rs:1678` | unit |  |  |  |
 | the_card_adds_up | `policy-engine/engine/src/daemon/pay.rs:950` | unit |  | anvil |  |
 | a_link_beats_the_suggestion_and_only_an_approved_card_writes | `policy-engine/engine/src/daemon/tags.rs:130` | unit |  |  |  |
 | remote_urls_go_through_tor_and_loopback_stays_direct | `policy-engine/engine/src/daemon/tor.rs:113` | unit |  | cast |  |
@@ -938,45 +956,45 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | home_queries_only_the_default_wallet | `policy-engine/wallet/src/home.rs:587` | unit |  | anvil |  |
 | plain_terminals_get_plain_symbols_and_no_colour | `policy-engine/wallet/src/look.rs:114` | unit |  |  |  |
 | the_word_under_the_mouse | `policy-engine/wallet/src/look.rs:142` | unit |  |  |  |
-| attachments_are_read_and_bounded | `policy-engine/wallet/src/main.rs:6033` | unit |  | anvil, python3 |  |
-| the_panel_follows_the_engine | `policy-engine/wallet/src/main.rs:6051` | unit |  | anvil, python3 |  |
-| gwei_is_shown_exactly_in_eth | `policy-engine/wallet/src/main.rs:6266` | unit |  | anvil, python3 |  |
-| reads_are_tables_not_json | `policy-engine/wallet/src/main.rs:6282` | unit |  | anvil, python3 |  |
-| clear_and_the_network_list | `policy-engine/wallet/src/main.rs:6336` | unit |  | anvil, python3 |  |
-| another_network_drops_the_old_balance | `policy-engine/wallet/src/main.rs:6427` | unit |  | anvil, python3 |  |
-| mode_estimates_read_plainly | `policy-engine/wallet/src/main.rs:6465` | unit |  | anvil, python3 |  |
-| the_mode_popup_marks_the_default_and_can_remember | `policy-engine/wallet/src/main.rs:6491` | unit |  | anvil, python3 |  |
-| cap_override_and_new_password_popups | `policy-engine/wallet/src/main.rs:6556` | unit |  | anvil, python3 |  |
-| security_warnings_duplicates_and_the_tag_picker | `policy-engine/wallet/src/main.rs:6652` | unit |  | anvil, python3 |  |
-| hover_plain_terminals_and_labels | `policy-engine/wallet/src/main.rs:6817` | unit |  | anvil, python3 |  |
-| the_mouse_and_the_attach_popup | `policy-engine/wallet/src/main.rs:6925` | unit |  | anvil, python3 |  |
-| question_mark_lists_the_keys | `policy-engine/wallet/src/main.rs:7112` | unit |  | anvil, python3 |  |
-| screens_header_and_activity | `policy-engine/wallet/src/main.rs:7146` | unit |  | anvil, python3 |  |
-| simple_reads_skip_the_model | `policy-engine/wallet/src/main.rs:7206` | unit |  | anvil, python3 |  |
-| pending_rows_mark_the_stuck_ones | `policy-engine/wallet/src/main.rs:7246` | unit |  | anvil, python3 |  |
-| typed_urls_are_cut_to_the_host | `policy-engine/wallet/src/main.rs:7262` | unit |  | anvil, python3 |  |
-| typed_commands_are_submits | `policy-engine/wallet/src/main.rs:7279` | unit |  | anvil, python3 |  |
-| refused_rate_shows_pool_quotes_in_a_warning | `policy-engine/wallet/src/main.rs:7422` | unit | D184 | anvil, python3 |  |
-| the_trace_records_what_crosses_each_pipe_without_the_typed_text | `policy-engine/wallet/src/main.rs:7453` | unit |  | anvil, python3 |  |
-| the_pipeline_child_speaks_the_protocol | `policy-engine/wallet/src/main.rs:7482` | unit |  | anvil, python3 |  |
-| plain_words_go_to_the_model_only | `policy-engine/wallet/src/main.rs:7645` | unit |  | anvil, python3 |  |
-| stamping_fills_only_what_is_missing | `policy-engine/wallet/src/main.rs:7664` | unit |  | anvil, python3 |  |
-| reply_shapes_run_through_act | `policy-engine/wallet/src/main.rs:7690` | unit |  | anvil, python3 |  |
-| the_speed_is_picked_on_the_card_by_key_or_click | `policy-engine/wallet/src/main.rs:7741` | unit |  | anvil, python3 |  |
-| retired_contacts_and_a_retiring_payee | `policy-engine/wallet/src/main.rs:7812` | unit |  | anvil, python3 |  |
-| a_plan_runs_like_a_typed_message_and_the_agent_hears_the_outcome | `policy-engine/wallet/src/main.rs:7917` | unit |  | anvil, python3 |  |
-| a_no_at_the_check_tells_the_agent_cancelled | `policy-engine/wallet/src/main.rs:7951` | unit |  | anvil, python3 |  |
-| the_prompt_guard_refuses_the_agents_words_with_a_strike | `policy-engine/wallet/src/main.rs:7962` | unit |  | anvil, python3 |  |
-| the_agents_words_show_on_one_line | `policy-engine/wallet/src/main.rs:7980` | unit |  | anvil, python3 |  |
-| a_pipeline_error_reaches_the_agent_as_fixed_text | `policy-engine/wallet/src/main.rs:7997` | unit |  | anvil, python3 |  |
-| a_read_tells_the_agent_only_done | `policy-engine/wallet/src/main.rs:8014` | unit |  | anvil, python3 |  |
-| a_new_agent_is_asked_about_and_runs_after_a_yes | `policy-engine/wallet/src/main.rs:8038` | unit |  | anvil, python3 |  |
-| a_no_refuses_the_agent_for_the_session | `policy-engine/wallet/src/main.rs:8071` | unit |  | anvil, python3 |  |
-| three_refusals_stop_the_questions_for_a_while | `policy-engine/wallet/src/main.rs:8086` | unit |  | anvil, python3 |  |
-| an_agent_that_stopped_waiting_doesnt_run_after_a_yes | `policy-engine/wallet/src/main.rs:8106` | unit |  | anvil, python3 |  |
-| agent_revoke_off_and_on | `policy-engine/wallet/src/main.rs:8117` | unit |  | anvil, python3 |  |
-| agent_command_without_the_socket | `policy-engine/wallet/src/main.rs:8140` | unit |  | anvil, python3 |  |
-| an_agent_that_gave_up_mid_plan_is_noted_and_logged | `policy-engine/wallet/src/main.rs:8148` | unit |  | anvil, python3 |  |
+| attachments_are_read_and_bounded | `policy-engine/wallet/src/main.rs:6149` | unit |  | anvil, python3 |  |
+| the_panel_follows_the_engine | `policy-engine/wallet/src/main.rs:6167` | unit |  | anvil, python3 |  |
+| gwei_is_shown_exactly_in_eth | `policy-engine/wallet/src/main.rs:6382` | unit |  | anvil, python3 |  |
+| reads_are_tables_not_json | `policy-engine/wallet/src/main.rs:6398` | unit |  | anvil, python3 |  |
+| clear_and_the_network_list | `policy-engine/wallet/src/main.rs:6452` | unit |  | anvil, python3 |  |
+| another_network_drops_the_old_balance | `policy-engine/wallet/src/main.rs:6543` | unit |  | anvil, python3 |  |
+| mode_estimates_read_plainly | `policy-engine/wallet/src/main.rs:6581` | unit |  | anvil, python3 |  |
+| the_mode_popup_marks_the_default_and_can_remember | `policy-engine/wallet/src/main.rs:6607` | unit |  | anvil, python3 |  |
+| cap_override_and_new_password_popups | `policy-engine/wallet/src/main.rs:6672` | unit |  | anvil, python3 |  |
+| security_warnings_duplicates_and_the_tag_picker | `policy-engine/wallet/src/main.rs:6768` | unit |  | anvil, python3 |  |
+| hover_plain_terminals_and_labels | `policy-engine/wallet/src/main.rs:6933` | unit |  | anvil, python3 |  |
+| the_mouse_and_the_attach_popup | `policy-engine/wallet/src/main.rs:7041` | unit |  | anvil, python3 |  |
+| question_mark_lists_the_keys | `policy-engine/wallet/src/main.rs:7228` | unit |  | anvil, python3 |  |
+| screens_header_and_activity | `policy-engine/wallet/src/main.rs:7262` | unit |  | anvil, python3 |  |
+| simple_reads_skip_the_model | `policy-engine/wallet/src/main.rs:7322` | unit |  | anvil, python3 |  |
+| pending_rows_mark_the_stuck_ones | `policy-engine/wallet/src/main.rs:7362` | unit |  | anvil, python3 |  |
+| typed_urls_are_cut_to_the_host | `policy-engine/wallet/src/main.rs:7378` | unit |  | anvil, python3 |  |
+| typed_commands_are_submits | `policy-engine/wallet/src/main.rs:7395` | unit |  | anvil, python3 |  |
+| refused_rate_shows_pool_quotes_in_a_warning | `policy-engine/wallet/src/main.rs:7538` | unit | D184 | anvil, python3 |  |
+| the_trace_records_what_crosses_each_pipe_without_the_typed_text | `policy-engine/wallet/src/main.rs:7569` | unit |  | anvil, python3 |  |
+| the_pipeline_child_speaks_the_protocol | `policy-engine/wallet/src/main.rs:7598` | unit |  | anvil, python3 |  |
+| plain_words_go_to_the_model_only | `policy-engine/wallet/src/main.rs:7761` | unit |  | anvil, python3 |  |
+| stamping_fills_only_what_is_missing | `policy-engine/wallet/src/main.rs:7780` | unit |  | anvil, python3 |  |
+| reply_shapes_run_through_act | `policy-engine/wallet/src/main.rs:7806` | unit |  | anvil, python3 |  |
+| the_speed_is_picked_on_the_card_by_key_or_click | `policy-engine/wallet/src/main.rs:7857` | unit |  | anvil, python3 |  |
+| retired_contacts_and_a_retiring_payee | `policy-engine/wallet/src/main.rs:7928` | unit |  | anvil, python3 |  |
+| a_plan_runs_like_a_typed_message_and_the_agent_hears_the_outcome | `policy-engine/wallet/src/main.rs:8033` | unit |  | anvil, python3 |  |
+| a_no_at_the_check_tells_the_agent_cancelled | `policy-engine/wallet/src/main.rs:8067` | unit |  | anvil, python3 |  |
+| the_prompt_guard_refuses_the_agents_words_with_a_strike | `policy-engine/wallet/src/main.rs:8078` | unit |  | anvil, python3 |  |
+| the_agents_words_show_on_one_line | `policy-engine/wallet/src/main.rs:8096` | unit |  | anvil, python3 |  |
+| a_pipeline_error_reaches_the_agent_as_fixed_text | `policy-engine/wallet/src/main.rs:8113` | unit |  | anvil, python3 |  |
+| a_read_tells_the_agent_only_done | `policy-engine/wallet/src/main.rs:8130` | unit |  | anvil, python3 |  |
+| a_new_agent_is_asked_about_and_runs_after_a_yes | `policy-engine/wallet/src/main.rs:8154` | unit |  | anvil, python3 |  |
+| a_no_refuses_the_agent_for_the_session | `policy-engine/wallet/src/main.rs:8187` | unit |  | anvil, python3 |  |
+| three_refusals_stop_the_questions_for_a_while | `policy-engine/wallet/src/main.rs:8202` | unit |  | anvil, python3 |  |
+| an_agent_that_stopped_waiting_doesnt_run_after_a_yes | `policy-engine/wallet/src/main.rs:8222` | unit |  | anvil, python3 |  |
+| agent_revoke_off_and_on | `policy-engine/wallet/src/main.rs:8233` | unit |  | anvil, python3 |  |
+| agent_command_without_the_socket | `policy-engine/wallet/src/main.rs:8256` | unit |  | anvil, python3 |  |
+| an_agent_that_gave_up_mid_plan_is_noted_and_logged | `policy-engine/wallet/src/main.rs:8264` | unit |  | anvil, python3 |  |
 | fresh_model_config_uses_remote_planner_and_local_extractor | `policy-engine/wallet/src/models.rs:149` | unit | D182 |  |  |
 | the_file_and_keys_round_trip_private | `policy-engine/wallet/src/models.rs:417` | unit |  |  |  |
 | the_config_is_section_5 | `policy-engine/wallet/src/models.rs:447` | unit |  |  |  |
@@ -1068,36 +1086,36 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:824` | unit |  | injection model, python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:862` | unit |  | injection model, python3 |  |
-| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:903` | unit | pipeline I63 | injection model, python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:942` | unit |  | injection model, python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:980` | unit |  | injection model, python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:832` | unit |  | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:870` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:911` | unit | pipeline I63 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:950` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:988` | unit |  | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:37` | integration |  |  |  |
 
 ### FE-BRIDGE
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1341` | unit |  | anvil |  |
-| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1364` | unit |  | anvil |  |
-| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1446` | unit |  | anvil |  |
-| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1468` | unit |  | anvil |  |
-| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1482` | unit |  | anvil |  |
-| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1493` | unit | extension RED-TEAM finding 1 | anvil |  |
-| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1502` | unit |  | anvil |  |
-| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1519` | unit |  | anvil |  |
-| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1526` | unit |  | anvil |  |
-| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1533` | unit |  | anvil |  |
-| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1545` | unit |  | anvil |  |
-| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1578` | unit |  | anvil |  |
-| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1605` | unit |  | anvil |  |
-| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1623` | unit |  | anvil |  |
-| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1636` | unit |  | anvil |  |
-| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1654` | unit |  | anvil |  |
-| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1675` | unit |  | anvil |  |
-| fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:847` | unit | D182 |  |  |
-| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:876` | unit |  |  |  |
+| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1355` | unit |  | anvil |  |
+| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1378` | unit |  | anvil |  |
+| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1460` | unit |  | anvil |  |
+| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1482` | unit |  | anvil |  |
+| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1496` | unit |  | anvil |  |
+| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1507` | unit | extension RED-TEAM finding 1 | anvil |  |
+| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1516` | unit |  | anvil |  |
+| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1533` | unit |  | anvil |  |
+| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1540` | unit |  | anvil |  |
+| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1547` | unit |  | anvil |  |
+| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1559` | unit |  | anvil |  |
+| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1592` | unit |  | anvil |  |
+| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1619` | unit |  | anvil |  |
+| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1637` | unit |  | anvil |  |
+| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1650` | unit |  | anvil |  |
+| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1668` | unit |  | anvil |  |
+| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1689` | unit |  | anvil |  |
+| fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:909` | unit | D182 |  |  |
+| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:938` | unit |  |  |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
 | zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:453` | unit |  |  |  |
@@ -1214,6 +1232,46 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
 
+### OBS
+
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_off_by_default_nothing_is_written | `pipeline/tests/core/test_telemetry.py:31` | unit |  |  |  |
+| test_a_span_is_a_child_of_the_front_ends_traceparent_and_nests | `pipeline/tests/core/test_telemetry.py:42` | unit |  |  |  |
+| test_an_exception_marks_the_span_with_its_code_and_is_raised | `pipeline/tests/core/test_telemetry.py:56` | unit |  |  |  |
+| test_text_that_could_carry_an_address_or_words_is_redacted | `pipeline/tests/core/test_telemetry.py:66` | unit |  |  |  |
+| test_bad_traceparents_are_not_parents | `pipeline/tests/core/test_telemetry.py:75` | unit |  |  | 5 cases |
+| test_a_child_process_gets_the_span_and_its_lines_are_forwarded | `pipeline/tests/core/test_telemetry.py:80` | unit |  |  |  |
+| test_every_span_metric_and_attribute_the_pipeline_uses_is_on_the_allow_list | `pipeline/tests/core/test_telemetry.py:100` | unit |  |  |  |
+| test_the_rust_side_uses_only_listed_names | `pipeline/tests/core/test_telemetry.py:118` | unit |  |  |  |
+| test_the_collector_keeps_the_same_keys_and_labels | `pipeline/tests/core/test_telemetry.py:136` | unit |  |  |  |
+| test_the_dashboards_and_alerts_name_only_metrics_that_exist | `pipeline/tests/core/test_telemetry.py:146` | unit |  |  |  |
+| test_a_program_turn_is_one_trace_under_the_wallets_span | `pipeline/tests/serve/test_telemetry_serve.py:27` | integration |  |  |  |
+| test_a_turn_that_fails_records_its_code | `pipeline/tests/serve/test_telemetry_serve.py:49` | integration |  |  |  |
+| test_a_chat_turn_and_a_bad_trace | `pipeline/tests/serve/test_telemetry_serve.py:59` | integration |  |  |  |
+| test_without_ef_otel_the_trace_field_is_still_accepted_and_nothing_is_written | `pipeline/tests/serve/test_telemetry_serve.py:69` | integration |  |  |  |
+| the_compiled_in_list_parses_and_names_its_metrics_by_kind | `policy-engine/telemetry/src/allow.rs:144` | unit |  |  |  |
+| a_list_with_a_misnamed_counter_is_refused | `policy-engine/telemetry/src/allow.rs:154` | unit |  |  |  |
+| codes_intents_networks_and_model_names_pass | `policy-engine/telemetry/src/allow.rs:163` | unit |  |  |  |
+| addresses_hashes_amounts_text_and_urls_are_redacted | `policy-engine/telemetry/src/allow.rs:180` | unit |  |  |  |
+| only_plain_http_to_this_machine_is_an_endpoint | `policy-engine/telemetry/src/export.rs:162` | unit |  |  |  |
+| a_post_reaches_the_listener_with_its_path_and_body | `policy-engine/telemetry/src/export.rs:186` | unit |  |  |  |
+| a_collector_that_is_down_fails_fast | `policy-engine/telemetry/src/export.rs:212` | unit |  |  |  |
+| a_traceparent_round_trips_and_bad_ones_are_none | `policy-engine/telemetry/src/lib.rs:410` | unit |  |  |  |
+| ids_are_not_zero_and_not_repeated | `policy-engine/telemetry/src/lib.rs:431` | unit |  |  |  |
+| while_off_spans_are_empty_and_entering_one_changes_nothing | `policy-engine/telemetry/src/lib.rs:438` | unit |  |  |  |
+| counters_add_up_per_label_set_in_declared_order | `policy-engine/telemetry/src/metrics.rs:120` | unit |  |  |  |
+| unknown_names_wrong_kinds_and_bad_values_change_nothing | `policy-engine/telemetry/src/metrics.rs:148` | unit |  |  |  |
+| a_label_holding_an_address_is_redacted | `policy-engine/telemetry/src/metrics.rs:158` | unit |  |  |  |
+| histograms_count_into_the_first_bucket_that_holds_the_value | `policy-engine/telemetry/src/metrics.rs:171` | unit |  |  |  |
+| a_span_is_encoded_with_hex_ids_string_times_and_a_status | `policy-engine/telemetry/src/otlp.rs:225` | unit |  |  |  |
+| spans_of_two_services_go_under_two_resources | `policy-engine/telemetry/src/otlp.rs:256` | unit |  |  |  |
+| metrics_are_cumulative_with_one_more_bucket_count_than_bounds | `policy-engine/telemetry/src/otlp.rs:278` | unit |  |  |  |
+| a_good_span_is_taken_with_only_listed_attributes_and_clean_values | `policy-engine/telemetry/src/relay.rs:152` | unit |  |  |  |
+| unlisted_or_foreign_names_bad_ids_and_bad_times_are_refused | `policy-engine/telemetry/src/relay.rs:168` | unit |  |  |  |
+| lines_without_the_prefix_or_too_long_are_refused | `policy-engine/telemetry/src/relay.rs:186` | unit |  |  |  |
+| spans_relayed_lines_and_metrics_reach_the_collector | `policy-engine/telemetry/tests/export.rs:76` | integration |  |  |  |
+
 ### (none)
 
 | Test | Where | Tier | Regression | Needs | Notes |
@@ -1225,34 +1283,34 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Bug | Tests |
 |---|---|
 | D107 BUG-01 | the_worst_week_counts_the_cycles_a_run_pays_early (`policy-engine/engine/src/daemon/recurring.rs:1496`) |
-| D107 BUG-02 | lines_sent_during_a_prompt_dont_extend_its_deadline (`policy-engine/engine/src/daemon/conn.rs:393`) |
+| D107 BUG-02 | lines_sent_during_a_prompt_dont_extend_its_deadline (`policy-engine/engine/src/daemon/conn.rs:448`) |
 | D107 BUG-03 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | D107 BUG-04 | sql_never_returns_derived_meta (`policy-engine/engine/src/query.rs:973`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | D139 | re_sends_stop_at_the_speed_ceiling (`policy-engine/engine/src/daemon/autopay.rs:1157`) |
 | D148 | an_eip7708_log_is_the_same_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1228`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2706`)<br>a_time_column_compared_with_text_is_read_as_unix_seconds (`policy-engine/proto/src/sql.rs:381`)<br>the_last_n_sum_is_found_and_rewritten (`policy-engine/proto/src/sql.rs:432`) |
-| D149 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:698`) |
+| D149 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:751`) |
 | D150 | an_empty_page_with_a_cursor_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1083`)<br>the_fallback_page_is_more_and_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1115`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2706`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`) |
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1149`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1184`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
-| D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:698`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1199`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
+| D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:751`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1199`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1565`) |
 | D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:486`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
 | D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:503`) |
 | D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:530`) |
-| D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:847`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
+| D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:909`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
-| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7422`) |
+| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7538`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3296`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3326`) |
-| D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:685`) |
+| D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:697`) |
 | D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1030`) |
-| D90 BUG-04 | waits_grow_after_three_and_a_right_guess_resets (`policy-engine/engine/src/daemon/tries.rs:100`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
+| D90 BUG-04 | waits_grow_after_three_and_a_right_guess_resets (`policy-engine/engine/src/daemon/tries.rs:102`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | D90 BUG-06 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | D90 BUG-07 | count_star_reads_only_the_allowed_tables (`policy-engine/engine/src/query.rs:1009`) |
 | D90 BUG-10 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:518`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
-| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1493`) |
+| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1507`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:107`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
@@ -1266,7 +1324,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:229`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:480`) |
-| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:903`) |
+| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:911`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 
 ## Live and manual tests

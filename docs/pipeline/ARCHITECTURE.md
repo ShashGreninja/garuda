@@ -58,6 +58,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
 | `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68). Also the web and paste model (D95-D107): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, private repository: a Hugging Face token, D108), `chunker.py` (the chunks it was trained on) |
 | `pipeline/gate/` | the release gate |
+| `pipeline/core/telemetry.py` | spans and metrics as `OT` lines on stderr, relayed by the front end (D110, [../OBSERVABILITY.md](../OBSERVABILITY.md)); off unless `EF_OTEL=1` |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
 | `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |

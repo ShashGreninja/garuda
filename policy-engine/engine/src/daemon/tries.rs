@@ -74,7 +74,9 @@ pub fn wrong(store: &Path, kind: &str) -> Result<(), Stop> {
     let mut all = load(store);
     let c = all.entry(kind.into()).or_default();
     c.wrong = c.wrong.saturating_add(1);
+    telemetry::count("ef_engine_password_failures_total", &[("kind", kind)]);
     if c.wrong >= FREE {
+        telemetry::count("ef_engine_password_lockouts_total", &[("kind", kind)]);
         let doublings = (c.wrong - FREE).min(10);
         c.until = now() + (FIRST_WAIT << doublings).min(MAX_WAIT);
     }

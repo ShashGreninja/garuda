@@ -16,6 +16,8 @@
 # mandate for anshika and a daily deposit schedule for kabir whose first payment is made.
 # RAHUL, ANSHIKA, PARTH, KABIR and STRANGER override the addresses (default: anvil's dev
 # accounts 1-5). POLICY_RPC_URL overrides Sepolia's RPC. KEEP=1 keeps the temporary folder.
+# OBS=1 starts the local observability stack (Docker) and turns telemetry on for the daemon and
+# the wallet (docs/OBSERVABILITY.md).
 set -euo pipefail
 
 NET=${1:-anvil}
@@ -31,6 +33,18 @@ elif command -v uv >/dev/null; then
     (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
     echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
+fi
+
+# OBS=1: the collector, Jaeger, Prometheus and Grafana on 127.0.0.1 (observability/), and
+# EF_OTEL for the daemon and the wallet below. The stack keeps running after the demo ends.
+if [ "${OBS:-0}" = 1 ]; then
+    if docker compose -f "$REPO/observability/docker-compose.yml" up -d >/dev/null; then
+        export EF_OTEL=1
+        export EF_OTEL_ENDPOINT=${EF_OTEL_ENDPOINT:-http://127.0.0.1:${EF_OBS_OTLP_PORT:-4318}}
+        echo "Telemetry on: Grafana http://127.0.0.1:${EF_OBS_GRAFANA_PORT:-3000}, Jaeger http://127.0.0.1:${EF_OBS_JAEGER_PORT:-16686}" >&2
+    else
+        echo "OBS=1: the observability stack didn't start (is Docker running?); telemetry stays off." >&2
+    fi
 fi
 
 DEMO=$(mktemp -d -t wallet-demo.XXXXXX)
