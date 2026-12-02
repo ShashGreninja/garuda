@@ -21,6 +21,8 @@ Settings shows the engine's saved Chain Tor, batching mode, and recurring method
 
 Switching networks during setup uses the engine's confirmation window. The setup page shows that it is waiting and can reopen the confirmation; a declined switch leaves the current network unchanged. A panel running against an older worker or native host reports that the extension or host needs to be reloaded or updated.
 
+Removing an RPC provider uses the engine's confirmation. The native host submits the validated provider name and network without opening a second confirmation.
+
 ## Running the host
 
 1. In the Linux or WSL checkout, run `uv sync --extra cpu` (without a PyTorch extra the injection classifier can't run and every attached document is blocked; `--extra cuda` for CUDA) and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.

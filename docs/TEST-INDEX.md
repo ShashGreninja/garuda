@@ -993,9 +993,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1357` | unit |  | anvil |  |
-| settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1380` | unit |  | anvil |  |
-| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1425` | unit |  | anvil |  |
+| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1353` | unit |  | anvil |  |
+| settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1376` | unit |  | anvil |  |
+| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1421` | unit |  | anvil |  |
 | payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1507` | unit |  | anvil |  |
 | ids | `policy-engine/bridge/src/bin/wallet-host.rs:1529` | unit |  | anvil |  |
 | browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1543` | unit |  | anvil |  |

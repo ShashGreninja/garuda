@@ -541,10 +541,6 @@ fn confirm_text(op: &Value) -> Option<String> {
         "tag_remove" => Some(format!(
             "Hide the tag \"{name}\" from new payments. Past payments keep it."
         )),
-        "rpc_remove" => Some(format!(
-            "Remove the RPC provider \"{name}\" from {}.",
-            op["network"].as_str().unwrap_or("the active network")
-        )),
         _ => None,
     }
 }
@@ -1484,7 +1480,6 @@ mod tests {
         for (act, args) in [
             ("watchdog", json!({"on":false})),
             ("tag_remove", json!({"name":"old tag"})),
-            ("rpc_remove", json!({"name":"mine","network":"sepolia"})),
         ] {
             let op = a(json!({"action":act,"args":args})).unwrap().unwrap();
             assert!(confirm_text(&op).is_some(), "{act}");
@@ -1496,6 +1491,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(confirm_text(&op), None);
+        let op = a(json!({"action":"rpc_remove","args":{"name":"mine","network":"sepolia"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(confirm_text(&op), None);
+        assert_eq!(admin_request(&op, None).unwrap()["action"], "remove_rpc");
         // not buttons at all
         for op in ["password_set", "calibrate"] {
             assert_eq!(a(json!({"action":op,"args":{}})).unwrap(), None);
