@@ -144,4 +144,4 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: `icefireman/injection_classifier_eth@89c8fc5a`, `uv run python -m pipeline.injection.download` once.
+Model: `icefireman/injection_classifier_eth@89c8fc5a`, `uv run python -m pipeline.injection.download` once. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D98).

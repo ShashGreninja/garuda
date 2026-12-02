@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 280 | 141 | — | — | 18 | 10 | 421 |
+| python | 291 | 141 | — | — | 18 | 10 | 432 |
 | rust | 356 | 7 | 2 | — | 27 | 4 | 365 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 27 | — | — | — | — | — | 27 |
-| **all** | 715 | 148 | 2 | — | 45 | 14 | 865 |
+| **all** | 726 | 148 | 2 | — | 45 | 14 | 876 |
 
 ## Blocks × tiers
 
@@ -27,7 +27,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
 | [PL-GATE](#pl-gate) | 45 | — | 2 | — | — | — |
 | [PL-ORCH](#pl-orch) | — | 31 | 2 | — | 1 | — |
-| [PL-READ](#pl-read) | 55 | 23 | — | — | 7 | — |
+| [PL-READ](#pl-read) | 66 | 23 | — | — | 7 | — |
 | [PL-SERVE](#pl-serve) | 1 | 41 | 2 | — | — | — |
 | [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
@@ -345,6 +345,17 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:264` | integration |  | tesseract |  |
 | test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:286` | unit |  | tesseract |  |
 | test_a_download_that_leaves_files_missing_is_an_error | `pipeline/tests/ingest/test_documents.py:298` | unit |  | tesseract |  |
+| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
+| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
+| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
+| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:50` | unit |  |  | 3 cases |
+| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:62` | unit |  |  |  |
+| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:69` | unit |  |  |  |
+| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:75` | unit |  |  |  |
+| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:91` | unit |  |  |  |
+| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:99` | unit |  |  |  |
+| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:107` | unit |  |  |  |
+| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:115` | unit |  |  |  |
 | test_bracketed_markers_split_typed_from_pasted | `pipeline/tests/paste/test_paste.py:21` | unit |  |  |  |
 | test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline/tests/paste/test_paste.py:26` | unit |  |  |  |
 | test_invisible_characters_make_a_white_text_line | `pipeline/tests/paste/test_paste.py:33` | unit |  |  |  |
