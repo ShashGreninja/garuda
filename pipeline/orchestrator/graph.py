@@ -89,11 +89,11 @@ def build(session: Session):
             ):
                 if "difference" in text or "differ" in text or "compare" in text:
                     reply = ("USDC and USDT are different stablecoins, issued by Circle and Tether respectively. "
-                             "This wallet supports USDC-to-ETH rates on Sepolia, but USDT rates are unavailable. "
+                             "The wallet can check Sepolia pool quotes for either token and may refuse a quote if the pools disagree. "
                              "Payments currently support ETH only, not USDC or USDT.")
                 elif any(word in text for word in ("asked", "wanted", "meant", "instead", "gave")):
-                    reply = ("USDT rates are unavailable in this wallet, so I can't provide a USDT quote "
-                             "or substitute a USDC quote for it. Payments currently support ETH only.")
+                    reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
+                             "Payments currently support ETH only.")
                 upd["reply"] = reply
             upd["messages"] = [memory_reply("chat", reply)]
         return upd

@@ -652,7 +652,7 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             .map_err(|e| Stop {
                 code: e.code(),
                 message: e.to_string(),
-                data: json!({ "intent": "rate" }),
+                data: e.into_data(),
             })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;

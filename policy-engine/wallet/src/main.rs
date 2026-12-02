@@ -3082,6 +3082,12 @@ impl App {
         }
         if !ok {
             match code.as_str() {
+                "refused" if data["pool_quotes"].is_array() => {
+                    self.say(
+                        Who::Warn,
+                        format!("⚠ RATE REFUSED\n{message}{}", show_pool_quotes(&data)),
+                    );
+                }
                 c if POLICY_CODES.contains(&c) => self.say(
                     Who::Block,
                     format!(
@@ -3104,8 +3110,8 @@ impl App {
             if let Some(txs) = data.get("txs") {
                 self.say(Who::Wallet, show_txs(txs));
             }
-            if data.get("steps").is_some() {
-                self.say(Who::Wallet, show_steps(&data["steps"]));
+            for (who, text) in show_steps(&data["steps"]) {
+                self.say(who, text);
             }
             // Kept attached for a retry.
             self.carried.clear();
@@ -3138,7 +3144,7 @@ impl App {
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
             Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
-            Some(Kind::Submit) if data.get("steps").is_some() => wallet(show_steps(&data["steps"])),
+            Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
             _ => wallet(message),
         };
         for (who, text) in entries {
@@ -5932,8 +5938,32 @@ fn show_rate(data: &Value) -> String {
     )
 }
 
+fn show_pool_quotes(data: &Value) -> String {
+    let base = data["base"].as_str().unwrap_or("?");
+    let quote = data["quote"].as_str().unwrap_or("?");
+    let amount = data["amount_in"].as_str().unwrap_or("?");
+    let lines = data["pool_quotes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pool| {
+            let fee = pool["fee_tier"].as_u64()?;
+            let out = pool["amount_out"].as_str()?;
+            let rate = pool["effective_rate"]
+                .as_str()
+                .map_or_else(String::new, |rate| format!(" ({rate} {quote} per {base})"));
+            Some(format!(
+                "{}.{:02}% fee: {amount} {base} ≈ {out} {quote}{rate}",
+                fee / 10_000,
+                fee % 10_000 / 100,
+            ))
+        })
+        .collect::<Vec<_>>();
+    format!("\nIndicative pool quotes\n{}", lines.join("\n"))
+}
+
 /// What each step of a sequence did.
-fn show_steps(steps: &Value) -> String {
+fn show_steps(steps: &Value) -> Vec<(Who, String)> {
     steps
         .as_array()
         .into_iter()
@@ -5949,13 +5979,18 @@ fn show_steps(steps: &Value) -> String {
             if let Some(txs) = s["data"].get("txs") {
                 line += &format!("\n{}", show_txs(txs));
             }
+            if s["code"] == "refused" && s["data"]["pool_quotes"].is_array() {
+                return (
+                    Who::Warn,
+                    format!("⚠ RATE REFUSED\n{line}{}", show_pool_quotes(&s["data"])),
+                );
+            }
             if s["data"]["effective_rate"].is_string() {
                 line += &format!("\n{}", show_rate(&s["data"]));
             }
-            line
+            (Who::Wallet, line)
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 fn show_txs(txs: &Value) -> String {
@@ -7369,6 +7404,38 @@ code: rpc_failed",
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    // regression: policy engine D184
+    #[test]
+    fn refused_rate_shows_pool_quotes_in_a_warning() {
+        let (stream, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(stream, tx, None);
+        let data = json!({
+            "intent": "rate", "base": "USDT", "quote": "USDC", "amount_in": "10",
+            "pool_quotes": [
+                {"fee_tier": 500, "amount_out": "0.000698", "effective_rate": "0.0000698"},
+                {"fee_tier": 3000, "amount_out": "0.000555", "effective_rate": "0.0000555"}
+            ]
+        });
+        let message = "The pools disagree by 20.48%, above the 5.00% limit.";
+        app.done(
+            "rate".into(),
+            false,
+            "refused".into(),
+            message.into(),
+            data.clone(),
+        );
+        assert!(logged(&app, Who::Warn, message));
+        assert!(logged(
+            &app,
+            Who::Warn,
+            "0.05% fee: 10 USDT ≈ 0.000698 USDC"
+        ));
+        let steps = json!([{"ok": false, "code": "refused", "message": message, "data": data}]);
+        let rendered = show_steps(&steps);
+        assert!(matches!(&rendered[..], [(Who::Warn, text)] if text.contains("0.30% fee")));
     }
 
     #[test]

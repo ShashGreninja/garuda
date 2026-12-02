@@ -496,3 +496,11 @@ The first agent decision was D71 on the branch and D75 in PR #82. Its current nu
 ### D91. OpenRouter plans and Ollama extracts by default (2026-12-02)
 
 - **Choice:** the development environment tries OpenRouter for the planner when cloud use is enabled and a key is set. Ollama is the planner fallback and the default extractor, keeping document extraction local. Explicit backend and role settings still take precedence. The wallet sends its own role configuration (policy engine D182).
+
+### D92. Request USDT pool quotes on Sepolia (`MVP-default-changes`) (2026-12-02)
+
+- Supersedes D85's USDT support statement. The planner preserves the requested symbol and amount and calls `rate` for USDT. The engine decides whether a usable pool quote exists (policy engine D183).
+
+### D93. Pool disagreement details are for display (`MVP-default-changes`) (2026-12-02)
+
+- The engine's `refused` rate response may carry individual pool quotes (policy engine D184). The wallet and extension render them. The planner receives only the existing request outcome label.

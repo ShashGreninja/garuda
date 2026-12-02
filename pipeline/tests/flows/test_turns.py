@@ -50,10 +50,10 @@ def test_stablecoin_chat_cannot_claim_unsupported_features(daemon):
     g.push("pllm", chat("USDC supports transactions; use ETH as the quote for USDT rates."))
     state = run_turn(graph, s, "what is the difference between usdc and usdt")
     assert "Payments currently support ETH only" in state["reply"]
-    assert "USDT rates are unavailable" in state["reply"]
+    assert "check Sepolia pool quotes for either token" in state["reply"]
     g.push("pllm", chat("I checked the rate for USDC instead."))
     state = run_turn(graph, s, "I asked for USDT you gave me USDC")
-    assert "can't provide a USDT quote" in state["reply"]
+    assert "USDT quote needs a USDT pool lookup on Sepolia" in state["reply"]
     assert "I checked" not in state["reply"]
 
 
