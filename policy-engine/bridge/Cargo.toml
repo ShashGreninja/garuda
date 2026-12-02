@@ -11,5 +11,6 @@ serde_json = "1"
 base64 = "0.22"
 engine-proto = { path = "../proto" }
 landlock = "=0.4.7"
+telemetry = { path = "../telemetry" }
 
 [workspace]

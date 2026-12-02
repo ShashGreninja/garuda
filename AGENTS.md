@@ -37,6 +37,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 | `SETUP.md` | Fresh machine to a working wallet: prerequisites, the demo and the service, troubleshooting, starting over |
+| `policy-engine/telemetry/`, `observability/` | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay) and the local Collector, Jaeger, Prometheus and Grafana stack; `docs/OBSERVABILITY.md` |
 | `frontend/ownrail/` | Marketing website (Astro). Not part of the runtime and not tested |
 
 ## Build and test (pipeline)

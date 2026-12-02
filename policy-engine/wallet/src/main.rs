@@ -106,6 +106,9 @@ fn main() -> Result<()> {
     })?;
     drop_group()?;
     let flowtrace = trace::init(mode == helper::Mode::Dev);
+    // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md). After drop_group, and never in the
+    // `--sandbox-exec` trampoline above, which returns before this.
+    telemetry::init("wallet");
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
@@ -152,6 +155,12 @@ fn main() -> Result<()> {
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
+    if telemetry::enabled() {
+        app.say(
+            Who::Note,
+            "Telemetry is on: spans and metrics, never their contents, go to the collector on this machine (docs/OBSERVABILITY.md).",
+        );
+    }
     app.say(
         Who::Note,
         format!(
@@ -184,6 +193,9 @@ fn main() -> Result<()> {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
     }
     ratatui::restore();
+    // A turn still open ends here, and what is queued goes out before the process does.
+    drop(app);
+    telemetry::flush(Duration::from_secs(2));
     result
 }
 
@@ -485,6 +497,18 @@ struct Ready {
 /// Attached files the pipeline named for a request: `$docN` handle and file.
 type Docs = Vec<(String, Attachment)>;
 
+/// The span of one typed message or agent plan, from the `turn` (or `agent`) sent to the
+/// pipeline to the engine's last answer for it. Its `traceparent` goes on the `turn` and on the
+/// engine requests it leads to, so one trace shows the wallet, the pipeline and the engine.
+struct OtelTurn {
+    span: telemetry::Span,
+    started: Instant,
+    /// `typed` or `agent`.
+    source: &'static str,
+    /// The first code that wasn't `ok`: the pipeline's error or an engine result.
+    code: Option<String>,
+}
+
 struct App {
     w: UnixStream,
     n: u32,
@@ -593,6 +617,8 @@ struct App {
     last_ready: Option<Value>,
     /// The text of the message the pipeline is working on (dropped if the pipeline stops).
     turn: Option<String>,
+    /// Telemetry for the typed message or agent plan being worked on (docs/OBSERVABILITY.md).
+    otel: Option<OtelTurn>,
     /// The external agent's plan being run, answered on its connection when it ends.
     agent: Option<agent::Job>,
     /// The agents of this session: allowed, refused, paused (D158). In memory only.
@@ -716,6 +742,7 @@ impl App {
             session: None,
             last_ready: None,
             turn: None,
+            otel: None,
             agent: None,
             agents: agent::Agents::default(),
             pairing: None,
@@ -821,6 +848,81 @@ impl App {
     }
 
     fn handle(&mut self, ev: Ev) {
+        self.handle_ev(ev);
+        self.otel_maybe_end();
+    }
+
+    // ---- telemetry (docs/OBSERVABILITY.md) ------------------------------------------------
+
+    /// Starts the span of a new message or agent plan; its `traceparent`, while telemetry is on.
+    fn otel_begin(&mut self, source: &'static str) -> Option<String> {
+        self.otel_end();
+        if !telemetry::enabled() {
+            return None;
+        }
+        let name = if source == "agent" {
+            "wallet.agent_plan"
+        } else {
+            "wallet.turn"
+        };
+        let mut span = telemetry::Span::root(name);
+        span.set("turn.source", source);
+        let tp = span.traceparent();
+        self.otel = Some(OtelTurn {
+            span,
+            started: Instant::now(),
+            source,
+            code: None,
+        });
+        tp
+    }
+
+    fn otel_code(&mut self, code: &str) {
+        if let Some(t) = &mut self.otel
+            && code != "ok"
+            && t.code.is_none()
+        {
+            t.code = Some(code.to_string());
+        }
+    }
+
+    fn otel_end(&mut self) {
+        if let Some(mut t) = self.otel.take() {
+            let code = t.code.take().unwrap_or_else(|| "ok".into());
+            t.span.code(&code);
+            telemetry::count(
+                "ef_wallet_turns_total",
+                &[("source", t.source), ("outcome", &code)],
+            );
+            telemetry::observe(
+                "ef_wallet_turn_seconds",
+                &[("source", t.source)],
+                t.started.elapsed().as_secs_f64(),
+            );
+        }
+    }
+
+    /// Ends the open span once nothing of its message is left: no answer from the pipeline
+    /// awaited, no question or card open, no engine request out.
+    fn otel_maybe_end(&mut self) {
+        if self.otel.is_none()
+            || self.thinking
+            || self.turn.is_some()
+            || self.ask.is_some()
+            || self.modal.is_some()
+            || !self.intents.is_empty()
+            || !self.queue.is_empty()
+        {
+            return;
+        }
+        let open = (self.pending.values())
+            .any(|k| matches!(k, Kind::Submit | Kind::Cond(_) | Kind::Relay(..)));
+        if !open {
+            self.otel_end();
+        }
+    }
+
+    fn handle_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Engine(m) => self.engine(*m),
             Ev::Agent(plan) => self.agent_plan(*plan),
@@ -856,8 +958,13 @@ impl App {
     /// Sends one message to the engine; returns its id.
     fn send(&mut self, kind: Kind, msg: impl FnOnce(String) -> ToEngine) -> String {
         let id = self.id();
+        // The open message's trace, on what it leads to; never on the quiet background reads.
+        let trace = match kind {
+            Kind::Context(_) | Kind::Hello | Kind::Networks => None,
+            _ => self.otel.as_ref().and_then(|t| t.span.traceparent()),
+        };
         self.pending.insert(id.clone(), kind);
-        let mut line = engine_proto::line(&msg(id.clone()));
+        let mut line = engine_proto::line_traced(&msg(id.clone()), trace.as_deref());
         trace::engine_out(&line);
         if let Err(e) = self.w.write_all(&line) {
             self.say(Who::Error, format!("Could not reach the engine: {e}"));
@@ -1763,6 +1870,9 @@ impl App {
         if let Some(hint) = self.onboard_hint() {
             turn["hint"] = json!(hint);
         }
+        if let Some(tp) = self.otel_begin("typed") {
+            turn["trace"] = json!(tp);
+        }
         self.pipe_send(turn);
     }
 
@@ -2097,6 +2207,7 @@ impl App {
             FromPipe::Error { re, code, message } => {
                 if self.attaching.remove(&re).is_some() || self.turn.take().is_some() {
                     self.thinking = false;
+                    self.otel_code(&code);
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
                 if self.agent.as_ref().is_some_and(|j| j.id == re) {
@@ -2712,10 +2823,12 @@ impl App {
         self.turn = Some(plan.user_text.clone());
         self.thinking = true;
         let (who, words) = (plan.agent.clone(), plan.user_text.clone());
-        self.pipe_send(
-            json!({"type": "agent", "id": id, "script": plan.script, "user_text": plan.user_text,
-                   "agent_name": plan.agent.name}),
-        );
+        let mut msg = json!({"type": "agent", "id": id, "script": plan.script,
+                             "user_text": plan.user_text, "agent_name": plan.agent.name});
+        if let Some(tp) = self.otel_begin("agent") {
+            msg["trace"] = json!(tp);
+        }
+        self.pipe_send(msg);
         if self.pipe.is_some() {
             self.agent = Some(agent::Job {
                 id,
@@ -2993,6 +3106,9 @@ impl App {
 
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
+        if matches!(kind, Some(Kind::Submit)) {
+            self.otel_code(&code);
+        }
         self.keystores.remove(&re);
         // A strike's answer isn't shown: the warning was already said (D141).
         if let Some(Kind::Strike) = kind {

@@ -216,6 +216,10 @@ impl Launch {
         if crate::trace::enabled() {
             cmd.env("FLOWTRACE", "1"); // dev mode only: the wallet turns tracing on only there
         }
+        if telemetry::enabled() {
+            // The pipeline prints `OT ` lines on stderr; the sandbox is unchanged (no new port).
+            cmd.env("EF_OTEL", "1");
+        }
         Ok(cmd)
     }
 }
@@ -671,7 +675,8 @@ impl Helper {
             .with_context(|| format!("opening {}", log.display()))?;
         // Tracing: the pipeline's stderr is read here, so its `FT ` lines go to the trace file and
         // the rest to `pipeline.log` as before.
-        let tee = if crate::trace::enabled() {
+        // Telemetry: its `OT ` lines are relayed to the collector (telemetry::relay).
+        let tee = if crate::trace::enabled() || telemetry::enabled() {
             Some(log.try_clone()?)
         } else {
             None
@@ -770,7 +775,8 @@ impl Drop for Helper {
     }
 }
 
-/// The pipeline's stderr when tracing: `FT ` lines to the trace file, everything else to its log.
+/// The pipeline's stderr when tracing or with telemetry on: `FT ` lines to the trace file, `OT `
+/// lines to the telemetry relay (checked there against the allow-list), everything else to its log.
 fn tee_stderr(err: impl Read, mut log: std::fs::File) {
     let mut r = BufReader::new(err);
     let mut buf = Vec::new();
@@ -782,6 +788,8 @@ fn tee_stderr(err: impl Read, mut log: std::fs::File) {
         }
         if buf.starts_with(b"FT ") {
             crate::trace::raw_ft(&String::from_utf8_lossy(&buf));
+        } else if buf.starts_with(b"OT ") {
+            telemetry::relay(&String::from_utf8_lossy(&buf));
         } else {
             let _ = log.write_all(&buf);
         }

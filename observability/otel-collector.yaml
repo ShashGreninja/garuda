@@ -1,0 +1,112 @@
+# The OpenTelemetry Collector between the wallet's processes and the backends
+# (docs/OBSERVABILITY.md). It receives OTLP/HTTP on 4318 (published on 127.0.0.1 only),
+# applies the allow-list a second time, derives request/error/duration metrics from the
+# spans, sends traces to Jaeger and serves metrics for Prometheus.
+#
+# The key lists below repeat policy-engine/telemetry/allowlist.json (attributes, and the
+# metric labels); pipeline/tests/core/test_telemetry.py fails when they drift apart.
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+
+  # Second line of defence for spans: only listed keys survive, and a value with a long hex
+  # run (an address, a hash, a key) or a URL is masked.
+  redaction:
+    allow_all_keys: false
+    allowed_keys:
+      - service.name
+      - msg.type
+      - intent
+      - result.code
+      - prompt.kind
+      - prompt.outcome
+      - rpc.cmd
+      - network
+      - tor
+      - cedar.decision
+      - password.kind
+      - unlock.outcome
+      - tx.stage
+      - tx.outcome
+      - reconcile.outcome
+      - turn.source
+      - reply.kind
+      - requests
+      - steps
+      - model.role
+      - model.backend
+      - model.name
+      - model.outcome
+      - model.attempts
+      - gate.mode
+      - gate.outcome
+      - gate.confirmations
+      - doc.source
+      - doc.band
+      - tool.name
+      - agent.outcome
+      - error.code
+    blocked_values:
+      - "[0-9a-fA-F]{16,}"
+      - "//"
+    summary: silent
+
+  # The same for metric points: only the declared labels and the span-metric dimensions.
+  transform/metrics:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - keep_keys(attributes, ["type", "code", "intent", "kind", "outcome", "decision", "cmd", "network", "stage", "source", "role", "backend", "band", "reason", "service.name", "span.name", "span.kind", "status.code", "result.code", "model.role"])
+
+  batch:
+    timeout: 2s
+
+connectors:
+  # Calls, errors and durations per span name (and intent, result code, model role), for
+  # every span, without counting code in the processes.
+  spanmetrics:
+    namespace: ef.span
+    histogram:
+      unit: s
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2500ms, 5s, 10s, 30s, 60s, 120s, 300s, 600s]
+    dimensions:
+      - name: intent
+      - name: result.code
+      - name: model.role
+    metrics_flush_interval: 15s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    add_metric_suffixes: false
+    resource_to_telemetry_conversion:
+      enabled: true
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction, batch]
+      exporters: [otlp/jaeger, spanmetrics]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [memory_limiter, transform/metrics, batch]
+      exporters: [prometheus]

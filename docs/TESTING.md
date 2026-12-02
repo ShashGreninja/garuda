@@ -47,6 +47,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
 | FE-EXT | Browser extension | `extension/` |
 | FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
+| OBS | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay), the pipeline's `OT` lines, and the allow-list shared with the collector and dashboards | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`, `observability/` |
 
 Not tested, and not runtime: `frontend/ownrail/` (the website).
 
