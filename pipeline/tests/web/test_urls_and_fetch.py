@@ -7,7 +7,7 @@ import sys
 import httpx
 import pytest
 
-from pipeline.orchestrator.session import prepare_web_subprocess
+from pipeline.orchestrator.session import read_web_subprocess
 from pipeline.readers.web.fetch import FetchBlocked, FetchError, registrable_domain, safe_fetch
 from pipeline.readers.web.urls import find_urls
 
@@ -165,7 +165,7 @@ def test_hidden_ui_lines_are_withheld_and_not_counted():
 @pytest.mark.integration
 @pytest.mark.parametrize("url, words", [("http://acme.org/", "only https://"), ("https://10.0.0.1/", "IP addresses")])
 def test_web_child_refuses_before_any_connection(url, words):
-    out = prepare_web_subprocess(url, "medium")
+    out = read_web_subprocess(url)
     assert not out["ok"] and out["code"] == "E_WEB_UNAVAILABLE" and out["kind"] == "web" and words in out["message"]
 
 

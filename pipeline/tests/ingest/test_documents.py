@@ -275,7 +275,7 @@ def _fake_hub(monkeypatch, writes=True):
     from pipeline.injection import download
     calls = []
 
-    def snapshot_download(repo, revision, local_dir, allow_patterns):
+    def snapshot_download(repo, revision, local_dir, allow_patterns, token=None):
         calls.append((repo, revision))
         for name in download.NEEDED if writes else ():
             (local_dir / name).write_text("x")

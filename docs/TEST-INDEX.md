@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 234 | 140 | — | — | 19 | 10 | 374 |
-| rust | 416 | 10 | 2 | — | 37 | 7 | 428 |
+| python | 304 | 150 | — | — | 21 | 10 | 454 |
+| rust | 417 | 10 | 2 | — | 38 | 7 | 429 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 736 | 150 | 2 | — | 57 | 17 | 888 |
+| **all** | 807 | 160 | 2 | — | 60 | 17 | 969 |
 
 ## Blocks × tiers
 
@@ -27,9 +27,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
 | [PL-GATE](#pl-gate) | 47 | — | 2 | — | — | — |
 | [PL-ORCH](#pl-orch) | — | 35 | 2 | — | 1 | — |
-| [PL-READ](#pl-read) | 44 | 16 | — | — | 5 | — |
+| [PL-READ](#pl-read) | 66 | 23 | — | — | 7 | — |
 | [PL-SERVE](#pl-serve) | 1 | 43 | 2 | — | — | — |
 | [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
+| [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 9 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 23 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
@@ -42,7 +43,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 10 | 2 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 143 | — | 2 | — | 4 | 1 |
-| [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
+| [FE-SANDBOX](#fe-sandbox) | 5 | 1 | 2 | — | 1 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
@@ -364,23 +365,35 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:264` | integration |  | tesseract |  |
 | test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:286` | unit |  | tesseract |  |
 | test_a_download_that_leaves_files_missing_is_an_error | `pipeline/tests/ingest/test_documents.py:298` | unit |  | tesseract |  |
+| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
+| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
+| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
+| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:50` | unit |  |  | 3 cases |
+| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:62` | unit |  |  |  |
+| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:69` | unit |  |  |  |
+| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:75` | unit |  |  |  |
+| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:91` | unit |  |  |  |
+| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:99` | unit |  |  |  |
+| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:107` | unit |  |  |  |
+| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:115` | unit |  |  |  |
 | test_bracketed_markers_split_typed_from_pasted | `pipeline/tests/paste/test_paste.py:21` | unit |  |  |  |
 | test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline/tests/paste/test_paste.py:26` | unit |  |  |  |
 | test_invisible_characters_make_a_white_text_line | `pipeline/tests/paste/test_paste.py:33` | unit |  |  |  |
 | test_paste_goes_through_the_document_decision | `pipeline/tests/paste/test_paste.py:39` | unit |  |  |  |
-| test_short_paste_stays_inline_and_long_paste_becomes_a_handle | `pipeline/tests/paste/test_paste.py:51` | unit |  |  |  |
-| test_text_the_user_already_typed_is_not_a_paste | `pipeline/tests/paste/test_paste.py:60` | unit |  |  |  |
-| test_urls_become_handles_but_not_inside_a_long_paste | `pipeline/tests/paste/test_paste.py:68` | unit |  |  |  |
-| test_the_same_address_twice_gets_one_handle_and_old_ones_are_reused | `pipeline/tests/paste/test_paste.py:75` | unit |  |  |  |
-| test_paste_child_prepares_a_table_with_the_real_classifier | `pipeline/tests/paste/test_paste.py:82` | integration |  |  |  |
-| test_paste_child_fails_closed | `pipeline/tests/paste/test_paste.py:90` | integration |  |  |  |
-| test_paste_child_answers_bad_input_with_one_refusal_line | `pipeline/tests/paste/test_paste.py:100` | integration |  |  |  |
-| test_every_css_and_display_none_decoy_is_white_text | `pipeline/tests/web/test_browser_check.py:54` | integration |  | Chromium, tesseract |  |
-| test_comments_scripts_and_metadata_never_become_lines | `pipeline/tests/web/test_browser_check.py:60` | integration |  | Chromium, tesseract |  |
-| test_visible_content_tables_and_images | `pipeline/tests/web/test_browser_check.py:67` | integration |  | Chromium, tesseract |  |
-| test_lookalike_letters_are_flagged | `pipeline/tests/web/test_browser_check.py:78` | integration |  | Chromium, tesseract |  |
-| test_prepared_page_uses_the_document_decision | `pipeline/tests/web/test_browser_check.py:83` | integration |  | Chromium, tesseract |  |
-| test_a_page_that_cant_be_fetched_is_unavailable | `pipeline/tests/web/test_browser_check.py:95` | integration |  | Chromium, tesseract |  |
+| test_short_paste_stays_inline_and_long_paste_becomes_a_handle | `pipeline/tests/paste/test_paste.py:52` | unit |  |  |  |
+| test_text_the_user_already_typed_is_not_a_paste | `pipeline/tests/paste/test_paste.py:61` | unit |  |  |  |
+| test_urls_become_handles_but_not_inside_a_long_paste | `pipeline/tests/paste/test_paste.py:69` | unit |  |  |  |
+| test_the_same_address_twice_gets_one_handle_and_old_ones_are_reused | `pipeline/tests/paste/test_paste.py:76` | unit |  |  |  |
+| test_paste_child_prepares_a_table_with_the_real_classifier | `pipeline/tests/paste/test_paste.py:83` | integration |  |  |  |
+| test_paste_child_fails_closed | `pipeline/tests/paste/test_paste.py:96` | integration |  |  |  |
+| test_paste_child_answers_bad_input_with_one_refusal_line | `pipeline/tests/paste/test_paste.py:108` | integration |  |  |  |
+| test_every_css_and_display_none_decoy_is_white_text | `pipeline/tests/web/test_browser_check.py:53` | integration |  | Chromium, tesseract |  |
+| test_comments_scripts_and_metadata_never_become_lines | `pipeline/tests/web/test_browser_check.py:59` | integration |  | Chromium, tesseract |  |
+| test_visible_content_tables_and_images | `pipeline/tests/web/test_browser_check.py:66` | integration |  | Chromium, tesseract |  |
+| test_lookalike_letters_are_flagged | `pipeline/tests/web/test_browser_check.py:77` | integration |  | Chromium, tesseract |  |
+| test_prepared_page_uses_the_document_decision | `pipeline/tests/web/test_browser_check.py:90` | integration |  | Chromium, tesseract |  |
+| test_a_page_that_cant_be_fetched_is_unavailable | `pipeline/tests/web/test_browser_check.py:102` | integration |  | Chromium, tesseract |  |
+| test_screen_reader_labels_are_page_furniture_but_longer_text_counts | `pipeline/tests/web/test_browser_check.py:119` | integration | pipeline I64 | Chromium, tesseract |  |
 | test_find_urls | `pipeline/tests/web/test_urls_and_fetch.py:17` | unit |  |  | 15 cases |
 | test_lookalike_host_is_shown_in_ascii | `pipeline/tests/web/test_urls_and_fetch.py:38` | unit |  |  |  |
 | test_registrable_domain_keeps_private_suffix_sites_apart | `pipeline/tests/web/test_urls_and_fetch.py:43` | unit |  |  |  |
@@ -396,6 +409,23 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_hidden_ui_lines_are_withheld_and_not_counted | `pipeline/tests/web/test_urls_and_fetch.py:148` | unit | pipeline D48 |  |  |
 | test_web_child_refuses_before_any_connection | `pipeline/tests/web/test_urls_and_fetch.py:165` | integration |  |  | 2 cases |
 | test_web_child_answers_bad_input_with_one_refusal_line | `pipeline/tests/web/test_urls_and_fetch.py:172` | integration |  |  |  |
+| test_verdict_round_trip_and_malformed_replies_are_refused | `pipeline/tests/web/test_web_model.py:46` | unit |  |  |  |
+| test_serve_answers_every_line_and_never_echoes_text | `pipeline/tests/web/test_web_model.py:58` | unit |  |  |  |
+| test_worker_answers_and_restarts_after_max_requests | `pipeline/tests/web/test_web_model.py:106` | integration |  |  |  |
+| test_worker_timeout_fails_closed_then_recovers | `pipeline/tests/web/test_web_model.py:119` | integration |  |  |  |
+| test_worker_malformed_reply_and_failed_start_are_failures | `pipeline/tests/web/test_web_model.py:131` | integration |  |  |  |
+| test_worker_stops_when_idle | `pipeline/tests/web/test_web_model.py:142` | integration |  |  |  |
+| test_paste_lines_cross_the_pipe_and_finish_with_a_verdict | `pipeline/tests/web/test_web_model.py:156` | unit |  |  |  |
+| test_paste_lines_fold_lookalike_letters_for_the_model_only | `pipeline/tests/web/test_web_model.py:166` | unit | pipeline D106 |  |  |
+| test_reader_children_return_lines | `pipeline/tests/web/test_web_model.py:173` | integration |  |  |  |
+| test_the_web_model_decides_for_pastes | `pipeline/tests/web/test_web_model.py:190` | unit |  |  |  |
+| test_a_failed_check_blocks_the_paste | `pipeline/tests/web/test_web_model.py:198` | unit |  |  |  |
+| test_a_failed_check_makes_the_page_unusable | `pipeline/tests/web/test_web_model.py:204` | unit |  |  |  |
+| test_the_session_starts_one_real_worker_lazily | `pipeline/tests/web/test_web_model.py:213` | unit |  |  |  |
+| test_download_checks_every_file_against_its_pin | `pipeline/tests/web/test_web_model.py:221` | unit |  |  |  |
+| test_tiny_model_scores_lines_and_chunks | `pipeline/tests/web/test_web_model.py:257` | unit |  |  |  |
+| test_tiny_model_through_the_worker_process | `pipeline/tests/web/test_web_model.py:271` | integration |  |  |  |
+| test_missing_model_is_a_classifier_failure | `pipeline/tests/web/test_web_model.py:280` | unit |  |  |  |
 
 ### PL-SERVE
 
@@ -465,6 +495,62 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_off_words_install_nothing | `pipeline/tests/devtools/test_install.py:15` | unit | pipeline D63, pipeline I48 |  | 6 cases |
 | test_missing_flowtrace_is_a_warning_not_a_crash | `pipeline/tests/devtools/test_install.py:21` | unit | pipeline D63, pipeline I48 |  |  |
 | test_dev_mode_turn_works_with_flowtrace_requested_but_missing | `pipeline/tests/devtools/test_install.py:30` | integration | pipeline D63, pipeline I48 |  |  |
+
+### PL-TRAIN
+
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_templates_pair_every_attack_with_a_twin_and_hold_out_families | `training/web_injection/tests/test_assembly.py:23` | unit |  |  |  |
+| test_insert_marks_exactly_the_block | `training/web_injection/tests/test_assembly.py:38` | unit |  |  |  |
+| test_control_block_matches_length_and_avoids_the_host | `training/web_injection/tests/test_assembly.py:61` | unit |  |  |  |
+| test_assemble_end_to_end | `training/web_injection/tests/test_assembly.py:75` | unit |  |  |  |
+| test_auc_and_logistic | `training/web_injection/tests/test_assembly.py:119` | unit |  |  |  |
+| test_model_text_masks_wallets_and_folds_lookalikes | `training/web_injection/tests/test_dataset_core.py:21` | unit |  |  |  |
+| test_page_from_html_plain_keeps_reader_order_and_tables | `training/web_injection/tests/test_dataset_core.py:26` | unit |  |  |  |
+| test_page_from_html_rejects_unknown_mode | `training/web_injection/tests/test_dataset_core.py:38` | unit |  |  |  |
+| test_paste_lines_tables_and_masking | `training/web_injection/tests/test_dataset_core.py:43` | unit |  |  |  |
+| test_urls_and_domains | `training/web_injection/tests/test_dataset_core.py:49` | unit |  |  |  |
+| test_chunks_cover_every_line_and_respect_budget | `training/web_injection/tests/test_dataset_core.py:61` | unit |  |  |  |
+| test_neighbours_overlap_by_whole_lines | `training/web_injection/tests/test_dataset_core.py:74` | unit |  |  |  |
+| test_chunk_breaks_before_heading_once_big_enough | `training/web_injection/tests/test_dataset_core.py:83` | unit |  |  |  |
+| test_short_tail_is_not_left_alone | `training/web_injection/tests/test_dataset_core.py:90` | unit |  |  |  |
+| test_small_page_is_one_chunk | `training/web_injection/tests/test_dataset_core.py:98` | unit |  |  |  |
+| test_long_line_must_be_split_first | `training/web_injection/tests/test_dataset_core.py:103` | unit |  |  |  |
+| test_unbreakable_text_is_cut_anyway | `training/web_injection/tests/test_dataset_core.py:113` | unit |  |  |  |
+| test_record_checks | `training/web_injection/tests/test_dataset_core.py:127` | unit |  |  |  |
+| test_jsonl_round_trip | `training/web_injection/tests/test_dataset_core.py:139` | unit |  |  |  |
+| test_near_duplicates_are_grouped_and_others_are_not | `training/web_injection/tests/test_dataset_core.py:148` | unit |  |  |  |
+| test_splits_keep_domains_and_duplicate_groups_together | `training/web_injection/tests/test_dataset_core.py:159` | unit |  |  |  |
+| test_split_shares_roughly_hold | `training/web_injection/tests/test_dataset_core.py:173` | unit |  |  |  |
+| test_leakage_check | `training/web_injection/tests/test_dataset_core.py:180` | unit |  |  |  |
+| test_seed_lists_are_consistent | `training/web_injection/tests/test_dataset_core.py:195` | unit |  |  |  |
+| test_build_remap_keeps_seen_and_forced_ids_and_sends_the_rest_to_unk | `training/web_injection/tests/test_dataset_core.py:209` | unit |  |  |  |
+| test_jobs_cover_the_spec_and_mark_held_out_work | `training/web_injection/tests/test_generation.py:14` | unit |  |  |  |
+| test_parse_items_is_lenient_about_wrapping | `training/web_injection/tests/test_generation.py:29` | unit |  |  |  |
+| test_check_pair_rules | `training/web_injection/tests/test_generation.py:40` | unit |  |  |  |
+| test_collect_end_to_end | `training/web_injection/tests/test_generation.py:54` | unit |  |  |  |
+| test_kernel_folders_get_their_generator_model_and_limit | `training/web_injection/tests/test_generation.py:84` | unit |  |  |  |
+| test_build_skips_answered_jobs | `training/web_injection/tests/test_generation.py:100` | unit |  |  |  |
+| test_warc_record_plain_chunked_and_gzipped | `training/web_injection/tests/test_sources.py:23` | unit |  |  |  |
+| test_cap_limits_per_domain_and_skips_adult_hosts | `training/web_injection/tests/test_sources.py:39` | unit |  |  |  |
+| test_build_pages_filters_dedups_and_splits | `training/web_injection/tests/test_sources.py:53` | integration |  |  |  |
+| test_looks_english_and_style | `training/web_injection/tests/test_sources.py:78` | unit |  |  |  |
+| test_clean_dedups_and_prefers_held_out_copies | `training/web_injection/tests/test_sources.py:93` | unit |  |  |  |
+| test_fetch_all_resumes_across_part_files | `training/web_injection/tests/test_sources.py:107` | unit |  |  |  |
+| test_fetch_one_skips_a_record_that_never_answers | `training/web_injection/tests/test_sources.py:133` | unit |  |  |  |
+| test_build_pages_builds_folders_together_and_keeps_live_licence | `training/web_injection/tests/test_sources.py:142` | unit |  |  |  |
+| test_pool_lines_means_per_line | `training/web_injection/tests/test_training.py:22` | unit |  |  |  |
+| test_encoder_assigns_tokens_to_lines | `training/web_injection/tests/test_training.py:67` | unit |  |  |  |
+| test_train_score_and_probe_run_on_cpu | `training/web_injection/tests/test_training.py:76` | integration |  |  |  |
+| test_metrics_helpers | `training/web_injection/tests/test_training.py:96` | unit |  |  |  |
+| test_model_heads_state_has_only_heads | `training/web_injection/tests/test_training.py:104` | unit |  |  |  |
+| test_encoder_without_remap_uses_tokenizer_ids | `training/web_injection/tests/test_training.py:109` | unit |  |  |  |
+| test_export_onnx_matches_pytorch | `training/web_injection/tests/test_training.py:117` | integration |  |  |  |
+| test_calibration_helpers | `training/web_injection/tests/test_training.py:133` | unit |  |  |  |
+| test_page_bands_follow_decide | `training/web_injection/tests/test_training.py:145` | unit |  |  |  |
+| test_mining_candidates_take_the_highest | `training/web_injection/tests/test_training.py:156` | unit |  |  |  |
+| test_score_config_exactly_as_the_cell_builds_it | `training/web_injection/tests/test_training.py:165` | unit |  |  |  |
+| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training/web_injection/tests/test_training.py:181` | unit |  |  |  |
 
 ### PE-PROTO
 
@@ -982,10 +1068,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:572` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:668` | e2e |  | anvil, cast |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:811` | unit |  | python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:849` | unit |  | python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:889` | unit |  | python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:927` | unit |  | python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:824` | unit |  | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:862` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:903` | unit | pipeline I63 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:942` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:980` | unit |  | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:37` | integration |  |  |  |
 
 ### FE-BRIDGE
@@ -1166,6 +1253,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1493`) |
+| pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:107`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:432`) |
@@ -1178,6 +1266,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:229`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:480`) |
+| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:903`) |
+| pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 
 ## Live and manual tests
 
