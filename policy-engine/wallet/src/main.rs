@@ -21,6 +21,7 @@ mod reply;
 mod server_manager;
 mod setup;
 mod strength;
+mod submit;
 mod table;
 mod trace;
 mod zkapi;
@@ -64,10 +65,16 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("--sandbox-exec") {
         helper::sandbox_exec(&args[1..]);
     }
+    // An agent's plan file (D186): checked, handed to a new wallet window, and the result
+    // printed. Never connects to the engine and never draws the wallet here.
+    if args.first().map(String::as_str) == Some("submit") {
+        std::process::exit(submit::main(&args[1..]));
+    }
     let mode = helper::Mode::detect();
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
+    let mut run_plan = None::<PathBuf>;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -86,11 +93,17 @@ fn main() -> Result<()> {
                 agent_on = true;
                 agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
             }
+            "--run-plan" => {
+                run_plan = Some(args.next().context("--run-plan needs a folder")?.into());
+            }
             "-h" | "--help" => {
                 println!(
-                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\n\
+                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
+                     wallet submit [--wait SECONDS] [--no-window] PLAN.json\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
-                     `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
+                     `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\
+                     `wallet submit` hands an agent's plan file to a new wallet window and prints\n\
+                     the outcome; that window runs `wallet --run-plan FOLDER` (D186).\n\n{}",
                     pipeline::help(None)
                 );
                 return Ok(());
@@ -98,12 +111,31 @@ fn main() -> Result<()> {
             other => bail!("unknown argument {other:?}; see --help"),
         }
     }
+    // A plan `wallet submit` left for this window (D186); a bad one is answered `error` at once.
+    let launched = match &run_plan {
+        Some(dir) => match submit::load(dir) {
+            Ok(plan) => Some(plan),
+            Err(e) => {
+                submit::refuse(dir, "the wallet couldn't read the plan file");
+                return Err(e);
+            }
+        },
+        None => None,
+    };
     let stream = UnixStream::connect(&socket).with_context(|| {
         format!(
             "connecting to the policy engine at {} (is `policy-engine daemon` running, and are you in its group?)",
             socket.display()
         )
-    })?;
+    });
+    let stream = match (stream, &run_plan) {
+        (Ok(s), _) => s,
+        (Err(e), Some(dir)) => {
+            submit::refuse(dir, "the policy engine isn't running");
+            return Err(e);
+        }
+        (Err(e), None) => return Err(e),
+    };
     drop_group()?;
     let flowtrace = trace::init(mode == helper::Mode::Dev);
     let (tx, rx) = mpsc::channel();
@@ -146,6 +178,17 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    if let Some(plan) = launched {
+        app.say(
+            Who::Note,
+            format!(
+                "Your agent {} opened this wallet to send a request. It asks you here first; \
+                 every payment still needs your password on its card.",
+                plan.agent.name
+            ),
+        );
+        app.launched = Some(plan);
+    }
     app.launch = Some(helper::Launch::new(mode, repo));
     app.models_start(models::config_dir());
     app.zkapi_start();
@@ -601,6 +644,9 @@ struct App {
     pairing: Option<agent::Plan>,
     /// Where the agent socket listens (`--agent`), for `/agent`.
     agent_path: Option<PathBuf>,
+    /// The plan `wallet submit` opened this window for (`--run-plan`, D186), until the engine
+    /// is ready and the user is asked about it.
+    launched: Option<agent::Plan>,
     ask: Option<Ask>,
     /// A `ui show` panel: title, text, scroll.
     shown: Option<(String, String, u16)>,
@@ -719,6 +765,7 @@ impl App {
             agent: None,
             agents: agent::Agents::default(),
             pairing: None,
+            launched: None,
             agent_path: None,
             ask: None,
             shown: None,
@@ -816,6 +863,7 @@ impl App {
             while let Ok(ev) = rx.try_recv() {
                 self.handle(ev);
             }
+            self.launched_tick();
             self.zk_tick();
         }
     }
@@ -2497,6 +2545,27 @@ impl App {
         self.agent_run(plan);
     }
 
+    /// The plan `wallet submit` opened this window for (D186): once the engine has said it is
+    /// ready and nothing else is open, the user is asked about it as about a new agent. This
+    /// window's yes covers only this plan: its key is the window's own.
+    fn launched_tick(&mut self) {
+        let free = self.last_ready.is_some()
+            && self.ask.is_none()
+            && self.modal.is_none()
+            && self.pairing.is_none()
+            && self.agent.is_none()
+            && !self.thinking;
+        if free && let Some(plan) = self.launched.take() {
+            if !agent::still_there(&plan.conn) {
+                return self.say(
+                    Who::Note,
+                    "The agent's `wallet submit` stopped waiting, so its request didn't run.",
+                );
+            }
+            self.agent_ask(plan);
+        }
+    }
+
     /// Turns a plan away before it runs: one `result` to the agent, one line in `/agent log`.
     fn agent_refuse(&mut self, mut plan: agent::Plan, outcome: &str, why: &str, logged: &str) {
         agent::answer(&mut plan.conn, outcome, &[], why);
@@ -2752,6 +2821,7 @@ impl App {
     /// Answers the agent's connection, once.
     fn agent_end(&mut self, outcome: &str, results: &[Value], message: &str) {
         if let Some(mut job) = self.agent.take() {
+            let from_submit = matches!(job.conn, agent::Back::File { .. });
             // An agent that gave up (its MCP call timed out) isn't there to hear it (D159).
             let waiting = agent::still_there(&job.conn);
             agent::answer(&mut job.conn, outcome, &agent::clean(results), message);
@@ -2759,6 +2829,9 @@ impl App {
                 .record(&job.agent, &job.words, outcome, Instant::now());
             if waiting {
                 self.say(Who::Note, format!("Told your agent: {outcome}."));
+                if from_submit {
+                    self.say(Who::Note, "Done: you can close this window.");
+                }
             } else {
                 self.say(
                     Who::Note,
@@ -7884,7 +7957,7 @@ mod agent_tests {
             script: r#"pay(payees=["vinay"], amounts=["0.01"])"#.into(),
             user_text: user_text.into(),
             agent,
-            conn,
+            conn: conn.into(),
         };
         (p, BufReader::new(client))
     }
@@ -8067,6 +8140,104 @@ mod agent_tests {
         assert!(app.ask.is_none() && app.agent.is_some());
     }
 
+    /// A plan `wallet submit` opened this window for (`--run-plan`), answered in `dir/result.json`.
+    fn submitted(dir: &std::path::Path, words: &str, waiter: i32) -> agent::Plan {
+        let (p, _client) = plan_from(words, who("cd"));
+        agent::Plan {
+            conn: agent::Back::File {
+                path: dir.join("result.json"),
+                waiter: Some(waiter),
+            },
+            ..p
+        }
+    }
+
+    fn result_file(dir: &std::path::Path) -> Value {
+        serde_json::from_slice(&std::fs::read(dir.join("result.json")).unwrap()).unwrap()
+    }
+
+    /// The wallet with the fake pipeline, once the engine has said it is ready.
+    fn launched_app() -> (App, mpsc::Receiver<Ev>, BufReader<UnixStream>) {
+        let (mut app, rx, engine) = with_fake();
+        pump(&mut app, &rx, |a| a.caps().is_some());
+        app.last_ready = Some(json!({"type": "ready", "network": "anvil"}));
+        (app, rx, engine)
+    }
+
+    fn job_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("efsub-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir(&d).unwrap();
+        d
+    }
+
+    /// D186: the window `wallet submit` opened asks the user first, then runs the plan as a
+    /// typed message, and the outcome lands in the plan's result file.
+    #[test]
+    fn a_submitted_plan_asks_first_then_answers_its_file() {
+        let (mut app, rx, mut engine) = launched_app();
+        let dir = job_dir("yes");
+        app.launched = Some(submitted(
+            &dir,
+            "send 0.01 eth to vinay",
+            std::process::id() as i32,
+        ));
+        app.launched_tick();
+        assert!(app.launched.is_none());
+        assert!(matches!(
+            app.ask.as_ref().map(|a| &a.kind),
+            Some(AskKind::Pair { .. })
+        ));
+        assert!(
+            app.turn.is_none(),
+            "nothing reached the pipeline before the yes"
+        );
+        key(&mut app, 'y');
+        pump(&mut app, &rx, |a| {
+            a.agent.as_ref().is_some_and(|j| j.replied)
+        });
+        let ToEngine::Submit { id, .. } = sent(&mut engine) else {
+            panic!("expected a submit")
+        };
+        app.engine(done_ok(id, json!({})));
+        let r = result_file(&dir);
+        assert_eq!(r["outcome"], "sent", "{r}");
+        assert!(logged(&app, Who::Note, "you can close this window"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D186: a no in the window answers `cancelled` in the file, and nothing runs.
+    #[test]
+    fn a_submitted_plan_refused_in_the_window_is_cancelled() {
+        let (mut app, _rx, _engine) = launched_app();
+        let dir = job_dir("no");
+        app.launched = Some(submitted(
+            &dir,
+            "send 0.01 eth to vinay",
+            std::process::id() as i32,
+        ));
+        app.launched_tick();
+        key(&mut app, 'n');
+        assert_eq!(result_file(&dir)["outcome"], "cancelled");
+        assert!(app.turn.is_none() && app.agent.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D186: if `wallet submit` gave up before the window was ready, the plan never runs.
+    #[test]
+    fn a_submitted_plan_whose_waiter_is_gone_doesnt_run() {
+        let (mut app, _rx, _engine) = launched_app();
+        let dir = job_dir("gone");
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id() as i32;
+        child.wait().unwrap();
+        app.launched = Some(submitted(&dir, "send 0.01 eth to vinay", pid));
+        app.launched_tick();
+        assert!(app.ask.is_none() && app.pairing.is_none() && app.agent.is_none());
+        assert!(logged(&app, Who::Note, "stopped waiting"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_no_refuses_the_agent_for_the_session() {
         let (mut app, _rx, _engine) = ready();
@@ -8162,7 +8333,7 @@ mod agent_tests {
         let (p2, mut c2) = plan("again");
         app.agent = Some(agent::Job {
             id: "x".into(),
-            conn: UnixStream::pair().unwrap().0,
+            conn: UnixStream::pair().unwrap().0.into(),
             replied: false,
             agent: who("ab"),
             words: "x".into(),

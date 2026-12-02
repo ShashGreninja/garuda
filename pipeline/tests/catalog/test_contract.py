@@ -178,3 +178,11 @@ def test_admin_intents_take_nothing_from_documents():
         assert INTENTS[name].status == "live"
         assert all(f.untrusted == "never" for f in INTENTS[name].fields), name
     assert "settings" in render() and "ONLY request" in render()
+
+
+def test_agent_skill_reference_is_current():
+    """agent-skill/ef-wallet/reference.md comes from the planner's prompt and the catalog (policy engine D186)."""
+    from pipeline.catalog import agent_skill
+    assert agent_skill.main(["--check"]) == 0, "run: uv run python -m pipeline.catalog.agent_skill"
+    text = agent_skill.REFERENCE.read_text(encoding="utf-8")
+    assert "PROGRAM LANGUAGE" in text and "INTENTS" in text and "wallet submit" in text

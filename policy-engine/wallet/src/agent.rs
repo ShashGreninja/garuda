@@ -60,12 +60,30 @@ impl Identity {
     }
 }
 
-/// One plan from an agent, with its open connection for the answer.
+/// Where a plan's one `result` goes: the agent socket's connection, or the result file of a
+/// plan `wallet submit` handed to the window it opened (`submit.rs`, policy engine D186).
+pub(crate) enum Back {
+    Socket(UnixStream),
+    /// `result.json` in the plan's private folder; `waiter` is the `wallet submit` process
+    /// waiting for it.
+    File {
+        path: PathBuf,
+        waiter: Option<i32>,
+    },
+}
+
+impl From<UnixStream> for Back {
+    fn from(conn: UnixStream) -> Back {
+        Back::Socket(conn)
+    }
+}
+
+/// One plan from an agent, with where its answer goes.
 pub(crate) struct Plan {
     pub(crate) script: String,
     pub(crate) user_text: String,
     pub(crate) agent: Identity,
-    pub(crate) conn: UnixStream,
+    pub(crate) conn: Back,
 }
 
 /// An agent the user allowed this session.
@@ -275,9 +293,20 @@ pub(crate) fn peer_process(pid: Option<i32>) -> String {
     }
 }
 
-/// Whether the agent is still waiting on this connection: false once it has closed it (an agent
-/// that gave up must not have its plan run later).
-pub(crate) fn still_there(conn: &UnixStream) -> bool {
+/// Whether the agent is still waiting: false once it has closed its connection, or once the
+/// `wallet submit` process waiting for the result file has exited (an agent that gave up must
+/// not have its plan run later).
+pub(crate) fn still_there(back: &Back) -> bool {
+    let conn = match back {
+        Back::Socket(conn) => conn,
+        Back::File { waiter, .. } => {
+            return waiter.is_none_or(|pid| {
+                // SAFETY: signal 0 only checks that the process exists; EPERM means it does.
+                let rc = unsafe { libc::kill(pid, 0) };
+                rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+            });
+        }
+    };
     let mut b = [0u8; 1];
     // SAFETY: a valid socket fd and a one-byte buffer; MSG_PEEK leaves the data in place.
     let n = unsafe {
@@ -295,7 +324,7 @@ pub(crate) fn still_there(conn: &UnixStream) -> bool {
 /// has replied (then the engine's answers decide the outcome).
 pub(crate) struct Job {
     pub(crate) id: String,
-    pub(crate) conn: UnixStream,
+    pub(crate) conn: Back,
     pub(crate) replied: bool,
     /// Who sent it and their words, for `/agent log`.
     pub(crate) agent: Identity,
@@ -320,7 +349,7 @@ impl Drop for Guard {
     }
 }
 
-fn uid() -> u32 {
+pub(crate) fn uid() -> u32 {
     // SAFETY: getuid has no preconditions and can't fail.
     unsafe { libc::getuid() }
 }
@@ -401,14 +430,14 @@ fn read_one<F: Fn(Plan)>(mut conn: UnixStream, pid: Option<i32>, deliver: &F) {
                 script,
                 user_text,
                 agent,
-                conn,
+                conn: conn.into(),
             })
         }
-        Err(why) => answer(&mut conn, "error", &[], &why),
+        Err(why) => answer(&mut Back::Socket(conn), "error", &[], &why),
     }
 }
 
-fn private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> Result<()> {
     if std::fs::symlink_metadata(dir).is_err() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -486,6 +515,12 @@ pub(crate) fn parse_plan(line: &[u8]) -> Result<(String, String, Identity), Stri
     let (Some(script), Some(text)) = (o["script"].as_str(), o["user_text"].as_str()) else {
         return Err("script and user_text are strings".into());
     };
+    check_texts(script, text)?;
+    Ok((script.to_string(), text.to_string(), agent))
+}
+
+/// The checks every plan's script and words get, from the socket or from `wallet submit`.
+fn check_texts(script: &str, text: &str) -> Result<(), String> {
     if script.trim().is_empty() || script.chars().count() > MAX_SCRIPT {
         return Err(format!(
             "the script is empty or over {MAX_SCRIPT} characters"
@@ -503,7 +538,46 @@ pub(crate) fn parse_plan(line: &[u8]) -> Result<(String, String, Identity), Stri
     if crate::guard::check(script) == Some("holds hidden characters") {
         return Err("the script holds hidden characters".into());
     }
-    Ok((script.to_string(), text.to_string(), agent))
+    Ok(())
+}
+
+/// A plan file for `wallet submit` (docs/AGENT-INBOX.md section 6): exactly `script` and
+/// `user_text`, and optionally `agent`, the agent's name for itself (`[a-z0-9._-]{1,32}`).
+/// Returns the script, the words and the name (`agent` when none is given).
+pub(crate) fn parse_submission(bytes: &[u8]) -> Result<(String, String, String), String> {
+    if bytes.len() as u64 > MAX_LINE {
+        return Err("the plan file is over 1 MiB".into());
+    }
+    let v: Value =
+        serde_json::from_slice(bytes).map_err(|_| "the plan file isn't JSON".to_string())?;
+    let o = v.as_object().ok_or("the plan file isn't a JSON object")?;
+    if o.keys()
+        .any(|k| !matches!(k.as_str(), "script" | "user_text" | "agent"))
+    {
+        return Err("a plan file has only script, user_text and agent".into());
+    }
+    let (Some(script), Some(text)) = (
+        o.get("script").and_then(Value::as_str),
+        o.get("user_text").and_then(Value::as_str),
+    ) else {
+        return Err("script and user_text are strings".into());
+    };
+    let name = match o.get("agent") {
+        None => "agent".to_string(),
+        Some(Value::String(n)) if valid_name(n) => n.clone(),
+        Some(_) => {
+            return Err("agent is a name of 1-32 characters from a-z, 0-9, ., _ and -".into());
+        }
+    };
+    check_texts(script, text)?;
+    Ok((script.to_string(), text.to_string(), name))
+}
+
+pub(crate) fn valid_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 /// `agent`: exactly `name` (`[a-z0-9._-]{1,32}`) and `key` (64 lowercase hex characters).
@@ -518,10 +592,7 @@ fn parse_identity(v: &Value) -> Result<Identity, String> {
     ) else {
         return Err(bad());
     };
-    let name_ok = (1..=32).contains(&name.len())
-        && name.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-        });
+    let name_ok = valid_name(name);
     let key_ok = key.len() == 64
         && key
             .bytes()
@@ -573,15 +644,39 @@ pub(crate) fn error_message(code: &str) -> String {
     format!("{code}: {text}")
 }
 
-/// The one `result` line; the connection closes after it.
-pub(crate) fn answer(conn: &mut UnixStream, outcome: &str, results: &[Value], message: &str) {
+/// The one `result` line; the connection closes after it. For a plan file, the line goes to
+/// `result.json` (0600), written whole under another name first so `wallet submit` never reads
+/// half of it.
+pub(crate) fn answer(back: &mut Back, outcome: &str, results: &[Value], message: &str) {
     let mut msg = json!({"type": "result", "outcome": outcome, "results": results});
     if !message.is_empty() {
         msg["message"] = json!(message.chars().take(300).collect::<String>());
     }
-    let _ = writeln!(conn, "{msg}");
-    let _ = conn.flush();
-    let _ = conn.shutdown(std::net::Shutdown::Both);
+    match back {
+        Back::Socket(conn) => {
+            let _ = writeln!(conn, "{msg}");
+            let _ = conn.flush();
+            let _ = conn.shutdown(std::net::Shutdown::Both);
+        }
+        Back::File { path, .. } => {
+            let _ = write_private(path, format!("{msg}\n").as_bytes());
+        }
+    }
+}
+
+/// Writes `bytes` to `path` (mode 0600) through a new temporary file and a rename.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
 }
 
 /// The outcome of an answered plan from the engine's codes, `[{intent, code}]`.
@@ -893,9 +988,86 @@ mod tests {
     #[test]
     fn a_closed_connection_is_noticed() {
         let (a, b) = UnixStream::pair().unwrap();
+        let a = Back::Socket(a);
         assert!(still_there(&a));
         drop(b);
         assert!(!still_there(&a));
+    }
+
+    /// D186: a plan file's waiter is the `wallet submit` process; once it has exited, the
+    /// plan isn't run.
+    #[test]
+    fn a_gone_submitter_is_noticed() {
+        let path = PathBuf::from("/nonexistent/result.json");
+        let me = Back::File {
+            path: path.clone(),
+            waiter: Some(std::process::id() as i32),
+        };
+        assert!(still_there(&me));
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id() as i32;
+        child.wait().unwrap();
+        assert!(!still_there(&Back::File {
+            path,
+            waiter: Some(pid)
+        }));
+    }
+
+    /// D186: the result file holds exactly the socket's `result` line, mode 0600.
+    #[test]
+    fn a_plan_file_is_answered_in_its_result_file() {
+        let dir = short_dir();
+        private_dir(&dir).unwrap();
+        let path = dir.join("result.json");
+        let mut back = Back::File {
+            path: path.clone(),
+            waiter: None,
+        };
+        answer(
+            &mut back,
+            "sent",
+            &[json!({"intent": "pay", "code": "ok"})],
+            "",
+        );
+        let got: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            got,
+            json!({"type": "result", "outcome": "sent", "results": [{"intent": "pay", "code": "ok"}]})
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D186: a plan file has only script, user_text and an optional agent name, with the
+    /// socket's checks on both texts.
+    #[test]
+    fn a_plan_file_is_read_strictly() {
+        let ok = br#"{"script": "status()", "user_text": "what is my balance"}"#;
+        assert_eq!(
+            parse_submission(ok).unwrap(),
+            (
+                "status()".into(),
+                "what is my balance".into(),
+                "agent".into()
+            )
+        );
+        let named = br#"{"script": "status()", "user_text": "hi", "agent": "claude-code"}"#;
+        assert_eq!(parse_submission(named).unwrap().2, "claude-code");
+        for bad in [
+            &br#"{"script": "status()"}"#[..],
+            br#"{"script": "status()", "user_text": "hi", "key": "x"}"#,
+            br#"{"script": "status()", "user_text": "hi", "agent": "Claude Code"}"#,
+            br#"{"script": "", "user_text": "hi"}"#,
+            br#"{"script": "status()", "user_text": "hi[2J"}"#,
+            br#"["status()"]"#,
+            b"not json",
+        ] {
+            assert!(
+                parse_submission(bad).is_err(),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
     }
 
     #[test]
