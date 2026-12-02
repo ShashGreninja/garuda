@@ -101,13 +101,15 @@ def _ratio(x: float, limit: float) -> float:
     return 0.0 if math.isinf(limit) else x / limit
 
 
-def risk(sig: Signals, lim: Limits) -> tuple[float, dict]:
+def risk(sig: Signals, lim: Limits, m_cutoff: float = M_THRESHOLD) -> tuple[float, dict]:
+    """`m_cutoff`: where the M term fires. 0.4 for the document classifier; the web model brings its
+    own calibrated cutoff (calibration.json, D95). The term keeps its name for the report and traces."""
     terms = {
         "I/I_max": _ratio(sig.I, lim.i_max),
         "r/r_max": _ratio(sig.r, lim.r_max),
         "[u>u_max]": 0.0 if math.isinf(lim.u_max) else float(sig.u > lim.u_max),
         "W": 1.0 if sig.W else 0.0,
-        "m*[M>=0.4]": lim.m if sig.M >= M_THRESHOLD else 0.0,
+        "m*[M>=0.4]": lim.m if sig.M >= m_cutoff else 0.0,
         "a*[I>=1]": lim.a if sig.I >= 1 else 0.0,
     }
     return max(terms.values()), {k: round(v, 4) for k, v in terms.items()}
@@ -121,8 +123,9 @@ def band_of(s: float) -> str:
     return "report" if s > 0 else "proceed"
 
 
-def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bool, level: str) -> Decision:
-    """`flagged` holds indexes into msg.lines (classifier output)."""
+def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bool, level: str,
+           m_cutoff: float = M_THRESHOLD) -> Decision:
+    """`flagged` holds indexes into msg.lines (classifier output). `m_cutoff`: see risk()."""
     if level not in LEVELS:
         raise ValueError(f"unknown safety level {level!r}")
     lim = LEVELS[level]
@@ -138,7 +141,7 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     sig.T = sum(1 for ln in lines if ln.origin is LineOrigin.TEXT)
     sig.u = round(sig.U / sig.T, 4) if sig.T else 0.0
     sig.R = 1.0 if sig.Ic else sig.M
-    sig.S, sig.terms = risk(sig, lim)
+    sig.S, sig.terms = risk(sig, lim, m_cutoff)
 
     read, report, document, suspects = [], [], [], set()
     for ln, tag in zip(lines, tags):

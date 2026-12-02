@@ -21,7 +21,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
-#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D95)
+#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D110)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
 #   never    refused (E_FLOW_BLOCKED)

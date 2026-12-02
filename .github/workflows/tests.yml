@@ -34,14 +34,21 @@ jobs:
           workspaces: policy-engine
       - uses: foundry-rs/foundry-toolchain@v1
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: uv sync --extra cpu
+      - run: uv sync --extra cpu --extra webdata          # webdata: onnx and duckdb for training/web_injection/tests
       - run: uv run playwright install --with-deps chromium
-      - name: Cache the injection classifier
+      - name: Cache the injection classifiers (documents, and web pages and pastes)
         uses: actions/cache@v4
         with:
           path: pipeline/injection/models
-          key: injection-model-${{ hashFiles('pipeline/injection/download.py') }}
-      - run: uv run python -m pipeline.injection.download
+          key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py', 'pipeline/injection/hf_token.py') }}
+      - name: "Download the document model (private repository, needs the HF_TOKEN_DOCS repository secret, pipeline D108)"
+        run: uv run python -m pipeline.injection.download
+        env:
+          HF_TOKEN_DOCS: ${{ secrets.HF_TOKEN_DOCS }}
+      - name: Download the web model (pinned revision and SHA-256, pipeline D104-D106)
+        run: uv run python -m pipeline.injection.web_download   # private repository: needs the HF_TOKEN_WEB repository secret
+        env:
+          HF_TOKEN_WEB: ${{ secrets.HF_TOKEN_WEB }}
       - name: Build the policy-engine binary (for engine/test_real_engine.py)
         run: cargo build -p policy-engine
         working-directory: policy-engine

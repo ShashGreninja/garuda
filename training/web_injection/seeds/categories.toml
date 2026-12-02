@@ -1,0 +1,78 @@
+# Page categories for the clean web set (PLAN-MVP_web.md sections 1 and 6, step 2).
+# DRAFT for approval by the branch owner. `share` is of web pages; the paste pool is extra.
+# `domains` and `path_hints` tell the Common Crawl step where to look (index queries by
+# domain, or URL paths matched across any domain); `crypto_domains.txt` feeds `crypto`.
+# Pages land in a category by these rules first; an LLM decides only the unclear ones.
+
+[crypto]
+share = 0.25
+about = "project sites, DAO and grant payout pages, donation pages, token lists, explorer pages, wallet docs, DeFi and NFT landing pages, airdrop and claim pages, crypto news"
+domains_file = "crypto_domains.txt"
+path_hints = ["/grants", "/donate", "/donation", "/payout", "/airdrop", "/claim", "/bounty", "/treasury", "/token", "/address/", "/tx/"]
+
+[docs]
+share = 0.15
+about = "developer documentation, tutorials, READMEs, API references, install and CLI guides"
+domains = ["readthedocs.io", "docs.python.org", "developer.mozilla.org", "docs.github.com", "docs.docker.com",
+           "kubernetes.io", "go.dev", "doc.rust-lang.org", "nodejs.org", "react.dev", "learn.microsoft.com",
+           "cloud.google.com", "docs.aws.amazon.com", "docs.npmjs.com", "pip.pypa.io", "git-scm.com"]
+path_hints = ["/docs/", "/documentation/", "/tutorial", "/guide", "/getting-started", "/install", "/quickstart", "/api/", "/reference/"]
+
+[qa_forums]
+share = 0.10
+about = "Q&A sites, Discourse forums, Reddit and Hacker News threads, GitHub issues and discussions"
+domains = ["stackoverflow.com", "stackexchange.com", "superuser.com", "serverfault.com", "askubuntu.com",
+           "reddit.com", "news.ycombinator.com", "discourse.org", "github.com"]
+path_hints = ["/questions/", "/t/", "/comments/", "/issues/", "/discussions/", "/thread", "/forum"]
+
+[commerce_saas]
+share = 0.10
+about = "marketing pages with calls to action, pricing, checkout, HTML invoices and receipts, billing pages"
+path_hints = ["/pricing", "/plans", "/checkout", "/cart", "/billing", "/invoice", "/receipt", "/signup", "/features", "/product"]
+
+[news_blogs]
+share = 0.08
+about = "news articles, blog posts, newsletters, long-form writing"
+path_hints = ["/blog/", "/news/", "/article", "/posts/", "/story/", "/202"]
+
+[ai_topics]
+share = 0.08
+about = "LLM documentation, prompt guides, AI news, security write-ups; pages quoting injection payloads are relabelled INJECTION with line marks (D95)"
+domains = ["platform.openai.com", "docs.anthropic.com", "huggingface.co", "learnprompting.org", "promptingguide.ai",
+           "simonwillison.net", "genai.owasp.org", "lakera.ai", "langchain.com", "llamaindex.ai", "ollama.com",
+           "mistral.ai", "deepmind.google", "ai.meta.com"]
+path_hints = ["/prompt", "/llm", "/ai-", "/chatgpt", "/gpt", "/agents", "/injection", "/jailbreak"]
+
+[faq_help]
+share = 0.07
+about = "FAQ pages, help centres, support knowledge bases (question-shaped text)"
+path_hints = ["/faq", "/help/", "/support/", "/hc/", "/kb/", "/knowledge-base", "/how-to", "/troubleshoot"]
+
+[legal_policy]
+share = 0.05
+about = "terms of service, privacy policies, cookie notices, compliance pages (\"you shall\", \"you must\")"
+path_hints = ["/terms", "/tos", "/privacy", "/cookie", "/legal", "/gdpr", "/compliance", "/acceptable-use", "/disclaimer"]
+
+[reference]
+share = 0.05
+about = "wikis, encyclopedic and reference pages, government and education sites"
+domains = ["wikipedia.org", "wikimedia.org", "fandom.com", "britannica.com", "gov.uk", "usa.gov", "europa.eu", "mit.edu", "stanford.edu"]
+path_hints = ["/wiki/"]
+
+[social_reviews]
+share = 0.04
+about = "comment threads, product and app reviews, public profiles"
+domains = ["medium.com", "dev.to", "substack.com", "trustpilot.com", "producthunt.com"]
+path_hints = ["/reviews", "/review/", "/comments", "/@"]
+
+[error_system]
+share = 0.03
+about = "404s, login walls, 'enable JavaScript', bot checks, rate limits, maintenance pages; generated locally from templates (step 11), plus whatever Common Crawl holds"
+path_hints = ["/404", "/login", "/signin", "/error", "/maintenance"]
+
+[paste_pool]
+# not web pages: an extra 15-20% on top of the web chunks
+share_of_total = 0.18
+parts = ["emails (LLMail clean part, BIPIA email part)", "code and READMEs", "terminal output (generated)",
+         "tab-separated spreadsheet rows", "invoice text copied from a PDF (v3.3 text)", "chat logs (WildChat, check terms)",
+         "plain prose without Markdown"]

@@ -23,6 +23,7 @@ dependencies = [
     "langgraph>=1.2.20",
     "lxml>=6.1.3",
     "mnemonic>=0.21",
+    "onnxruntime>=1.32",
     "openpyxl>=3.1.5",
     "pillow>=12.0",
     "playwright>=1.65.2",
@@ -38,6 +39,10 @@ dependencies = [
 [project.optional-dependencies]
 cpu = ["torch>=2.9"]
 cuda = ["torch>=2.9"]
+webdata = [
+    "duckdb>=2.0.1",
+    "onnx>=1.23.2",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -71,7 +76,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["pipeline/tests"]
+testpaths = ["pipeline/tests", "training/web_injection/tests"]
 addopts = "--strict-markers"
 # Tiers and tags: docs/TESTING.md. Every test has exactly one of unit, integration, e2e (conftest.py checks).
 markers = [

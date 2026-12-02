@@ -13,7 +13,7 @@ For every value of every queued request, by the field's kind (catalog/spec.py):
     amount  a number the user typed (unit conversions allowed), else the user confirms it
     typed   appears in what the user typed
     asset   "ETH", or a token symbol the user typed as a word ("usdt"): the model never picks
-            the asset a payment is in (D95)
+            the asset a payment is in (D110)
     free    the P-LLM's choice (enums, dates, tags, SQL)
 - then tokens become real addresses (vault), the envelope and meta are added, and the
   request is validated one last time with the pipeline-output models.
@@ -59,7 +59,7 @@ _NUM = re.compile(r"(?<![0-9A-Za-z.])((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))\s*(eth|e
 _TOKENS = re.compile(r"(?<![a-z_])(usdc|usdt)(?![a-z0-9_])", re.IGNORECASE)
 _DOLLARS = re.compile(r"(?<![a-z_])(usd|dollars?)(?![a-z0-9_])|\$\s*[0-9]", re.IGNORECASE)
 UNIT = {"eth": Decimal(1), "ether": Decimal(1), "gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18,
-        # A token or dollar amount is the same number in the token; it never converts to ETH (D95).
+        # A token or dollar amount is the same number in the token; it never converts to ETH (D110).
         "usdc": Decimal(1), "usdt": Decimal(1), "usd": Decimal(1), "dollar": Decimal(1), "dollars": Decimal(1)}
 _LABEL_ID = re.compile(r"#([0-9]{1,12})\b")
 _COND_KIND = {read: kind for read, _arg, kind in CONDITION_ARGS.values()}
@@ -110,7 +110,7 @@ def _ground_assets(plains: list[dict], texts: list[str]) -> None:
     if missing and any(p.get("intent") in ("pay", "request") for p in plains):
         raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
                                                       "pays ETH; nothing was sent")
-    # Dollars name no asset and there is no exchange rate (D95, D97): with no token typed, a plan
+    # Dollars name no asset and there is no exchange rate (D110, D112): with no token typed, a plan
     # that pays or requests anything would turn "20 dollars" into 20 ETH.
     if not typed and any(_DOLLARS.search(TOKEN.sub(" ", t)) for t in texts) and any(
             p.get("intent") in ("pay", "request") for p in plains):

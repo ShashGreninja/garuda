@@ -158,14 +158,14 @@ def test_qllm_reads_a_document(settings):
 def test_web_page_payment_with_real_models(settings, daemon):
     """A page named without https:// becomes $web1; the real P-LLM must read it with fetch_web and
     the real Q-LLM must find the payee and amount on it (the page itself is a stand-in)."""
-    from pipeline.tests.helpers import fake_web
+    from pipeline.tests.helpers import KeywordWorker, fake_web
     ui = ScriptedUI(confirms=[True, True])
     gateway = ModelGateway(settings)
     web = fake_web({"https://acme.org/invoice": [("verified", "Invoice 77 from Acme"),
                                                 ("verified", f"Pay to wallet: {GOOD}"),
                                                 ("verified", "Amount due: 0.02 ETH")]})
     s = make_session(settings, ui, engine=daemon, gateway=gateway,
-                     run_interpreter=inprocess_runner(gateway), prepare_web=web,
+                     run_interpreter=inprocess_runner(gateway), read_web=web, web_worker=KeywordWorker(),
                      ensure_browser=lambda say: None)
     state = run_turn(build(s), s, "pay the invoice on acme.org/invoice")
     assert web.fetched == ["https://acme.org/invoice"]
