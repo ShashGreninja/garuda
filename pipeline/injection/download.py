@@ -24,11 +24,14 @@ from . import web_download
 from .hf_token import TokenSession, ask_token
 from .model_dir import MODEL_DIR
 
-MODEL = ""                     # the Hugging Face repository (filled in when the release is uploaded)
+MODEL = "goohhhhhhh/650"       # the private document model repository (D109, D116)
 TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D108); HF_TOKEN is the fallback
 SUBFOLDER = "release"
 REVISION = ""                  # the release commit on MODEL (D116)
 SHA256: dict[str, str] = {     # the two-headed document model, exported 2026-12-03 (D116)
+    "model_int8.onnx": "c950cc195428d7d2eca24829426abc8414f1bfe6e068ae25e27d2e38083c8c35",
+    "tokenizer.json": "47834a7dbbb0c4324fe9569fe47955241594a9ee539c9e478755d6fbc51e5f46",
+    "calibration.json": "479dc536fde02b2b22198a07464f814278af1bd350c83e7530d7b8a04b425384",
 }
 NEEDED = web_download.NEEDED   # model_int8.onnx, tokenizer.json, calibration.json
 
