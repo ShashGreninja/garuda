@@ -111,8 +111,8 @@ def _remote(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout:
         # Through Tor (D185): explicit clients, so no environment variable decides the route.
         import httpx
 
-        extra["http_client"] = httpx.Client(proxy=settings.proxy, timeout=timeout)
-        extra["http_async_client"] = httpx.AsyncClient(proxy=settings.proxy, timeout=timeout)
+        extra["http_client"] = httpx.Client(proxy=settings.proxy, timeout=timeout, trust_env=False)
+        extra["http_async_client"] = httpx.AsyncClient(proxy=settings.proxy, timeout=timeout, trust_env=False)
     if urlsplit(ep.base_url).hostname == "api.groq.com" and role == "pllm":
         # Groq counts the requested completion against its per-minute token budget.
         extra["max_tokens"] = 2048

@@ -327,7 +327,7 @@ pub(super) fn start_turn(
         fail(
             s,
             if zk {
-                "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
+                "zkAPI unavailable. In the zkAPI tab, check components and start the configured client or open setup, then retry your message."
             } else {
                 "Could not start the CaMeL turn. Check the native host setup and extension model settings."
             },
@@ -502,10 +502,24 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
                 finish(s);
             }
         }
-        FromPipe::Error { re, message, .. } => {
-            assistant(s, &message, true);
+        FromPipe::Error { re, code, message } => {
+            let disconnected = s.camel.zk && code == "E_MODEL_UNAVAILABLE";
+            if disconnected {
+                assistant(
+                    s,
+                    &format!(
+                        "{message} Open the zkAPI tab to check components and reconnect the client before retrying."
+                    ),
+                    true,
+                );
+            } else {
+                assistant(s, &message, true);
+            }
             if re == s.camel.turn_id {
                 answered(s, &re)?;
+                if disconnected {
+                    s.camel.peer = None;
+                }
                 finish(s);
             } else {
                 // An attachment or configuration failure must never release the queued turn.
