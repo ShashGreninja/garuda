@@ -1255,6 +1255,6 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **Shared file:** `types.rs` `Declared::Preferences` gains `tor: Option<bool>`.
 - zkAPI inference uses the wallet-owned Unix socket. Its config omits the Tor model proxy, and the child keeps TCP port 443 for HTTPS.
 
-### D186. Load the private judging submission unpacked (`MVP-final-extension`) (2026-12-02)
+### D186. Load the private extension build unpacked (`MVP-final-extension`) (2026-12-02)
 
-Judges load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until judging results are announced. A judge build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.

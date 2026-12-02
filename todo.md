@@ -1,6 +1,6 @@
-# Chrome extension judging checklist
+# Chrome extension checklist
 
-Prepare a private submission for judges using **Load unpacked** on Ubuntu Chrome or Windows Chrome with Ubuntu WSL. Keep all submission material private until results are announced. Use the connected tests in [to-add.md](to-add.md) as prior evidence and rehearse with the submitted files.
+Prepare a private build for users to load with **Load unpacked** on Ubuntu Chrome or Windows Chrome with Ubuntu WSL. Keep all submission material private until results are announced. Use the connected tests in [to-add.md](to-add.md) as prior evidence and rehearse with the submitted files.
 
 ## 1. Close the remaining consumer-facing gaps
 
@@ -20,7 +20,7 @@ Prepare a private submission for judges using **Load unpacked** on Ubuntu Chrome
 
 - [x] Build the unpacked extension folder and matching companion from the same commit. Keep the manifest key so Chrome assigns the same extension ID on both platforms. Include Playwright's pinned Headless Shell in the companion.
 - [ ] Verify clean install, upgrade, restart, reconnect, and uninstall on Ubuntu Chrome and Windows Chrome with Ubuntu WSL. Reuse the Linux companion package inside WSL and provide native host registration for Windows Chrome. Confirm that upgrades preserve wallets and settings and that reinstalling restores the connection.
-- [x] Document the private judging handoff, Chrome permissions, data handling, setup and support. Share any judging files through the private submission channel.
+- [x] Document setup, Chrome permissions, data handling, and support in the user guide. Share the files through the private submission channel.
 
 ## Prior evidence
 
@@ -32,7 +32,7 @@ The live Ollama run recorded seven passes and three failures. The funded Sepolia
 
 ## Final package evidence
 
-| Judging check | Tested commit | Unpacked extension version | Companion version | Result and evidence |
+| Check | Tested commit | Unpacked extension version | Companion version | Result and evidence |
 | --- | --- | --- | --- | --- |
 | Native Linux offline CI matrix | | | | Pending |
 | Connected Chrome and zkAPI on Anvil | | | | Pending |
@@ -42,13 +42,13 @@ The live Ollama run recorded seven passes and three failures. The funded Sepolia
 
 ### Pre-release results on 2026-12-02
 
-- The private judge build from `12559b55` passed both archive checksums. Headless Chromium loaded the unpacked files and connected to the packaged native host and engine on Anvil. Chain Tor approval, Model Tor persistence, keyboard focus, the 330 px layout, and mixed paste passed. This build has no bundled classifier.
+- The private build from `12559b55` passed both archive checksums. Headless Chromium loaded the unpacked files and connected to the packaged native host and engine on Anvil. Chain Tor approval, Model Tor persistence, keyboard focus, the 330 px layout, and mixed paste passed. This build has no bundled classifier.
 - Settings and approvals passed in headless Chromium at 330 px against the draft companion binaries and isolated Anvil. Chain Tor off required the policy password. Model Tor persisted across a panel reload. The confirmation started with keyboard focus on No.
 - Connected Chromium on Anvil verified payment approval and decline against recipient balances, cap escalation to the policy password, reconnect during an approval, filtered JSON download, mixed-paste boundaries, access to pending-payment review, recurring deposit receipts, and gas calibration through chat. The payment and calibration checks used deterministic planner replies. Adding, selecting, and removing an Anvil RPC passed after removing the duplicate provider-removal confirmation. The invoice check requires the classifier.
 - Connected Chromium activated a zkAPI deposit, completed both top-up steps, and received an inference response from the test provider with Model Tor enabled. Client disconnect surfaced in the panel, and a changed or expired fee quote required a fresh approval. Fixed-amount and full public returns credited the recipient on Anvil. Declining a reserved withdrawal left the recipient balance unchanged. Resuming it credited the saved destination. The host and pipeline routing tests confirmed zkAPI strips ordinary provider credentials, the model proxy, and fallback configuration.
 - On Ubuntu 24.04 WSL, Rust workspace tests, both Clippy checks, Forge (52 tests), the native host (68 unit and three integration tests, one live test ignored), the extension (39 Node tests), and the generated test index passed. The required-tools Python run had 707 passes and three classifier setup errors. Ten live cases are excluded from the offline matrix. Focused Tor and zkAPI routing checks passed.
 - The local Ollama greeting and Ephemery activity checks passed with Qwen 2.5 and a 240-second timeout. The release defaults still require an OpenRouter configuration. The classifier download returned HTTP 401 for the pinned revision.
 - Unpacked extension files and an Ubuntu amd64 companion version 0.2.0 built from `151ff770`. The archive contains Chromium Headless Shell revision 1255. Checksums passed and Chromium connected to the extracted binaries using the unpacked extension ID. A Windows registration script smoke test verified the generated manifest, WSL launcher, and registry arguments.
-- The [judge setup guide](docs/policy-engine/EXTENSION-RELEASE.md) includes loading the unpacked extension, setup on both platforms, Chrome permissions, and data handling.
+- The [user guide](docs/policy-engine/EXTENSION-RELEASE.md) covers loading the unpacked extension, setup on both platforms, Chrome permissions, and data handling.
 
-Clean-install checks on Ubuntu Chrome and Windows Chrome with Ubuntu WSL are pending. The Anvil judging path can use local Ollama. The pinned classifier is still required for the invoice check. Release-default OpenRouter and funded Sepolia checks remain separate.
+Clean-install checks on Ubuntu Chrome and Windows Chrome with Ubuntu WSL are pending. Users can run the Anvil demo with local Ollama. The pinned classifier is still required for the invoice check. Release-default OpenRouter and funded Sepolia checks remain separate.

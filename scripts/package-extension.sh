@@ -3,13 +3,13 @@
 set -euo pipefail
 
 if (( $# < 1 || $# > 2 )); then
-  echo "Usage: $0 <--judge|--draft|store-extension-id> [output-directory]" >&2
+  echo "Usage: $0 <--unpacked|--draft|store-extension-id> [output-directory]" >&2
   exit 2
 fi
 store_id=$1
 draft=false
-judge=false
-[[ $store_id == --judge || $store_id == --draft || $store_id =~ ^[a-p]{32}$ ]] || { echo "Use --judge for an unpacked judge package." >&2; exit 2; }
+unpacked=false
+[[ $store_id == --unpacked || $store_id == --draft || $store_id =~ ^[a-p]{32}$ ]] || { echo "Use --unpacked for a private unpacked build." >&2; exit 2; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo "Build on Linux amd64." >&2; exit 2; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -32,13 +32,13 @@ for asset in manifest.json approve.html panel.html approve.js background.js card
   cp -a "$src/extension/$asset" "$store/"
 done
 zip_suffix=store
-if [[ $store_id == --judge || $store_id == --draft ]]; then
+if [[ $store_id == --unpacked || $store_id == --draft ]]; then
   draft=true
-  if [[ $store_id == --judge ]]; then
-    judge=true
-    name=$name-judge
+  if [[ $store_id == --unpacked ]]; then
+    unpacked=true
+    name=$name-private
     zip_suffix=unpacked
-    touch "$companion/judge-demo"
+    touch "$companion/unpacked-build"
   else
     name=$name-draft
   fi
@@ -65,7 +65,7 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
   cd "$src"
   uv sync --locked --no-dev --extra cpu
   PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
-  if ! $draft || { $judge && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
+  if ! $draft || { $unpacked && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
     if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then
       mkdir "$companion/classifier"
       for asset in config.json model.safetensors tokenizer.json tokenizer_config.json LICENSE NOTICE README.md training_meta.json; do

@@ -126,8 +126,8 @@ install_pipeline() {
   else
     PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium --only-shell
   fi
-  if $PACKAGED_BROWSERS && [[ -f $REPO/judge-demo && ! -d $REPO/classifier ]]; then
-    echo "This judge package has no bundled document classifier. Document reads require an installed classifier."
+  if $PACKAGED_BROWSERS && [[ -f $REPO/unpacked-build && ! -d $REPO/classifier ]]; then
+    echo "This package has no bundled document classifier. Document reads require an installed classifier."
   else
     INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
   fi

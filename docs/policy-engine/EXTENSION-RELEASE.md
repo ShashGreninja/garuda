@@ -1,8 +1,12 @@
-# AI Wallet setup for judges
+# AI Wallet user guide
 
 AI Wallet uses Chrome for chat and approval windows. An Ubuntu companion runs the policy engine and pipeline. Use Ubuntu 24.04 amd64, or Windows Chrome with an Ubuntu 24.04 amd64 WSL 2 distribution. Enable systemd inside WSL before installing the companion.
 
-Share the extension folder, companion archive, and checksums in the private judging channel. Keep the submission private until the results are announced.
+Share the extension folder, companion archive, and checksums through the private submission channel. Keep the submission private until the results are announced.
+
+## Match the files before installing
+
+Use the unpacked extension ZIP, companion archive, and checksum file with the same version and commit in their names. In Ubuntu or WSL, run `sha256sum -c *-SHA256SUMS` from a folder containing those three files for one build. After extracting the companion, its `BUILD` file lists the version, full commit, and expected Chrome extension ID. Compare that ID with the one shown on the extension card in `chrome://extensions`.
 
 ## Install and upgrade
 
@@ -18,13 +22,13 @@ The wallet supports pinned test networks only. Use the terminal wallet for exter
 
 - If Chrome cannot reach the wallet, check `systemctl status policy-engine.service` in Ubuntu and reopen the side panel. In WSL, check that Windows Chrome is running under the same Windows user who installed the companion. Re-run the companion installer if Chrome lost its native host registration.
 - If remote chain traffic fails with Chain Tor enabled, start the local Tor SOCKS service. Turning Chain Tor off requires the policy password and exposes your direct connection to the RPC and indexer. Model Tor is separately controlled in Settings.
-- A judge package without the classifier can run wallet controls and regular chat. Document and web content must pass the classifier before the wallet can use them. Web reading also requires the pinned Headless Shell and its Ubuntu libraries.
+- Wallet controls and regular chat work without the classifier. Document and web content must pass the classifier before the wallet can use them. Web reading also requires the pinned Headless Shell and its Ubuntu libraries.
 - For zkAPI, select Sepolia or Anvil, then open setup in a supported Linux desktop terminal or use the Ubuntu terminal wallet. Keep the setup terminal open for first funding. If the client disconnects, reconnect and check status before requesting another funding quote. Review a new quote when fees change or the quote expires. Check status and use the recovery menu for an interrupted or reserved operation.
 - To remove the companion, run `bash companion.sh uninstall` from the extracted package. Remove the extension separately in Chrome. The companion uninstall keeps engine wallets, history, and model settings for reinstall. Export conversation history you need before removing the extension. Chrome manages the extension's local storage.
 
 ## Build and rehearse the private demo
 
-From a committed checkout on Ubuntu 24.04 amd64, run `bash scripts/package-extension.sh --judge`. The unpacked ZIP preserves the manifest key that Chrome uses to assign the extension ID. The companion contains native binaries, the pipeline, its dependency lockfile, and Playwright's pinned Headless Shell. The filenames and companion build record identify the source commit. To include the classifier, set `EF_RELEASE_CLASSIFIER_DIR` to the absolute path of an authorized copy of the pinned snapshot before building.
+From a committed checkout on Ubuntu 24.04 amd64, run `bash scripts/package-extension.sh --unpacked`. The extension ZIP preserves the manifest key that Chrome uses to assign the extension ID. The companion contains native binaries, the pipeline, its dependency lockfile, and Playwright's pinned Headless Shell. The filenames and companion build record identify the source commit. To include the classifier, set `EF_RELEASE_CLASSIFIER_DIR` to the absolute path of an authorized copy of the pinned snapshot before building.
 
 Rehearse on isolated Anvil. For a fresh service install, start `anvil --silent`, set `POLICY_NETWORK=anvil` and `POLICY_RPC_URL=http://127.0.0.1:8545` in `/etc/policy-engine/env`, and restart `policy-engine.service`. Use a fresh test-only wallet and fund its public address on that Anvil instance. In Chrome, open the side panel, confirm the native host is connected, review and decline a test payment, then approve a separate test payment and check Activity.
 
