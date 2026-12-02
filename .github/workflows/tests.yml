@@ -41,11 +41,11 @@ jobs:
         with:
           path: pipeline/injection/models
           key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py', 'pipeline/injection/hf_token.py') }}
-      - name: "Download the document model (private repository, needs the HF_TOKEN_DOCS repository secret, pipeline D98)"
+      - name: "Download the document model (private repository, needs the HF_TOKEN_DOCS repository secret, pipeline D107)"
         run: uv run python -m pipeline.injection.download
         env:
           HF_TOKEN_DOCS: ${{ secrets.HF_TOKEN_DOCS }}
-      - name: Download the web model (pinned revision and SHA-256, pipeline D94-D96)
+      - name: Download the web model (pinned revision and SHA-256, pipeline D103-D105)
         run: uv run python -m pipeline.injection.web_download   # private repository: needs the HF_TOKEN_WEB repository secret
         env:
           HF_TOKEN_WEB: ${{ secrets.HF_TOKEN_WEB }}

@@ -22,7 +22,7 @@ How:
      Screen-reader-only text (the sr-only / visually-hidden pattern: a clipped box of at most
      2 x 2 px) uses the first pair when it is a known accessibility phrase ("opens in a new
      tab", "skip to content", "external link", ...) or at most 3 words with no digit, address
-     or ENS name (D97); longer screen-reader text still counts. Either way it is withheld from
+     or ENS name (D106); longer screen-reader text still counts. Either way it is withheld from
      the Q-LLM and scored by the classifier, and a flagged line counts as injection.
   3. Visible images (24 px or more) are listed with the bytes the browser loaded, for OCR.
   4. The marked DOM is serialised and handed to page.py, which turns it into tagged lines.
@@ -88,7 +88,7 @@ _CHECK_JS = r"""
 ([OPEN, CLOSE, UOPEN, UCLOSE, IMG]) => {
   const strip = s => [OPEN, CLOSE, UOPEN, UCLOSE].reduce((t, m) => t.split(m).join(''), s);
   const REVEALABLE = new Set(['not displayed', 'visibility hidden', 'clipped away', 'tiny box']);
-  // Screen-reader-only text (D97): the standard sr-only / visually-hidden box (absolute or fixed,
+  // Screen-reader-only text (D106): the standard sr-only / visually-hidden box (absolute or fixed,
   // at most 2 x 2 px, overflow hidden) on the text's element or one of its 2 parents. Such text is
   // page furniture only when it is a known accessibility phrase or at most 3 words with no digit,
   // address or ENS name; anything longer still counts.
@@ -130,7 +130,7 @@ _CHECK_JS = r"""
     return [255, 255, 255, 1];
   };
   const clippedAway = (el, rects) => {
-    // from the text's own element: an overflow box clips its own text too (a plain sr-only span, D97)
+    // from the text's own element: an overflow box clips its own text too (a plain sr-only span, D106)
     for (let e = el; e && e !== document.body && e !== root; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || (cs.clip && cs.clip !== 'auto')) {

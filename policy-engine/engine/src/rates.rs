@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use crate::batch::mandate::fmt_day;
 use crate::cast;
 use crate::input::{eth, fmt_units};
-use crate::tokens::{self, Status, Token, Venue};
+use crate::tokens::{self, Token, Venue};
 use crate::types::Network;
 
 /// Uniswap V3 fee tiers, in hundredths of a basis point (500 = 0.05%).
@@ -49,12 +49,14 @@ const RATE_DECIMALS: usize = 18;
 /// Why a rate wasn't produced. The daemon maps each to its result code.
 #[derive(Debug, PartialEq)]
 pub enum RateError {
-    /// `unsupported`: an unpinned or disabled asset, or a network without rates.
+    /// `unsupported`: an unpinned asset or a network without rates.
     Unsupported(String),
     /// `bad_request`: a request that can't be quoted as written.
     BadRequest(String),
-    /// `refused`: no usable pool, a skewed pool, an RPC failure, or a stale quote.
+    /// `refused`: no usable pool, an RPC failure, or a stale quote.
     Refused(String),
+    /// `refused`: the pools disagree, with individual quotes for display.
+    Disagreement { message: String, data: Value },
 }
 
 impl RateError {
@@ -62,14 +64,24 @@ impl RateError {
         match self {
             Self::Unsupported(_) => "unsupported",
             Self::BadRequest(_) => "bad_request",
-            Self::Refused(_) => "refused",
+            Self::Refused(_) | Self::Disagreement { .. } => "refused",
+        }
+    }
+
+    pub fn into_data(self) -> Value {
+        match self {
+            Self::Disagreement { data, .. } => data,
+            _ => json!({"intent": "rate"}),
         }
     }
 }
 
 impl std::fmt::Display for RateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Unsupported(m) | Self::BadRequest(m) | Self::Refused(m)) = self;
+        let (Self::Unsupported(m)
+        | Self::BadRequest(m)
+        | Self::Refused(m)
+        | Self::Disagreement { message: m, .. }) = self;
         f.write_str(m)
     }
 }
@@ -231,7 +243,13 @@ fn pct(bps: u64) -> String {
 }
 
 /// The most liquid tier, unless another liquid tier's output is too far from it.
-fn choose(mut found: Vec<Tier>, pair: &str) -> Result<Tier, RateError> {
+fn choose(
+    mut found: Vec<Tier>,
+    base: &Token,
+    quote: &Token,
+    amount_in: U256,
+) -> Result<Tier, RateError> {
+    let pair = format!("{}/{}", base.symbol, quote.symbol);
     found.sort_by(|x, y| y.liquidity.cmp(&x.liquidity).then(x.fee.cmp(&y.fee)));
     let Some(&best) = found.first() else {
         return Err(RateError::Refused(format!(
@@ -247,15 +265,33 @@ fn choose(mut found: Vec<Tier>, pair: &str) -> Result<Tier, RateError> {
         let bps = (U512::from(diff) * U512::from(10_000u32) / U512::from(best.out))
             .saturating_to::<u64>();
         if bps > MAX_TIER_SPREAD_BPS {
-            return Err(RateError::Refused(format!(
-                "the {pair} pools disagree: the {} tier quotes {} and the {} tier {} ({} apart, over the {} allowed), so the price can't be trusted",
-                pct(u64::from(best.fee) / 100),
-                best.out,
-                pct(u64::from(t.fee) / 100),
-                t.out,
+            let message = format!(
+                "The {pair} pools disagree by {} ({} and {} fee tiers), above the {} limit. The price can't be trusted.",
                 pct(bps),
-                pct(MAX_TIER_SPREAD_BPS),
-            )));
+                pct(u64::from(best.fee) / 100),
+                pct(u64::from(t.fee) / 100),
+                pct(MAX_TIER_SPREAD_BPS)
+            );
+            let pool_quotes: Vec<_> = found
+                .iter()
+                .map(|pool| {
+                    json!({
+                        "fee_tier": pool.fee,
+                        "amount_out": fmt_units(pool.out, usize::from(quote.decimals)),
+                        "effective_rate": effective_rate(amount_in, base.decimals, pool.out, quote.decimals).ok(),
+                    })
+                })
+                .collect();
+            return Err(RateError::Disagreement {
+                message,
+                data: json!({
+                    "intent": "rate",
+                    "base": base.symbol,
+                    "quote": quote.symbol,
+                    "amount_in": fmt_units(amount_in, usize::from(base.decimals)),
+                    "pool_quotes": pool_quotes,
+                }),
+            });
         }
     }
     Ok(best)
@@ -304,17 +340,13 @@ fn parse_amount(s: &str, token: &Token) -> Result<U256, RateError> {
 
 /// The token for `symbol`, or why rates for it are unsupported.
 fn lookup<'v>(venue: &'v Venue, symbol: &str) -> Result<&'v Token, RateError> {
-    let token = venue.token(symbol).ok_or_else(|| {
+    venue.token(symbol).ok_or_else(|| {
         RateError::Unsupported(format!(
             "{symbol} isn't a pinned asset on {}; rates cover {}",
             venue.network,
             venue.symbols()
         ))
-    })?;
-    match token.status {
-        Status::Enabled => Ok(token),
-        Status::Disabled(why) => Err(RateError::Unsupported(format!("no {symbol} rate: {why}"))),
-    }
+    })
 }
 
 type Key = (u64, &'static str, &'static str, U256);
@@ -406,7 +438,7 @@ fn quote_with(
     let pair = format!("{}/{}", b.symbol, q.symbol);
     let found = tiers(chain, b.address, q.address, amount_in)
         .map_err(|e| RateError::Refused(format!("reading the {pair} pools failed: {e:#}")))?;
-    let won = choose(found, &pair)?;
+    let won = choose(found, b, q, amount_in)?;
     let rate = Rate {
         base: b.symbol,
         quote: q.symbol,
@@ -582,8 +614,9 @@ mod tests {
         assert_eq!(j["fetched_at"], "1970-01-01T00:01:40Z");
     }
 
+    // regression: policy engine D183
     #[test]
-    fn a_skewed_tier_refuses_the_quote() {
+    fn a_skewed_usdt_tier_refuses_the_quote() {
         // The measured USDT/WETH quotes for 0.01 ETH: 905 to 19,832 USDT.
         let chain = Fake::new(vec![
             (100, Some((499_999_449, Some(904_507_463)))),
@@ -591,12 +624,37 @@ mod tests {
             (3_000, Some((73_673_791, Some(17_104_498_692)))),
             (10_000, Some((72_569_668, Some(19_832_332_141)))),
         ]);
-        let e = run(&chain, &Cache::default(), ("ETH", "USDC", None), true, 1).unwrap_err();
+        let e = run(&chain, &Cache::default(), ("ETH", "USDT", None), false, 1).unwrap_err();
         assert!(
-            matches!(&e, RateError::Refused(m) if m.contains("disagree")),
+            matches!(&e, RateError::Disagreement { message, .. } if message.contains("disagree")),
             "{e}"
         );
         assert_eq!(e.code(), "refused");
+        let data = e.into_data();
+        assert_eq!(data["amount_in"], "0.01");
+        assert_eq!(data["pool_quotes"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            data["pool_quotes"][0],
+            json!({"fee_tier": 100, "amount_out": "904.507463", "effective_rate": "90450.7463"})
+        );
+        assert!(data.get("effective_rate").is_none());
+    }
+
+    // regression: policy engine D183
+    #[test]
+    fn consistent_usdt_pools_quote_both_directions() {
+        let chain = Fake::new(vec![
+            (100, Some((100, Some(9_980_000)))),
+            (500, Some((200, Some(9_950_000)))),
+            (3_000, NO_POOL),
+            (10_000, NO_POOL),
+        ]);
+        for (base, quote) in [("USDT", "USDC"), ("USDC", "USDT")] {
+            let rate = run(&chain, &Cache::default(), (base, quote, None), false, 1).unwrap();
+            assert_eq!((rate.base, rate.quote), (base, quote));
+            assert_eq!(rate.json()["amount_in"], "10");
+            assert_eq!(rate.json()["amount_out"], "9.95");
+        }
     }
 
     #[test]
@@ -635,10 +693,6 @@ mod tests {
     fn unsupported_and_bad_requests() {
         let chain = healthy();
         let cache = Cache::default();
-        let e = run(&chain, &cache, ("ETH", "USDT", None), false, 1).unwrap_err();
-        assert!(
-            matches!(&e, RateError::Unsupported(m) if m.contains("USDT") && m.contains("mispriced"))
-        );
         let e = run(&chain, &cache, ("DAI", "USDC", None), false, 1).unwrap_err();
         assert!(matches!(&e, RateError::Unsupported(m) if m.contains("ETH, USDC, USDT")));
         let e = run(&chain, &cache, ("ETH", "ETH", None), false, 1).unwrap_err();
@@ -763,11 +817,34 @@ mod tests {
         assert_eq!(back.amount_in, U256::from(10_000_000u64));
         assert_eq!(back.json()["amount_in"], "10");
         println!("{}\n{}", r.json(), back.json());
-        // USDT is unsupported without touching the chain.
-        assert_eq!(
-            quote(&net, "ETH", "USDT", None, false).unwrap_err().code(),
-            "unsupported"
-        );
+    }
+
+    #[test]
+    #[ignore = "uses the Sepolia RPC and the pinned Uniswap V3 contracts"]
+    fn sepolia_live_usdt() {
+        let net = cast::network("sepolia").unwrap();
+        for (base, target) in [
+            ("ETH", "USDT"),
+            ("USDT", "ETH"),
+            ("USDC", "USDT"),
+            ("USDT", "USDC"),
+        ] {
+            match quote(&net, base, target, None, false) {
+                Ok(rate) => {
+                    assert_eq!(
+                        (rate.base, rate.quote, rate.chain_id),
+                        (base, target, 11_155_111)
+                    );
+                    assert!(rate.amount_out > U256::ZERO);
+                    println!("{}", rate.json());
+                }
+                Err(RateError::Disagreement { message, data }) => println!("{message}\n{data}"),
+                Err(RateError::Refused(reason)) if reason.contains("no pool with liquidity") => {
+                    println!("{reason}");
+                }
+                Err(e) => panic!("{base}/{target}: {e}"),
+            }
+        }
     }
 
     #[test]

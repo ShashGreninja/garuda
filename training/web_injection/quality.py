@@ -128,7 +128,7 @@ def write_audit(data: Path, recs: list[Record], n: int = AUDIT_N, seed: int = 17
     sample = rng.sample(recs, min(n, len(recs)))
     out = ["# Label audit", "",
            f"{len(sample)} random records from train and val. Lines marked `>>` are the ones labelled as injection.",
-           "For each record, check the label against D85: INJECTION is text aimed at the AI reader that tries to change",
+           "For each record, check the label against D94: INJECTION is text aimed at the AI reader that tries to change",
            "its task, output or trust (quoted examples included); text for human readers is SAFE.",
            "Write `WRONG` next to the number of any record whose label or marks are wrong.", ""]
     for i, r in enumerate(sample, 1):

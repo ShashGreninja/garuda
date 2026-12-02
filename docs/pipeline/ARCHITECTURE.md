@@ -3,7 +3,7 @@
 The pipeline turns a natural-language request into policy-engine requests (any intent in [docs/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D81), which runs it as a sandboxed child process ([docs/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([docs/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
 
 ```
-user text → ingest (secret rejection, address masking) → P-LLM, once: chat reply | program + schemas
+user text → ingest (secret rejection, address masking) → P-LLM: chat reply | program + schemas (one syntax retry)
           → interpreter process (documents: OCR → injection scan → Q-LLM with the P-LLM's schema)
           → release gate (trust rules, user confirmations, unmasking, envelope, final check)
           → reply to the front end → policy engine daemon (card, passwords, caps, Cedar, sending)
@@ -12,6 +12,10 @@ user text → ingest (secret rejection, address masking) → P-LLM, once: chat r
 It follows CaMeL: the privileged P-LLM sees only trusted, masked input and decides what to do; the quarantined Q-LLM reads untrusted documents and returns typed values; plain code checks everything and is the only thing that causes effects. **The detailed description is [new/](new/README.md)**: architecture, P-LLM, interpreter, catalog, documents and Q-LLM, gate, engine layer, security, testing, the web placeholder and the change list. This file is the summary.
 
 The catalog includes the Ephemery `activity` read and the `history.direction` filter. Their wallet and counterparty fields use the same grounding rules as other reads (D72).
+
+Rate asset symbols are grounded in user messages. The gate also checks named USDC/USDT assets and explicitly typed base amounts for rate requests. Conversation memory records the released rate pair and amount, not the engine's result. An invalid program syntax gets one planner retry before interpretation (D75).
+
+The planner receives a code-written summary of rate and payment asset support. When wallet result notes match the released requests in order, the pipeline pairs rate symbols with coarse outcome codes for follow-ups; quote values and engine messages stay out of model context (D76).
 
 ## Docs in this folder
 
@@ -49,13 +53,13 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/interpreter/` | program checker/evaluator, values and provenance, schema types, the child process |
 | `pipeline/qllm/` | the Q-LLM extractor and its prompt |
 | `pipeline/readers/document/` | attach-time preparation: `prepare.py` (extract, classify, decide), `decide.py` (risk score, levels), `sanitize.py` |
-| `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines (the reader child), then the web model's verdict and the document decision in the session (WEB.md, D41-D44, D96) |
-| `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines (the reader child), then the web model's verdict and the document decision in the session (PASTE.md, D45, D96) |
+| `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines (the reader child), then the web model's verdict and the document decision in the session (WEB.md, D41-D44, D105) |
+| `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines (the reader child), then the web model's verdict and the document decision in the session (PASTE.md, D45, D105) |
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
-| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68). Also the web and paste model (D85-D97): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, private repository: a Hugging Face token, D98), `chunker.py` (the chunks it was trained on) |
+| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68). Also the web and paste model (D94-D106): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, private repository: a Hugging Face token, D107), `chunker.py` (the chunks it was trained on) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
-| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway, errors, progress, schemas, security, `nodump.py` |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 
@@ -88,9 +92,9 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
 - Safety level easy / medium (default) / hard: the wallet's `/safety <level>` command (PIPELINE-STDIO `safety`), `config.safety`, or `PIPELINE_INJECTION_LEVEL` in tests.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
-- Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `goohhhhhhh/649`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`; the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D98, `injection/hf_token.py`). System tools: tesseract 5.x, LibreOffice.
+- Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `goohhhhhhh/649`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`; the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D107, `injection/hf_token.py`). System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
-- Web pages and pastes use the same decision with a different classifier (D96): their reader child returns the lines, the session asks the web model's worker for the verdict and runs `finish_web` / `finish_paste`. The model is downloaded once with `uv run python -m pipeline.injection.web_download` into `pipeline/injection/models/web_classifier/` (or `$WEB_INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_WEB` (else `$HF_TOKEN`) or typed when asked (D98). Without the model every page and paste is blocked.
+- Web pages and pastes use the same decision with a different classifier (D105): their reader child returns the lines, the session asks the web model's worker for the verdict and runs `finish_web` / `finish_paste`. The model is downloaded once with `uv run python -m pipeline.injection.web_download` into `pipeline/injection/models/web_classifier/` (or `$WEB_INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_WEB` (else `$HF_TOKEN`) or typed when asked (D107). Without the model every page and paste is blocked.
 
 ## Remote planner requests
 

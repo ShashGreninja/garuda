@@ -30,7 +30,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | PL-READ | Document, paste and web readers, OCR, injection classifier | `pipeline/readers/`, `pipeline/ocr/`, `pipeline/injection/` |
 | PL-SERVE | Wallet ↔ pipeline stdio protocol | `pipeline/serve.py`, `pipeline/engine/` |
 | PL-DEV | Flowtrace dev tooling | `pipeline/devtools/` |
-| PL-TRAIN | Web injection model training: dataset, training, calibration, export (offline, not in the product; pipeline D85-D97) | `training/web_injection/` |
+| PL-TRAIN | Web injection model training: dataset, training, calibration, export (offline, not in the product; pipeline D94-D106) | `training/web_injection/` |
 | PE-PROTO | Socket messages, the SQL checks | `policy-engine/proto/` |
 | PE-INPUT | Parsing and validating pipeline output | `engine/src/input/` |
 | PE-RESOLVE | Names to addresses, ENS, the directory | `resolve.rs`, `ens.rs`, `store.rs` |

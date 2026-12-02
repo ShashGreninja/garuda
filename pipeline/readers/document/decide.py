@@ -103,7 +103,7 @@ def _ratio(x: float, limit: float) -> float:
 
 def risk(sig: Signals, lim: Limits, m_cutoff: float = M_THRESHOLD) -> tuple[float, dict]:
     """`m_cutoff`: where the M term fires. 0.4 for the document classifier; the web model brings its
-    own calibrated cutoff (calibration.json, D85). The term keeps its name for the report and traces."""
+    own calibrated cutoff (calibration.json, D94). The term keeps its name for the report and traces."""
     terms = {
         "I/I_max": _ratio(sig.I, lim.i_max),
         "r/r_max": _ratio(sig.r, lim.r_max),

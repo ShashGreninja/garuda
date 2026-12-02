@@ -435,7 +435,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="training.web_injection.assemble")
     ap.add_argument("--out", type=Path, default=DATA / "dataset" / "v0")
     ap.add_argument("--template-share", type=float, default=0.10,
-                    help="template data as a share of train attacks (0.10: the probes' choice, D90)")
+                    help="template data as a share of train attacks (0.10: the probes' choice, D99)")
     ap.add_argument("--pages", type=Path, nargs="*", help="page files (default: CC, live, templates)")
     args = ap.parse_args(argv)
     print(json.dumps(assemble(args.out, args.template_share, page_files=args.pages), indent=1))

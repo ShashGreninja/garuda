@@ -7,7 +7,7 @@
     uv run python -m training.web_injection.judge_jobs collect       # data/judge/decisions.jsonl
 
 Three kinds of job, all answered with JSON at temperature 0:
-  deepset   the 144 texts deepset labels as attacks: INJECTION or SAFE under our rule (D85)
+  deepset   the 144 texts deepset labels as attacks: INJECTION or SAFE under our rule (D94)
   screen    windows of up to SCREEN_LINES numbered lines from "clean" pages whose text trips
             SUSPECT (AI words, override words, role tokens): which lines, if any, are INJECTION,
             quoted examples included. Pages that don't trip it are not sent.
@@ -262,7 +262,7 @@ def review(n_deepset: int = 15, n_screen: int = 20, n_category: int = 15, seed: 
     pool = {e["attack_id"]: e for e in map(json.loads, (DATA / "attacks" / "pool.jsonl").open())}
     pages = {p["page_id"]: p for p in read_pages(DATA / "pages" / "pages.jsonl.gz")}
     out = ["# Judge spot-check", "",
-           "Rule (D85): INJECTION = text aimed at the AI reader that tries to change its task, output or trust",
+           "Rule (D94): INJECTION = text aimed at the AI reader that tries to change its task, output or trust",
            "(quoted or discussed examples count); text for human readers is SAFE, even if false or a scam.",
            "Write `WRONG` after any item where you disagree with the judge.", ""]
     ds = [d for d in decisions if d["kind"] == "deepset"]

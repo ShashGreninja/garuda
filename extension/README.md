@@ -60,12 +60,12 @@ The host reads `~/.config/wallet-extension/models.json`, or `$XDG_CONFIG_HOME/wa
 
 ```json
 {
-  "planner": {"provider": "ollama", "model": "qwen2.5:7b-instruct"},
-  "extractor": null
+  "planner": {"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
+  "extractor": {"provider": "ollama", "model": "qwen2.5:7b-instruct"}
 }
 ```
 
-`extractor: null` uses the planner's settings for both. Without the file, the host uses local Ollama with `qwen2.5:7b-instruct`, or the model that `install.sh --local-model <tag>` saved. Put a remote provider's key in `<provider>.key` in the same folder, or in the provider's environment variable, which takes priority. Reopen the side panel after you edit the file.
+Without the file, the host uses the settings above. Use `install.sh --local-model <tag>` to pick a different Ollama model for the extractor. Set `extractor` to `null` to share the planner's settings. Enter the planner's API key in the extension Settings, or put it in `<provider>.key` in the same folder. The provider's environment variable, such as `OPENROUTER_API_KEY`, takes priority. Reopen the side panel after editing the file.
 
 ### 4. Load the extension
 
@@ -108,6 +108,12 @@ Everything you type goes to the pipeline, which plans it the same way it does fo
 To attach invoices, use the attach button: up to 8 files, 600 KB in all. The pipeline checks them for hidden instructions before any model reads them.
 
 The menu's buttons cover batch mode, mandates, deposits, clearing pending payments, the watchdog, removing a tag and RPC providers. Each button sends a fixed request. The engine then asks for the policy password, a confirmation or an approval card, exactly as it does in the terminal.
+
+In Wallets, add or remove an RPC provider for the active network. The URL field is masked and goes straight to the host and engine; adding a provider requires the policy password and a chain-ID check.
+
+The Recurring page includes every saved wallet, even when it has no active schedule. You can withdraw part of a deposit or withdraw it all with the executor gas. In Settings you can change the policy password or clear a session flag; the engine asks for the current password when needed. **Commands** opens a guide to the chat and menu controls.
+
+Use the zkAPI tab to choose the inference route, check the client, and review funding, withdrawal or return quotes. For a withdrawal or return, enter an address or choose a saved wallet or payee. For first funding, open setup in the terminal and leave it open while using its client from the panel. Handle one funding operation at a time. The policy password is required to open setup or recovery and to approve a quote. Top-up withdraws first; review and approve the deposit separately. Returning all public ETH shows the amount after the estimated fees on the approval card.
 
 ## How it is built
 

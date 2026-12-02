@@ -110,6 +110,31 @@ def typed_ens(value: str, texts: list[str]) -> bool:
     return bool(v) and any(pat.search(t.lower()) for t in texts)
 
 
+def _check_rate_request(requests: list[dict], texts: list[str]) -> None:
+    """Catch rate substitutions and dropped explicit amounts before release."""
+    rates = [r for r in requests if r.get("intent") == "rate"]
+    if not rates or not texts:
+        return
+    latest = texts[-1]
+    symbols = lambda text: set(re.findall(r"\b(?:USDT|USDC)\b", text.upper()))
+    named = symbols(latest)
+    correction = re.search(r"\b(?:asked for|wanted|meant)\s+(USDT|USDC)\b", latest, re.I)
+    if correction:
+        named = {correction.group(1).upper()}
+    if re.search(r"\bboth\b", latest, re.I) and not named:
+        named = next((found for text in reversed(texts[:-1]) if len(found := symbols(text)) >= 2), set())
+    used = {str(r.get(k, "")).upper() for r in rates for k in ("base", "quote")}
+    if not named <= used:
+        raise PipelineError("E_PLAN_REJECTED", detail="the rate request omitted an asset you named; please specify the pair again")
+    for rate in rates:
+        base = str(rate.get("base", ""))
+        match = re.search(rf"\b(\d+(?:\.\d+)?)\s+{re.escape(base)}\b", latest, re.I)
+        if match and "amount" not in rate:
+            rate["amount"] = match.group(1)
+        elif match and Decimal(str(rate["amount"])) != Decimal(match.group(1)):
+            raise PipelineError("E_PLAN_REJECTED", detail="the rate request did not preserve your specified amount; please try again")
+
+
 class Gate:
     def __init__(self, ui: UI):
         self.ui = ui
@@ -132,6 +157,7 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
+        _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)

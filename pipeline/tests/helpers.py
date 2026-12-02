@@ -80,7 +80,7 @@ def prepare_offline(path, level, scorer=keyword_scorer):
 
 
 class KeywordWorker:
-    """Stands in for the web model's worker (D96): the keyword scorer through the document
+    """Stands in for the web model's worker (D105): the keyword scorer through the document
     classifier's chunking, as a WebVerdict with the document model's M cutoff (0.4)."""
 
     def __init__(self, scorer=keyword_scorer):

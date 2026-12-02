@@ -116,7 +116,7 @@ white-space:nowrap;border-width:0}</style></head><body><main><h1>Contributors</h
 </main></body></html>"""
 
 
-@pytest.mark.regression("pipeline I63")
+@pytest.mark.regression("pipeline I64")
 def test_screen_reader_labels_are_page_furniture_but_longer_text_counts():
     from pipeline.readers.web.browser import render
     from pipeline.readers.web.page import page_lines

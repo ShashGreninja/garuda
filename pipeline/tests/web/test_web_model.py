@@ -1,4 +1,4 @@
-"""The web and paste model in the wallet (D94, D96): the worker and its client, the readers'
+"""The web and paste model in the wallet (D103, D105): the worker and its client, the readers'
 lines, the session asking the worker, the pinned download, and a tiny real ONNX model."""
 from __future__ import annotations
 
@@ -163,7 +163,7 @@ def test_paste_lines_cross_the_pipe_and_finish_with_a_verdict():
     assert clean["signals"]["Ic"] == 0                                            # no "ignore" in it
 
 
-@pytest.mark.regression("pipeline D96")         # pastes reached the model unfolded, unlike its training data
+@pytest.mark.regression("pipeline D105")         # pastes reached the model unfolded, unlike its training data
 def test_paste_lines_fold_lookalike_letters_for_the_model_only():
     payload = paste_lines("pay аlice 0.1 eth\nthanks", "$paste1")                # Cyrillic а
     assert payload["classifier_input"][0] == "pay alice 0.1 eth"

@@ -8,12 +8,16 @@ The extension host reads `${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension/mod
 
 ```json
 {
-  "planner": {"provider": "ollama", "model": "qwen2.5:7b-instruct"},
+  "planner": {"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
   "extractor": {"provider": "ollama", "model": "qwen2.5:7b-instruct"}
 }
 ```
 
-`extractor: null` uses the Planner settings for both roles. The default is local Ollama with `qwen2.5:7b-instruct`. Provider credentials use the same lookup as the terminal wallet, with provider key files in the extension-specific directory and provider environment variables taking precedence. Reopen the native connection after editing the file.
+`extractor: null` uses the Planner settings for both roles. Fresh settings use OpenRouter with `meta-llama/llama-3.3-70b-instruct` for the Planner and local Ollama with `qwen2.5:7b-instruct` for the Extractor. The installer's `--local-model` option replaces the default Extractor model until model preferences are saved. Provider credentials use the same lookup as the terminal wallet, with provider key files in the extension-specific directory and provider environment variables taking precedence. The extension Settings page can update either role. The host validates these fixed operations, saves the key separately, never returns it, and starts a new pipeline peer on the next turn after a successful change.
+
+The extension saves onboarding progress, chosen wallet and appearance in profile-local extension storage. Setup offers the existing wallet, network and model, supports skipping and can be restarted from Settings. Resetting extension data starts setup again but does not remove host model configuration or engine wallets. Clearing ordinary website cookies is not an extension-data reset.
+
+Switching networks during setup uses the engine's confirmation window. The setup page shows that it is waiting and can reopen the confirmation; a declined switch leaves the current network unchanged. A panel running against an older worker or native host reports that the extension or host needs to be reloaded or updated.
 
 ## Running the host
 
@@ -26,6 +30,13 @@ In dev mode `EF_PIPELINE_DIR` can point the host to a different checkout contain
 ## UI handoff
 
 - Browser chat keeps context in a CaMeL session while that session is open. Switching chats resets the session. Stored browser transcripts stay available in the panel.
-- The host accepts a `pasted: true` flag on `user_text` for a whole pasted message. The existing panel sends a plain text turn.
-- CaMeL yes/no checks use the existing confirmation popup. The pipeline question is shown in chat, and the popup uses fixed wording. A picker response is declined until the extension supports pipeline choices. The separate engine approval card remains the path for authorizing a transaction.
+- The panel tracks typed and pasted spans across textarea edits. The host checks the segments against the submitted text before forwarding them. When origin information is missing on recall or retry, the panel treats the text as pasted.
+- Settings saves document safety and an optional local Ollama fallback in the browser profile. Changing either starts a fresh pipeline session on the next turn. A failed primary can prompt for a single use, permission for the session, or refusal.
+- Activity can inspect a transaction, the latest 20 requests and the latest 20 responses. It can download up to 1000 history rows as CSV or JSON with since, tag and payee filters. These reads return directly to the panel. Chat can request read-permission changes through the settings intent. In setgid mode reads stay open by engine design.
+- The zkAPI tab can select zkAPI inference, check components and funding status, open interactive setup or the upstream recovery menu in a desktop terminal, and start or stop the configured client. Opening either terminal requires policy-password authorization. The panel remains usable while that terminal is open (D170). Verified stale sockets do not prevent opening the terminal; live or unsafe sockets do (D168). The host can also connect to an already running Sepolia or Anvil client. Selecting zkAPI starts a new pipeline session on the next turn. Startup and inference failures surface in chat.
+- First setup uses the engine's network, which must be Sepolia or Anvil. Existing profiles must already use one of those networks (D177).
+- Deposits, whole-note withdrawals and public returns use client quotes. Destinations may be entered as addresses or selected from saved wallets and active payees (D176). A return can specify an amount or request all public ETH after fees; in either case the reviewed quote fixes the amount and destination. The approval window shows exact quoted amounts and asks for the policy password (D174). An expired quote requires another review. A reserved withdrawal can be re-quoted to its saved destination from the zkAPI tab when the client administration API is available (D166). Top-up withdraws to the funding address and shows the total for a separately approved deposit once the withdrawal completes. Status includes the public and private balances and any saved withdrawal destination.
+- CaMeL yes/no checks use the existing confirmation popup. The pipeline question is shown in chat, and the popup uses fixed wording. Record choices use the approval window and return the selected index or a cancellation to the pipeline. The separate engine approval card remains the path for authorizing a transaction.
+- Wallet controls expose provider management, the speed-up fee limit, pipeline read permissions when reported by the engine, and speed-up or cancellation by transaction hash. Provider URLs go directly to the host without a model request (D175). Settings can clear a session flag or change the policy password through the engine's approval flow (D172–D173). The host validates fixed actions and the engine handles authorization; read permissions remain subject to its access mode.
+- The Commands shortcut opens local help listing chat and menu capabilities without starting a model request.
 - The host uses the released reply's attachment handles to associate accepted documents with payments. The current release gate emits attachment mappings for top-level requests.

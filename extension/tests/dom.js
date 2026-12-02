@@ -100,4 +100,4 @@ function find(root, tag, text) {
     return root.all().find((e) => e.tagName === tag.toUpperCase() && e.textContent === text);
 }
 
-module.exports = { load, find, EXT };
+module.exports = { load, find, EXT, makeDocument };

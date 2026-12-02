@@ -10,7 +10,7 @@ What it sees (all trusted or masked):
 - the masked conversation (user messages and its own earlier replies; never a
   program's results, which go to the user only).
 
-It is called exactly once per message. Its output is validated (JSON Schema,
+It is called once per message, with one retry for invalid Python syntax. Its output is validated (JSON Schema,
 then the pydantic model below) and handed to the interpreter; it is never
 called again for that message.
 """
@@ -79,6 +79,9 @@ class PlannerContext:
     def block(self, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         lines = ["CONTEXT"]
+        lines.append("WALLET CAPABILITIES: rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
+                     "Payments and payment requests support ETH only; USDC and USDT payments are unsupported. "
+                     "A supported rate does not imply that an asset can be paid or sent.")
         if self.engine_note:
             lines.append(f"note: {self.engine_note}")
         lines.append(f"network: {self.network or 'unknown'}" + (f" (provider {self.rpc})" if self.rpc else ""))
@@ -122,6 +125,8 @@ class Planner:
         return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
+        import ast
+
         masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees])
         msgs = [*memory, HumanMessage(message)]
         result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), msgs, self.schema, masker=masker)
@@ -134,6 +139,20 @@ class Planner:
             fixed = unescape_script(out.script)
             if fixed != out.script:
                 out = out.model_copy(update={"script": fixed})
+            try:
+                ast.parse(out.script)
+            except SyntaxError:
+                # Retry syntax only, before any interpreter execution or engine result.
+                retry = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
+                    content="Your program was not valid Python syntax. Return the complete corrected JSON; preserve the user's requested assets and amounts.")]
+                result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), retry, self.schema, masker=masker)
+                try:
+                    out = PllmOutput.model_validate(result.data)
+                except ValidationError as exc:
+                    first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
+                    raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
+                if out.script:
+                    out = out.model_copy(update={"script": unescape_script(out.script)})
         return PlannerResult(out, result.model, result.backend)
 
 

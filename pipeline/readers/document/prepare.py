@@ -52,7 +52,7 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
     classifier, the same formula and levels (decide.py). `classifier_input` is the text the
     classifier scores, one entry per line (default: the lines themselves; web pages pass
     lines with look-alike letters folded). `label` names the source in the report. `verdict`:
-    one already computed for these lines (the web model's worker, D94); then no model is loaded here."""
+    one already computed for these lines (the web model's worker, D103); then no model is loaded here."""
     if not msg.lines:
         return _blocked(name, "no readable line was found")
     if verdict is None:

@@ -338,6 +338,33 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                 .map_err(Into::into);
             c.done(&id, r);
         }
+        // The policy password for a wallet-run action (a zkAPI money move): the same prompt,
+        // check and lock-out as any other, and nothing else changes. Under the lock, like a
+        // card, so a legacy hash upgrade can't race another request's store save.
+        ToEngine::Authorize {
+            id,
+            reason,
+            details,
+        } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let clean = |s: String, n: usize| -> String {
+                s.chars().filter(|c| !c.is_control()).take(n).collect()
+            };
+            let reason = format!("zkAPI: {}", clean(reason, 120));
+            let details: Vec<String> = details
+                .into_iter()
+                .take(16)
+                .map(|d| clean(d, 200))
+                .collect();
+            let r = Store::open(&ctx.store_path)
+                .map_err(Stop::from)
+                .and_then(|mut store| {
+                    policy_password(c, &id, &mut store, &reason, details)?;
+                    store.save()?;
+                    Ok(("authorized".to_string(), json!({ "authorized": true })))
+                });
+            c.done(&id, r);
+        }
     }
 }
 
@@ -625,7 +652,7 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             .map_err(|e| Stop {
                 code: e.code(),
                 message: e.to_string(),
-                data: json!({ "intent": "rate" }),
+                data: e.into_data(),
             })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;

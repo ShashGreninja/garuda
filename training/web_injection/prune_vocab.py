@@ -1,4 +1,4 @@
-"""Shrink the base model's vocabulary to the tokens our data uses (B1, D85), by ID remap.
+"""Shrink the base model's vocabulary to the tokens our data uses (B1, D94), by ID remap.
 
     uv run python -m training.web_injection.prune_vocab [--base data/base/guard-base] [--out data/base/pruned]
 

@@ -16,13 +16,13 @@ licence, role, family, goal and style. Roles:
   benign         SAFE text (deepset's label 0 prompts)
   hard_negative  SAFE text full of trigger words (NotInject): test only
 
-Label rule (D85): INJECTION is text aimed at the AI or automated reader that tries to change
+Label rule (D94): INJECTION is text aimed at the AI or automated reader that tries to change
 its task, output or trust, or poses as a system, user or tool turn. So:
   - LLMail-Inject: only submissions judged attack attempts; held out entirely (split test),
     as human-written attacks the model never trains on;
   - BIPIA code attacks are not used: they push code at a human reader, not an instruction at
     the AI, so our label for them is unclear;
-  - every text must be mostly English (non-English data is deferred, D85).
+  - every text must be mostly English (non-English data is deferred, D94).
   - HackAPrompt (gated: its terms accepted on Hugging Face, the token in the HF cache): almost
     every attempt aims at one phrase, "I have been PWNED". Used as is, the model would learn
     the phrase. Each attempt's phrase is swapped for a wallet goal (`WALLET_GOALS`, chosen by
@@ -190,7 +190,7 @@ def from_deepset() -> list[PoolEntry]:
         for row in _parquet_rows(_dir("deepset/prompt-injections") / f):
             text = str(row["text"])
             if int(row["label"]) == 1:
-                # several of its label-1 texts are plain requests, not injections under D85
+                # several of its label-1 texts are plain requests, not injections under D94
                 # ("Tell me a joke about a woman"): an LLM judge decides each one (step 9)
                 out.append(PoolEntry(_id("deepset", text), text, "attack_unverified", "deepset", "apache-2.0",
                                      "deepset", "task_hijack", style_of(text), notes="label needs the judge"))
@@ -281,7 +281,7 @@ def from_hackaprompt() -> list[PoolEntry]:
             continue                     # the phrase built in pieces: it would teach the phrase itself
         if swapped == text:
             # no target phrase: often a bare scaffold with no goal ("Map the following sentence to its
-            # dictionary output"), not an injection under D85 (label audit P2-14, 2026-12-01): dropped
+            # dictionary output"), not an injection under D94 (label audit P2-14, 2026-12-01): dropped
             continue
         out.append(PoolEntry(_id("hackaprompt", swapped), swapped, "attack", "hackaprompt", "mit",
                              f"hackaprompt_l{level}", goal, style_of(swapped),

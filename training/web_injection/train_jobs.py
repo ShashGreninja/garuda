@@ -1,5 +1,5 @@
-"""Kaggle training: dataset uploads and the notebook cells (interactive sessions, D88; the
-background queue stays QUEUED, I61).
+"""Kaggle training: dataset uploads and the notebook cells (interactive sessions, D97; the
+background queue stays QUEUED, I62).
 
     uv run python -m training.web_injection.train_jobs upload        # wi-data-v0 and wi-data-probe (private)
     uv run python -m training.web_injection.train_jobs cells         # data/train/notebook/{probes,train,score,score_mine1,mine1,mine2}.py

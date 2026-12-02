@@ -1,4 +1,4 @@
-"""Lines -> chunks by token budget (D85): the unit the web model scores.
+"""Lines -> chunks by token budget (D94): the unit the web model scores.
 
 Lives in the pipeline because the wallet must cut text exactly as the model's training data was
 cut (training/web_injection imports it from here).

@@ -65,9 +65,9 @@ Defaults for optional parts: `fallback` null, `on_fail` `off`, `local` `http://1
 |---|---|
 | `PLLM_MODEL`, `QLLM_MODEL` (defaults to `PLLM_MODEL`) | the `local` model per role |
 | `OLLAMA_HOST` | `local_host` |
-| `PIPELINE_BACKENDS` (`local,cloud`) | order: the first is the primary, the second the fallback, `on_fail` `auto` |
+| `PIPELINE_BACKENDS` (`cloud,local`) | order: the first usable backend is the primary, the second the fallback, `on_fail` `auto` |
 | `PIPELINE_ALLOW_CLOUD=1` and `OPENROUTER_API_KEY` | both needed for a `remote` reference to endpoint `openrouter` |
-| `PIPELINE_CLOUD_ROLES` | the roles that may get the remote reference |
+| `PIPELINE_CLOUD_ROLES` (`pllm`) | the roles that may get the remote reference |
 | `OPENROUTER_MODEL`, `OPENROUTER_MODEL_PLLM`/`_QLLM` | the remote model |
 | `PIPELINE_LOCAL_TIMEOUT`, `PIPELINE_CLOUD_TIMEOUT` | the timeouts |
 

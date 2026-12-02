@@ -5,7 +5,7 @@
       -> browser.render(page)      Playwright Chromium, page JS off: which text a person sees
       -> page.page_lines(...)      tagged lines (verified / unverified / ocr_only / white_text),
                                    plus the copy the model scores (look-alike letters folded)
-  in the session (D96):
+  in the session (D105):
     web model worker               verdict on the folded lines (injection/web_worker.py)
       -> finish_web(...)           prepare_message with that verdict: decide.py (same formula and
                                    levels as documents), sanitise, secret scan, the page's notes
@@ -44,7 +44,7 @@ def web_lines(url: str, *, fetch=safe_fetch, render_page=render, ocr=_ocr) -> di
     """Fetch, check in the browser and cut into tagged lines; no injection check yet.
 
     {"ok": true, "stage": "lines", "name", "message", "classifier_input", "extras"}: everything
-    finish_web needs, as plain JSON (the web model's worker scores it in another process, D94),
+    finish_web needs, as plain JSON (the web model's worker scores it in another process, D103),
     or the unavailable result."""
     host = (urlsplit(url).hostname or url).lower()
     try:

@@ -1,5 +1,5 @@
 """Child-process entry for pastes: {"text", "handle"} on stdin, one JSON line out: paste_lines'
-result (the paste's lines, no injection check; the session's web-model worker scores them, D96).
+result (the paste's lines, no injection check; the session's web-model worker scores them, D105).
 
     echo '{"text": "a\\tb\\nc\\td", "handle": "$paste1"}' | uv run python -m pipeline.readers.paste
 """

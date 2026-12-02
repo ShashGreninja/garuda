@@ -84,7 +84,7 @@ impl Launch {
     /// The command that starts the child: this binary again as a trampoline that applies
     /// Landlock and then execs `python -I -m pipeline.serve`, with a cleared environment.
     pub fn command(&self, session: &Path, ports: &[u16]) -> Result<Command> {
-        // `models`: the document classifier; `web_models`: the web and paste model (pipeline D96).
+        // `models`: the document classifier; `web_models`: the web and paste model (pipeline D105).
         let (python, install, browsers, models, web_models) = match self.mode {
             Mode::Dev => (
                 self.repo.join(".venv/bin/python"),
@@ -875,7 +875,7 @@ mod tests {
     /// Pipeline I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
     /// passes; a group-writable directory, a file of another owner or one under a
     /// world-writable directory fails.
-    // regression: pipeline I62
+    // regression: pipeline I63
     #[test]
     fn the_child_gets_both_model_folders_readable_and_named() {
         let repo = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"))
