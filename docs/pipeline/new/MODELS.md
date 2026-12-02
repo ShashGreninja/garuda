@@ -15,7 +15,7 @@ Each role has a `primary`, an optional `fallback` and `on_fail`. A model referen
 
 | Backend | Client | Where |
 |---|---|---|
-| `local` | `ChatOllama(model, base_url=local.host, temperature=0, format=grammar_schema(schema))`, `num_ctx` 16384 for each role (`QLLM_NUM_CTX`, `PLLM_NUM_CTX`) | `local.host`, loopback only |
+| `local` | `ChatOllama(model, base_url=local.host, temperature=0, format=grammar_schema(schema))`, `num_ctx` 16384 for each role (`QLLM_NUM_CTX`, `PLLM_NUM_CTX`); for the Q-LLM `reasoning=False` when the model can think (`config.ollama_thinks`, its `/api/show` capabilities), no flag otherwise (D115) | `local.host`, loopback only |
 | `remote` | `ChatOpenAI(model, api_key, base_url, temperature=0, max_retries=2)` | `remote.<endpoint>.base_url`: any OpenAI-compatible server (OpenRouter, Groq, llama.cpp, vLLM, LM Studio, a zkAPI client) |
 
 The clients sit in `models.KINDS`, a dict keyed by backend; a third kind is one entry there plus one value in `config.BACKENDS`. OpenRouter's `provider.data_collection: deny` is sent only when the endpoint host is `openrouter.ai`. An empty key is sent as a placeholder (local servers take any key).

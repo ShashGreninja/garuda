@@ -384,3 +384,31 @@ def ollama_has(host: str, model: str, timeout: float = 1.5) -> bool:
         ok = False
     OLLAMA_CACHE[key] = (now, ok)
     return ok
+
+
+def ollama_thinks(host: str, model: str, timeout: float = 1.5) -> bool:
+    """Does `model` on the Ollama server at `host` have a thinking mode?
+
+    From the model's `capabilities` in `/api/show`. False when Ollama can't say, so the caller
+    sends no `think` flag at all: some Ollama versions refuse one for a model that can't think.
+    Cached like `ollama_has`.
+    """
+    import time
+    import urllib.request
+
+    key = (host, "think:" + model)
+    now = time.monotonic()
+    hit = OLLAMA_CACHE.get(key)
+    if hit is not None and now - hit[0] < _OLLAMA_TTL:
+        return hit[1]
+    ok = False
+    try:
+        req = urllib.request.Request(host.rstrip("/") + "/api/show", data=json.dumps({"model": model}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed path
+            data = json.loads(resp.read(5_000_000) or b"{}")
+        ok = "thinking" in (data.get("capabilities") or [])
+    except Exception:  # noqa: BLE001 - not running, unknown model, bad JSON: send no flag
+        ok = False
+    OLLAMA_CACHE[key] = (now, ok)
+    return ok
