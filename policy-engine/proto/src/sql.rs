@@ -8,7 +8,7 @@
 //! SQLite sums every matching row into one row first, and `ORDER BY ... LIMIT 2` then applies
 //! to that single row, so the answer is the all-time total. The rows to sum must be chosen in
 //! a subquery. The engine refuses such a query (`query sql`, `insight`) rather than answer a
-//! different question; the wallet's pipeline rewrites the model's SQL into the subquery form
+//! different question; the wallet rewrites the model's SQL into the subquery form ([`repair`])
 //! before it sends it. This is a lexical check of the top level only: anything it can't read
 //! with confidence (a CTE, a compound SELECT, a window function, a join) is left alone.
 
@@ -342,6 +342,15 @@ pub fn text_time(sql: &str) -> Option<String> {
     Some(out)
 }
 
+/// `sql` with both mistakes fixed where the fix is known: the time comparison read as Unix
+/// seconds ([`text_time`]), then the limited rows chosen in a subquery ([`aggregate_limit`]).
+/// What the wallet sends in place of the model's SQL, so the engine answers the question the
+/// model meant; a query it can't rewrite goes as it is, for the engine to refuse.
+pub fn repair(sql: &str) -> String {
+    let sql = text_time(sql).unwrap_or_else(|| sql.to_string());
+    (aggregate_limit(&sql).and_then(|a| a.rewrite)).unwrap_or(sql)
+}
+
 /// The engine's refusal for [`text_time`].
 pub fn text_time_message(rewrite: &str) -> String {
     format!(
@@ -353,6 +362,21 @@ pub fn text_time_message(rewrite: &str) -> String {
 mod tests {
     use super::*;
 
+    // regression: D154
+    #[test]
+    fn repair_fixes_both_mistakes_and_leaves_a_good_query_alone() {
+        let q = "SELECT count(*) FROM all_transfers WHERE at >= datetime('now', '-7 days') ORDER BY at DESC LIMIT 3";
+        let r = repair(q);
+        assert!(
+            aggregate_limit(&r).is_none() && text_time(&r).is_none(),
+            "{r}"
+        );
+        assert!(r.contains("LIMIT 3) AS all_transfers"), "{r}");
+        let ok = "SELECT sum(amount_gwei) FROM all_transfers WHERE direction = 'out'";
+        assert_eq!(repair(ok), ok);
+    }
+
+    // regression: D148
     #[test]
     fn a_time_column_compared_with_text_is_read_as_unix_seconds() {
         for (q, want) in [
@@ -403,6 +427,7 @@ mod tests {
         }
     }
 
+    // regression: D148
     #[test]
     fn the_last_n_sum_is_found_and_rewritten() {
         let q = "SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM all_transfers WHERE direction = 'out' AND asset = 'ETH' AND status IN ('sent', 'confirmed') ORDER BY at DESC LIMIT 2";
@@ -430,6 +455,7 @@ mod tests {
         assert!(f.rewrite.unwrap().ends_with(") AS a"));
     }
 
+    // regression: D151
     #[test]
     fn correct_queries_are_left_alone() {
         for q in [
@@ -477,5 +503,76 @@ mod tests {
             None
         );
         assert_eq!(aggregate_limit("SELECT 'open FROM t"), None);
+    }
+
+    /// SQL-shaped input from the words and symbols the checks read, so the shapes they
+    /// rewrite come up often; plus any text at all.
+    fn sqlish() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+        let word = prop::sample::select(vec![
+            "SELECT",
+            "sum(amount_gwei)",
+            "count(*)",
+            "max(at, 1)",
+            "coalesce(",
+            ")",
+            "(",
+            ",",
+            "*",
+            "FROM",
+            "all_transfers",
+            "t",
+            "AS",
+            "s",
+            "WHERE",
+            "at",
+            "occurred_at",
+            "block_time",
+            ">=",
+            "<",
+            "=",
+            "BETWEEN",
+            "AND",
+            "datetime('now', '-7 days')",
+            "date('now')",
+            "strftime('%s', 'now')",
+            "'2026-11-01'",
+            "unixepoch('now')",
+            "ORDER",
+            "BY",
+            "DESC",
+            "LIMIT",
+            "2",
+            "GROUP",
+            "JOIN",
+            "WITH",
+            "OVER",
+            "'it''s'",
+            "\"at\"",
+            "-- c\n",
+            "/* c */",
+            ";",
+            "é",
+        ]);
+        prop_oneof![
+            prop::collection::vec(word, 0..24).prop_map(|w| w.join(" ")),
+            any::<String>(),
+        ]
+    }
+
+    proptest::proptest! {
+        /// `repair` never panics; what it sends passes both of the engine's checks, unless
+        /// it is an aggregate-and-LIMIT that has no known rewrite (the engine refuses that
+        /// one); it is a fixed point; and a query that passes both checks goes unchanged.
+        #[test]
+        fn repair_is_safe_to_send_and_idempotent(sql in sqlish()) {
+            let r = repair(&sql);
+            proptest::prop_assert_eq!(text_time(&r), None, "{}", r);
+            proptest::prop_assert!(aggregate_limit(&r).is_none_or(|a| a.rewrite.is_none()), "{}", r);
+            proptest::prop_assert_eq!(&repair(&r), &r);
+            if aggregate_limit(&sql).is_none() && text_time(&sql).is_none() {
+                proptest::prop_assert_eq!(&r, &sql);
+            }
+        }
     }
 }

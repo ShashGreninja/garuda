@@ -1,7 +1,11 @@
 """Q-LLM chunking and merging: whole lines, repeated table headers, partial records joined in code."""
+import pytest
+
 from pipeline.interpreter.schema_types import SchemaSpec
 from pipeline.qllm.extractor import Extractor, Row, chunk_lines, merge_records
 from pipeline.tests.helpers import ScriptedGateway, records
+
+pytestmark = pytest.mark.unit
 
 A = "0x8888888888888888888888888888888888888888"
 B = "0x9999999999999999999999999999999999999999"

@@ -81,7 +81,21 @@ def build(session: Session):
             upd.update({"script": out.script, "schemas": out.schemas or {}})
             session.context = ctx
         else:
-            upd["messages"] = [memory_reply("chat", out.reply or "")]
+            reply = out.reply or ""
+            # Keep capability claims in these common stablecoin questions code-written.
+            text = state["message"].lower()
+            if "usdt" in text and "usdc" in text and any(
+                word in reply.lower() for word in ("support", "rate", "quote", "payment", "transaction")
+            ):
+                if "difference" in text or "differ" in text or "compare" in text:
+                    reply = ("USDC and USDT are different stablecoins, issued by Circle and Tether respectively. "
+                             "The wallet can check Sepolia pool quotes for either token and may refuse a quote if the pools disagree. "
+                             "Payments currently support ETH only, not USDC or USDT.")
+                elif any(word in text for word in ("asked", "wanted", "meant", "instead", "gave")):
+                    reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
+                             "Payments currently support ETH only.")
+                upd["reply"] = reply
+            upd["messages"] = [memory_reply("chat", reply)]
         return upd
 
     def route(state: TurnState) -> str:
@@ -134,8 +148,14 @@ def build(session: Session):
             return fail(exc)
         session.released = rel
         intents = ", ".join(str(r.get("intent", "if")) for r in rel.requests)
+        rate_notes = []
+        for req in rel.requests:
+            if req.get("intent") == "rate":
+                amount = f" amount {req['amount']}" if req.get("amount") else " (default amount)"
+                rate_notes.append(f"{req['base']} to {req['quote']}{amount}")
+        rate_context = f" Rate requests: {'; '.join(rate_notes)}." if rate_notes else ""
         return {"released": {"requests": rel.requests, "mode": rel.mode},
-                "messages": [memory_reply("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]")]}
+                "messages": [memory_reply("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]{rate_context}")]}
 
     def after(state: TurnState) -> str:
         return END if state.get("error") else "next"

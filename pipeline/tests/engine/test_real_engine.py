@@ -22,7 +22,8 @@ from pipeline.engine.client import Done
 ROOT = Path(__file__).resolve().parents[3]
 BIN = next((p for p in (ROOT / "policy-engine/target/debug/policy-engine",
                         ROOT / "policy-engine/engine/target/debug/policy-engine") if p.is_file()), None)
-pytestmark = pytest.mark.skipif(BIN is None, reason="policy-engine binary not built")
+pytestmark = [pytest.mark.integration, pytest.mark.block("PL-CAT", "PE-PROTO"),
+              pytest.mark.skipif(BIN is None, reason="policy-engine binary not built")]
 
 
 @pytest.fixture(scope="module")

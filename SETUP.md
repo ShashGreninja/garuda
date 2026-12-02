@@ -21,7 +21,7 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 | Foundry (`cast`, `anvil`, `forge`) | Talks to the chain, runs the local test chain | Yes |
 | A C compiler (`gcc`) | Rust links with it | Yes |
 | uv | Installs the Python pipeline and Python 3.14 | For the AI part. Without it the wallet answers with its rule-based mock only. |
-| Ollama | Runs a local model | Only if you want local models. A remote OpenAI-compatible endpoint (OpenRouter by default) works too. |
+| Ollama | Runs a local model | Used by the default extractor. Install it if either role uses a local model. |
 | `tesseract`, LibreOffice Writer and Calc | Read attached PDFs, images, docx and xlsx | Only for attachments other than `.txt`, `.md` and `.csv` |
 | `acl` (`setfacl`) | Restricts the wallet binary to you | Only for the service in `setgid` mode |
 
@@ -122,6 +122,7 @@ Without the classifier the pipeline blocks every attached document (it fails clo
 
 ```sh
 cd policy-engine && cargo test --workspace && cd ..   # needs anvil and forge on PATH
+cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate workspace
 uv run pytest                                         # offline, fake models
 ```
 
@@ -171,7 +172,9 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then:
+The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
+
+The setup then:
 
 1. Creates the `policy-engine` user and the `pe-clients` group.
 2. Creates `/var/lib/policy-engine` (the engine's home: store, history, keystores), readable only by that user.
@@ -241,10 +244,10 @@ It asks for the policy password, then the keystore password, and copies the keys
 
 The first time `wallet` starts, it walks you through:
 
-1. **Models.** Pick a backend for each of the two models (the P-LLM plans, the Q-LLM reads files and pages): local Ollama (default `qwen2.5:7b-instruct`) or a remote OpenAI-compatible endpoint (OpenRouter by default, model `meta-llama/llama-3.3-70b-instruct`, with your API key). Each can have a fallback. Before a model goes remote, the wallet asks you to allow it. Saved in `~/.config/wallet/models.json` (mode `0600`; it holds your API keys).
+1. **Models.** Open Preferences with F6. The planner (P-LLM) defaults to OpenRouter with `meta-llama/llama-3.3-70b-instruct`, and the extractor (Q-LLM) defaults to Ollama with `qwen2.5:7b-instruct` for reading files and pages locally. Enter your OpenRouter key in the planner's API key row to save and use these choices. If `OPENROUTER_API_KEY` is already set, press Enter on the Planner Provider row to save the choices. You can change either provider. The wallet saves model choices in `~/.config/wallet/models.json` and a key entered in Preferences in `~/.config/wallet/openrouter.key` (both mode `0600`).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later: `/model` shows the settings, `/model ping` tests them, `/setup models` reruns the model setup and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
+Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
 
 ## 7. Where things live
 

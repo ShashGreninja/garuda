@@ -2,6 +2,7 @@ import json
 import os
 
 import pytest
+from hypothesis import given, settings as hsettings, strategies as st
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -9,9 +10,12 @@ from pipeline.core import config
 from pipeline.core import models
 from pipeline.core.config import ModelRef, RoleModels, Settings, ollama_has
 from pipeline.core.errors import PipelineError
+from pipeline.core import jsonparse
 from pipeline.core.jsonparse import extract_object
 from pipeline.core.models import ModelGateway
 from pipeline.core.security.vault import CloudMasker
+
+pytestmark = pytest.mark.unit
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["n"],
@@ -61,6 +65,33 @@ def gateway(local=None, remote=None, ask=None, **kw):
 
 def call(g, role="pllm", **kw):
     return g.invoke_json(role, "sys", [HumanMessage("hi")], SCHEMA, **kw)
+
+
+@pytest.mark.regression("pipeline D74")
+def test_planner_retries_oversized_prompt_without_losing_history_or_context():
+    from pipeline.pllm.planner import Planner, PlannerContext
+
+    error = RuntimeError()
+    error.status_code = 413
+    remote = Recorder([error, '{"kind":"chat","reply":"Hello","script":null,"schemas":null}'])
+    planner = Planner(gateway(remote=remote, primary=REMOTE, fallback=None))
+    planner.plan([HumanMessage("previous turn")], "hello", PlannerContext(network="sepolia"))
+    full, compact = remote.seen
+    assert len(compact[0]) < len(full[0])
+    assert "network: sepolia" in compact[0] and "JSON Schema" in compact[0]
+    assert compact[1:] == full[1:] == ["previous turn", "hello"]
+    assert "amount of base to quote" in compact[0] and "\nEXAMPLES\n" not in compact[0]
+
+
+@pytest.mark.regression("pipeline D74")
+def test_compact_catalog_keeps_every_field_doc():
+    from pipeline.catalog.spec import INTENTS, render
+
+    compact = render(compact=True)
+    assert len(compact) < len(render()) and "    e.g. " not in compact
+    for s in INTENTS.values():
+        for f in s.fields:
+            assert f"    {f.name}" in compact and f.doc in compact, (s.name, f.name)
 
 
 # ---- from_config -----------------------------------------------------------------
@@ -375,6 +406,7 @@ def test_default_factory_builds_both_kinds():
     assert type(groq).__name__ == "ChatOpenAI" and not groq.extra_body
 
 
+@pytest.mark.regression("pipeline D60")
 def test_local_pllm_gets_its_context_and_a_grammar_safe_schema():
     """D60: llama.cpp refuses `char{0,6000}`, and the P-LLM's prompt doesn't fit Ollama's default 4096."""
     bounded = {"type": "object", "properties": {
@@ -404,9 +436,56 @@ def test_extract_object(text, obj):
     assert extract_object(text) == obj
 
 
+JSON = st.recursive(st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False)
+                    | st.text(), lambda inner: st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=8), inner,
+                                                                                            max_size=4), max_leaves=12)
+
+
+@hsettings(max_examples=300, deadline=1000)
+@given(st.text())
+def test_property_extract_object_never_raises_on_model_text(text):
+    out = extract_object(text)
+    assert out is None or isinstance(out, dict)
+
+
+@hsettings(max_examples=200, deadline=1000)
+@given(st.dictionaries(st.text(max_size=8), JSON, max_size=5), st.text().filter(lambda t: "{" not in t), st.text())
+def test_property_extract_object_finds_a_json_object_in_any_prose(obj, before, after):
+    assert extract_object(before + json.dumps(obj) + after) == obj
+
+
+@pytest.mark.regression("pipeline I59")
+def test_extract_object_treats_too_deep_nesting_as_no_object(monkeypatch):
+    # Whether json hits RecursionError depends on the machine's stack, so force it to pin the fix.
+    def too_deep(_text):
+        raise RecursionError
+    monkeypatch.setattr(jsonparse.json, "loads", too_deep)
+    assert extract_object('{"a": 1}') is None
+    monkeypatch.undo()
+    out = extract_object('{"a":' + "[" * 100_000 + "]" * 100_000 + "}")  # never raises, parsed or not
+    assert out is None or isinstance(out, dict)
+
+
 def test_tracing_is_forced_off():
     assert os.environ.get("LANGSMITH_TRACING") == "false"
     assert "LANGSMITH_API_KEY" not in os.environ
+
+
+@pytest.mark.regression("pipeline D91")
+def test_from_env_cloud_opt_in_defaults_to_remote_planner_only(monkeypatch):
+    monkeypatch.delenv("PIPELINE_BACKENDS", raising=False)
+    monkeypatch.delenv("PIPELINE_CLOUD_ROLES", raising=False)
+    monkeypatch.setenv("PIPELINE_ALLOW_CLOUD", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+
+    settings = Settings.from_env(env_file=None)
+
+    assert settings.pllm.primary.backend == "remote"
+    assert settings.pllm.primary.endpoint == "openrouter"
+    assert settings.pllm.fallback is not None
+    assert settings.pllm.fallback.backend == "local"
+    assert settings.qllm.primary.backend == "local"
+    assert settings.qllm.fallback is None
 
 
 def test_settings_from_env(monkeypatch):

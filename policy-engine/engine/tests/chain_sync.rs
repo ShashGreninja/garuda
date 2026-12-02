@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-CHAIN, PE-HIST
+//!
 //! D147 end to end below the daemon: a JSON-RPC indexer on loopback (the real `curl` client
 //! talks to it through `POLICY_INDEXER_URL`, no token, as on the indexer's own host), a real
 //! history database, and the answers `activity`, `history` (`query log`) and `insight`

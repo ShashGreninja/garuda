@@ -138,7 +138,7 @@ failed (0/1). A payment this wallet sent is in both tables with the same tx_hash
 SPENDING, RECEIVING AND COUNTS: use the view all_transfers, which has every transfer of the user's \
 addresses once: the payments this wallet made (source 'engine') and, on Ephemery, the chain's \
 transfers this wallet didn't make (source 'chain': money received, and payments made from the same \
-address with another app). Columns: source, chain_id, wallet_name, wallet_address, direction \
+address with another app). A transfer between two of the user's wallets is there once, as 'out'. Columns: source, chain_id, wallet_name, wallet_address, direction \
 ('out' sent, 'in' received, 'self'), tx_hash, counterparty_address, counterparty_name (saved name), \
 counterparty (the saved name, else the address: name or group the other side by it), asset ('ETH' \
 or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds; NULL when the chain \
@@ -315,7 +315,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                     limit: MAX_ROWS as u32,
                     ..Default::default()
                 })?)?;
-            // Pending this long counts as stuck, watchdog on or off (D139).
+            // Pending this long counts as stuck, watchdog on or off (D142).
             let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
             for r in rows.as_array_mut().into_iter().flatten() {
                 let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
@@ -608,7 +608,7 @@ pub fn status(
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
     }
-    // Retired payees are kept (D137); the client shows them on request.
+    // Retired payees are kept (D140); the client shows them on request.
     if want("retired") {
         let retired: Vec<Value> = (data.retired.iter())
             .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
@@ -968,6 +968,7 @@ mod tests {
     }
 
     /// BUG-04 (second pentest): SQL reads request metadata only through the `user` view.
+    // regression: D107 BUG-04
     #[test]
     fn sql_never_returns_derived_meta() {
         let dir = std::env::temp_dir().join(format!("pe-query-{}-meta", std::process::id()));
@@ -1003,6 +1004,7 @@ mod tests {
     }
 
     /// BUG-07: a read that names no column is a read of the table.
+    // regression: D90 BUG-07
     #[test]
     fn count_star_reads_only_the_allowed_tables() {
         let c = conn("star");
@@ -1023,6 +1025,7 @@ mod tests {
     }
 
     /// BUG-02: no value or answer grows past its bound, however it is built.
+    // regression: D90 BUG-02
     #[test]
     fn big_values_and_answers_are_bounded() {
         let c = conn("big");

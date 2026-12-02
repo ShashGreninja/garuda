@@ -48,7 +48,7 @@ pub fn settings(c: &mut Conn, ctx: &Ctx, re: &str, action: &str) -> Outcome {
             store.data.pipeline_reads = false;
             "pipeline reads are off"
         }
-        // Clears the prompt guard's flag before its 24 hours are up (D138).
+        // Clears the prompt guard's flag before its 24 hours are up (D141).
         "unflag" => {
             if !super::guard::flagged(&ctx.db_path, crate::store::now()) {
                 return Ok(("the session isn't flagged".into(), Value::Null));
@@ -161,7 +161,7 @@ pub fn preferences(
     }
     if let Some(l) = limit {
         // Raising it lets a stuck payment's fee grow further, so it takes the password;
-        // lowering it doesn't (D139).
+        // lowering it doesn't (D142).
         lines.push(ConfigLine {
             text: format!(
                 "speed-up limit: {} ({}x the first fee) -> {} ({}x)",

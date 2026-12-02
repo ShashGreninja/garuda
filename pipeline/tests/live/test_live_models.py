@@ -27,7 +27,7 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, inprocess_runner
 from pipeline.ui import ScriptedUI
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.integration, pytest.mark.live]
 GOOD = "0x8888888888888888888888888888888888888888"
 
 
@@ -88,6 +88,12 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
     req = sent(state)[0]
     assert req["intent"] == "pay" and req["payees"] == ["alice"] and req["amounts"] == ["0.01"]
     assert req["payer"] == "savings"
+
+
+def test_incoming_chain_activity_becomes_a_read(settings, daemon):
+    state, _ = turn(settings, daemon, "show incoming chain activity on ephemery")
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    assert sent(state)[0]["intent"] == "activity"
 
 
 def test_two_requests_from_one_prompt(settings, daemon):

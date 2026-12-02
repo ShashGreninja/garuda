@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,7 +27,7 @@ use rusqlite::types::Value;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, params_from_iter,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::input::fmt_units;
 use crate::store::{LedgerEntry, Status};
@@ -49,6 +50,10 @@ const V9_VERSION: i64 = 9;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
 pub const POLICY_VERSION: &str = "cedar-1";
+
+// Several daemon threads can open a fresh history at once. Serialize the version check and
+// migrations within the daemon so they cannot both apply the same ALTER TABLE.
+static MIGRATION_LOCK: Mutex<()> = Mutex::new(());
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -453,8 +458,10 @@ CREATE INDEX IF NOT EXISTS ix_tx_hash_lower ON transactions (lower(tx_hash));
 
 /// Every transfer of the user's addresses once (D147): the engine's own payments, and the
 /// chain's transfers the engine didn't send (received, or sent from another app with the
-/// same address). A chain row is the engine's own only on the sending wallet's side: when
-/// the engine pays one of the user's wallets, the receiving wallet's `in` row stays (D150).
+/// same address). A transfer between two of the user's wallets is its sending side only: the
+/// receiving wallet's chain `in` row is left out when the sender's row (the engine's, or the
+/// chain's `out`) has the same hash, so it is neither counted twice nor read as money
+/// received. `history direction=in` still lists it (D150).
 /// A chain row without a block time has `at` NULL, so no time range counts it (D150). An
 /// engine row that never got past `pending` (or was marked `dropped` or `abandoned`) while the
 /// chain has the payment gives way to the chain row, so a payment the engine lost track of
@@ -486,14 +493,20 @@ SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_h
   FROM chain_transfers c
  WHERE NOT EXISTS (SELECT 1 FROM transactions t2 WHERE lower(t2.tx_hash) = c.tx_hash
                      AND c.direction <> 'in' AND lower(t2.payer_address) = c.wallet_address
-                     AND t2.status IN ('sent','confirmed','reverted'));
+                     AND t2.status IN ('sent','confirmed','reverted'))
+   AND NOT (c.direction = 'in'
+            AND (EXISTS (SELECT 1 FROM chain_transfers c3 WHERE c3.tx_hash = c.tx_hash
+                           AND c3.chain_id = c.chain_id AND c3.wallet_address = c.from_address)
+                 OR EXISTS (SELECT 1 FROM transactions t3 WHERE lower(t3.tx_hash) = c.tx_hash
+                              AND lower(t3.payer_address) = c.from_address)));
 "#;
 
 /// An earlier sync stored each ETH transfer twice: once from the transaction and once from
 /// its EIP-7708 `Transfer` log (emitted by `0xff…fe`), as an unknown token. The log row
 /// becomes ETH where it is the only copy (a transfer made inside a contract call) and is
 /// dropped where the ETH row exists. Part of the v10 migration, so it runs once: only a
-/// history that synced before the merge (pre-merge v8) can hold such rows.
+/// history that synced before the merge (pre-merge v8) can hold such rows. The same history
+/// may hold a token that calls itself ETH stored with asset 'ETH': it becomes 'token'.
 const NATIVE_REPAIR: &str = r#"
 UPDATE OR IGNORE chain_transfers
    SET token_address = '', asset = 'ETH', token_decimals = NULL,
@@ -504,6 +517,7 @@ UPDATE OR IGNORE chain_transfers
        END
  WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
 DELETE FROM chain_transfers WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+UPDATE chain_transfers SET asset = 'token' WHERE token_address <> '' AND upper(asset) = 'ETH';
 "#;
 
 /// How a transfer `from` → `to` touches `wallet`: `out`, `in`, `self`, or None when the
@@ -588,10 +602,13 @@ pub struct ChainFilter {
 }
 
 /// Whether the engine's own history has chain row `c`: a payment with its hash sent from
-/// the same wallet. The receiving side of a payment between the user's own wallets is not
-/// (D150). `lower(t.tx_hash)` matches `ix_tx_hash_lower`.
+/// the same wallet, that got as far as `sent` (as `all_transfers` reads it: an engine row
+/// stuck at `pending`, `dropped` or `abandoned` gives way to the chain's). The receiving side
+/// of a payment between the user's own wallets is not (D150). `lower(t.tx_hash)` matches
+/// `ix_tx_hash_lower`.
 const IN_HISTORY: &str = "EXISTS (SELECT 1 FROM transactions t WHERE lower(t.tx_hash) = c.tx_hash
-           AND c.direction <> 'in' AND lower(t.payer_address) = c.wallet_address)";
+           AND c.direction <> 'in' AND lower(t.payer_address) = c.wallet_address
+           AND t.status IN ('sent','confirmed','reverted'))";
 
 fn hex(a: Address) -> String {
     format!("{a:#x}")
@@ -819,7 +836,7 @@ pub struct NewTx<'a> {
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
 /// free of float maths.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxRow {
     pub tx_id: String,
@@ -1032,6 +1049,9 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
 impl Writer {
     /// Creates the directory and the database on first use, then runs the schema migration.
     pub fn open(path: &Path) -> Result<Writer> {
+        let _migration = MIGRATION_LOCK
+            .lock()
+            .map_err(|_| anyhow!("history migration lock poisoned"))?;
         ensure_parent(path)?;
         // Create the file with 0600 ourselves: SQLite would honour the umask (usually 022).
         OpenOptions::new()
@@ -2074,7 +2094,7 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
-    /// How many cycles of a mandate were collected or paid (D137).
+    /// How many cycles of a mandate were collected or paid (D140).
     pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 \
@@ -2618,6 +2638,31 @@ mod tests {
     use super::*;
     use crate::store::LedgerEntry;
 
+    #[test]
+    fn concurrent_first_opens_migrate_once() {
+        let path = temp_path("concurrent-migrations");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    Writer::open(&path)
+                        .map(|_| ())
+                        .map_err(|e| format!("{e:#}"))
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            schema_version(&Connection::open(&path).unwrap()).unwrap(),
+            SCHEMA_VERSION
+        );
+    }
+
     fn temp_path(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pe-storage-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -2656,6 +2701,7 @@ mod tests {
     /// base's v8 and v9 tables, and the v10 step merges the rows an older sync stored for
     /// EIP-7708 logs (token 0xff…fe): the copy of an ETH row goes, a lone log becomes the ETH
     /// row, and the view counts each once.
+    // regression: D148, D150
     #[test]
     fn a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged() {
         let path = temp_path("7708");
@@ -2782,6 +2828,7 @@ mod tests {
     /// D150: the engine paying one of the user's own wallets keeps the receiving wallet's
     /// `in` row (only the sender's copy is the engine's own); `failed` filters reverted
     /// transfers; a row without a block time is in no time range and has no `at`.
+    // regression: D150, D154
     #[test]
     fn chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times() {
         let path = temp_path("chain-sides");
@@ -2855,11 +2902,18 @@ mod tests {
                 .iter()
                 .any(|r| r.direction == "in" && r.wallet_name == "travel")
         );
-        assert!(
-            !unsynced
-                .iter()
-                .any(|r| r.tx_hash == hash.to_lowercase() && r.direction == "out")
-        );
+        // The engine's row is still pending, so (as in all_transfers) the mined chain row isn't
+        // the engine's yet; it is once the engine records the payment as sent, below.
+        let chain_out = |w: &Writer| {
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .iter()
+            .any(|r| r.tx_hash == hash.to_lowercase() && r.direction == "out")
+        };
+        assert!(chain_out(&w));
         let ins: i64 = w
             .conn
             .query_row(
@@ -2868,7 +2922,10 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(ins, 1, "the receiving wallet's row is in all_transfers");
+        assert_eq!(
+            ins, 0,
+            "a payment between the user's wallets is not money received"
+        );
         let outs: i64 = w
             .conn
             .query_row(
@@ -2897,6 +2954,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(source(&w), "engine");
+        assert!(!chain_out(&w));
 
         // Names follow the store: saved after the sync, then removed.
         let name_of_out = |w: &Writer| -> Option<String> {
@@ -2961,7 +3019,12 @@ mod tests {
                 }
             )
             .unwrap(),
-            unsynced.len() as u64
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .len() as u64
         );
         // The hash match can use the expression index.
         let plan: Vec<String> = w
@@ -3228,6 +3291,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    // regression: D65
     #[test]
     fn wal_and_shm_are_0600_in_a_shared_directory() {
         use std::os::unix::fs::PermissionsExt;
@@ -3257,6 +3321,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // regression: D65
     #[test]
     fn control_characters_never_reach_the_terminal() {
         let path = temp_path("clean");
@@ -3582,7 +3647,7 @@ mod tests {
         assert_eq!(n, 6);
     }
 
-    /// D137: a retiring payee with a short mandate waits for its last payment; one with more
+    /// D140: a retiring payee with a short mandate waits for its last payment; one with more
     /// than `RETIRE_WAIT_CYCLES` left retires after one more and its mandate is due a cancel,
     /// dropped once the mandate is cancelled.
     #[test]
@@ -3653,7 +3718,7 @@ mod tests {
         assert!(retiring_mandates(&w, 31337, alice).unwrap().is_empty());
     }
 
-    /// D138: three strikes in ten minutes flag the session for 24 hours; older strikes are
+    /// D141: three strikes in ten minutes flag the session for 24 hours; older strikes are
     /// forgotten; a flag is set once and cleared by `unflag`.
     #[test]
     fn guard_strikes_flag_the_session_for_a_day() {

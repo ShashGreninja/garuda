@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -330,7 +330,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
-        // Counted only; no prompt and no lock: a strike never waits behind a card (D138).
+        // Counted only; no prompt and no lock: a strike never waits behind a card (D141).
         ToEngine::Strike { id, why } => {
             let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
             let r = storage::Writer::open(&ctx.db_path)
@@ -345,6 +345,33 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                     (message.to_string(), json!({ "flagged": newly }))
                 })
                 .map_err(Into::into);
+            c.done(&id, r);
+        }
+        // The policy password for a wallet-run action (a zkAPI money move): the same prompt,
+        // check and lock-out as any other, and nothing else changes. Under the lock, like a
+        // card, so a legacy hash upgrade can't race another request's store save.
+        ToEngine::Authorize {
+            id,
+            reason,
+            details,
+        } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let clean = |s: String, n: usize| -> String {
+                s.chars().filter(|c| !c.is_control()).take(n).collect()
+            };
+            let reason = format!("zkAPI: {}", clean(reason, 120));
+            let details: Vec<String> = details
+                .into_iter()
+                .take(16)
+                .map(|d| clean(d, 200))
+                .collect();
+            let r = Store::open(&ctx.store_path)
+                .map_err(Stop::from)
+                .and_then(|mut store| {
+                    policy_password(c, &id, &mut store, &reason, details)?;
+                    store.save()?;
+                    Ok(("authorized".to_string(), json!({ "authorized": true })))
+                });
             c.done(&id, r);
         }
     }
@@ -561,9 +588,11 @@ fn run_parsed(
 /// transfers before a history or SQL read answers (D147), so "my last 5 transactions" includes
 /// money received and payments made outside the wallet. Best effort: a wallet synced in the
 /// last 30 s is skipped, and a failure is logged and the read answers from what is stored.
-/// After a failure the indexer isn't asked again for [`SYNC_RETRY_SECS`], so reads don't each
-/// wait out its timeout while it is down. The stored rows' names are brought up to date with
-/// the store first, whether or not the indexer is asked.
+/// The sync runs on its own thread and the read waits for it at most [`SYNC_WAIT`], so a slow
+/// indexer never holds a read for its 20 s timeouts; one sync runs at a time, and a read that
+/// finds one running answers at once. After a failure the indexer isn't asked again for
+/// [`SYNC_RETRY_SECS`]. The stored rows' names are brought up to date with the store first,
+/// whether or not the indexer is asked.
 fn refresh_chain(ctx: &Ctx) {
     let Ok(data) = store::load(&ctx.store_path) else {
         return;
@@ -580,26 +609,43 @@ fn refresh_chain(ctx: &Ctx) {
     if ctx.net.name != "ephemery"
         || data.payers.is_empty()
         || now < SYNC_FAILED_AT.load(Ordering::Relaxed) + SYNC_RETRY_SECS
+        || SYNCING.swap(true, Ordering::AcqRel)
     {
         return;
     }
-    let ix = match indexer::connect() {
-        Ok(ix) => ix,
-        Err(e) => return eprintln!("chain sync skipped: {e:#}"),
-    };
-    let wallets: Vec<_> = (data.payers.iter())
-        .map(|p| (p.name.clone(), p.address))
-        .collect();
-    if let Err(e) = activity::sync(&*ix, &ctx.net, &data, &wallets, &ctx.db_path, true) {
-        SYNC_FAILED_AT.store(now, Ordering::Relaxed);
-        eprintln!("chain sync: {e:#} (not retried for {SYNC_RETRY_SECS} s)");
-    }
+    let (net, db_path) = (ctx.net.clone(), ctx.db_path.clone());
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let wallets: Vec<_> = (data.payers.iter())
+            .map(|p| (p.name.clone(), p.address))
+            .collect();
+        // Caught so a panic can't leave SYNCING set and stop every later sync.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ix = indexer::connect().context("connecting")?;
+            activity::sync(&*ix, &net, &data, &wallets, &db_path, true)
+        }));
+        SYNCING.store(false, Ordering::Release);
+        if !matches!(r, Ok(Ok(_))) {
+            SYNC_FAILED_AT.store(now, Ordering::Relaxed);
+            let why = match r {
+                Ok(Err(e)) => format!("{e:#}"),
+                _ => "panicked".into(),
+            };
+            eprintln!("chain sync: {why} (not retried for {SYNC_RETRY_SECS} s)");
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(SYNC_WAIT);
 }
 
 /// How long `refresh_chain` leaves the indexer alone after a failed sync.
 const SYNC_RETRY_SECS: u64 = 60;
+/// How long a read waits for `refresh_chain`'s sync before answering from the stored rows.
+const SYNC_WAIT: Duration = Duration::from_secs(3);
 /// When `refresh_chain`'s last sync failed, in unix seconds.
 static SYNC_FAILED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether a `refresh_chain` sync is running.
+static SYNCING: AtomicBool = AtomicBool::new(false);
 
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
@@ -616,7 +662,7 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             .map_err(|e| Stop {
                 code: e.code(),
                 message: e.to_string(),
-                data: json!({ "intent": "rate" }),
+                data: e.into_data(),
             })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
@@ -635,6 +681,7 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             limit,
         } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            activity::on_ephemery(&ctx.net)?;
             let ix =
                 indexer::connect().map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
             activity::answer(
@@ -766,7 +813,7 @@ fn duplicate_payees(data: &store::Data, req: &DirectoryRequest) -> Result<(), St
     Ok(())
 }
 
-/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D138). The
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D141). The
 /// client decides what is a strike; the engine only counts them. A flag adds warnings in the
 /// client and changes nothing the engine decides.
 pub mod guard {
@@ -824,7 +871,7 @@ pub mod guard {
 }
 
 /// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
-/// as a retiring payee waits for them (D137).
+/// as a retiring payee waits for them (D140).
 pub fn retiring_mandates(
     history: &storage::Writer,
     chain_id: u64,
@@ -852,7 +899,7 @@ pub fn retiring_mandates(
     Ok(out)
 }
 
-/// The confirm line for a payee that retires once its mandates are done (D137).
+/// The confirm line for a payee that retires once its mandates are done (D140).
 fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
     let each: Vec<String> = live
         .iter()
@@ -979,7 +1026,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             return Err(stop("bad_request", format!("there is no tag \"{t}\"")));
         }
     }
-    // A removed payee a live mandate still pays is retiring until the mandate is done (D137).
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D140).
     for change in &req.changes {
         let crate::types::DirectoryChange::PayeeRemove { name } = change else {
             continue;

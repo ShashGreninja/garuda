@@ -223,7 +223,8 @@ pub fn id_of(m: &ToEngine) -> &str {
         | ToEngine::Sequence { id, .. }
         | ToEngine::Query { id, .. }
         | ToEngine::Answer { id, .. }
-        | ToEngine::Strike { id, .. } => id,
+        | ToEngine::Strike { id, .. }
+        | ToEngine::Authorize { id, .. } => id,
     }
 }
 
@@ -387,6 +388,7 @@ mod tests {
         );
     }
 
+    // regression: D107 BUG-02
     #[test]
     fn lines_sent_during_a_prompt_dont_extend_its_deadline() {
         let (engine, client) = UnixStream::pair().unwrap();

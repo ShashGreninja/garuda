@@ -152,7 +152,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`, `direction` (`in`, `out`, `all`; absent = `all`; D148): the `query log` filters (ENGINE-SOCKET: `since` also `30m` and `YYYY`; `status` one of `pending sent reverted confirmed abandoned dropped`). They are checked when the read runs, so an unreadable filter is `refused`, not `bad_request` | History rows, as `query log`. On Ephemery also the stored chain transfers the engine didn't send (`source: "chain"`, D147). `direction: "in"` lists money received (chain rows only); `"out"` the payments, the engine's and the chain's |
 | `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8), which includes `chain_transfers` and the view `all_transfers` (every transfer of the user's addresses once, this wallet's and other apps'; spending and counts read it; `counterparty` is the saved name, else the address, and `tag` the engine payment's tag) (D147, D148). Refused (`refused`): an aggregate with no `GROUP BY` under `ORDER BY ... LIMIT` (it would be the all-time total, not the last N rows), and a Unix-seconds column compared with text (`at >= datetime(...)`, always false); the message carries the rewrite (D148). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
 | `activity` | Live (Ephemery only, D145) | `wallets[]` (wallet names; absent = all), `direction` (`in`, `out`, `all`; absent = `all`), `counterparty` (a name or address), `unsynced` (bool: only transfers the engine's history lacks), `since` (`7d`, `24h`, `30m`, `2w` or `YYYY-MM-DD`, UTC), `limit` (default 50, at most 500) | `{network, chain_id, source, indexer, warning, wallets, rows, unsynced, requests_matched, truncated}` from the chain indexer (3.9) |
-| `rate` | Live | `base`, `quote` (required, asset symbols, not the same), `amount` (human units of `base`; absent = a fixed size: 0.01 ETH, 10 USDC) | `data`: `{base, quote, amount_in, amount_out, effective_rate, source, route, fee_tier, chain_id, fetched_at}` from Uniswap V3 on Sepolia (QuoterV2 via `cast call`), no card. `effective_rate` is `quote` per `base`, fee and price impact included (not a spot price), truncated to 18 decimals; `fetched_at` is RFC 3339 UTC. A read may come from a 15 s cache. ETH and USDC only: USDT, any other asset or another network is `unsupported` with the reason; the same asset twice or too many decimals is `bad_request`; no usable pool, pools more than 5% apart or an RPC failure is `refused` (policy engine D136) |
+| `rate` | Live | `base`, `quote` (required, asset symbols, not the same), `amount` (human units of `base`; absent = a fixed size: 0.01 ETH, 10 USDC or 10 USDT) | `data`: `{base, quote, amount_in, amount_out, effective_rate, source, route, fee_tier, chain_id, fetched_at}` from Uniswap V3 on Sepolia (QuoterV2 via `cast call`), no card. `effective_rate` is `quote` per `base`, fee and price impact included (not a spot price), truncated to 18 decimals; `fetched_at` is RFC 3339 UTC. A read may come from a 15 s cache. ETH, USDC and USDT are supported for lookup. An unpinned asset or another network is `unsupported` with the reason; the same asset twice or too many decimals is `bad_request`; no usable pool, pools more than 5% apart or an RPC failure is `refused` (policy engine D143) |
 
 **Typed commands are shortcuts, not a second door (D135).** The wallet's slash commands (`/set password`, `/allow reads`, `/batch mode B.1`, `/clear pending`, ...) skip the model and build the same intents locally. Nothing is typed-only: every change the user can type, a prompt can ask for, and the engine's own prompts (a confirm, the policy password, an `approve` card with the keystore password) are what guard it, since the engine can't tell who wrote a request. What the model never handles is secrets: passwords and keystore files are prompts the user answers, never request fields.
 
@@ -198,7 +198,7 @@ A `directory` request (named `config` before D135; the old name is refused as an
 |---|---|---|
 | `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`. With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
 | `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
-| `payee_remove` | `name` | When the payee has a cap. The payee is retired, not deleted, and is "retiring" while a live mandate still pays it (policy engine D137) |
+| `payee_remove` | `name` | When the payee has a cap. The payee is retired, not deleted, and is "retiring" while a live mandate still pays it (policy engine D140) |
 | `tag_add` | `name` | Never |
 | `tag_link` | `payee` (name or address), `tag` (existing, or added earlier in the same request) | Never. The payee's payments default to that tag on the card (3.3) |
 | `tag_unlink` | `payee` | Never |
@@ -230,9 +230,16 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | `pending` | As `query pending` |
 | `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, `tor` (D154), `speedup_limit` (D139), pipeline reads (true whenever reads answer), access mode, `password_set` |
 | `tags` | As `query tags` |
-| `payees` | `[{name, address, tag, status}]`: each saved payee with its linked tag; `status` is `active` or `retiring` (a mandate still pays it, policy engine D137) |
-| `retired` | `[{name, address, status, retired_on}]`: payees the user removed, kept so a payment to their address is flagged (D137). `status` is `retired`, `retired_on` a UTC day |
+| `payees` | `[{name, address, tag, status}]`: each saved payee with its linked tag; `status` is `active` or `retiring` (a mandate still pays it, policy engine D140) |
+| `retired` | `[{name, address, status, retired_on}]`: payees the user removed, kept so a payment to their address is flagged (D140). `status` is `retired`, `retired_on` a UTC day |
 | `requests` | `[{id, counterparty_name, counterparty_address, wallet, amount_eth, status, uri, created_at, settled_at}]`, newest first: every payment request on this network (3.6). `status` is `pending`, `paid` (as the user marked it) or `cancelled`. `payees[]` narrows it to those counterparties |
+
+When a rate is refused because pools disagree, `data` is
+`{intent: "rate", base, quote, amount_in, pool_quotes: [{fee_tier, amount_out, effective_rate}]}`
+(policy engine D184). Each entry describes an individual pool. Amounts and rates use decimal
+strings in human units, and `effective_rate` is null if it cannot be represented. The response
+has `ok: false`, a warning in `message`, and no selected rate. A sequence preserves this data
+on the refused step.
 
 ### 3.6 Field rules for `request`
 
@@ -277,7 +284,7 @@ Both are Live and both carry nothing secret: a password is always typed on the e
 | `change_password` | Asks for the current policy password (`password` prompt), then the new one (`new_password`, 4+ characters). With none set it answers `no_password`: the first one is set only outside the socket (D90) | `data: null` |
 | `allow_reads` | Asks for the policy password, whose `reason` names the change, then lets `query` and the read intents answer (D70). Already on: `ok`, nothing asked | `data: null` |
 | `deny_reads` | A `confirm` naming the change, no password; then reads are refused | `data: null` |
-| `unflag` | Clears the prompt guard's session flag before its 24 hours are up (policy engine D138): the policy password, whose `reason` names the change. Not flagged: `ok`, nothing asked | `data: null` |
+| `unflag` | Clears the prompt guard's session flag before its 24 hours are up (policy engine D141): the policy password, whose `reason` names the change. Not flagged: `ok`, nothing asked | `data: null` |
 
 A `settings` request must be alone: the engine answers `bad_request` for a `settings` step in a `sequence`, naming the change and saying to send it on its own; the pipeline's gate refuses the plan before it gets there (3, "Several requests from one prompt").
 
@@ -306,7 +313,7 @@ The resolved set, without repeats, goes on one `approve` card; on approval each 
 
 **`deposit`.** `fund` adds `deposit` and/or `gas` (ETH) to the wallet's RecurringPayer deposit and its executor's gas money; `withdraw` takes back `amount` (`"all"`: the whole deposit), with `sweep_gas` also returning the executor's gas money; `rotate` makes a new executor key, the payer signs `setExecutor`, and the old key sends its gas money to the new one (D88). Each is one `approve` card. `data`: `{contract, executor}`. No RecurringPayer: `not_found`; an executor run still being mined: `busy`; nothing to add or withdraw, or more than the deposit: `bad_request`.
 
-**`tx_control`.** `speed_up` re-signs a pending payment at its nonce with higher fees; `cancel` replaces it with a 0 ETH send to the payer at its nonce. `target` is a hash the payment went out under, or `"stuck"`: the daemon's pending payments on the active network; none is `not_found`, exactly one goes straight to its card, several are listed on a `mode` prompt (`code` the hash, `label` payee and amount, `example` how long it has waited) and the user picks one. Then an `approve` card; a `speed_up` that would raise the max fee past the saved `speedup_limit` (3.7) is `over_limit` before any card, a `cancel` never is (D139). They run on the payment's own network, active or not. `data`: `{tx_hash, first_hash}`. From chat only `"stuck"` works: a typed hash looks like a private key to the pipeline's secret scan, which drops the message (pipeline INADEQUACIES 33), so a hash target comes from the wallet's `/speed up` and `/cancel`. `clear_pending` settles what the chain can answer, then asks about each payment whose nonce is used (ENGINE-SOCKET); `data`: `{settled, cleared, left, waiting}`.
+**`tx_control`.** `speed_up` re-signs a pending payment at its nonce with higher fees; `cancel` replaces it with a 0 ETH send to the payer at its nonce. `target` is a hash the payment went out under, or `"stuck"`: the daemon's pending payments on the active network; none is `not_found`, exactly one goes straight to its card, several are listed on a `mode` prompt (`code` the hash, `label` payee and amount, `example` how long it has waited) and the user picks one. Then an `approve` card; a `speed_up` that would raise the max fee past the saved `speedup_limit` (3.7) is `over_limit` before any card, a `cancel` never is (D142). They run on the payment's own network, active or not. `data`: `{tx_hash, first_hash}`. From chat only `"stuck"` works: a typed hash looks like a private key to the pipeline's secret scan, which drops the message (pipeline INADEQUACIES 33), so a hash target comes from the wallet's `/speed up` and `/cancel`. `clear_pending` settles what the chain can answer, then asks about each payment whose nonce is used (ENGINE-SOCKET); `data`: `{settled, cleared, left, waiting}`.
 
 ### 3.9 `activity`: transfers from the chain indexer (Live, D145)
 
@@ -531,7 +538,7 @@ Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.
 |---|---|---|---|---|
 | 100 | Pipeline version | string | user | Assigned |
 | 101 | Model that planned the request | string | user | Assigned |
-| 102 | Channel: `typed`, `voice`, `extension`, ... | string | user | Assigned |
+| 102 | Channel: `typed`, `voice`, `extension`, `agent` (a script an external agent wrote over MCP, pipeline D88), ... | string | user | Assigned |
 | 103 | | | | Unassigned |
 | 104 | User's timezone (IANA name) | string | user | Assigned |
 | 105 | The prompt as the user typed it. Pasted text is an attachment and never appears here | string | user | Assigned |

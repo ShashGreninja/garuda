@@ -67,7 +67,7 @@ pub fn run(
     // After preflight, so the password popup can show the fee and a payment that can't go
     // never asks for it; before batching, so nothing is deployed without the password (D117).
     let summary = card(&ctx.net, &payer, &txs, &pres, &picks);
-    // A retiring payee is paid by name only with the policy password (D137).
+    // A retiring payee is paid by name only with the policy password (D140).
     if !retiring.is_empty() {
         policy_password_with(
             c,
@@ -133,7 +133,7 @@ pub fn run(
     // How each ENS name was resolved, engine-written (D106), before the batching notes.
     card.notes.splice(0..0, ens_lines);
     // Nonces are mined in order: say so when this payment would queue behind pending ones,
-    // whether or not the watchdog is on (D139).
+    // whether or not the watchdog is on (D142).
     if let Some(line) = queued_behind(&history, ctx.net.chain_id, &payer)? {
         card.notes.insert(0, line);
     }
@@ -258,14 +258,14 @@ fn check_files(attachments: &[Attachment]) -> Result<Vec<File<'_>>, Stop> {
 /// The resolved payments, the card's lines about them, and the retiring payees' lines.
 pub(super) type Resolved = (Vec<ResolvedTx>, Vec<String>, Vec<String>);
 
-/// The password prompt's reason when a retiring payee is paid by name (D137). The wallet
+/// The password prompt's reason when a retiring payee is paid by name (D140). The wallet
 /// draws this prompt as a refusal with a way through.
 pub const RETIRING_REASON: &str = "a payee is retiring";
 
 /// An ENS name is a saved payee's (its address kept from when it was saved), or is looked
 /// up now on Sepolia only (D106); a looked-up address that belongs to a saved payee pays that
 /// payee, caps included. The second list is the card's lines: the ENS names, and a warning
-/// for an address that belongs to a retired payee (D137). The third says which payees are
+/// for an address that belongs to a retired payee (D140). The third says which payees are
 /// retiring, for the policy password.
 pub(super) fn resolve_all(
     req: &PayRequest,
@@ -552,7 +552,7 @@ pub fn approve_tagged<T>(
 }
 
 /// `approve_tagged`, also returning the speed the user picked on a card that offers one
-/// (D136): one of `engine_proto::SPEEDS`, or the card's own when the answer names none.
+/// (D139): one of `engine_proto::SPEEDS`, or the card's own when the answer names none.
 pub fn approve_choices<T>(
     c: &mut Conn,
     (re, store): (&str, &Path),
@@ -607,7 +607,7 @@ pub fn approve_choices<T>(
 }
 
 /// The card line for a payment that would wait behind `payer`'s pending ones on this chain
-/// (D139), counting the ones pending over `watch::STUCK_AGE_SECS` as stuck. None when
+/// (D142), counting the ones pending over `watch::STUCK_AGE_SECS` as stuck. None when
 /// nothing from this wallet is pending.
 fn queued_behind(
     history: &storage::Writer,
@@ -732,7 +732,7 @@ fn publish(
     let mut refused: Option<String> = None;
     let mut watching = !store.data.watchdog_off;
     let limit = watch::limit(&store.data);
-    // Why a payment nobody was asked about isn't mined, for the answer (D139).
+    // Why a payment nobody was asked about isn't mined, for the answer (D142).
     let mut quiet: Vec<String> = Vec::new();
     for (n, (o, raw)) in outs.iter().zip(raws).enumerate() {
         let not_paid = |history: &mut storage::Writer, store: &mut Store| -> anyhow::Result<()> {

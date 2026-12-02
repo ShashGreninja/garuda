@@ -9,6 +9,8 @@ from pipeline.serve import MAX_LINE, Server, reply_of
 from pipeline.tests.fixtures.fake_wallet import FakeEngine, FakeWallet
 from pipeline.tests.helpers import DOCS, ScriptedGateway, chat, make_session, program, records
 
+pytestmark = [pytest.mark.integration, pytest.mark.block("PL-SERVE")]
+
 GOOD = "0x8888888888888888888888888888888888888888"
 INVOICE = {"invoice": {"description": "the payment", "many": False,
                        "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}
@@ -211,6 +213,30 @@ def test_note_goes_into_the_next_turns_memory():
     run(w, g)
     assert "[engine answered: pay: ok]" in str(g.calls[0]["messages"])
     assert [m["type"] for m in w.got if m["type"] != "query" and m.get("kind") != "say"] == ["hello", "reply"]
+
+
+def test_rate_note_pairs_codes_with_the_released_requests():
+    w = FakeWallet().send(hello()).send(turn("rates for USDC and USDT in ETH"))
+    w.send({"type": "note", "results": [{"intent": "rate", "code": "ok"},
+                                         {"intent": "rate", "code": "unsupported"}]})
+    w.send(turn("what happened?", id_="w3"))
+    g = ScriptedGateway().push("pllm", program('rate(base="USDC", quote="ETH")\nrate(base="USDT", quote="ETH")'))
+    g.push("pllm", chat("The USDT rate is unsupported."))
+    run(w, g)
+    messages = str(g.calls[1]["messages"])
+    assert "USDC to ETH: succeeded; USDT to ETH: unsupported" in messages
+    assert "WALLET CAPABILITIES" in g.calls[1]["system"]
+    assert "Payments and payment requests support ETH only" in g.calls[1]["system"]
+
+
+def test_unmatched_result_note_does_not_describe_a_rate():
+    w = FakeWallet().send(hello()).send(turn("USDT in ETH"))
+    w.send({"type": "note", "results": [{"intent": "pay", "code": "ok"}]})
+    w.send(turn("what happened?", id_="w3"))
+    g = ScriptedGateway().push("pllm", program('rate(base="USDT", quote="ETH")'))
+    g.push("pllm", chat("I cannot tell."))
+    run(w, g)
+    assert "rate request outcomes" not in str(g.calls[1]["messages"])
 
 
 def test_hint_reaches_the_planner_as_context():

@@ -870,7 +870,7 @@ mod tests {
         );
     }
 
-    /// I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
+    /// Pipeline I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
     /// passes; a group-writable directory, a file of another owner or one under a
     /// world-writable directory fails.
     #[test]

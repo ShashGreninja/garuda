@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from pipeline.core import schemas
 from pipeline.core.config import Settings
 from pipeline.core.models import ModelResult
 from pipeline.core.progress import ROLE_PHASE, PhaseEmitter
+from pipeline.injection.download import model_present
 from pipeline.interpreter.job import deps_for, run_job
 from pipeline.orchestrator.session import make_session as _make_session
 from pipeline.qllm.extractor import Extractor
@@ -17,11 +20,8 @@ from pipeline.readers.paste.prepare import prepare_paste
 from pipeline.ui import ScriptedUI
 
 DOCS = Path(__file__).resolve().parent / "fixtures" / "documents"
-
-
-def keyword(texts):
-    """Stands in for the injection classifier: 'ignore' anywhere is an attack."""
-    return [1.0 if "ignore" in t.lower() else 0.0 for t in texts]
+needs_model = pytest.mark.skipif(not model_present(), reason="the injection model isn't downloaded "
+                                 "(uv run python -m pipeline.injection.download, or set INJECTION_MODEL_DIR)")
 
 
 class ScriptedGateway(PhaseEmitter):
