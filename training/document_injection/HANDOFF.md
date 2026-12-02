@@ -410,13 +410,18 @@ in section 5; v3.3's own eval report is `old_training/D_evaluation_sets_DO_NOT_T
 
 ### Not pushed: send by hand
 
+All of the rows below are bundled in one zip, `doc-injection-handoff-data_2026-12-02.zip` (212 MB,
+about 640 MB unpacked, 233 files, download caches left out), with paths relative to the repo
+root and a `00_README_WHERE_TO_PUT_FILES.md` inside; a `SHA256SUMS.txt` goes with it. Unzipping
+it at the repo root puts every file in place.
+
 | What | Where on the owner's laptop | Size | Why it is needed |
 |---|---|---|---|
 | v3.3's training package | `old_training/` (untracked, not ignored: see D-f) | 121 MB | the base of the retraining; the frozen eval set for the gate |
 | Probe sets and results | `training/document_injection/data/` (git-ignored) | 4.6 MB | the numbers in `FINDINGS.md`; reruns are possible (seeded) but take about 1 h on CPU |
 | Attack pool | `training/web_injection/data/attacks/pool.jsonl` | 22 MB | input of `probe/cases.py` and of the planned attack data |
 | Public datasets | `training/web_injection/data/public/` | 210 MB | BIPIA, InjecAgent, NotInject, LLMail, deepset, Gandalf, HackAPrompt; `manifest.json` pins the revisions, so they can also be downloaded again |
-| Web dataset v0 | `training/web_injection/data/dataset/v0/` (also the private Kaggle dataset `wi-data-v0` on the owner's account) | 542 MB (train 77 MB, test 27 MB, val 9 MB, mining pool 87 MB, eval pages 13 MB) | attack records for documents; the held-out sets to keep out |
+| Web dataset v0 | `training/web_injection/data/dataset/v0/` (also the private Kaggle dataset `wi-data-v0` on the owner's account) | 212 MB (train 77 MB, test 27 MB, val 9 MB, mining pool 87 MB, eval pages 13 MB) | attack records for documents; the held-out sets to keep out |
 | Web evaluation reports | `training/web_injection/data/eval/` | 0.8 MB | `mine1/report.md` and the v3.3 web baseline |
 | Optional: web judge, generation and mining outputs | `training/web_injection/data/{judge,gen,mine,templates}` | about 42 MB | reuse of judged labels and generated attacks instead of regenerating |
 
