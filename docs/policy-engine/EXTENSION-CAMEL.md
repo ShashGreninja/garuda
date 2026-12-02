@@ -17,6 +17,8 @@ The extension host reads `${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension/mod
 
 The extension saves onboarding progress, chosen wallet and appearance in profile-local extension storage. Setup offers the existing wallet, network and model, supports skipping and can be restarted from Settings. Resetting extension data starts setup again but does not remove host model configuration or engine wallets. Clearing ordinary website cookies is not an extension-data reset.
 
+Settings shows the engine's saved Chain Tor, batching mode, and recurring method. Changes use the engine's confirmation window. Batching mode and recurring method changes require the policy password, as does turning Chain Tor off. Model Tor is stored in the native host's extension model settings and applies to remote provider calls. The zkAPI route uses its Unix socket and clears the model proxy, ordinary provider credentials, and model fallback when the host configures the pipeline.
+
 Switching networks during setup uses the engine's confirmation window. The setup page shows that it is waiting and can reopen the confirmation; a declined switch leaves the current network unchanged. A panel running against an older worker or native host reports that the extension or host needs to be reloaded or updated.
 
 ## Running the host

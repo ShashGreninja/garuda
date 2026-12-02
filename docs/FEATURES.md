@@ -83,6 +83,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
 
+Browser Settings shows the saved batching mode, recurring method, Chain Tor and Model Tor. The engine owns the first three preferences. The native host saves Model Tor for remote model calls.
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |

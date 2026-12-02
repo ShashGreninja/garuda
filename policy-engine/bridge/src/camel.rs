@@ -157,11 +157,12 @@ fn stored_models(dir: &std::path::Path) -> Result<Models> {
 /// Fixed settings operations; model credentials are never included in the reply.
 pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
     let dir = model_dir().context("model settings directory unavailable")?;
-    if m["type"] == "model_set" {
+    let writes = matches!(m["type"].as_str(), Some("model_set" | "model_tor"));
+    if writes {
         ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
     }
     let response = model_settings_in(&dir, m)?;
-    if m["type"] == "model_set" {
+    if writes {
         s.camel.peer = None;
     }
     Ok(response)
@@ -169,7 +170,10 @@ pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
 
 fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
     let mut models = stored_models(dir)?;
-    if m["type"] == "model_set" {
+    if m["type"] == "model_tor" {
+        models.tor = m["on"].as_bool().context("say on or off")?;
+        models.save(dir)?;
+    } else if m["type"] == "model_set" {
         let role = m["role"].as_str().context("choose a role")?;
         ensure!(role == "planner" || role == "extractor", "unknown role");
         let provider = m["provider"].as_str().context("choose a provider")?;
@@ -216,7 +220,9 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
             "has_key": camel_models::key(dir, &role.provider).is_some()
         })
     };
-    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
+    Ok(
+        json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show), "tor": models.tor}),
+    )
 }
 
 fn configure_fallback(config: &mut Value, model: &str) {
@@ -870,6 +876,26 @@ mod model_settings_tests {
         Models::default().save(&dir).unwrap();
         assert_eq!(model_settings_in(&dir, &get).unwrap(), defaults);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn model_tor_persists_without_changing_model_roles() {
+        let session = Session::new().unwrap();
+        let dir = &session.0;
+        let get = json!({"type":"model_get"});
+        let before = model_settings_in(dir, &get).unwrap();
+        assert_eq!(before["tor"], false);
+        let saved = model_settings_in(dir, &json!({"type":"model_tor","on":true})).unwrap();
+        assert_eq!(saved["planner"], before["planner"]);
+        assert_eq!(saved["extractor"], before["extractor"]);
+        assert_eq!(saved["tor"], true);
+        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
+        assert!(model_settings_in(dir, &json!({"type":"model_tor","on":"false"})).is_err());
+        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
+        assert_eq!(
+            model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(),
+            before
+        );
     }
 
     #[test]

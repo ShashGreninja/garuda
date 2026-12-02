@@ -494,9 +494,19 @@ fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
         "batch_mode" => {
             let mode = a["mode"]
                 .as_str()
-                .filter(|x| matches!(*x, "A" | "B" | "B.1" | "B.2"))
+                .filter(|x| matches!(*x, "ask" | "A" | "B" | "B.1" | "B.2"))
                 .ok_or("that batching mode isn't valid")?;
             json!({"op":"batch_mode","mode":mode})
+        }
+        "recurring_method" => {
+            let method = a["method"]
+                .as_str()
+                .filter(|x| matches!(*x, "ask" | "7702" | "batch_payer"))
+                .ok_or("that recurring method isn't valid")?;
+            json!({"op":"recurring_method","method":method})
+        }
+        "chain_tor" => {
+            json!({"op":"chain_tor","on":a["on"].as_bool().ok_or("say on or off")?})
         }
         "rpc_use" => {
             let name = a["name"]
@@ -780,6 +790,12 @@ fn admin_request(op: &Value, active: Option<&str>) -> Result<Value, &'static str
         "batch_mode" => {
             json!({"intent":"preferences", "batch_mode":op["mode"].as_str().ok_or("a mode is required")?})
         }
+        "recurring_method" => {
+            json!({"intent":"preferences", "recurring_method":op["method"].as_str().ok_or("a method is required")?})
+        }
+        "chain_tor" => {
+            json!({"intent":"preferences", "tor":op["on"].as_bool().ok_or("say on or off")?})
+        }
         "tag_remove" => {
             json!({"intent":"directory", "changes":[{"change":"tag_remove", "name":op["name"].as_str().ok_or("a tag is required")?}]})
         }
@@ -1056,7 +1072,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 &json!({"type":"model_settings","re":id,"ok":true,"message":"Released the client managed by the extension."}),
             );
         }
-        "model_get" | "model_set" => {
+        "model_get" | "model_set" | "model_tor" => {
             let result = camel::model_settings(&mut s, &m);
             wipe(&mut m);
             match result {
@@ -1064,7 +1080,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
                 ),
                 Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
-                    "message":"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
+                    "message": if ty == "model_tor" {"Could not save Model Tor. Finish any open request and try again."} else {"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."}})),
             }
         }
         "hello" => {
@@ -1358,6 +1374,51 @@ mod tests {
                 .1["intent"],
             "directory"
         );
+    }
+
+    #[test]
+    fn settings_buttons_submit_validated_engine_preferences() {
+        for (action, args, expected) in [
+            ("chain_tor", json!({"on":false}), json!({"tor":false})),
+            ("chain_tor", json!({"on":true}), json!({"tor":true})),
+            (
+                "batch_mode",
+                json!({"mode":"ask"}),
+                json!({"batch_mode":"ask"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"7702"}),
+                json!({"recurring_method":"7702"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"batch_payer"}),
+                json!({"recurring_method":"batch_payer"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"ask"}),
+                json!({"recurring_method":"ask"}),
+            ),
+        ] {
+            let op = admin_action(&json!({"action":action,"args":args}))
+                .unwrap()
+                .unwrap();
+            assert!(confirm_text(&op).is_none());
+            let mut request = admin_request(&op, None).unwrap();
+            let fields = request.as_object_mut().unwrap();
+            assert_eq!(fields.remove("intent"), Some(json!("preferences")));
+            assert!(fields.remove("requested_at").unwrap().is_u64());
+            assert_eq!(request, expected);
+        }
+        for (action, args) in [
+            ("chain_tor", json!({"on":"false"})),
+            ("batch_mode", json!({"mode":"other"})),
+            ("recurring_method", json!({"method":"other"})),
+        ] {
+            assert!(admin_action(&json!({"action":action,"args":args})).is_err());
+        }
     }
 
     #[test]

@@ -565,6 +565,10 @@ function settingsPage() {
     }
     theme.append(seg);
     const setup = settingsControls();
+    const preferences = actionBox("Chain and payments");
+    const enginePrefs = el("div");
+    preferences.append(enginePrefs);
+    renderEnginePreferences(enginePrefs);
     const fallback = textInput("Local Ollama fallback model (optional)", 200);
     fallback.value = extensionPrefs.fallbackModel || "";
     setup.append(el("div","sub","Ask before using a fallback model"), fallback, smallBtn("Save fallback", async () => {
@@ -594,7 +598,7 @@ function settingsPage() {
     act.append(clear);
     data.append(act);
 
-    wrap.append(setup, theme, data);
+    wrap.append(preferences, setup, theme, data);
     return wrap;
 }
 
