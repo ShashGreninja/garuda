@@ -18,7 +18,20 @@ const SCHEMA: &str = include_str!("../../policy/schema.cedarschema");
 const POLICY: &str = include_str!("../../policy/policy.cedar");
 
 pub fn allows(tx: &ResolvedTx, password_verified: bool) -> Result<bool> {
-    decide(POLICY, tx, password_verified)
+    let mut span = telemetry::Span::start("engine.cedar");
+    let r = decide(POLICY, tx, password_verified);
+    // An evaluation error is a denial (fail closed); it is counted apart so it shows.
+    let decision = match &r {
+        Ok(true) => "allow",
+        Ok(false) => "deny",
+        Err(_) => "error",
+    };
+    span.set("cedar.decision", decision);
+    if decision == "error" {
+        span.fail();
+    }
+    telemetry::count("ef_engine_cedar_decisions_total", &[("decision", decision)]);
+    r
 }
 
 fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<bool> {

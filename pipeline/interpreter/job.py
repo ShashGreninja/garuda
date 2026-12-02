@@ -24,6 +24,7 @@ from typing import Callable
 
 from pydantic import ValidationError
 
+from ..core import telemetry
 from ..core.errors import PipelineError
 from ..core.paths import REPO_ROOT
 from .runtime import Deps, Interpreter, Program
@@ -135,10 +136,13 @@ def run_subprocess(job: dict, timeout: float) -> dict:
     """Run the job in `python -m pipeline.interpreter`. The parent trusts only the JSON it gets back."""
     env = {k: v for k, v in os.environ.items() if k not in ("POLICY_ENGINE_SOCKET", "PYTHONSTARTUP", "PYTHONPATH")}
     try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-m", "pipeline.interpreter"], input=json.dumps(job), capture_output=True,
-            text=True, timeout=timeout, cwd=str(REPO_ROOT), env=env,
-        )
+        with telemetry.span("interpreter.run"):
+            # The child's spans are children of this one; its `OT` lines come back on its stderr.
+            proc = subprocess.run(
+                [sys.executable, "-I", "-m", "pipeline.interpreter"], input=json.dumps(job), capture_output=True,
+                text=True, timeout=timeout, cwd=str(REPO_ROOT), env=telemetry.child_env(env),
+            )
+            telemetry.forward(proc.stderr)
     except subprocess.TimeoutExpired:
         raise PipelineError("E_INTERPRETER", detail=f"it ran longer than {int(timeout)} s") from None
     except OSError as exc:

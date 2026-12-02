@@ -25,6 +25,7 @@ from __future__ import annotations
 import dataclasses
 import re
 
+from ..core import telemetry
 from ..core.errors import PipelineError
 from ..core.security import secrets
 from ..core.security.vault import Vault
@@ -100,11 +101,18 @@ def run_agent_script(session: Session, script: str, user_text: str, agent_name: 
         err = result.get("error") or {}
         raise Stopped(str(err.get("code") or "E_INTERPRETER"), str(err.get("message") or "the script failed"))
     _refuse_for_agents(result)
-    released = Gate(run.ui).release(GateInput(
-        result=result, vault=run.vault, user_texts=run.user_texts,
-        wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=run.requested_at,
-        prompt=masked, script=script, model=model, sources={},
-        request_labels=ctx.requests or []))
+    with telemetry.span("pipeline.release", **{"turn.source": "agent"}) as sp:
+        try:
+            released = Gate(run.ui).release(GateInput(
+                result=result, vault=run.vault, user_texts=run.user_texts,
+                wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=run.requested_at,
+                prompt=masked, script=script, model=model, sources={},
+                request_labels=ctx.requests or []))
+        except PipelineError as exc:
+            telemetry.count("ef_pipeline_gate_total", outcome=exc.code)
+            raise
+        sp.set("gate.mode", released.mode).set("requests", len(released.requests))
+        telemetry.count("ef_pipeline_gate_total", outcome="ok")
     for request in _requests(released.requests):
         request["meta"]["102"] = ORIGIN
     session.released = released

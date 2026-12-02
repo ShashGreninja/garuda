@@ -529,6 +529,66 @@ pub fn line<T: Serialize>(msg: &T) -> Vec<u8> {
     v
 }
 
+/// The client messages that may carry a `trace` (docs/ENGINE-SOCKET.md, "Tracing"). Never
+/// `answer`, which can hold a password, so an answer is always parsed straight from its bytes.
+const TRACED: &[&str] = &["submit", "sequence", "query"];
+
+/// A W3C `traceparent` of version `00`: `00-<32 hex>-<16 hex>-<2 hex>`, lower case.
+pub fn traceparent_ok(t: &str) -> bool {
+    let p: Vec<&str> = t.split('-').collect();
+    let hex = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    p.len() == 4
+        && p[0] == "00"
+        && hex(p[1], 32)
+        && hex(p[2], 16)
+        && hex(p[3], 2)
+        && p[1].bytes().any(|b| b != b'0')
+        && p[2].bytes().any(|b| b != b'0')
+}
+
+/// `msg` as a line, with `trace` as its top-level `trace` field when it is a valid
+/// `traceparent` and `msg` is a `submit`, `sequence` or `query`; otherwise exactly [`line`].
+/// Only sent while telemetry is on, so a client without it writes what it always wrote.
+pub fn line_traced(msg: &ToEngine, trace: Option<&str>) -> Vec<u8> {
+    let Some(tp) = trace.filter(|t| traceparent_ok(t)) else {
+        return line(msg);
+    };
+    let mut v = serde_json::to_value(msg).expect("protocol messages always serialise");
+    if !v["type"].as_str().is_some_and(|t| TRACED.contains(&t)) {
+        return line(msg);
+    }
+    v["trace"] = Value::String(tp.into());
+    line(&v)
+}
+
+/// A client's line: the message, and its `trace` if it carried a valid one. A line with no
+/// `"trace":` key is parsed straight from its bytes, exactly as [`ToEngine`] always was; one
+/// with it goes through a `Value` so the key can come off first. `trace` on any message but
+/// `submit`, `sequence` or `query` is an unknown field, as before; an invalid value is
+/// ignored, never a reason to refuse the request.
+pub fn parse_client(bytes: &[u8]) -> Result<(ToEngine, Option<String>), serde_json::Error> {
+    let has_key = |k: &[u8]| bytes.windows(k.len()).any(|w| w == k);
+    if !has_key(b"\"trace\":") && !has_key(b"\"trace\" :") {
+        return serde_json::from_slice(bytes).map(|m| (m, None));
+    }
+    let mut v: Value = serde_json::from_slice(bytes)?;
+    let trace = v.as_object_mut().and_then(|o| o.remove("trace"));
+    if trace.is_some() && !v["type"].as_str().is_some_and(|t| TRACED.contains(&t)) {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "unknown field `trace`",
+        ));
+    }
+    let m: ToEngine = serde_json::from_value(v)?;
+    let trace = trace
+        .and_then(|t| t.as_str().map(str::to_string))
+        .filter(|t| traceparent_ok(t));
+    Ok((m, trace))
+}
+
 fn on() -> bool {
     true
 }
@@ -619,5 +679,69 @@ mod tests {
         }))
         .unwrap();
         assert!(line.ends_with('\n') && line.contains(r#""type":"done""#));
+    }
+
+    const TP: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+    #[test]
+    fn a_traced_submit_carries_its_traceparent_and_parses_back() {
+        let m = ToEngine::Submit {
+            id: "w1".into(),
+            request: json!({"intent": "status"}),
+            attachments: vec![],
+        };
+        let l = line_traced(&m, Some(TP));
+        let v: Value = serde_json::from_slice(&l).unwrap();
+        assert_eq!(v["trace"], TP);
+        let (back, trace) = parse_client(&l[..l.len() - 1]).unwrap();
+        assert_eq!((back, trace.as_deref()), (m, Some(TP)));
+    }
+
+    #[test]
+    fn without_a_valid_trace_or_on_an_answer_the_line_is_unchanged() {
+        let q = ToEngine::Query {
+            id: "w2".into(),
+            query: Query::Context,
+        };
+        assert_eq!(line_traced(&q, None), line(&q));
+        assert_eq!(line_traced(&q, Some("00-bad")), line(&q));
+        let a = ToEngine::Answer {
+            id: "w3".into(),
+            re: "p1".into(),
+            answer: Answer::Secret {
+                secret: "pw".into(),
+            },
+        };
+        assert_eq!(line_traced(&a, Some(TP)), line(&a));
+        assert_eq!(
+            parse_client(br#"{"type":"query","id":"w2","query":{"what":"context"}}"#).unwrap(),
+            (q, None)
+        );
+    }
+
+    #[test]
+    fn trace_on_another_message_is_refused_and_a_bad_value_is_ignored() {
+        let answer = format!(
+            r#"{{"type":"answer","id":"c2","re":"p1","answer":{{"kind":"secret","secret":"pw"}},"trace":"{TP}"}}"#
+        );
+        assert!(parse_client(answer.as_bytes()).is_err());
+        let (m, trace) = parse_client(
+            br#"{"type":"submit","id":"c4","request":{},"trace":"not-a-traceparent"}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ToEngine::Submit { .. }) && trace.is_none());
+        // A password that merely contains the word is a string value, never the key.
+        let (m, trace) = parse_client(
+            br#"{"type":"answer","id":"c2","re":"p1","answer":{"kind":"secret","secret":"\"trace\":x"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ToEngine::Answer { .. }) && trace.is_none());
+        for bad in [
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+            "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        ] {
+            assert!(!traceparent_ok(bad), "{bad}");
+        }
     }
 }

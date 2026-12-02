@@ -22,7 +22,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `policy-engine/` | Cargo workspace: `engine/` (`policy-engine` binary and daemon), `proto/` (`engine-proto`, the socket messages), `wallet/` (`wallet` TUI, its `/` command parser and the pipeline child's sandbox launcher), `scripts/` (systemd setup, anvil demo). `bridge/` is a separate Cargo workspace (below) |
 | `policy-engine/bridge/` | Separate Cargo workspace: `wallet-host`, the browser extension's native-messaging host, which runs the same sandboxed pipeline child (compiles in `wallet/src/helper.rs` with `#[path]`); see `docs/policy-engine/EXTENSION-CAMEL.md` |
 | `extension/` | Chrome side panel and approval window, the second front end; talks only to `wallet-host` (`extension/README.md`) |
-| `installer/` | Garuda, the Go terminal installer: machine detection, the installation map, the component manifest (demo-only for now; policy-engine D191) |
+| `installer/` | Garuda, the Go terminal installer: machine detection, the installation map, the component manifest (demo-only for now; policy-engine D192) |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |
@@ -38,6 +38,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `schemas/` | JSON Schemas internal to the pipeline (P-LLM output, prepared documents) |
 | `.agents/skills/` | Workflows every agent must follow (below) |
 | `SETUP.md` | Fresh machine to a working wallet: prerequisites, the demo and the service, troubleshooting, starting over |
+| `policy-engine/telemetry/`, `observability/` | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay) and the local Collector, Jaeger, Prometheus and Grafana stack; `docs/OBSERVABILITY.md` |
 | `frontend/ownrail/` | Marketing website (Astro). Not part of the runtime and not tested |
 
 ## Build and test (pipeline)

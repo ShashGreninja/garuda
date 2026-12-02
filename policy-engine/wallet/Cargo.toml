@@ -11,6 +11,7 @@ landlock = "=0.4.7"
 libc = "0.2.191"
 ratatui = { version = "=0.30.2", features = ["unstable-rendered-line-info"] }
 serde_json = "1.0.154"
+telemetry = { path = "../telemetry" }
 zeroize = "1.9.1"
 
 [dev-dependencies]

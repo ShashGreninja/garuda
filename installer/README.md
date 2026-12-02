@@ -68,4 +68,4 @@ When the harness changes, edit the manifest. Garuda's code stays the same.
 go vet ./... && go test ./...
 ```
 
-Every test file starts with `// tier: unit`. The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D191, and its limits are INADEQUACIES 93 and 94.
+Every test file starts with `// tier: unit`. The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192, and its limits are INADEQUACIES 93 and 94.

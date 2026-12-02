@@ -111,6 +111,14 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 | Daemon pentest fixes | Live | D90 | |
 | Command line limited to `daemon`, `password set`, `access-mode` | Live | `engine/src/main.rs` | Everything else goes over `engine.sock` from the wallet (D131) |
 
+## Observability
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Traces across the wallet, the pipeline and the engine | Live (off by default) | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`; [OBSERVABILITY.md](OBSERVABILITY.md) | `EF_OTEL=1`. One trace per message: the front end's turn, the pipeline's stages and model calls, the engine's prompts, Cedar, chain calls, signing and receipts. In Jaeger (policy-engine D191, pipeline D114) |
+| Metrics, dashboards and alerts | Live (off by default) | `observability/` | OTel Collector, Prometheus, Grafana (Overview, Payments and policy, Pipeline and models, Security, Chain); alert rules in Prometheus. `OBS=1 scripts/demo.sh` starts it |
+| Content-free telemetry | Live | `policy-engine/telemetry/allowlist.json`, the collector's `redaction` | Only listed names, keys and labels; no addresses, amounts, names, prompts, documents or passwords; loopback collector only |
+
 ## Natural language (the pipeline)
 
 | Feature | Status | Where | Notes |
@@ -130,5 +138,5 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Garuda installer (machine detection, installation map, privacy mode) | Branch | `installer/` (D191) | Demo only (`--demo`): it detects the machine and recommends a map, but installs nothing yet (INADEQUACIES 93) |
+| Garuda installer (machine detection, installation map, privacy mode) | Branch | `installer/` (D192) | Demo only (`--demo`): it detects the machine and recommends a map, but installs nothing yet (INADEQUACIES 93) |
 

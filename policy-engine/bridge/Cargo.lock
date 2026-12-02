@@ -24,6 +24,7 @@ dependencies = [
  "landlock",
  "libc",
  "serde_json",
+ "telemetry",
  "zeroize",
 ]
 
@@ -166,6 +167,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "telemetry"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

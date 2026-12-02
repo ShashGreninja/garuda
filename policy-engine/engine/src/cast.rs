@@ -410,7 +410,60 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
+/// Runs one chain call inside an `engine.rpc` span and counts it (docs/OBSERVABILITY.md): the
+/// `cast` subcommand (an `rpc` call's method), the network and how it ended, never the
+/// arguments (addresses, raw transactions) or the RPC URL. Just `f()` while telemetry is off.
+pub(crate) fn observed<T>(
+    net: &Network,
+    args: &[&str],
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if !telemetry::enabled() {
+        return f();
+    }
+    let cmd = match args {
+        ["rpc", method, ..] => format!("rpc:{method}"),
+        [first, ..] => (*first).to_string(),
+        [] => "cast".to_string(),
+    };
+    // A receipt poll runs every second or so while a payment waits: counted, but without a span
+    // of its own (the `engine.wait_receipt` span covers the wait).
+    let mut span = if QUIET.contains(&cmd.as_str()) {
+        telemetry::Span::none()
+    } else {
+        telemetry::Span::start("engine.rpc")
+    };
+    span.set("rpc.cmd", cmd.as_str())
+        .set("network", net.name)
+        .set("tor", crate::daemon::tor::proxy_for(&net.rpc_url).is_some());
+    let started = std::time::Instant::now();
+    let r = f();
+    let outcome = match &r {
+        Ok(_) => "ok",
+        Err(e) if format!("{e:#}").contains("Tor isn't reachable") => "tor_unreachable",
+        Err(_) => "error",
+    };
+    span.code(outcome);
+    telemetry::count(
+        "ef_engine_rpc_calls_total",
+        &[("cmd", &cmd), ("network", net.name), ("outcome", outcome)],
+    );
+    telemetry::observe(
+        "ef_engine_rpc_seconds",
+        &[("cmd", &cmd), ("network", net.name)],
+        started.elapsed().as_secs_f64(),
+    );
+    r
+}
+
+/// Chain calls counted in the metrics but given no span.
+const QUIET: &[&str] = &["rpc:eth_getTransactionReceipt"];
+
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
+    observed(net, args, || cast_unobserved(net, args))
+}
+
+fn cast_unobserved(net: &Network, args: &[&str]) -> Result<Output> {
     let mut cmd = Command::new("cast");
     // Through Tor unless the preference is off or the RPC is on this machine (D185).
     crate::daemon::tor::apply(&mut cmd, &net.rpc_url);
