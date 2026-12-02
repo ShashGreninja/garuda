@@ -118,7 +118,5 @@ echo "open it in another terminal with: less $DEMO/checklist.txt"
 echo "The daemon's log is $DEMO/daemon.log; the pipeline's is pipeline.log in the wallet's"
 echo "session dir (the wallet names it if the pipeline stops). Press Enter to open the wallet."
 read -r _
-# PIPELINE_AGENT_SOCKET set: the wallet also takes scripts from an external agent (pipeline D75).
-"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO" \
-    ${PIPELINE_AGENT_SOCKET:+--agent-socket "$PIPELINE_AGENT_SOCKET"}
+"$BIN/wallet" --socket "$DEMO/engine.sock" --payer savings --pipeline "$REPO"
 cat "$DEMO/checklist.txt"

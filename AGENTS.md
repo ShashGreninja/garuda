@@ -29,7 +29,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `docs/PIPELINE-STDIO.md` | The front end ↔ pipeline protocol (`wallet` or `wallet-host`): JSON lines on the pipeline child's stdin and stdout, model settings, sandbox |
 | `docs/FEATURES.md` | What works today, per area, with its status (Live, Declared, Planned) |
 | `docs/TESTING.md` | Test types and tags, how to run every suite, the test rules |
-| `docs/AGENT-INBOX.md` | The external agent → wallet protocol: the `--agent` Unix socket that the MCP server's `submit_script` uses |
+| `docs/AGENT-INBOX.md` | The external agent → wallet protocol: the plan file `wallet submit` takes, the window it opens and the result it prints |
 | `policy-engine/contracts/` | Solidity batch contracts (Foundry; bytecode embedded in the binary) |
 | `docs/policy-engine/` | ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES, plus EXTENSION-CAMEL and INDEXER-API |
 | `docs/pipeline/` | The same set for the pipeline, plus `new/` (per-module notes) |

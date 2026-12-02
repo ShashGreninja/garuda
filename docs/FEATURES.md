@@ -115,7 +115,7 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| External agents: `wallet submit` plan files | Prototype | `wallet/src/submit.rs`, `agent-skill/ef-wallet/`; [AGENT-INBOX](AGENT-INBOX.md) section 6 | A coding agent writes `{script, user_text}` and runs `wallet submit`; it opens the wallet in a new terminal window, which asks the user, runs the plan as a typed message and returns the outcome and codes only (D186) |
+| External agents: `wallet submit` plan files | Prototype | `wallet/src/submit.rs`, `agent-skill/ef-wallet/`; [AGENT-INBOX](AGENT-INBOX.md) | A coding agent writes `{script, user_text}` and runs `wallet submit`; it opens the wallet in a new terminal window, which asks the user, runs the plan as a typed message and returns the outcome and codes only (D186, D187; the agent socket and MCP server are removed) |
 | Slash commands | Live | `wallet/src/pipeline.rs` | Only text that starts with `/`, and only the forms `/help` lists (D138); plain words always go to the pipeline (D137) |
 | Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The front end (the wallet, or `wallet-host` for the extension) reads a balance, cap left or SQL value; the model never sees it |

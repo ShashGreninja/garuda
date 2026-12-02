@@ -10,7 +10,7 @@ Every automated test has exactly one **tier** (unit, integration or e2e). `regre
 |---|---|---|
 | `unit` | It exercises one module. No child process, network, chain or external tool; fakes and in-memory doubles are fine | `gate/test_release.py`, `#[cfg(test)]` modules in `engine/src/` |
 | `integration` | It joins several modules, or one module with one real external piece: a child process, the real daemon binary, a fake HTTP server, anvil, tesseract, Chromium, forge. It stops short of the full user path | `flows/test_turns.py` (pipeline + fake engine), `engine/tests/daemon.rs` (daemon + anvil), `bridge/tests/native_camel.rs` |
-| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` → the daemon → anvil, ending in a mined transaction or an answered read. Only the screen may be left undrawn: the test presses the user's keys through the front end's own handlers | `wallet/src/e2e.rs`, both user paths through the sandboxed pipeline, the daemon binary and anvil: an external agent through the real MCP server and the wallet's agent socket (no model runs on that path), and typed text, with the Planner set to the wallet's `custom` provider pointed at a fake OpenAI-compatible server in the test that answers with scripted plans. The pipeline's own model client, masking and schema check run; nothing in the pipeline is test-only |
+| `e2e` | The full user path on a local chain: a front end (`wallet` or `wallet-host`) → `pipeline.serve` → the daemon → anvil, ending in a mined transaction or an answered read. Only the screen may be left undrawn: the test presses the user's keys through the front end's own handlers | `wallet/src/e2e.rs`, both user paths through the sandboxed pipeline, the daemon binary and anvil: an external agent's plan file in the window `wallet submit` opens (no model runs on that path), and typed text, with the Planner set to the wallet's `custom` provider pointed at a fake OpenAI-compatible server in the test that answers with scripted plans. The pipeline's own model client, masking and schema check run; nothing in the pipeline is test-only |
 | `regression` | It is pinned to a bug that happened, and names it: a DECISIONS id (`D63`, `pipeline D25`), an ISSUES id (`I48`), a pentest id (`BUG-04`) or a PR (`PR #78`). It must fail if the fix is reverted | `devtools/test_install.py` (pipeline D63) |
 | `live` | It needs a real model, a real testnet or the live indexer. Never in CI; run by hand before a PR when the change touches that path | `pipeline/tests/live/`, Rust `#[ignore]` tests |
 
@@ -45,7 +45,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-SANDBOX | The pipeline child's Landlock sandbox and launcher | `wallet/src/helper.rs`, `wallet/tests/sandbox.rs` |
 | FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
 | FE-EXT | Browser extension | `extension/` |
-| FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
+| FE-AGENT | External agents: `wallet submit`, its window and the pipeline's `agent` message | `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs`, `wallet/src/submit.rs` |
 
 Not tested, and not runtime: `frontend/ownrail/` (the website).
 

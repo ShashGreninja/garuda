@@ -933,11 +933,6 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "clear the session flag (needs the policy password)",
     ),
     (
-        "/agent",
-        "",
-        "agents you allowed (--agent): /agent, /agent log, /agent revoke all, /agent off or on",
-    ),
-    (
         "/debug",
         "",
         "show the pipeline's JSON and SQL (/debug on or off)",

@@ -1,7 +1,7 @@
 """A script from an external agent (Claude Code, Codex, ...) instead of the P-LLM's (pipeline D75).
 
 The user types their request into their agent; the agent writes the script and hands it, with
-the user's own words, to the running wallet over MCP (pipeline/mcp, docs/AGENT-INBOX.md). The
+the user's own words, to the wallet with `wallet submit` (docs/AGENT-INBOX.md). The
 wallet sends both to this child as an `agent` message (PIPELINE-STDIO section 3).
 
 Everything after the planner is the same as a typed turn: the user's words go through
@@ -35,8 +35,8 @@ from ..interpreter.values import ScriptError
 from ..readers.web.urls import find_urls
 from .session import Session
 
-MODEL_LABEL = "mcp:external-agent"
-# The name of the agent the user allowed in the wallet (policy engine D158), as the wallet sends it.
+MODEL_LABEL = "agent:external-agent"
+# The agent's name from its plan file (policy engine D186), as the wallet sends it.
 AGENT_NAME = re.compile(r"[a-z0-9._-]{1,32}")
 ORIGIN = "agent"
 MAX_SCRIPT = 8000
@@ -76,9 +76,9 @@ def run_agent_script(session: Session, script: str, user_text: str, agent_name: 
     """The agent's script with the user's words -> the gate's `Released`. Raises PipelineError.
 
     `session` is the wallet's session; the plan runs in a throwaway copy of it (`_scratch`) and
-    only `released` is set on the real one. `agent_name`: the agent the user allowed in the
-    wallet; meta 101 becomes `mcp:<name>` (D77)."""
-    model = f"mcp:{agent_name}" if agent_name and AGENT_NAME.fullmatch(agent_name) else MODEL_LABEL
+    only `released` is set on the real one. `agent_name`: the name in the agent's plan file;
+    meta 101 becomes `agent:<name>` (D77)."""
+    model = f"agent:{agent_name}" if agent_name and AGENT_NAME.fullmatch(agent_name) else MODEL_LABEL
     session.released = None
     check_script(script)
     if find_urls(user_text):

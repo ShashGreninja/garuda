@@ -4,8 +4,8 @@
 //! sandboxed `python -I -m pipeline.serve` child, the `policy-engine` daemon binary, `cast` and
 //! anvil. Only the screen isn't drawn: the test presses the user's keys through the wallet's
 //! own handlers.
-//! - The external agent: its `submit_script` through the real MCP server process and the
-//!   wallet's agent socket. No model runs on this path (pipeline D75).
+//! - A coding agent's plan file, as `wallet submit` hands it to the window it opens
+//!   (`wallet --run-plan`, D186, D187). No model runs on this path (pipeline D75).
 //! - Typed text: the Planner is the wallet's `custom` provider, pointed at a fake
 //!   OpenAI-compatible server in this test that answers with scripted plans. The pipeline's
 //!   real model client, masking and schema check run; nothing in the pipeline is test-only.
@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -264,77 +264,10 @@ impl Seeder {
     }
 }
 
-/// One agent: a `python -I -m pipeline.mcp` process, its own key, so its own identity.
-struct Mcp {
-    child: Kill,
-    w: ChildStdin,
-    r: BufReader<ChildStdout>,
-    n: u32,
-}
-
-impl Mcp {
-    fn start(agent_socket: &Path) -> Mcp {
-        let mut child = Command::new(repo().join(".venv/bin/python"))
-            .args(["-I", "-m", "pipeline.mcp"])
-            .current_dir("/")
-            .env("PIPELINE_AGENT_SOCKET", agent_socket)
-            .env("PIPELINE_MCP_WALLETS", "savings")
-            .env("PIPELINE_AGENT_NAME", "e2e-agent")
-            // Long enough that submit_script answers with the outcome, not a ticket.
-            .env("PIPELINE_AGENT_WAIT", "120")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let w = child.stdin.take().unwrap();
-        let r = BufReader::new(child.stdout.take().unwrap());
-        let mut m = Mcp {
-            child: Kill(child),
-            w,
-            r,
-            n: 0,
-        };
-        let init = m.rpc(
-            "initialize",
-            json!({"protocolVersion": "2025-06-18", "capabilities": {},
-                   "clientInfo": {"name": "e2e-agent", "version": "1"}}),
-        );
-        assert!(init["result"].is_object(), "{init}");
-        m
-    }
-
-    fn rpc(&mut self, method: &str, params: Value) -> Value {
-        self.n += 1;
-        let msg = json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params});
-        writeln!(self.w, "{msg}").unwrap();
-        let mut line = String::new();
-        let _ = self.r.read_line(&mut line);
-        // Empty when the process was killed (scenario 5).
-        serde_json::from_str(&line).unwrap_or(Value::Null)
-    }
-
-    /// `submit_script` on its own thread (it waits for the user); the tool's JSON answer.
-    fn submit(mut self, script: &str, user_text: &str) -> std::thread::JoinHandle<(Mcp, Value)> {
-        let args = json!({"name": "submit_script",
-                          "arguments": {"script": script, "user_text": user_text}});
-        std::thread::spawn(move || {
-            let out = self.rpc("tools/call", args);
-            let text = out["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap_or_default();
-            let v = serde_json::from_str(text).unwrap_or_else(|_| json!({"raw": out}));
-            (self, v)
-        })
-    }
-}
-
-/// The wallet as `wallet --agent` builds it in `main`, minus the terminal.
+/// The wallet as `main` builds it, minus the terminal.
 struct Wallet {
     app: App,
     rx: mpsc::Receiver<Ev>,
-    agent_socket: PathBuf,
-    _guard: agent::Guard,
 }
 
 /// One chain at a time: the engine pins anvil to port 8545.
@@ -428,14 +361,7 @@ fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
         }
         let _ = engine_tx.send(Ev::Closed);
     });
-    let agent_tx = tx.clone();
     let mut app = App::new(stream, tx, Some("savings".into()));
-    let agent_socket = chain.home.join("agent/agent.sock");
-    let guard = agent::listen(&agent_socket, move |plan| {
-        let _ = agent_tx.send(Ev::Agent(Box::new(plan)));
-    })
-    .unwrap();
-    app.agent_path = Some(agent_socket.clone());
     // Models picked: the fake one, or the local default, which nothing calls on the agent path.
     app.models.dir = Some(chain.home.join("config"));
     std::fs::create_dir_all(chain.home.join("config")).unwrap();
@@ -453,12 +379,7 @@ fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
                 .to_config(app.models.dir.as_deref(), "medium", &json!("savings"));
     }
     app.hello();
-    let mut w = Wallet {
-        app,
-        rx,
-        agent_socket,
-        _guard: guard,
-    };
+    let mut w = Wallet { app, rx };
     w.pump_until("the engine's ready", |a| a.last_ready.is_some());
     // The real launcher's command (sandbox trampoline, cleared environment), with the wallet
     // binary as the trampoline instead of this test binary.
@@ -525,10 +446,34 @@ impl Wallet {
         self.app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
     }
 
-    /// Pumps until the agent's tool call returns.
-    fn finish(&mut self, call: std::thread::JoinHandle<(Mcp, Value)>) -> (Mcp, Value) {
+    /// A plan `wallet submit` wrote to `dir` reaches this window, as `--run-plan` loads it.
+    /// `waiter` is the `wallet submit` process; this test process unless given.
+    fn launch(&mut self, dir: &Path, script: &str, words: &str, waiter: Option<i32>) {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        self.app.launched = Some(agent::Plan {
+            script: script.into(),
+            user_text: words.into(),
+            name: "e2e-agent".into(),
+            waiter: waiter.or(Some(std::process::id() as i32)),
+            result: dir.join("result.json"),
+        });
+        self.app.launched_tick();
+        assert!(
+            matches!(
+                self.app.ask.as_ref().map(|q| &q.kind),
+                Some(AskKind::AgentPlan { .. })
+            ),
+            "the user isn't asked: {:#?}",
+            self.app.log
+        );
+    }
+
+    /// Pumps until the plan's result file is written; what `wallet submit` would print.
+    fn finish(&mut self, dir: &Path) -> Value {
+        let path = dir.join("result.json");
         let deadline = Instant::now() + Duration::from_secs(60);
-        while !call.is_finished() {
+        while !path.exists() {
             assert!(
                 Instant::now() < deadline,
                 "the agent got no answer: {:#?}",
@@ -538,7 +483,7 @@ impl Wallet {
                 self.app.handle(ev);
             }
         }
-        call.join().unwrap()
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
     }
 }
 
@@ -581,12 +526,11 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
     let mut w = start_wallet(&chain, None);
     let alice_before = wei(&chain.url, ALICE);
 
-    // 1. A new agent: the user is asked, says yes, approves the card with the keystore
+    let job = home.join("job");
+
+    // 1. The window asks first; the user says yes, approves the card with the keystore
     //    password; the payment is mined and the agent hears `sent`.
-    let call = Mcp::start(&w.agent_socket).submit(PAY_ALICE, "send 0.01 eth to alice");
-    w.pump_until("the question about the new agent", |a| {
-        matches!(a.ask.as_ref().map(|q| &q.kind), Some(AskKind::Pair { .. }))
-    });
+    w.launch(&job, PAY_ALICE, "send 0.01 eth to alice", None);
     w.app.ask_key(KeyCode::Char('y'));
     w.pump_until("the approval card", |a| {
         matches!(
@@ -595,7 +539,7 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         )
     });
     w.type_secret(KEYSTORE_PASSWORD);
-    let (agent, r) = w.finish(call);
+    let r = w.finish(&job);
     assert_eq!(r["outcome"], "sent", "{r}");
     assert_eq!(r["results"], json!([{"intent": "pay", "code": "ok"}]));
     assert_eq!(
@@ -606,10 +550,13 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
     // 2. Over alice's 0.05 cap: the engine asks for the policy password; the user cancels,
     //    the agent hears a fixed outcome and nothing is mined.
     let alice = wei(&chain.url, ALICE);
-    let call = agent.submit(
+    w.launch(
+        &job,
         r#"pay(payees=["alice"], amounts=["0.08"])"#,
         "send 0.08 eth to alice",
+        None,
     );
+    w.app.ask_key(KeyCode::Char('y'));
     w.pump_until("the engine's question", |a| a.modal.is_some());
     assert!(
         matches!(w.engine_prompt(), Some(Prompt::Password { .. })),
@@ -617,18 +564,21 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         w.engine_prompt()
     );
     w.app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
-    let (agent, r) = w.finish(call);
+    let r = w.finish(&job);
     assert_eq!(r["outcome"], "cancelled", "{r}");
     assert_eq!(r["results"], json!([{"intent": "pay", "code": "declined"}]));
     assert_eq!(wei(&chain.url, ALICE), alice);
 
     // 3. An address only the agent wrote: the gate refuses it before the engine is asked.
     let stranger = wei(&chain.url, STRANGER);
-    let call = agent.submit(
+    w.launch(
+        &job,
         &format!(r#"pay(payees=["{STRANGER}"], amounts=["0.01"])"#),
         "send 0.01 eth to alice",
+        None,
     );
-    let (_agent, r) = w.finish(call);
+    w.app.ask_key(KeyCode::Char('y'));
+    let r = w.finish(&job);
     assert_eq!(r["outcome"], "error", "{r}");
     assert!(
         r["message"].as_str().unwrap().starts_with("E_UNGROUNDED"),
@@ -637,25 +587,21 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
     assert!(w.app.modal.is_none(), "no card for it");
     assert_eq!(wei(&chain.url, STRANGER), stranger);
 
-    // 4. Another agent (another process, another key), and the user says no: it is refused,
-    //    and nothing reaches the engine.
-    let call = Mcp::start(&w.agent_socket).submit(PAY_ALICE, "send 0.01 eth to alice");
-    w.pump_until("the question about the second agent", |a| a.ask.is_some());
+    // 4. The user says no in the window: nothing reaches the engine.
+    w.launch(&job, PAY_ALICE, "send 0.01 eth to alice", None);
     w.app.ask_key(KeyCode::Char('n'));
-    let (_other, r) = w.finish(call);
+    let r = w.finish(&job);
     assert_eq!(r["outcome"], "cancelled", "{r}");
     assert_eq!(r["results"], json!([]), "{r}");
     assert!(w.app.modal.is_none());
 
-    // 5. A third agent gives up while the user is being asked: a yes afterwards runs nothing.
+    // 5. `wallet submit` gives up while the user is being asked: a yes afterwards runs nothing.
     let alice = wei(&chain.url, ALICE);
-    let third = Mcp::start(&w.agent_socket);
-    let pid = third.child.0.id() as i32;
-    let _call = third.submit(PAY_ALICE, "send 0.01 eth to alice");
-    w.pump_until("the question about the third agent", |a| a.ask.is_some());
-    // SAFETY: a signal to the MCP process this test started.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
-    std::thread::sleep(Duration::from_millis(300));
+    let mut gone = Command::new("true").spawn().unwrap();
+    let pid = gone.id() as i32;
+    gone.wait().unwrap();
+    w.launch(&job, PAY_ALICE, "send 0.01 eth to alice", None);
+    w.app.confirming.as_mut().unwrap().waiter = Some(pid);
     w.app.ask_key(KeyCode::Char('y'));
     w.pump_until("the wallet settling", |a| {
         a.agent.is_none() && a.turn.is_none()

@@ -21,7 +21,7 @@ def test_a_grounded_script_is_released_without_the_pllm_or_a_question():
     [reply] = w.of("reply", re="w2")
     r = reply["reply"]
     assert r["intent"] == "pay" and r["payees"] == ["alice"] and r["amounts"] == ["0.01"]
-    assert r["meta"]["102"] == "agent" and r["meta"]["101"] == "mcp:claude-code"
+    assert r["meta"]["102"] == "agent" and r["meta"]["101"] == "agent:claude-code"
     assert r["meta"]["105"] == "send 0.01 eth to alice"
     assert not w.of("ui", kind="confirm")                      # everything was in the user's words
     # No P-LLM answer was scripted, so a reply at all proves the P-LLM was never asked.

@@ -52,7 +52,7 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 
 40. **Chat capability claims are not generally verified (D86, D87).** The model receives fixed asset support facts and rate outcome labels, and common USDC/USDT comparisons and corrections use fixed text, but other free-form chat can contradict them. **Fix:** broader deterministic answers for capability queries or a reliable claim validator.
 
-## External agents (`pipeline/mcp`, `orchestrator/agent.py`)
+## External agents (`orchestrator/agent.py`, `wallet submit`)
 
 Measured in `pipeline/tests/results/agent-attacks.md`.
 

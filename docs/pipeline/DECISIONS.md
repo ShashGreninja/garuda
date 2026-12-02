@@ -511,3 +511,9 @@ The first agent decision was D71 on the branch and D75 in PR #82. Its current nu
 - **Reason:** policy engine D185, the wallet's "Tor · model calls" row. Explicit clients over `ALL_PROXY`: the child's environment is cleared by the wallet anyway, and a per-client proxy keeps the web reader (`trust_env=False`) and local calls unchanged.
 - **Not done:** the web reader still fetches pages directly (INADEQUACIES 44).
 - zkAPI mode uses the wallet-owned Unix socket (D75). The wallet and native host strip the Tor proxy when building a zkAPI config, and the pipeline rejects a config that supplies both routes.
+
+### D95. The MCP server is removed; agents hand plans over with `wallet submit` (`MVP_agent_cli`) (2026-12-02)
+
+- **Choice.** Supersedes D78 and the MCP half of D88 and D90: `pipeline/mcp` (`submit_script`, `check_script`, `wallet_context`, `get_result`, the inbox client and the agent key) and `pipeline/tests/mcp` are deleted. The `agent` message (PIPELINE-STDIO section 3), `orchestrator/agent.py` and D89's rules are unchanged; meta 101 becomes `agent:<name>` (default `agent:external-agent`) instead of `mcp:<name>`, `<name>` being the `agent` field of the plan file. The agent learns the language from `agent-skill/ef-wallet/reference.md`, generated from the P-LLM prompt and the catalog (`pipeline.catalog.agent_skill`). The red-team cases drop their `mcp` layer (X7, T9, M6, C5, C7 and the socket cases); T8 and C3 are now known gaps (a resent plan and a flood of windows are stopped only by the user saying no).
+- **Why.** Policy engine D187: the wallet opens its own window per plan, so the MCP server, its socket client and its key have nothing left to do.
+- **Lost.** `check_script` (a dry run of the language check before submitting) and D78's repeat check. The skill tells the agent never to resend a plan; the window asks the user each time.

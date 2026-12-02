@@ -32,6 +32,6 @@ The engine runs as a hardened daemon (`policy-engine daemon`) under a dedicated 
 | **CaMeL Pipeline (`pipeline/`)** | Plans natural-language prompts (`P-LLM`), extracts untrusted documents/web pages (`Q-LLM`), and passes a release gate before emitting `output.json` intents. Never touches `engine.sock` or keys directly. |
 | **Terminal Wallet (`policy-engine/wallet/`)** | Primary front end (`wallet`). Parses `/` commands, launches the sandboxed pipeline child (`helper.rs`), relays allowed read `query` calls (`context`, `schema`, `recent`), renders approval cards/popups, and manages `zkAPI` UDS inference (`authorize` prompt). |
 | **Chrome Extension & Bridge (`extension/`, `policy-engine/bridge/`)** | Second front end. `wallet-host` runs the same sandboxed CaMeL child and connects Chrome's side panel and isolated approval window to `engine.sock`. |
-| **External Agent Inbox (`wallet --agent`)** | Exposes a local agent socket for MCP clients (`pipeline/mcp`). Plans are still validated by the CaMeL gate, capped, checked by Cedar, and confirmed by the user on the engine's approval card. |
+| **External agents (`wallet submit`)** | A coding agent writes a plan file and runs `wallet submit`, which opens a wallet window that asks the user. Plans are still validated by the CaMeL gate, capped, checked by Cedar, and confirmed by the user on the engine's approval card. |
 | **On-Chain & Indexer Integrations** | `rates.rs` queries Uniswap V3 `QuoterV2` on Sepolia via `cast call`; `daemon/activity.rs` syncs Ephemery chain history via JSON-RPC/GraphQL indexers. |
 

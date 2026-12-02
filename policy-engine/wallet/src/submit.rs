@@ -3,7 +3,7 @@
 //!
 //! The agent writes a plan file (`{"script", "user_text", "agent"?}`) and runs `wallet submit`.
 //! That command never talks to the engine and never draws the wallet. It:
-//! 1. checks the plan file as the agent socket checks a plan;
+//! 1. checks the plan file (`agent::parse_submission`);
 //! 2. copies it into a new private folder (0700, the file 0600) with its own pid as the waiter;
 //! 3. opens the wallet in a NEW terminal window running the fixed command
 //!    `wallet --run-plan <folder>`: on macOS through `open` (LaunchServices, so the agent's
@@ -11,9 +11,9 @@
 //!    exits at once, so the window is not a descendant of the agent either;
 //! 4. waits for `result.json` in that folder and prints it: the outcome and a code per request.
 //!
-//! The window is the user's: the agent can't read it or type into it. It asks the user first
-//! ("An agent asks"), then runs the plan exactly as the socket's plans run: the pipeline child,
-//! the gate's check, the engine's card and the keystore password.
+//! The window is the user's: the agent can't read it or type into it. It asks the user first,
+//! then runs the plan as a typed message: the pipeline child, the gate's check, the engine's
+//! card and the keystore password.
 
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::agent;
 
-/// How long `wallet submit` waits for the user by default: the agent socket's limit.
+/// How long `wallet submit` waits for the user by default.
 const WAIT: Duration = Duration::from_secs(600);
 /// How long the wallet's window has to start and write its result before an early `error`.
 const POLL: Duration = Duration::from_millis(250);
@@ -203,7 +203,7 @@ fn new_job() -> Result<PathBuf> {
 }
 
 /// A plan `wallet submit` left for this window (`wallet --run-plan DIR`). The folder and the
-/// file must be this user's and closed to everyone else, as the agent socket's folder is.
+/// file must be this user's and closed to everyone else.
 pub(crate) fn load(dir: &Path) -> Result<agent::Plan> {
     let m = std::fs::symlink_metadata(dir).with_context(|| format!("opening {}", dir.display()))?;
     if !m.is_dir() || m.uid() != agent::uid() || m.mode() & 0o077 != 0 {
@@ -227,31 +227,18 @@ pub(crate) fn load(dir: &Path) -> Result<agent::Plan> {
     }
     let (script, user_text, name) =
         agent::parse_submission(plan.to_string().as_bytes()).map_err(anyhow::Error::msg)?;
-    // A key of this window's own: its yes covers this plan and this window only.
-    let mut key = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
     Ok(agent::Plan {
         script,
         user_text,
-        agent: agent::Identity {
-            name,
-            key: key.iter().map(|b| format!("{b:02x}")).collect(),
-            pid: waiter,
-        },
-        conn: agent::Back::File {
-            path: dir.join("result.json"),
-            waiter,
-        },
+        name,
+        waiter,
+        result: dir.join("result.json"),
     })
 }
 
 /// Tells a waiting `wallet submit` that the window couldn't take its plan.
 pub(crate) fn refuse(dir: &Path, message: &str) {
-    let mut back = agent::Back::File {
-        path: dir.join("result.json"),
-        waiter: None,
-    };
-    agent::answer(&mut back, "error", &[], message);
+    agent::answer(&dir.join("result.json"), "error", &[], message);
 }
 
 /// Single-quotes `s` for `sh`.
@@ -396,15 +383,9 @@ mod tests {
             (p.script.as_str(), p.user_text.as_str()),
             ("status()", "my balance")
         );
-        assert_eq!(p.agent.name, "codex");
-        assert_eq!(p.agent.key.len(), 64);
-        assert!(matches!(
-            p.conn,
-            agent::Back::File {
-                waiter: Some(_),
-                ..
-            }
-        ));
+        assert_eq!(p.name, "codex");
+        assert_eq!(p.waiter, Some(std::process::id() as i32));
+        assert_eq!(p.result, job.join("result.json"));
 
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&job, std::fs::Permissions::from_mode(0o755)).unwrap();

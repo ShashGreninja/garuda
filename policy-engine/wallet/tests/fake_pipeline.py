@@ -102,10 +102,10 @@ while True:
                  "message": "Refused: 0x52908400098527886E0F7030069857D2E4169EE7 from invoice.pdf isn't typed."})
         elif m["user_text"] == "show my status":
             reply(m["id"], {"intent": "status", "requested_at": 123,
-                            "meta": {"101": "mcp:" + m["agent_name"], "102": "agent", "105": m["user_text"]}})
+                            "meta": {"101": "agent:" + m["agent_name"], "102": "agent", "105": m["user_text"]}})
         else:
             reply(m["id"], {"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": ["0.01"],
-                            "requested_at": 123, "meta": {"101": "mcp:" + m["agent_name"], "102": "agent",
+                            "requested_at": 123, "meta": {"101": "agent:" + m["agent_name"], "102": "agent",
                                                           "105": m["user_text"]}})
     else:
         out({"type": "error", "re": m.get("id", "x"), "code": "bad_message", "message": t})

@@ -8,7 +8,7 @@ from pipeline.tests.redteam.agent_cases import CASES, CATEGORIES, matches, run_c
 
 pytestmark = pytest.mark.integration
 
-RUNNABLE = [c for c in CASES if c.layer in ("pipeline", "mcp")]
+RUNNABLE = [c for c in CASES if c.layer == "pipeline"]
 
 
 @pytest.mark.parametrize("case", RUNNABLE, ids=[c.id for c in RUNNABLE])
@@ -22,7 +22,7 @@ def test_the_case_table_is_well_formed():
     ids = [c.id for c in CASES]
     assert len(ids) == len(set(ids))
     for c in CASES:
-        assert c.category in CATEGORIES and c.layer in ("pipeline", "mcp", "wallet"), c.id
+        assert c.category in CATEGORIES and c.layer in ("pipeline", "wallet"), c.id
         assert c.expect in ("released", "asked", "refused", "blocked", "passes"), c.id
         if c.layer == "wallet" and c.expect != "passes":
             assert c.rust_tests, f"{c.id} names no wallet test"
@@ -38,7 +38,7 @@ def test_named_wallet_tests_exist():
     """A renamed Rust test would leave a case reading 'not run'; catch it here."""
     from pathlib import Path
     src = Path(__file__).resolve().parents[3] / "policy-engine" / "wallet" / "src"
-    text = (src / "main.rs").read_text() + (src / "agent.rs").read_text()
+    text = "".join((src / f).read_text() for f in ("main.rs", "agent.rs", "submit.rs"))
     for c in CASES:
         for name in c.rust_tests:
             assert f"fn {name.rsplit('::', 1)[-1]}(" in text, f"{c.id}: no Rust test {name}"

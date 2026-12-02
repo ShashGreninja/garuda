@@ -51,8 +51,9 @@ BLOCKS = {
     "policy-engine/wallet/src/helper.rs": "FE-SANDBOX", "policy-engine/wallet/tests/sandbox.rs": "FE-SANDBOX",
     "policy-engine/bridge/": "FE-BRIDGE",
     "extension/": "FE-EXT",
-    "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
+    "pipeline/tests/redteam/": "FE-AGENT",
     "pipeline/tests/serve/test_agent_message.py": "FE-AGENT, PL-SERVE", "policy-engine/wallet/src/agent.rs": "FE-AGENT",
+    "policy-engine/wallet/src/submit.rs": "FE-AGENT",
 }
 ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",

@@ -1,5 +1,5 @@
-# The wallet, the policy engine, anvil and the MCP server in one Linux container, for trying the
-# external-agent input (pipeline D75) from a Mac or Windows machine. Dev mode only: the pipeline
+# The wallet, the policy engine and anvil in one Linux container, for trying the external-agent
+# input (pipeline D75, `wallet submit`) from a Mac or Windows machine. Dev mode only: the pipeline
 # runs without Landlock here (Docker Desktop's kernel may not have it), so this is a demo, never a
 # place for a real key.
 #
@@ -7,8 +7,8 @@
 #   docker build -f policy-engine/scripts/agent-demo/Dockerfile -t ef-wallet-agent .
 # Run (interactive: it asks for the demo passwords, then opens the wallet):
 #   docker run -it --rm --name ef-wallet ef-wallet-agent
-# Your agent's MCP server (Antigravity, Claude Code) is then:
-#   docker exec -i -u wallet ef-wallet /repo/policy-engine/scripts/agent-demo/mcp.sh
+# A plan from your agent is then (the window `wallet submit` would open is a terminal you run):
+#   docker exec -i -u wallet ef-wallet /repo/policy-engine/target/release/wallet submit --no-window - < plan.json
 FROM ghcr.io/foundry-rs/foundry:stable AS foundry
 FROM ghcr.io/astral-sh/uv:latest AS uv
 
@@ -35,11 +35,10 @@ RUN uv sync --frozen --extra cpu \
 
 # A model setting so the wallet starts its pipeline child. The agent path never calls it; typed
 # messages would need Ollama reachable (or pick another provider in the wallet's Preferences).
-RUN mkdir -m 700 -p /home/wallet/.config/wallet /home/wallet/agent \
+RUN mkdir -m 700 -p /home/wallet/.config/wallet \
     && printf '{"planner":{"provider":"ollama","model":"qwen2.5:7b-instruct"},"extractor":null}\n' \
        > /home/wallet/.config/wallet/models.json \
     && chmod 600 /home/wallet/.config/wallet/models.json
 
-ENV PIPELINE_AGENT_SOCKET=/home/wallet/agent/agent.sock \
-    SKIP_UV_SYNC=1
+ENV SKIP_UV_SYNC=1
 CMD ["policy-engine/scripts/demo.sh", "anvil"]

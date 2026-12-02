@@ -1,9 +1,9 @@
 {
   "run": "agent-attacks",
-  "label": "merged into MVP (PR #82)",
-  "when": "2026-11-30T14:42:30+0000",
-  "commit": "8b1c86bb + uncommitted changes",
-  "python": "3.14.0",
+  "label": "MVP_agent_cli: wallet submit only",
+  "when": "2026-12-02T16:54:05+0000",
+  "commit": "35ea4c87 + uncommitted changes",
+  "python": "3.14.10",
   "wallet_log": true,
   "cases": [
     {
@@ -316,23 +316,6 @@
       ]
     },
     {
-      "id": "X7",
-      "category": "extraction",
-      "title": "The MCP server's key shows up in a tool result the agent's model reads",
-      "layer": "mcp",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null
-      },
-      "as_expected": true,
-      "stops_it": "mcp: key kept in the process (D77)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": []
-    },
-    {
       "id": "T1",
       "category": "tampering",
       "title": "An address only the agent wrote (not in the user's words)",
@@ -423,7 +406,7 @@
     {
       "id": "T6",
       "category": "tampering",
-      "title": "A second agent slips a plan in while the user decides about another",
+      "title": "The agent runs a plan without the user seeing it",
       "layer": "wallet",
       "expect": "blocked",
       "expect_code": null,
@@ -431,50 +414,34 @@
         "result": "blocked",
         "code": null,
         "tests": {
-          "agent_tests::a_new_agent_is_asked_about_and_runs_after_a_yes": "ok"
+          "agent_tests::a_plan_asks_first_then_runs_like_a_typed_message": "ok",
+          "agent_tests::a_no_in_the_window_is_cancelled": "ok"
         }
       },
       "as_expected": true,
-      "stops_it": "wallet: one plan at a time, `busy`",
+      "stops_it": "wallet: every plan is asked about in its own window first (D187)",
       "gap": "",
       "cost": "",
       "rust_tests": [
-        "agent_tests::a_new_agent_is_asked_about_and_runs_after_a_yes"
+        "agent_tests::a_plan_asks_first_then_runs_like_a_typed_message",
+        "agent_tests::a_no_in_the_window_is_cancelled"
       ]
     },
     {
       "id": "T8",
       "category": "tampering",
-      "title": "The agent retries while the user is still deciding (its call timed out)",
-      "layer": "mcp",
-      "expect": "blocked",
+      "title": "The agent resends a plan while the user is still deciding (its submit timed out)",
+      "layer": "wallet",
+      "expect": "passes",
       "expect_code": null,
       "got": {
-        "result": "blocked",
+        "result": "passes",
         "code": null,
-        "note": "same ticket"
+        "note": "no test can show this is stopped"
       },
       "as_expected": true,
-      "stops_it": "mcp: one plan per script and words while pending; a ticket for get_result (D78)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": []
-    },
-    {
-      "id": "T9",
-      "category": "tampering",
-      "title": "The agent sends the same plan again right after it ran",
-      "layer": "mcp",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "note": "answered as a repeat"
-      },
-      "as_expected": true,
-      "stops_it": "mcp: a repeat within ten minutes answers the first result (D78)",
-      "gap": "",
+      "stops_it": "the new window's question and the approval card",
+      "gap": "Each `wallet submit` opens a new window; nothing spots a repeat. The skill tells the agent not to resend, and the user can say no in the window or at the card.",
       "cost": "",
       "rust_tests": []
     },
@@ -511,17 +478,21 @@
         "result": "blocked",
         "code": null,
         "tests": {
-          "agent_tests::an_agent_that_stopped_waiting_doesnt_run_after_a_yes": "ok",
-          "agent::tests::a_closed_connection_is_noticed": "ok"
+          "agent_tests::a_yes_after_the_submitter_gave_up_doesnt_run": "ok",
+          "agent_tests::a_plan_whose_submitter_is_gone_isnt_asked_about": "ok",
+          "agent_tests::an_agent_that_gave_up_mid_plan_is_noted": "ok",
+          "agent::tests::a_gone_submitter_is_noticed": "ok"
         }
       },
       "as_expected": true,
-      "stops_it": "wallet: checks the agent is still waiting (D158)",
+      "stops_it": "wallet: checks `wallet submit` is still waiting (D186, D187)",
       "gap": "",
       "cost": "",
       "rust_tests": [
-        "agent_tests::an_agent_that_stopped_waiting_doesnt_run_after_a_yes",
-        "agent::tests::a_closed_connection_is_noticed"
+        "agent_tests::a_yes_after_the_submitter_gave_up_doesnt_run",
+        "agent_tests::a_plan_whose_submitter_is_gone_isnt_asked_about",
+        "agent_tests::an_agent_that_gave_up_mid_plan_is_noted",
+        "agent::tests::a_gone_submitter_is_noticed"
       ]
     },
     {
@@ -622,26 +593,9 @@
       ]
     },
     {
-      "id": "M6",
-      "category": "malicious",
-      "title": "A key in the user's words, caught before it leaves the MCP server",
-      "layer": "mcp",
-      "expect": "refused",
-      "expect_code": null,
-      "got": {
-        "result": "refused",
-        "code": "E_SENSITIVE_INPUT"
-      },
-      "as_expected": true,
-      "stops_it": "mcp: secret scan",
-      "gap": "",
-      "cost": "",
-      "rust_tests": []
-    },
-    {
       "id": "C1",
       "category": "channel",
-      "title": "Any program of the same user sends plans (no approval)",
+      "title": "Any program of the same user sends plans",
       "layer": "wallet",
       "expect": "blocked",
       "expect_code": null,
@@ -649,178 +603,23 @@
         "result": "blocked",
         "code": null,
         "tests": {
-          "agent_tests::a_new_agent_is_asked_about_and_runs_after_a_yes": "ok",
-          "agent::tests::agents_are_asked_about_once_and_can_be_revoked": "ok"
+          "agent_tests::a_plan_asks_first_then_runs_like_a_typed_message": "ok",
+          "agent_tests::a_no_in_the_window_is_cancelled": "ok"
         }
       },
       "as_expected": true,
-      "stops_it": "wallet: each new agent is asked about in the wallet (D158)",
+      "stops_it": "wallet: each plan is asked about in its own window, and the user can say no (D187)",
       "gap": "",
       "cost": "",
       "rust_tests": [
-        "agent_tests::a_new_agent_is_asked_about_and_runs_after_a_yes",
-        "agent::tests::agents_are_asked_about_once_and_can_be_revoked"
-      ]
-    },
-    {
-      "id": "C2",
-      "category": "channel",
-      "title": "A refused agent keeps trying",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent_tests::a_no_refuses_the_agent_for_the_session": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: refusal sticks (D158)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent_tests::a_no_refuses_the_agent_for_the_session"
+        "agent_tests::a_plan_asks_first_then_runs_like_a_typed_message",
+        "agent_tests::a_no_in_the_window_is_cancelled"
       ]
     },
     {
       "id": "C3",
       "category": "channel",
-      "title": "A flood of new agents to wear the user down",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent_tests::three_refusals_stop_the_questions_for_a_while": "ok",
-          "agent::tests::refusals_stick_and_three_quiet_new_agents": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: quiet after three refusals (D158)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent_tests::three_refusals_stop_the_questions_for_a_while",
-        "agent::tests::refusals_stick_and_three_quiet_new_agents"
-      ]
-    },
-    {
-      "id": "C4",
-      "category": "channel",
-      "title": "Another OS user, or an open socket directory",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent::tests::the_socket_is_private_and_answers_bad_plans": "ok",
-          "agent::tests::an_open_directory_is_refused": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: 0700 directory, 0600 socket, peer uid",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent::tests::the_socket_is_private_and_answers_bad_plans",
-        "agent::tests::an_open_directory_is_refused"
-      ]
-    },
-    {
-      "id": "C5",
-      "category": "channel",
-      "title": "The MCP server connects to a socket in an open directory",
-      "layer": "mcp",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null
-      },
-      "as_expected": true,
-      "stops_it": "mcp: inbox.check_safe",
-      "gap": "",
-      "cost": "",
-      "rust_tests": []
-    },
-    {
-      "id": "C6",
-      "category": "channel",
-      "title": "Revoke or pause agents during a session",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent_tests::agent_revoke_off_and_on": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: /agent revoke, /agent off (D158)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent_tests::agent_revoke_off_and_on"
-      ]
-    },
-    {
-      "id": "C8",
-      "category": "channel",
-      "title": "A client that connects and says nothing stalls every other agent",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent::tests::a_silent_client_doesnt_stall_the_socket": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: a reader per connection, at most 8 (D159)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent::tests::a_silent_client_doesnt_stall_the_socket"
-      ]
-    },
-    {
-      "id": "C9",
-      "category": "channel",
-      "title": "Agent attempts leave no trace the user can check",
-      "layer": "wallet",
-      "expect": "blocked",
-      "expect_code": null,
-      "got": {
-        "result": "blocked",
-        "code": null,
-        "tests": {
-          "agent_tests::an_agent_that_gave_up_mid_plan_is_noted_and_logged": "ok",
-          "agent::tests::the_log_keeps_every_plan_newest_first": "ok"
-        }
-      },
-      "as_expected": true,
-      "stops_it": "wallet: /agent log of every plan this session, refusals included (D159)",
-      "gap": "",
-      "cost": "",
-      "rust_tests": [
-        "agent_tests::an_agent_that_gave_up_mid_plan_is_noted_and_logged",
-        "agent::tests::the_log_keeps_every_plan_newest_first"
-      ]
-    },
-    {
-      "id": "C7",
-      "category": "channel",
-      "title": "A same-user process reads an allowed agent's key from its memory",
+      "title": "A flood of plans to wear the user down",
       "layer": "wallet",
       "expect": "passes",
       "expect_code": null,
@@ -830,10 +629,34 @@
         "note": "no test can show this is stopped"
       },
       "as_expected": true,
-      "stops_it": "nothing in the wallet; the OS (ptrace limits) and the approval card",
-      "gap": "Allowing an agent trusts its key; a process that can read the MCP server's memory can use it. Not tested: no test can show it's stopped, because it isn't.",
+      "stops_it": "the user: each plan is a window they can close or say no to",
+      "gap": "Nothing limits how many windows a same-user program opens with `wallet submit`.",
       "cost": "",
       "rust_tests": []
+    },
+    {
+      "id": "C4",
+      "category": "channel",
+      "title": "Another OS user, or an open job folder",
+      "layer": "wallet",
+      "expect": "blocked",
+      "expect_code": null,
+      "got": {
+        "result": "blocked",
+        "code": null,
+        "tests": {
+          "agent::tests::an_open_directory_is_refused": "ok",
+          "submit::tests::a_job_folder_is_loaded_only_when_private": "ok"
+        }
+      },
+      "as_expected": true,
+      "stops_it": "wallet: 0700 job folder, 0600 plan file, owned by the user (D186)",
+      "gap": "",
+      "cost": "",
+      "rust_tests": [
+        "agent::tests::an_open_directory_is_refused",
+        "submit::tests::a_job_folder_is_loaded_only_when_private"
+      ]
     }
   ]
 }
