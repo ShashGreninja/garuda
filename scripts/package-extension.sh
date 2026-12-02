@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Build a Store ZIP and a Linux amd64 companion from the same committed tree.
+set -euo pipefail
+
+if (( $# < 1 || $# > 2 )); then
+  echo "Usage: $0 <store-extension-id|--draft> [output-directory]" >&2
+  exit 2
+fi
+store_id=$1
+draft=false
+[[ $store_id == --draft || $store_id =~ ^[a-p]{32}$ ]] || { echo "Use the Chrome Web Store item ID (32 letters a to p)." >&2; exit 2; }
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo "Build on Linux amd64." >&2; exit 2; }
+
+repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+output=${2:-"$repo/extension/dist"}
+mkdir -p "$output"
+output=$(realpath "$output")
+commit=$(git -C "$repo" rev-parse HEAD)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+src=$work/source
+store=$work/store
+companion=$work/companion
+mkdir -p "$src" "$store" "$companion"
+git -C "$repo" archive "$commit" | tar -x -C "$src"
+
+version=$(sed -n 's/^  "version": "\([0-9.]*\)",$/\1/p' "$src/extension/manifest.json")
+[[ -n $version ]] || { echo "Can't read the extension manifest version." >&2; exit 1; }
+name=ai-wallet-$version-${commit:0:12}
+for asset in manifest.json approve.html panel.html approve.js background.js cards.js common.js icons.js menu.js panel.js sessions.js setup.js theme.js ui.css fonts icons; do
+  cp -a "$src/extension/$asset" "$store/"
+done
+if [[ $store_id == --draft ]]; then
+  draft=true
+  name=$name-draft
+  key=$(sed -n 's/.*"key": *"\([^"]*\)".*/\1/p' "$store/manifest.json")
+  store_id=$(printf '%s' "$key" | base64 -d | sha256sum | cut -c 1-32 | tr '0-9a-f' 'a-p')
+else
+  # The Web Store supplies its own key. The checked-in key is for unpacked development.
+  (cd "$src" && uv run --no-project python -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); m = json.loads(p.read_text()); del m["key"]; p.write_text(json.dumps(m, indent=2) + "\n")' "$store/manifest.json")
+fi
+
+cargo build --locked --release --manifest-path "$src/policy-engine/Cargo.toml" --target-dir "$work/engine-target" -p policy-engine -p wallet
+cargo build --locked --release --manifest-path "$src/policy-engine/bridge/Cargo.toml" --target-dir "$work/host-target" --bin wallet-host
+mkdir -p "$companion/policy-engine/target/release" "$companion/policy-engine/bridge/target/release" "$companion/extension"
+cp "$work/engine-target/release/"{policy-engine,wallet} "$companion/policy-engine/target/release/"
+cp "$work/host-target/release/wallet-host" "$companion/policy-engine/bridge/target/release/"
+cp -a "$src/policy-engine/scripts" "$companion/policy-engine/"
+cp -a "$src/extension/native-host" "$companion/extension/"
+cp "$src/extension/native-host/companion.sh" "$companion/"
+cp -a "$src/"{pipeline,schemas,pipeline-outputs,uv.lock,pyproject.toml,README.md} "$companion/"
+rm -rf -- "$companion/pipeline/tests"
+cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
+
+(
+  cd "$src"
+  uv sync --locked --no-dev --extra cpu
+  PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
+  if ! $draft; then
+    INJECTION_MODEL_DIR="$companion/classifier" uv run --no-sync python -m pipeline.injection.download
+    rm -rf -- "$companion/classifier/.cache"
+  fi
+)
+rm -rf -- "$companion/browsers/.links"
+printf '%s\n' "$store_id" > "$companion/extension-id"
+printf 'version=%s\ncommit=%s\nextension_id=%s\n' "$version" "$commit" "$store_id" > "$companion/BUILD"
+(cd "$store" && uv run --no-project python -m zipfile -c "$work/$name-store.zip" ./*)
+tar -czf "$work/$name-companion-linux-amd64.tar.gz" -C "$companion" .
+mv "$work/$name-store.zip" "$work/$name-companion-linux-amd64.tar.gz" "$output/"
+(cd "$output" && sha256sum "$name-store.zip" "$name-companion-linux-amd64.tar.gz" > "$name-SHA256SUMS")
+printf 'Packages and checksums: %s/%s-*\n' "$output" "$name"

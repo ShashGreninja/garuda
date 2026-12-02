@@ -21,6 +21,11 @@ if [[ ${1:-} == --mode ]]; then
   MODE=$2
   shift 2
 fi
+PACKAGED_BROWSERS=false
+if [[ ${1:-} == --packaged-browsers ]]; then
+  PACKAGED_BROWSERS=true
+  shift
+fi
 
 HUMAN=${SUDO_USER:?run this with sudo from your login account}
 ENGINE_USER=policy-engine
@@ -54,6 +59,10 @@ done
 [[ -n $UV ]] || { echo "uv not found: install it from https://docs.astral.sh/uv/" >&2; exit 1; }
 [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
   { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+if $PACKAGED_BROWSERS; then
+  compgen -G "$REPO/browsers/chromium_headless_shell-*" >/dev/null ||
+    { echo "The companion is missing its packaged Chromium Headless Shell." >&2; exit 1; }
+fi
 
 read -r -p "Install CUDA-enabled PyTorch for the injection classifier? [y/N] " CUDA_ANSWER
 if [[ $CUDA_ANSWER =~ ^[Yy]$ ]]; then
@@ -103,7 +112,16 @@ install_pipeline() {
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi
   "$UV" pip install --python "$py" -e "$app"
-  PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
+  if $PACKAGED_BROWSERS; then
+    install -d -o root -g root -m 0755 "$PIPELINE/browsers"
+    cp -a "$REPO/browsers/." "$PIPELINE/browsers/"
+    if [[ -d $REPO/classifier ]]; then
+      install -d -o root -g root -m 0755 "$PIPELINE/models"
+      cp -a "$REPO/classifier/." "$PIPELINE/models/"
+    fi
+  else
+    PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium --only-shell
+  fi
   INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
   rm -rf "$PIPELINE/.uv-cache"
 }
@@ -159,7 +177,8 @@ else
 fi
 
 systemctl daemon-reload
-systemctl enable --now policy-engine.service
+systemctl enable policy-engine.service
+systemctl restart policy-engine.service
 
 if [[ $MODE == setgid ]]; then
   STEP1="Log out of every session, or reboot. Sessions started before this keep the $GROUP
