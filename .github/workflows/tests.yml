@@ -102,3 +102,13 @@ jobs:
         with:
           node-version: 22
       - run: node --test extension/tests/*.test.js
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+      - run: go vet ./... && go test ./...
+        working-directory: installer

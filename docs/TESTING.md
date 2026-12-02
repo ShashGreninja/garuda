@@ -47,6 +47,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
 | FE-EXT | Browser extension | `extension/` |
 | FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
+| IN-GARUDA | Garuda, the Go installer: detection, the installation map, the manifest, the terminal UI | `installer/` |
 
 Not tested, and not runtime: `frontend/ownrail/` (the website).
 
@@ -64,7 +65,7 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 **Rust.** A test inside `#[cfg(test)]` in `src/` is `unit` by its location. A file under `tests/` starts with its tier: `//! tier: integration` (or `e2e`). So does a test-only module in `src/` that must reach a binary's private items (`wallet/src/e2e.rs`, `//! tier: e2e`). A regression test has the comment `// regression: <id>` on the line above `#[test]`. `#[ignore]` means `live`.
 
-**Solidity and JavaScript.** The file starts with `// tier: <tier>`; a regression test has `// regression: <id>` on the line above it.
+**Solidity, JavaScript and Go.** The file starts with `// tier: <tier>` (in Go, above `package`); a regression test has `// regression: <id>` on the line above it.
 
 **Blocks** come from a path → block table in `scripts/test_index.py`. Override with `@pytest.mark.block("PE-PROTO")` or `//! blocks: PE-PROTO, PL-CAT` when a test's path says the wrong thing. A Rust `//! blocks:` line covers the whole file, so in-module tests in a shared file take its block: the agent-socket tests in `wallet/src/main.rs` are indexed under FE-WALLET, not FE-AGENT; the e2e file covers FE-AGENT.
 
@@ -72,10 +73,11 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 | Tier | Command | Needs |
 |---|---|---|
-| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
+| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js`; `(cd installer && go test ./...)` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
 | Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync --extra cpu`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
+| Go | `cd installer && go vet ./... && go test ./...` | Go (the version in `installer/go.mod`) |
 | E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
 | Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |

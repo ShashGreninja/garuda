@@ -125,3 +125,10 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 | Document provenance in meta (405, 601, 604, 605) | Live (stored) / Planned (card) | `pipeline/gate/release.py`; pipeline D40, policy-engine D108 | The pipeline sends them and the engine stores them; showing them on the card is I41 ([handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
 | Web pages named in a message | Live | `pipeline/readers/web/` (`$webN`, WEB.md); pipeline D47, D48, D106, D107 | HTTPS only; checked like a document (hidden text, injection scan) before any model reads it, with the web model, not the document classifier (clean pages interrupted on medium 1.4%, was 30.4%). Needs Playwright's Chromium and the web model (`uv run python -m pipeline.injection.web_download`, with a Hugging Face token: the repository is private, D108) |
 | Pasted text kept apart from typed text | Live | bracketed paste in the wallet → `paste` segment; `pipeline/readers/paste/` (PASTE.md) | Pasted text is data, never the user's instruction, and is checked like a document, with the web model (pipeline D106) |
+
+## Install
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Garuda installer (machine detection, installation map, privacy mode) | Branch | `installer/` (D191) | Demo only (`--demo`): it detects the machine and recommends a map, but installs nothing yet (INADEQUACIES 93) |
+

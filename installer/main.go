@@ -1,0 +1,82 @@
+// Garuda installs the wallet: it reads the machine, proposes an installation map the user can
+// change, asks for the privacy mode and installs what the manifest lists for that map.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+)
+
+func main() {
+	args := os.Args[1:]
+	uninstall := len(args) > 0 && args[0] == "uninstall"
+	if uninstall {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("garuda", flag.ExitOnError)
+	demo := fs.Bool("demo", false, "walk through the whole install without changing anything")
+	manifestPath := fs.String("manifest", "", "read the component list from this file instead of the built-in one")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: garuda [--demo] [--manifest FILE]\n       garuda uninstall [--demo]")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+
+	raw := demoManifest
+	if *manifestPath != "" {
+		b, err := os.ReadFile(*manifestPath)
+		if err != nil {
+			fail(err)
+		}
+		raw = b
+	}
+	man, err := LoadManifest(raw)
+	if err != nil {
+		fail(err)
+	}
+	// The components aren't fixed yet (the harness is still changing), so this build only demos.
+	if !*demo {
+		fail(fmt.Errorf("this is a demo build (%s): run it with --demo; real installs come once the components are fixed", man.Release))
+	}
+	if uninstall {
+		fmt.Print(uninstallPlan())
+		return
+	}
+	if err := runUI(man, *demo); err != nil {
+		fail(err)
+	}
+}
+
+// uninstallPlan says what `garuda uninstall` removes and what it keeps. Wallet data stays, and so
+// does the policy-engine user that owns it, so a later install can read it again.
+func uninstallPlan() string {
+	var b strings.Builder
+	b.WriteString(wordmark() + "\n" + sChip.Render("DEMO") + sMuted.Render("  nothing on this machine is changed") + "\n\n")
+	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
+	b.WriteString(sText.Render("Removes:") + "\n")
+	for _, s := range []string{
+		InstallRoot + " (pipeline, Python, models, Ollama, browser, zkAPI)",
+		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
+		"the policy-engine service",
+		"the extension's native-host registrations",
+	} {
+		b.WriteString(sMuted.Render("  − ") + sText.Render(s) + "\n")
+	}
+	b.WriteString("\n" + sText.Render("Keeps:") + "\n")
+	for _, s := range []string{
+		"/var/lib/policy-engine: your store, history and keystores",
+		"the policy-engine user and pe-clients group, which own that data",
+		"~/.config/wallet: model settings and API keys",
+		"LibreOffice and the Vulkan runtime (they belong to your distribution)",
+	} {
+		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
+	}
+	return b.String()
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "garuda:", err)
+	os.Exit(2)
+}

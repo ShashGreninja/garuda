@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 428 | 11 | 2 | — | 40 | 7 | 441 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 831 | 165 | 2 | — | 62 | 19 | 998 |
+| **all** | 845 | 165 | 2 | — | 62 | 19 | 1012 |
 
 ## Blocks × tiers
 
@@ -47,6 +47,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
+| [IN-GARUDA](#in-garuda) | 14 | — | — | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1247,6 +1248,25 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an_open_directory_is_refused | `policy-engine/wallet/src/agent.rs:1035` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
+
+### IN-GARUDA
+
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
+| TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
+| TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
+| TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
+| TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
+| TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
+| TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
+| TestSelect | `installer/manifest_test.go:41` | unit |  | go |  |
+| TestRecommendTiers | `installer/plan_test.go:17` | unit |  | go |  |
+| TestRecommendSystemPieces | `installer/plan_test.go:54` | unit |  | go |  |
+| TestFacts | `installer/plan_test.go:67` | unit |  | go |  |
+| TestFlowToDone | `installer/ui_test.go:44` | unit |  | go |  |
+| TestLandlockMissingAsksFirst | `installer/ui_test.go:97` | unit |  | go |  |
+| TestOldDriverAsks | `installer/ui_test.go:113` | unit |  | go |  |
 
 ### (none)
 
