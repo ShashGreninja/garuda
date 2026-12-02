@@ -46,7 +46,7 @@ class FakeEngine:
         if what == "context":
             data = {"wallets": self.wallets, "payees": self.payees,
                     "tags": sorted({p["tag"] for p in self.payees if p["tag"]}), "network": "anvil",
-                    "mandates": [], "pending": 0}
+                    "mandates": [], "pending": 0, "assets": ["ETH", "USDT"]}
         elif what == "schema":
             data = {"tables": ["CREATE TABLE transactions (tx_id TEXT, amount_gwei INTEGER, occurred_at INTEGER)"],
                     "notes": "Use amount_gwei for sums."}

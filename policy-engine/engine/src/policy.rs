@@ -10,7 +10,8 @@ use cedar_policy::{
 };
 use serde_json::json;
 
-use crate::caps::{amount_gwei, cap_gwei};
+use crate::caps::{cedar_amount, cedar_cap};
+use crate::types::Asset;
 use crate::types::ResolvedTx;
 
 const SCHEMA: &str = include_str!("../../policy/schema.cedarschema");
@@ -30,12 +31,19 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
 
     let wallet = format!("{:#x}", tx.payer_address);
     let payee = format!("{:#x}", tx.payee_address);
+    // Only the caps of the asset being paid (D187); the policy reads the ones that match.
+    let (tx_attr, weekly_attr) = match tx.asset {
+        Asset::Eth => ("txCapGwei", "weeklyCapGwei"),
+        Asset::Token(t) if t.symbol == "USDC" => ("usdcTxCap", "usdcWeeklyCap"),
+        Asset::Token(t) if t.symbol == "USDT" => ("usdtTxCap", "usdtWeeklyCap"),
+        Asset::Token(t) => bail!("no policy for {} (treated as a denial)", t.symbol),
+    };
     let mut attrs = serde_json::Map::new();
     if let Some(cap) = tx.tx_cap_wei {
-        attrs.insert("txCapGwei".into(), json!(cap_gwei(cap)));
+        attrs.insert(tx_attr.into(), json!(cedar_cap(tx.asset, cap)));
     }
     if let Some(cap) = tx.weekly_cap_wei {
-        attrs.insert("weeklyCapGwei".into(), json!(cap_gwei(cap)));
+        attrs.insert(weekly_attr.into(), json!(cedar_cap(tx.asset, cap)));
     }
     let entities = Entities::from_json_value(
         json!([
@@ -48,8 +56,9 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
     let action = EntityUid::from_str(r#"Action::"send""#)?;
     let context = Context::from_json_value(
         json!({
-            "amountGwei": amount_gwei(tx.amount_wei)?,
-            "weekTotalGwei": amount_gwei(tx.week_total_wei)?,
+            "asset": tx.asset.symbol(),
+            "amount": cedar_amount(tx.asset, tx.amount_wei)?,
+            "weekTotal": cedar_amount(tx.asset, tx.week_total_wei)?,
             "passwordVerified": password_verified,
         }),
         Some((&schema, &action)),
@@ -83,6 +92,8 @@ pub(crate) mod tests {
             payee_name: Some("alice".into()),
             payee_address: Address::repeat_byte(2),
             payee_known: true,
+            asset: Asset::Eth,
+            token: None,
             amount_wei: gwei(amount),
             tx_cap_wei: tx_cap.map(gwei),
             weekly_cap_wei: weekly_cap.map(gwei),
@@ -119,11 +130,49 @@ pub(crate) mod tests {
         assert!(!allows(&t, false).unwrap());
     }
 
+    /// D187: USDC is compared in its own unit against its own caps; ETH caps don't apply.
+    #[test]
+    fn usdc_has_its_own_caps() {
+        let usdc = |amount: u64, week: u64, tx_cap: Option<u64>, weekly: Option<u64>| {
+            let mut t = tx(0, 0, None, None);
+            t.asset = Asset::Token(&crate::types::USDC);
+            t.amount_wei = U256::from(amount);
+            t.week_total_wei = U256::from(week);
+            t.tx_cap_wei = tx_cap.map(U256::from);
+            t.weekly_cap_wei = weekly.map(U256::from);
+            t
+        };
+        // 10 USDC under a 10 USDC cap: allowed exactly; one unit more is not.
+        assert!(allows(&usdc(10_000_000, 10_000_000, Some(10_000_000), None), false).unwrap());
+        assert!(!allows(&usdc(10_000_001, 10_000_001, Some(10_000_000), None), false).unwrap());
+        assert!(!allows(&usdc(1, 20_000_001, None, Some(20_000_000)), false).unwrap());
+        assert!(allows(&usdc(10_000_001, 10_000_001, Some(10_000_000), None), true).unwrap());
+    }
+
+    /// D188: USDT is compared against the USDT caps only, never the USDC or ETH ones.
+    #[test]
+    fn usdt_has_its_own_caps() {
+        let usdt = |amount: u64, week: u64, tx_cap: Option<u64>, weekly: Option<u64>| {
+            let mut t = tx(0, 0, None, None);
+            t.asset = Asset::Token(&crate::types::USDT);
+            t.amount_wei = U256::from(amount);
+            t.week_total_wei = U256::from(week);
+            t.tx_cap_wei = tx_cap.map(U256::from);
+            t.weekly_cap_wei = weekly.map(U256::from);
+            t
+        };
+        // 20 USDT under a 25 USDT cap; one unit over is denied; the weekly cap holds too.
+        assert!(allows(&usdt(20_000_000, 20_000_000, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(25_000_001, 25_000_001, Some(25_000_000), None), false).unwrap());
+        assert!(!allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), false).unwrap());
+        assert!(allows(&usdt(5_000_000, 60_000_000, None, Some(50_000_000)), true).unwrap());
+    }
+
     #[test]
     fn evaluation_error_is_not_an_allow() {
         // Long overflow inside the permit: Cedar would skip the policy; we must stop instead.
         let bad = r#"permit (principal, action == Action::"send", resource)
-            when { context.amountGwei + 9223372036854775807 > 0 };"#;
+            when { context.amount + 9223372036854775807 > 0 };"#;
         let err = decide(bad, &tx(5, 5, None, None), false).unwrap_err();
         assert!(err.to_string().contains("evaluation error"), "{err}");
     }

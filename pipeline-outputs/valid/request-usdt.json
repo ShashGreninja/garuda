@@ -1,0 +1,8 @@
+{
+  "intent": "request",
+  "requested_at": 1794571200,
+  "wallet": "savings",
+  "counterparty": "kabir",
+  "amount": "12.5",
+  "asset": "USDT"
+}

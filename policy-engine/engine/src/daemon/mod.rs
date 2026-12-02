@@ -990,6 +990,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             ens,
             tx_cap_wei,
             weekly_cap_wei,
+            usdc_tx_cap,
+            usdc_weekly_cap,
+            usdt_tx_cap,
+            usdt_weekly_cap,
         } = change
         {
             let r = resolve_ens(&ctx.net, ens, "bad_request")?;
@@ -1000,6 +1004,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
                 tx_cap_wei: *tx_cap_wei,
                 weekly_cap_wei: *weekly_cap_wei,
                 ens: Some(r.name),
+                usdc_tx_cap: *usdc_tx_cap,
+                usdc_weekly_cap: *usdc_weekly_cap,
+                usdt_tx_cap: *usdt_tx_cap,
+                usdt_weekly_cap: *usdt_weekly_cap,
             };
         }
     }
@@ -1530,6 +1538,10 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            usdc_tx_cap: None,
+            usdc_weekly_cap: None,
+            usdt_tx_cap: None,
+            usdt_weekly_cap: None,
         }
     }
 
@@ -1542,6 +1554,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();
@@ -1574,6 +1587,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();

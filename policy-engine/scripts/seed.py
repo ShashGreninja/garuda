@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Seeds a demo engine through its socket: the wallet `savings`, three payees with caps, tags,
-links and (on anvil) a payment history. Used by demo.sh; stdlib only.
+links, USDC and USDT caps (set with the ETH ones) and (on anvil) a payment history in ETH and USDT. Used by demo.sh;
+stdlib only.
 
     seed.py SOCKET KEYSTORE anvil|sepolia|ephemery|hoodi
 
@@ -96,10 +97,14 @@ submit("add wallet savings", {"intent": "wallet", "action": "add", "name": "savi
 submit("allow reads", {"intent": "settings", "action": "allow_reads"})
 submit("add rahul, anshika and parth with caps, and my usual tags", {
     "intent": "directory", "changes": [
-        {"change": "payee_add", "name": "rahul", "address": RAHUL, "tx_cap": "0.5", "weekly_cap": "1"},
-        {"change": "payee_add", "name": "anshika", "address": ANSHIKA, "tx_cap": "0.2", "weekly_cap": "0.4"},
-        {"change": "payee_add", "name": "parth", "address": PARTH, "tx_cap": "0.05", "weekly_cap": "0.1"},
-        {"change": "payee_add", "name": "kabir", "address": KABIR, "tx_cap": "0.1", "weekly_cap": "0.5"},
+        {"change": "payee_add", "name": "rahul", "address": RAHUL, "tx_cap": "0.5", "weekly_cap": "1",
+         "usdc_tx_cap": "500", "usdc_weekly_cap": "1000", "usdt_tx_cap": "500", "usdt_weekly_cap": "1000"},
+        {"change": "payee_add", "name": "anshika", "address": ANSHIKA, "tx_cap": "0.2", "weekly_cap": "0.4",
+         "usdc_tx_cap": "200", "usdc_weekly_cap": "400", "usdt_tx_cap": "200", "usdt_weekly_cap": "400"},
+        {"change": "payee_add", "name": "parth", "address": PARTH, "tx_cap": "0.05", "weekly_cap": "0.1",
+         "usdc_tx_cap": "50", "usdc_weekly_cap": "100", "usdt_tx_cap": "50", "usdt_weekly_cap": "100"},
+        {"change": "payee_add", "name": "kabir", "address": KABIR, "tx_cap": "0.1", "weekly_cap": "0.5",
+         "usdc_tx_cap": "100", "usdc_weekly_cap": "500", "usdt_tx_cap": "25", "usdt_weekly_cap": "100"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "food"},
         {"change": "tag_add", "name": "travel"},
@@ -138,6 +143,13 @@ else:
         ["rahul", "kabir"], ["0.02", "0.02"], ["subscriptions", "subscriptions"])
     pay("trip fuel: rahul 0.05, anshika 0.02, kabir 0.03",
         ["rahul", "anshika", "kabir"], ["0.05", "0.02", "0.03"], ["travel", "travel", "travel"])
+    # USDT (D188): demo.sh minted test USDT to the wallet; gas is still ETH.
+    submit("pay kabir 20 dollars in usdt for dinner", {
+        "intent": "pay", "payer": "savings", "payees": ["kabir"], "amounts": ["20"],
+        "assets": ["USDT"], "tags": ["food"]})
+    submit("rahul 12.5 usdt and anshika 7.5 usdt for the movie", {
+        "intent": "pay", "payer": "savings", "payees": ["rahul", "anshika"], "amounts": ["12.5", "7.5"],
+        "assets": ["USDT", "USDT"], "tags": ["gifts", "gifts"]})
     # Not a saved payee: paid once after a warning, never saved.
     pay(f"send 0.01 to {STRANGER} for the raffle", [STRANGER], ["0.01"], ["gifts"])
     pay("parth's half of the cab, 0.01", ["parth"], ["0.01"], ["travel"])

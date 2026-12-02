@@ -42,6 +42,8 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
 Never call `python` directly. Python 3.14, uv project with `package = true` (so `python -I -m pipeline.serve` imports the installed package). Configuration: [new/ARCHITECTURE.md](new/ARCHITECTURE.md#configuration-pipelineenv-or-environment).
 
+**Assets (D110, D111, D112).** A payment or a payment request can be in ETH or, where `query context` lists them, USDC or USDT (policy engine D187, D188); a payee's caps are set in all three together. The planner writes `assets=["USDT"]` only when the user named the token, and the gate checks that the user typed it (field kind `asset`, `_ground_assets`); a dollar amount is the same number in the token the user named and is never converted to ETH.
+
 ## Layout
 
 | Path | What |

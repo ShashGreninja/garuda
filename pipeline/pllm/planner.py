@@ -69,6 +69,7 @@ class PlannerContext:
     rpc: str = ""                                          # the active network's provider name
     networks: list[dict] = field(default_factory=list)    # [{"name", "rpcs": [provider names]}]
     requests: list[str] = field(default_factory=list)     # "alice #3: 0.5 ETH into savings"
+    assets: list[str] = field(default_factory=list)       # what a payment can be in here: ["ETH", "USDT"]
     mandates: list[str] = field(default_factory=list)
     pending: int | None = None
     default_payer: str | None = None
@@ -88,6 +89,8 @@ class PlannerContext:
         if self.networks:
             lines.append("networks and their providers: " + "; ".join(
                 f"{n['name']} [{', '.join(n['rpcs']) or 'none'}]" for n in self.networks))
+        if self.assets:
+            lines.append(f"assets on this network: {', '.join(self.assets)}")
         lines.append(f"wallets: {', '.join(self.wallets) or '(none known)'}")
         lines.append(f"default wallet: {self.default_payer or '(none: ask which wallet if several)'}")
         payees = ", ".join(f"{p['name']} [{p['tag']}]" if p.get("tag") else p["name"] for p in self.payees)

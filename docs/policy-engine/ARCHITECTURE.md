@@ -35,6 +35,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `admin.rs` | f010201 | The `password set` and `access-mode` subcommands; cap helpers (`cap_change`, `loosens`) |
 | `cast.rs` | f010202 | Pinned networks (`PINS`, D92), preflight checks, unsigned transactions (`mktx`), `cast publish`, receipt parsing |
 | `ens.rs` | policy-engine-daemon-features | ENS name rules and the Sepolia-only lookup with its reverse check (D106) |
+| `contracts/src/TestUSDT.sol`, `tests/usdt.rs` | USDT | anvil's planted TestUSDT (at `cast::USDT_ANVIL`; Sepolia uses Aave's test USDT), and USDT end to end on anvil (D186, D188) |
 | `rates.rs`, `tokens.rs` | MVP-intent-swap | The `rate` read (D143): QuoterV2 quotes through `cast call` (`cast::call`), tier choice and spread check, the cache, `require_age` for swaps; and the pinned assets and Uniswap addresses per network |
 | `storage.rs` | f030201 | SQLite schema and migrations, `Reader` (read-only) and `Writer` (history, tags, settle) |
 | `log.rs` | f030201 | History filters for the `log` query, payment summaries, receipt and node-error lines |
@@ -319,6 +320,10 @@ Over the socket only: `query log` (the filters in `log::LogArgs`: since, until, 
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
+
+## Token payments (USDC and USDT, D187, D188)
+
+`types::TOKENS` lists the tokens (`USDC`, `USDT`: symbol and decimals) and `cast::token_address` pins their contract per network; a request names only the symbol. Parsing puts each payment's amount in its own asset's smallest unit (`input::units`), so one `pay` may mix assets. At run time `pay::resolve_all` finds the contract on the active network (`unsupported` if it has none), `resolve::build` fills the payee's caps for that asset (`Payee.caps`, from `token_caps`) and the week's total in it (`Data::week_total_of`, by `LedgerEntry.asset`), Cedar checks the asset's own branch (`context.asset`, `caps::cedar_amount`), `cast::preflight` checks the token balance, the token's `transfer` gas and ETH for gas, and each token payment is one `transfer` to the token (value 0, no batching). It is paid only when the token logged `Transfer(payer, payee, amount)` (`cast::transferred`). The card's payments carry their `asset`, and `tokens[]` gives each token's total and balance; gas stays ETH. History rows are `erc20` with the token's address, symbol and decimals. Payment requests can be in a token too (`payment_requests.asset`, an EIP-681 `transfer` link). Each cap kind is set in ETH, USDC and USDT together (`config::check_pairs`).
 
 ## Recurring payments and batching (`f020202`)
 

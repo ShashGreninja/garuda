@@ -90,6 +90,21 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
     assert req["payer"] == "savings"
 
 
+def test_usdt_dinner_becomes_a_usdt_pay(settings, daemon):
+    """The issue's example (policy engine D186): a dollar amount in USDT, with a tag."""
+    state, ui = turn(settings, daemon, "pay alice 20 dollars in usdt for dinner")
+    assert state["kind"] == "program", state
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    req = sent(state)[0]
+    assert req["intent"] == "pay" and req["payees"] == ["alice"] and req["amounts"] == ["20"]
+    assert req["assets"] == ["USDT"]
+
+
+def test_dollars_without_an_asset_are_never_paid_in_usdt(settings, daemon):
+    state, ui = turn(settings, daemon, "pay alice 20 dollars")
+    assert not any(r.get("assets") == ["USDT"] for r in sent(state)), state.get("script")
+
+
 def test_incoming_chain_activity_becomes_a_read(settings, daemon):
     state, _ = turn(settings, daemon, "show incoming chain activity on ephemery")
     assert not state.get("error"), (state.get("error"), state.get("script"))

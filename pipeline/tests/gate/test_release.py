@@ -153,6 +153,32 @@ def test_gwei_conversion_counts_as_typed():
     assert not ui.asked
 
 
+def test_usdc_is_released_when_the_user_typed_it():
+    """Policy engine D187: a USDC payment keeps its amount in USDC."""
+    rel, ui = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10 usdc")
+    assert not ui.asked
+    assert rel.requests[0]["assets"] == ["USDC"] and rel.requests[0]["amounts"] == ["10"]
+
+
+def test_usdc_typed_but_paid_as_eth_is_refused():
+    """The gap D187 closes: the amount is grounded, so 10 ETH would have gone out."""
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "pay alice 10 usdc")
+    assert e.value.code == "E_PLAN_REJECTED"
+
+
+def test_usdc_the_user_never_typed_is_refused():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "pay alice 10")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+def test_usdc_amount_has_at_most_six_decimals():
+    """Refused at the interpreter's line check, before the gate."""
+    result = interp('pay(payees=["alice"], amounts=["0.0000001"], assets=["USDC"])')
+    assert not result["ok"] and "6 decimals" in str(result)
+
+
 def test_document_values_need_the_users_yes():
     script = 'd = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\npay(payees=[i.payee], amounts=[i.amount])'
     ui = ScriptedUI(confirms=[True])
@@ -339,6 +365,74 @@ def test_add_rpc_takes_the_url_the_user_typed():
     with pytest.raises(PipelineError) as e:
         release('network(action="add_rpc", network="sepolia", rpc="mynode", url="$web2")',
                 "add rpc mynode on sepolia $web1", sources={"$web1": url})
+    assert e.value.code == "E_UNGROUNDED"
+
+
+# ---- USDT (policy engine D186) ----------------------------------------------------------------
+def test_usdt_pay_in_dollars_is_released_with_no_confirm():
+    rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"])',
+                      "pay kabir 20 dollars in usdt for dinner")
+    [r] = rel.requests
+    assert not ui.asked, "20 and usdt were both typed"
+    assert r["assets"] == ["USDT"] and r["amounts"] == ["20"] and r["tags"] == ["food"]
+
+
+def test_usdt_amount_glued_to_the_unit_is_typed():
+    rel, ui = release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', "send kabir 20usdt")
+    assert not ui.asked and rel.requests[0]["assets"] == ["USDT"]
+
+
+@pytest.mark.parametrize("text", ["pay kabir 20 dollars", "pay kabir 20 eth", "pay kabir $20", "pay kabir 20 usdtx"])
+def test_the_model_never_picks_usdt_on_its_own(text):
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', text)
+    assert e.value.code == "E_UNGROUNDED" and "USDT" in str(e.value)
+
+
+def test_eth_is_always_a_grounded_asset():
+    rel, _ = release('pay(payees=["kabir"], amounts=["0.01"], assets=["ETH"])', "pay kabir 0.01")
+    assert rel.requests[0]["assets"] == ["ETH"]
+
+
+def test_usdt_and_eth_in_one_pay_are_released():
+    # Policy engine D187: one pay may mix assets; each token is grounded by the user's text.
+    rel, _ = release('pay(payees=["kabir", "alice"], amounts=["20", "0.01"], assets=["USDT", "ETH"])',
+                     "pay kabir 20 usdt and alice 0.01 eth")
+    assert rel.requests[0]["assets"] == ["USDT", "ETH"]
+
+
+def test_dollars_without_a_token_are_never_paid_as_eth():
+    for text in ("pay alice 20 dollars", "pay alice $20"):
+        with pytest.raises(PipelineError) as e:
+            release('pay(payees=["alice"], amounts=["20"])', text)
+        assert e.value.code == "E_PLAN_REJECTED", text
+    rel, _ = release('pay(payees=["alice"], amounts=["20"], assets=["USDT"])', "pay alice 20 dollars in usdt")
+    assert rel.requests[0]["assets"] == ["USDT"]
+
+
+def test_too_many_usdt_decimals_stop_at_their_line():
+    result = interp('pay(payees=["kabir"], amounts=["20.0000001"], assets=["USDT"])')
+    assert not result["ok"] and "a USDT amount has at most 6 decimals" in result["error"]["message"]
+
+
+def test_a_document_never_sets_the_asset():
+    schemas = {"s": {"fields": {"asset": {"type": "text"}}}}
+    script = ('d = parse_document("$doc1")\nr = qllm_extract(d, "s")\n'
+              'pay(payees=["kabir"], amounts=["20"], assets=[r.asset])')
+    with pytest.raises(PipelineError) as e:
+        release(script, "pay kabir 20 usdt as $doc1 says", schemas=schemas, records=[{"asset": "USDT"}])
+    assert e.value.code == "E_FLOW_BLOCKED"
+
+
+def test_usdt_request_and_usdt_caps():
+    rel, _ = release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 usdt from kabir")
+    assert rel.requests[0]["asset"] == "USDT" and rel.requests[0]["wallet"] == "savings"
+    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "kabir", "usdt_tx_cap": "25"}])',
+                     "limit kabir to 25 usdt per payment")
+    assert rel.requests[0]["changes"][0] == {"change": "payee_set_cap", "name": "kabir", "usdt_tx_cap": "25"}
+    # A token the user never typed is not the model's to pick.
+    with pytest.raises(PipelineError) as e:
+        release('request(counterparty="kabir", amount="12.5", asset="USDT")', "request 12.5 from kabir")
     assert e.value.code == "E_UNGROUNDED"
 
 

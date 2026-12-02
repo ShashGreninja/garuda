@@ -56,10 +56,47 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
+    /// Caps in tokens, by symbol, in the token's smallest unit (D187). A payee with an ETH
+    /// cap of a kind also has that kind for each token, and the reverse: the `directory`
+    /// intent sets them together.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub token_caps: std::collections::BTreeMap<String, TokenCaps>,
     /// Being retired while a mandate still pays it (D140): its name can't be paid without the
     /// policy password, and it moves to `Data::retired` once its mandates are done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retiring: Option<Retiring>,
+}
+
+/// One token's caps on a payee (D187), in the token's smallest unit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TokenCaps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx: Option<U256>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<U256>,
+}
+
+impl Payee {
+    /// The per-payment and weekly caps for `asset`, in its smallest unit (D187).
+    pub fn caps(&self, asset: crate::types::Asset) -> (Option<U256>, Option<U256>) {
+        match asset {
+            crate::types::Asset::Eth => (self.tx_cap_wei, self.weekly_cap_wei),
+            crate::types::Asset::Token(t) => self
+                .token_caps
+                .get(t.symbol)
+                .map_or((None, None), |c| (c.tx, c.weekly)),
+        }
+    }
+
+    /// The first token missing a cap of a kind the payee has in ETH (D187): such a payee
+    /// predates USDC, and paying it USDC would be uncapped. `None` when it is consistent.
+    pub fn missing_token_cap(&self, asset: crate::types::Asset) -> Option<&'static str> {
+        let (tx, weekly) = self.caps(asset);
+        let missing = (self.tx_cap_wei.is_some() && tx.is_none())
+            || (self.weekly_cap_wei.is_some() && weekly.is_none());
+        (missing && !asset.is_eth()).then(|| asset.symbol())
+    }
 }
 
 /// A live mandate needs no more than this many payments to finish: a payee retired with
@@ -140,6 +177,9 @@ pub struct LedgerEntry {
     /// one settles the other even before a hash exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
+    /// The token's symbol (D187); absent for ETH. `wei` is then in the token's smallest unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -285,9 +325,22 @@ impl Data {
 
     /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
     pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
+        self.week_total_of(payee, chain_id, crate::types::Asset::Eth, now)
+    }
+
+    /// The rolling 7-day total to `payee` in `asset` (D187): each asset counts on its own.
+    pub fn week_total_of(
+        &self,
+        payee: Address,
+        chain_id: u64,
+        asset: crate::types::Asset,
+        now: u64,
+    ) -> U256 {
+        let sym = (!asset.is_eth()).then(|| asset.symbol());
         self.ledger
             .iter()
             .filter(|e| e.payee == payee && e.chain_id == chain_id)
+            .filter(|e| e.asset.as_deref() == sym)
             .filter(|e| e.status != Status::Reverted)
             .filter(|e| e.timestamp + WEEK_SECS > now)
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
@@ -471,6 +524,7 @@ impl Store {
             overridden: !tx.cap_breaches.is_empty(),
             request: self.request.clone(),
             history_id: None,
+            asset: (!tx.asset.is_eth()).then(|| tx.asset.symbol().to_string()),
         });
         self.save()?;
         Ok(id)
@@ -543,6 +597,7 @@ impl Store {
             overridden,
             request,
             history_id: Some(history_id.into()),
+            asset: None,
         });
         true
     }
@@ -591,6 +646,7 @@ pub(crate) mod tests {
             weekly_cap_wei: None,
             ens: None,
             retiring: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         assert_eq!(d.payee_by_name("vinay").unwrap().address, new);
@@ -626,6 +682,7 @@ pub(crate) mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }
     }
 
@@ -670,6 +727,7 @@ pub(crate) mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         };
         d.add_payee(p("alice", 1)).unwrap();
@@ -743,6 +801,7 @@ pub(crate) mod tests {
                 tx_cap_wei: Some(U256::from(1u64)),
                 weekly_cap_wei: None,
                 ens: None,
+                token_caps: Default::default(),
                 retiring: None,
             })
             .unwrap();
