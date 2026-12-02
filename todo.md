@@ -1,6 +1,6 @@
-# Chrome extension release checklist
+# Chrome extension judging checklist
 
-Ship the Chrome extension and its native companion for Ubuntu Chrome and Windows Chrome with Ubuntu WSL. Use the connected tests in [to-add.md](to-add.md) as prior evidence and rerun the release checks on the final packages.
+Prepare a private submission for judges using **Load unpacked** on Ubuntu Chrome or Windows Chrome with Ubuntu WSL. Keep all submission material private until results are announced. Use the connected tests in [to-add.md](to-add.md) as prior evidence and rehearse with the submitted files.
 
 ## 1. Close the remaining consumer-facing gaps
 
@@ -18,9 +18,9 @@ Ship the Chrome extension and its native companion for Ubuntu Chrome and Windows
 
 ## 3. Package, install, and sign off
 
-- [ ] Build a versioned Chrome Web Store ZIP and companion package from the same commit. Include the extension runtime and assets in the Store ZIP and Playwright's pinned Headless Shell for web reading in the companion. Register the native host for the Store extension ID.
+- [ ] Build the unpacked extension folder and matching companion from the same commit. Keep the manifest key so Chrome assigns the same extension ID on both platforms. Include Playwright's pinned Headless Shell in the companion.
 - [ ] Verify clean install, upgrade, restart, reconnect, and uninstall on Ubuntu Chrome and Windows Chrome with Ubuntu WSL. Reuse the Linux companion package inside WSL and provide native host registration for Windows Chrome. Confirm that upgrades preserve wallets and settings and that reinstalling restores the connection.
-- [ ] Prepare the Store listing, privacy disclosures, reviewer setup steps, and support guide. Record the tested commit, package versions, platforms, and pass/fail evidence below. Release once both install paths pass, the live checks have evidence, and every blocker is closed.
+- [x] Document the private judging handoff, Chrome permissions, data handling, setup and support. Share any judging files through the private submission channel.
 
 ## Prior evidence
 
@@ -32,7 +32,7 @@ The live Ollama run recorded seven passes and three failures. The funded Sepolia
 
 ## Final package evidence
 
-| Release check | Tested commit | Store ZIP version | Companion version | Result and evidence |
+| Judging check | Tested commit | Unpacked extension version | Companion version | Result and evidence |
 | --- | --- | --- | --- | --- |
 | Native Linux offline CI matrix | | | | Pending |
 | Connected Chrome and zkAPI on Anvil | | | | Pending |
@@ -47,7 +47,7 @@ The live Ollama run recorded seven passes and three failures. The funded Sepolia
 - Connected Chromium activated a zkAPI deposit, completed both top-up steps, and received an inference response from the test provider with Model Tor enabled. Client disconnect surfaced in the panel, and a changed or expired fee quote required a fresh approval. Fixed-amount and full public returns credited the recipient on Anvil. Declining a reserved withdrawal left the recipient balance unchanged. Resuming it credited the saved destination. The host and pipeline routing tests confirmed zkAPI strips ordinary provider credentials, the model proxy, and fallback configuration.
 - On Ubuntu 24.04 WSL, Rust workspace tests, both Clippy checks, Forge (52 tests), the native host (68 unit and three integration tests, one live test ignored), the extension (39 Node tests), and the generated test index passed. The required-tools Python run had 707 passes and three classifier setup errors. Ten live cases are excluded from the offline matrix. Focused Tor and zkAPI routing checks passed.
 - The local Ollama greeting and Ephemery activity checks passed with Qwen 2.5 and a 240-second timeout. The release defaults still require an OpenRouter configuration. The classifier download returned HTTP 401 for the pinned revision.
-- Draft Store ZIP and Ubuntu amd64 companion version 0.2.0 built from `151ff770`. The archive contains Chromium Headless Shell revision 1255. Checksums passed and Chromium connected to the extracted binaries using the development extension ID. A Windows registration script smoke test verified the generated manifest, WSL launcher, and registry arguments. Clean install and upgrade tests still need the final companion and installed Store item.
-- The [setup and support guide](docs/policy-engine/EXTENSION-RELEASE.md) includes the Store listing draft, permission and data disclosures, and reviewer setup.
+- Unpacked extension files and an Ubuntu amd64 companion version 0.2.0 built from `151ff770`. The archive contains Chromium Headless Shell revision 1255. Checksums passed and Chromium connected to the extracted binaries using the unpacked extension ID. A Windows registration script smoke test verified the generated manifest, WSL launcher, and registry arguments.
+- The [judge setup guide](docs/policy-engine/EXTENSION-RELEASE.md) includes loading the unpacked extension, setup on both platforms, Chrome permissions, and data handling.
 
-Final checks still need the actual Store item ID, the pinned classifier files, the release OpenRouter configuration, a funded Sepolia test profile, and clean Ubuntu Chrome and Windows Chrome with Ubuntu WSL installations.
+Clean-install checks on Ubuntu Chrome and Windows Chrome with Ubuntu WSL are pending. The Anvil judging path can use local Ollama. The pinned classifier is still required for the invoice check. Release-default OpenRouter and funded Sepolia checks remain separate.

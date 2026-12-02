@@ -1254,3 +1254,7 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **Why:** the RPC provider and the indexer could link the machine's IP to every wallet address read and every transaction broadcast; chain traffic carries no secret, so Tor costs only latency and is the default. Model calls are slower and some providers refuse Tor exits, so they are opt-in. Checked on a live machine: `cast` 1.9.0 and anvil honour `socks5h` in `ALL_PROXY`; the ignored test `tor::tests::live_sepolia_read_goes_through_tor_and_fails_closed` read Sepolia with every `cast` connection going to 127.0.0.1:9050, and failed with the Tor message on a dead proxy.
 - **Shared file:** `types.rs` `Declared::Preferences` gains `tor: Option<bool>`.
 - zkAPI inference uses the wallet-owned Unix socket. Its config omits the Tor model proxy, and the child keeps TCP port 443 for HTTPS.
+
+### D186. Load the private judging submission unpacked (`MVP-final-extension`) (2026-12-02)
+
+Judges load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until judging results are announced. A judge build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.

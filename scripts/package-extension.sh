@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Build a Store ZIP and a Linux amd64 companion from the same committed tree.
+# Build the Chrome files and a Linux amd64 companion from the same committed tree.
 set -euo pipefail
 
 if (( $# < 1 || $# > 2 )); then
-  echo "Usage: $0 <store-extension-id|--draft> [output-directory]" >&2
+  echo "Usage: $0 <--judge|--draft|store-extension-id> [output-directory]" >&2
   exit 2
 fi
 store_id=$1
 draft=false
-[[ $store_id == --draft || $store_id =~ ^[a-p]{32}$ ]] || { echo "Use the Chrome Web Store item ID (32 letters a to p)." >&2; exit 2; }
+judge=false
+[[ $store_id == --judge || $store_id == --draft || $store_id =~ ^[a-p]{32}$ ]] || { echo "Use --judge for an unpacked judge package." >&2; exit 2; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo "Build on Linux amd64." >&2; exit 2; }
 
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -30,9 +31,17 @@ name=ai-wallet-$version-${commit:0:12}
 for asset in manifest.json approve.html panel.html approve.js background.js cards.js common.js icons.js menu.js panel.js sessions.js setup.js theme.js ui.css fonts icons; do
   cp -a "$src/extension/$asset" "$store/"
 done
-if [[ $store_id == --draft ]]; then
+zip_suffix=store
+if [[ $store_id == --judge || $store_id == --draft ]]; then
   draft=true
-  name=$name-draft
+  if [[ $store_id == --judge ]]; then
+    judge=true
+    name=$name-judge
+    zip_suffix=unpacked
+    touch "$companion/judge-demo"
+  else
+    name=$name-draft
+  fi
   key=$(sed -n 's/.*"key": *"\([^"]*\)".*/\1/p' "$store/manifest.json")
   store_id=$(printf '%s' "$key" | base64 -d | sha256sum | cut -c 1-32 | tr '0-9a-f' 'a-p')
 else
@@ -56,7 +65,7 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
   cd "$src"
   uv sync --locked --no-dev --extra cpu
   PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
-  if ! $draft; then
+  if ! $draft || { $judge && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
     if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then
       mkdir "$companion/classifier"
       for asset in config.json model.safetensors tokenizer.json tokenizer_config.json LICENSE NOTICE README.md training_meta.json; do
@@ -74,8 +83,9 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
 rm -rf -- "$companion/browsers/.links"
 printf '%s\n' "$store_id" > "$companion/extension-id"
 printf 'version=%s\ncommit=%s\nextension_id=%s\n' "$version" "$commit" "$store_id" > "$companion/BUILD"
-(cd "$store" && uv run --no-project python -m zipfile -c "$work/$name-store.zip" ./*)
+extension_zip=$name-$zip_suffix.zip
+(cd "$store" && uv run --no-project python -m zipfile -c "$work/$extension_zip" ./*)
 tar -czf "$work/$name-companion-linux-amd64.tar.gz" -C "$companion" .
-mv "$work/$name-store.zip" "$work/$name-companion-linux-amd64.tar.gz" "$output/"
-(cd "$output" && sha256sum "$name-store.zip" "$name-companion-linux-amd64.tar.gz" > "$name-SHA256SUMS")
+mv "$work/$extension_zip" "$work/$name-companion-linux-amd64.tar.gz" "$output/"
+(cd "$output" && sha256sum "$extension_zip" "$name-companion-linux-amd64.tar.gz" > "$name-SHA256SUMS")
 printf 'Packages and checksums: %s/%s-*\n' "$output" "$name"
