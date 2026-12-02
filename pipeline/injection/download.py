@@ -20,7 +20,7 @@ from pathlib import Path
 from .hf_token import TokenSession, ask_token
 from .model_dir import MODEL_DIR
 
-MODEL = "icefireman/injection_classifier_eth"
+MODEL = "goohhhhhhh/649"
 TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D98); HF_TOKEN is the fallback
 REVISION = "89c8fc5ad56e245f0455fc48d955753408346314"
 NEEDED = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")

@@ -26,7 +26,7 @@ from pathlib import Path
 from .hf_token import TokenSession, ask_token
 from .model_dir import WEB_MODEL_DIR
 
-REPO = "letterbox38/lumen-seq-a1"
+REPO = "goohhhhhhh/2.9"
 TOKEN_ENV = "HF_TOKEN_WEB"     # this repo's own token variable (D98); HF_TOKEN is the fallback
 SUBFOLDER = "release"
 REVISION = "ebadd4c6cf20ea8d3a8959a84891377bf9d28420"   # the release commit on REPO (mine1, D95)
