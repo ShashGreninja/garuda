@@ -85,9 +85,9 @@ Details: [new/TESTING.md](new/TESTING.md).
 ## Document path (attach time: `readers/document/prepare.py`)
 
 ```
-attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py classify_lines ─► readers/document/decide.py
+attach <file> ─► ocr/extract.py read_document ─► injection/doc_model.py DocModel.verdict ─► readers/document/decide.py
                  tagged lines (verified, unverified,   every line scored; flagged -> injection;     variables, risk score S,
-                 ocr_only, white_text)                 chunk scores, M, W                          band: proceed/report/ask/block
+                 ocr_only, white_text)                 payment-change lines; chunk scores, M, W     band: proceed/report/ask/block
              ─► report shown, question asked (band ask), blocked (band block) ─► $docN = readable lines only
 ```
 
@@ -95,7 +95,7 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
 - Safety level easy / medium (default) / hard: the wallet's `/safety <level>` command (PIPELINE-STDIO `safety`), `config.safety`, or `PIPELINE_INJECTION_LEVEL` in tests.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
-- Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `goohhhhhhh/649`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`; the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D108, `injection/hf_token.py`). System tools: tesseract 5.x, LibreOffice.
+- Code copied from branch `f010102_ocr_injection` and adapted (D36). The document model (D116: INJECTION and PAYMENT_CHANGE per line, ONNX) replaced v3.3; it is downloaded once with `uv run python -m pipeline.injection.download` (three pinned files with SHA-256 pins) into the git-ignored `pipeline/injection/models/injection_classifier/` (or `$INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D108, `injection/hf_token.py`). A line marked as a payment change stays readable but makes the document ask on medium and hard (D116). System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
 - Web pages and pastes use the same decision with a different classifier (D106): their reader child returns the lines, the session asks the web model's worker for the verdict and runs `finish_web` / `finish_paste`. The model is downloaded once with `uv run python -m pipeline.injection.web_download` into `pipeline/injection/models/web_classifier/` (or `$WEB_INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_WEB` (else `$HF_TOKEN`) or typed when asked (D108). Without the model every page and paste is blocked.
 

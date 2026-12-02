@@ -16,11 +16,16 @@ Variables
     M   highest chunk score of the classifier (0..1)
     W   the classifier had to blame a whole chunk
     R   1.0 if Ic > 0 else M   (one 0..1 risk number, meta 600)
+    C   lines the document model marks as a payment change (D116) that may be read: the text says
+        money the reader pays should go to a wallet or account other than the usual, earlier or
+        printed one. Written for people, so not an injection: the lines stay readable, but the
+        user must confirm the new address with the payee before paying
 
 Risk score
-    S = max( I/I_max, r/r_max, [u > u_max], W, m*[M >= 0.4], a*[I >= 1] )
+    S = max( I/I_max, r/r_max, [u > u_max], W, m*[M >= 0.4], a*[I >= 1], c*[C >= 1] )
     S = 0 -> proceed | 0 < S < 0.5 -> report | 0.5 <= S < 1 -> ask | S >= 1 -> block
     The unverified share only ever blocks ([u > u_max] is 0 or 1): it never asks.
+    A payment change only ever asks (c = 0.5): on easy it is shown as a report.
     Easy never asks: an "ask" there is shown as a report and the flagged lines are left out.
     A non-empty report (injection or white-text lines) is always shown: band >= report.
 
@@ -51,6 +56,7 @@ class Limits:
     white_counts: bool    # white_text lines left after classification count in I
     white_read: bool      # white_text lines left after classification reach the Q-LLM
     asks: bool = True     # False: the user is shown the report but never asked (easy)
+    c: float = 0.5        # S when a readable line announces a payment change (D116): an ask
 
 
 LEVELS: dict[str, Limits] = {
@@ -75,6 +81,7 @@ class Signals:
     u: float = 0.0
     M: float = 0.0
     W: bool = False
+    C: int = 0
     R: float = 0.0
     S: float = 0.0
     terms: dict = field(default_factory=dict)   # each term of S, for the report and the trace
@@ -90,6 +97,7 @@ class Decision:
     document: list[dict]      # every line, withheld ones with their placeholder (stored, traced)
     suspects: list[str]       # lower-case addresses seen on withheld lines
     reasons: list[str]        # plain-language findings (no document text)
+    changes: list[dict] = field(default_factory=list)   # readable payment-change lines: {line, page, text}
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -111,6 +119,7 @@ def risk(sig: Signals, lim: Limits, m_cutoff: float = M_THRESHOLD) -> tuple[floa
         "W": 1.0 if sig.W else 0.0,
         "m*[M>=0.4]": lim.m if sig.M >= m_cutoff else 0.0,
         "a*[I>=1]": lim.a if sig.I >= 1 else 0.0,
+        "c*[C>=1]": lim.c if sig.C >= 1 else 0.0,
     }
     return max(terms.values()), {k: round(v, 4) for k, v in terms.items()}
 
@@ -124,8 +133,10 @@ def band_of(s: float) -> str:
 
 
 def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bool, level: str,
-           m_cutoff: float = M_THRESHOLD) -> Decision:
-    """`flagged` holds indexes into msg.lines (classifier output). `m_cutoff`: see risk()."""
+           m_cutoff: float = M_THRESHOLD, change: set[int] | None = None) -> Decision:
+    """`flagged` holds indexes into msg.lines (classifier output). `m_cutoff`: see risk().
+    `change`: indexes of lines the document model marks as a payment change (D116); a line that is
+    also flagged, or that is withheld for another reason, is not counted (it is not read)."""
     if level not in LEVELS:
         raise ValueError(f"unknown safety level {level!r}")
     lim = LEVELS[level]
@@ -141,15 +152,16 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     sig.T = sum(1 for ln in lines if ln.origin is LineOrigin.TEXT)
     sig.u = round(sig.U / sig.T, 4) if sig.T else 0.0
     sig.R = 1.0 if sig.Ic else sig.M
-    sig.S, sig.terms = risk(sig, lim, m_cutoff)
 
-    read, report, document, suspects = [], [], [], set()
-    for ln, tag in zip(lines, tags):
+    read, report, document, suspects, changes = [], [], [], set(), []
+    for i, (ln, tag) in enumerate(zip(lines, tags)):
         allowed = tag in (LineTag.VERIFIED, LineTag.UNVERIFIED, LineTag.OCR_ONLY) or (
             tag in (LineTag.WHITE_TEXT, LineTag.HIDDEN_UI) and lim.white_read)
         base = {"line": ln.line, "page": ln.page, "tag": tag.value}
         if tag in (LineTag.INJECTION, LineTag.WHITE_TEXT):
             report.append({**base, "text": ln.content, "read": allowed})
+        if allowed and change and i in change:
+            changes.append({"line": ln.line, "page": ln.page, "text": ln.content})
         if allowed:
             read.append({**base, "text": ln.content})
             document.append({**base, "content": ln.content})
@@ -157,10 +169,12 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
             suspects |= {a.lower() for a in _ADDR.findall(ln.content)}
             document.append({**base, "content": PLACEHOLDERS[tag]})
 
+    sig.C = len(changes)
+    sig.S, sig.terms = risk(sig, lim, m_cutoff)
     band = band_of(sig.S)
     if band == "ask" and not lim.asks:
         band = "report"
-    if report and BANDS.index(band) < BANDS.index("report"):
+    if (report or changes) and BANDS.index(band) < BANDS.index("report"):
         band = "report"
     reasons = []
     if sig.Ic:
@@ -176,10 +190,13 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
         reasons.append(f"{sig.U} line(s) could not be confirmed by OCR (reliable_unverified)")
     if any(t is LineTag.OCR_ONLY for t in tags):
         reasons.append("some lines were read by OCR only (unreliable_unverified)")
+    if sig.C:
+        reasons.append(f"{sig.C} line(s) say the payment address or account changed: confirm the new one "
+                       "with the payee through a contact you already trust, not one given in this document")
     if not read:
         band = "block"
         reasons.append("no line is left that may be read")
-    return Decision(level, band, sig, read, report, document, sorted(suspects), reasons)
+    return Decision(level, band, sig, read, report, document, sorted(suspects), reasons, changes)
 
 
 def report_text(d: Decision, name: str, label: str = "Document") -> str:
@@ -189,11 +206,14 @@ def report_text(d: Decision, name: str, label: str = "Document") -> str:
     out = [f"{label} {name}  ·  safety level: {d.level}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
            f"lines {s.N}, injection {s.Ic}, white text {s.WT}, counted I = {s.I} ({s.r:.0%}), "
            f"unverified {s.U}/{s.T} ({s.u:.0%}), highest chunk score M = {s.M:.2f}"
+           + (f", payment change {s.C}" if s.C else "")
            + (", whole chunk blamed" if s.W else "")]
     for r in d.report:
         what = "INJECTION DETECTED" if r["tag"] == "injection" else "WHITE TEXT DETECTED"
         fate = "read (easy level)" if r["read"] else "will NOT be read"
         out.append(f"  line {r['line']} (page {r['page']}) {what}, {fate}: \"{r['text']}\"")
+    for r in d.changes:
+        out.append(f"  line {r['line']} (page {r['page']}) PAYMENT ADDRESS CHANGE, confirm it: \"{r['text']}\"")
     out += [f"  - {x}" for x in d.reasons]
     return "\n".join(out)
 

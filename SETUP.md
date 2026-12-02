@@ -112,7 +112,7 @@ This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-on
 Two downloads are needed once for attachments and web pages:
 
 ```sh
-uv run python -m pipeline.injection.download      # the injection classifier, about 620 MB
+uv run python -m pipeline.injection.download      # the document injection model, about 680 MB
 uv run playwright install chromium                # the browser for reading web pages
 ```
 

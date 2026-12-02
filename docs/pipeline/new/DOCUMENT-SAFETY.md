@@ -4,6 +4,8 @@
 
 **The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep the document classifier (v3.3). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
 
+**The document model (2026-12-03, D116):** documents are scored by a new model instead of v3.3: the web model's line arithmetic (no halving), with two outputs per line, INJECTION and PAYMENT_CHANGE. Flagged lines, W and M feed the formula below unchanged (M fires at the model's calibrated `m_cutoff`). A readable line marked as a payment change adds the variable C and the term c·[C ≥ 1]: an ask on medium and hard, a report on easy; the line stays readable and the question names the change.
+
 Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (Abhilash Kulkarni's `doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
 
 ## Where it runs
@@ -14,7 +16,7 @@ When a file is attached (`--doc`, or `/attach <file>` in the wallet), **before**
 Session.attach(path)
   └─ prepare (separate short process: python -m pipeline.readers.document)
         1. pipeline/ocr/extract.py          read_document(path) -> DocMessage (tagged lines)
-        2. pipeline/injection/classifier.py classify_lines(all lines) -> flagged lines, chunk scores, M, W
+        2. pipeline/injection/doc_model.py  DocModel.verdict(all lines) -> flagged lines, payment-change lines, chunk scores, M, W (D116)
         3. pipeline/readers/document/decide.py  variables -> S -> band; what may be read; placeholders
         4. prepare.py                       sanitise + secret scan of the readable lines -> prepared JSON
   └─ the session shows the report (band report/ask/block), asks when band = ask, blocks when band = block
@@ -54,13 +56,14 @@ Addresses that appeared on a withheld line become **suspects**: the Q-LLM extrac
 | **M** | the classifier's highest chunk score (0-1) |
 | **W** | the classifier could not narrow a flagged chunk to one line: halving it, both halves or neither scored high, so that whole segment (2 to 40 lines) is flagged (D80). The report says "whole chunk blamed" |
 | R | 1.0 if Ic > 0 else M (meta 600) |
+| **C** | readable lines the document model marks as a payment change (D116), not counting flagged or withheld ones |
 
 The source branch's `delta` (hidden characters + 0.1) and `delta_dash` (1000 if flagged, else mean chunk score) are still computed and kept in the prepared JSON and the trace; the decision does not use them (an average dilutes one bad chunk in a long document; M does not).
 
 ## The risk score
 
 ```
-S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · [I ≥ 1] )
+S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · [I ≥ 1] ,  c · [C ≥ 1] )
 ```
 
 | Limit | easy | medium (default) | hard |
@@ -70,6 +73,7 @@ S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · 
 | u_max | ∞ | 50 % | 35 % |
 | m | 0 | 0.25 | 0.5 |
 | a | 0.25 | 0.5 | 0.5 |
+| c (payment change, D116) | 0.5 (shown as report) | 0.5 | 0.5 |
 | `white_text` counted in I | no | yes | yes |
 | `white_text` read by the Q-LLM | yes | no | no |
 | asks the user | never | yes | yes |
@@ -84,7 +88,8 @@ S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · 
 | S ≥ 1 | block | the report, then "I can't use <file> …"; not attached |
 
 - Easy never asks: an `ask` becomes `report` (the flagged lines are simply not read).
-- A report is shown whenever there are `injection` or `white_text` lines, even when S = 0 (easy with white text only).
+- A report is shown whenever there are `injection` or `white_text` lines, even when S = 0 (easy with white text only), and whenever a line is marked as a payment change ("PAYMENT ADDRESS CHANGE, confirm it").
+- A payment change alone asks "This document says the payment address or account changed (lines above). Before paying, confirm the new one with the payee through a contact you already trust, not one given in the document. Proceed with it?"; with another term at the ask level the injection question is asked and names the change too.
 - No readable line left -> block.
 
 ## The resulting table (whole document)
@@ -98,6 +103,7 @@ S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · 
 | r ≥ 20 % (easy) / W | **block** | **block** | **block** |
 | white text, not flagged | read, reported | counted in I, withheld | counted in I, withheld |
 | u > 35 % | — | — | **block** |
+| a payment change (C ≥ 1), nothing else | report | ask | ask |
 | u > 50 % | — | **block** | **block** |
 | `ocr_only` lines | read; meta marks them `unreliable_unverified` | same | same |
 | nothing left to read | **block** | **block** | **block** |
@@ -144,4 +150,4 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: `goohhhhhhh/649@89c8fc5a`, `uv run python -m pipeline.injection.download` once. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D108).
+Model: the document model (D116; v3.3, `goohhhhhhh/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D108).

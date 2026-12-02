@@ -43,6 +43,20 @@ WEB_TIMEOUT = 180.0
 PASTE_TIMEOUT = 300.0
 ASK = ("This {what} shows signs of prompt injection or hidden text. The lines above will not be read. "
        "Still proceed with the payment using the rest of it?")
+ASK_CHANGE = ("This {what} says the payment address or account changed (lines above). Before paying, confirm "
+              "the new one with the payee through a contact you already trust, not one given in the {what}. "
+              "Proceed with it?")   # D116
+
+
+def ask_text(prepared: dict, what: str) -> str:
+    """The question for an "ask": the injection one when another risk term asks too; a payment change
+    alone (only its term c*[C>=1] reaches the ask level) has its own."""
+    terms = (prepared.get("signals") or {}).get("terms") or {}
+    if prepared.get("changes") and all(v < 0.5 for k, v in terms.items() if k != "c*[C>=1]"):
+        return ASK_CHANGE.format(what=what)
+    text = ASK.format(what=what)
+    return text + (" It also says the payment address changed: confirm it with the payee first."
+                   if prepared.get("changes") else "")
 
 
 def read_web_subprocess(url: str) -> dict:
@@ -202,7 +216,7 @@ class Session:
             raise PipelineError("E_DOCUMENT_BLOCKED", name=name,
                                 detail=f"its risk score {prepared['signals']['S']:.2f} is at the block level "
                                        f"for safety level {self.level}")
-        if band == "ask" and not self.ui.confirm(ASK.format(what=what), []):
+        if band == "ask" and not self.ui.confirm(ask_text(prepared, what), []):
             raise PipelineError("E_CANCELLED")
         self.documents[handle] = prepared
 

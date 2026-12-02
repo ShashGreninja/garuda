@@ -180,6 +180,7 @@ watch_all("pipeline.interpreter.runtime:Interpreter", "interpret", prefix="_tool
 watch("pipeline.orchestrator.session:Session.attach", "document", "attach (extract, injection check, decision)")
 watch("pipeline.readers.document.prepare:run_reader", "document", "reader child: job in, prepared result out")
 watch("pipeline.injection.web_worker:WebWorker.verdict", "document", "web model worker (D104): lines in, verdict out")
+watch("pipeline.injection.doc_model:DocModel.verdict", "document", "document model (D116): lines in, verdict with payment-change lines out")
 watch("pipeline.readers.web.prepare:finish_web", "document", "web page: verdict -> safety decision")
 watch("pipeline.readers.paste.prepare:finish_paste", "document", "paste: verdict -> safety decision")
 
