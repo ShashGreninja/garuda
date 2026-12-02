@@ -201,6 +201,7 @@ Before any message, trace, or log entry is handed to or written by the external 
      - BIP-39 mnemonic sequences (12/24 word English wordlists).
      - Standard API tokens (regex matching `(ghp_|sk-|secret|bearer|key=)[A-Za-z0-9_-]{16,}`).
    - Detection of any Tier 0 secret pattern must abort the harness recording immediately with a security fault.
+   - For Claude Code used as the external harness, the local LiteLLM + Presidio gateway in `tools/mask-proxy/claude/` applies the masking and secret scrubbing above to everything sent to Anthropic, Pro/Max subscription included. See [CLAUDE-MASK-PROXY](CLAUDE-MASK-PROXY.md); on the live model link it redacts secrets rather than aborting.
 3. **Document Line Filtering:**
    - Raw documents processed during evaluation must be stripped of withheld lines (lines scored as injection or hidden white text) before test artifacts are generated.
 

@@ -1,0 +1,26 @@
+# LiteLLM gateway for Claude Code on a Claude Pro/Max subscription, with masking.
+# Started by run.sh. No API key and no database: Claude Code sends its own subscription
+# login in the Authorization header and LiteLLM (>= 1.81.14) forwards it to Anthropic
+# for this direct anthropic/* deployment.
+model_list:
+  - model_name: "anthropic/*"
+    litellm_params:
+      model: "anthropic/*"
+
+guardrails:
+  - guardrail_name: "claude-mask"
+    litellm_params:
+      guardrail: eth_guard.ClaudeMaskGuardrail
+      mode: ["pre_call", "post_call"]
+      default_on: true
+
+litellm_settings:
+  drop_params: false
+  # never log or store request bodies: they hold the unmasked conversation
+  turn_off_message_logging: true
+  telemetry: false
+
+general_settings:
+  disable_spend_logs: true
+
+  master_key: os.environ/LITELLM_MASTER_KEY
