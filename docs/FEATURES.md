@@ -111,6 +111,13 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 | Daemon pentest fixes | Live | D90 | |
 | Command line limited to `daemon`, `password set`, `access-mode` | Live | `engine/src/main.rs` | Everything else goes over `engine.sock` from the wallet (D131) |
 
+## macOS
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Wallet, engine and `wallet-host` on macOS | Branch | `MVP-Garuda-Installer-MAC` (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
+| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
+
 ## Observability
 
 | Feature | Status | Where | Notes |

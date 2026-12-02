@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroize;
 
-const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// The engine socket: the same default as the wallet's (engine_proto, D195 on macOS).
+const DEFAULT_SOCKET: &str = engine_proto::DEFAULT_SOCKET;
 #[path = "../camel.rs"]
 mod camel;
 #[path = "../../../wallet/src/helper.rs"]
@@ -123,11 +124,22 @@ fn log(msg: &str) {
 
 fn drop_group() -> anyhow::Result<()> {
     let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
-    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
-        anyhow::bail!(
-            "could not drop the pe-clients group: {}",
-            io::Error::last_os_error()
-        );
+    if real != effective {
+        // Linux: setresgid sets real, effective and saved at once. macOS has no setresgid;
+        // setregid with the real group as both sets the saved group too (BSD), and the check
+        // after it proves the group can't be taken back (D195).
+        #[cfg(target_os = "linux")]
+        let dropped = unsafe { libc::setresgid(real, real, real) } == 0;
+        #[cfg(target_os = "macos")]
+        let dropped = unsafe { libc::setregid(real, real) } == 0
+            && unsafe { libc::getegid() } == real
+            && unsafe { libc::setegid(effective) } != 0;
+        if !dropped {
+            anyhow::bail!(
+                "could not drop the pe-clients group: {}",
+                io::Error::last_os_error()
+            );
+        }
     }
     Ok(())
 }

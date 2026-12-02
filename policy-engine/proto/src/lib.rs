@@ -14,7 +14,12 @@ use serde_json::Value;
 pub const VERSION: u32 = 2;
 /// Longest line either side accepts, newline excluded.
 pub const MAX_LINE: usize = 1 << 20;
+#[cfg(not(target_os = "macos"))]
 pub const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// macOS clears /var/run at boot and launchd makes no runtime folder, so the socket lives in a
+/// folder Garuda creates once (policy-engine D195).
+#[cfg(target_os = "macos")]
+pub const DEFAULT_SOCKET: &str = "/usr/local/var/policy-engine/engine.sock";
 /// The shortest policy password the engine accepts (D104), shared so the client checks the same.
 pub const MIN_POLICY_PASSWORD: usize = 4;
 
