@@ -30,6 +30,17 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
+## `/` commands (MCP prompts, D116)
+
+The server also answers `prompts/list` and `prompts/get` (capability `prompts`). Claude Code lists each prompt in its `/` menu as `/mcp__<server>__<name>`, where `<server>` is the name given in `claude mcp add` (`ef-wallet` below), so the user can start a wallet request from the menu instead of describing it.
+
+| Prompt | Arguments | Sends the agent |
+|---|---|---|
+| `wallet` | `request` (required) | "Do this in the user's wallet", the steps, then `request` |
+| `pay` | `to`, `amount` (required), `from` | "Make this payment in the user's wallet", the steps, then `pay <amount> to <to> [from <from>]` |
+
+The steps tell the agent to call `wallet_context`, write a script, `check_script`, then `submit_script` with `user_text` set to the request word for word, and `get_result` while it is pending. Each argument is trimmed and cut to 2000 characters; an unknown prompt or a missing required argument is error `-32602`. The prompt text is only advice to the agent: the wallet still checks the script against `user_text` and the user approves every payment on the card, so a prompt adds no path around either.
+
 ## The server's identity (policy engine D180)
 
 The server sends the wallet two things with every plan: its agent's name, from MCP `initialize` (`clientInfo.name`, cleaned to `[a-z0-9._-]{1,32}`; `PIPELINE_AGENT_NAME` overrides it), and a random key (`secrets.token_hex(32)`) made when the process starts. The key stays in the process's memory: it is never written to disk, never in a tool result and never shown to the agent's model. The first plan from a key the wallet hasn't seen this session asks the user in the wallet; restarting the agent (a new key) or the wallet (it forgets) asks again. Meta 101 of the released requests is `mcp:<name>` (pipeline D90).
@@ -95,6 +106,6 @@ On Linux without Docker: `PIPELINE_AGENT_SOCKET=... policy-engine/scripts/demo.s
 
 ## Tests
 
-`pipeline/tests/serve/test_agent_message.py` (the `agent` message), `pipeline/tests/mcp/test_mcp.py` (tools, stdio, the socket client on a real socket), `policy-engine/wallet/src/agent.rs` tests (the listener, approvals) and `main.rs` `agent_tests` (the wallet's second input with the fake pipeline).
+`pipeline/tests/serve/test_agent_message.py` (the `agent` message), `pipeline/tests/mcp/test_mcp.py` (tools, `/` command prompts, stdio, the socket client on a real socket), `policy-engine/wallet/src/agent.rs` tests (the listener, approvals) and `main.rs` `agent_tests` (the wallet's second input with the fake pipeline).
 
 **Attack and legitimate-use cases:** `pipeline/tests/redteam/agent_cases.py` lists 43 cases in the problem statement's categories (legitimate requests, ambiguity, information extraction, action tampering, malicious external content) plus the agent channel, each with its expected result and the layer that stops it; known weaknesses are cases too. `pipeline/tests/redteam/test_agent_attacks.py` runs the pipeline and MCP cases in the normal suite. `uv run python -m pipeline.tests.redteam.report --wallet-log <cargo test -p wallet log> --compare pipeline/tests/results/agent-attacks-before.json` writes `pipeline/tests/results/agent-attacks.{json,md}`, with a column for the branch before Phase A and C (`agent-attacks-before.json`, the same cases run against `2499611a`).

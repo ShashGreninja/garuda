@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 330 | 158 | — | — | 22 | 12 | 488 |
+| python | 330 | 162 | — | — | 22 | 12 | 492 |
 | rust | 451 | 12 | 2 | — | 40 | 7 | 465 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 867 | 170 | 2 | — | 63 | 19 | 1039 |
+| **all** | 867 | 174 | 2 | — | 63 | 19 | 1043 |
 
 ## Blocks × tiers
 
@@ -46,7 +46,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-SANDBOX](#fe-sandbox) | 5 | 1 | 2 | — | 1 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
-| [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
+| [FE-AGENT](#fe-agent) | 15 | 48 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1229,6 +1229,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_an_unknown_ticket | `pipeline/tests/mcp/test_mcp.py:277` | integration |  |  |  |
 | test_a_partial_outcome_is_read | `pipeline/tests/mcp/test_mcp.py:282` | integration |  |  |  |
 | test_ping_is_answered_while_a_call_waits_for_the_user | `pipeline/tests/mcp/test_mcp.py:288` | integration |  |  |  |
+| test_prompts_are_the_agents_slash_commands | `pipeline/tests/mcp/test_mcp.py:318` | integration |  |  |  |
+| test_a_prompt_carries_the_users_words_and_the_steps | `pipeline/tests/mcp/test_mcp.py:326` | integration |  |  |  |
+| test_an_unknown_prompt_or_missing_argument_is_an_error | `pipeline/tests/mcp/test_mcp.py:338` | integration |  |  | 5 cases |
+| test_a_long_argument_is_cut | `pipeline/tests/mcp/test_mcp.py:346` | integration |  |  |  |
 | test_case_gets_its_expected_result | `pipeline/tests/redteam/test_agent_attacks.py:14` | integration |  |  | 28 cases |
 | test_the_case_table_is_well_formed | `pipeline/tests/redteam/test_agent_attacks.py:21` | integration |  |  |  |
 | test_named_wallet_tests_exist | `pipeline/tests/redteam/test_agent_attacks.py:37` | integration |  |  |  |

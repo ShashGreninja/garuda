@@ -1,7 +1,7 @@
 """A minimal MCP server over stdio: JSON-RPC 2.0, one message per line.
 
-Only what a tools-only server needs: `initialize`, `ping`, `tools/list`, `tools/call`;
-notifications are accepted and ignored. Written by hand instead of pulling in an SDK so
+Only what it needs: `initialize`, `ping`, `tools/list`, `tools/call`, `prompts/list`,
+`prompts/get` (prompts are the agent's `/` commands, D116); notifications are accepted and ignored. Written by hand instead of pulling in an SDK so
 the code that faces an untrusted agent stays small enough to read in one sitting.
 
 stdout carries protocol messages only; logs go to stderr.
@@ -59,6 +59,44 @@ TOOLS = [
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
 ]
 
+_STEPS = ("Call wallet_context first, write a script in its language, check it with check_script, then "
+          "call submit_script with that script and user_text set to the user's request below, copied word "
+          "for word. If the outcome is pending, call get_result with its ticket. Tell the user the outcome "
+          "and the code of each request; the user approves every payment in their wallet, not here.")
+# Each prompt is a `/` command in the agent: Claude Code shows it as /mcp__<server>__<name> (D116).
+PROMPTS = [
+    {"name": "wallet", "title": "Ask the wallet",
+     "description": "Do anything the wallet can do (pay, check a balance, a recurring payment), in your own words.",
+     "arguments": [{"name": "request", "description": "What you want, in your own words.", "required": True}]},
+    {"name": "pay", "title": "Pay someone",
+     "description": "Pay a payee from your list on a test network.",
+     "arguments": [{"name": "to", "description": "The payee's name from your list.", "required": True},
+                   {"name": "amount", "description": "How much, with the token (e.g. 0.01 ETH).", "required": True},
+                   {"name": "from", "description": "The wallet to pay from (optional).", "required": False}]},
+]
+MAX_ARG = 2000
+
+
+def prompt_messages(name: object, args: object) -> dict | None:
+    """The messages a `prompts/get` returns, or None for an unknown prompt or a missing argument.
+    The text only asks the agent to use the tools: the wallet still checks the script against the
+    user's words and the user approves each payment there."""
+    args = args if isinstance(args, dict) else {}
+    get = lambda k: str(args.get(k) or "").strip()[:MAX_ARG]  # noqa: E731
+    if name == "wallet":
+        if not get("request"):
+            return None
+        request, about = get("request"), "Do this in the user's wallet"
+    elif name == "pay":
+        if not get("to") or not get("amount"):
+            return None
+        request = f"pay {get('amount')} to {get('to')}" + (f" from {get('from')}" if get("from") else "")
+        about = "Make this payment in the user's wallet"
+    else:
+        return None
+    text = f"{about}. {_STEPS}\n\nThe user's request:\n{request}"
+    return {"description": about, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+
 
 class Server:
     def __init__(self, harness: Harness):
@@ -77,7 +115,8 @@ class Server:
             self.harness.set_client_name(info.get("name") if isinstance(info, dict) else None)
             asked = params.get("protocolVersion")
             version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
-            return _ok(mid, {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
+            return _ok(mid, {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False},
+                                                                        "prompts": {"listChanged": False}},
                              "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS})
         if method == "ping":
             return _ok(mid, {})
@@ -85,6 +124,13 @@ class Server:
             return _ok(mid, {"tools": TOOLS})
         if method == "tools/call":
             return _ok(mid, self.call(params.get("name"), params.get("arguments")))
+        if method == "prompts/list":
+            return _ok(mid, {"prompts": PROMPTS})
+        if method == "prompts/get":
+            got = prompt_messages(params.get("name"), params.get("arguments"))
+            if got is None:
+                return _err(mid, -32602, f"unknown prompt or missing argument: {str(params.get('name'))[:80]}")
+            return _ok(mid, got)
         return _err(mid, -32601, f"method not found: {method[:80]}")
 
     def call(self, name: object, args: object) -> dict:
@@ -151,4 +197,4 @@ def _err(mid: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
 
 
-__all__ = ["TOOLS", "Server", "serve"]
+__all__ = ["PROMPTS", "TOOLS", "Server", "prompt_messages", "serve"]

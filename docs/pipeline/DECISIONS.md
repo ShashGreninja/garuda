@@ -703,3 +703,10 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **Only to models that can think:** `config.ollama_thinks` reads the model's `capabilities` from Ollama's `/api/show`, cached for a minute like `ollama_has`. Any failure counts as "can't think", so no flag is sent: some Ollama versions refuse a `think` flag for a model without the capability.
 - **The planner is unchanged:** it keeps the model's default. It runs remote today; a local planner's thinking is a separate decision.
 - **Traced:** `ollama_thinks` is watched in flowtrace (`qllm` stage), without its arguments.
+
+### D116. The MCP server's prompts are the agent's `/` commands (2026-12-03)
+- **Choice:** `pipeline/mcp/server.py` advertises the `prompts` capability with two prompts, `wallet` (`request`) and `pay` (`to`, `amount`, optional `from`). Claude Code shows them in its `/` menu as `/mcp__<server>__wallet` and `/mcp__<server>__pay`.
+- **Why:** a tools-only server has no entry in the agent's `/` menu; MCP prompts are the only way a server gets one. The user picks the command, types their request, and the agent is told which tools to call in which order.
+- **Safety unchanged:** the prompt text is advice to the agent, not a trusted input. The wallet still checks the script against `user_text` (the user's words, copied by the agent) and the user approves each payment with their password. Arguments are trimmed and cut to 2000 characters; an unknown prompt or a missing required argument is `-32602`.
+- **Not traced:** the MCP server runs in the agent's process tree, outside the flow `FLOWTRACE=1 demo.sh` records, like the rest of `pipeline/mcp/`.
+- Docs: `docs/pipeline/new/MCP.md`, section "`/` commands".
