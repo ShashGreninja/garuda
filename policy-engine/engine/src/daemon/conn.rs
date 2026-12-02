@@ -290,8 +290,10 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
-/// The login name of the user on the other end of the socket.
-fn peer_user(s: &UnixStream) -> Option<String> {
+/// The uid of the process on the other end of the socket: SO_PEERCRED on Linux, getpeereid on
+/// macOS (D195). Both are the kernel's word, taken when the client connected.
+#[cfg(target_os = "linux")]
+fn peer_uid(s: &UnixStream) -> Option<libc::uid_t> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -308,16 +310,27 @@ fn peer_user(s: &UnixStream) -> Option<String> {
             &mut len,
         )
     };
-    if rc != 0 {
-        return None;
-    }
+    (rc == 0).then_some(cred.uid)
+}
+
+#[cfg(target_os = "macos")]
+fn peer_uid(s: &UnixStream) -> Option<libc::uid_t> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: getpeereid writes two integers.
+    let rc = unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) };
+    (rc == 0).then_some(uid)
+}
+
+/// The login name of the user on the other end of the socket.
+fn peer_user(s: &UnixStream) -> Option<String> {
+    let cred_uid = peer_uid(s)?;
     let mut buf = vec![0 as libc::c_char; 1024];
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut out: *mut libc::passwd = std::ptr::null_mut();
     // SAFETY: getpwuid_r fills `pw` with pointers into `buf`, which outlives their use.
-    let rc = unsafe { libc::getpwuid_r(cred.uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    let rc = unsafe { libc::getpwuid_r(cred_uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
     if rc != 0 || out.is_null() {
-        return Some(format!("uid {}", cred.uid));
+        return Some(format!("uid {cred_uid}"));
     }
     // SAFETY: pw_name points to a NUL-terminated string inside `buf`.
     let name = unsafe { std::ffi::CStr::from_ptr(pw.pw_name) };
