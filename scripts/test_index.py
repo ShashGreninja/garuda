@@ -112,6 +112,7 @@ def python_tests() -> list[dict]:
     grouped: dict[str, dict] = {}
     for it in items:
         path, line, _ = it.location
+        path = path.replace("\\", "/")  # pytest uses the OS separator here
         node = it.nodeid.split("[", 1)[0]  # parametrized cases are one test
         marks = list(it.iter_markers())
         names = {m.name for m in marks}

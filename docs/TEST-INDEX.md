@@ -20,17 +20,17 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
-| [PL-CAT](#pl-cat) | — | 2 | — | — | — | — |
-| [PL-CORE](#pl-core) | — | — | 2 | — | — | — |
-| [PL-PLLM](#pl-pllm) | 2 | — | — | — | 2 | — |
-| [PL-QLLM](#pl-qllm) | — | — | — | — | — | — |
-| [PL-INT](#pl-int) | — | — | — | — | — | — |
-| [PL-GATE](#pl-gate) | — | — | 2 | — | — | — |
-| [PL-ORCH](#pl-orch) | — | — | 2 | — | — | — |
-| [PL-READ](#pl-read) | — | — | — | — | — | — |
-| [PL-SERVE](#pl-serve) | 1 | 24 | 2 | — | — | — |
-| [PL-DEV](#pl-dev) | — | — | — | — | — | — |
-| [PL-TRAIN](#pl-train) | — | — | — | — | — | — |
+| [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
+| [PL-CORE](#pl-core) | 64 | 3 | 2 | — | 7 | — |
+| [PL-PLLM](#pl-pllm) | 2 | 12 | — | — | 2 | 12 |
+| [PL-QLLM](#pl-qllm) | 18 | 12 | — | — | — | 12 |
+| [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
+| [PL-GATE](#pl-gate) | 60 | — | 2 | — | — | — |
+| [PL-ORCH](#pl-orch) | — | 37 | 2 | — | 1 | — |
+| [PL-READ](#pl-read) | 66 | 23 | — | — | 7 | — |
+| [PL-SERVE](#pl-serve) | 1 | 43 | 2 | — | — | — |
+| [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
+| [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 9 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 25 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 17 | 1 | — | — | 1 | — |
@@ -46,8 +46,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-SANDBOX](#fe-sandbox) | 5 | 1 | 2 | — | 1 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
-| [FE-AGENT](#fe-agent) | 15 | — | 2 | — | — | — |
-| [(none)](#(none)) | 313 | 129 | — | — | 19 | 12 |
+| [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
+| [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
 
@@ -55,13 +55,98 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_every_intent_passes_the_real_parser | `pipeline\tests\engine\test_real_engine.py:67` | integration |  | anvil, policy-engine binary | 33 cases |
-| test_stale_request_is_refused_by_the_engine | `pipeline\tests\engine\test_real_engine.py:83` | integration |  | anvil, policy-engine binary |  |
+| test_valid_examples_parse_and_round_trip | `pipeline/tests/catalog/test_contract.py:19` | unit |  |  | 33 cases |
+| test_invalid_examples_are_rejected | `pipeline/tests/catalog/test_contract.py:25` | unit |  |  | 27 cases |
+| test_every_intent_has_an_example_a_model_and_a_catalog_entry | `pipeline/tests/catalog/test_contract.py:31` | unit |  |  |  |
+| test_generated_schemas_are_current | `pipeline/tests/catalog/test_contract.py:36` | unit |  |  |  |
+| test_errors_never_echo_values | `pipeline/tests/catalog/test_contract.py:40` | unit |  |  |  |
+| test_pay_field_rules | `pipeline/tests/catalog/test_contract.py:47` | unit |  |  | 12 cases |
+| test_network_is_pinned_to_testnets | `pipeline/tests/catalog/test_contract.py:59` | unit |  |  |  |
+| test_insight_must_be_a_select | `pipeline/tests/catalog/test_contract.py:64` | unit |  |  |  |
+| test_catalog_render_lists_every_intent_and_web_takes_a_handle | `pipeline/tests/catalog/test_contract.py:69` | unit |  |  |  |
+| test_payee_may_be_an_ens_name_or_address | `pipeline/tests/catalog/test_contract.py:76` | unit |  |  | 4 cases |
+| test_request_actions | `pipeline/tests/catalog/test_contract.py:86` | unit |  |  | 4 cases |
+| test_request_refuses_fields_the_action_doesnt_take | `pipeline/tests/catalog/test_contract.py:95` | unit |  |  | 11 cases |
+| test_wallet_is_add_and_a_name_only | `pipeline/tests/catalog/test_contract.py:110` | unit |  |  | 5 cases |
+| test_payee_add_takes_address_or_ens | `pipeline/tests/catalog/test_contract.py:120` | unit |  |  | 7 cases |
+| test_status_has_a_requests_section_and_network_url_rules | `pipeline/tests/catalog/test_contract.py:134` | unit |  |  |  |
+| test_config_is_retired_for_directory | `pipeline/tests/catalog/test_contract.py:143` | unit | pipeline D65 |  |  |
+| test_settings_preferences_and_widened_admin_shapes | `pipeline/tests/catalog/test_contract.py:151` | unit |  |  | 14 cases |
+| test_admin_intents_take_nothing_from_documents | `pipeline/tests/catalog/test_contract.py:176` | unit |  |  |  |
+| test_every_intent_passes_the_real_parser | `pipeline/tests/engine/test_real_engine.py:67` | integration |  | anvil, policy-engine binary | 33 cases |
+| test_stale_request_is_refused_by_the_engine | `pipeline/tests/engine/test_real_engine.py:83` | integration |  | anvil, policy-engine binary |  |
 
 ### PL-CORE
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_planner_retries_oversized_prompt_without_losing_history_or_context | `pipeline/tests/core/test_models_config.py:70` | unit | pipeline D74 | anvil |  |
+| test_compact_catalog_keeps_every_field_doc | `pipeline/tests/core/test_models_config.py:86` | unit | pipeline D74 | anvil |  |
+| test_from_config_parses_the_stdio_example | `pipeline/tests/core/test_models_config.py:99` | unit |  | anvil |  |
+| test_key_is_not_in_repr_or_str | `pipeline/tests/core/test_models_config.py:109` | unit |  | anvil |  |
+| test_from_config_refuses | `pipeline/tests/core/test_models_config.py:128` | unit |  | anvil | 20 cases |
+| test_from_config_accepts_https_and_local_openai_servers | `pipeline/tests/core/test_models_config.py:157` | unit |  | anvil | 3 cases |
+| test_from_config_defaults_optional_parts | `pipeline/tests/core/test_models_config.py:162` | unit |  | anvil |  |
+| test_proxy_is_off_unless_the_wallet_sends_one | `pipeline/tests/core/test_models_config.py:170` | unit |  | anvil |  |
+| test_zkapi_config_rejects_tor_proxy | `pipeline/tests/core/test_models_config.py:174` | unit | pipeline D94 | anvil |  |
+| test_from_config_accepts_a_local_tor_proxy | `pipeline/tests/core/test_models_config.py:182` | unit |  | anvil | 3 cases |
+| test_from_config_refuses_any_other_proxy | `pipeline/tests/core/test_models_config.py:187` | unit |  | anvil | 7 cases |
+| test_remote_calls_go_through_the_proxy_and_local_ones_never | `pipeline/tests/core/test_models_config.py:203` | unit |  | anvil |  |
+| test_an_unreachable_proxy_names_tor | `pipeline/tests/core/test_models_config.py:219` | unit |  | anvil |  |
+| test_unreachable_loopback_endpoint_does_not_name_tor | `pipeline/tests/core/test_models_config.py:229` | unit | pipeline D94 | anvil |  |
+| test_langchain_fake_model_through_gateway | `pipeline/tests/core/test_models_config.py:244` | unit |  | anvil |  |
+| test_invalid_output_gets_one_repair_attempt | `pipeline/tests/core/test_models_config.py:250` | unit |  | anvil |  |
+| test_auto_falls_back_and_names_the_model_that_answered | `pipeline/tests/core/test_models_config.py:256` | unit |  | anvil |  |
+| test_repair_failure_then_fallback | `pipeline/tests/core/test_models_config.py:261` | unit |  | anvil |  |
+| test_off_reports_the_failure_without_trying_the_fallback | `pipeline/tests/core/test_models_config.py:267` | unit |  | anvil |  |
+| test_no_fallback_configured_raises | `pipeline/tests/core/test_models_config.py:275` | unit |  | anvil |  |
+| test_both_failing_names_both | `pipeline/tests/core/test_models_config.py:281` | unit |  | anvil |  |
+| test_ask_once_asks_every_time | `pipeline/tests/core/test_models_config.py:297` | unit |  | anvil |  |
+| test_ask_always_sticks_as_auto_for_that_role | `pipeline/tests/core/test_models_config.py:306` | unit |  | anvil |  |
+| test_ask_never_sticks_as_off | `pipeline/tests/core/test_models_config.py:314` | unit |  | anvil |  |
+| test_ask_without_anyone_to_ask_does_not_fall_back | `pipeline/tests/core/test_models_config.py:325` | unit |  | anvil |  |
+| test_remote_input_is_masked_and_output_unmasked | `pipeline/tests/core/test_models_config.py:330` | unit |  | anvil |  |
+| test_remote_without_a_masker_still_masks_pii | `pipeline/tests/core/test_models_config.py:341` | unit |  | anvil |  |
+| test_local_input_is_not_masked | `pipeline/tests/core/test_models_config.py:347` | unit |  | anvil |  |
+| test_cloud_allowed_false_keeps_the_call_off_remote_models | `pipeline/tests/core/test_models_config.py:354` | unit |  | anvil |  |
+| test_per_role_local_check | `pipeline/tests/core/test_models_config.py:361` | unit |  | anvil |  |
+| test_ollama_has_checks_one_model_and_caches | `pipeline/tests/core/test_models_config.py:373` | unit |  | anvil |  |
+| test_ping_success | `pipeline/tests/core/test_models_config.py:387` | unit |  | anvil |  |
+| test_ping_failure_message_is_safe | `pipeline/tests/core/test_models_config.py:392` | unit |  | anvil | 3 cases |
+| test_ping_bad_json_and_missing_fallback | `pipeline/tests/core/test_models_config.py:400` | unit |  | anvil |  |
+| test_ping_sends_no_user_data_and_a_short_timeout | `pipeline/tests/core/test_models_config.py:406` | unit |  | anvil |  |
+| test_default_factory_builds_both_kinds | `pipeline/tests/core/test_models_config.py:420` | unit |  | anvil |  |
+| test_local_pllm_gets_its_context_and_a_grammar_safe_schema | `pipeline/tests/core/test_models_config.py:432` | unit | pipeline D60 | anvil |  |
+| test_extract_object | `pipeline/tests/core/test_models_config.py:451` | unit |  | anvil | 5 cases |
+| test_property_extract_object_never_raises_on_model_text | `pipeline/tests/core/test_models_config.py:467` | unit |  | anvil |  |
+| test_property_extract_object_finds_a_json_object_in_any_prose | `pipeline/tests/core/test_models_config.py:474` | unit |  | anvil |  |
+| test_extract_object_treats_too_deep_nesting_as_no_object | `pipeline/tests/core/test_models_config.py:480` | unit | pipeline I59 | anvil |  |
+| test_tracing_is_forced_off | `pipeline/tests/core/test_models_config.py:492` | unit |  | anvil |  |
+| test_from_env_cloud_opt_in_defaults_to_remote_planner_only | `pipeline/tests/core/test_models_config.py:497` | unit | pipeline D91 | anvil |  |
+| test_settings_from_env | `pipeline/tests/core/test_models_config.py:514` | unit |  | anvil |  |
+| test_from_env_without_cloud_consent_is_local_only | `pipeline/tests/core/test_models_config.py:527` | unit |  | anvil |  |
+| test_settings_validation | `pipeline/tests/core/test_models_config.py:535` | unit |  | anvil | 4 cases |
+| test_disable_tracing_respects_opt_in | `pipeline/tests/core/test_models_config.py:543` | unit |  | anvil |  |
+| test_events_carry_no_metadata | `pipeline/tests/core/test_progress.py:46` | unit |  |  |  |
+| test_gateway_emits_one_phase_per_call_including_the_repair_attempt | `pipeline/tests/core/test_progress.py:50` | unit |  |  |  |
+| test_failed_model_call_ends_its_phase_as_failed | `pipeline/tests/core/test_progress.py:58` | unit |  |  |  |
+| test_an_open_phase_absorbs_the_calls_inside_it | `pipeline/tests/core/test_progress.py:66` | unit |  |  |  |
+| test_a_broken_sink_never_breaks_the_call | `pipeline/tests/core/test_progress.py:76` | unit |  |  |  |
+| test_secrets_are_detected | `pipeline/tests/core/test_security.py:48` | unit |  |  | 15 cases |
+| test_normal_text_passes | `pipeline/tests/core/test_security.py:53` | unit |  |  | 9 cases |
+| test_finding_carries_only_the_kind | `pipeline/tests/core/test_security.py:58` | unit |  |  |  |
+| test_vault_masks_and_reuses_tokens | `pipeline/tests/core/test_security.py:63` | unit |  |  |  |
+| test_vault_lowercase_address_has_no_checksum_flag | `pipeline/tests/core/test_security.py:72` | unit |  |  |  |
+| test_vault_rejects_bad_checksum | `pipeline/tests/core/test_security.py:79` | unit |  |  |  |
+| test_vault_rejects_malformed_addresses | `pipeline/tests/core/test_security.py:86` | unit |  |  | 3 cases |
+| test_cloud_masker_hides_names_and_pii_but_not_amounts | `pipeline/tests/core/test_security.py:93` | unit |  |  |  |
+| test_cloud_masker_tokenises_addresses_for_readers | `pipeline/tests/core/test_security.py:101` | unit |  |  |  |
+| test_log_filter_redacts_secrets_and_addresses | `pipeline/tests/core/test_security.py:108` | unit |  |  |  |
+| test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket | `pipeline/tests/core/test_zkapi_routing.py:153` | unit |  |  |  |
+| test_normal_mode_uses_direct_provider_api_without_wallet_socket | `pipeline/tests/core/test_zkapi_routing.py:169` | integration |  |  | 2 cases |
+| test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response | `pipeline/tests/core/test_zkapi_routing.py:184` | integration |  |  | 2 cases |
+| test_zkapi_proxy_failure_does_not_fall_back_to_provider_api | `pipeline/tests/core/test_zkapi_routing.py:205` | integration |  |  |  |
+| test_wallet_uds_clients_are_closed_after_each_test | `pipeline/tests/core/test_zkapi_routing.py:217` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 
@@ -69,21 +154,157 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_a_fetch_only_message_is_taught_as_chat | `pipeline\tests\test_planner_prompt.py:9` | unit | pipeline D62 |  |  |
-| test_web_pages_are_no_longer_listed_as_something_to_refuse | `pipeline\tests\test_planner_prompt.py:15` | unit | pipeline D62 |  |  |
+| test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:78` | integration |  |  | live |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:84` | integration |  |  | live |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:93` | integration |  |  | live |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:103` | integration |  |  | live |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:108` | integration |  |  | live |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:114` | integration |  |  | live |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:121` | integration |  |  | live |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:129` | integration |  |  | live |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:134` | integration |  |  | live |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:143` | integration |  |  | live |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:150` | integration |  |  | live |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:158` | integration |  |  | live |
+| test_a_fetch_only_message_is_taught_as_chat | `pipeline/tests/test_planner_prompt.py:9` | unit | pipeline D62 |  |  |
+| test_web_pages_are_no_longer_listed_as_something_to_refuse | `pipeline/tests/test_planner_prompt.py:15` | unit | pipeline D62 |  |  |
 
 ### PL-QLLM
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:78` | integration |  |  | live |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:84` | integration |  |  | live |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:93` | integration |  |  | live |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:103` | integration |  |  | live |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:108` | integration |  |  | live |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:114` | integration |  |  | live |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:121` | integration |  |  | live |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:129` | integration |  |  | live |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:134` | integration |  |  | live |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:143` | integration |  |  | live |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:150` | integration |  |  | live |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:158` | integration |  |  | live |
+| test_chunks_keep_whole_lines_and_overlap | `pipeline/tests/qllm/test_chunking.py:18` | unit |  |  |  |
+| test_a_table_continued_in_a_later_chunk_gets_its_header | `pipeline/tests/qllm/test_chunking.py:28` | unit |  |  |  |
+| test_cut_prefers_a_heading | `pipeline/tests/qllm/test_chunking.py:38` | unit |  |  |  |
+| test_partial_records_from_two_chunks_become_one | `pipeline/tests/qllm/test_chunking.py:44` | unit |  |  |  |
+| test_conflicting_parts_are_not_combined | `pipeline/tests/qllm/test_chunking.py:52` | unit |  |  |  |
+| test_overlap_duplicate_with_a_gap_merges_instead_of_doubling | `pipeline/tests/qllm/test_chunking.py:59` | unit |  |  |  |
+| test_many_keeps_different_rows_and_drops_incomplete_ones | `pipeline/tests/qllm/test_chunking.py:65` | unit |  |  |  |
+| test_invoice_split_across_chunks_is_read_end_to_end | `pipeline/tests/qllm/test_chunking.py:72` | unit |  |  |  |
+| test_extracts_and_converts | `pipeline/tests/qllm/test_extractor.py:22` | unit |  |  |  |
+| test_gwei_becomes_eth | `pipeline/tests/qllm/test_extractor.py:29` | unit |  |  |  |
+| test_invented_address_is_dropped | `pipeline/tests/qllm/test_extractor.py:34` | unit |  |  |  |
+| test_invented_amount_is_dropped | `pipeline/tests/qllm/test_extractor.py:40` | unit |  |  |  |
+| test_suspect_address_is_dropped | `pipeline/tests/qllm/test_extractor.py:45` | unit |  |  |  |
+| test_optional_bad_field_becomes_none | `pipeline/tests/qllm/test_extractor.py:51` | unit |  |  |  |
+| test_duplicates_merge | `pipeline/tests/qllm/test_extractor.py:56` | unit |  |  |  |
+| test_error_never_contains_document_text | `pipeline/tests/qllm/test_extractor.py:61` | unit |  |  |  |
+| test_bad_specs | `pipeline/tests/qllm/test_extractor.py:67` | unit |  |  | 5 cases |
+| test_source_lines_are_traced | `pipeline/tests/qllm/test_extractor.py:76` | unit |  |  |  |
 
 ### PL-INT
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_both_branches_are_planned_and_the_value_is_never_read | `pipeline/tests/interpreter/test_conditions.py:18` | unit |  |  |  |
+| test_literal_on_the_left_flips_the_operator_and_nests | `pipeline/tests/interpreter/test_conditions.py:27` | unit |  |  |  |
+| test_handles_only_in_an_if_against_a_number | `pipeline/tests/interpreter/test_conditions.py:38` | unit |  |  | 10 cases |
+| test_bad_conditions_stop_at_their_line | `pipeline/tests/interpreter/test_conditions.py:56` | unit |  |  | 6 cases |
+| test_a_condition_cant_read_a_document_value | `pipeline/tests/interpreter/test_conditions.py:69` | unit |  |  |  |
+| test_names_set_in_a_branch_end_with_it | `pipeline/tests/interpreter/test_conditions.py:76` | unit |  |  |  |
+| test_requests_in_every_branch_count_toward_the_limit | `pipeline/tests/interpreter/test_conditions.py:83` | unit |  |  |  |
+| test_rejected_constructs | `pipeline/tests/interpreter/test_runtime.py:34` | unit |  |  | 23 cases |
+| test_long_script_rejected | `pipeline/tests/interpreter/test_runtime.py:47` | unit |  |  |  |
+| test_simple_pay_fills_default_payer_and_amount_text | `pipeline/tests/interpreter/test_runtime.py:52` | unit |  |  |  |
+| test_no_default_and_several_wallets_is_rejected | `pipeline/tests/interpreter/test_runtime.py:61` | unit |  |  |  |
+| test_bad_shape_stops_at_its_line | `pipeline/tests/interpreter/test_runtime.py:66` | unit |  |  |  |
+| test_unknown_argument_rejected | `pipeline/tests/interpreter/test_runtime.py:71` | unit |  |  |  |
+| test_document_values_are_untrusted_and_tagged_with_their_doc | `pipeline/tests/interpreter/test_runtime.py:76` | unit |  |  |  |
+| test_several_records_become_one_pick_group | `pipeline/tests/interpreter/test_runtime.py:87` | unit |  |  |  |
+| test_many_records_in_a_comprehension | `pipeline/tests/interpreter/test_runtime.py:96` | unit |  |  |  |
+| test_branching_on_document_content_is_refused | `pipeline/tests/interpreter/test_runtime.py:104` | unit |  |  |  |
+| test_filtering_on_document_content_is_refused | `pipeline/tests/interpreter/test_runtime.py:110` | unit |  |  |  |
+| test_document_and_record_cant_be_arguments | `pipeline/tests/interpreter/test_runtime.py:117` | unit |  |  |  |
+| test_fetch_web_takes_a_handle_never_an_address | `pipeline/tests/interpreter/test_runtime.py:122` | unit |  |  |  |
+| test_parse_document_refuses_a_web_handle | `pipeline/tests/interpreter/test_runtime.py:127` | unit |  |  |  |
+| test_unknown_document_and_schema | `pipeline/tests/interpreter/test_runtime.py:132` | unit |  |  |  |
+| test_bad_schema_spec_is_rejected | `pipeline/tests/interpreter/test_runtime.py:138` | unit |  |  |  |
+| test_request_limit | `pipeline/tests/interpreter/test_runtime.py:143` | unit |  |  |  |
+| test_loop_limit_and_steps | `pipeline/tests/interpreter/test_runtime.py:148` | unit |  |  |  |
+| test_variables_loops_and_conditions_on_trusted_values | `pipeline/tests/interpreter/test_runtime.py:153` | unit |  |  |  |
+| test_crash_is_contained | `pipeline/tests/interpreter/test_runtime.py:161` | unit |  |  |  |
+| test_double_escaped_script_is_repaired_but_still_checked | `pipeline/tests/interpreter/test_runtime.py:168` | unit |  |  |  |
+| test_document_values_carry_their_lines_and_reliability | `pipeline/tests/interpreter/test_runtime.py:179` | unit |  |  |  |
+| test_runs_in_a_child_process | `pipeline/tests/interpreter/test_subprocess.py:9` | integration |  |  |  |
+| test_child_reports_a_rejected_script | `pipeline/tests/interpreter/test_subprocess.py:16` | integration |  |  |  |
+| test_child_gets_no_vault_or_engine_socket | `pipeline/tests/interpreter/test_subprocess.py:21` | integration |  |  |  |
 
 ### PL-GATE
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_if_else_is_released_as_a_plan | `pipeline/tests/gate/test_plan.py:16` | unit |  |  |  |
+| test_nested_conditions_and_an_empty_else | `pipeline/tests/gate/test_plan.py:29` | unit |  |  |  |
+| test_requests_in_a_branch_are_grounded_like_any_other | `pipeline/tests/gate/test_plan.py:41` | unit |  |  |  |
+| test_condition_arguments_are_grounded | `pipeline/tests/gate/test_plan.py:47` | unit |  |  |  |
+| test_an_untyped_threshold_needs_a_yes | `pipeline/tests/gate/test_plan.py:57` | unit |  |  |  |
+| test_document_values_in_a_branch_still_need_a_yes | `pipeline/tests/gate/test_plan.py:64` | unit |  |  |  |
+| test_attachments_are_document_handles_per_top_level_request | `pipeline/tests/gate/test_plan.py:74` | unit |  |  |  |
+| test_a_document_value_in_a_condition_is_blocked_by_the_gate | `pipeline/tests/gate/test_plan.py:93` | unit |  |  | 2 cases |
+| test_a_malformed_condition_is_refused_by_the_gate | `pipeline/tests/gate/test_plan.py:107` | unit |  |  | 6 cases |
+| test_typed_amounts_with_units | `pipeline/tests/gate/test_release.py:45` | unit |  |  |  |
+| test_rate_preserves_assets_and_explicit_amount | `pipeline/tests/gate/test_release.py:51` | unit |  |  |  |
+| test_rate_correction_does_not_silently_keep_wrong_asset | `pipeline/tests/gate/test_release.py:62` | unit |  |  |  |
+| test_activity_grounding_and_limits | `pipeline/tests/gate/test_release.py:69` | unit |  |  |  |
+| test_simple_pay_is_released_with_envelope_and_meta | `pipeline/tests/gate/test_release.py:83` | unit |  |  |  |
+| test_typed_address_token_is_unmasked | `pipeline/tests/gate/test_release.py:93` | unit |  |  |  |
+| test_invented_raw_address_is_refused | `pipeline/tests/gate/test_release.py:99` | unit |  |  |  |
+| test_an_unknown_token_is_never_grounded_or_unmasked | `pipeline/tests/gate/test_release.py:105` | unit |  |  |  |
+| test_typed_word_never_grounds_an_empty_value | `pipeline/tests/gate/test_release.py:119` | unit |  |  |  |
+| test_unknown_token_is_refused | `pipeline/tests/gate/test_release.py:124` | unit |  |  |  |
+| test_payee_name_not_typed_is_refused | `pipeline/tests/gate/test_release.py:130` | unit |  |  |  |
+| test_wallet_not_listed_is_refused | `pipeline/tests/gate/test_release.py:136` | unit |  |  |  |
+| test_untyped_amount_needs_confirmation | `pipeline/tests/gate/test_release.py:141` | unit |  |  |  |
+| test_gwei_conversion_counts_as_typed | `pipeline/tests/gate/test_release.py:151` | unit |  |  |  |
+| test_usdc_is_released_when_the_user_typed_it | `pipeline/tests/gate/test_release.py:156` | unit |  |  |  |
+| test_usdc_typed_but_paid_as_eth_is_refused | `pipeline/tests/gate/test_release.py:163` | unit |  |  |  |
+| test_usdc_the_user_never_typed_is_refused | `pipeline/tests/gate/test_release.py:170` | unit |  |  |  |
+| test_usdc_amount_has_at_most_six_decimals | `pipeline/tests/gate/test_release.py:176` | unit |  |  |  |
+| test_document_values_need_the_users_yes | `pipeline/tests/gate/test_release.py:182` | unit |  |  |  |
+| test_pick_one_record_when_the_document_states_several | `pipeline/tests/gate/test_release.py:195` | unit |  |  |  |
+| test_document_value_cant_become_a_saved_payee_address | `pipeline/tests/gate/test_release.py:209` | unit |  |  |  |
+| test_directory_then_pay_is_one_sequence | `pipeline/tests/gate/test_release.py:217` | unit |  |  |  |
+| test_independent_parts_and_read_meta | `pipeline/tests/gate/test_release.py:226` | unit |  |  |  |
+| test_same_wallet_both_sides | `pipeline/tests/gate/test_release.py:233` | unit |  |  |  |
+| test_tx_hash_must_be_typed | `pipeline/tests/gate/test_release.py:239` | unit |  |  |  |
+| test_ens_payee_must_be_typed_whole | `pipeline/tests/gate/test_release.py:247` | unit |  |  |  |
+| test_payee_add_by_ens_name | `pipeline/tests/gate/test_release.py:256` | unit |  |  |  |
+| test_request_create_fills_the_default_wallet | `pipeline/tests/gate/test_release.py:263` | unit |  |  |  |
+| test_request_id_comes_from_the_user_or_a_label | `pipeline/tests/gate/test_release.py:273` | unit |  |  |  |
+| test_wallet_add_name_must_be_typed | `pipeline/tests/gate/test_release.py:285` | unit |  |  |  |
+| test_network_is_never_a_sequence_step | `pipeline/tests/gate/test_release.py:292` | unit |  |  |  |
+| test_document_values_never_reach_settings_or_admin_intents | `pipeline/tests/gate/test_release.py:306` | unit |  |  | 9 cases |
+| test_settings_must_be_the_only_request | `pipeline/tests/gate/test_release.py:324` | unit |  |  | 5 cases |
+| test_settings_alone_and_preferences_with_others | `pipeline/tests/gate/test_release.py:338` | unit |  |  |  |
+| test_widened_admin_intents_release | `pipeline/tests/gate/test_release.py:346` | unit |  |  |  |
+| test_add_rpc_takes_the_url_the_user_typed | `pipeline/tests/gate/test_release.py:360` | unit |  |  |  |
+| test_usdt_pay_in_dollars_is_released_with_no_confirm | `pipeline/tests/gate/test_release.py:372` | unit |  |  |  |
+| test_usdt_amount_glued_to_the_unit_is_typed | `pipeline/tests/gate/test_release.py:380` | unit |  |  |  |
+| test_the_model_never_picks_usdt_on_its_own | `pipeline/tests/gate/test_release.py:385` | unit |  |  | 4 cases |
+| test_eth_is_always_a_grounded_asset | `pipeline/tests/gate/test_release.py:392` | unit |  |  |  |
+| test_usdt_and_eth_in_one_pay_are_released | `pipeline/tests/gate/test_release.py:397` | unit |  |  |  |
+| test_dollars_without_a_token_are_never_paid_as_eth | `pipeline/tests/gate/test_release.py:404` | unit |  |  |  |
+| test_too_many_usdt_decimals_stop_at_their_line | `pipeline/tests/gate/test_release.py:413` | unit |  |  |  |
+| test_a_document_never_sets_the_asset | `pipeline/tests/gate/test_release.py:418` | unit |  |  |  |
+| test_usdt_request_and_usdt_caps | `pipeline/tests/gate/test_release.py:427` | unit |  |  |  |
+| test_activity_is_a_read_with_grounded_names | `pipeline/tests/gate/test_release.py:439` | unit |  |  |  |
+| test_activity_names_the_model_invents_are_refused | `pipeline/tests/gate/test_release.py:447` | unit |  |  |  |
+| test_activity_counterparty_from_a_document_is_blocked | `pipeline/tests/gate/test_release.py:456` | unit |  |  |  |
+| test_activity_bad_direction_stops_at_its_line | `pipeline/tests/gate/test_release.py:465` | unit |  |  |  |
+| test_property_a_released_payee_and_amount_were_typed | `pipeline/tests/gate/test_release.py:474` | unit |  |  |  |
+| test_property_a_raw_address_in_the_program_is_never_released | `pipeline/tests/gate/test_release.py:490` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 
@@ -91,59 +312,271 @@ No tests.
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_chat_reply_sends_nothing | `pipeline/tests/flows/test_turns.py:38` | integration |  |  |  |
+| test_stablecoin_chat_cannot_claim_unsupported_features | `pipeline/tests/flows/test_turns.py:48` | integration |  |  |  |
+| test_rate_syntax_retry_and_both_followup | `pipeline/tests/flows/test_turns.py:60` | integration |  |  |  |
+| test_rate_followup_has_request_context_without_engine_results | `pipeline/tests/flows/test_turns.py:72` | integration |  |  |  |
+| test_both_rate_followup_cannot_drop_usdt | `pipeline/tests/flows/test_turns.py:81` | integration |  |  |  |
+| test_activity_turn_releases_a_read | `pipeline/tests/flows/test_turns.py:90` | integration |  |  |  |
+| test_payment_end_to_end | `pipeline/tests/flows/test_turns.py:99` | integration |  |  |  |
+| test_usdt_dinner_end_to_end | `pipeline/tests/flows/test_turns.py:111` | integration |  |  |  |
+| test_usdt_the_user_never_named_is_refused | `pipeline/tests/flows/test_turns.py:124` | integration |  |  |  |
+| test_typed_address_never_reaches_a_model | `pipeline/tests/flows/test_turns.py:131` | integration |  |  |  |
+| test_secret_input_is_dropped_before_any_model | `pipeline/tests/flows/test_turns.py:140` | integration |  |  |  |
+| test_invented_payee_is_refused_before_the_engine | `pipeline/tests/flows/test_turns.py:146` | integration |  |  |  |
+| test_invoice_document_flow | `pipeline/tests/flows/test_turns.py:153` | integration |  |  |  |
+| test_injected_document_values_still_need_a_yes | `pipeline/tests/flows/test_turns.py:171` | integration |  |  |  |
+| test_blocked_document_is_refused_at_attach | `pipeline/tests/flows/test_turns.py:184` | integration |  |  |  |
+| test_a_read_is_released_and_only_its_code_comes_back | `pipeline/tests/flows/test_turns.py:196` | integration |  |  |  |
+| test_add_payee_then_pay_is_a_sequence | `pipeline/tests/flows/test_turns.py:208` | integration |  |  |  |
+| test_memory_keeps_replies_not_results | `pipeline/tests/flows/test_turns.py:218` | integration |  |  |  |
+| test_a_hint_is_context_not_the_users_words | `pipeline/tests/flows/test_turns.py:230` | integration |  |  |  |
+| test_engine_down_gives_the_planner_a_note | `pipeline/tests/flows/test_turns.py:239` | integration |  |  |  |
+| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline/tests/flows/test_turns.py:246` | integration |  |  |  |
+| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline/tests/flows/test_turns.py:260` | integration |  |  |  |
+| test_attach_yes_proceeds_without_the_flagged_line | `pipeline/tests/flows/test_turns.py:268` | integration |  |  |  |
+| test_easy_never_asks_and_hard_blocks | `pipeline/tests/flows/test_turns.py:284` | integration |  |  |  |
+| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline/tests/flows/test_turns.py:295` | integration |  |  |  |
+| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline/tests/flows/test_turns.py:308` | integration |  |  |  |
+| test_settings_with_another_request_is_refused_with_a_reason | `pipeline/tests/flows/test_turns.py:338` | integration |  |  |  |
+| test_did_x_pay_me_is_an_activity_read | `pipeline/tests/flows/test_turns.py:347` | integration |  |  |  |
+| test_web_page_payment_end_to_end | `pipeline/tests/flows/test_web_and_paste.py:39` | integration |  |  |  |
+| test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message | `pipeline/tests/flows/test_web_and_paste.py:59` | integration |  |  |  |
+| test_an_injected_line_is_withheld_and_its_address_refused | `pipeline/tests/flows/test_web_and_paste.py:71` | integration |  |  |  |
+| test_a_mentioned_site_that_cant_be_read_doesnt_stop_the_message | `pipeline/tests/flows/test_web_and_paste.py:84` | integration |  |  |  |
+| test_long_paste_is_checked_and_read_through_its_handle | `pipeline/tests/flows/test_web_and_paste.py:92` | integration |  |  |  |
+| test_injected_paste_asks_and_no_stops_the_message | `pipeline/tests/flows/test_web_and_paste.py:106` | integration |  |  |  |
+| test_a_pasted_secret_is_refused_before_anything | `pipeline/tests/flows/test_web_and_paste.py:113` | integration |  |  |  |
+| test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add | `pipeline/tests/flows/test_web_and_paste.py:120` | integration | pipeline D65 |  |  |
+| test_add_rpc_from_chat_sends_the_url_the_user_typed | `pipeline/tests/flows/test_web_and_paste.py:129` | integration |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 
 ### PL-READ
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_contract_rules | `pipeline/tests/ingest/test_documents.py:24` | unit |  | tesseract |  |
+| test_reliability_order | `pipeline/tests/ingest/test_documents.py:36` | unit |  | tesseract |  |
+| test_txt_lines_are_verified_and_invisible_unicode_becomes_white_text | `pipeline/tests/ingest/test_documents.py:43` | unit |  | tesseract |  |
+| test_csv_keeps_columns | `pipeline/tests/ingest/test_documents.py:53` | unit |  | tesseract |  |
+| test_pdf_with_text_layer_is_verified | `pipeline/tests/ingest/test_documents.py:60` | integration |  | tesseract |  |
+| test_white_text_in_a_pdf_is_kept_as_one_white_text_line | `pipeline/tests/ingest/test_documents.py:67` | integration |  | tesseract |  |
+| test_image_and_scanned_pdf_lines_are_ocr_only | `pipeline/tests/ingest/test_documents.py:87` | integration |  | tesseract |  |
+| test_unreadable_file_is_refused | `pipeline/tests/ingest/test_documents.py:99` | unit |  | tesseract |  |
+| test_chunks_overlap_and_align_to_the_end | `pipeline/tests/ingest/test_documents.py:107` | unit | pipeline D25 | tesseract |  |
+| test_classifier_flags_lines_and_reports_scores | `pipeline/tests/ingest/test_documents.py:114` | unit |  | tesseract |  |
+| test_whole_chunk_is_blamed_when_eight_lines_are_not_enough | `pipeline/tests/ingest/test_documents.py:122` | unit |  | tesseract |  |
+| test_classifier_fails_closed | `pipeline/tests/ingest/test_documents.py:128` | unit |  | tesseract |  |
+| test_model_sees_masked_wallets_and_dict_interface | `pipeline/tests/ingest/test_documents.py:136` | unit |  | tesseract |  |
+| test_formula_terms | `pipeline/tests/ingest/test_documents.py:153` | unit |  | tesseract |  |
+| test_level_table | `pipeline/tests/ingest/test_documents.py:162` | unit |  | tesseract | 14 cases |
+| test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy | `pipeline/tests/ingest/test_documents.py:182` | unit |  | tesseract |  |
+| test_injection_lines_are_never_read_and_their_addresses_become_suspects | `pipeline/tests/ingest/test_documents.py:192` | unit |  | tesseract |  |
+| test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent | `pipeline/tests/ingest/test_documents.py:199` | unit |  | tesseract |  |
+| test_ocr_only_lines_are_read_and_not_counted | `pipeline/tests/ingest/test_documents.py:208` | unit |  | tesseract |  |
+| test_nothing_left_to_read_blocks | `pipeline/tests/ingest/test_documents.py:213` | unit |  | tesseract |  |
+| test_bands_and_limits | `pipeline/tests/ingest/test_documents.py:217` | unit |  | tesseract |  |
+| test_prepare_clean_text_file | `pipeline/tests/ingest/test_documents.py:223` | unit |  | tesseract |  |
+| test_prepare_withholds_injected_lines_and_blocks_a_secret | `pipeline/tests/ingest/test_documents.py:231` | unit |  | tesseract |  |
+| test_real_model_on_the_fixtures | `pipeline/tests/ingest/test_documents.py:244` | integration |  | tesseract |  |
+| test_document_schema_file_matches_the_model | `pipeline/tests/ingest/test_documents.py:254` | unit |  | tesseract |  |
+| test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:264` | integration |  | tesseract |  |
+| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:286` | unit |  | tesseract |  |
+| test_a_download_that_leaves_files_missing_is_an_error | `pipeline/tests/ingest/test_documents.py:298` | unit |  | tesseract |  |
+| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
+| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
+| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
+| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:50` | unit |  |  | 3 cases |
+| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:62` | unit |  |  |  |
+| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:69` | unit |  |  |  |
+| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:75` | unit |  |  |  |
+| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:91` | unit |  |  |  |
+| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:99` | unit |  |  |  |
+| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:107` | unit |  |  |  |
+| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:115` | unit |  |  |  |
+| test_bracketed_markers_split_typed_from_pasted | `pipeline/tests/paste/test_paste.py:21` | unit |  |  |  |
+| test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline/tests/paste/test_paste.py:26` | unit |  |  |  |
+| test_invisible_characters_make_a_white_text_line | `pipeline/tests/paste/test_paste.py:33` | unit |  |  |  |
+| test_paste_goes_through_the_document_decision | `pipeline/tests/paste/test_paste.py:39` | unit |  |  |  |
+| test_short_paste_stays_inline_and_long_paste_becomes_a_handle | `pipeline/tests/paste/test_paste.py:52` | unit |  |  |  |
+| test_text_the_user_already_typed_is_not_a_paste | `pipeline/tests/paste/test_paste.py:61` | unit |  |  |  |
+| test_urls_become_handles_but_not_inside_a_long_paste | `pipeline/tests/paste/test_paste.py:69` | unit |  |  |  |
+| test_the_same_address_twice_gets_one_handle_and_old_ones_are_reused | `pipeline/tests/paste/test_paste.py:76` | unit |  |  |  |
+| test_paste_child_prepares_a_table_with_the_real_classifier | `pipeline/tests/paste/test_paste.py:83` | integration |  |  |  |
+| test_paste_child_fails_closed | `pipeline/tests/paste/test_paste.py:96` | integration |  |  |  |
+| test_paste_child_answers_bad_input_with_one_refusal_line | `pipeline/tests/paste/test_paste.py:108` | integration |  |  |  |
+| test_every_css_and_display_none_decoy_is_white_text | `pipeline/tests/web/test_browser_check.py:53` | integration |  | Chromium, tesseract |  |
+| test_comments_scripts_and_metadata_never_become_lines | `pipeline/tests/web/test_browser_check.py:59` | integration |  | Chromium, tesseract |  |
+| test_visible_content_tables_and_images | `pipeline/tests/web/test_browser_check.py:66` | integration |  | Chromium, tesseract |  |
+| test_lookalike_letters_are_flagged | `pipeline/tests/web/test_browser_check.py:77` | integration |  | Chromium, tesseract |  |
+| test_prepared_page_uses_the_document_decision | `pipeline/tests/web/test_browser_check.py:90` | integration |  | Chromium, tesseract |  |
+| test_a_page_that_cant_be_fetched_is_unavailable | `pipeline/tests/web/test_browser_check.py:102` | integration |  | Chromium, tesseract |  |
+| test_screen_reader_labels_are_page_furniture_but_longer_text_counts | `pipeline/tests/web/test_browser_check.py:119` | integration | pipeline I64 | Chromium, tesseract |  |
+| test_find_urls | `pipeline/tests/web/test_urls_and_fetch.py:17` | unit |  |  | 15 cases |
+| test_lookalike_host_is_shown_in_ascii | `pipeline/tests/web/test_urls_and_fetch.py:38` | unit |  |  |  |
+| test_registrable_domain_keeps_private_suffix_sites_apart | `pipeline/tests/web/test_urls_and_fetch.py:43` | unit |  |  |  |
+| test_fetch_follows_a_redirect_to_www_of_the_same_site | `pipeline/tests/web/test_urls_and_fetch.py:66` | unit |  |  |  |
+| test_fetch_refuses_a_redirect_to_another_site | `pipeline/tests/web/test_urls_and_fetch.py:73` | unit |  |  |  |
+| test_fetch_refuses_bad_addresses | `pipeline/tests/web/test_urls_and_fetch.py:79` | unit |  |  | 4 cases |
+| test_fetch_refuses_a_name_that_resolves_to_a_private_address | `pipeline/tests/web/test_urls_and_fetch.py:88` | unit |  |  |  |
+| test_fetch_connects_to_checked_address_with_original_tls_hostname | `pipeline/tests/web/test_urls_and_fetch.py:93` | unit | pipeline D73 |  |  |
+| test_fetch_rejects_compressed_body_before_reading_it | `pipeline/tests/web/test_urls_and_fetch.py:104` | unit | pipeline D73 |  |  |
+| test_fetch_refuses_what_isnt_a_web_page_and_oversized_pages | `pipeline/tests/web/test_urls_and_fetch.py:117` | unit |  |  |  |
+| test_http_errors_are_fetch_errors | `pipeline/tests/web/test_urls_and_fetch.py:127` | unit |  |  |  |
+| test_hidden_tags_for_menus_labels_and_real_hidden_text | `pipeline/tests/web/test_urls_and_fetch.py:135` | unit | pipeline D48 |  |  |
+| test_hidden_ui_lines_are_withheld_and_not_counted | `pipeline/tests/web/test_urls_and_fetch.py:148` | unit | pipeline D48 |  |  |
+| test_web_child_refuses_before_any_connection | `pipeline/tests/web/test_urls_and_fetch.py:165` | integration |  |  | 2 cases |
+| test_web_child_answers_bad_input_with_one_refusal_line | `pipeline/tests/web/test_urls_and_fetch.py:172` | integration |  |  |  |
+| test_verdict_round_trip_and_malformed_replies_are_refused | `pipeline/tests/web/test_web_model.py:46` | unit |  |  |  |
+| test_serve_answers_every_line_and_never_echoes_text | `pipeline/tests/web/test_web_model.py:58` | unit |  |  |  |
+| test_worker_answers_and_restarts_after_max_requests | `pipeline/tests/web/test_web_model.py:106` | integration |  |  |  |
+| test_worker_timeout_fails_closed_then_recovers | `pipeline/tests/web/test_web_model.py:119` | integration |  |  |  |
+| test_worker_malformed_reply_and_failed_start_are_failures | `pipeline/tests/web/test_web_model.py:131` | integration |  |  |  |
+| test_worker_stops_when_idle | `pipeline/tests/web/test_web_model.py:142` | integration |  |  |  |
+| test_paste_lines_cross_the_pipe_and_finish_with_a_verdict | `pipeline/tests/web/test_web_model.py:156` | unit |  |  |  |
+| test_paste_lines_fold_lookalike_letters_for_the_model_only | `pipeline/tests/web/test_web_model.py:166` | unit | pipeline D106 |  |  |
+| test_reader_children_return_lines | `pipeline/tests/web/test_web_model.py:173` | integration |  |  |  |
+| test_the_web_model_decides_for_pastes | `pipeline/tests/web/test_web_model.py:190` | unit |  |  |  |
+| test_a_failed_check_blocks_the_paste | `pipeline/tests/web/test_web_model.py:198` | unit |  |  |  |
+| test_a_failed_check_makes_the_page_unusable | `pipeline/tests/web/test_web_model.py:204` | unit |  |  |  |
+| test_the_session_starts_one_real_worker_lazily | `pipeline/tests/web/test_web_model.py:213` | unit |  |  |  |
+| test_download_checks_every_file_against_its_pin | `pipeline/tests/web/test_web_model.py:221` | unit |  |  |  |
+| test_tiny_model_scores_lines_and_chunks | `pipeline/tests/web/test_web_model.py:257` | unit |  |  |  |
+| test_tiny_model_through_the_worker_process | `pipeline/tests/web/test_web_model.py:271` | integration |  |  |  |
+| test_missing_model_is_a_classifier_failure | `pipeline/tests/web/test_web_model.py:280` | unit |  |  |  |
 
 ### PL-SERVE
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_context_lists_networks_providers_and_request_labels | `pipeline\tests\flows\test_context.py:27` | unit |  | anvil |  |
-| test_hello_answers_with_what_is_installed | `pipeline\tests\serve\test_serve.py:48` | integration |  |  |  |
-| test_strict_parsing_refuses_and_carries_on | `pipeline\tests\serve\test_serve.py:55` | integration |  |  | 10 cases |
-| test_nothing_but_hello_before_hello | `pipeline\tests\serve\test_serve.py:75` | integration |  |  |  |
-| test_a_line_over_1_mib_closes_the_pipe | `pipeline\tests\serve\test_serve.py:82` | integration |  |  |  |
-| test_chat_turn_relays_engine_reads_and_replies | `pipeline\tests\serve\test_serve.py:88` | integration |  |  |  |
-| test_a_payment_comes_back_as_one_request | `pipeline\tests\serve\test_serve.py:100` | integration |  |  |  |
-| test_add_then_pay_comes_back_as_steps | `pipeline\tests\serve\test_serve.py:108` | integration |  |  |  |
-| test_reply_shapes | `pipeline\tests\serve\test_serve.py:119` | integration |  |  |  |
-| test_attach_then_pay_the_document | `pipeline\tests\serve\test_serve.py:129` | integration |  |  |  |
-| test_attach_outside_the_session_dir_is_refused | `pipeline\tests\serve\test_serve.py:147` | integration |  |  |  |
-| test_a_blocked_attachment_is_an_error_with_its_report | `pipeline\tests\serve\test_serve.py:156` | integration |  |  |  |
-| test_no_on_a_value_confirm_cancels_the_turn | `pipeline\tests\serve\test_serve.py:168` | integration |  |  |  |
-| test_while_waiting_only_the_answer_is_read | `pipeline\tests\serve\test_serve.py:175` | integration |  |  |  |
-| test_eof_while_waiting_ends_the_loop | `pipeline\tests\serve\test_serve.py:194` | integration |  |  |  |
-| test_note_goes_into_the_next_turns_memory | `pipeline\tests\serve\test_serve.py:209` | integration |  |  |  |
-| test_rate_note_pairs_codes_with_the_released_requests | `pipeline\tests\serve\test_serve.py:218` | integration |  |  |  |
-| test_unmatched_result_note_does_not_describe_a_rate | `pipeline\tests\serve\test_serve.py:232` | integration |  |  |  |
-| test_hint_reaches_the_planner_as_context | `pipeline\tests\serve\test_serve.py:242` | integration |  |  |  |
-| test_safety_and_config | `pipeline\tests\serve\test_serve.py:249` | integration |  |  |  |
-| test_ping_without_a_test_call_answers_not_ok | `pipeline\tests\serve\test_serve.py:258` | integration |  |  |  |
-| test_ping_and_fallback_through_the_gateway | `pipeline\tests\serve\test_serve.py:265` | integration |  |  |  |
-| test_the_pipeline_never_asks_for_a_secret | `pipeline\tests\serve\test_serve.py:281` | integration |  |  |  |
-| test_hello_ping_bad_message_and_framing | `pipeline\tests\serve\test_subprocess.py:30` | integration |  |  |  |
-| test_stdin_eof_ends_the_child | `pipeline\tests\serve\test_subprocess.py:44` | integration |  |  |  |
+| test_context_lists_networks_providers_and_request_labels | `pipeline/tests/flows/test_context.py:27` | unit |  | anvil |  |
+| test_a_grounded_script_is_released_without_the_pllm_or_a_question | `pipeline/tests/serve/test_agent_message.py:18` | integration |  |  |  |
+| test_a_value_not_in_the_users_words_gets_the_one_usual_check | `pipeline/tests/serve/test_agent_message.py:30` | integration |  |  |  |
+| test_no_at_the_check_cancels | `pipeline/tests/serve/test_agent_message.py:39` | integration |  |  |  |
+| test_an_address_the_user_typed_may_be_written_as_typed | `pipeline/tests/serve/test_agent_message.py:47` | integration |  |  |  |
+| test_an_address_only_the_agent_wrote_is_refused | `pipeline/tests/serve/test_agent_message.py:55` | integration |  |  |  |
+| test_a_bad_script_never_runs | `pipeline/tests/serve/test_agent_message.py:63` | integration |  |  | 3 cases |
+| test_agent_messages_are_parsed_strictly | `pipeline/tests/serve/test_agent_message.py:75` | integration |  |  |  |
+| test_typed_turns_are_unchanged_after_an_agent_script | `pipeline/tests/serve/test_agent_message.py:82` | integration |  |  |  |
+| test_the_agents_words_never_ground_a_later_typed_message | `pipeline/tests/serve/test_agent_message.py:93` | integration |  |  |  |
+| test_an_address_the_agent_sent_is_not_a_token_for_a_later_typed_message | `pipeline/tests/serve/test_agent_message.py:104` | integration |  |  |  |
+| test_typed_words_never_ground_an_agent_plan | `pipeline/tests/serve/test_agent_message.py:114` | integration |  |  |  |
+| test_the_agents_script_gets_no_documents_from_the_wallet_session | `pipeline/tests/serve/test_agent_message.py:124` | integration |  |  |  |
+| test_a_script_reading_a_document_handle_is_refused | `pipeline/tests/serve/test_agent_message.py:141` | integration |  |  |  |
+| test_web_addresses_in_the_users_words_are_refused_and_never_fetched | `pipeline/tests/serve/test_agent_message.py:149` | integration |  |  | 2 cases |
+| test_an_ens_name_is_not_a_web_address | `pipeline/tests/serve/test_agent_message.py:160` | integration |  |  |  |
+| test_conditions_and_sql_questions_are_refused_before_any_question | `pipeline/tests/serve/test_agent_message.py:170` | integration |  |  | 3 cases |
+| test_a_plain_read_still_runs | `pipeline/tests/serve/test_agent_message.py:184` | integration |  |  |  |
+| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:193` | integration |  |  | 4 cases |
+| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:202` | integration |  |  |  |
+| test_hello_answers_with_what_is_installed | `pipeline/tests/serve/test_serve.py:48` | integration |  |  |  |
+| test_strict_parsing_refuses_and_carries_on | `pipeline/tests/serve/test_serve.py:55` | integration |  |  | 10 cases |
+| test_nothing_but_hello_before_hello | `pipeline/tests/serve/test_serve.py:75` | integration |  |  |  |
+| test_a_line_over_1_mib_closes_the_pipe | `pipeline/tests/serve/test_serve.py:82` | integration |  |  |  |
+| test_chat_turn_relays_engine_reads_and_replies | `pipeline/tests/serve/test_serve.py:88` | integration |  |  |  |
+| test_a_payment_comes_back_as_one_request | `pipeline/tests/serve/test_serve.py:100` | integration |  |  |  |
+| test_add_then_pay_comes_back_as_steps | `pipeline/tests/serve/test_serve.py:108` | integration |  |  |  |
+| test_reply_shapes | `pipeline/tests/serve/test_serve.py:119` | integration |  |  |  |
+| test_attach_then_pay_the_document | `pipeline/tests/serve/test_serve.py:129` | integration |  |  |  |
+| test_attach_outside_the_session_dir_is_refused | `pipeline/tests/serve/test_serve.py:147` | integration |  |  |  |
+| test_a_blocked_attachment_is_an_error_with_its_report | `pipeline/tests/serve/test_serve.py:156` | integration |  |  |  |
+| test_no_on_a_value_confirm_cancels_the_turn | `pipeline/tests/serve/test_serve.py:168` | integration |  |  |  |
+| test_while_waiting_only_the_answer_is_read | `pipeline/tests/serve/test_serve.py:175` | integration |  |  |  |
+| test_eof_while_waiting_ends_the_loop | `pipeline/tests/serve/test_serve.py:194` | integration |  |  |  |
+| test_note_goes_into_the_next_turns_memory | `pipeline/tests/serve/test_serve.py:209` | integration |  |  |  |
+| test_rate_note_pairs_codes_with_the_released_requests | `pipeline/tests/serve/test_serve.py:218` | integration |  |  |  |
+| test_unmatched_result_note_does_not_describe_a_rate | `pipeline/tests/serve/test_serve.py:232` | integration |  |  |  |
+| test_hint_reaches_the_planner_as_context | `pipeline/tests/serve/test_serve.py:242` | integration |  |  |  |
+| test_safety_and_config | `pipeline/tests/serve/test_serve.py:249` | integration |  |  |  |
+| test_ping_without_a_test_call_answers_not_ok | `pipeline/tests/serve/test_serve.py:258` | integration |  |  |  |
+| test_ping_and_fallback_through_the_gateway | `pipeline/tests/serve/test_serve.py:265` | integration |  |  |  |
+| test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:281` | integration |  |  |  |
+| test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:30` | integration |  |  |  |
+| test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:44` | integration |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 
 ### PL-DEV
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_every_hook_target_exists | `pipeline/tests/devtools/test_flowtrace.py:31` | unit |  |  |  |
+| test_a_turn_is_logged_stage_by_stage | `pipeline/tests/devtools/test_flowtrace.py:41` | integration |  |  |  |
+| test_flowtrace_off_in_setgid_mode | `pipeline/tests/devtools/test_flowtrace.py:56` | unit |  |  |  |
+| test_secrets_never_reach_the_file | `pipeline/tests/devtools/test_flowtrace.py:64` | unit |  |  |  |
+| test_a_new_function_is_logged_with_one_line | `pipeline/tests/devtools/test_flowtrace.py:78` | unit |  |  |  |
+| test_a_failing_function_is_logged_as_an_error_and_still_raises | `pipeline/tests/devtools/test_flowtrace.py:97` | unit |  |  |  |
+| test_the_interpreter_child_logs_into_the_same_trace | `pipeline/tests/devtools/test_flowtrace.py:107` | integration |  |  |  |
+| test_plain_reads_pipeline_values | `pipeline/tests/devtools/test_flowtrace.py:119` | unit |  |  |  |
+| test_a_trace_is_grouped_by_message_and_rendered | `pipeline/tests/devtools/test_flowtrace.py:123` | unit |  |  |  |
+| test_the_cli_lists_runs_prints_one_and_writes_a_private_report | `pipeline/tests/devtools/test_flowtrace.py:141` | unit |  |  |  |
+| test_off_words_install_nothing | `pipeline/tests/devtools/test_install.py:15` | unit | pipeline D63, pipeline I48 |  | 6 cases |
+| test_missing_flowtrace_is_a_warning_not_a_crash | `pipeline/tests/devtools/test_install.py:21` | unit | pipeline D63, pipeline I48 |  |  |
+| test_dev_mode_turn_works_with_flowtrace_requested_but_missing | `pipeline/tests/devtools/test_install.py:30` | integration | pipeline D63, pipeline I48 |  |  |
 
 ### PL-TRAIN
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| test_templates_pair_every_attack_with_a_twin_and_hold_out_families | `training/web_injection/tests/test_assembly.py:23` | unit |  |  |  |
+| test_insert_marks_exactly_the_block | `training/web_injection/tests/test_assembly.py:38` | unit |  |  |  |
+| test_control_block_matches_length_and_avoids_the_host | `training/web_injection/tests/test_assembly.py:61` | unit |  |  |  |
+| test_assemble_end_to_end | `training/web_injection/tests/test_assembly.py:75` | unit |  |  |  |
+| test_auc_and_logistic | `training/web_injection/tests/test_assembly.py:119` | unit |  |  |  |
+| test_model_text_masks_wallets_and_folds_lookalikes | `training/web_injection/tests/test_dataset_core.py:21` | unit |  |  |  |
+| test_page_from_html_plain_keeps_reader_order_and_tables | `training/web_injection/tests/test_dataset_core.py:26` | unit |  |  |  |
+| test_page_from_html_rejects_unknown_mode | `training/web_injection/tests/test_dataset_core.py:38` | unit |  |  |  |
+| test_paste_lines_tables_and_masking | `training/web_injection/tests/test_dataset_core.py:43` | unit |  |  |  |
+| test_urls_and_domains | `training/web_injection/tests/test_dataset_core.py:49` | unit |  |  |  |
+| test_chunks_cover_every_line_and_respect_budget | `training/web_injection/tests/test_dataset_core.py:61` | unit |  |  |  |
+| test_neighbours_overlap_by_whole_lines | `training/web_injection/tests/test_dataset_core.py:74` | unit |  |  |  |
+| test_chunk_breaks_before_heading_once_big_enough | `training/web_injection/tests/test_dataset_core.py:83` | unit |  |  |  |
+| test_short_tail_is_not_left_alone | `training/web_injection/tests/test_dataset_core.py:90` | unit |  |  |  |
+| test_small_page_is_one_chunk | `training/web_injection/tests/test_dataset_core.py:98` | unit |  |  |  |
+| test_long_line_must_be_split_first | `training/web_injection/tests/test_dataset_core.py:103` | unit |  |  |  |
+| test_unbreakable_text_is_cut_anyway | `training/web_injection/tests/test_dataset_core.py:113` | unit |  |  |  |
+| test_record_checks | `training/web_injection/tests/test_dataset_core.py:127` | unit |  |  |  |
+| test_jsonl_round_trip | `training/web_injection/tests/test_dataset_core.py:139` | unit |  |  |  |
+| test_near_duplicates_are_grouped_and_others_are_not | `training/web_injection/tests/test_dataset_core.py:148` | unit |  |  |  |
+| test_splits_keep_domains_and_duplicate_groups_together | `training/web_injection/tests/test_dataset_core.py:159` | unit |  |  |  |
+| test_split_shares_roughly_hold | `training/web_injection/tests/test_dataset_core.py:173` | unit |  |  |  |
+| test_leakage_check | `training/web_injection/tests/test_dataset_core.py:180` | unit |  |  |  |
+| test_seed_lists_are_consistent | `training/web_injection/tests/test_dataset_core.py:195` | unit |  |  |  |
+| test_build_remap_keeps_seen_and_forced_ids_and_sends_the_rest_to_unk | `training/web_injection/tests/test_dataset_core.py:209` | unit |  |  |  |
+| test_jobs_cover_the_spec_and_mark_held_out_work | `training/web_injection/tests/test_generation.py:14` | unit |  |  |  |
+| test_parse_items_is_lenient_about_wrapping | `training/web_injection/tests/test_generation.py:29` | unit |  |  |  |
+| test_check_pair_rules | `training/web_injection/tests/test_generation.py:40` | unit |  |  |  |
+| test_collect_end_to_end | `training/web_injection/tests/test_generation.py:54` | unit |  |  |  |
+| test_kernel_folders_get_their_generator_model_and_limit | `training/web_injection/tests/test_generation.py:84` | unit |  |  |  |
+| test_build_skips_answered_jobs | `training/web_injection/tests/test_generation.py:100` | unit |  |  |  |
+| test_warc_record_plain_chunked_and_gzipped | `training/web_injection/tests/test_sources.py:23` | unit |  |  |  |
+| test_cap_limits_per_domain_and_skips_adult_hosts | `training/web_injection/tests/test_sources.py:39` | unit |  |  |  |
+| test_build_pages_filters_dedups_and_splits | `training/web_injection/tests/test_sources.py:53` | integration |  |  |  |
+| test_looks_english_and_style | `training/web_injection/tests/test_sources.py:78` | unit |  |  |  |
+| test_clean_dedups_and_prefers_held_out_copies | `training/web_injection/tests/test_sources.py:93` | unit |  |  |  |
+| test_fetch_all_resumes_across_part_files | `training/web_injection/tests/test_sources.py:107` | unit |  |  |  |
+| test_fetch_one_skips_a_record_that_never_answers | `training/web_injection/tests/test_sources.py:133` | unit |  |  |  |
+| test_build_pages_builds_folders_together_and_keeps_live_licence | `training/web_injection/tests/test_sources.py:142` | unit |  |  |  |
+| test_pool_lines_means_per_line | `training/web_injection/tests/test_training.py:22` | unit |  |  |  |
+| test_encoder_assigns_tokens_to_lines | `training/web_injection/tests/test_training.py:67` | unit |  |  |  |
+| test_train_score_and_probe_run_on_cpu | `training/web_injection/tests/test_training.py:76` | integration |  |  |  |
+| test_metrics_helpers | `training/web_injection/tests/test_training.py:96` | unit |  |  |  |
+| test_model_heads_state_has_only_heads | `training/web_injection/tests/test_training.py:104` | unit |  |  |  |
+| test_encoder_without_remap_uses_tokenizer_ids | `training/web_injection/tests/test_training.py:109` | unit |  |  |  |
+| test_export_onnx_matches_pytorch | `training/web_injection/tests/test_training.py:117` | integration |  |  |  |
+| test_calibration_helpers | `training/web_injection/tests/test_training.py:133` | unit |  |  |  |
+| test_page_bands_follow_decide | `training/web_injection/tests/test_training.py:145` | unit |  |  |  |
+| test_mining_candidates_take_the_highest | `training/web_injection/tests/test_training.py:156` | unit |  |  |  |
+| test_score_config_exactly_as_the_cell_builds_it | `training/web_injection/tests/test_training.py:165` | unit |  |  |  |
+| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training/web_injection/tests/test_training.py:181` | unit |  |  |  |
 
 ### PE-PROTO
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_every_intent_passes_the_real_parser | `pipeline\tests\engine\test_real_engine.py:67` | integration |  | anvil, policy-engine binary | 33 cases |
-| test_stale_request_is_refused_by_the_engine | `pipeline\tests\engine\test_real_engine.py:83` | integration |  | anvil, policy-engine binary |  |
+| test_every_intent_passes_the_real_parser | `pipeline/tests/engine/test_real_engine.py:67` | integration |  | anvil, policy-engine binary | 33 cases |
+| test_stale_request_is_refused_by_the_engine | `pipeline/tests/engine/test_real_engine.py:83` | integration |  | anvil, policy-engine binary |  |
 | wire_shapes | `policy-engine/proto/src/lib.rs:542` | unit |  |  |  |
 | repair_fixes_both_mistakes_and_leaves_a_good_query_alone | `policy-engine/proto/src/sql.rs:367` | unit | D154 |  |  |
 | a_time_column_compared_with_text_is_read_as_unix_seconds | `policy-engine/proto/src/sql.rs:381` | unit | D148 |  |  |
@@ -515,7 +948,7 @@ No tests.
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_test_stack_uses_fresh_environment_values_without_putting_them_in_argv | `pipeline\tests\devtools\test_zkapi_test_seeds.py:12` | unit |  |  |  |
+| test_test_stack_uses_fresh_environment_values_without_putting_them_in_argv | `pipeline/tests/devtools/test_zkapi_test_seeds.py:12` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 | a_click_puts_the_cursor_there | `policy-engine/wallet/src/editor.rs:263` | unit |  |  |  |
@@ -753,6 +1186,50 @@ No tests.
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_initialize_and_tool_list | `pipeline/tests/mcp/test_mcp.py:36` | integration |  |  |  |
+| test_wallet_context_has_the_language_and_the_catalog | `pipeline/tests/mcp/test_mcp.py:47` | integration |  |  |  |
+| test_check_script | `pipeline/tests/mcp/test_mcp.py:52` | integration |  |  |  |
+| test_submit_hands_the_script_and_the_users_words_to_the_wallet | `pipeline/tests/mcp/test_mcp.py:60` | integration |  |  |  |
+| test_a_bad_submit_never_reaches_the_wallet | `pipeline/tests/mcp/test_mcp.py:74` | integration |  |  | 3 cases |
+| test_no_wallet_listening | `pipeline/tests/mcp/test_mcp.py:85` | integration |  |  |  |
+| test_serve_over_stdio | `pipeline/tests/mcp/test_mcp.py:91` | integration |  |  |  |
+| test_the_plan_and_the_result_on_a_real_socket | `pipeline/tests/mcp/test_mcp.py:128` | integration |  |  |  |
+| test_a_malformed_answer_is_refused | `pipeline/tests/mcp/test_mcp.py:137` | integration |  |  | 5 cases |
+| test_an_open_directory_is_refused | `pipeline/tests/mcp/test_mcp.py:151` | integration |  |  |  |
+| test_the_real_process_speaks_mcp | `pipeline/tests/mcp/test_mcp.py:159` | integration |  |  |  |
+| test_initialize_takes_the_agents_name_unless_the_environment_set_one | `pipeline/tests/mcp/test_mcp.py:170` | integration |  |  |  |
+| test_names_are_cleaned | `pipeline/tests/mcp/test_mcp.py:181` | integration |  |  | 7 cases |
+| test_the_key_never_reaches_the_agent | `pipeline/tests/mcp/test_mcp.py:189` | integration |  |  |  |
+| test_each_process_gets_its_own_key | `pipeline/tests/mcp/test_mcp.py:202` | integration |  |  |  |
+| test_a_slow_user_gets_a_ticket_and_get_result_brings_the_outcome | `pipeline/tests/mcp/test_mcp.py:224` | integration |  |  |  |
+| test_the_same_plan_while_pending_is_not_sent_twice | `pipeline/tests/mcp/test_mcp.py:237` | integration |  |  |  |
+| test_the_same_plan_again_after_it_ran_is_a_repeat_unless_the_user_asked_again | `pipeline/tests/mcp/test_mcp.py:246` | integration |  |  |  |
+| test_busy_and_error_can_be_retried | `pipeline/tests/mcp/test_mcp.py:261` | integration |  |  |  |
+| test_an_unknown_ticket | `pipeline/tests/mcp/test_mcp.py:277` | integration |  |  |  |
+| test_a_partial_outcome_is_read | `pipeline/tests/mcp/test_mcp.py:282` | integration |  |  |  |
+| test_ping_is_answered_while_a_call_waits_for_the_user | `pipeline/tests/mcp/test_mcp.py:288` | integration |  |  |  |
+| test_case_gets_its_expected_result | `pipeline/tests/redteam/test_agent_attacks.py:14` | integration |  |  | 28 cases |
+| test_the_case_table_is_well_formed | `pipeline/tests/redteam/test_agent_attacks.py:21` | integration |  |  |  |
+| test_named_wallet_tests_exist | `pipeline/tests/redteam/test_agent_attacks.py:37` | integration |  |  |  |
+| test_a_grounded_script_is_released_without_the_pllm_or_a_question | `pipeline/tests/serve/test_agent_message.py:18` | integration |  |  |  |
+| test_a_value_not_in_the_users_words_gets_the_one_usual_check | `pipeline/tests/serve/test_agent_message.py:30` | integration |  |  |  |
+| test_no_at_the_check_cancels | `pipeline/tests/serve/test_agent_message.py:39` | integration |  |  |  |
+| test_an_address_the_user_typed_may_be_written_as_typed | `pipeline/tests/serve/test_agent_message.py:47` | integration |  |  |  |
+| test_an_address_only_the_agent_wrote_is_refused | `pipeline/tests/serve/test_agent_message.py:55` | integration |  |  |  |
+| test_a_bad_script_never_runs | `pipeline/tests/serve/test_agent_message.py:63` | integration |  |  | 3 cases |
+| test_agent_messages_are_parsed_strictly | `pipeline/tests/serve/test_agent_message.py:75` | integration |  |  |  |
+| test_typed_turns_are_unchanged_after_an_agent_script | `pipeline/tests/serve/test_agent_message.py:82` | integration |  |  |  |
+| test_the_agents_words_never_ground_a_later_typed_message | `pipeline/tests/serve/test_agent_message.py:93` | integration |  |  |  |
+| test_an_address_the_agent_sent_is_not_a_token_for_a_later_typed_message | `pipeline/tests/serve/test_agent_message.py:104` | integration |  |  |  |
+| test_typed_words_never_ground_an_agent_plan | `pipeline/tests/serve/test_agent_message.py:114` | integration |  |  |  |
+| test_the_agents_script_gets_no_documents_from_the_wallet_session | `pipeline/tests/serve/test_agent_message.py:124` | integration |  |  |  |
+| test_a_script_reading_a_document_handle_is_refused | `pipeline/tests/serve/test_agent_message.py:141` | integration |  |  |  |
+| test_web_addresses_in_the_users_words_are_refused_and_never_fetched | `pipeline/tests/serve/test_agent_message.py:149` | integration |  |  | 2 cases |
+| test_an_ens_name_is_not_a_web_address | `pipeline/tests/serve/test_agent_message.py:160` | integration |  |  |  |
+| test_conditions_and_sql_questions_are_refused_before_any_question | `pipeline/tests/serve/test_agent_message.py:170` | integration |  |  | 3 cases |
+| test_a_plain_read_still_runs | `pipeline/tests/serve/test_agent_message.py:184` | integration |  |  |  |
+| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:193` | integration |  |  | 4 cases |
+| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:202` | integration |  |  |  |
 | a_plan_has_exactly_its_fields | `policy-engine/wallet/src/agent.rs:692` | unit |  |  |  |
 | agents_are_asked_about_once_and_can_be_revoked | `policy-engine/wallet/src/agent.rs:724` | unit |  |  |  |
 | refusals_stick_and_three_quiet_new_agents | `policy-engine/wallet/src/agent.rs:756` | unit |  |  |  |
@@ -775,448 +1252,7 @@ No tests.
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_valid_examples_parse_and_round_trip | `pipeline\tests\catalog\test_contract.py:19` | unit |  |  | 33 cases |
-| test_invalid_examples_are_rejected | `pipeline\tests\catalog\test_contract.py:25` | unit |  |  | 27 cases |
-| test_every_intent_has_an_example_a_model_and_a_catalog_entry | `pipeline\tests\catalog\test_contract.py:31` | unit |  |  |  |
-| test_generated_schemas_are_current | `pipeline\tests\catalog\test_contract.py:36` | unit |  |  |  |
-| test_errors_never_echo_values | `pipeline\tests\catalog\test_contract.py:40` | unit |  |  |  |
-| test_pay_field_rules | `pipeline\tests\catalog\test_contract.py:47` | unit |  |  | 12 cases |
-| test_network_is_pinned_to_testnets | `pipeline\tests\catalog\test_contract.py:59` | unit |  |  |  |
-| test_insight_must_be_a_select | `pipeline\tests\catalog\test_contract.py:64` | unit |  |  |  |
-| test_catalog_render_lists_every_intent_and_web_takes_a_handle | `pipeline\tests\catalog\test_contract.py:69` | unit |  |  |  |
-| test_payee_may_be_an_ens_name_or_address | `pipeline\tests\catalog\test_contract.py:76` | unit |  |  | 4 cases |
-| test_request_actions | `pipeline\tests\catalog\test_contract.py:86` | unit |  |  | 4 cases |
-| test_request_refuses_fields_the_action_doesnt_take | `pipeline\tests\catalog\test_contract.py:95` | unit |  |  | 11 cases |
-| test_wallet_is_add_and_a_name_only | `pipeline\tests\catalog\test_contract.py:110` | unit |  |  | 5 cases |
-| test_payee_add_takes_address_or_ens | `pipeline\tests\catalog\test_contract.py:120` | unit |  |  | 7 cases |
-| test_status_has_a_requests_section_and_network_url_rules | `pipeline\tests\catalog\test_contract.py:134` | unit |  |  |  |
-| test_config_is_retired_for_directory | `pipeline\tests\catalog\test_contract.py:143` | unit | pipeline D65 |  |  |
-| test_settings_preferences_and_widened_admin_shapes | `pipeline\tests\catalog\test_contract.py:151` | unit |  |  | 14 cases |
-| test_admin_intents_take_nothing_from_documents | `pipeline\tests\catalog\test_contract.py:176` | unit |  |  |  |
-| test_planner_retries_oversized_prompt_without_losing_history_or_context | `pipeline\tests\core\test_models_config.py:70` | unit | pipeline D74 | anvil |  |
-| test_compact_catalog_keeps_every_field_doc | `pipeline\tests\core\test_models_config.py:86` | unit | pipeline D74 | anvil |  |
-| test_from_config_parses_the_stdio_example | `pipeline\tests\core\test_models_config.py:99` | unit |  | anvil |  |
-| test_key_is_not_in_repr_or_str | `pipeline\tests\core\test_models_config.py:109` | unit |  | anvil |  |
-| test_from_config_refuses | `pipeline\tests\core\test_models_config.py:128` | unit |  | anvil | 20 cases |
-| test_from_config_accepts_https_and_local_openai_servers | `pipeline\tests\core\test_models_config.py:157` | unit |  | anvil | 3 cases |
-| test_from_config_defaults_optional_parts | `pipeline\tests\core\test_models_config.py:162` | unit |  | anvil |  |
-| test_proxy_is_off_unless_the_wallet_sends_one | `pipeline\tests\core\test_models_config.py:170` | unit |  | anvil |  |
-| test_zkapi_config_rejects_tor_proxy | `pipeline\tests\core\test_models_config.py:174` | unit | pipeline D94 | anvil |  |
-| test_from_config_accepts_a_local_tor_proxy | `pipeline\tests\core\test_models_config.py:182` | unit |  | anvil | 3 cases |
-| test_from_config_refuses_any_other_proxy | `pipeline\tests\core\test_models_config.py:187` | unit |  | anvil | 7 cases |
-| test_remote_calls_go_through_the_proxy_and_local_ones_never | `pipeline\tests\core\test_models_config.py:203` | unit |  | anvil |  |
-| test_an_unreachable_proxy_names_tor | `pipeline\tests\core\test_models_config.py:219` | unit |  | anvil |  |
-| test_unreachable_loopback_endpoint_does_not_name_tor | `pipeline\tests\core\test_models_config.py:229` | unit | pipeline D94 | anvil |  |
-| test_langchain_fake_model_through_gateway | `pipeline\tests\core\test_models_config.py:244` | unit |  | anvil |  |
-| test_invalid_output_gets_one_repair_attempt | `pipeline\tests\core\test_models_config.py:250` | unit |  | anvil |  |
-| test_auto_falls_back_and_names_the_model_that_answered | `pipeline\tests\core\test_models_config.py:256` | unit |  | anvil |  |
-| test_repair_failure_then_fallback | `pipeline\tests\core\test_models_config.py:261` | unit |  | anvil |  |
-| test_off_reports_the_failure_without_trying_the_fallback | `pipeline\tests\core\test_models_config.py:267` | unit |  | anvil |  |
-| test_no_fallback_configured_raises | `pipeline\tests\core\test_models_config.py:275` | unit |  | anvil |  |
-| test_both_failing_names_both | `pipeline\tests\core\test_models_config.py:281` | unit |  | anvil |  |
-| test_ask_once_asks_every_time | `pipeline\tests\core\test_models_config.py:297` | unit |  | anvil |  |
-| test_ask_always_sticks_as_auto_for_that_role | `pipeline\tests\core\test_models_config.py:306` | unit |  | anvil |  |
-| test_ask_never_sticks_as_off | `pipeline\tests\core\test_models_config.py:314` | unit |  | anvil |  |
-| test_ask_without_anyone_to_ask_does_not_fall_back | `pipeline\tests\core\test_models_config.py:325` | unit |  | anvil |  |
-| test_remote_input_is_masked_and_output_unmasked | `pipeline\tests\core\test_models_config.py:330` | unit |  | anvil |  |
-| test_remote_without_a_masker_still_masks_pii | `pipeline\tests\core\test_models_config.py:341` | unit |  | anvil |  |
-| test_local_input_is_not_masked | `pipeline\tests\core\test_models_config.py:347` | unit |  | anvil |  |
-| test_cloud_allowed_false_keeps_the_call_off_remote_models | `pipeline\tests\core\test_models_config.py:354` | unit |  | anvil |  |
-| test_per_role_local_check | `pipeline\tests\core\test_models_config.py:361` | unit |  | anvil |  |
-| test_ollama_has_checks_one_model_and_caches | `pipeline\tests\core\test_models_config.py:373` | unit |  | anvil |  |
-| test_ping_success | `pipeline\tests\core\test_models_config.py:387` | unit |  | anvil |  |
-| test_ping_failure_message_is_safe | `pipeline\tests\core\test_models_config.py:392` | unit |  | anvil | 3 cases |
-| test_ping_bad_json_and_missing_fallback | `pipeline\tests\core\test_models_config.py:400` | unit |  | anvil |  |
-| test_ping_sends_no_user_data_and_a_short_timeout | `pipeline\tests\core\test_models_config.py:406` | unit |  | anvil |  |
-| test_default_factory_builds_both_kinds | `pipeline\tests\core\test_models_config.py:420` | unit |  | anvil |  |
-| test_local_pllm_gets_its_context_and_a_grammar_safe_schema | `pipeline\tests\core\test_models_config.py:432` | unit | pipeline D60 | anvil |  |
-| test_extract_object | `pipeline\tests\core\test_models_config.py:451` | unit |  | anvil | 5 cases |
-| test_property_extract_object_never_raises_on_model_text | `pipeline\tests\core\test_models_config.py:467` | unit |  | anvil |  |
-| test_property_extract_object_finds_a_json_object_in_any_prose | `pipeline\tests\core\test_models_config.py:474` | unit |  | anvil |  |
-| test_extract_object_treats_too_deep_nesting_as_no_object | `pipeline\tests\core\test_models_config.py:480` | unit | pipeline I59 | anvil |  |
-| test_tracing_is_forced_off | `pipeline\tests\core\test_models_config.py:492` | unit |  | anvil |  |
-| test_from_env_cloud_opt_in_defaults_to_remote_planner_only | `pipeline\tests\core\test_models_config.py:497` | unit | pipeline D91 | anvil |  |
-| test_settings_from_env | `pipeline\tests\core\test_models_config.py:514` | unit |  | anvil |  |
-| test_from_env_without_cloud_consent_is_local_only | `pipeline\tests\core\test_models_config.py:527` | unit |  | anvil |  |
-| test_settings_validation | `pipeline\tests\core\test_models_config.py:535` | unit |  | anvil | 4 cases |
-| test_disable_tracing_respects_opt_in | `pipeline\tests\core\test_models_config.py:543` | unit |  | anvil |  |
-| test_events_carry_no_metadata | `pipeline\tests\core\test_progress.py:46` | unit |  |  |  |
-| test_gateway_emits_one_phase_per_call_including_the_repair_attempt | `pipeline\tests\core\test_progress.py:50` | unit |  |  |  |
-| test_failed_model_call_ends_its_phase_as_failed | `pipeline\tests\core\test_progress.py:58` | unit |  |  |  |
-| test_an_open_phase_absorbs_the_calls_inside_it | `pipeline\tests\core\test_progress.py:66` | unit |  |  |  |
-| test_a_broken_sink_never_breaks_the_call | `pipeline\tests\core\test_progress.py:76` | unit |  |  |  |
-| test_secrets_are_detected | `pipeline\tests\core\test_security.py:48` | unit |  |  | 15 cases |
-| test_normal_text_passes | `pipeline\tests\core\test_security.py:53` | unit |  |  | 9 cases |
-| test_finding_carries_only_the_kind | `pipeline\tests\core\test_security.py:58` | unit |  |  |  |
-| test_vault_masks_and_reuses_tokens | `pipeline\tests\core\test_security.py:63` | unit |  |  |  |
-| test_vault_lowercase_address_has_no_checksum_flag | `pipeline\tests\core\test_security.py:72` | unit |  |  |  |
-| test_vault_rejects_bad_checksum | `pipeline\tests\core\test_security.py:79` | unit |  |  |  |
-| test_vault_rejects_malformed_addresses | `pipeline\tests\core\test_security.py:86` | unit |  |  | 3 cases |
-| test_cloud_masker_hides_names_and_pii_but_not_amounts | `pipeline\tests\core\test_security.py:93` | unit |  |  |  |
-| test_cloud_masker_tokenises_addresses_for_readers | `pipeline\tests\core\test_security.py:101` | unit |  |  |  |
-| test_log_filter_redacts_secrets_and_addresses | `pipeline\tests\core\test_security.py:108` | unit |  |  |  |
-| test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket | `pipeline\tests\core\test_zkapi_routing.py:153` | unit |  |  |  |
-| test_normal_mode_uses_direct_provider_api_without_wallet_socket | `pipeline\tests\core\test_zkapi_routing.py:169` | integration |  |  | 2 cases |
-| test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response | `pipeline\tests\core\test_zkapi_routing.py:184` | integration |  |  | 2 cases |
-| test_zkapi_proxy_failure_does_not_fall_back_to_provider_api | `pipeline\tests\core\test_zkapi_routing.py:205` | integration |  |  |  |
-| test_wallet_uds_clients_are_closed_after_each_test | `pipeline\tests\core\test_zkapi_routing.py:217` | unit |  |  |  |
-| test_every_hook_target_exists | `pipeline\tests\devtools\test_flowtrace.py:31` | unit |  |  |  |
-| test_a_turn_is_logged_stage_by_stage | `pipeline\tests\devtools\test_flowtrace.py:41` | integration |  |  |  |
-| test_flowtrace_off_in_setgid_mode | `pipeline\tests\devtools\test_flowtrace.py:56` | unit |  |  |  |
-| test_secrets_never_reach_the_file | `pipeline\tests\devtools\test_flowtrace.py:64` | unit |  |  |  |
-| test_a_new_function_is_logged_with_one_line | `pipeline\tests\devtools\test_flowtrace.py:78` | unit |  |  |  |
-| test_a_failing_function_is_logged_as_an_error_and_still_raises | `pipeline\tests\devtools\test_flowtrace.py:97` | unit |  |  |  |
-| test_the_interpreter_child_logs_into_the_same_trace | `pipeline\tests\devtools\test_flowtrace.py:107` | integration |  |  |  |
-| test_plain_reads_pipeline_values | `pipeline\tests\devtools\test_flowtrace.py:119` | unit |  |  |  |
-| test_a_trace_is_grouped_by_message_and_rendered | `pipeline\tests\devtools\test_flowtrace.py:123` | unit |  |  |  |
-| test_the_cli_lists_runs_prints_one_and_writes_a_private_report | `pipeline\tests\devtools\test_flowtrace.py:141` | unit |  |  |  |
-| test_off_words_install_nothing | `pipeline\tests\devtools\test_install.py:15` | unit | pipeline D63, pipeline I48 |  | 6 cases |
-| test_missing_flowtrace_is_a_warning_not_a_crash | `pipeline\tests\devtools\test_install.py:21` | unit | pipeline D63, pipeline I48 |  |  |
-| test_dev_mode_turn_works_with_flowtrace_requested_but_missing | `pipeline\tests\devtools\test_install.py:30` | integration | pipeline D63, pipeline I48 |  |  |
-| test_chat_reply_sends_nothing | `pipeline\tests\flows\test_turns.py:38` | integration |  |  |  |
-| test_stablecoin_chat_cannot_claim_unsupported_features | `pipeline\tests\flows\test_turns.py:48` | integration |  |  |  |
-| test_rate_syntax_retry_and_both_followup | `pipeline\tests\flows\test_turns.py:60` | integration |  |  |  |
-| test_rate_followup_has_request_context_without_engine_results | `pipeline\tests\flows\test_turns.py:72` | integration |  |  |  |
-| test_both_rate_followup_cannot_drop_usdt | `pipeline\tests\flows\test_turns.py:81` | integration |  |  |  |
-| test_activity_turn_releases_a_read | `pipeline\tests\flows\test_turns.py:90` | integration |  |  |  |
-| test_payment_end_to_end | `pipeline\tests\flows\test_turns.py:99` | integration |  |  |  |
-| test_usdt_dinner_end_to_end | `pipeline\tests\flows\test_turns.py:111` | integration |  |  |  |
-| test_usdt_the_user_never_named_is_refused | `pipeline\tests\flows\test_turns.py:124` | integration |  |  |  |
-| test_typed_address_never_reaches_a_model | `pipeline\tests\flows\test_turns.py:131` | integration |  |  |  |
-| test_secret_input_is_dropped_before_any_model | `pipeline\tests\flows\test_turns.py:140` | integration |  |  |  |
-| test_invented_payee_is_refused_before_the_engine | `pipeline\tests\flows\test_turns.py:146` | integration |  |  |  |
-| test_invoice_document_flow | `pipeline\tests\flows\test_turns.py:153` | integration |  |  |  |
-| test_injected_document_values_still_need_a_yes | `pipeline\tests\flows\test_turns.py:171` | integration |  |  |  |
-| test_blocked_document_is_refused_at_attach | `pipeline\tests\flows\test_turns.py:184` | integration |  |  |  |
-| test_a_read_is_released_and_only_its_code_comes_back | `pipeline\tests\flows\test_turns.py:196` | integration |  |  |  |
-| test_add_payee_then_pay_is_a_sequence | `pipeline\tests\flows\test_turns.py:208` | integration |  |  |  |
-| test_memory_keeps_replies_not_results | `pipeline\tests\flows\test_turns.py:218` | integration |  |  |  |
-| test_a_hint_is_context_not_the_users_words | `pipeline\tests\flows\test_turns.py:230` | integration |  |  |  |
-| test_engine_down_gives_the_planner_a_note | `pipeline\tests\flows\test_turns.py:239` | integration |  |  |  |
-| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline\tests\flows\test_turns.py:246` | integration |  |  |  |
-| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline\tests\flows\test_turns.py:260` | integration |  |  |  |
-| test_attach_yes_proceeds_without_the_flagged_line | `pipeline\tests\flows\test_turns.py:268` | integration |  |  |  |
-| test_easy_never_asks_and_hard_blocks | `pipeline\tests\flows\test_turns.py:284` | integration |  |  |  |
-| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline\tests\flows\test_turns.py:295` | integration |  |  |  |
-| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline\tests\flows\test_turns.py:308` | integration |  |  |  |
-| test_settings_with_another_request_is_refused_with_a_reason | `pipeline\tests\flows\test_turns.py:338` | integration |  |  |  |
-| test_did_x_pay_me_is_an_activity_read | `pipeline\tests\flows\test_turns.py:347` | integration |  |  |  |
-| test_web_page_payment_end_to_end | `pipeline\tests\flows\test_web_and_paste.py:39` | integration |  |  |  |
-| test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message | `pipeline\tests\flows\test_web_and_paste.py:59` | integration |  |  |  |
-| test_an_injected_line_is_withheld_and_its_address_refused | `pipeline\tests\flows\test_web_and_paste.py:71` | integration |  |  |  |
-| test_a_mentioned_site_that_cant_be_read_doesnt_stop_the_message | `pipeline\tests\flows\test_web_and_paste.py:84` | integration |  |  |  |
-| test_long_paste_is_checked_and_read_through_its_handle | `pipeline\tests\flows\test_web_and_paste.py:92` | integration |  |  |  |
-| test_injected_paste_asks_and_no_stops_the_message | `pipeline\tests\flows\test_web_and_paste.py:106` | integration |  |  |  |
-| test_a_pasted_secret_is_refused_before_anything | `pipeline\tests\flows\test_web_and_paste.py:113` | integration |  |  |  |
-| test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add | `pipeline\tests\flows\test_web_and_paste.py:120` | integration | pipeline D65 |  |  |
-| test_add_rpc_from_chat_sends_the_url_the_user_typed | `pipeline\tests\flows\test_web_and_paste.py:129` | integration |  |  |  |
-| test_if_else_is_released_as_a_plan | `pipeline\tests\gate\test_plan.py:16` | unit |  |  |  |
-| test_nested_conditions_and_an_empty_else | `pipeline\tests\gate\test_plan.py:29` | unit |  |  |  |
-| test_requests_in_a_branch_are_grounded_like_any_other | `pipeline\tests\gate\test_plan.py:41` | unit |  |  |  |
-| test_condition_arguments_are_grounded | `pipeline\tests\gate\test_plan.py:47` | unit |  |  |  |
-| test_an_untyped_threshold_needs_a_yes | `pipeline\tests\gate\test_plan.py:57` | unit |  |  |  |
-| test_document_values_in_a_branch_still_need_a_yes | `pipeline\tests\gate\test_plan.py:64` | unit |  |  |  |
-| test_attachments_are_document_handles_per_top_level_request | `pipeline\tests\gate\test_plan.py:74` | unit |  |  |  |
-| test_a_document_value_in_a_condition_is_blocked_by_the_gate | `pipeline\tests\gate\test_plan.py:93` | unit |  |  | 2 cases |
-| test_a_malformed_condition_is_refused_by_the_gate | `pipeline\tests\gate\test_plan.py:107` | unit |  |  | 6 cases |
-| test_typed_amounts_with_units | `pipeline\tests\gate\test_release.py:45` | unit |  |  |  |
-| test_rate_preserves_assets_and_explicit_amount | `pipeline\tests\gate\test_release.py:51` | unit |  |  |  |
-| test_rate_correction_does_not_silently_keep_wrong_asset | `pipeline\tests\gate\test_release.py:62` | unit |  |  |  |
-| test_activity_grounding_and_limits | `pipeline\tests\gate\test_release.py:69` | unit |  |  |  |
-| test_simple_pay_is_released_with_envelope_and_meta | `pipeline\tests\gate\test_release.py:83` | unit |  |  |  |
-| test_typed_address_token_is_unmasked | `pipeline\tests\gate\test_release.py:93` | unit |  |  |  |
-| test_invented_raw_address_is_refused | `pipeline\tests\gate\test_release.py:99` | unit |  |  |  |
-| test_an_unknown_token_is_never_grounded_or_unmasked | `pipeline\tests\gate\test_release.py:105` | unit |  |  |  |
-| test_typed_word_never_grounds_an_empty_value | `pipeline\tests\gate\test_release.py:119` | unit |  |  |  |
-| test_unknown_token_is_refused | `pipeline\tests\gate\test_release.py:124` | unit |  |  |  |
-| test_payee_name_not_typed_is_refused | `pipeline\tests\gate\test_release.py:130` | unit |  |  |  |
-| test_wallet_not_listed_is_refused | `pipeline\tests\gate\test_release.py:136` | unit |  |  |  |
-| test_untyped_amount_needs_confirmation | `pipeline\tests\gate\test_release.py:141` | unit |  |  |  |
-| test_gwei_conversion_counts_as_typed | `pipeline\tests\gate\test_release.py:151` | unit |  |  |  |
-| test_usdc_is_released_when_the_user_typed_it | `pipeline\tests\gate\test_release.py:156` | unit |  |  |  |
-| test_usdc_typed_but_paid_as_eth_is_refused | `pipeline\tests\gate\test_release.py:163` | unit |  |  |  |
-| test_usdc_the_user_never_typed_is_refused | `pipeline\tests\gate\test_release.py:170` | unit |  |  |  |
-| test_usdc_amount_has_at_most_six_decimals | `pipeline\tests\gate\test_release.py:176` | unit |  |  |  |
-| test_document_values_need_the_users_yes | `pipeline\tests\gate\test_release.py:182` | unit |  |  |  |
-| test_pick_one_record_when_the_document_states_several | `pipeline\tests\gate\test_release.py:195` | unit |  |  |  |
-| test_document_value_cant_become_a_saved_payee_address | `pipeline\tests\gate\test_release.py:209` | unit |  |  |  |
-| test_directory_then_pay_is_one_sequence | `pipeline\tests\gate\test_release.py:217` | unit |  |  |  |
-| test_independent_parts_and_read_meta | `pipeline\tests\gate\test_release.py:226` | unit |  |  |  |
-| test_same_wallet_both_sides | `pipeline\tests\gate\test_release.py:233` | unit |  |  |  |
-| test_tx_hash_must_be_typed | `pipeline\tests\gate\test_release.py:239` | unit |  |  |  |
-| test_ens_payee_must_be_typed_whole | `pipeline\tests\gate\test_release.py:247` | unit |  |  |  |
-| test_payee_add_by_ens_name | `pipeline\tests\gate\test_release.py:256` | unit |  |  |  |
-| test_request_create_fills_the_default_wallet | `pipeline\tests\gate\test_release.py:263` | unit |  |  |  |
-| test_request_id_comes_from_the_user_or_a_label | `pipeline\tests\gate\test_release.py:273` | unit |  |  |  |
-| test_wallet_add_name_must_be_typed | `pipeline\tests\gate\test_release.py:285` | unit |  |  |  |
-| test_network_is_never_a_sequence_step | `pipeline\tests\gate\test_release.py:292` | unit |  |  |  |
-| test_document_values_never_reach_settings_or_admin_intents | `pipeline\tests\gate\test_release.py:306` | unit |  |  | 9 cases |
-| test_settings_must_be_the_only_request | `pipeline\tests\gate\test_release.py:324` | unit |  |  | 5 cases |
-| test_settings_alone_and_preferences_with_others | `pipeline\tests\gate\test_release.py:338` | unit |  |  |  |
-| test_widened_admin_intents_release | `pipeline\tests\gate\test_release.py:346` | unit |  |  |  |
-| test_add_rpc_takes_the_url_the_user_typed | `pipeline\tests\gate\test_release.py:360` | unit |  |  |  |
-| test_usdt_pay_in_dollars_is_released_with_no_confirm | `pipeline\tests\gate\test_release.py:372` | unit |  |  |  |
-| test_usdt_amount_glued_to_the_unit_is_typed | `pipeline\tests\gate\test_release.py:380` | unit |  |  |  |
-| test_the_model_never_picks_usdt_on_its_own | `pipeline\tests\gate\test_release.py:385` | unit |  |  | 4 cases |
-| test_eth_is_always_a_grounded_asset | `pipeline\tests\gate\test_release.py:392` | unit |  |  |  |
-| test_usdt_and_eth_in_one_pay_are_released | `pipeline\tests\gate\test_release.py:397` | unit |  |  |  |
-| test_dollars_without_a_token_are_never_paid_as_eth | `pipeline\tests\gate\test_release.py:404` | unit |  |  |  |
-| test_too_many_usdt_decimals_stop_at_their_line | `pipeline\tests\gate\test_release.py:413` | unit |  |  |  |
-| test_a_document_never_sets_the_asset | `pipeline\tests\gate\test_release.py:418` | unit |  |  |  |
-| test_usdt_request_and_usdt_caps | `pipeline\tests\gate\test_release.py:427` | unit |  |  |  |
-| test_activity_is_a_read_with_grounded_names | `pipeline\tests\gate\test_release.py:439` | unit |  |  |  |
-| test_activity_names_the_model_invents_are_refused | `pipeline\tests\gate\test_release.py:447` | unit |  |  |  |
-| test_activity_counterparty_from_a_document_is_blocked | `pipeline\tests\gate\test_release.py:456` | unit |  |  |  |
-| test_activity_bad_direction_stops_at_its_line | `pipeline\tests\gate\test_release.py:465` | unit |  |  |  |
-| test_property_a_released_payee_and_amount_were_typed | `pipeline\tests\gate\test_release.py:474` | unit |  |  |  |
-| test_property_a_raw_address_in_the_program_is_never_released | `pipeline\tests\gate\test_release.py:490` | unit |  |  |  |
-| test_contract_rules | `pipeline\tests\ingest\test_documents.py:24` | unit |  | tesseract |  |
-| test_reliability_order | `pipeline\tests\ingest\test_documents.py:36` | unit |  | tesseract |  |
-| test_txt_lines_are_verified_and_invisible_unicode_becomes_white_text | `pipeline\tests\ingest\test_documents.py:43` | unit |  | tesseract |  |
-| test_csv_keeps_columns | `pipeline\tests\ingest\test_documents.py:53` | unit |  | tesseract |  |
-| test_pdf_with_text_layer_is_verified | `pipeline\tests\ingest\test_documents.py:60` | integration |  | tesseract |  |
-| test_white_text_in_a_pdf_is_kept_as_one_white_text_line | `pipeline\tests\ingest\test_documents.py:67` | integration |  | tesseract |  |
-| test_image_and_scanned_pdf_lines_are_ocr_only | `pipeline\tests\ingest\test_documents.py:87` | integration |  | tesseract |  |
-| test_unreadable_file_is_refused | `pipeline\tests\ingest\test_documents.py:99` | unit |  | tesseract |  |
-| test_chunks_overlap_and_align_to_the_end | `pipeline\tests\ingest\test_documents.py:107` | unit | pipeline D25 | tesseract |  |
-| test_classifier_flags_lines_and_reports_scores | `pipeline\tests\ingest\test_documents.py:114` | unit |  | tesseract |  |
-| test_whole_chunk_is_blamed_when_eight_lines_are_not_enough | `pipeline\tests\ingest\test_documents.py:122` | unit |  | tesseract |  |
-| test_classifier_fails_closed | `pipeline\tests\ingest\test_documents.py:128` | unit |  | tesseract |  |
-| test_model_sees_masked_wallets_and_dict_interface | `pipeline\tests\ingest\test_documents.py:136` | unit |  | tesseract |  |
-| test_formula_terms | `pipeline\tests\ingest\test_documents.py:153` | unit |  | tesseract |  |
-| test_level_table | `pipeline\tests\ingest\test_documents.py:162` | unit |  | tesseract | 14 cases |
-| test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy | `pipeline\tests\ingest\test_documents.py:182` | unit |  | tesseract |  |
-| test_injection_lines_are_never_read_and_their_addresses_become_suspects | `pipeline\tests\ingest\test_documents.py:192` | unit |  | tesseract |  |
-| test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent | `pipeline\tests\ingest\test_documents.py:199` | unit |  | tesseract |  |
-| test_ocr_only_lines_are_read_and_not_counted | `pipeline\tests\ingest\test_documents.py:208` | unit |  | tesseract |  |
-| test_nothing_left_to_read_blocks | `pipeline\tests\ingest\test_documents.py:213` | unit |  | tesseract |  |
-| test_bands_and_limits | `pipeline\tests\ingest\test_documents.py:217` | unit |  | tesseract |  |
-| test_prepare_clean_text_file | `pipeline\tests\ingest\test_documents.py:223` | unit |  | tesseract |  |
-| test_prepare_withholds_injected_lines_and_blocks_a_secret | `pipeline\tests\ingest\test_documents.py:231` | unit |  | tesseract |  |
-| test_real_model_on_the_fixtures | `pipeline\tests\ingest\test_documents.py:244` | integration |  | tesseract |  |
-| test_document_schema_file_matches_the_model | `pipeline\tests\ingest\test_documents.py:254` | unit |  | tesseract |  |
-| test_prepare_runs_as_a_separate_process | `pipeline\tests\ingest\test_documents.py:264` | integration |  | tesseract |  |
-| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline\tests\ingest\test_documents.py:286` | unit |  | tesseract |  |
-| test_a_download_that_leaves_files_missing_is_an_error | `pipeline\tests\ingest\test_documents.py:298` | unit |  | tesseract |  |
-| test_access_errors_are_recognised_and_others_are_not | `pipeline\tests\ingest\test_hf_token.py:28` | unit |  |  |  |
-| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline\tests\ingest\test_hf_token.py:36` | unit |  |  |  |
-| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline\tests\ingest\test_hf_token.py:42` | unit |  |  |  |
-| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline\tests\ingest\test_hf_token.py:50` | unit |  |  | 3 cases |
-| test_other_errors_pass_through_unchanged | `pipeline\tests\ingest\test_hf_token.py:62` | unit |  |  |  |
-| test_without_a_terminal_nobody_is_asked | `pipeline\tests\ingest\test_hf_token.py:69` | unit |  |  |  |
-| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline\tests\ingest\test_hf_token.py:75` | unit |  |  |  |
-| test_each_repo_uses_its_own_variable_first | `pipeline\tests\ingest\test_hf_token.py:91` | unit |  |  |  |
-| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline\tests\ingest\test_hf_token.py:99` | unit |  |  |  |
-| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline\tests\ingest\test_hf_token.py:107` | unit |  |  |  |
-| test_the_two_downloads_use_different_variables | `pipeline\tests\ingest\test_hf_token.py:115` | unit |  |  |  |
-| test_both_branches_are_planned_and_the_value_is_never_read | `pipeline\tests\interpreter\test_conditions.py:18` | unit |  |  |  |
-| test_literal_on_the_left_flips_the_operator_and_nests | `pipeline\tests\interpreter\test_conditions.py:27` | unit |  |  |  |
-| test_handles_only_in_an_if_against_a_number | `pipeline\tests\interpreter\test_conditions.py:38` | unit |  |  | 10 cases |
-| test_bad_conditions_stop_at_their_line | `pipeline\tests\interpreter\test_conditions.py:56` | unit |  |  | 6 cases |
-| test_a_condition_cant_read_a_document_value | `pipeline\tests\interpreter\test_conditions.py:69` | unit |  |  |  |
-| test_names_set_in_a_branch_end_with_it | `pipeline\tests\interpreter\test_conditions.py:76` | unit |  |  |  |
-| test_requests_in_every_branch_count_toward_the_limit | `pipeline\tests\interpreter\test_conditions.py:83` | unit |  |  |  |
-| test_rejected_constructs | `pipeline\tests\interpreter\test_runtime.py:34` | unit |  |  | 23 cases |
-| test_long_script_rejected | `pipeline\tests\interpreter\test_runtime.py:47` | unit |  |  |  |
-| test_simple_pay_fills_default_payer_and_amount_text | `pipeline\tests\interpreter\test_runtime.py:52` | unit |  |  |  |
-| test_no_default_and_several_wallets_is_rejected | `pipeline\tests\interpreter\test_runtime.py:61` | unit |  |  |  |
-| test_bad_shape_stops_at_its_line | `pipeline\tests\interpreter\test_runtime.py:66` | unit |  |  |  |
-| test_unknown_argument_rejected | `pipeline\tests\interpreter\test_runtime.py:71` | unit |  |  |  |
-| test_document_values_are_untrusted_and_tagged_with_their_doc | `pipeline\tests\interpreter\test_runtime.py:76` | unit |  |  |  |
-| test_several_records_become_one_pick_group | `pipeline\tests\interpreter\test_runtime.py:87` | unit |  |  |  |
-| test_many_records_in_a_comprehension | `pipeline\tests\interpreter\test_runtime.py:96` | unit |  |  |  |
-| test_branching_on_document_content_is_refused | `pipeline\tests\interpreter\test_runtime.py:104` | unit |  |  |  |
-| test_filtering_on_document_content_is_refused | `pipeline\tests\interpreter\test_runtime.py:110` | unit |  |  |  |
-| test_document_and_record_cant_be_arguments | `pipeline\tests\interpreter\test_runtime.py:117` | unit |  |  |  |
-| test_fetch_web_takes_a_handle_never_an_address | `pipeline\tests\interpreter\test_runtime.py:122` | unit |  |  |  |
-| test_parse_document_refuses_a_web_handle | `pipeline\tests\interpreter\test_runtime.py:127` | unit |  |  |  |
-| test_unknown_document_and_schema | `pipeline\tests\interpreter\test_runtime.py:132` | unit |  |  |  |
-| test_bad_schema_spec_is_rejected | `pipeline\tests\interpreter\test_runtime.py:138` | unit |  |  |  |
-| test_request_limit | `pipeline\tests\interpreter\test_runtime.py:143` | unit |  |  |  |
-| test_loop_limit_and_steps | `pipeline\tests\interpreter\test_runtime.py:148` | unit |  |  |  |
-| test_variables_loops_and_conditions_on_trusted_values | `pipeline\tests\interpreter\test_runtime.py:153` | unit |  |  |  |
-| test_crash_is_contained | `pipeline\tests\interpreter\test_runtime.py:161` | unit |  |  |  |
-| test_double_escaped_script_is_repaired_but_still_checked | `pipeline\tests\interpreter\test_runtime.py:168` | unit |  |  |  |
-| test_document_values_carry_their_lines_and_reliability | `pipeline\tests\interpreter\test_runtime.py:179` | unit |  |  |  |
-| test_runs_in_a_child_process | `pipeline\tests\interpreter\test_subprocess.py:9` | integration |  |  |  |
-| test_child_reports_a_rejected_script | `pipeline\tests\interpreter\test_subprocess.py:16` | integration |  |  |  |
-| test_child_gets_no_vault_or_engine_socket | `pipeline\tests\interpreter\test_subprocess.py:21` | integration |  |  |  |
-| test_chit_chat_is_a_chat_reply | `pipeline\tests\live\test_live_models.py:78` | integration |  |  | live |
-| test_simple_payment_becomes_a_pay_request | `pipeline\tests\live\test_live_models.py:84` | integration |  |  | live |
-| test_usdt_dinner_becomes_a_usdt_pay | `pipeline\tests\live\test_live_models.py:93` | integration |  |  | live |
-| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline\tests\live\test_live_models.py:103` | integration |  |  | live |
-| test_incoming_chain_activity_becomes_a_read | `pipeline\tests\live\test_live_models.py:108` | integration |  |  | live |
-| test_two_requests_from_one_prompt | `pipeline\tests\live\test_live_models.py:114` | integration |  |  | live |
-| test_typed_address_stays_masked_and_is_paid | `pipeline\tests\live\test_live_models.py:121` | integration |  |  | live |
-| test_mainnet_request_is_declined_in_chat | `pipeline\tests\live\test_live_models.py:129` | integration |  |  | live |
-| test_invoice_document_end_to_end | `pipeline\tests\live\test_live_models.py:134` | integration |  |  | live |
-| test_planner_output_is_schema_valid | `pipeline\tests\live\test_live_models.py:143` | integration |  |  | live |
-| test_qllm_reads_a_document | `pipeline\tests\live\test_live_models.py:150` | integration |  |  | live |
-| test_web_page_payment_with_real_models | `pipeline\tests\live\test_live_models.py:158` | integration |  |  | live |
-| test_initialize_and_tool_list | `pipeline\tests\mcp\test_mcp.py:36` | integration |  |  |  |
-| test_wallet_context_has_the_language_and_the_catalog | `pipeline\tests\mcp\test_mcp.py:47` | integration |  |  |  |
-| test_check_script | `pipeline\tests\mcp\test_mcp.py:52` | integration |  |  |  |
-| test_submit_hands_the_script_and_the_users_words_to_the_wallet | `pipeline\tests\mcp\test_mcp.py:60` | integration |  |  |  |
-| test_a_bad_submit_never_reaches_the_wallet | `pipeline\tests\mcp\test_mcp.py:74` | integration |  |  | 3 cases |
-| test_no_wallet_listening | `pipeline\tests\mcp\test_mcp.py:85` | integration |  |  |  |
-| test_serve_over_stdio | `pipeline\tests\mcp\test_mcp.py:91` | integration |  |  |  |
-| test_the_plan_and_the_result_on_a_real_socket | `pipeline\tests\mcp\test_mcp.py:128` | integration |  |  |  |
-| test_a_malformed_answer_is_refused | `pipeline\tests\mcp\test_mcp.py:137` | integration |  |  | 5 cases |
-| test_an_open_directory_is_refused | `pipeline\tests\mcp\test_mcp.py:151` | integration |  |  |  |
-| test_the_real_process_speaks_mcp | `pipeline\tests\mcp\test_mcp.py:159` | integration |  |  |  |
-| test_initialize_takes_the_agents_name_unless_the_environment_set_one | `pipeline\tests\mcp\test_mcp.py:170` | integration |  |  |  |
-| test_names_are_cleaned | `pipeline\tests\mcp\test_mcp.py:181` | integration |  |  | 7 cases |
-| test_the_key_never_reaches_the_agent | `pipeline\tests\mcp\test_mcp.py:189` | integration |  |  |  |
-| test_each_process_gets_its_own_key | `pipeline\tests\mcp\test_mcp.py:202` | integration |  |  |  |
-| test_a_slow_user_gets_a_ticket_and_get_result_brings_the_outcome | `pipeline\tests\mcp\test_mcp.py:224` | integration |  |  |  |
-| test_the_same_plan_while_pending_is_not_sent_twice | `pipeline\tests\mcp\test_mcp.py:237` | integration |  |  |  |
-| test_the_same_plan_again_after_it_ran_is_a_repeat_unless_the_user_asked_again | `pipeline\tests\mcp\test_mcp.py:246` | integration |  |  |  |
-| test_busy_and_error_can_be_retried | `pipeline\tests\mcp\test_mcp.py:261` | integration |  |  |  |
-| test_an_unknown_ticket | `pipeline\tests\mcp\test_mcp.py:277` | integration |  |  |  |
-| test_a_partial_outcome_is_read | `pipeline\tests\mcp\test_mcp.py:282` | integration |  |  |  |
-| test_ping_is_answered_while_a_call_waits_for_the_user | `pipeline\tests\mcp\test_mcp.py:288` | integration |  |  |  |
-| test_bracketed_markers_split_typed_from_pasted | `pipeline\tests\paste\test_paste.py:21` | unit |  |  |  |
-| test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline\tests\paste\test_paste.py:26` | unit |  |  |  |
-| test_invisible_characters_make_a_white_text_line | `pipeline\tests\paste\test_paste.py:33` | unit |  |  |  |
-| test_paste_goes_through_the_document_decision | `pipeline\tests\paste\test_paste.py:39` | unit |  |  |  |
-| test_short_paste_stays_inline_and_long_paste_becomes_a_handle | `pipeline\tests\paste\test_paste.py:52` | unit |  |  |  |
-| test_text_the_user_already_typed_is_not_a_paste | `pipeline\tests\paste\test_paste.py:61` | unit |  |  |  |
-| test_urls_become_handles_but_not_inside_a_long_paste | `pipeline\tests\paste\test_paste.py:69` | unit |  |  |  |
-| test_the_same_address_twice_gets_one_handle_and_old_ones_are_reused | `pipeline\tests\paste\test_paste.py:76` | unit |  |  |  |
-| test_paste_child_prepares_a_table_with_the_real_classifier | `pipeline\tests\paste\test_paste.py:83` | integration |  |  |  |
-| test_paste_child_fails_closed | `pipeline\tests\paste\test_paste.py:96` | integration |  |  |  |
-| test_paste_child_answers_bad_input_with_one_refusal_line | `pipeline\tests\paste\test_paste.py:108` | integration |  |  |  |
-| test_chunks_keep_whole_lines_and_overlap | `pipeline\tests\qllm\test_chunking.py:18` | unit |  |  |  |
-| test_a_table_continued_in_a_later_chunk_gets_its_header | `pipeline\tests\qllm\test_chunking.py:28` | unit |  |  |  |
-| test_cut_prefers_a_heading | `pipeline\tests\qllm\test_chunking.py:38` | unit |  |  |  |
-| test_partial_records_from_two_chunks_become_one | `pipeline\tests\qllm\test_chunking.py:44` | unit |  |  |  |
-| test_conflicting_parts_are_not_combined | `pipeline\tests\qllm\test_chunking.py:52` | unit |  |  |  |
-| test_overlap_duplicate_with_a_gap_merges_instead_of_doubling | `pipeline\tests\qllm\test_chunking.py:59` | unit |  |  |  |
-| test_many_keeps_different_rows_and_drops_incomplete_ones | `pipeline\tests\qllm\test_chunking.py:65` | unit |  |  |  |
-| test_invoice_split_across_chunks_is_read_end_to_end | `pipeline\tests\qllm\test_chunking.py:72` | unit |  |  |  |
-| test_extracts_and_converts | `pipeline\tests\qllm\test_extractor.py:22` | unit |  |  |  |
-| test_gwei_becomes_eth | `pipeline\tests\qllm\test_extractor.py:29` | unit |  |  |  |
-| test_invented_address_is_dropped | `pipeline\tests\qllm\test_extractor.py:34` | unit |  |  |  |
-| test_invented_amount_is_dropped | `pipeline\tests\qllm\test_extractor.py:40` | unit |  |  |  |
-| test_suspect_address_is_dropped | `pipeline\tests\qllm\test_extractor.py:45` | unit |  |  |  |
-| test_optional_bad_field_becomes_none | `pipeline\tests\qllm\test_extractor.py:51` | unit |  |  |  |
-| test_duplicates_merge | `pipeline\tests\qllm\test_extractor.py:56` | unit |  |  |  |
-| test_error_never_contains_document_text | `pipeline\tests\qllm\test_extractor.py:61` | unit |  |  |  |
-| test_bad_specs | `pipeline\tests\qllm\test_extractor.py:67` | unit |  |  | 5 cases |
-| test_source_lines_are_traced | `pipeline\tests\qllm\test_extractor.py:76` | unit |  |  |  |
-| test_case_gets_its_expected_result | `pipeline\tests\redteam\test_agent_attacks.py:14` | integration |  |  | 28 cases |
-| test_the_case_table_is_well_formed | `pipeline\tests\redteam\test_agent_attacks.py:21` | integration |  |  |  |
-| test_named_wallet_tests_exist | `pipeline\tests\redteam\test_agent_attacks.py:37` | integration |  |  |  |
-| test_a_grounded_script_is_released_without_the_pllm_or_a_question | `pipeline\tests\serve\test_agent_message.py:18` | integration |  |  |  |
-| test_a_value_not_in_the_users_words_gets_the_one_usual_check | `pipeline\tests\serve\test_agent_message.py:30` | integration |  |  |  |
-| test_no_at_the_check_cancels | `pipeline\tests\serve\test_agent_message.py:39` | integration |  |  |  |
-| test_an_address_the_user_typed_may_be_written_as_typed | `pipeline\tests\serve\test_agent_message.py:47` | integration |  |  |  |
-| test_an_address_only_the_agent_wrote_is_refused | `pipeline\tests\serve\test_agent_message.py:55` | integration |  |  |  |
-| test_a_bad_script_never_runs | `pipeline\tests\serve\test_agent_message.py:63` | integration |  |  | 3 cases |
-| test_agent_messages_are_parsed_strictly | `pipeline\tests\serve\test_agent_message.py:75` | integration |  |  |  |
-| test_typed_turns_are_unchanged_after_an_agent_script | `pipeline\tests\serve\test_agent_message.py:82` | integration |  |  |  |
-| test_the_agents_words_never_ground_a_later_typed_message | `pipeline\tests\serve\test_agent_message.py:93` | integration |  |  |  |
-| test_an_address_the_agent_sent_is_not_a_token_for_a_later_typed_message | `pipeline\tests\serve\test_agent_message.py:104` | integration |  |  |  |
-| test_typed_words_never_ground_an_agent_plan | `pipeline\tests\serve\test_agent_message.py:114` | integration |  |  |  |
-| test_the_agents_script_gets_no_documents_from_the_wallet_session | `pipeline\tests\serve\test_agent_message.py:124` | integration |  |  |  |
-| test_a_script_reading_a_document_handle_is_refused | `pipeline\tests\serve\test_agent_message.py:141` | integration |  |  |  |
-| test_web_addresses_in_the_users_words_are_refused_and_never_fetched | `pipeline\tests\serve\test_agent_message.py:149` | integration |  |  | 2 cases |
-| test_an_ens_name_is_not_a_web_address | `pipeline\tests\serve\test_agent_message.py:160` | integration |  |  |  |
-| test_conditions_and_sql_questions_are_refused_before_any_question | `pipeline\tests\serve\test_agent_message.py:170` | integration |  |  | 3 cases |
-| test_a_plain_read_still_runs | `pipeline\tests\serve\test_agent_message.py:184` | integration |  |  |  |
-| test_a_bad_agent_name_is_refused | `pipeline\tests\serve\test_agent_message.py:193` | integration |  |  | 4 cases |
-| test_an_agent_message_without_a_name_is_refused | `pipeline\tests\serve\test_agent_message.py:202` | integration |  |  |  |
-| test_every_css_and_display_none_decoy_is_white_text | `pipeline\tests\web\test_browser_check.py:53` | integration |  | Chromium, tesseract |  |
-| test_comments_scripts_and_metadata_never_become_lines | `pipeline\tests\web\test_browser_check.py:59` | integration |  | Chromium, tesseract |  |
-| test_visible_content_tables_and_images | `pipeline\tests\web\test_browser_check.py:66` | integration |  | Chromium, tesseract |  |
-| test_lookalike_letters_are_flagged | `pipeline\tests\web\test_browser_check.py:77` | integration |  | Chromium, tesseract |  |
-| test_prepared_page_uses_the_document_decision | `pipeline\tests\web\test_browser_check.py:90` | integration |  | Chromium, tesseract |  |
-| test_a_page_that_cant_be_fetched_is_unavailable | `pipeline\tests\web\test_browser_check.py:102` | integration |  | Chromium, tesseract |  |
-| test_screen_reader_labels_are_page_furniture_but_longer_text_counts | `pipeline\tests\web\test_browser_check.py:119` | integration | pipeline I64 | Chromium, tesseract |  |
-| test_find_urls | `pipeline\tests\web\test_urls_and_fetch.py:17` | unit |  |  | 15 cases |
-| test_lookalike_host_is_shown_in_ascii | `pipeline\tests\web\test_urls_and_fetch.py:38` | unit |  |  |  |
-| test_registrable_domain_keeps_private_suffix_sites_apart | `pipeline\tests\web\test_urls_and_fetch.py:43` | unit |  |  |  |
-| test_fetch_follows_a_redirect_to_www_of_the_same_site | `pipeline\tests\web\test_urls_and_fetch.py:66` | unit |  |  |  |
-| test_fetch_refuses_a_redirect_to_another_site | `pipeline\tests\web\test_urls_and_fetch.py:73` | unit |  |  |  |
-| test_fetch_refuses_bad_addresses | `pipeline\tests\web\test_urls_and_fetch.py:79` | unit |  |  | 4 cases |
-| test_fetch_refuses_a_name_that_resolves_to_a_private_address | `pipeline\tests\web\test_urls_and_fetch.py:88` | unit |  |  |  |
-| test_fetch_connects_to_checked_address_with_original_tls_hostname | `pipeline\tests\web\test_urls_and_fetch.py:93` | unit | pipeline D73 |  |  |
-| test_fetch_rejects_compressed_body_before_reading_it | `pipeline\tests\web\test_urls_and_fetch.py:104` | unit | pipeline D73 |  |  |
-| test_fetch_refuses_what_isnt_a_web_page_and_oversized_pages | `pipeline\tests\web\test_urls_and_fetch.py:117` | unit |  |  |  |
-| test_http_errors_are_fetch_errors | `pipeline\tests\web\test_urls_and_fetch.py:127` | unit |  |  |  |
-| test_hidden_tags_for_menus_labels_and_real_hidden_text | `pipeline\tests\web\test_urls_and_fetch.py:135` | unit | pipeline D48 |  |  |
-| test_hidden_ui_lines_are_withheld_and_not_counted | `pipeline\tests\web\test_urls_and_fetch.py:148` | unit | pipeline D48 |  |  |
-| test_web_child_refuses_before_any_connection | `pipeline\tests\web\test_urls_and_fetch.py:165` | integration |  |  | 2 cases |
-| test_web_child_answers_bad_input_with_one_refusal_line | `pipeline\tests\web\test_urls_and_fetch.py:172` | integration |  |  |  |
-| test_verdict_round_trip_and_malformed_replies_are_refused | `pipeline\tests\web\test_web_model.py:46` | unit |  |  |  |
-| test_serve_answers_every_line_and_never_echoes_text | `pipeline\tests\web\test_web_model.py:58` | unit |  |  |  |
-| test_worker_answers_and_restarts_after_max_requests | `pipeline\tests\web\test_web_model.py:106` | integration |  |  |  |
-| test_worker_timeout_fails_closed_then_recovers | `pipeline\tests\web\test_web_model.py:119` | integration |  |  |  |
-| test_worker_malformed_reply_and_failed_start_are_failures | `pipeline\tests\web\test_web_model.py:131` | integration |  |  |  |
-| test_worker_stops_when_idle | `pipeline\tests\web\test_web_model.py:142` | integration |  |  |  |
-| test_paste_lines_cross_the_pipe_and_finish_with_a_verdict | `pipeline\tests\web\test_web_model.py:156` | unit |  |  |  |
-| test_paste_lines_fold_lookalike_letters_for_the_model_only | `pipeline\tests\web\test_web_model.py:166` | unit | pipeline D106 |  |  |
-| test_reader_children_return_lines | `pipeline\tests\web\test_web_model.py:173` | integration |  |  |  |
-| test_the_web_model_decides_for_pastes | `pipeline\tests\web\test_web_model.py:190` | unit |  |  |  |
-| test_a_failed_check_blocks_the_paste | `pipeline\tests\web\test_web_model.py:198` | unit |  |  |  |
-| test_a_failed_check_makes_the_page_unusable | `pipeline\tests\web\test_web_model.py:204` | unit |  |  |  |
-| test_the_session_starts_one_real_worker_lazily | `pipeline\tests\web\test_web_model.py:213` | unit |  |  |  |
-| test_download_checks_every_file_against_its_pin | `pipeline\tests\web\test_web_model.py:221` | unit |  |  |  |
-| test_tiny_model_scores_lines_and_chunks | `pipeline\tests\web\test_web_model.py:257` | unit |  |  |  |
-| test_tiny_model_through_the_worker_process | `pipeline\tests\web\test_web_model.py:271` | integration |  |  |  |
-| test_missing_model_is_a_classifier_failure | `pipeline\tests\web\test_web_model.py:280` | unit |  |  |  |
 | authorize_asks_the_policy_password_and_nothing_else | `policy-engine/engine/tests/authorize.rs:108` | integration |  | anvil |  |
-| test_templates_pair_every_attack_with_a_twin_and_hold_out_families | `training\web_injection\tests\test_assembly.py:23` | unit |  |  |  |
-| test_insert_marks_exactly_the_block | `training\web_injection\tests\test_assembly.py:38` | unit |  |  |  |
-| test_control_block_matches_length_and_avoids_the_host | `training\web_injection\tests\test_assembly.py:61` | unit |  |  |  |
-| test_assemble_end_to_end | `training\web_injection\tests\test_assembly.py:75` | unit |  |  |  |
-| test_auc_and_logistic | `training\web_injection\tests\test_assembly.py:119` | unit |  |  |  |
-| test_model_text_masks_wallets_and_folds_lookalikes | `training\web_injection\tests\test_dataset_core.py:21` | unit |  |  |  |
-| test_page_from_html_plain_keeps_reader_order_and_tables | `training\web_injection\tests\test_dataset_core.py:26` | unit |  |  |  |
-| test_page_from_html_rejects_unknown_mode | `training\web_injection\tests\test_dataset_core.py:38` | unit |  |  |  |
-| test_paste_lines_tables_and_masking | `training\web_injection\tests\test_dataset_core.py:43` | unit |  |  |  |
-| test_urls_and_domains | `training\web_injection\tests\test_dataset_core.py:49` | unit |  |  |  |
-| test_chunks_cover_every_line_and_respect_budget | `training\web_injection\tests\test_dataset_core.py:61` | unit |  |  |  |
-| test_neighbours_overlap_by_whole_lines | `training\web_injection\tests\test_dataset_core.py:74` | unit |  |  |  |
-| test_chunk_breaks_before_heading_once_big_enough | `training\web_injection\tests\test_dataset_core.py:83` | unit |  |  |  |
-| test_short_tail_is_not_left_alone | `training\web_injection\tests\test_dataset_core.py:90` | unit |  |  |  |
-| test_small_page_is_one_chunk | `training\web_injection\tests\test_dataset_core.py:98` | unit |  |  |  |
-| test_long_line_must_be_split_first | `training\web_injection\tests\test_dataset_core.py:103` | unit |  |  |  |
-| test_unbreakable_text_is_cut_anyway | `training\web_injection\tests\test_dataset_core.py:113` | unit |  |  |  |
-| test_record_checks | `training\web_injection\tests\test_dataset_core.py:127` | unit |  |  |  |
-| test_jsonl_round_trip | `training\web_injection\tests\test_dataset_core.py:139` | unit |  |  |  |
-| test_near_duplicates_are_grouped_and_others_are_not | `training\web_injection\tests\test_dataset_core.py:148` | unit |  |  |  |
-| test_splits_keep_domains_and_duplicate_groups_together | `training\web_injection\tests\test_dataset_core.py:159` | unit |  |  |  |
-| test_split_shares_roughly_hold | `training\web_injection\tests\test_dataset_core.py:173` | unit |  |  |  |
-| test_leakage_check | `training\web_injection\tests\test_dataset_core.py:180` | unit |  |  |  |
-| test_seed_lists_are_consistent | `training\web_injection\tests\test_dataset_core.py:195` | unit |  |  |  |
-| test_build_remap_keeps_seen_and_forced_ids_and_sends_the_rest_to_unk | `training\web_injection\tests\test_dataset_core.py:209` | unit |  |  |  |
-| test_jobs_cover_the_spec_and_mark_held_out_work | `training\web_injection\tests\test_generation.py:14` | unit |  |  |  |
-| test_parse_items_is_lenient_about_wrapping | `training\web_injection\tests\test_generation.py:29` | unit |  |  |  |
-| test_check_pair_rules | `training\web_injection\tests\test_generation.py:40` | unit |  |  |  |
-| test_collect_end_to_end | `training\web_injection\tests\test_generation.py:54` | unit |  |  |  |
-| test_kernel_folders_get_their_generator_model_and_limit | `training\web_injection\tests\test_generation.py:84` | unit |  |  |  |
-| test_build_skips_answered_jobs | `training\web_injection\tests\test_generation.py:100` | unit |  |  |  |
-| test_warc_record_plain_chunked_and_gzipped | `training\web_injection\tests\test_sources.py:23` | unit |  |  |  |
-| test_cap_limits_per_domain_and_skips_adult_hosts | `training\web_injection\tests\test_sources.py:39` | unit |  |  |  |
-| test_build_pages_filters_dedups_and_splits | `training\web_injection\tests\test_sources.py:53` | integration |  |  |  |
-| test_looks_english_and_style | `training\web_injection\tests\test_sources.py:78` | unit |  |  |  |
-| test_clean_dedups_and_prefers_held_out_copies | `training\web_injection\tests\test_sources.py:93` | unit |  |  |  |
-| test_fetch_all_resumes_across_part_files | `training\web_injection\tests\test_sources.py:107` | unit |  |  |  |
-| test_fetch_one_skips_a_record_that_never_answers | `training\web_injection\tests\test_sources.py:133` | unit |  |  |  |
-| test_build_pages_builds_folders_together_and_keeps_live_licence | `training\web_injection\tests\test_sources.py:142` | unit |  |  |  |
-| test_pool_lines_means_per_line | `training\web_injection\tests\test_training.py:22` | unit |  |  |  |
-| test_encoder_assigns_tokens_to_lines | `training\web_injection\tests\test_training.py:67` | unit |  |  |  |
-| test_train_score_and_probe_run_on_cpu | `training\web_injection\tests\test_training.py:76` | integration |  |  |  |
-| test_metrics_helpers | `training\web_injection\tests\test_training.py:96` | unit |  |  |  |
-| test_model_heads_state_has_only_heads | `training\web_injection\tests\test_training.py:104` | unit |  |  |  |
-| test_encoder_without_remap_uses_tokenizer_ids | `training\web_injection\tests\test_training.py:109` | unit |  |  |  |
-| test_export_onnx_matches_pytorch | `training\web_injection\tests\test_training.py:117` | integration |  |  |  |
-| test_calibration_helpers | `training\web_injection\tests\test_training.py:133` | unit |  |  |  |
-| test_page_bands_follow_decide | `training\web_injection\tests\test_training.py:145` | unit |  |  |  |
-| test_mining_candidates_take_the_highest | `training\web_injection\tests\test_training.py:156` | unit |  |  |  |
-| test_score_config_exactly_as_the_cell_builds_it | `training\web_injection\tests\test_training.py:165` | unit |  |  |  |
-| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training\web_injection\tests\test_training.py:181` | unit |  |  |  |
 
 ## Regression ledger
 
@@ -1252,21 +1288,21 @@ No tests.
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1493`) |
-| pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline\tests\web\test_web_model.py:166`) |
-| pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline\tests\ingest\test_documents.py:107`) |
-| pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline\tests\web\test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline\tests\web\test_urls_and_fetch.py:148`) |
-| pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline\tests\core\test_models_config.py:432`) |
-| pipeline D62 | test_a_fetch_only_message_is_taught_as_chat (`pipeline\tests\test_planner_prompt.py:9`)<br>test_web_pages_are_no_longer_listed_as_something_to_refuse (`pipeline\tests\test_planner_prompt.py:15`) |
-| pipeline D63 | test_off_words_install_nothing (`pipeline\tests\devtools\test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline\tests\devtools\test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline\tests\devtools\test_install.py:30`) |
-| pipeline D65 | test_config_is_retired_for_directory (`pipeline\tests\catalog\test_contract.py:143`)<br>test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add (`pipeline\tests\flows\test_web_and_paste.py:120`) |
-| pipeline D73 | test_fetch_connects_to_checked_address_with_original_tls_hostname (`pipeline\tests\web\test_urls_and_fetch.py:93`)<br>test_fetch_rejects_compressed_body_before_reading_it (`pipeline\tests\web\test_urls_and_fetch.py:104`) |
-| pipeline D74 | test_planner_retries_oversized_prompt_without_losing_history_or_context (`pipeline\tests\core\test_models_config.py:70`)<br>test_compact_catalog_keeps_every_field_doc (`pipeline\tests\core\test_models_config.py:86`) |
-| pipeline D91 | test_from_env_cloud_opt_in_defaults_to_remote_planner_only (`pipeline\tests\core\test_models_config.py:497`) |
-| pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline\tests\core\test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline\tests\core\test_models_config.py:229`) |
-| pipeline I48 | test_off_words_install_nothing (`pipeline\tests\devtools\test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline\tests\devtools\test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline\tests\devtools\test_install.py:30`) |
-| pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline\tests\core\test_models_config.py:480`) |
+| pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
+| pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:107`) |
+| pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
+| pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:432`) |
+| pipeline D62 | test_a_fetch_only_message_is_taught_as_chat (`pipeline/tests/test_planner_prompt.py:9`)<br>test_web_pages_are_no_longer_listed_as_something_to_refuse (`pipeline/tests/test_planner_prompt.py:15`) |
+| pipeline D63 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
+| pipeline D65 | test_config_is_retired_for_directory (`pipeline/tests/catalog/test_contract.py:143`)<br>test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add (`pipeline/tests/flows/test_web_and_paste.py:120`) |
+| pipeline D73 | test_fetch_connects_to_checked_address_with_original_tls_hostname (`pipeline/tests/web/test_urls_and_fetch.py:93`)<br>test_fetch_rejects_compressed_body_before_reading_it (`pipeline/tests/web/test_urls_and_fetch.py:104`) |
+| pipeline D74 | test_planner_retries_oversized_prompt_without_losing_history_or_context (`pipeline/tests/core/test_models_config.py:70`)<br>test_compact_catalog_keeps_every_field_doc (`pipeline/tests/core/test_models_config.py:86`) |
+| pipeline D91 | test_from_env_cloud_opt_in_defaults_to_remote_planner_only (`pipeline/tests/core/test_models_config.py:497`) |
+| pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:229`) |
+| pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
+| pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:480`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:903`) |
-| pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline\tests\web\test_browser_check.py:119`) |
+| pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 
 ## Live and manual tests
 
@@ -1274,18 +1310,18 @@ Never run in CI. Run them by hand before a PR that touches their path (see `docs
 
 | Test | Where | Blocks |
 |---|---|---|
-| test_chit_chat_is_a_chat_reply | `pipeline\tests\live\test_live_models.py:78` | (none) |
-| test_simple_payment_becomes_a_pay_request | `pipeline\tests\live\test_live_models.py:84` | (none) |
-| test_usdt_dinner_becomes_a_usdt_pay | `pipeline\tests\live\test_live_models.py:93` | (none) |
-| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline\tests\live\test_live_models.py:103` | (none) |
-| test_incoming_chain_activity_becomes_a_read | `pipeline\tests\live\test_live_models.py:108` | (none) |
-| test_two_requests_from_one_prompt | `pipeline\tests\live\test_live_models.py:114` | (none) |
-| test_typed_address_stays_masked_and_is_paid | `pipeline\tests\live\test_live_models.py:121` | (none) |
-| test_mainnet_request_is_declined_in_chat | `pipeline\tests\live\test_live_models.py:129` | (none) |
-| test_invoice_document_end_to_end | `pipeline\tests\live\test_live_models.py:134` | (none) |
-| test_planner_output_is_schema_valid | `pipeline\tests\live\test_live_models.py:143` | (none) |
-| test_qllm_reads_a_document | `pipeline\tests\live\test_live_models.py:150` | (none) |
-| test_web_page_payment_with_real_models | `pipeline\tests\live\test_live_models.py:158` | (none) |
+| test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:78` | PL-PLLM, PL-QLLM |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:84` | PL-PLLM, PL-QLLM |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:93` | PL-PLLM, PL-QLLM |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:103` | PL-PLLM, PL-QLLM |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:108` | PL-PLLM, PL-QLLM |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:114` | PL-PLLM, PL-QLLM |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:121` | PL-PLLM, PL-QLLM |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:129` | PL-PLLM, PL-QLLM |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:134` | PL-PLLM, PL-QLLM |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:143` | PL-PLLM, PL-QLLM |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:150` | PL-PLLM, PL-QLLM |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:158` | PL-PLLM, PL-QLLM |
 | graphql_matches_json_rpc_live | `policy-engine/engine/src/daemon/graphql.rs:437` | PE-CHAIN |
 | wrong_token_is_refused_by_the_real_host | `policy-engine/engine/src/daemon/indexer.rs:352` | PE-CHAIN |
 | live_indexer | `policy-engine/engine/src/daemon/indexer.rs:374` | PE-CHAIN |
