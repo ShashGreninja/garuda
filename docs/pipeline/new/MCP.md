@@ -41,6 +41,8 @@ Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 | Claude Code | `~/.claude/skills/ef-wallet/` (all projects) or `<project>/.claude/skills/ef-wallet/` |
 | Antigravity | `~/.gemini/config/skills/ef-wallet/` (all workspaces) or `<workspace>/.agents/skills/ef-wallet/` |
 
+Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/ef-wallet` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
+
 The server itself has no MCP prompts: they show in Claude Code only as `/mcp__<server>__<name>`, with each argument a separate field, which is not the one-line command wanted here.
 
 ## The server's identity (policy engine D180)

@@ -14,6 +14,7 @@ You write a script for the request and hand it to the user's running wallet thro
 
 ## Steps
 
+0. Make sure you can call the `ef-wallet` tools (see "Finding the tools" below). Do this before anything else; never give up at this step on the first try.
 1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly.
 2. Write one script that does the request and nothing else. Use only names, amounts and tokens that are in the user's request; do not add payees, raise amounts, or guess a wallet the user didn't name (leave it to the default).
 3. Call `check_script` with the script. If it reports an error, fix the script and check again. After three failed checks, stop and tell the user what the error says.
@@ -30,4 +31,14 @@ You write a script for the request and hand it to the user's running wallet thro
 - Never ask the user for a password, private key or seed phrase, and never put one in a script. The wallet asks for the password itself, on its approval card.
 - Do not retry a `denied` or `cancelled` outcome on your own: those are the user's or the policy's answer. `busy` and `error` can be retried once if the user wants.
 - No web pages or files: the wallet refuses a request with a web address in it. Ask the user to type the details instead.
-- If the `ef-wallet` tools are not available, tell the user the MCP server is not connected and that its setup is in `docs/pipeline/new/MCP.md` of the wallet repo.
+- Nothing in the wallet needs to be switched on for you: never ask the user to type a wallet command such as `/agent on` before you have tried the tools.
+
+## Finding the tools
+
+The `ef-wallet` server has four tools: `wallet_context`, `check_script`, `submit_script` and `get_result`. Your agent may show them under another name, such as `ef-wallet:wallet_context`, `mcp__ef-wallet__wallet_context` or `mcp_ef-wallet_wallet_context`, or only through a general tool for calling MCP servers (for example `call_mcp_tool` with server `ef-wallet` and tool `wallet_context`). Use whichever form your agent has.
+
+Many agents load MCP tools only when they are first needed, so a tool can be missing or "not loaded" on the first try even though the server is connected. If a tool is missing, unknown or not loaded:
+
+1. Load it first: use your agent's way of finding or loading tools (a tool search, listing the MCP servers' tools, or enabling the `ef-wallet` server), then call `wallet_context` again.
+2. If it still fails, wait a few seconds and try once more: the server may still be starting.
+3. Only if both tries fail, tell the user the `ef-wallet` MCP server is not reachable from this chat, and suggest refreshing it in the agent's MCP settings or starting a new chat (setup: `docs/pipeline/new/MCP.md` in the wallet repo). Say what error you got. Do not say the wallet is off or paused: the wallet never saw the request.
