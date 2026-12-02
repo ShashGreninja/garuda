@@ -26,12 +26,21 @@ pub fn parse(json: &str) -> Result<Request> {
     let tags = raw.tags.unwrap_or_else(|| vec![None; n]);
     let assets = raw.assets.unwrap_or_else(|| vec!["ETH".into(); n]);
     let lens = [("tags", tags.len()), ("assets", assets.len())];
-    let payments = super::payments(&raw.payees, &raw.amounts, &lens)?;
+    if assets.len() != n {
+        // Lists are length-checked before any element is parsed.
+        super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
+    }
+    // ETH and the pinned tokens are paid (D187); any other symbol is `unsupported`.
+    let assets = match super::known_assets(&assets)? {
+        Ok(a) => a,
+        Err(asset) => {
+            super::payments(&raw.payees, &raw.amounts, &[], &lens)?;
+            return Ok(Request::Declared(Declared::Asset { asset }));
+        }
+    };
+    let payments = super::payments(&raw.payees, &raw.amounts, &assets, &lens)?;
     let payer = super::name(&raw.payer).context("payer")?;
     let tags = super::tags(&tags)?;
-    if let Some(asset) = super::non_eth(&assets)? {
-        return Ok(Request::Declared(Declared::Asset { asset }));
-    }
     Ok(Request::Pay(PayRequest {
         payer,
         payments,
@@ -63,10 +72,15 @@ mod tests {
         // A tag follows the name rules, and names its index.
         let e = format!("{:#}", pay(r#","tags":[null,"rent!"]"#).unwrap_err());
         assert!(e.contains("tags[1]"), "{e}");
-        // Any asset but ETH is declared, never paid as ETH.
+        // Any asset the engine doesn't pin (ETH, USDC, USDT; D187, D188) is declared, never
+        // paid as ETH.
+        assert!(matches!(
+            pay(r#","assets":["ETH","dai"]"#).unwrap(),
+            Request::Declared(Declared::Asset { asset }) if asset == "DAI"
+        ));
         assert!(matches!(
             pay(r#","assets":["ETH","usdc"]"#).unwrap(),
-            Request::Declared(Declared::Asset { asset }) if asset == "USDC"
+            Request::Pay(_)
         ));
         let e = format!("{:#}", pay(r#","assets":["ETH","U$D"]"#).unwrap_err());
         assert!(e.contains("assets[1]"), "{e}");

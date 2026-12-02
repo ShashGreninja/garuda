@@ -500,6 +500,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         });
         history.set_meta("rp:560048:0xabc", "0xdef").unwrap();
         assert_eq!(names(&data, &history), ["anvil", "hoodi", "sepolia"]);

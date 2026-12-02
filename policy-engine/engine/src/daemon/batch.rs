@@ -395,6 +395,7 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
             "One-time setup: deploy your BatchPayer contract, so payments to several payees can go in one transaction.".into(),
             "Only this wallet can call it. No payment is sent with this card; the payments' card comes next.".into(),
         ],
+        tokens: Vec::new(),
         speed: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;

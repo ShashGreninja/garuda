@@ -114,6 +114,7 @@ def python_tests() -> list[dict]:
     grouped: dict[str, dict] = {}
     for it in items:
         path, line, _ = it.location
+        path = path.replace("\\", "/")  # pytest uses the OS separator here
         node = it.nodeid.split("[", 1)[0]  # parametrized cases are one test
         marks = list(it.iter_markers())
         names = {m.name for m in marks}
@@ -310,10 +311,10 @@ def main() -> int:
     if untagged:
         print("untagged tests: " + ", ".join(f"{k} {v}" for k, v in sorted(untagged.items())), file=sys.stderr)
     if "--check" not in sys.argv[1:]:
-        OUT.write_text(text)
+        OUT.write_text(text, encoding="utf-8")
         print(f"wrote {OUT.relative_to(ROOT)}: {len(tests)} tests")
         return 0
-    old = OUT.read_text() if OUT.exists() else ""
+    old = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
     if old == text:
         print(f"{OUT.relative_to(ROOT)} is up to date ({len(tests)} tests)")
         return 0

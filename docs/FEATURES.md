@@ -24,8 +24,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Gas estimate per option on the batching-mode prompt | Live | `daemon/batch.rs` `estimates`; `ModeOption.estimate` | Separate payments from preflight, the batch live against the BatchPayer; before the BatchPayer exists, its deploy live and the batch from the saved gas profile, or on the card (D133) |
 | Batching mode, recurring method | Live | `preferences` `batch_mode`, `recurring_method`; typed `batch mode`, `recurring method` | A, B, B.1, B.2; policy password to save a default (D81, D127, D135) |
 | Settle pending payments, clear stuck ones | Live | Background pass every 5 min; `tx_control` `clear_pending`; typed `clear pending` | Marking one not paid needs the policy password (D77, D82) |
-| Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel`; extension wallet controls | A hash uses a direct control: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
-| Pay in a token other than ETH | Declared | `pay.assets[]` | Only ETH is paid |
+| Speed up or cancel from a prompt | Live | `tx_control` intent, `target: "stuck"` or a hash; typed `speed up`, `cancel`; extension wallet controls | A hash only through a typed command or the extension's controls: the pipeline's secret scan drops a chat message holding 64 hex characters (D135) |
+| Pay in USDC or USDT | Live | `pay.assets[]`; typed `pay vinay 5 usdc` | Sepolia (Circle's test USDC, Aave's test USDT) and anvil (a mock token each); one transaction per payment; caps in ETH, USDC and USDT set together (D186, D187, D188). Recurring and batching in a token: `docs/TOBEADDED.md` |
 | Ask someone to pay you | Live | `request` intent; `daemon/request.rs` | Confirm card, then a stored request and an EIP-681 link (D102) |
 | See transfers on chain, including ones not in history | Live (Ephemery) | `activity` intent; `history` and `insight` include them; `daemon/activity.rs`, `daemon/indexer.rs`, `chain_transfers` (schema v10) | Fetched from the Ephemery chain indexer and stored; history lists them with the wallet's own payments; marks which open request an incoming transfer fits (D145, D147) |
 | See, mark paid and cancel payment requests | Live | `status` section `requests`; `request` with `action: "mark_paid"` or `"cancel"` | Paid is the user's word: the chain isn't checked (INADEQUACIES #59) |
@@ -115,7 +115,7 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Traces across the wallet, the pipeline and the engine | Live (off by default) | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`; [OBSERVABILITY.md](OBSERVABILITY.md) | `EF_OTEL=1`. One trace per message: the front end's turn, the pipeline's stages and model calls, the engine's prompts, Cedar, chain calls, signing and receipts. In Jaeger (policy-engine D186, pipeline D110) |
+| Traces across the wallet, the pipeline and the engine | Live (off by default) | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`; [OBSERVABILITY.md](OBSERVABILITY.md) | `EF_OTEL=1`. One trace per message: the front end's turn, the pipeline's stages and model calls, the engine's prompts, Cedar, chain calls, signing and receipts. In Jaeger (policy-engine D191, pipeline D114) |
 | Metrics, dashboards and alerts | Live (off by default) | `observability/` | OTel Collector, Prometheus, Grafana (Overview, Payments and policy, Pipeline and models, Security, Chain); alert rules in Prometheus. `OBS=1 scripts/demo.sh` starts it |
 | Content-free telemetry | Live | `policy-engine/telemetry/allowlist.json`, the collector's `redaction` | Only listed names, keys and labels; no addresses, amounts, names, prompts, documents or passwords; loopback collector only |
 

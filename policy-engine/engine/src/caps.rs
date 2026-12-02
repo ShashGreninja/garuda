@@ -6,7 +6,7 @@
 use alloy_primitives::U256;
 use anyhow::{Result, bail};
 
-use crate::types::{CapBreach, CapKind, ResolvedTx};
+use crate::types::{Asset, CapBreach, CapKind, ResolvedTx};
 
 const GWEI: u64 = 1_000_000_000;
 
@@ -38,6 +38,29 @@ pub fn amount_gwei(wei: U256) -> Result<i64> {
         bail!("amount is too large to evaluate");
     }
     Ok(q.to::<u64>() as i64)
+}
+
+/// An amount in the Cedar unit of `asset` (D187): gwei for ETH (rounded up), the token's
+/// smallest unit for a token (exact). Too big for i64 is an error.
+pub fn cedar_amount(asset: Asset, units: U256) -> Result<i64> {
+    match asset {
+        Asset::Eth => amount_gwei(units),
+        Asset::Token(_) => {
+            if units > U256::from(i64::MAX as u64) {
+                bail!("amount is too large to evaluate");
+            }
+            Ok(units.to::<u64>() as i64)
+        }
+    }
+}
+
+/// A cap in the Cedar unit of `asset`: gwei rounded down for ETH, exact for a token;
+/// clamped to i64::MAX (clamping a cap down is still safe).
+pub fn cedar_cap(asset: Asset, units: U256) -> i64 {
+    match asset {
+        Asset::Eth => cap_gwei(units),
+        Asset::Token(_) => units.min(U256::from(i64::MAX as u64)).to::<u64>() as i64,
+    }
 }
 
 /// Cap side: floor(wei / 1 gwei), clamped to i64::MAX (clamping a cap down is still safe).

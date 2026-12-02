@@ -1,7 +1,8 @@
 //! `intent: "request"`: ask a counterparty to pay the user, then mark it paid or cancel it.
 //! `action` is `create` (the default), `mark_paid` or `cancel`. A create takes `wallet` (the
 //! user's own wallet that receives; section 1's `payer` name rules), `counterparty` (who is
-//! asked; section 1's `payee` rules), `amount` (ETH) and an optional `asset` (absent = ETH).
+//! asked; section 1's `payee` rules), `amount` and an optional `asset` (absent = ETH; a token
+//! in `types::TOKENS` puts `amount` in its decimals, D188).
 //! `mark_paid` and `cancel` take only `id`, the engine's number for the request.
 //! Nothing is sent or signed: the engine records the request and builds a payment link.
 
@@ -69,16 +70,17 @@ pub fn parse(json: &str) -> Result<Request> {
         Some(a) => super::asset(a).context("asset")?,
         None => "ETH".to_string(),
     };
-    if asset != "ETH" {
-        // Decimals of other assets aren't known yet: check the shape only.
+    let Some(asset) = crate::types::Asset::parse(&asset) else {
+        // Not an asset the engine lists: check the shape only.
         super::decimal(&amount).context("amount")?;
         return Ok(Request::Declared(Declared::RequestAsset { asset }));
-    }
-    let amount_wei = super::eth(&amount).context("amount")?;
+    };
+    let amount_wei = super::units(&amount, asset.decimals()).context("amount")?;
     Ok(Request::PaymentRequest(PaymentRequest::Create {
         wallet,
         counterparty,
         amount_wei,
+        asset,
     }))
 }
 
@@ -107,6 +109,7 @@ mod tests {
                 wallet: "savings".into(),
                 counterparty: PayeeRef::Name("alice".into()),
                 amount_wei: U256::from(500_000_000_000_000_000u64),
+                asset: crate::types::Asset::Eth,
             })
         );
         let explicit = parse(&body(
@@ -171,15 +174,40 @@ mod tests {
     }
 
     #[test]
+    fn usdt_amount_is_in_its_six_decimals() {
+        let r = parse(&body(
+            r#""wallet":"savings","counterparty":"alice","amount":"20.25","asset":"usdt""#,
+        ))
+        .unwrap();
+        assert_eq!(
+            r,
+            Request::PaymentRequest(PaymentRequest::Create {
+                wallet: "savings".into(),
+                counterparty: PayeeRef::Name("alice".into()),
+                amount_wei: U256::from(20_250_000u64),
+                asset: crate::types::Asset::Token(&crate::types::USDT),
+            })
+        );
+        let e = format!(
+            "{:#}",
+            parse(&body(
+                r#""wallet":"savings","counterparty":"alice","amount":"0.0000001","asset":"USDT""#
+            ))
+            .unwrap_err()
+        );
+        assert!(e.contains("more than 6 decimals"), "{e}");
+    }
+
+    #[test]
     fn other_asset_is_declared() {
         let r = parse(&body(
-            r#""wallet":"savings","counterparty":"alice","amount":"10","asset":"usdc""#,
+            r#""wallet":"savings","counterparty":"alice","amount":"10","asset":"dai""#,
         ))
         .unwrap();
         assert_eq!(
             r,
             Request::Declared(Declared::RequestAsset {
-                asset: "USDC".into()
+                asset: "DAI".into()
             })
         );
     }

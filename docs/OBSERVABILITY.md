@@ -1,6 +1,6 @@
 # Observability: traces, metrics and dashboards
 
-The wallet's processes can send OpenTelemetry spans and metrics to a collector on this machine, which passes traces to Jaeger and metrics to Prometheus, with Grafana dashboards over both. It is off by default. Decisions: policy-engine D186, pipeline D110.
+The wallet's processes can send OpenTelemetry spans and metrics to a collector on this machine, which passes traces to Jaeger and metrics to Prometheus, with Grafana dashboards over both. It is off by default. Decisions: policy-engine D191, pipeline D114.
 
 ```
  wallet / wallet-host ─┐  OTLP/HTTP JSON          ┌─► Jaeger      :16686  traces
@@ -99,7 +99,7 @@ Grafana provisions five dashboards from `observability/grafana/dashboards/`: **O
 - **Off:** one atomic load per call site; no thread, no allocation, nothing on the wire. The `trace` fields are not sent.
 - **On:** one background thread per process. Spans wait in a queue of 4096 and are sent every 2 seconds or 256 at a time; a full queue drops new spans. A POST that can't connect in 500 ms, or takes over 2 s, loses that batch. Nothing waits on telemetry: a dead collector never slows or fails a payment, and the daemon's lock, prompts and signing are untouched.
 - **No new dependency** in the daemon or the pipeline: OTLP/HTTP JSON is written by hand over a `TcpStream` (`policy-engine/telemetry`), and the pipeline writes lines on stderr. No async runtime, no HTTP library, no OpenTelemetry SDK in the signing process.
-- **Version skew:** a pipeline from before D110 refuses a `turn` with `trace`, and an engine from before D186 refuses a message with `trace`. Both are only sent while `EF_OTEL=1`, so update the pipeline install (`setup-engine-user.sh` again in setgid mode) and the daemon before turning it on.
+- **Version skew:** a pipeline from before D114 refuses a `turn` with `trace`, and an engine from before D191 refuses a message with `trace`. Both are only sent while `EF_OTEL=1`, so update the pipeline install (`setup-engine-user.sh` again in setgid mode) and the daemon before turning it on.
 
 ## Flowtrace is separate
 
