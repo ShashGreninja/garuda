@@ -696,3 +696,10 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **Only codes and counts:** message types, result codes, model role, backend and model name, gate mode and the number of requests, reader source and band. Never the user's words, the masked text, the program, a document, a model's reply, a name or an amount; values pass the same rule as the Rust side (`clean`).
 - **Why not send directly:** the sandbox allows TCP to port 443 and the local model's port only, and Landlock checks ports, not hosts; adding the collector's port would let a compromised pipeline reach that port anywhere. stderr already leaves the sandbox for flowtrace.
 - **Off:** every function returns at once; no line is written, and a `trace` field is accepted and ignored.
+
+### D115. The local Q-LLM runs with thinking off (`MVP-qllm-thinking-off`) (2026-12-03)
+- **Choice:** `models._local` passes `reasoning=False` (Ollama's `think: false`) for the Q-LLM when the model can think. The Q-LLM's planned models, Qwen 3.5 (4B and 9B), think by default; today's `qwen2.5:7b-instruct` can't.
+- **Why:** a thinking model writes a reasoning trace before every answer, which made published Qwen3-8B tasks 4 to 7 times slower (and up to about 21 times in another study) for small or no gains on simple tasks. Filling fixed fields from a chunk is a simple task, and the Q-LLM's IFEval figures we chose the models by were measured with thinking off.
+- **Only to models that can think:** `config.ollama_thinks` reads the model's `capabilities` from Ollama's `/api/show`, cached for a minute like `ollama_has`. Any failure counts as "can't think", so no flag is sent: some Ollama versions refuse a `think` flag for a model without the capability.
+- **The planner is unchanged:** it keeps the model's default. It runs remote today; a local planner's thinking is a separate decision.
+- **Traced:** `ollama_thinks` is watched in flowtrace (`qllm` stage), without its arguments.

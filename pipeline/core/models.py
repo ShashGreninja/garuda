@@ -90,12 +90,16 @@ def grammar_schema(node):
 def _local(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
     from langchain_ollama import ChatOllama
 
+    # The Q-LLM runs with thinking off (pipeline D115): reasoning before the extraction makes
+    # it many times slower for little gain. A model that can't think gets no flag at all.
+    think_off = role == "qllm" and config.ollama_thinks(settings.local_host, ref.model)
     return ChatOllama(
         model=ref.model,
         base_url=settings.local_host,
         temperature=0,
         format=grammar_schema(schema),
         num_ctx=settings.qllm_num_ctx if role == "qllm" else settings.pllm_num_ctx,
+        reasoning=False if think_off else None,
         client_kwargs={"timeout": timeout},
     )
 
