@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 226 | 140 | — | — | 16 | 10 | 366 |
-| rust | 406 | 10 | 2 | — | 31 | 5 | 418 |
+| python | 227 | 140 | — | — | 17 | 10 | 367 |
+| rust | 409 | 10 | 2 | — | 34 | 5 | 421 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 33 | — | — | — | — | — | 33 |
-| **all** | 717 | 150 | 2 | — | 47 | 15 | 869 |
+| **all** | 721 | 150 | 2 | — | 51 | 15 | 873 |
 
 ## Blocks × tiers
 
@@ -21,7 +21,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
-| [PL-CORE](#pl-core) | 56 | 3 | 2 | — | 4 | — |
+| [PL-CORE](#pl-core) | 57 | 3 | 2 | — | 5 | — |
 | [PL-PLLM](#pl-pllm) | 2 | 10 | — | — | 2 | 10 |
 | [PL-QLLM](#pl-qllm) | 18 | 10 | — | — | — | 10 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
@@ -41,9 +41,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-CHAIN](#pe-chain) | 31 | 2 | — | — | 6 | 3 |
 | [PE-RATES](#pe-rates) | 16 | — | — | — | — | 1 |
 | [PE-DAEMON](#pe-daemon) | 6 | 2 | 2 | — | 2 | — |
-| [FE-WALLET](#fe-wallet) | 140 | — | 2 | — | 1 | 1 |
+| [FE-WALLET](#fe-wallet) | 142 | — | 2 | — | 3 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
-| [FE-BRIDGE](#fe-bridge) | 25 | 3 | — | — | 5 | — |
+| [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 33 | — | — | — | — | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
@@ -114,10 +114,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_property_extract_object_finds_a_json_object_in_any_prose | `pipeline/tests/core/test_models_config.py:400` | unit |  | anvil |  |
 | test_extract_object_treats_too_deep_nesting_as_no_object | `pipeline/tests/core/test_models_config.py:406` | unit | pipeline I59 | anvil |  |
 | test_tracing_is_forced_off | `pipeline/tests/core/test_models_config.py:418` | unit |  | anvil |  |
-| test_settings_from_env | `pipeline/tests/core/test_models_config.py:423` | unit |  | anvil |  |
-| test_from_env_without_cloud_consent_is_local_only | `pipeline/tests/core/test_models_config.py:436` | unit |  | anvil |  |
-| test_settings_validation | `pipeline/tests/core/test_models_config.py:444` | unit |  | anvil | 4 cases |
-| test_disable_tracing_respects_opt_in | `pipeline/tests/core/test_models_config.py:452` | unit |  | anvil |  |
+| test_from_env_cloud_opt_in_defaults_to_remote_planner_only | `pipeline/tests/core/test_models_config.py:423` | unit | pipeline D91 | anvil |  |
+| test_settings_from_env | `pipeline/tests/core/test_models_config.py:440` | unit |  | anvil |  |
+| test_from_env_without_cloud_consent_is_local_only | `pipeline/tests/core/test_models_config.py:453` | unit |  | anvil |  |
+| test_settings_validation | `pipeline/tests/core/test_models_config.py:461` | unit |  | anvil | 4 cases |
+| test_disable_tracing_respects_opt_in | `pipeline/tests/core/test_models_config.py:469` | unit |  | anvil |  |
 | test_events_carry_no_metadata | `pipeline/tests/core/test_progress.py:46` | unit |  |  |  |
 | test_gateway_emits_one_phase_per_call_including_the_repair_attempt | `pipeline/tests/core/test_progress.py:50` | unit |  |  |  |
 | test_failed_model_call_ends_its_phase_as_failed | `pipeline/tests/core/test_progress.py:58` | unit |  |  |  |
@@ -876,15 +877,16 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | agent_revoke_off_and_on | `policy-engine/wallet/src/main.rs:8039` | unit |  | anvil, python3 |  |
 | agent_command_without_the_socket | `policy-engine/wallet/src/main.rs:8062` | unit |  | anvil, python3 |  |
 | an_agent_that_gave_up_mid_plan_is_noted_and_logged | `policy-engine/wallet/src/main.rs:8070` | unit |  | anvil, python3 |  |
-| the_file_and_keys_round_trip_private | `policy-engine/wallet/src/models.rs:372` | unit |  |  |  |
-| the_config_is_section_5 | `policy-engine/wallet/src/models.rs:401` | unit |  |  |  |
-| an_mvp04_file_is_converted | `policy-engine/wallet/src/models.rs:448` | unit |  |  |  |
+| fresh_model_config_uses_remote_planner_and_local_extractor | `policy-engine/wallet/src/models.rs:130` | unit | D182 |  |  |
+| the_file_and_keys_round_trip_private | `policy-engine/wallet/src/models.rs:384` | unit |  |  |  |
+| the_config_is_section_5 | `policy-engine/wallet/src/models.rs:413` | unit |  |  |  |
+| an_mvp04_file_is_converted | `policy-engine/wallet/src/models.rs:460` | unit |  |  |  |
 | zkapi_is_step_six_when_installed_and_set_up_turns_it_on | `policy-engine/wallet/src/onboard.rs:373` | unit |  | anvil |  |
 | steps_skip_next_more_and_stop | `policy-engine/wallet/src/onboard.rs:407` | unit |  | anvil |  |
 | the_password_step_sends_nothing_to_the_pipeline | `policy-engine/wallet/src/onboard.rs:462` | unit |  | anvil |  |
-| the_automatic_start_needs_a_fresh_install_and_the_pipeline | `policy-engine/wallet/src/onboard.rs:491` | unit |  | anvil |  |
-| examples_use_the_users_names | `policy-engine/wallet/src/onboard.rs:505` | unit |  | anvil |  |
-| an_answer_goes_out_with_its_hint | `policy-engine/wallet/src/onboard.rs:527` | unit |  | anvil |  |
+| the_automatic_start_needs_a_fresh_install_and_the_pipeline | `policy-engine/wallet/src/onboard.rs:493` | unit |  | anvil |  |
+| examples_use_the_users_names | `policy-engine/wallet/src/onboard.rs:507` | unit |  | anvil |  |
+| an_answer_goes_out_with_its_hint | `policy-engine/wallet/src/onboard.rs:529` | unit |  | anvil |  |
 | history_marks_status_and_batches | `policy-engine/wallet/src/panel.rs:199` | unit |  | anvil |  |
 | chain_rows_say_which_way_and_who | `policy-engine/wallet/src/panel.rs:220` | unit |  | anvil |  |
 | reads_off_and_no_card_say_so | `policy-engine/wallet/src/panel.rs:235` | unit |  | anvil |  |
@@ -903,8 +905,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | mandates_commands | `policy-engine/wallet/src/pipeline.rs:1754` | unit |  | anvil |  |
 | networks_and_rpcs | `policy-engine/wallet/src/pipeline.rs:1827` | unit |  | anvil |  |
 | typed_commands_build_intents | `policy-engine/wallet/src/pipeline.rs:1864` | unit |  | anvil |  |
-| the_card_changes_each_preference | `policy-engine/wallet/src/prefs.rs:581` | unit |  | anvil |  |
-| zkapi_preference_persists_mode_without_changing_pipeline_model_config | `policy-engine/wallet/src/prefs.rs:697` | unit |  | anvil |  |
+| entering_a_key_saves_the_first_run_model_choices | `policy-engine/wallet/src/prefs.rs:595` | unit | D182 | anvil |  |
+| the_card_changes_each_preference | `policy-engine/wallet/src/prefs.rs:614` | unit |  | anvil |  |
+| zkapi_preference_persists_mode_without_changing_pipeline_model_config | `policy-engine/wallet/src/prefs.rs:730` | unit |  | anvil |  |
 | model_json_becomes_a_reply_the_engine_accepts | `policy-engine/wallet/src/reply.rs:243` | unit |  |  |  |
 | several_requests_become_a_sequence_or_parts | `policy-engine/wallet/src/reply.rs:279` | unit |  |  |  |
 | a_plan_folds_in_if_else | `policy-engine/wallet/src/reply.rs:302` | unit |  |  |  |
@@ -992,7 +995,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1636` | unit |  | anvil |  |
 | a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1654` | unit |  | anvil |  |
 | wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1675` | unit |  | anvil |  |
-| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:841` | unit |  |  |  |
+| fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:847` | unit | D182 |  |  |
+| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:876` | unit |  |  |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
 | zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:450` | unit |  |  |  |
@@ -1001,8 +1005,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:494` | unit | D168 |  |  |
 | startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:521` | unit | D169 |  |  |
 | browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:36` | integration |  | anvil |  |
-| zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:179` | integration |  | anvil |  |
-| recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:242` | integration | D167 | anvil |  |
+| zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:183` | integration |  | anvil |  |
+| recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:246` | integration | D167 | anvil |  |
 
 ### FE-EXT
 
@@ -1130,9 +1134,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:692`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1199`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1565`) |
 | D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:477`) |
-| D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:242`) |
+| D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
 | D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:494`) |
 | D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:521`) |
+| D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:847`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:130`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:595`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3296`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3326`) |
 | D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:685`) |
 | D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1029`) |
@@ -1152,6 +1157,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D65 | test_config_is_retired_for_directory (`pipeline/tests/catalog/test_contract.py:143`)<br>test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add (`pipeline/tests/flows/test_web_and_paste.py:120`) |
 | pipeline D73 | test_fetch_connects_to_checked_address_with_original_tls_hostname (`pipeline/tests/web/test_urls_and_fetch.py:93`)<br>test_fetch_rejects_compressed_body_before_reading_it (`pipeline/tests/web/test_urls_and_fetch.py:104`) |
 | pipeline D74 | test_planner_retries_oversized_prompt_without_losing_history_or_context (`pipeline/tests/core/test_models_config.py:70`)<br>test_compact_catalog_keeps_every_field_doc (`pipeline/tests/core/test_models_config.py:86`) |
+| pipeline D91 | test_from_env_cloud_opt_in_defaults_to_remote_planner_only (`pipeline/tests/core/test_models_config.py:423`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:406`) |
 

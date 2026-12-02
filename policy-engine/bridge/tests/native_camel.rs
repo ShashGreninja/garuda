@@ -59,11 +59,14 @@ hello = recv()
 assert hello["type"] == "hello" and hello["ready"]["network"] == "anvil"
 assert hello["config"]["default_payer"] == "savings"
 assert hello["config"]["safety"] == "hard"
+planner = hello["config"]["pllm"]["primary"]
+assert planner["backend"] == "remote" and planner["endpoint"] == "openrouter"
+assert hello["config"]["qllm"]["primary"] == {"backend": "local", "model": "qwen2.5:7b-instruct"}
 assert hello["config"]["pllm"]["fallback"]["model"] == "backup"
 send(type="hello", version=1, re=hello["id"], documents=True, web=False)
 turn = recv()
 assert turn["type"] == "turn" and turn["segments"] == [{"kind": "typed", "text": "show "}, {"kind":"paste","text":"wallets"}]
-send(type="ui",kind="fallback",id="fall1",role="pllm",failed={"backend":"local","model":"primary"},error="timeout",fallback={"backend":"local","model":"backup"})
+send(type="ui",kind="fallback",id="fall1",role="pllm",failed=planner,error="timeout",fallback={"backend":"local","model":"backup"})
 assert recv() == {"type":"answer","re":"fall1","value":"once"}
 send(type="ui", kind="choose", id="pick1", question="Which record?", options=["Alice", "Bob"])
 answer = recv()
@@ -81,6 +84,7 @@ while sys.stdin.readline():
     let listener = UnixListener::bind(&socket).unwrap();
     let mut host = Command::new(env!("CARGO_BIN_EXE_wallet-host"))
         .env("EF_PIPELINE_DIR", &root)
+        .env("OPENROUTER_API_KEY", "test-key")
         .env("WALLET_SOCKET", &socket)
         .env("XDG_CONFIG_HOME", &root)
         .env("XDG_STATE_HOME", &root)

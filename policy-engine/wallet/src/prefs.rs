@@ -300,6 +300,10 @@ impl App {
                     let staged = self.prefs.as_mut().and_then(|p| p.staged.take());
                     return match staged {
                         Some(v) => self.apply(row, &v),
+                        None if row == Row::Provider(0) && !self.models.saved => {
+                            self.models_changed();
+                            true
+                        }
                         None => {
                             self.flash("Pick a new value with ← →, then Enter.");
                             true
@@ -371,7 +375,12 @@ impl App {
                 .and_then(|d| models::save_key(d, &role.provider, text));
             match saved {
                 Ok(()) => {
-                    self.send_models();
+                    if self.models.saved {
+                        self.send_models();
+                    } else if let Err(e) = self.save_models() {
+                        return self
+                            .flash(format!("Key saved, but model settings were not saved: {e}"));
+                    }
                     self.flash(format!("{} key saved.", role.provider));
                 }
                 Err(e) => self.flash(format!("Not saved: {e:#}")),
@@ -532,7 +541,11 @@ impl App {
             dim,
         ));
         lines.push(Line::styled(
-            " ↑↓ move · ←→ change · Enter apply or type · Esc close",
+            if self.models.saved {
+                " ↑↓ move · ←→ change · Enter apply or type · Esc close"
+            } else {
+                " Enter on Planner Provider saves these choices · ←→ change · Esc close"
+            },
             dim,
         ));
         let area = f.area();
@@ -575,6 +588,26 @@ mod tests {
 
     fn press(app: &mut App, code: KeyCode) {
         app.key(KeyEvent::from(code)).unwrap();
+    }
+
+    // regression: policy engine D182
+    #[test]
+    fn entering_a_key_saves_the_first_run_model_choices() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        let dir = std::env::temp_dir().join(format!("wallet-first-models-{}", std::process::id()));
+        app.models_start(Some(dir.clone()));
+        assert!(!app.models.saved);
+
+        app.apply_text(Row::Key(0), "test-key");
+
+        assert!(app.models.saved);
+        assert_eq!(
+            models::Models::load(&dir).unwrap(),
+            Some(models::Models::default())
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -222,14 +222,15 @@ class Settings:
     @classmethod
     def from_env(cls, env_file: Path | None = ENV_FILE) -> "Settings":
         """Dev and test seed. PIPELINE_BACKENDS gives the order (first = primary, second =
-        fallback, on_fail auto); OpenRouter counts only with PIPELINE_ALLOW_CLOUD=1 and a key."""
+        fallback, on_fail auto). By default OpenRouter is tried first for the planner
+        only, and requires PIPELINE_ALLOW_CLOUD=1 and a key."""
         if env_file is not None:
             load_env_file(env_file)
         e = os.environ.get
-        order = tuple(dict.fromkeys(_list(e("PIPELINE_BACKENDS"), ("local", "cloud"))))
+        order = tuple(dict.fromkeys(_list(e("PIPELINE_BACKENDS"), ("cloud", "local"))))
         if not order or any(b not in ("local", "cloud") for b in order):
             raise _bad("PIPELINE_BACKENDS must list local and/or cloud")
-        cloud_roles = _list(e("PIPELINE_CLOUD_ROLES"), ROLES)
+        cloud_roles = _list(e("PIPELINE_CLOUD_ROLES"), ("pllm",))
         if any(r not in ROLES for r in cloud_roles):
             raise _bad(f"unknown role(s) in PIPELINE_CLOUD_ROLES: {cloud_roles}")
         key = (e("OPENROUTER_API_KEY") or "").strip()
