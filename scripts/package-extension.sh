@@ -57,7 +57,17 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
   uv sync --locked --no-dev --extra cpu
   PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
   if ! $draft; then
-    INJECTION_MODEL_DIR="$companion/classifier" uv run --no-sync python -m pipeline.injection.download
+    if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then
+      mkdir "$companion/classifier"
+      for asset in config.json model.safetensors tokenizer.json tokenizer_config.json LICENSE NOTICE README.md training_meta.json; do
+        if [[ -f $EF_RELEASE_CLASSIFIER_DIR/$asset ]]; then
+          cp -L -- "$EF_RELEASE_CLASSIFIER_DIR/$asset" "$companion/classifier/"
+        fi
+      done
+      INJECTION_MODEL_DIR="$companion/classifier" uv run --no-sync python -c 'from pipeline.injection.download import model_present; raise SystemExit(0 if model_present() else "Incomplete classifier snapshot")'
+    else
+      INJECTION_MODEL_DIR="$companion/classifier" uv run --no-sync python -m pipeline.injection.download
+    fi
     rm -rf -- "$companion/classifier/.cache"
   fi
 )

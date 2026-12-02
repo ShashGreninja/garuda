@@ -77,7 +77,11 @@ fi
 # branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
 read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
 if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
-  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" \
+  ZKAPI_SOURCE=${ZKAPI_SOURCE_URL:-}
+  if $PACKAGED_BROWSERS && [[ -z $ZKAPI_SOURCE ]]; then
+    ZKAPI_SOURCE=https://github.com/ShashGreninja/EthereumFoundation.git
+  fi
+  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" ZKAPI_SOURCE_URL="$ZKAPI_SOURCE" \
     "$HERE/install-zkapi-clientd.sh" "$REPO" ||
     echo "zkAPI install failed; the rest of setup continues. Rerun policy-engine/scripts/install-zkapi-clientd.sh later." >&2
 fi
