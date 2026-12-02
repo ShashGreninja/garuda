@@ -315,6 +315,10 @@ pub const TOPICS: &[Topic] = &[
                 "ask about stuck payments (off still reports them)",
             ),
             (
+                "tor chain on|off",
+                "chain traffic (RPC, indexer) through Tor (off: policy password)",
+            ),
+            (
                 "speedup limit economy|normal|express",
                 "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
             ),
@@ -413,6 +417,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["tor", "chain", "on" | "off"]
             | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
@@ -719,6 +724,10 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         }
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
+        }
+        // D154: the engine routes its RPC and indexer calls through Tor.
+        ["tor", "chain", on @ ("on" | "off")] => {
+            Reply::Submit(json!({"intent": "preferences", "tor": *on == "on"}))
         }
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
@@ -1686,7 +1695,12 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
-        // D142: how far a speed-up may raise the fee.
+        assert_eq!(
+            interpret("tor chain off", None),
+            Reply::Submit(json!({"intent": "preferences", "tor": false}))
+        );
+        assert!(is_command("tor chain on"));
+        // D139: how far a speed-up may raise the fee.
         assert_eq!(
             interpret("speedup limit express", None),
             Reply::Submit(json!({"intent": "preferences", "speedup_limit": "express"}))

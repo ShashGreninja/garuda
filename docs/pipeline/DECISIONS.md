@@ -383,6 +383,11 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Reason:** the merge of PR #48 into MVP (policy engine D152) added `pipeline-outputs/valid/activity.json`, which the contract tests require the catalog to parse; and since policy engine D137 plain words reach only the pipeline, so without the intent "did rahul pay me?" could not be answered.
 - **Not done:** pipeline D70 and D71's routing and SQL guidance (I54, I55).
 
+### D73. Remote model calls through a Tor proxy from `config.proxy` (`MVP-pr48`) (2026-11-21)
+
+- **Choice:** `Settings.from_config` accepts an optional top-level `proxy`: `socks5h://` to `127.0.0.1`, `localhost` or `[::1]` with a port and nothing else (no user, path, query); anything else is `E_CONFIG`. `core/models.py::_remote` then gives `ChatOpenAI` explicit `httpx.Client` / `httpx.AsyncClient` with that proxy, so no environment variable decides the route; an endpoint on loopback stays direct, and Ollama never uses it. A connect failure through the proxy reads "unreachable through Tor: is tor running? Or turn "Tor · model calls" off in Preferences (F6)" (`ModelGateway._why`). `httpx[socks]` (socksio) is a dependency. Flowtrace notes "Remote calls go through Tor / direct" on each model call, never the address.
+- **Reason:** policy engine D154, the wallet's "Tor · model calls" row. Explicit clients over `ALL_PROXY`: the child's environment is cleared by the wallet anyway, and a per-client proxy keeps the web reader (`trust_env=False`) and local calls unchanged.
+- **Not done:** the web reader still fetches pages directly (INADEQUACIES 35).
 ### D73. Pin validated web addresses and refuse compressed bodies (2026-11-20)
 
 - Each web fetch hop connects to a validated public IP while preserving the original hostname for TLS and HTTP. Connections are not reused between hops.

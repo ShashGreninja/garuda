@@ -288,7 +288,10 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
 }
 
 fn cast(net: &Network, args: &[&str]) -> Result<Output> {
-    let out = Command::new("cast")
+    let mut cmd = Command::new("cast");
+    // Through Tor unless the preference is off or the RPC is on this machine (D154).
+    crate::daemon::tor::apply(&mut cmd, &net.rpc_url);
+    let out = cmd
         .args(args)
         // Every call names the RPC explicitly (cast would otherwise default to localhost),
         // through the env so a keyed URL stays out of argv.
@@ -311,6 +314,9 @@ fn read_failed(out: &Output, what: &str, net: &Network) -> anyhow::Error {
         .or_else(|| non_empty(&out.stderr))
         .unwrap_or_else(|| "no details from cast".to_string());
     let detail = scrub(&detail, &net.rpc_url);
+    if let Some(tor) = crate::daemon::tor::explain(&detail) {
+        return anyhow!("cast {what} failed: {tor}");
+    }
     anyhow!("cast {what} failed ({}): {detail}", out.status)
 }
 

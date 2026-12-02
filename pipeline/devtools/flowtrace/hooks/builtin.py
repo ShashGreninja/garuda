@@ -56,6 +56,8 @@ def invoke_json(orig):
         else:
             emit(stage, "Q-LLM call: the chunk and field list it sees (nothing else)",
                  messages[-1].content if messages else "", "text")
+        # The route only (tor or direct), never the proxy address (D154).
+        emit(stage, "Remote calls go", "through Tor" if getattr(self.settings, "proxy", None) else "direct", "note")
         t0 = time.time()
         try:
             res = orig(self, role, system, messages, schema, masker=masker, cloud_allowed=cloud_allowed)
