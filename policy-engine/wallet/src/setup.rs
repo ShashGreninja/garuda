@@ -21,7 +21,7 @@ pub struct ModelState {
 }
 
 impl ModelState {
-    /// Tests: the local model, as if saved.
+    /// Initial model choices. Startup checks whether the user has saved them.
     pub fn new() -> ModelState {
         ModelState {
             models: Models::default(),
@@ -134,7 +134,6 @@ impl App {
 
     /// Saves the settings (setting a bad file aside first) and sends them to the pipeline.
     pub(crate) fn save_models(&mut self) -> Result<(), String> {
-        self.models.saved = true;
         if let Some(d) = self.models.dir.clone() {
             let f = d.join("models.json");
             if self.models.bad {
@@ -143,6 +142,7 @@ impl App {
             }
             self.models.models.save(&d).map_err(|e| format!("{e:#}"))?;
         }
+        self.models.saved = true;
         self.send_models();
         Ok(())
     }
@@ -220,6 +220,7 @@ mod tests {
                 .any(|(w, t)| *w == Who::Error && t.contains("models.json.bad"))
         );
 
+        crate::models::save_key(&dir, "openrouter", "test-key").unwrap();
         app.save_models().unwrap();
         assert!(!app.models.bad && app.models.ready().is_ok());
         assert_eq!(

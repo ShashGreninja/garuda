@@ -492,3 +492,15 @@ The first agent decision was D71 on the branch and D75 in PR #82. Its current nu
 - **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
 - **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D180), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
 - **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
+
+### D91. OpenRouter plans and Ollama extracts by default (2026-12-02)
+
+- **Choice:** the development environment tries OpenRouter for the planner when cloud use is enabled and a key is set. Ollama is the planner fallback and the default extractor, keeping document extraction local. Explicit backend and role settings still take precedence. The wallet sends its own role configuration (policy engine D182).
+
+### D92. Request USDT pool quotes on Sepolia (`MVP-default-changes`) (2026-12-02)
+
+- Supersedes D85's USDT support statement. The planner preserves the requested symbol and amount and calls `rate` for USDT. The engine decides whether a usable pool quote exists (policy engine D183).
+
+### D93. Pool disagreement details are for display (`MVP-default-changes`) (2026-12-02)
+
+- The engine's `refused` rate response may carry individual pool quotes (policy engine D184). The wallet and extension render them. The planner receives only the existing request outcome label.

@@ -85,7 +85,7 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH and USDC on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an effective rate (fee and price impact included, indicative), 15 s cache for reads; USDT is disabled because its Sepolia pools are mispriced (D143) |
+| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC

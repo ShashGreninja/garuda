@@ -143,7 +143,11 @@ fn stored_models(dir: &std::path::Path) -> Result<Models> {
     }
     let mut models = Models::default();
     match std::fs::read_to_string(dir.join("ollama_model")) {
-        Ok(tag) => models.planner.model = tag.trim().to_owned(),
+        Ok(tag) => {
+            if let Some(extractor) = models.extractor.as_mut() {
+                extractor.model = tag.trim().to_owned();
+            }
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
@@ -837,6 +841,37 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
 #[cfg(test)]
 mod model_settings_tests {
     use super::*;
+
+    // regression: policy engine D182
+    #[test]
+    fn fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor() {
+        let dir =
+            std::env::temp_dir().join(format!("extension-model-defaults-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let get = json!({"type":"model_get"});
+        let defaults = model_settings_in(&dir, &get).unwrap();
+        assert_eq!(defaults["planner"]["provider"], "openrouter");
+        assert_eq!(defaults["extractor"]["provider"], "ollama");
+        assert_eq!(defaults["extractor"]["model"], "qwen2.5:7b-instruct");
+
+        std::fs::write(dir.join("ollama_model"), "custom-ollama:7b\n").unwrap();
+        let models = stored_models(&dir).unwrap();
+        let config = models.to_config(Some(&dir), "medium", &Value::Null);
+        assert_eq!(config["pllm"]["primary"]["endpoint"], "openrouter");
+        assert_eq!(
+            config["pllm"]["primary"]["model"],
+            defaults["planner"]["model"]
+        );
+        assert_eq!(
+            config["qllm"]["primary"],
+            json!({"backend":"local","model":"custom-ollama:7b"})
+        );
+
+        Models::default().save(&dir).unwrap();
+        assert_eq!(model_settings_in(&dir, &get).unwrap(), defaults);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn settings_keep_keys_private_and_validate_roles() {
         let dir = std::env::temp_dir().join(format!("wallet-model-test-{}", std::process::id()));

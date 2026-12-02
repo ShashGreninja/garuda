@@ -60,12 +60,12 @@ The host reads `~/.config/wallet-extension/models.json`, or `$XDG_CONFIG_HOME/wa
 
 ```json
 {
-  "planner": {"provider": "ollama", "model": "qwen2.5:7b-instruct"},
-  "extractor": null
+  "planner": {"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
+  "extractor": {"provider": "ollama", "model": "qwen2.5:7b-instruct"}
 }
 ```
 
-`extractor: null` uses the planner's settings for both. Without the file, the host uses local Ollama with `qwen2.5:7b-instruct`, or the model that `install.sh --local-model <tag>` saved. Put a remote provider's key in `<provider>.key` in the same folder, or in the provider's environment variable, which takes priority. Reopen the side panel after you edit the file.
+Without the file, the host uses the settings above. Use `install.sh --local-model <tag>` to pick a different Ollama model for the extractor. Set `extractor` to `null` to share the planner's settings. Enter the planner's API key in the extension Settings, or put it in `<provider>.key` in the same folder. The provider's environment variable, such as `OPENROUTER_API_KEY`, takes priority. Reopen the side panel after editing the file.
 
 ### 4. Load the extension
 

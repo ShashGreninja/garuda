@@ -8,12 +8,12 @@ The extension host reads `${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension/mod
 
 ```json
 {
-  "planner": {"provider": "ollama", "model": "qwen2.5:7b-instruct"},
+  "planner": {"provider": "openrouter", "model": "meta-llama/llama-3.3-70b-instruct"},
   "extractor": {"provider": "ollama", "model": "qwen2.5:7b-instruct"}
 }
 ```
 
-`extractor: null` uses the Planner settings for both roles. The default is local Ollama with `qwen2.5:7b-instruct`. Provider credentials use the same lookup as the terminal wallet, with provider key files in the extension-specific directory and provider environment variables taking precedence. The extension Settings page can update either role. The host validates these fixed operations, saves the key separately, never returns it, and starts a new pipeline peer on the next turn after a successful change.
+`extractor: null` uses the Planner settings for both roles. Fresh settings use OpenRouter with `meta-llama/llama-3.3-70b-instruct` for the Planner and local Ollama with `qwen2.5:7b-instruct` for the Extractor. The installer's `--local-model` option replaces the default Extractor model until model preferences are saved. Provider credentials use the same lookup as the terminal wallet, with provider key files in the extension-specific directory and provider environment variables taking precedence. The extension Settings page can update either role. The host validates these fixed operations, saves the key separately, never returns it, and starts a new pipeline peer on the next turn after a successful change.
 
 The extension saves onboarding progress, chosen wallet and appearance in profile-local extension storage. Setup offers the existing wallet, network and model, supports skipping and can be restarted from Settings. Resetting extension data starts setup again but does not remove host model configuration or engine wallets. Clearing ordinary website cookies is not an extension-data reset.
 

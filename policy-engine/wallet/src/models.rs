@@ -115,13 +115,25 @@ pub struct Models {
 }
 
 impl Default for Models {
-    /// Before anything is saved: the local model, so nothing leaves the machine.
+    /// Before anything is saved: OpenRouter plans and Ollama reads untrusted content.
     fn default() -> Models {
         Models {
-            planner: Role::of(provider("ollama").expect("ollama")),
-            extractor: None,
+            planner: Role::of(provider("openrouter").expect("openrouter")),
+            extractor: Some(Role::of(provider("ollama").expect("ollama"))),
         }
     }
+}
+
+#[cfg(test)]
+// regression: policy engine D182
+#[test]
+fn fresh_model_config_uses_remote_planner_and_local_extractor() {
+    let config = Models::default().to_config(None, "medium", &Value::Null);
+    assert_eq!(config["pllm"]["primary"]["backend"], "remote");
+    assert_eq!(config["pllm"]["primary"]["endpoint"], "openrouter");
+    assert_eq!(config["qllm"]["primary"]["backend"], "local");
+    assert_eq!(config["qllm"]["primary"]["model"], "qwen2.5:7b-instruct");
+    assert!(config["qllm"]["fallback"].is_null());
 }
 
 /// `$XDG_CONFIG_HOME/wallet`, else `~/.config/wallet`: `models.json` and the key files.

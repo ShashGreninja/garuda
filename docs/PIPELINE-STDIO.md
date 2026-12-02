@@ -97,7 +97,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 | `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
 | `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |
-| defaults | `fallback` null, `on_fail` `off`, `local` `http://127.0.0.1:11434` / 60 s |
+| defaults | Fresh wallet preferences select OpenRouter (`meta-llama/llama-3.3-70b-instruct`) for the planner and Ollama (`qwen2.5:7b-instruct`) for the extractor. The wallet sends `fallback` null, `on_fail` `off`, and `local` `http://127.0.0.1:11434` / 60 s. |
 | remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |

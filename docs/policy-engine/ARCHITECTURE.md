@@ -166,7 +166,7 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
   - a progress handler that stops the query after 2 seconds;
   - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
 - **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), plus what live mandates can still collect, read from the history DB (`Reader::reserved`, D85).
-- **`rate`** (D143) is answered by `rates.rs`: `cast call` against Uniswap V3's QuoterV2 on Sepolia, the most liquid fee tier, refused when another liquid tier is over 5% apart, an exact-integer `effective_rate`, a 15 s cache for reads only. Assets and addresses are pinned in `tokens.rs`; USDT is listed but disabled. Other networks answer `unsupported`.
+- **`rate`** (D143, D183) is answered by `rates.rs`: `cast call` against Uniswap V3's QuoterV2 on Sepolia, the most liquid fee tier, refused when another liquid tier is over 5% apart, an exact-integer `effective_rate`, a 15 s cache for reads only. ETH, USDC and USDT are pinned in `tokens.rs`. Other networks answer `unsupported`.
 - **Not built:** `query recent` with `results: true` is answered `unsupported`.
 - **`directory`** is previewed on a copy of the store (`config::preview`; any failure refuses the whole request), shown as `prompt.confirm`, then saved after the password where needed. Tags go into the history.
 - The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.

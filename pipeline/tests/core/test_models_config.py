@@ -420,6 +420,23 @@ def test_tracing_is_forced_off():
     assert "LANGSMITH_API_KEY" not in os.environ
 
 
+@pytest.mark.regression("pipeline D91")
+def test_from_env_cloud_opt_in_defaults_to_remote_planner_only(monkeypatch):
+    monkeypatch.delenv("PIPELINE_BACKENDS", raising=False)
+    monkeypatch.delenv("PIPELINE_CLOUD_ROLES", raising=False)
+    monkeypatch.setenv("PIPELINE_ALLOW_CLOUD", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+
+    settings = Settings.from_env(env_file=None)
+
+    assert settings.pllm.primary.backend == "remote"
+    assert settings.pllm.primary.endpoint == "openrouter"
+    assert settings.pllm.fallback is not None
+    assert settings.pllm.fallback.backend == "local"
+    assert settings.qllm.primary.backend == "local"
+    assert settings.qllm.fallback is None
+
+
 def test_settings_from_env(monkeypatch):
     for k, v in {"PIPELINE_BACKENDS": "cloud,local", "PIPELINE_ALLOW_CLOUD": "1", "OPENROUTER_API_KEY": " k ",
                  "OPENROUTER_MODEL_QLLM": "q-big", "PIPELINE_CLOUD_ROLES": "qllm", "PLLM_MODEL": "p-small",

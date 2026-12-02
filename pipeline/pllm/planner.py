@@ -79,7 +79,7 @@ class PlannerContext:
     def block(self, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         lines = ["CONTEXT"]
-        lines.append("WALLET CAPABILITIES: rate quotes support ETH and USDC on Sepolia; USDT rates are unsupported. "
+        lines.append("WALLET CAPABILITIES: rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
                      "Payments and payment requests support ETH only; USDC and USDT payments are unsupported. "
                      "A supported rate does not imply that an asset can be paid or sent.")
         if self.engine_note:

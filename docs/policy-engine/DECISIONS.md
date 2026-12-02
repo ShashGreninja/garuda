@@ -1231,3 +1231,16 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **Choice.** `agent::listen` reads each connection on its own thread, at most 8 at once (`MAX_READERS`); more are closed unanswered. `agent::outcome` gives `partial` when some requests that aren't reads were answered `ok` and some weren't, with `agent::summary` ("1 of 2 requests went through…") as the message, and `error` when there is no engine code at all. `agent_end` checks the agent is still connected and, if not, tells the user the agent wasn't told the outcome. Every plan, from a run to a refusal (busy, paused, not allowed, the prompt guard, the pipeline not running), goes into `Agents.record`, shown newest first by `/agent log` (at most 100, in memory, never saved: G7).
 - **Why.** One plan read on the accept thread with a 10 s timeout let a client that said nothing hold up every other agent. `denied` for a partial success invited the agent to retry payments that had gone through. The user had no list of what agents had asked for.
 - **Rejected.** Saving the log to a file (G7; the engine's request log is where a lasting record belongs, policy engine INADEQUACIES 83).
+
+### D182. The planner defaults to OpenRouter and the extractor to Ollama (2026-12-02)
+
+- First-run Preferences select OpenRouter for planning and Ollama for local document extraction. Press Enter on the Planner Provider row or enter the planner API key to save the choices. The browser extension uses the same defaults with its own saved settings. Its installer option --local-model sets the extractor model. Existing model preferences load as saved.
+
+### D183. Fetch USDT pool quotes on Sepolia (`MVP-default-changes`) (2026-12-02)
+
+- Supersedes D143's blanket USDT rejection. The pinned USDT address can be used for rate lookups in either direction. The existing pool selection and 5% disagreement guard apply to it. The default input is 10 USDT.
+- Live QuoterV2 calls for 10 USDC returned about 27,589 to 140,096 USDT across fee tiers. The read can return `refused` for those pools. No payment or swap capability follows from adding the rate lookup.
+
+### D184. Show individual pool quotes when a rate is refused (`MVP-default-changes`) (2026-12-02)
+
+- When Sepolia pools disagree by more than the allowed spread, return each usable pool's fee, output amount and effective rate in the refusal. The terminal wallet and browser extension highlight the refusal and show the pool quotes, including when the refusal is a step in a sequence. The engine still returns `ok: false` and selects no rate.

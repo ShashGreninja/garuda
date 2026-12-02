@@ -461,6 +461,8 @@ mod tests {
     #[test]
     fn the_password_step_sends_nothing_to_the_pipeline() {
         let (mut app, rx, mut engine) = with_fake();
+        app.models.models.planner =
+            crate::models::Role::of(crate::models::provider("ollama").unwrap());
         pump(&mut app, &rx, |a| a.caps().is_some());
         app.engine(ready("x", false, &[]));
         // Fresh install with the pipeline running: onboarding starts by itself.
