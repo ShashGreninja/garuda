@@ -351,9 +351,14 @@ pub fn loopback(url: &str) -> bool {
     matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// The TCP ports the child may connect to under `config`: 443, the local model's port, and
-/// the port of every remote endpoint on this machine (a local OpenAI-compatible server).
+/// The TCP ports the child may connect to under `config`: 443, the local model's port, the
+/// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
+/// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
+/// for inference and only keeps the HTTPS port for web reading.
 pub fn ports(config: &Value) -> Vec<u16> {
+    if config["inference"]["mode"] == "zkapi" {
+        return vec![443];
+    }
     let mut ports = vec![
         443,
         port_of(config["local"]["host"].as_str().unwrap_or(OLLAMA)),
@@ -366,6 +371,9 @@ pub fn ports(config: &Value) -> Vec<u16> {
         if let Some(url) = e["base_url"].as_str().filter(|u| loopback(u)) {
             ports.push(port_of(url));
         }
+    }
+    if let Some(p) = config["proxy"].as_str() {
+        ports.push(port_of(p));
     }
     ports.sort_unstable();
     ports.dedup();
@@ -843,6 +851,14 @@ mod tests {
         assert_eq!(port_of("https://ollama.example/v1"), 443);
         assert_eq!(port_of("http://localhost"), 80);
         assert_eq!(port_of("http://u:p@[::1]:8787/v1"), 8787);
+        assert_eq!(
+            ports(&serde_json::json!({
+                "inference": {"mode": "zkapi", "proxy_socket": "/tmp/zkapi.sock"},
+                "proxy": "socks5h://127.0.0.1:9050",
+                "local": {"host": "http://127.0.0.1:11434"}
+            })),
+            [443]
+        );
         for (url, yes) in [
             ("http://127.0.0.1:11434", true),
             ("http://localhost:8787/v1", true),
@@ -857,6 +873,13 @@ mod tests {
             "openrouter": {"base_url": "https://openrouter.ai/api/v1"},
             "zk": {"base_url": "http://localhost:8787/v1"}}});
         assert_eq!(ports(&c), [443, 8787, 11434]);
+        let mut c = c.clone();
+        c["proxy"] = serde_json::json!("socks5h://127.0.0.1:9050");
+        assert_eq!(
+            ports(&c),
+            [443, 8787, 9050, 11434],
+            "the Tor proxy's port (D185)"
+        );
     }
 
     /// Pipeline I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
