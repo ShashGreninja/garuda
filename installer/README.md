@@ -2,7 +2,7 @@
 
 Garuda is the wallet's installer, a single Go binary that runs in the terminal. It reads the machine and proposes an installation map. The user can change the map, pick the privacy mode, and then install what the manifest lists for that map.
 
-**This build is a demo.** The components aren't fixed yet, so Garuda only runs with `--demo`. That walks the whole flow and changes nothing on the machine. Until real installs land, install with [SETUP.md](../SETUP.md).
+**The built-in manifest is a demo.** Its components are not settled yet, so it uses placeholder URLs and checksums. It runs only with `--demo`, which walks through the whole flow without changing anything. A real install needs a real manifest, passed with `--manifest`. Until one is published, install with [SETUP.md](../SETUP.md).
 
 ## Build and run
 
@@ -11,10 +11,13 @@ You need Go, at the version in `go.mod`.
 ```sh
 cd installer
 CGO_ENABLED=0 go build -o garuda .     # one static binary, runs on Debian and Fedora alike
-./garuda --demo                         # the install flow
+./garuda --demo                         # the install flow, changing nothing
+./garuda --manifest release.json        # a real install: asks sudo, then installs
 ./garuda uninstall --demo               # what an uninstall removes and what it keeps
-./garuda --demo --manifest other.json   # try another component list
+./garuda uninstall                      # removes Garuda, after a yes
 ```
+
+A real install needs root, so Garuda re-runs itself under `sudo` first. The person who ran it becomes the wallet's owner.
 
 Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested model, `r` resets the map to the recommendation, `enter` goes on, `q` quits.
 
@@ -48,17 +51,27 @@ NVIDIA cards use CUDA. If the driver is older than 570, Garuda asks before it fa
 
 Without Landlock, Garuda warns first. The screen's first choice is to quit. Going on without the sandbox takes a deliberate choice.
 
+## What an install does
+
+1. Installs each component in the manifest that matches the map, in the manifest's order. A file is downloaded and kept only if its SHA-256 matches. It is then unpacked into its `dest`, and its `run` command runs. A package goes through `apt-get` or `dnf`. A model is pulled by a private Ollama that Garuda starts and stops again.
+2. Runs the system setup that `policy-engine/scripts/setup-engine-user.sh` performs in setgid mode: the `policy-engine` user and the `pe-clients` group, the engine and its service, `wallet` and `wallet-host` setgid to `pe-clients` with an ACL so only the owner can run them, and `/opt/ef-pipeline` and `/opt/garuda` owned by root.
+3. Sets up the owner's files: the extension's native host for each Chromium-family browser they have, and the privacy mode in `~/.config/wallet/zkapi-mode.json`.
+4. Writes `/opt/garuda/install.json`, the record that uninstall reads.
+5. After the screens close, the policy password is typed in the terminal. Then the engine starts.
+
+The keystore, the network, and the remote model's API key are set on the wallet's first run. If a step fails, Garuda stops and reports the reason, without rolling back. Running the install again is safe, and so is `garuda uninstall`.
+
 ## The manifest
 
 `manifest.demo.json` is built into the binary. Each component is exactly one of these:
 
 | Kind | Fields | Install |
 |---|---|---|
-| A file | `url`, `sha256` | Download, then check the SHA-256 |
+| A file | `url`, `sha256`, then `dest` or `run` (or both) | Download, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.zip`; other files are copied), then run `run` with `{file}` and `{dest}` filled in |
 | A distribution package | `packages.deb`, `packages.rpm` | `apt-get install` or `dnf install` |
 | A model | `model` | `ollama pull` |
 
-`when` picks a component for a map: every key must match. The keys are `torch`, `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). In the demo manifest the URLs, checksums and sizes are placeholders.
+`when` selects a component for a map, and every key must match. The keys are `torch`, `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
 
 When the harness changes, edit the manifest. Garuda's code stays the same.
 
@@ -66,6 +79,7 @@ When the harness changes, edit the manifest. Garuda's code stays the same.
 
 ```sh
 go vet ./... && go test ./...
+./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-Every test file starts with `// tier: unit`. The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192, and its limits are INADEQUACIES 93 and 94.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192 and D193, and its limits are listed as INADEQUACIES 93, 94 and 95.

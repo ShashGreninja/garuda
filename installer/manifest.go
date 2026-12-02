@@ -4,11 +4,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 )
 
 // Component is one thing Garuda installs. Exactly one of URL (a file, checked against SHA256),
-// Packages (the distro's own package, per family) or Model (pulled by Ollama) is set.
+// Packages (the distro's own package, per family) or Model (pulled by Ollama) is set. A file is
+// unpacked into Dest (an archive) or copied there; Run then runs, with {file} and {dest} replaced.
 type Component struct {
 	ID       string            `json:"id"`
 	Name     string            `json:"name"`
@@ -18,14 +20,17 @@ type Component struct {
 	SHA256   string            `json:"sha256,omitempty"`
 	Packages map[string]string `json:"packages,omitempty"` // family -> package names
 	Model    string            `json:"model,omitempty"`
+	Dest     string            `json:"dest,omitempty"`
+	Run      []string          `json:"run,omitempty"`
 	SizeMB   int               `json:"size_mb"`
 	When     map[string]string `json:"when,omitempty"` // every key must match the plan's facts
 }
 
 type Manifest struct {
-	Release    string      `json:"release"`
-	Demo       bool        `json:"demo"`
-	Components []Component `json:"components"`
+	Release     string      `json:"release"`
+	Demo        bool        `json:"demo"`
+	ExtensionID string      `json:"extension_id"` // the Web Store's ID, allowed by the native host
+	Components  []Component `json:"components"`
 }
 
 //go:embed manifest.demo.json
@@ -56,9 +61,15 @@ func LoadManifest(b []byte) (Manifest, error) {
 		if c.URL != "" && !hex64.MatchString(c.SHA256) {
 			return m, fmt.Errorf("manifest: %s has no valid sha256", c.ID)
 		}
+		if c.URL != "" && (c.Dest == "" && len(c.Run) == 0 || c.Dest != "" && !filepath.IsAbs(c.Dest)) {
+			return m, fmt.Errorf("manifest: %s needs an absolute dest, or run", c.ID)
+		}
 		if len(c.Packages) > 0 && (c.Packages["deb"] == "" || c.Packages["rpm"] == "") {
 			return m, fmt.Errorf("manifest: %s needs both deb and rpm package names", c.ID)
 		}
+	}
+	if !m.Demo && !extensionID.MatchString(m.ExtensionID) {
+		return m, fmt.Errorf("manifest: extension_id %q is not a Chrome extension ID", m.ExtensionID)
 	}
 	return m, nil
 }

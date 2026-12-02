@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -118,5 +119,39 @@ func TestOldDriverAsks(t *testing.T) {
 	m = press(m, "enter")
 	if m.screen != scMap || m.plan.Torch != "cpu" {
 		t.Fatal("the first choice keeps CPU torch and opens the map")
+	}
+}
+
+// A real install runs each step once, in order, and stops at the first error with it on screen.
+func TestRealInstallStopsAtTheFirstError(t *testing.T) {
+	m := started(t, sys(16, true))
+	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
+	m = press(m, "enter", "enter") // the map, then enhanced privacy
+	if m.screen != scInstall {
+		t.Fatalf("screen %d, want the install", m.screen)
+	}
+	var ran []int
+	for i := range m.steps {
+		m.steps[i].run = func() error {
+			ran = append(ran, i)
+			if i == 2 {
+				return errors.New("the download's SHA-256 is not the manifest's")
+			}
+			return nil
+		}
+	}
+	cmd := m.runStep()
+	for cmd != nil {
+		next, c := m.Update(cmd())
+		m, cmd = next.(model), c
+	}
+	if len(ran) != 3 || ran[2] != 2 {
+		t.Fatalf("ran steps %v, want 0, 1, 2 and no more", ran)
+	}
+	if m.screen != scDone || m.err == nil || !strings.Contains(m.View(), "The install stopped") {
+		t.Fatalf("screen %d err %v:\n%s", m.screen, m.err, m.View())
+	}
+	if m.inst.Plan.Privacy != "enhanced" {
+		t.Errorf("the installer got privacy %q", m.inst.Plan.Privacy)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 )
 
 func main() {
@@ -36,28 +38,73 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	// The components aren't fixed yet (the harness is still changing), so this build only demos.
-	if !*demo {
-		fail(fmt.Errorf("this is a demo build (%s): run it with --demo; real installs come once the components are fixed", man.Release))
+	// The built-in manifest is a demo: its components aren't fixed yet (the harness is still
+	// changing). A real install needs a real manifest.
+	if man.Demo && !*demo && !uninstall {
+		fail(fmt.Errorf("the built-in manifest (%s) is a demo: run with --demo, or give a real one with --manifest", man.Release))
+	}
+	if !*demo && os.Geteuid() != 0 {
+		elevate()
 	}
 	if uninstall {
-		fmt.Print(uninstallPlan())
+		fmt.Print(uninstallPlan(*demo))
+		if *demo || !confirm("Remove Garuda? [y/N] ") {
+			return
+		}
+		if err := Uninstall(); err != nil {
+			fail(err)
+		}
+		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
 		return
 	}
-	if err := runUI(man, *demo); err != nil {
+	installed, err := runUI(man, *demo)
+	if err != nil {
 		fail(err)
 	}
+	if installed {
+		if err := finish(os.Stdin, os.Stdout); err != nil {
+			fail(err)
+		}
+		fmt.Println("Done. Open a new terminal and run: wallet")
+	}
+}
+
+// elevate runs Garuda again through sudo, which asks for the password itself; SUDO_USER then
+// names the owner.
+func elevate() {
+	self, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	sudo, err := exec.LookPath("sudo")
+	if err != nil {
+		fail(fmt.Errorf("Garuda installs system pieces and needs root, and sudo isn't installed"))
+	}
+	fmt.Fprintln(os.Stderr, "Garuda needs root to install the engine and its service. Asking sudo.")
+	fail(syscall.Exec(sudo, append([]string{"sudo", "--", self}, os.Args[1:]...), os.Environ()))
+}
+
+func confirm(q string) bool {
+	fmt.Print(q)
+	var a string
+	fmt.Scanln(&a)
+	return strings.EqualFold(a, "y")
 }
 
 // uninstallPlan says what `garuda uninstall` removes and what it keeps. Wallet data stays, and so
 // does the policy-engine user that owns it, so a later install can read it again.
-func uninstallPlan() string {
+func uninstallPlan(demo bool) string {
 	var b strings.Builder
-	b.WriteString(wordmark() + "\n" + sChip.Render("DEMO") + sMuted.Render("  nothing on this machine is changed") + "\n\n")
+	b.WriteString(wordmark() + "\n")
+	if demo {
+		b.WriteString(sChip.Render("DEMO") + sMuted.Render("  nothing on this machine is changed") + "\n")
+	}
+	b.WriteString("\n")
 	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
 	b.WriteString(sText.Render("Removes:") + "\n")
 	for _, s := range []string{
-		InstallRoot + " (pipeline, Python, models, Ollama, browser, zkAPI)",
+		InstallRoot + " (Ollama, its models, zkAPI, Tesseract)",
+		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
 		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
 		"the policy-engine service",
 		"the extension's native-host registrations",

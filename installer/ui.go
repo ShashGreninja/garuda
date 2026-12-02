@@ -87,12 +87,15 @@ const (
 type step struct {
 	label, detail string
 	sizeMB        int
+	run           func() error // nil in a demo: the step is simulated
 }
 
 type model struct {
 	demo     bool
 	manifest Manifest
 	owner    string
+	inst     *Installer // nil in a demo
+	err      error      // why a real install stopped
 
 	screen   screen
 	sys      System
@@ -116,6 +119,7 @@ type model struct {
 type detectedMsg System
 type splashDoneMsg struct{}
 type tickMsg struct{}
+type stepDoneMsg struct{ err error }
 
 func newModel(m Manifest, demo bool, owner string) model {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(sAccent))
@@ -149,6 +153,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.afterSplash(), nil
 	case tickMsg:
 		return m.advance()
+	case stepDoneMsg:
+		return m.finishStep(msg.err)
 	case tea.KeyMsg:
 		return m.key(msg.String())
 	}
@@ -241,6 +247,10 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 			m.steps = m.installSteps()
 			for _, s := range m.steps {
 				m.totalMB += float64(s.sizeMB)
+			}
+			if m.inst != nil {
+				m.inst.Plan = m.plan
+				return m, tea.Batch(tick(), m.runStep())
 			}
 			return m, tick()
 		}
@@ -547,15 +557,22 @@ func (m model) viewInstall() string {
 
 func (m model) viewDone() string {
 	var b strings.Builder
+	if m.err != nil {
+		b.WriteString(sTitle.Render("The install stopped") + "\n")
+		b.WriteString(sText.Render(ansi.Truncate(m.err.Error(), installWidth-6, "…")) + "\n\n")
+		b.WriteString(sMuted.Render("Press enter for the whole error.") + "\n")
+		return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("enter quit")
+	}
 	b.WriteString(sTitle.Render("Garuda is installed") + "\n")
 	if m.demo {
 		b.WriteString(sMuted.Render("Demo run: every step above was simulated.") + "\n\n")
 	}
 	b.WriteString(sText.Render("Next:") + "\n")
 	// One Render per line: a multi-line Render pads its first line to the widest one.
+	b.WriteString(sAccent.Render("› ") + sText.Render("After enter, choose the policy password here. Then the engine starts.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("Open a new terminal and run ") + sAccent.Render("wallet") +
-		sText.Render(". Its first run sets the policy") + "\n")
-	b.WriteString(sText.Render("  password, your keystore, the network and the remote model's API key.") + "\n")
+		sText.Render(". Its first run sets your") + "\n")
+	b.WriteString(sText.Render("  keystore, the network and the remote model's API key.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("To remove Garuda: ") + sAccent.Render("garuda uninstall") +
 		sText.Render(" (your wallet data is kept).") + "\n")
@@ -590,20 +607,45 @@ func (m model) installSteps() []step {
 		default:
 			detail = fmt.Sprintf("%.0f MB from %s, then sha256 check", float64(c.SizeMB), c.Source)
 		}
-		out = append(out, step{label: c.Name + " " + c.Version, detail: detail, sizeMB: c.SizeMB})
+		st := step{label: c.Name + " " + c.Version, detail: detail, sizeMB: c.SizeMB}
+		if in := m.inst; in != nil {
+			st.run = func() error { return in.Component(c) }
+		}
+		out = append(out, st)
 	}
-	for _, s := range []string{
-		"Create the policy-engine user and the pe-clients group",
-		"Install the policy-engine service",
-		"Install wallet setgid pe-clients, runnable only by " + m.owner,
-		"Make " + InstallRoot + " root-owned for the sandbox check",
-		"Register the extension's native host for Chrome, Chromium and Brave",
-		"Save the privacy mode: " + m.plan.Privacy,
-		"Start the policy engine",
-	} {
-		out = append(out, step{label: s, sizeMB: 0})
+	for _, s := range setupSteps {
+		st := step{label: s.label}
+		if in := m.inst; in != nil {
+			st.run = func() error { return s.run(in) }
+		}
+		out = append(out, st)
 	}
-	return out
+	st := step{label: "Write the install record", detail: recordPath}
+	if in, sel := m.inst, m.selected(); in != nil {
+		st.run = func() error { return in.saveRecord(sel) }
+	}
+	return append(out, st)
+}
+
+// runStep runs the current step of a real install off the UI's loop.
+func (m model) runStep() tea.Cmd {
+	run := m.steps[m.stepAt].run
+	return func() tea.Msg { return stepDoneMsg{run()} }
+}
+
+// finishStep moves a real install on, or stops it at the first error.
+func (m model) finishStep(err error) (tea.Model, tea.Cmd) {
+	if err != nil {
+		m.err, m.screen = err, scDone
+		return m, nil
+	}
+	m.doneMB += float64(m.steps[m.stepAt].sizeMB)
+	m.stepDone, m.stepAt = 0, m.stepAt+1
+	if m.stepAt >= len(m.steps) {
+		m.screen = scDone
+		return m, nil
+	}
+	return m, m.runStep()
 }
 
 func tick() tea.Cmd {
@@ -613,6 +655,13 @@ func tick() tea.Cmd {
 // advance moves the simulated install on. A step takes about 1 ms per 5 MB, between 0.3 s and 2 s,
 // so the whole demo finishes in under a minute whatever the map picked.
 func (m model) advance() (tea.Model, tea.Cmd) {
+	if m.screen != scInstall {
+		return m, nil
+	}
+	if m.inst != nil { // real: the bar follows the bytes downloaded
+		m.stepDone = min(float64(m.inst.Done.Load())/(1<<20), float64(m.steps[m.stepAt].sizeMB))
+		return m, tick()
+	}
 	if m.stepAt >= len(m.steps) {
 		m.screen = scDone
 		return m, nil
@@ -629,8 +678,20 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 	return m, tick()
 }
 
-func runUI(man Manifest, demo bool) error {
+// runUI runs the flow; installed is true once a real install has done every step.
+func runUI(man Manifest, demo bool) (installed bool, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
-	_, err := tea.NewProgram(newModel(man, demo, owner), tea.WithAltScreen()).Run()
-	return err
+	m := newModel(man, demo, owner)
+	if !demo {
+		m.inst = &Installer{Manifest: man, Owner: owner}
+	}
+	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
+	if err != nil {
+		return false, err
+	}
+	fm := final.(model)
+	if fm.err != nil {
+		return false, fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
+	}
+	return !demo && fm.screen == scDone && fm.stepAt == len(fm.steps), nil
 }

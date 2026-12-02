@@ -112,3 +112,6 @@ jobs:
           go-version-file: installer/go.mod
       - run: go vet ./... && go test ./...
         working-directory: installer
+      # The real install and uninstall, as root in throwaway Debian and Fedora containers.
+      - run: ./container-test.sh
+        working-directory: installer

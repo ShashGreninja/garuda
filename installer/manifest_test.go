@@ -24,17 +24,25 @@ func TestDemoManifestLoads(t *testing.T) {
 func TestManifestRejects(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	for name, body := range map[string]string{
-		"no sha256":    `{"components":[{"id":"x","url":"https://a"}]}`,
-		"short sha256": `{"components":[{"id":"x","url":"https://a","sha256":"abc"}]}`,
-		"two kinds":    `{"components":[{"id":"x","url":"https://a","sha256":"` + sha + `","model":"m"}]}`,
-		"no kind":      `{"components":[{"id":"x"}]}`,
-		"no rpm name":  `{"components":[{"id":"x","packages":{"deb":"p"}}]}`,
-		"repeated id":  `{"components":[{"id":"x","model":"m"},{"id":"x","model":"n"}]}`,
-		"not json":     `{`,
+		"no sha256":            `{"demo":true,"components":[{"id":"x","url":"https://a","dest":"/d"}]}`,
+		"short sha256":         `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"abc","dest":"/d"}]}`,
+		"two kinds":            `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"` + sha + `","dest":"/d","model":"m"}]}`,
+		"no kind":              `{"demo":true,"components":[{"id":"x"}]}`,
+		"no rpm name":          `{"demo":true,"components":[{"id":"x","packages":{"deb":"p"}}]}`,
+		"repeated id":          `{"demo":true,"components":[{"id":"x","model":"m"},{"id":"x","model":"n"}]}`,
+		"a file going nowhere": `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"` + sha + `"}]}`,
+		"a relative dest":      `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"` + sha + `","dest":"opt/x"}]}`,
+		"real, no extension":   `{"components":[{"id":"x","model":"m"}]}`,
+		"real, bad extension":  `{"extension_id":"ABC","components":[{"id":"x","model":"m"}]}`,
+		"not json":             `{`,
 	} {
 		if _, err := LoadManifest([]byte(body)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	ok := `{"extension_id":"abcdefghijklmnopabcdefghijklmnop","components":[{"id":"x","url":"https://a","sha256":"` + sha + `","run":["true"]}]}`
+	if _, err := LoadManifest([]byte(ok)); err != nil {
+		t.Errorf("a real manifest with a run-only file: %v", err)
 	}
 }
 

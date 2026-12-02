@@ -138,5 +138,5 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Garuda installer (machine detection, installation map, privacy mode) | Branch | `installer/` (D192) | Demo only (`--demo`): it detects the machine and recommends a map, but installs nothing yet (INADEQUACIES 93) |
+| Garuda installer (machine detection, installation map, privacy mode, install and uninstall) | Branch | `installer/` (D192, D193) | Installs for real with a real manifest: downloads checked against SHA-256, distro packages, Ollama models, the setgid system setup, the policy password, uninstall. The built-in manifest is a demo (`--demo`) until the components are fixed (INADEQUACIES 93) |
 

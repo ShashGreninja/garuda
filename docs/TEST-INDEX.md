@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 451 | 12 | 2 | — | 40 | 7 | 465 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 881 | 170 | 2 | — | 63 | 19 | 1053 |
+| **all** | 889 | 171 | 2 | — | 65 | 19 | 1062 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 14 | — | — | — | — | — |
+| [IN-GARUDA](#in-garuda) | 22 | 1 | — | — | 2 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1314,20 +1314,29 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| TestContainerInstall | `installer/container_test.go:25` | integration |  | go |  |
 | TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
 | TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
 | TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
 | TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
+| TestUnpackTarGz | `installer/install_test.go:59` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer/install_test.go:87` | unit | policy-engine D192 | go |  |
+| TestUnpackZipAndPlainFile | `installer/install_test.go:110` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer/install_test.go:134` | unit | policy-engine D192 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:173` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:197` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:216` | unit |  | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
-| TestSelect | `installer/manifest_test.go:41` | unit |  | go |  |
+| TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
 | TestRecommendTiers | `installer/plan_test.go:17` | unit |  | go |  |
 | TestRecommendSystemPieces | `installer/plan_test.go:54` | unit |  | go |  |
 | TestFacts | `installer/plan_test.go:67` | unit |  | go |  |
-| TestFlowToDone | `installer/ui_test.go:44` | unit |  | go |  |
-| TestLandlockMissingAsksFirst | `installer/ui_test.go:97` | unit |  | go |  |
-| TestOldDriverAsks | `installer/ui_test.go:113` | unit |  | go |  |
+| TestFlowToDone | `installer/ui_test.go:45` | unit |  | go |  |
+| TestLandlockMissingAsksFirst | `installer/ui_test.go:98` | unit |  | go |  |
+| TestOldDriverAsks | `installer/ui_test.go:114` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:126` | unit |  | go |  |
 
 ### (none)
 
@@ -1385,6 +1394,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:911`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:87`)<br>TestComponentChecksTheHash (`installer/install_test.go:134`) |
 
 ## Live and manual tests
 

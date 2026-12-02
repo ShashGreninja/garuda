@@ -1,0 +1,193 @@
+// tier: integration
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/user"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// TestContainerInstall installs and uninstalls for real, as root, with fake binaries served over
+// HTTP, then checks what setup-engine-user.sh would have left. It changes the system, so it runs
+// only inside a throwaway container: installer/container-test.sh runs it on Debian and Fedora.
+// The distro's package manager installs acl for real (getfacl checks the ACL with it).
+// Not covered: systemd (containers have none) and a real Ollama pull.
+func TestContainerInstall(t *testing.T) {
+	if os.Getenv("GARUDA_CONTAINER") != "1" || os.Geteuid() != 0 {
+		t.Skip("changes the system: run installer/container-test.sh")
+	}
+	must := func(name string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command(name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	// The owner was in pe-clients (dev mode); setgid mode takes them out. bob is anyone else.
+	must("groupadd", "--system", clientsGroup)
+	must("useradd", "-m", "-G", clientsGroup, "alice")
+	must("useradd", "-m", "bob")
+	os.MkdirAll("/home/alice/.config/chromium", 0o700) // alice has used Chromium, not Chrome
+
+	engineFake := `#!/bin/sh
+case "$1" in
+  access-mode) echo "$2" > "$HOME/access-mode" ;;
+  password) read -r pw; printf '{"passwordHash":"%s"}' "$pw" > "$HOME/.config/policy-engine/store.json" ;;
+esac
+`
+	core := tarGz(t,
+		entry{name: "policy-engine", body: engineFake, mode: 0o755},
+		entry{name: "wallet", body: "#!/bin/sh\necho wallet ran\n", mode: 0o755},
+		entry{name: "wallet-host", body: "#!/bin/sh\n", mode: 0o755},
+		entry{name: "policy-engine.service", body: "[Service]\n", mode: 0o644})
+	cast := tarGz(t, entry{name: "cast", body: "#!/bin/sh\n", mode: 0o755})
+	files := map[string][]byte{"/core.tar.gz": core, "/cast.tar.gz": cast}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(files[r.URL.Path]) }))
+	defer srv.Close()
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	man := Manifest{Release: "test", ExtensionID: "abcdefghijklmnopabcdefghijklmnop", Components: []Component{
+		{ID: "core", URL: srv.URL + "/core.tar.gz", SHA256: sum(core), Dest: coreDir},
+		{ID: "cast", URL: srv.URL + "/cast.tar.gz", SHA256: sum(cast), Dest: castDir},
+		{ID: "acl", Packages: map[string]string{"deb": "acl", "rpm": "acl"}},
+	}}
+	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced"}, Family: Detect().Family, Owner: "alice"}
+	for _, c := range man.Components {
+		if err := in.Component(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.MkdirAll(pipelineRoot+"/app", 0o777) // a group- and other-writable tree, to be fixed
+	for _, s := range setupSteps {
+		if err := s.run(in); err != nil {
+			t.Fatalf("%s: %v", s.label, err)
+		}
+	}
+	if err := in.saveRecord(man.Components); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := finish(strings.NewReader("hunter22\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	// The engine: its user, its private home, its password set as itself, setgid access mode.
+	if g := must("id", "-nG", "alice"); strings.Contains(g, clientsGroup) {
+		t.Errorf("alice is still in %s: %s", clientsGroup, g)
+	}
+	uid, _, _ := userIDs(engineUser)
+	for _, p := range []string{engineHome, engineHome + "/.foundry/keystores"} {
+		if st := stat(t, p); st.Mode&0o777 != 0o700 || int(st.Uid) != uid {
+			t.Errorf("%s: mode %o uid %d", p, st.Mode&0o777, st.Uid)
+		}
+	}
+	if b, _ := os.ReadFile(engineHome + "/access-mode"); strings.TrimSpace(string(b)) != "setgid" {
+		t.Errorf("access mode %q", b)
+	}
+	if b, _ := os.ReadFile(engineHome + "/.config/policy-engine/store.json"); !strings.Contains(string(b), "passwordHash") {
+		t.Errorf("no policy password: %q", b)
+	}
+	if st := stat(t, engineHome+"/.config/policy-engine/store.json"); int(st.Uid) != uid {
+		t.Error("the password was set by root, not the engine user")
+	}
+	if st := stat(t, envPath); st.Mode&0o777 != 0o600 {
+		t.Errorf("%s: mode %o", envPath, st.Mode&0o777)
+	}
+
+	// wallet: setgid pe-clients, and only alice may run it.
+	g, _ := user.LookupGroup(clientsGroup)
+	for _, b := range []string{"wallet", "wallet-host"} {
+		st := stat(t, binDir+"/"+b)
+		if st.Mode&0o7777 != 0o2750 || strconv.Itoa(int(st.Gid)) != g.Gid || st.Uid != 0 {
+			t.Errorf("%s: mode %o uid %d gid %d", b, st.Mode&0o7777, st.Uid, st.Gid)
+		}
+	}
+	if acl := must("getfacl", "-p", binDir+"/wallet"); !strings.Contains(acl, "user:alice:r-x") || !strings.Contains(acl, "other::---") {
+		t.Errorf("wallet ACL:\n%s", acl)
+	}
+	if err := asUser("alice", binDir+"/wallet"); err != nil {
+		t.Errorf("alice can't run wallet: %v", err)
+	}
+	if err := asUser("bob", binDir+"/wallet"); err == nil {
+		t.Error("bob can run wallet")
+	}
+
+	// The pipeline tree: root-owned, nothing group- or other-writable.
+	if st := stat(t, pipelineRoot+"/app"); st.Uid != 0 || st.Mode&0o022 != 0 {
+		t.Errorf("%s/app: uid %d mode %o", pipelineRoot, st.Uid, st.Mode&0o777)
+	}
+
+	// alice's files: the native host for Chromium (the browser she has) and the privacy mode.
+	host := "/home/alice/.config/chromium/NativeMessagingHosts/" + hostName + ".json"
+	var reg struct {
+		Path    string   `json:"path"`
+		Origins []string `json:"allowed_origins"`
+	}
+	b, _ := os.ReadFile(host)
+	if json.Unmarshal(b, &reg) != nil || reg.Path != binDir+"/wallet-host" ||
+		len(reg.Origins) != 1 || reg.Origins[0] != "chrome-extension://"+man.ExtensionID+"/" {
+		t.Errorf("native host %s: %s", host, b)
+	}
+	if _, err := os.Stat("/home/alice/.config/google-chrome"); err == nil {
+		t.Error("registered for Chrome, which alice doesn't have")
+	}
+	mode := "/home/alice/.config/wallet/zkapi-mode.json"
+	if b, _ := os.ReadFile(mode); string(b) != `{"enabled":true}` {
+		t.Errorf("privacy mode %q", b)
+	}
+	alice, _ := user.Lookup("alice")
+	for _, p := range []string{host, mode, "/home/alice/.config/wallet"} {
+		if st := stat(t, p); strconv.Itoa(int(st.Uid)) != alice.Uid {
+			t.Errorf("%s belongs to uid %d, not alice", p, st.Uid)
+		}
+	}
+
+	// Uninstall: Garuda's files go, the wallet's data and its owner stay.
+	if err := Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{binDir + "/wallet", binDir + "/policy-engine", binDir + "/cast", unitPath, host, InstallRoot, pipelineRoot} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s is still there", p)
+		}
+	}
+	for _, p := range []string{engineHome + "/.config/policy-engine/store.json", mode} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("uninstall removed %s", p)
+		}
+	}
+	if _, err := user.Lookup(engineUser); err != nil {
+		t.Error("uninstall removed the engine user")
+	}
+}
+
+func stat(t *testing.T, p string) syscall.Stat_t {
+	t.Helper()
+	var st syscall.Stat_t
+	if err := syscall.Stat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func asUser(name, bin string) error {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	cmd := exec.Command(bin)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
+	return cmd.Run()
+}
