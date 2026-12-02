@@ -1,6 +1,6 @@
 """Unit tests for masker.py: what is masked, redacted and restored. Throwaway values only.
 
-    cd tools/mask-proxy/claude && uv run pytest -q
+    cd tools/mask-proxy/claude-tests && uv run --project ../claude pytest -q
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # Claude Code mask proxy (LiteLLM + Presidio)
 
-A local gateway between Claude Code, used as the external harness (`wallet submit`, [AGENT-INBOX](AGENT-INBOX.md)), and Anthropic. It masks wallet and personal data in every request, redacts secrets for good, and restores the masked values in the replies, so Claude can still write a correct plan file without Anthropic seeing the real values. It works with a Claude Pro/Max subscription: Claude Code keeps its own login and the gateway passes it on. Code: `tools/mask-proxy/claude/`. The older mitmproxy addon for Gemini (`tools/mask-proxy/mask_secrets.py`) is unchanged.
+A local gateway between Claude Code, used as the external harness (`wallet submit`, [AGENT-INBOX](AGENT-INBOX.md)), and Anthropic. It masks wallet and personal data in every request, redacts secrets for good, and restores the masked values in the replies, so Claude can still write a correct plan file without Anthropic seeing the real values. It works with a Claude Pro/Max subscription: Claude Code keeps its own login and the gateway passes it on. Code: `tools/mask-proxy/claude/`; tests and test scripts (`try.py`, `demo.py`, `fake_anthropic.py`): `tools/mask-proxy/claude-tests/`. The older mitmproxy addon for Gemini (`tools/mask-proxy/mask_secrets.py`) is unchanged.
 
 Status: **prototype**, tested against a fake Anthropic (`fake_anthropic.py`), not yet against a live subscription session.
 
@@ -15,7 +15,7 @@ Status: **prototype**, tested against a fake Anthropic (`fake_anthropic.py`), no
 | Proof of the last exchanges | `tools/mask-proxy/claude/run.sh proof` (`-n N`, `--all`) |
 | Your own prompts, offline | `tools/mask-proxy/claude/run.sh try` (type prompts), `run.sh try "PROMPT"`, or `run.sh try -` for a whole text on stdin. Shows what Anthropic would get, what was redacted, and the restored reply. Nothing is sent; uses your `words.txt` and a throwaway copy of the table |
 | Demo, no subscription needed | `tools/mask-proxy/claude/run.sh demo`, or `run.sh demo "PROMPT"` to send your own prompt through the full gateway to the fake Anthropic (uses a copy of your `words.txt`) |
-| Tests | `cd tools/mask-proxy/claude && uv run pytest -q` (the `proxy` marker starts the real gateway) |
+| Tests | `cd tools/mask-proxy/claude-tests && uv run --project ../claude pytest -q` (the `integration` tests start the real gateway) |
 
 `run.sh claude` unsets `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, sets `ANTHROPIC_BASE_URL=http://127.0.0.1:4000` and adds `x-litellm-api-key` through `ANTHROPIC_CUSTOM_HEADERS`. Choose "Claude account with subscription" at login. `run.sh proxy` refuses to start while `ANTHROPIC_API_KEY` is set, so requests can't silently bill an API key.
 

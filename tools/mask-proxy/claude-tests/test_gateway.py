@@ -1,7 +1,7 @@
 """Gateway tests: the real LiteLLM gateway (serve.py) in front of fake_anthropic.py, checking
 what would reach Anthropic and what Claude Code gets back; and the proof record.
 
-    cd tools/mask-proxy/claude && uv run pytest -q test_gateway.py
+    cd tools/mask-proxy/claude-tests && uv run --project ../claude pytest -q
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import urllib.request
 
 import pytest
 
-from testdata import ADDR, HERE, KEY
+from testdata import ADDR, CODE, HERE, KEY
 
 # ---- the real gateway in front of a fake Anthropic ---------------------------
 
@@ -39,7 +39,7 @@ def gateway(tmp_path_factory):
                MASK_TABLE=str(tmp / "table.json"), MASK_WORDS=str(tmp / "words.txt"),
                ANTHROPIC_BASE_URL=f"http://127.0.0.1:{up}")
     env.pop("ANTHROPIC_API_KEY", None)
-    proxy = subprocess.Popen([sys.executable, str(HERE / "serve.py")], env=env, cwd=HERE,
+    proxy = subprocess.Popen([sys.executable, str(CODE / "serve.py")], env=env, cwd=CODE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(120):
         try:

@@ -16,10 +16,3 @@ package = false
 [tool.uv.sources]
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
-[tool.pytest.ini_options]
-addopts = "--strict-markers"
-# Tiers as in docs/TESTING.md: exactly one per test.
-markers = [
-  "unit: one module; no child process or network (fakes are fine)",
-  "integration: starts the real gateway or a command as a child process, against fake_anthropic.py",
-]

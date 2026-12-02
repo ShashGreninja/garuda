@@ -70,13 +70,13 @@ case "${1:-}" in
     shift
     cd "$HERE"
     uv sync --quiet
-    exec uv run --quiet python try.py "$@"
+    exec uv run --quiet python "$HERE/../claude-tests/try.py" "$@"
     ;;
   demo)
     shift
     cd "$HERE"
     uv sync --quiet
-    exec uv run --quiet python demo.py "$@"
+    exec uv run --quiet python "$HERE/../claude-tests/demo.py" "$@"
     ;;
   *)
     sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'

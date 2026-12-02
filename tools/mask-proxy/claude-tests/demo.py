@@ -6,8 +6,8 @@ what you sent, what "Anthropic" saw, what it answered, what Claude Code got back
 Everything lives in a temporary folder that is removed afterwards; your own table,
 words.txt and proof log are not touched.
 
-    uv run python demo.py                    # or: run.sh demo
-    uv run python demo.py "your own prompt"  # or: run.sh demo "your own prompt"
+    uv run --project ../claude python demo.py                    # or: run.sh demo
+    uv run --project ../claude python demo.py "your own prompt"  # or: run.sh demo "your own prompt"
 
 With your own prompt, your ~/.mask-proxy/words.txt is used (copied into the temp folder).
 """
@@ -27,7 +27,8 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+CODE = HERE.parent / "claude"  # the gateway code under test
+sys.path.insert(0, str(CODE))
 ADDR = "0x9fA3b1c2d3e4f5061728394a5b6c7d8e9f00c21E"
 KEY = hashlib.sha256(b"demo throwaway key").hexdigest()  # not a real key
 
@@ -55,7 +56,7 @@ def main(argv: list[str]) -> int:
     env.pop("ANTHROPIC_API_KEY", None)
     fake = subprocess.Popen([sys.executable, str(HERE / "fake_anthropic.py"), str(up), str(tmp / "upstream.jsonl")])
     print("starting the gateway (LiteLLM + masking) in front of a fake Anthropic…\n", flush=True)
-    proxy = subprocess.Popen([sys.executable, str(HERE / "serve.py")], env=env, cwd=HERE,
+    proxy = subprocess.Popen([sys.executable, str(CODE / "serve.py")], env=env, cwd=CODE,
                              stderr=subprocess.DEVNULL)
     try:
         for _ in range(120):
@@ -102,7 +103,7 @@ def main(argv: list[str]) -> int:
             print(f"    {label:<20} {value[:44]:<46} {'✘ FOUND' if hit else '✔ not there'}")
 
         print("\n━━ proof log (run.sh proof) ━━\n", flush=True)
-        return subprocess.call([sys.executable, str(HERE / "proof.py"), "--all"], env=env)
+        return subprocess.call([sys.executable, str(CODE / "proof.py"), "--all"], env=env)
     finally:
         proxy.terminate()
         fake.terminate()

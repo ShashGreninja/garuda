@@ -1,8 +1,8 @@
 """Try the masking on your own prompts. Offline: nothing is sent anywhere.
 
-    uv run python try.py                       # type prompts, one per line; Ctrl+D to stop
-    uv run python try.py "pay rahul 0.01 to 0x..."
-    echo "..." | uv run python try.py -        # a whole text (a file, a paste) from stdin
+    uv run --project ../claude python try.py                       # type prompts, one per line; Ctrl+D to stop
+    uv run --project ../claude python try.py "pay rahul 0.01 to 0x..."
+    echo "..." | uv run --project ../claude python try.py -        # a whole text (a file, a paste) from stdin
 
 For each prompt it shows what Anthropic would receive, what was redacted for good, and
 that a reply using the placeholders comes back with your real values. It reads your
@@ -20,7 +20,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+CODE = HERE.parent / "claude"  # the gateway code under test
+sys.path.insert(0, str(CODE))
 
 import proof  # noqa: E402
 from masker import TABLE_PATH, WORDS_PATH, Masker, Table, Words  # noqa: E402
