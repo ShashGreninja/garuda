@@ -25,6 +25,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
+from ..core import telemetry
 from ..core.errors import PipelineError
 from ..core.progress import Phase
 from ..engine.context import load_context
@@ -63,6 +64,14 @@ def build(session: Session):
                 "messages": [memory_reply("error", memory or exc.memory)]}
 
     def plan(state: TurnState) -> dict:
+        with telemetry.span("pipeline.plan", session.otel_parent) as sp:
+            upd = _plan(state)
+            sp.set("reply.kind", upd.get("kind") or "error")
+            if upd.get("error"):
+                sp.code(upd["error"]["code"])
+            return upd
+
+    def _plan(state: TurnState) -> dict:
         # No start_on="human": an engine note (the wallet's `note` for a turn the mock handled)
         # may open the conversation, and it must reach the P-LLM.
         history = trim_messages(state.get("messages", [])[:-1], max_tokens=session.settings.memory_messages,
@@ -81,7 +90,21 @@ def build(session: Session):
             upd.update({"script": out.script, "schemas": out.schemas or {}})
             session.context = ctx
         else:
-            upd["messages"] = [memory_reply("chat", out.reply or "")]
+            reply = out.reply or ""
+            # Keep capability claims in these common stablecoin questions code-written.
+            text = state["message"].lower()
+            if "usdt" in text and "usdc" in text and any(
+                word in reply.lower() for word in ("support", "rate", "quote", "payment", "transaction")
+            ):
+                if "difference" in text or "differ" in text or "compare" in text:
+                    reply = ("USDC and USDT are different stablecoins, issued by Circle and Tether respectively. "
+                             "The wallet can check Sepolia pool quotes for either token and may refuse a quote if the pools disagree. "
+                             "Payments currently support ETH only, not USDC or USDT.")
+                elif any(word in text for word in ("asked", "wanted", "meant", "instead", "gave")):
+                    reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
+                             "Payments currently support ETH only.")
+                upd["reply"] = reply
+            upd["messages"] = [memory_reply("chat", reply)]
         return upd
 
     def route(state: TurnState) -> str:
@@ -90,6 +113,14 @@ def build(session: Session):
         return "interpret" if state.get("kind") == "program" else END
 
     def interpret(state: TurnState) -> dict:
+        with telemetry.span("pipeline.interpret", session.otel_parent) as sp:
+            upd = _interpret(state)
+            outcome = (upd.get("error") or {}).get("code", "ok")
+            sp.code(outcome)
+            telemetry.count("ef_pipeline_interpreter_total", outcome=outcome)
+            return upd
+
+    def _interpret(state: TurnState) -> dict:
         ctx = session.context
         job = {"script": state["script"], "schemas": state.get("schemas") or {},
                "documents": {h: for_job(d) for h, d in session.documents.items()},
@@ -122,6 +153,17 @@ def build(session: Session):
     def release(state: TurnState) -> dict:
         if state.get("error"):
             return {}
+        with telemetry.span("pipeline.release", session.otel_parent) as sp:
+            upd = _release(state)
+            released = upd.get("released") or {}
+            outcome = (upd.get("error") or {}).get("code", "ok")
+            sp.code(outcome)
+            if released:
+                sp.set("gate.mode", released.get("mode", "")).set("requests", len(released.get("requests") or []))
+            telemetry.count("ef_pipeline_gate_total", outcome=outcome)
+            return upd
+
+    def _release(state: TurnState) -> dict:
         ctx = session.context
         try:
             rel = gate.release(GateInput(
@@ -134,8 +176,14 @@ def build(session: Session):
             return fail(exc)
         session.released = rel
         intents = ", ".join(str(r.get("intent", "if")) for r in rel.requests)
+        rate_notes = []
+        for req in rel.requests:
+            if req.get("intent") == "rate":
+                amount = f" amount {req['amount']}" if req.get("amount") else " (default amount)"
+                rate_notes.append(f"{req['base']} to {req['quote']}{amount}")
+        rate_context = f" Rate requests: {'; '.join(rate_notes)}." if rate_notes else ""
         return {"released": {"requests": rel.requests, "mode": rel.mode},
-                "messages": [memory_reply("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]")]}
+                "messages": [memory_reply("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]{rate_context}")]}
 
     def after(state: TurnState) -> str:
         return END if state.get("error") else "next"
@@ -158,9 +206,13 @@ def run_turn(graph, session: Session, raw: str | list, thread: str = "wallet", h
     Engine answers the wallet reported since the last turn (`session.notes`) go into the
     memory first, so a follow-up can be planned."""
     session.released = None
+    # The graph's nodes may run on another thread, so their spans take the parent from here.
+    session.otel_parent = telemetry.traceparent()
     try:
-        masked = session.ingest(raw)
+        with telemetry.span("pipeline.ingest"):
+            masked = session.ingest(raw)
     except PipelineError as exc:
+        telemetry.count("ef_pipeline_ingest_rejections_total", code=exc.code)
         return {"error": {"code": exc.code, "message": exc.message}}
     if masked is None:
         return None

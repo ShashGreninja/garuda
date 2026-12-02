@@ -5,6 +5,8 @@
 //! handles one request at a time; while it waits on a prompt, other requests are refused
 //! with `busy`.
 
+pub mod sql;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,6 +39,44 @@ impl LogFormat {
     pub fn is_rows(&self) -> bool {
         *self == LogFormat::Rows
     }
+}
+
+/// `http(s)://127.0.0.1`, `localhost` or `[::1]`, any port: this machine. The one check both
+/// the engine (the indexer URL) and the wallet (a local model's URL) use before plain HTTP:
+/// the host is the whole authority, so a URL with userinfo (`http://127.0.0.1:9301@evil.example/`,
+/// whose real host is `evil.example`), a longer host (`127.0.0.1.evil.example`) or a port that
+/// isn't digits is not loopback.
+pub fn loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(p) => (h, Some(p)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    port_ok
+        && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
 }
 
 /// Client → engine.
@@ -76,13 +116,26 @@ pub enum ToEngine {
         answer: Answer,
     },
     /// The client's prompt guard refused a prompt, or the model called it an attempt on the
-    /// rules (D138). Not a change the user asks for, so not an intent: the pipeline can never
+    /// rules (D141). Not a change the user asks for, so not an intent: the pipeline can never
     /// send one. No password: a strike only adds warnings. Three in ten minutes flag the
     /// session for 24 hours (`Ready::flagged`); `settings` `unflag` clears it early. `why` is
     /// cut to 200 characters. Answered with `done`, `data: {"flagged": <newly flagged>}`.
     Strike {
         id: String,
         why: String,
+    },
+    /// Asks the user for the policy password on behalf of a wallet action the engine doesn't
+    /// run itself (a zkAPI deposit, withdrawal or return). The engine sends its usual
+    /// `password` prompt with `reason` (prefixed `zkAPI: `) and `details` (the client's own
+    /// lines, built from resolved data), counts wrong tries as any policy password (D90), and
+    /// answers `done` with `data: {"authorized": true}`, or `declined`, `wrong_password`,
+    /// `locked`, `no_password`. Changes nothing else. `reason` is cut to 120 characters,
+    /// `details` to 16 lines of 200.
+    Authorize {
+        id: String,
+        reason: String,
+        #[serde(default)]
+        details: Vec<String>,
     },
 }
 
@@ -135,6 +188,8 @@ pub enum Query {
     /// History rows matching every filter given, newest first (the filters in `log::LogArgs`:
     /// `since` 7d / 2026-06-01, `until` and `month` 2026-06, `status`, `limit` 0 = 20, at most
     /// `MAX_LOG_ROWS`). `format` picks the answer's shape (`LogFormat`).
+    /// `direction`: `in` (money received, chain rows only), `out` (payments) or `all`
+    /// (absent).
     Log {
         #[serde(default)]
         since: Option<String>,
@@ -152,6 +207,8 @@ pub enum Query {
         limit: u32,
         #[serde(default, skip_serializing_if = "LogFormat::is_rows")]
         format: LogFormat,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// One payment by transaction hash, with its attachments' names (never their paths).
     Tx { hash: String },
@@ -250,17 +307,21 @@ pub enum FromEngine {
         /// Whether the daemon asks about stuck payments (D83); off needs the policy password.
         #[serde(default = "on")]
         watchdog: bool,
+        /// Whether chain traffic (RPC, indexer) goes through Tor (D185); off needs the policy
+        /// password.
+        #[serde(default = "on")]
+        tor: bool,
         /// The provider the active network goes through (D92).
         #[serde(default)]
         rpc: String,
         /// Every pinned network with its providers.
         #[serde(default)]
         networks: Vec<NetworkRpcs>,
-        /// Mandates of retired payees on this network the user still has to cancel (D137):
+        /// Mandates of retired payees on this network the user still has to cancel (D140):
         /// the client offers each one's cancel card.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         cancel_due: Vec<DueCancel>,
-        /// Three strikes in ten minutes flagged the session within the last 24 hours (D138).
+        /// Three strikes in ten minutes flagged the session within the last 24 hours (D141).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flagged: bool,
     },
@@ -373,7 +434,11 @@ pub struct Card {
     pub payer_address: String,
     pub balance_eth: String,
     pub payments: Vec<CardPayment>,
+    /// The ETH payments only; tokens are in `tokens`.
     pub total_eth: String,
+    /// Per token paid on this card (D187): its total and the wallet's balance of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<CardToken>,
     /// Most the gas can cost, all payments together.
     pub max_fee_eth: String,
     /// Every active tag, for the user to pick from when changing a payment's tag (D91;
@@ -386,12 +451,25 @@ pub struct Card {
     #[serde(default)]
     pub notes: Vec<String>,
     /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
-    /// mined (one of `SPEEDS`, D136). The user picks it on the card; never the pipeline.
+    /// mined (one of `SPEEDS`, D139). The user picks it on the card; never the pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<String>,
 }
 
-/// A mandate to cancel, from `Ready::cancel_due` (D137).
+/// One token on a card (D187), as exact decimals in the token's units.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardToken {
+    pub asset: String,
+    pub total: String,
+    pub balance: String,
+}
+
+fn eth_symbol() -> String {
+    "ETH".into()
+}
+
+/// A mandate to cancel, from `Ready::cancel_due` (D140).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DueCancel {
@@ -401,7 +479,7 @@ pub struct DueCancel {
     pub payee: String,
 }
 
-/// The speeds a card can offer, slowest first (D136).
+/// The speeds a card can offer, slowest first (D139).
 pub const SPEEDS: [&str; 3] = ["economy", "normal", "express"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -411,6 +489,10 @@ pub struct CardPayment {
     pub payee_address: String,
     /// In the saved payee list.
     pub saved: bool,
+    /// What the payment moves (D187): `ETH` or a token's symbol. `amount_eth`, the caps and
+    /// `week_total_eth` are in this asset, despite their names; gas is always ETH.
+    #[serde(default = "eth_symbol")]
+    pub asset: String,
     pub amount_eth: String,
     pub tx_cap_eth: Option<String>,
     pub weekly_cap_eth: Option<String>,
@@ -445,6 +527,66 @@ pub fn line<T: Serialize>(msg: &T) -> Vec<u8> {
     let mut v = serde_json::to_vec(msg).expect("protocol messages always serialise");
     v.push(b'\n');
     v
+}
+
+/// The client messages that may carry a `trace` (docs/ENGINE-SOCKET.md, "Tracing"). Never
+/// `answer`, which can hold a password, so an answer is always parsed straight from its bytes.
+const TRACED: &[&str] = &["submit", "sequence", "query"];
+
+/// A W3C `traceparent` of version `00`: `00-<32 hex>-<16 hex>-<2 hex>`, lower case.
+pub fn traceparent_ok(t: &str) -> bool {
+    let p: Vec<&str> = t.split('-').collect();
+    let hex = |s: &str, n: usize| {
+        s.len() == n
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    p.len() == 4
+        && p[0] == "00"
+        && hex(p[1], 32)
+        && hex(p[2], 16)
+        && hex(p[3], 2)
+        && p[1].bytes().any(|b| b != b'0')
+        && p[2].bytes().any(|b| b != b'0')
+}
+
+/// `msg` as a line, with `trace` as its top-level `trace` field when it is a valid
+/// `traceparent` and `msg` is a `submit`, `sequence` or `query`; otherwise exactly [`line`].
+/// Only sent while telemetry is on, so a client without it writes what it always wrote.
+pub fn line_traced(msg: &ToEngine, trace: Option<&str>) -> Vec<u8> {
+    let Some(tp) = trace.filter(|t| traceparent_ok(t)) else {
+        return line(msg);
+    };
+    let mut v = serde_json::to_value(msg).expect("protocol messages always serialise");
+    if !v["type"].as_str().is_some_and(|t| TRACED.contains(&t)) {
+        return line(msg);
+    }
+    v["trace"] = Value::String(tp.into());
+    line(&v)
+}
+
+/// A client's line: the message, and its `trace` if it carried a valid one. A line with no
+/// `"trace":` key is parsed straight from its bytes, exactly as [`ToEngine`] always was; one
+/// with it goes through a `Value` so the key can come off first. `trace` on any message but
+/// `submit`, `sequence` or `query` is an unknown field, as before; an invalid value is
+/// ignored, never a reason to refuse the request.
+pub fn parse_client(bytes: &[u8]) -> Result<(ToEngine, Option<String>), serde_json::Error> {
+    let has_key = |k: &[u8]| bytes.windows(k.len()).any(|w| w == k);
+    if !has_key(b"\"trace\":") && !has_key(b"\"trace\" :") {
+        return serde_json::from_slice(bytes).map(|m| (m, None));
+    }
+    let mut v: Value = serde_json::from_slice(bytes)?;
+    let trace = v.as_object_mut().and_then(|o| o.remove("trace"));
+    if trace.is_some() && !v["type"].as_str().is_some_and(|t| TRACED.contains(&t)) {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "unknown field `trace`",
+        ));
+    }
+    let m: ToEngine = serde_json::from_value(v)?;
+    let trace = trace
+        .and_then(|t| t.as_str().map(str::to_string))
+        .filter(|t| traceparent_ok(t));
+    Ok((m, trace))
 }
 
 fn on() -> bool {
@@ -537,5 +679,69 @@ mod tests {
         }))
         .unwrap();
         assert!(line.ends_with('\n') && line.contains(r#""type":"done""#));
+    }
+
+    const TP: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+    #[test]
+    fn a_traced_submit_carries_its_traceparent_and_parses_back() {
+        let m = ToEngine::Submit {
+            id: "w1".into(),
+            request: json!({"intent": "status"}),
+            attachments: vec![],
+        };
+        let l = line_traced(&m, Some(TP));
+        let v: Value = serde_json::from_slice(&l).unwrap();
+        assert_eq!(v["trace"], TP);
+        let (back, trace) = parse_client(&l[..l.len() - 1]).unwrap();
+        assert_eq!((back, trace.as_deref()), (m, Some(TP)));
+    }
+
+    #[test]
+    fn without_a_valid_trace_or_on_an_answer_the_line_is_unchanged() {
+        let q = ToEngine::Query {
+            id: "w2".into(),
+            query: Query::Context,
+        };
+        assert_eq!(line_traced(&q, None), line(&q));
+        assert_eq!(line_traced(&q, Some("00-bad")), line(&q));
+        let a = ToEngine::Answer {
+            id: "w3".into(),
+            re: "p1".into(),
+            answer: Answer::Secret {
+                secret: "pw".into(),
+            },
+        };
+        assert_eq!(line_traced(&a, Some(TP)), line(&a));
+        assert_eq!(
+            parse_client(br#"{"type":"query","id":"w2","query":{"what":"context"}}"#).unwrap(),
+            (q, None)
+        );
+    }
+
+    #[test]
+    fn trace_on_another_message_is_refused_and_a_bad_value_is_ignored() {
+        let answer = format!(
+            r#"{{"type":"answer","id":"c2","re":"p1","answer":{{"kind":"secret","secret":"pw"}},"trace":"{TP}"}}"#
+        );
+        assert!(parse_client(answer.as_bytes()).is_err());
+        let (m, trace) = parse_client(
+            br#"{"type":"submit","id":"c4","request":{},"trace":"not-a-traceparent"}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ToEngine::Submit { .. }) && trace.is_none());
+        // A password that merely contains the word is a string value, never the key.
+        let (m, trace) = parse_client(
+            br#"{"type":"answer","id":"c2","re":"p1","answer":{"kind":"secret","secret":"\"trace\":x"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, ToEngine::Answer { .. }) && trace.is_none());
+        for bad in [
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+            "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        ] {
+            assert!(!traceparent_ok(bad), "{bad}");
+        }
     }
 }

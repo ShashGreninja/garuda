@@ -92,12 +92,12 @@ pub fn filter(args: &LogArgs, reader: &Reader, now: i64) -> Result<Filter> {
     let mut since = args
         .since
         .as_deref()
-        .map(|s| parse_when(reader, s, false, now))
+        .map(|s| parse_when(s, false, now))
         .transpose()?;
     let mut until = args
         .until
         .as_deref()
-        .map(|s| parse_when(reader, s, true, now))
+        .map(|s| parse_when(s, true, now))
         .transpose()?;
 
     if let Some(month) = &args.month {
@@ -164,7 +164,8 @@ fn month_bounds(reader: &Reader, month: &str) -> Result<(i64, i64)> {
 /// `--since`/`--until` accept relative spans (since only) and calendar dates. Calendar
 /// boundaries are interpreted by SQLite in UTC, which is why the client converts an IST
 /// request to a UTC range before it reaches the engine.
-fn parse_when(reader: &Reader, raw: &str, upper: bool, now: i64) -> Result<i64> {
+/// Shared with `activity`'s `since`, so both read a time the same way.
+pub fn parse_when(raw: &str, upper: bool, now: i64) -> Result<i64> {
     let s = raw.trim();
     if let Some(secs) = relative_secs(s) {
         if upper {
@@ -202,10 +203,10 @@ fn parse_when(reader: &Reader, raw: &str, upper: bool, now: i64) -> Result<i64> 
         7 => format!("{s}-01"),
         _ => s.to_string(),
     };
-    reader.epoch(&date, modifier)
+    crate::storage::epoch(&date, modifier)
 }
 
-fn relative_secs(s: &str) -> Option<u64> {
+pub(crate) fn relative_secs(s: &str) -> Option<u64> {
     // The unit is one ASCII letter; slicing a multi-byte last char would panic (BUG-11).
     let (num, unit) = s.split_at_checked(s.len().checked_sub(1)?)?;
     let n: u64 = num.trim().parse().ok()?;
@@ -453,6 +454,7 @@ mod tests {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: std::slice::from_ref(&tags[0]),
+            token: None,
         };
         w.reserve(&new(U256::from(1u64), 100)).unwrap();
         w.reserve(&new(U256::from(2u64), 200)).unwrap();
@@ -462,14 +464,20 @@ mod tests {
     fn relative_and_calendar_bounds() {
         let path = temp_path("bounds");
         populate(&path);
-        let r = Reader::open(&path).unwrap();
         let now = 1_000_000;
-        assert_eq!(parse_when(&r, "7d", false, now).unwrap(), now - 7 * 86400);
-        assert!(parse_when(&r, "7d", true, now).is_err());
-        let june = parse_when(&r, "2026-06", false, now).unwrap();
-        let july = parse_when(&r, "2026-06", true, now).unwrap();
+        assert_eq!(parse_when("7d", false, now).unwrap(), now - 7 * 86400);
+        assert!(parse_when("7d", true, now).is_err());
+        let june = parse_when("2026-06", false, now).unwrap();
+        let july = parse_when("2026-06", true, now).unwrap();
         assert!(july > june);
         assert_eq!(july - june, 30 * 86400, "June has 30 days");
+        // A day the month lacks is refused rather than rolled into the next month.
+        assert!(parse_when("2026-02-31", false, now).is_err());
+        assert!(parse_when("2026-02-31", true, now).is_err());
+        assert_eq!(
+            parse_when("2026-02-28", true, now).unwrap(),
+            parse_when("2026-03-01", false, now).unwrap()
+        );
     }
 
     #[test]
@@ -506,6 +514,7 @@ mod tests {
         );
     }
 
+    // regression: D90 BUG-11
     #[test]
     fn a_non_ascii_date_is_refused_not_a_panic() {
         for s in ["é", "7é", "abcé", "🙂", ""] {
@@ -516,7 +525,7 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 9);
+        assert_eq!(SCHEMA_VERSION, 11);
     }
 
     #[test]

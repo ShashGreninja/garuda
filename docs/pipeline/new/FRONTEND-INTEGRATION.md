@@ -1,6 +1,6 @@
 # Building a front end on the pipeline: documents, web pages, pastes
 
-For whoever builds the face of the system. The front end is the `wallet` TUI (`policy-engine/wallet/`), which starts the pipeline as its child and speaks [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md) to it (D49, D55). `pipeline/serve.py` is the pipeline's side; everything below is what it does with each message, so another front end (the extension bridge later) can speak the same protocol.
+For whoever builds the face of the system. There are two front ends: the `wallet` TUI (`policy-engine/wallet/`) and the browser extension's native host `wallet-host` (`policy-engine/bridge/`, [EXTENSION-CAMEL.md](../../policy-engine/EXTENSION-CAMEL.md)). Both start the pipeline as their child through the same launcher and speak [PIPELINE-STDIO.md](../../PIPELINE-STDIO.md) to it (D49, D55, D81). `pipeline/serve.py` is the pipeline's side; everything below is what it does with each message, so any front end speaks the same protocol. Where a table says "wallet", read either front end; the extension doesn't yet mark pastes (`pasted: true`) or answer `choose`.
 
 ## 1. The one rule
 
@@ -9,7 +9,7 @@ Untrusted content (an attached file, a web page, pasted text) is **checked when 
 ## 2. Running it
 
 ```sh
-uv sync                                   # installs `pipeline` into .venv (editable)
+uv sync --extra cpu                       # installs `pipeline` and CPU-only PyTorch into .venv (editable)
 .venv/bin/python -I -m pipeline.serve     # from any directory; JSON lines on stdin/stdout, logs on stderr
 ```
 
@@ -72,5 +72,5 @@ echo '{"text": "…", "level": "medium", "handle": "$paste1"}' | .venv/bin/pytho
 2. Don't parse URLs yourself: send the text; the pipeline finds them.
 3. Copy attached files into the session dir (`TMPDIR`) and send `attach` with the copy's path and the original name; keep `handle → file` from `attached` and add the bytes to the requests `reply.attach` names.
 4. Draw every `ui` line; show `show` text verbatim; answer every `confirm`, `choose` and `fallback`.
-5. Install once: `uv sync`, `uv run python -m pipeline.injection.download` (classifier model), Tesseract; `hello` says whether documents and web pages can be checked.
+5. Install once: `uv sync --extra cpu` (or `uv sync --extra cuda` for CUDA PyTorch), `uv run python -m pipeline.injection.download` (classifier model), Tesseract; `hello` says whether documents and web pages can be checked.
 6. Tests to copy: `pipeline/tests/serve/test_serve.py` drives the protocol with `tests/fixtures/fake_wallet.py`; `pipeline/tests/flows/test_web_and_paste.py` drives every UI moment with `ScriptedUI`.

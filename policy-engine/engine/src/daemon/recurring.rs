@@ -303,7 +303,7 @@ pub(super) fn send_all(
                 ));
             }
             watch::Waited::Unknown(why) => {
-                // With the watchdog off, why it isn't mined (D139).
+                // With the watchdog off, why it isn't mined (D142).
                 let why = why.map_or_else(String::new, |w| {
                     format!(". The watchdog is off, so you weren't asked: {w}")
                 });
@@ -339,6 +339,7 @@ pub(super) fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes,
+        tokens: Vec::new(),
         speed: None,
     }
 }
@@ -438,12 +439,13 @@ pub fn create(
             .map(|p| Payment {
                 payee: p.payee.clone(),
                 amount_wei: p.amount_wei,
+                asset: crate::types::Asset::Eth,
             })
             .collect(),
         tags: Vec::new(),
     };
     let (mut txs, ens_lines, retiring) = pay::resolve_all(&as_pay, &payer, &store, net)?;
-    // A retiring payee gets no new mandate (D137).
+    // A retiring payee gets no new mandate (D140).
     if let Some(why) = retiring.first() {
         return Err(stop("payee_retiring", why.clone()));
     }
@@ -514,6 +516,7 @@ pub fn create(
             tag_source: "none".into(),
             suggested_tag: None,
             tag_is_new: false,
+            asset: "ETH".into(),
         })
         .collect();
     let record = json!({
@@ -1491,6 +1494,7 @@ mod tests {
         assert_eq!(worst_week(Every::Monthly, 12, 0), 1);
     }
 
+    // regression: D107 BUG-01
     #[test]
     fn the_worst_week_counts_the_cycles_a_run_pays_early() {
         // BUG-01: a daily mandate with align 31 pays 32 cycles in one run, plus the rest of

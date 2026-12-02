@@ -23,7 +23,7 @@ fn of(payer: Option<&str>, col: &str) -> String {
     })
 }
 
-/// Pending this long counts as stuck, as the engine's `pending` marks it (D139).
+/// Pending this long counts as stuck, as the engine's `pending` marks it (D142).
 const STUCK_SECS: u64 = 180;
 
 /// One row: payments and ETH (in gwei) today, in the last 7 days, and in the 7 days before;
@@ -375,7 +375,7 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
             big(format!("{} sent", eth(count(1)))),
             dim(payments(count(0))),
         ];
-        // Shown whether or not the watchdog is on (D139).
+        // Shown whether or not the watchdog is on (D142).
         if count(5) > 0 {
             today.push(Line::from(Span::styled(
                 format!("⚠ {} stuck: /pending", payments(count(5))),

@@ -21,6 +21,7 @@ from .intents import NETWORKS, STATUS_SECTIONS
 #   request_id  a payment request's number: typed by the user, or in a `query context` request label
 #   amount   a number the user typed (unit conversions allowed); else the user confirms it
 #   typed    a value that must appear in the user's own text (urls, hashes, new names)
+#   asset    "ETH", or a token symbol the user typed (USDC, USDT); never chosen by the model (D110)
 #   free     the P-LLM may choose it (enums, dates, tags, sections, SQL)
 # Untrusted policy, for values read from a document by the Q-LLM:
 #   never    refused (E_FLOW_BLOCKED)
@@ -55,13 +56,16 @@ class IntentSpec:
 
 _PAYER = FieldSpec("payer", "payer", "wallet name; leave it out for the default wallet", required=False)
 _TAGS = FieldSpec("tags", "free", "suggested tag per payment (name or None)", required=False, many=True, untrusted="free")
-_ASSETS = FieldSpec("assets", "free", "asset per payment, default all ETH (only ETH is paid today)", required=False, many=True)
+_ASSETS = FieldSpec("assets", "asset", "asset per payment: \"ETH\", \"USDC\" or \"USDT\" (set it for every payment "
+                    "when any is a token); default all ETH. \"20 dollars in usdt\" is amount \"20\" in USDT",
+                    required=False, many=True)
 
 INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
-    IntentSpec("pay", "action", "live", "Send ETH now to one or more payees (one card, one approval).", (
+    IntentSpec("pay", "action", "live", "Send ETH, USDC or USDT now to one or more payees (one card, one approval). "
+               "A token only where CONTEXT assets lists it; gas is always ETH.", (
         _PAYER,
         FieldSpec("payees", "payee", "saved payee names, ENS names the user typed (alice.eth) or <ADDR_n> tokens, at most 100, no repeats", many=True, untrusted="confirm"),
-        FieldSpec("amounts", "amount", "decimal ETH strings like \"0.25\", one per payee", many=True, untrusted="confirm"),
+        FieldSpec("amounts", "amount", "decimal strings like \"0.25\" in each payment's asset (USDC, USDT: at most 6 decimals), one per payee", many=True, untrusted="confirm"),
         _TAGS, _ASSETS,
     ), 'pay(payees=["alice"], amounts=["0.01"], tags=["rent"])', payer=True),
     IntentSpec("recurring", "action", "live", "Set up repeating payments, a schedule per payee.", (
@@ -127,8 +131,9 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
                   required=False),
         FieldSpec("counterparty", "payee", "create: who is asked: a payee name, ENS name or <ADDR_n> token",
                   required=False, untrusted="confirm"),
-        FieldSpec("amount", "amount", "create: decimal ETH string", required=False, untrusted="confirm"),
-        FieldSpec("asset", "free", "create: asset symbol, default ETH", required=False),
+        FieldSpec("amount", "amount", "create: decimal string in the asset", required=False, untrusted="confirm"),
+        FieldSpec("asset", "asset", "create: \"USDC\" or \"USDT\" when the user asks in that token; leave it out for ETH",
+                  required=False),
         FieldSpec("id", "request_id", "mark_paid/cancel only (then nothing else): the request's number from CONTEXT "
                   "payment requests (\"alice #3: ...\" is 3) or one the user typed", required=False),
     ), 'request(counterparty="alice", amount="0.5")', payer=True, payer_field="wallet"),
@@ -162,20 +167,35 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("payee", "payee", "name or <ADDR_n>", required=False),
         FieldSpec("status", "free", "pending, sent, reverted, ...", required=False),
         FieldSpec("limit", "free", "max rows (0 = 20)", required=False),
+        FieldSpec("direction", "free", "\"out\" (payments, spending), \"in\" (money received), \"all\" (default)", required=False),
     ), 'history(since="7d", tags=["rent"])'),
+    IntentSpec("activity", "read", "live", "Transfers the chain saw for the user's wallets (Ephemery only): money "
+               "received, payments sent from another app, transfers missing from history. \"Did X pay me\" is "
+               "direction \"in\" with counterparty X; \"not in my history\" is unsynced=True.", (
+        FieldSpec("wallets", "payer", "the user's wallet names; leave it out for all", required=False, many=True),
+        FieldSpec("direction", "free", "\"in\", \"out\" or \"all\" (default)", required=False),
+        FieldSpec("counterparty", "payee", "the other side: a saved payee or wallet name, or <ADDR_n>", required=False),
+        FieldSpec("unsynced", "free", "bool: only transfers the engine's history lacks", required=False),
+        FieldSpec("since", "free", "7d, 24h, 30m, 2w or YYYY-MM-DD", required=False),
+        FieldSpec("limit", "free", "max rows (default 50, at most 500)", required=False),
+    ), 'activity(direction="in", counterparty="rahul")'),
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "live", "Effective rate (pool fee and price impact included, indicative, testnet) between two assets, ETH and USDC only today.", (
-        FieldSpec("base", "free", "asset symbol: ETH or USDC"), FieldSpec("quote", "free", "asset symbol: ETH or USDC"),
-        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC)", required=False),
+    IntentSpec("rate", "read", "live", "Indicative Sepolia pool quote for ETH, USDC, or USDT, including fee and price impact. The engine may refuse a quote when pools disagree or have no usable liquidity. Never substitute another asset.", (
+        FieldSpec("base", "typed", "asset symbol the user requested"), FieldSpec("quote", "typed", "asset symbol the user requested"),
+        FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC or 10 USDT)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
 )}
 
 # `directory` change objects: field -> kind, checked by the gate like an intent field.
 DIRECTORY_CHANGE_FIELDS: dict[str, dict[str, str]] = {
-    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
-    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount"},
+    "payee_add": {"name": "typed", "address": "payee", "ens": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                  "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount",
+                  "usdt_tx_cap": "amount", "usdt_weekly_cap": "amount"},
+    "payee_set_cap": {"name": "payee", "tx_cap": "amount", "weekly_cap": "amount",
+                      "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount",
+                      "usdt_tx_cap": "amount", "usdt_weekly_cap": "amount"},
     "payee_remove": {"name": "payee"},
     "tag_add": {"name": "free"},
     "tag_link": {"payee": "payee", "tag": "free"},
@@ -241,8 +261,9 @@ SCHEMA_TYPES = {
 }
 
 
-def render(available_only: bool = True) -> str:
-    """The catalog as the P-LLM reads it."""
+def render(available_only: bool = True, *, compact: bool = False) -> str:
+    """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
+    field docs carry values and units (rate's amount is in the base asset) the planner needs."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
@@ -251,11 +272,14 @@ def render(available_only: bool = True) -> str:
             opt = "" if f.required else " (optional)"
             lst = " [list]" if f.many else ""
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
-        out.append(f"    e.g. {s.example}")
+        if not compact:
+            out.append(f"    e.g. {s.example}")
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
+    out.append("  (a cap is set in ETH, USDC and USDT together: tx_cap with usdc_tx_cap and usdt_tx_cap, "
+               "weekly_cap with usdc_weekly_cap and usdt_weekly_cap)")
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():

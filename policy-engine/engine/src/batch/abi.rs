@@ -474,6 +474,10 @@ mod tests {
             ])
             .output()
         else {
+            assert!(
+                std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+                "cast is missing"
+            );
             return;
         };
         assert!(

@@ -1,0 +1,17 @@
+{
+  "intent": "pay",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": [
+    "kabir"
+  ],
+  "amounts": [
+    "20"
+  ],
+  "tags": [
+    "food"
+  ],
+  "assets": [
+    "USDT"
+  ]
+}

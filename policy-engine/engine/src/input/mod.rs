@@ -6,6 +6,8 @@ mod declared;
 mod directory;
 mod pay;
 mod read;
+/// The most rows one `activity` answers; the daemon clamps to it too.
+pub use read::MAX_ACTIVITY;
 mod recurring;
 mod request;
 
@@ -14,7 +16,7 @@ pub use recurring::MAX_ALIGN_DAYS;
 use alloy_primitives::{Address, U256};
 use anyhow::{Context, Result, bail};
 
-use crate::types::{Parsed, PayeeRef, Payment, Request};
+use crate::types::{Asset, Parsed, PayeeRef, Payment, Request};
 
 /// Most payees one file may name (PIPELINE-OUTPUT 2.4 rule 5).
 /// 100 since D50 (was 10, D30): 100 payees fit one batch transaction on osaka and on Sepolia.
@@ -65,7 +67,7 @@ pub fn parse_full(json: &str) -> Result<Parsed> {
         "request" => request::parse(&rest)?,
         "swap" | "mandate" | "deposit" | "tx_control" | "network" | "wallet" | "settings"
         | "preferences" => Request::Declared(declared::parse(&intent, &rest)?),
-        "status" | "history" | "insight" | "rate" => read::parse(&intent, &rest)?,
+        "status" | "history" | "insight" | "rate" | "activity" => read::parse(&intent, &rest)?,
         other => bail!("unknown intent {other:?}"),
     };
     Ok(Parsed {
@@ -133,6 +135,7 @@ pub fn decimal(s: &str) -> Result<String> {
 fn payments(
     payees: &[String],
     amounts: &[String],
+    assets: &[Asset],
     others: &[(&str, usize)],
 ) -> Result<Vec<Payment>> {
     let n = payees.len();
@@ -153,8 +156,13 @@ fn payments(
         if let Some(j) = out.iter().position(|q| q.payee == payee) {
             bail!("payees[{i}] repeats payees[{j}]: a payee may appear only once");
         }
-        let amount_wei = eth(a).with_context(|| format!("amounts[{i}]"))?;
-        out.push(Payment { payee, amount_wei });
+        let asset = assets.get(i).copied().unwrap_or_default();
+        let amount_wei = units(a, asset.decimals()).with_context(|| format!("amounts[{i}]"))?;
+        out.push(Payment {
+            payee,
+            amount_wei,
+            asset,
+        });
     }
     Ok(out)
 }
@@ -172,7 +180,7 @@ fn tags(raw: &[Option<String>]) -> Result<Vec<Option<String>>> {
         .collect()
 }
 
-/// The first asset that isn't ETH, if any: only ETH is paid today.
+/// The first asset that isn't ETH, if any (recurring pays ETH only).
 fn non_eth(raw: &[String]) -> Result<Option<String>> {
     for (i, a) in raw.iter().enumerate() {
         let a = asset(a).with_context(|| format!("assets[{i}]"))?;
@@ -181,6 +189,20 @@ fn non_eth(raw: &[String]) -> Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// Each `assets[i]` as an `Asset` (D187), or `Err(symbol)` for the first one the engine
+/// doesn't know (answered `unsupported`). Shapes are checked first.
+fn known_assets(raw: &[String]) -> Result<std::result::Result<Vec<Asset>, String>> {
+    let mut out = Vec::with_capacity(raw.len());
+    for (i, a) in raw.iter().enumerate() {
+        let a = asset(a).with_context(|| format!("assets[{i}]"))?;
+        match Asset::parse(&a) {
+            Some(x) => out.push(x),
+            None => return Ok(Err(a)),
+        }
+    }
+    Ok(Ok(out))
 }
 
 /// `0x...` is an address and must be valid; anything else is a name. Never falls back.
@@ -243,18 +265,28 @@ pub fn address(s: &str) -> Result<Address> {
     }
 }
 
-const ETHER: u64 = 1_000_000_000_000_000_000;
-
 /// Positive decimal ETH string -> wei. At most 18 decimals, no sign, no exponent.
 pub fn eth(s: &str) -> Result<U256> {
+    units(s, 18)
+}
+
+/// Positive decimal string -> the smallest unit of an asset with `decimals` places (D187):
+/// `units("1.5", 6)` is 1,500,000. No sign, no exponent, at most `decimals` places.
+pub fn units(s: &str, decimals: u8) -> Result<U256> {
     let s = s.trim();
     let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
     let digits = |d: &str| d.chars().all(|c| c.is_ascii_digit());
     if (whole.is_empty() && frac.is_empty()) || !digits(whole) || !digits(frac) {
-        bail!("{s:?} is not a plain ETH amount like 0.25");
+        let what = if decimals == 18 {
+            "ETH amount"
+        } else {
+            "amount"
+        };
+        bail!("{s:?} is not a plain {what} like 0.25");
     }
-    if frac.len() > 18 {
-        bail!("{s:?} has more than 18 decimals");
+    let places = usize::from(decimals);
+    if frac.len() > places {
+        bail!("{s:?} has more than {places} decimals");
     }
     let whole = if whole.is_empty() {
         U256::ZERO
@@ -264,10 +296,10 @@ pub fn eth(s: &str) -> Result<U256> {
     let frac = if frac.is_empty() {
         U256::ZERO
     } else {
-        U256::from_str_radix(&format!("{frac:0<18}"), 10)?
+        U256::from_str_radix(&format!("{frac:0<places$}"), 10)?
     };
     let wei = whole
-        .checked_mul(U256::from(ETHER))
+        .checked_mul(U256::from(10u64).pow(U256::from(decimals)))
         .and_then(|w| w.checked_add(frac))
         .ok_or_else(|| anyhow::anyhow!("{s:?} is too large"))?;
     if wei.is_zero() {
@@ -300,6 +332,8 @@ pub fn fmt_units(wei: U256, decimals: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    const ETHER: u64 = 1_000_000_000_000_000_000;
+
     use super::*;
 
     const LOWER: &str = "0x52908400098527886e0f7030069857d2e4169ee7";
@@ -333,6 +367,7 @@ mod tests {
             "meta-object-value.json" => "a value is a string",
             "swap-bad-exact.json" => "exact",
             "status-unknown-section.json" => "is not one of",
+            "activity-bad-direction.json" => "direction",
             "mandate-revoke-with-ids.json" => "leave out mandates",
             "pay-assets-length.json" => "assets",
             "pay-tags-length.json" => "tags",
@@ -345,6 +380,7 @@ mod tests {
             "preferences-empty.json" => "at least one",
             "tx_control-clear-pending-with-target.json" => "no target",
             "request-bad-amount.json" => "18 decimals",
+            "pay-usdt-decimals.json" => "more than 6 decimals",
             "request-unknown-field.json" => "unknown field",
             "request-missing-wallet.json" => "missing field",
             _ => "",
@@ -537,6 +573,32 @@ mod tests {
         assert_eq!(name(" Bob_2 ").unwrap(), "bob_2");
     }
 
+    /// D187: amounts take the asset's decimals; USDC has 6.
+    #[test]
+    fn usdc_amounts_use_six_decimals() {
+        assert_eq!(units("1.5", 6).unwrap(), U256::from(1_500_000u64));
+        assert_eq!(units("0.000001", 6).unwrap(), U256::from(1u64));
+        let e = units("0.0000001", 6).unwrap_err().to_string();
+        assert!(e.contains("more than 6 decimals"), "{e}");
+        let pay = |assets: &str| {
+            parse(&format!(
+                r#"{{"intent":"pay","requested_at":1,"payer":"savings","payees":["alice","bob"],"amounts":["10","0.5"],"assets":{assets}}}"#
+            ))
+        };
+        let Ok(Request::Pay(p)) = pay(r#"["usdc","ETH"]"#) else {
+            panic!("a USDC and ETH pay parses");
+        };
+        assert_eq!(p.payments[0].asset, Asset::Token(&crate::types::USDC));
+        assert_eq!(p.payments[0].amount_wei, U256::from(10_000_000u64));
+        assert_eq!(p.payments[1].asset, Asset::Eth);
+        assert_eq!(p.payments[1].amount_wei, U256::from(ETHER / 2));
+        // A symbol the engine doesn't pay is still `unsupported`.
+        assert!(matches!(
+            pay(r#"["DAI","ETH"]"#).unwrap(),
+            Request::Declared(crate::types::Declared::Asset { .. })
+        ));
+    }
+
     #[test]
     fn amounts() {
         assert_eq!(eth("0.000000000000000001").unwrap(), U256::from(1u64));
@@ -555,5 +617,18 @@ mod tests {
         }
         assert_eq!(fmt_eth(eth("1.25").unwrap()), "1.25");
         assert_eq!(fmt_eth(eth("3").unwrap()), "3");
+    }
+
+    proptest::proptest! {
+        /// Any wei amount prints as an ETH string that parses back to the same wei, and
+        /// `eth` never panics, whatever it is given.
+        #[test]
+        fn eth_amounts_round_trip(lo in proptest::num::u128::ANY, hi in proptest::num::u128::ANY, s in proptest::prelude::any::<String>()) {
+            let wei = (U256::from(hi) << 128usize) | U256::from(lo);
+            if !wei.is_zero() {
+                proptest::prop_assert_eq!(eth(&fmt_eth(wei)).unwrap(), wei);
+            }
+            let _ = eth(&s);
+        }
     }
 }

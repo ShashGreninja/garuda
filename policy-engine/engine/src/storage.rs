@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,28 +27,36 @@ use rusqlite::types::Value;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, TransactionBehavior, params, params_from_iter,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::input::fmt_units;
 use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 9;
-/// The version `SCHEMA` itself creates; `V4` to `V9` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 11;
+/// The version `SCHEMA` itself creates; `V4` to `V11` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
 const V7_VERSION: i64 = 7;
 const V8_VERSION: i64 = 8;
+const V9_VERSION: i64 = 9;
+const V10_VERSION: i64 = 10;
 /// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
 pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 /// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-pub const POLICY_VERSION: &str = "cedar-1";
+/// `cedar-2`: payments carry an asset and USDC has its own caps (D187).
+/// `cedar-3`: USDT has its own caps too (D188).
+pub const POLICY_VERSION: &str = "cedar-3";
+
+// Several daemon threads can open a fresh history at once. Serialize the version check and
+// migrations within the daemon so they cannot both apply the same ALTER TABLE.
+static MIGRATION_LOCK: Mutex<()> = Mutex::new(());
 
 /// `$XDG_STATE_HOME/policy-engine/policy-engine.db`, falling back to `~/.local/state`.
 pub fn default_path() -> Result<PathBuf> {
@@ -406,6 +415,15 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 ) STRICT;
 "#;
 
+/// v11 (D188): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
+/// otherwise; its `amount_wei` then holds the token's atomic units and its `amount_gwei` is 0,
+/// so no ETH sum counts it. Payments already had
+/// `asset_type`, `token_address`, `token_symbol` and `token_decimals`. It was v10 on the
+/// `MVP-StableCoins_and_otherTokens` branch before MVP's `chain_transfers` took v10.
+const V11: &str = r#"
+ALTER TABLE payment_requests ADD COLUMN asset TEXT;
+"#;
+
 /// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
 fn split_meta() -> String {
     let ids: Vec<String> = crate::query::USER_META.iter().map(u16::to_string).collect();
@@ -414,6 +432,288 @@ fn split_meta() -> String {
         "INSERT INTO request_meta_derived SELECT * FROM request_meta WHERE meta_id NOT IN ({ids});
          DELETE FROM request_meta WHERE meta_id NOT IN ({ids});"
     )
+}
+
+/// v10: transfers into and out of the user's wallets as the chain indexer reported them
+/// (D147), including ones the engine never sent. Nothing here counts toward a cap or is
+/// settled: `transactions` stays the engine's own record. Addresses and hashes are lowercase
+/// `0x` hex; `token_address` and `to_address` are '' for ETH and for a contract creation.
+/// One row per wallet: a transfer between two of the user's wallets is stored for both.
+const V10: &str = r#"
+CREATE TABLE IF NOT EXISTS chain_transfers (
+  chain_id             INTEGER NOT NULL,
+  wallet_name          TEXT NOT NULL,
+  wallet_address       TEXT NOT NULL,
+  direction            TEXT NOT NULL CHECK (direction IN ('in','out','self')),
+  tx_hash              TEXT NOT NULL,
+  from_address         TEXT NOT NULL,
+  to_address           TEXT NOT NULL DEFAULT '',
+  counterparty_address TEXT NOT NULL DEFAULT '',
+  counterparty_name    TEXT,
+  asset                TEXT NOT NULL,
+  token_address        TEXT NOT NULL DEFAULT '',
+  token_decimals       INTEGER,
+  amount_atomic        TEXT NOT NULL,
+  amount_gwei          INTEGER,
+  block_number         INTEGER,
+  block_time           INTEGER,
+  failed               INTEGER NOT NULL DEFAULT 0,
+  source               TEXT NOT NULL DEFAULT 'indexer',
+  fetched_at           INTEGER NOT NULL,
+  UNIQUE (chain_id, wallet_address, tx_hash, token_address, from_address, to_address, amount_atomic)
+) STRICT;
+CREATE INDEX IF NOT EXISTS ix_chain_wallet ON chain_transfers (chain_id, wallet_address, block_number);
+CREATE INDEX IF NOT EXISTS ix_chain_time   ON chain_transfers (chain_id, block_time);
+CREATE INDEX IF NOT EXISTS ix_chain_hash   ON chain_transfers (tx_hash);
+CREATE INDEX IF NOT EXISTS ix_tx_hash_lower ON transactions (lower(tx_hash));
+"#;
+
+/// Every transfer of the user's addresses once (D147): the engine's own payments, and the
+/// chain's transfers the engine didn't send (received, or sent from another app with the
+/// same address). A transfer between two of the user's wallets is its sending side only: the
+/// receiving wallet's chain `in` row is left out when the sender's row (the engine's, or the
+/// chain's `out`) has the same hash, so it is neither counted twice nor read as money
+/// received. `history direction=in` still lists it (D150).
+/// A chain row without a block time has `at` NULL, so no time range counts it (D150). An
+/// engine row that never got past `pending` (or was marked `dropped` or `abandoned`) while the
+/// chain has the payment gives way to the chain row, so a payment the engine lost track of
+/// still counts once. What "how much did I spend" and "how many transactions" read. Created again
+/// on open whenever the stored definition differs, so an older database gets this one.
+const ALL_TRANSFERS: &str = r#"CREATE VIEW all_transfers AS
+SELECT 'engine' AS source, t.chain_id AS chain_id, t.payer_wallet_name AS wallet_name,
+       lower(t.payer_address) AS wallet_address, 'out' AS direction,
+       lower(t.tx_hash) AS tx_hash, lower(t.payee_address) AS counterparty_address,
+       t.payee_name AS counterparty_name,
+       coalesce(t.payee_name, lower(t.payee_address)) AS counterparty,
+       CASE WHEN t.asset_type = 'native' THEN 'ETH' ELSE t.token_symbol END AS asset,
+       t.amount_atomic AS amount_atomic, t.amount_gwei AS amount_gwei,
+       t.occurred_at AS at, t.status AS status,
+       (SELECT g.tag_id FROM transaction_tags g WHERE g.tx_id = t.tx_id
+         ORDER BY g.is_primary DESC, g.tag_id LIMIT 1) AS tag
+  FROM transactions t
+ WHERE t.status IN ('sent','confirmed','reverted')
+    OR NOT EXISTS (SELECT 1 FROM chain_transfers c2 WHERE c2.tx_hash = lower(t.tx_hash)
+                     AND c2.direction <> 'in' AND c2.wallet_address = lower(t.payer_address))
+UNION ALL
+SELECT 'chain', c.chain_id, c.wallet_name, c.wallet_address, c.direction, c.tx_hash,
+       c.counterparty_address, c.counterparty_name,
+       coalesce(c.counterparty_name, nullif(c.counterparty_address, ''), 'a new contract'),
+       c.asset, c.amount_atomic, c.amount_gwei,
+       c.block_time,
+       CASE WHEN c.failed THEN 'reverted' ELSE 'confirmed' END,
+       NULL
+  FROM chain_transfers c
+ WHERE NOT EXISTS (SELECT 1 FROM transactions t2 WHERE lower(t2.tx_hash) = c.tx_hash
+                     AND c.direction <> 'in' AND lower(t2.payer_address) = c.wallet_address
+                     AND t2.status IN ('sent','confirmed','reverted'))
+   AND NOT (c.direction = 'in'
+            AND (EXISTS (SELECT 1 FROM chain_transfers c3 WHERE c3.tx_hash = c.tx_hash
+                           AND c3.chain_id = c.chain_id AND c3.wallet_address = c.from_address)
+                 OR EXISTS (SELECT 1 FROM transactions t3 WHERE lower(t3.tx_hash) = c.tx_hash
+                              AND lower(t3.payer_address) = c.from_address)));
+"#;
+
+/// An earlier sync stored each ETH transfer twice: once from the transaction and once from
+/// its EIP-7708 `Transfer` log (emitted by `0xff…fe`), as an unknown token. The log row
+/// becomes ETH where it is the only copy (a transfer made inside a contract call) and is
+/// dropped where the ETH row exists. Part of the v10 migration, so it runs once: only a
+/// history that synced before the merge (pre-merge v8) can hold such rows. The same history
+/// may hold a token that calls itself ETH stored with asset 'ETH': it becomes 'token'.
+const NATIVE_REPAIR: &str = r#"
+UPDATE OR IGNORE chain_transfers
+   SET token_address = '', asset = 'ETH', token_decimals = NULL,
+       amount_gwei = CASE
+         WHEN length(amount_atomic) <= 9 THEN 0
+         WHEN length(amount_atomic) <= 27
+           THEN CAST(substr(amount_atomic, 1, length(amount_atomic) - 9) AS INTEGER)
+       END
+ WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+DELETE FROM chain_transfers WHERE token_address = '0xfffffffffffffffffffffffffffffffffffffffe';
+UPDATE chain_transfers SET asset = 'token' WHERE token_address <> '' AND upper(asset) = 'ETH';
+"#;
+
+/// How a transfer `from` → `to` touches `wallet`: `out`, `in`, `self`, or None when the
+/// wallet is on neither side (it took part some other way, such as a contract it called).
+pub fn direction_of(wallet: Address, from: Address, to: Option<Address>) -> Option<&'static str> {
+    match (from == wallet, to == Some(wallet)) {
+        (true, true) => Some("self"),
+        (true, false) => Some("out"),
+        (false, true) => Some("in"),
+        (false, false) => None,
+    }
+}
+
+/// The other side of a transfer seen from a wallet: the sender of what it received, else the
+/// receiver (None for a contract creation).
+pub fn counterparty_of(direction: &str, from: Address, to: Option<Address>) -> Option<Address> {
+    if direction == "in" { Some(from) } else { to }
+}
+
+/// One transfer to store in `chain_transfers`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainTransfer {
+    pub wallet_name: String,
+    pub wallet_address: Address,
+    pub direction: &'static str,
+    pub tx_hash: String,
+    pub from: Address,
+    pub to: Option<Address>,
+    /// The other side's saved name (a payee or one of the user's wallets) when stored.
+    pub counterparty_name: Option<String>,
+    /// `None`: ETH.
+    pub token: Option<Address>,
+    pub asset: String,
+    pub token_decimals: Option<u8>,
+    pub amount: U256,
+    pub block: Option<u64>,
+    pub time: Option<u64>,
+    pub failed: bool,
+}
+
+/// A stored chain transfer, with whether the engine's own history has its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChainRow {
+    pub chain_id: u64,
+    pub wallet_name: String,
+    pub wallet_address: String,
+    pub direction: String,
+    pub tx_hash: String,
+    pub from_address: String,
+    pub to_address: String,
+    pub counterparty_address: String,
+    pub asset: String,
+    pub token_address: String,
+    pub token_decimals: Option<i64>,
+    pub amount_atomic: String,
+    pub block_number: Option<i64>,
+    pub block_time: Option<i64>,
+    /// `block_time`, else `fetched_at`, as `YYYY-MM-DD HH:MM:SS` UTC (SQLite's `datetime`).
+    pub time_utc: String,
+    pub failed: bool,
+    pub fetched_at: i64,
+    pub in_history: bool,
+}
+
+/// What `chain_transfers` returns: one chain, some wallets (empty = all), a direction
+/// (`in`, `out` or None), one counterparty, a time range, failed or not, only rows the
+/// history lacks.
+#[derive(Debug, Clone, Default)]
+pub struct ChainFilter {
+    pub chain_id: u64,
+    pub wallets: Vec<Address>,
+    pub direction: Option<String>,
+    pub counterparty: Option<Address>,
+    /// A time range leaves out rows without a block time: when they happened isn't known.
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    /// `Some(true)`: only failed transfers (history's `reverted`); `Some(false)`: only the
+    /// ones that went through (`confirmed`).
+    pub failed: Option<bool>,
+    pub unsynced: bool,
+    pub limit: u32,
+}
+
+/// Whether the engine's own history has chain row `c`: a payment with its hash sent from
+/// the same wallet, that got as far as `sent` (as `all_transfers` reads it: an engine row
+/// stuck at `pending`, `dropped` or `abandoned` gives way to the chain's). The receiving side
+/// of a payment between the user's own wallets is not (D150). `lower(t.tx_hash)` matches
+/// `ix_tx_hash_lower`.
+const IN_HISTORY: &str = "EXISTS (SELECT 1 FROM transactions t WHERE lower(t.tx_hash) = c.tx_hash
+           AND c.direction <> 'in' AND lower(t.payer_address) = c.wallet_address
+           AND t.status IN ('sent','confirmed','reverted'))";
+
+fn hex(a: Address) -> String {
+    format!("{a:#x}")
+}
+
+/// `FROM chain_transfers c WHERE ...` for `f`, and its arguments.
+fn chain_where(f: &ChainFilter) -> (String, Vec<Value>) {
+    let mut sql = String::from(" FROM chain_transfers c WHERE c.chain_id = ?");
+    let mut args = vec![Value::Integer(f.chain_id as i64)];
+    if !f.wallets.is_empty() {
+        sql.push_str(&format!(
+            " AND c.wallet_address IN ({})",
+            vec!["?"; f.wallets.len()].join(",")
+        ));
+        args.extend(f.wallets.iter().map(|w| Value::Text(hex(*w))));
+    }
+    match f.direction.as_deref() {
+        Some("in") => sql.push_str(" AND c.direction = 'in'"),
+        Some("out") => sql.push_str(" AND c.direction = 'out'"),
+        _ => {}
+    }
+    if let Some(c) = f.counterparty {
+        sql.push_str(" AND c.counterparty_address = ?");
+        args.push(Value::Text(hex(c)));
+    }
+    if let Some(s) = f.since {
+        sql.push_str(" AND c.block_time >= ?");
+        args.push(Value::Integer(s));
+    }
+    if let Some(u) = f.until {
+        sql.push_str(" AND c.block_time < ?");
+        args.push(Value::Integer(u));
+    }
+    if let Some(failed) = f.failed {
+        sql.push_str(" AND c.failed = ?");
+        args.push(Value::Integer(i64::from(failed)));
+    }
+    if f.unsynced {
+        sql.push_str(&format!(" AND NOT {IN_HISTORY}"));
+    }
+    (sql, args)
+}
+
+/// How many stored chain transfers match `f` (its `limit` is ignored).
+fn chain_count(conn: &Connection, f: &ChainFilter) -> Result<u64> {
+    let (from, args) = chain_where(f);
+    let n: i64 = conn.query_row(
+        &format!("SELECT count(*){from}"),
+        params_from_iter(args),
+        |r| r.get(0),
+    )?;
+    Ok(n as u64)
+}
+
+fn chain_rows(conn: &Connection, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+    let (from, mut args) = chain_where(f);
+    let mut sql = format!(
+        "SELECT c.*, {IN_HISTORY} AS in_history,
+                datetime(coalesce(c.block_time, c.fetched_at), 'unixepoch') AS time_utc{from}"
+    );
+    sql.push_str(
+        " ORDER BY COALESCE(c.block_number, 0) DESC, COALESCE(c.block_time, c.fetched_at) DESC,
+                   c.tx_hash LIMIT ?",
+    );
+    args.push(Value::Integer(i64::from(if f.limit == 0 {
+        50
+    } else {
+        f.limit
+    })));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(args), |r| {
+        Ok(ChainRow {
+            chain_id: r.get::<_, i64>("chain_id")? as u64,
+            wallet_name: clean(r.get("wallet_name")?),
+            wallet_address: clean(r.get("wallet_address")?),
+            direction: clean(r.get("direction")?),
+            tx_hash: clean(r.get("tx_hash")?),
+            from_address: clean(r.get("from_address")?),
+            to_address: clean(r.get("to_address")?),
+            counterparty_address: clean(r.get("counterparty_address")?),
+            asset: clean(r.get("asset")?),
+            token_address: clean(r.get("token_address")?),
+            token_decimals: r.get("token_decimals")?,
+            amount_atomic: clean(r.get("amount_atomic")?),
+            block_number: r.get("block_number")?,
+            block_time: r.get("block_time")?,
+            time_utc: r.get("time_utc")?,
+            failed: r.get::<_, i64>("failed")? != 0,
+            fetched_at: r.get("fetched_at")?,
+            in_history: r.get::<_, i64>("in_history")? != 0,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
 }
 
 /// A mandate as the engine logs it. Addresses are lowercase `0x` hex.
@@ -498,7 +798,10 @@ pub struct NewPaymentRequest<'a> {
     pub to_address: Address,
     pub counterparty_name: Option<&'a str>,
     pub counterparty_address: Address,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: U256,
+    /// A token symbol (`USDT`), `None` for ETH (D188).
+    pub asset: Option<&'a str>,
     pub uri: &'a str,
 }
 
@@ -510,7 +813,10 @@ pub struct PaymentRequestRow {
     pub to_address: String,
     pub counterparty_name: Option<String>,
     pub counterparty_address: String,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: String,
+    /// A token symbol (`USDT`), `None` for ETH.
+    pub asset: Option<String>,
     pub uri: String,
     pub status: String,
     pub created_at: i64,
@@ -544,11 +850,15 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
+    /// A token payment's `(symbol, contract, decimals)` (D187); `None` for ETH. The row is
+    /// then `erc20`, `amount_atomic` is in the token's smallest unit, and `amount_gwei` is
+    /// left NULL so no ETH sum ever counts it.
+    pub token: Option<(&'a str, Address, u8)>,
 }
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
 /// free of float maths.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxRow {
     pub tx_id: String,
@@ -613,7 +923,10 @@ pub struct PendingTx {
     pub payer_address: String,
     pub payee_address: String,
     pub payee_name: Option<String>,
+    /// Wei, or `token_symbol`'s atomic units.
     pub amount_wei: String,
+    /// The token paid (D188), `None` for ETH.
+    pub token_symbol: Option<String>,
 }
 
 /// A broadcast transaction: `(tx_hash, kind, signed raw)`.
@@ -687,6 +1000,28 @@ fn lock_down(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn has_table(conn: &Connection, name: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2",
+            params![table, column],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
 fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, flags)
         .with_context(|| format!("opening {}", path.display()))?;
@@ -750,6 +1085,9 @@ fn migrate_v2(conn: &Connection) -> Result<()> {
 impl Writer {
     /// Creates the directory and the database on first use, then runs the schema migration.
     pub fn open(path: &Path) -> Result<Writer> {
+        let _migration = MIGRATION_LOCK
+            .lock()
+            .map_err(|_| anyhow!("history migration lock poisoned"))?;
         ensure_parent(path)?;
         // Create the file with 0600 ourselves: SQLite would honour the umask (usually 022).
         OpenOptions::new()
@@ -781,7 +1119,8 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION
+            | V10_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -816,24 +1155,163 @@ impl Writer {
             ))
             .context("migrating the history to schema v7")?;
         }
-        if v < V8_VERSION {
+        // A history from `policy-engine-daemon-inbound` before it merged its base is v8 with
+        // `chain_transfers` (now v10) and without the base's v8 tables. V8 only creates tables
+        // and indexes IF NOT EXISTS, so running it again on such a history is safe.
+        if v < V8_VERSION || (v == V8_VERSION && !has_table(&conn, "receipts")?) {
             conn.execute_batch(&format!(
                 "BEGIN IMMEDIATE; {V8} PRAGMA user_version = {V8_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v8")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V9_VERSION {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V9} {} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;",
+                "BEGIN IMMEDIATE; {V9} {} PRAGMA user_version = {V9_VERSION}; COMMIT;",
                 split_meta()
             ))
             .context("migrating the history to schema v9")?;
+        }
+        // A history from `MVP-StableCoins_and_otherTokens` before it merged MVP is v10 with
+        // `payment_requests.asset` and without `chain_transfers`. V10 only creates tables and
+        // indexes IF NOT EXISTS, and NATIVE_REPAIR has nothing to repair in a new table.
+        if v < V10_VERSION || (v == V10_VERSION && !has_table(&conn, "chain_transfers")?) {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V10} {NATIVE_REPAIR} PRAGMA user_version = {V10_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v10")?;
+        }
+        if v < SCHEMA_VERSION {
+            let add = if has_column(&conn, "payment_requests", "asset")? {
+                ""
+            } else {
+                V11
+            };
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {add} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v11")?;
+        }
+        let view: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'all_transfers'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if view.as_deref() != Some(ALL_TRANSFERS.trim().trim_end_matches(';')) {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; DROP VIEW IF EXISTS all_transfers; {ALL_TRANSFERS} COMMIT;"
+            ))
+            .context("creating the all_transfers view")?;
         }
         lock_down(path)?;
         Ok(Writer {
             conn,
             path: path.to_path_buf(),
         })
+    }
+
+    /// Stores `rows` for `wallet` in one transaction. With `range` `(from, to)`, the stored
+    /// rows from block `from` on (through `to`, when the fetch stopped before the head) are
+    /// replaced first: a reorg that dropped or moved a transfer there leaves nothing stale
+    /// behind. Without it, `rows` are only added: the fetch didn't cover a known range.
+    pub fn replace_chain_transfers(
+        &mut self,
+        chain_id: u64,
+        wallet: Address,
+        range: Option<(u64, Option<u64>)>,
+        rows: &[ChainTransfer],
+    ) -> Result<usize> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some((from, to)) = range {
+            tx.execute(
+                "DELETE FROM chain_transfers WHERE chain_id = ?1 AND wallet_address = ?2
+                   AND block_number >= ?3 AND (?4 IS NULL OR block_number <= ?4)",
+                params![
+                    chain_id as i64,
+                    hex(wallet),
+                    from as i64,
+                    to.map(|t| t as i64)
+                ],
+            )?;
+        }
+        let now = crate::store::now() as i64;
+        let mut n = 0;
+        {
+            let mut ins = tx.prepare(
+                "INSERT OR REPLACE INTO chain_transfers (chain_id, wallet_name, wallet_address,
+                   direction, tx_hash, from_address, to_address, counterparty_address, asset,
+                   token_address, token_decimals, amount_atomic, amount_gwei, block_number,
+                   block_time, failed, fetched_at, counterparty_name)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+            )?;
+            for r in rows {
+                let other = counterparty_of(r.direction, r.from, r.to);
+                let gwei = (r.token.is_none())
+                    .then(|| i64::try_from(r.amount / U256::from(1_000_000_000u64)).ok())
+                    .flatten();
+                n += ins.execute(params![
+                    chain_id as i64,
+                    r.wallet_name,
+                    hex(r.wallet_address),
+                    r.direction,
+                    r.tx_hash.to_ascii_lowercase(),
+                    hex(r.from),
+                    r.to.map(hex).unwrap_or_default(),
+                    other.map(hex).unwrap_or_default(),
+                    r.asset,
+                    r.token.map(hex).unwrap_or_default(),
+                    r.token_decimals.map(i64::from),
+                    r.amount.to_string(),
+                    gwei,
+                    r.block.map(|b| b as i64),
+                    r.time.map(|t| t as i64),
+                    r.failed as i64,
+                    now,
+                    r.counterparty_name,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Sets every stored chain transfer's `counterparty_name` from `names` (the first name
+    /// for an address wins), and clears it where the address has none any more, so a payee
+    /// saved, renamed or removed after the transfer was synced reads right in `all_transfers`.
+    /// Only rows that differ are written.
+    pub fn name_chain_counterparties(&mut self, names: &[(Address, String)]) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let names: Vec<(String, &str)> = (names.iter())
+            .filter(|(a, _)| seen.insert(*a))
+            .map(|(a, n)| (hex(*a), n.as_str()))
+            .collect();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (a, n) in &names {
+            tx.execute(
+                "UPDATE chain_transfers SET counterparty_name = ?1
+                  WHERE counterparty_address = ?2 AND counterparty_name IS NOT ?1",
+                params![n, a],
+            )?;
+        }
+        let known = vec!["?"; names.len()].join(",");
+        tx.execute(
+            &format!(
+                "UPDATE chain_transfers SET counterparty_name = NULL
+                  WHERE counterparty_name IS NOT NULL AND counterparty_address NOT IN ({known})"
+            ),
+            rusqlite::params_from_iter(names.iter().map(|(a, _)| a)),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+        chain_rows(&self.conn, f)
     }
 
     /// Records a pending row before broadcast. Returns the internal tx id.
@@ -876,16 +1354,18 @@ impl Writer {
                asset_type, amount_atomic, amount_gwei,
                occurred_at, created_at, overridden, breaches,
                tx_cap_wei, weekly_cap_wei, week_total_before_wei,
-               policy_version, approval_decision, approver
+               policy_version, approval_decision, approver,
+               token_address, token_symbol, token_decimals
              ) VALUES (
                ?1, ?2, ?3, ?4,
                ?5, ?6, 0, 'pending',
                ?7, ?8, ?9, ?10,
                ?11, ?12, ?13,
-               'native', ?14, ?15,
+               ?25, ?14, ?15,
                ?16, ?17, ?18, ?19,
                ?20, ?21, ?22,
-               ?23, 'confirmed', ?24
+               ?23, 'confirmed', ?24,
+               ?26, ?27, ?28
              )",
             params![
                 id,
@@ -912,6 +1392,14 @@ impl Writer {
                 week_before,
                 tx.policy_version,
                 tx.approver,
+                if tx.token.is_some() {
+                    "erc20"
+                } else {
+                    "native"
+                },
+                tx.token.map(|t| format!("{:#x}", t.1)),
+                tx.token.map(|t| t.0),
+                tx.token.map(|t| i64::from(t.2)),
             ],
         )?;
 
@@ -962,18 +1450,19 @@ impl Writer {
         (gas_limit, max_fee_wei): (Option<u64>, Option<U256>),
         status: &str,
     ) -> Result<()> {
-        let amount: String = self.conn.query_row(
-            "SELECT amount_atomic FROM transactions WHERE tx_id = ?1",
+        let (amount, asset): (String, String) = self.conn.query_row(
+            "SELECT amount_atomic, asset_type FROM transactions WHERE tx_id = ?1",
             params![tx_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let amount = U256::from_str_radix(&amount, 10)?;
 
         let gas_price = receipt.gas_price_wei.or(max_fee_wei);
         let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
-        // A reverted transfer moved no value, so its only cost is gas.
+        // A reverted transfer moved no value, so its only cost is gas; so is a token
+        // payment's ETH cost (`total_cost_wei` is in wei, D188).
         let total = gas_cost.map(|c| {
-            if receipt.success {
+            if receipt.success && asset == "native" {
                 amount.saturating_add(c)
             } else {
                 c
@@ -1134,7 +1623,8 @@ impl Writer {
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic
+            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic,
+                    token_symbol
              FROM transactions
              WHERE status = 'pending' AND tx_hash IS NOT NULL
                AND chain_id = ?1 AND created_at < ?2
@@ -1149,6 +1639,7 @@ impl Writer {
                 payee_address: r.get(4)?,
                 payee_name: r.get(5)?,
                 amount_wei: r.get(6)?,
+                token_symbol: clean_opt(r.get(7)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1293,8 +1784,8 @@ impl Writer {
         self.conn.execute(
             "INSERT INTO payment_requests
                (run_id, chain_id, wallet_name, to_address, counterparty_name,
-                counterparty_address, amount_wei, amount_gwei, uri, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                counterparty_address, amount_wei, amount_gwei, uri, created_at, asset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 r.run_id,
                 r.chain_id as i64,
@@ -1303,9 +1794,15 @@ impl Writer {
                 r.counterparty_name,
                 format!("{:#x}", r.counterparty_address),
                 r.amount_wei.to_string(),
-                crate::caps::amount_gwei(r.amount_wei)?,
+                // gwei is an ETH unit: a token request stores 0 there (the column is NOT NULL).
+                if r.asset.is_none() {
+                    crate::caps::amount_gwei(r.amount_wei)?
+                } else {
+                    0
+                },
                 r.uri,
-                crate::store::now() as i64
+                crate::store::now() as i64,
+                r.asset
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -1667,7 +2164,7 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
-    /// How many cycles of a mandate were collected or paid (D137).
+    /// How many cycles of a mandate were collected or paid (D140).
     pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 \
@@ -1880,7 +2377,10 @@ impl Reader {
             row.memo = clean_opt(row.memo);
             row.mandate = clean_opt(row.mandate);
             row.amount_display =
-                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals).replace(
+                    " TOKEN",
+                    &format!(" {}", row.token_symbol.as_deref().unwrap_or("")),
+                );
             row.summary = crate::log::summary(
                 &row.status,
                 &row.amount_display,
@@ -1914,6 +2414,25 @@ impl Reader {
 
     pub fn reserved(&self, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
         reserved(&self.conn, chain_id, payee, now)
+    }
+
+    pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
+        chain_rows(&self.conn, f)
+    }
+
+    pub fn count_chain_transfers(&self, f: &ChainFilter) -> Result<u64> {
+        chain_count(&self.conn, f)
+    }
+
+    pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
+        Ok(self
+            .query(&Filter {
+                tx_hash: Some(hash.to_string()),
+                limit: 1,
+                ..Default::default()
+            })?
+            .into_iter()
+            .next())
     }
 
     pub fn attachments(&self, tx_id: &str) -> Result<Vec<AttachmentRow>> {
@@ -2013,20 +2532,39 @@ impl Reader {
 
     /// Let SQLite parse a date so the CLI does not carry its own calendar code.
     pub fn epoch(&self, date: &str, modifier: Option<&str>) -> Result<i64> {
-        let text: Option<String> = match modifier {
-            Some(m) => {
-                let mut stmt = self.conn.prepare("SELECT strftime('%s', ?1, ?2)")?;
-                stmt.query_row(params![date, m], |r| r.get(0))?
-            }
-            None => {
-                let mut stmt = self.conn.prepare("SELECT strftime('%s', ?1)")?;
-                stmt.query_row(params![date], |r| r.get(0))?
-            }
-        };
-        let text = text.ok_or_else(|| anyhow!("{date:?} is not a date"))?;
-        text.parse()
-            .with_context(|| format!("SQLite returned {text:?} for {date:?}"))
+        epoch_on(&self.conn, date, modifier)
     }
+}
+
+/// Unix seconds of the UTC date `YYYY-MM-DD`, moved by an SQLite `modifier` (`+1 day`), as
+/// SQLite reads it. A date that doesn't exist (`2026-02-31`, which SQLite would read as 3
+/// March) is refused.
+fn epoch_on(conn: &Connection, date: &str, modifier: Option<&str>) -> Result<i64> {
+    let (text, normal): (Option<String>, Option<String>) = conn.query_row(
+        "SELECT strftime('%s', ?1, coalesce(?2, '+0 days')), date(?1)",
+        params![date, modifier],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if normal.as_deref() != Some(date) {
+        bail!("{date:?} is not a date");
+    }
+    let text = text.ok_or_else(|| anyhow!("{date:?} is not a date"))?;
+    text.parse()
+        .with_context(|| format!("SQLite returned {text:?} for {date:?}"))
+}
+
+/// [`Reader::epoch`] without a history: an in-memory SQLite reads the date the same way.
+pub fn epoch(date: &str, modifier: Option<&str>) -> Result<i64> {
+    epoch_on(&Connection::open_in_memory()?, date, modifier)
+}
+
+/// `t` as `YYYY-MM-DD HH:MM:SS` UTC, as SQLite's `datetime(t, 'unixepoch')` writes it.
+pub fn utc(t: i64) -> Result<String> {
+    Ok(Connection::open_in_memory()?.query_row(
+        "SELECT datetime(?1, 'unixepoch')",
+        params![t],
+        |r| r.get(0),
+    )?)
 }
 
 fn meta_like(conn: &Connection, prefix: &str) -> Result<Vec<(String, String)>> {
@@ -2046,7 +2584,7 @@ fn payment_requests(
 ) -> Result<Vec<PaymentRequestRow>> {
     let mut stmt = conn.prepare(
         "SELECT request_id, wallet_name, to_address, counterparty_name, counterparty_address,
-                amount_wei, uri, status, created_at, settled_at
+                amount_wei, uri, status, created_at, settled_at, asset
          FROM payment_requests WHERE chain_id = ?1 AND (?2 IS NULL OR status = ?2)
          ORDER BY request_id DESC",
     )?;
@@ -2063,6 +2601,7 @@ fn payment_requests(
                 status: r.get(7)?,
                 created_at: r.get(8)?,
                 settled_at: r.get(9)?,
+                asset: clean_opt(r.get(10)?),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2162,30 +2701,42 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
             _ => return amount.to_string(),
         },
     };
-    let symbol = if asset == "native" { "ETH" } else { "" };
+    // A token row is named by its symbol, filled in by the caller (D187).
+    let symbol = if asset == "native" { "ETH" } else { "TOKEN" };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
 }
 
 #[cfg(test)]
-impl Reader {
-    pub fn by_hash(&self, hash: &str) -> Result<Option<TxRow>> {
-        Ok(self
-            .query(&Filter {
-                tx_hash: Some(hash.to_string()),
-                limit: 1,
-                ..Default::default()
-            })?
-            .into_iter()
-            .next())
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::LedgerEntry;
+
+    #[test]
+    fn concurrent_first_opens_migrate_once() {
+        let path = temp_path("concurrent-migrations");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    Writer::open(&path)
+                        .map(|_| ())
+                        .map_err(|e| format!("{e:#}"))
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            schema_version(&Connection::open(&path).unwrap()).unwrap(),
+            SCHEMA_VERSION
+        );
+    }
 
     fn temp_path(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pe-storage-{}-{tag}", std::process::id()));
@@ -2218,7 +2769,82 @@ mod tests {
             policy_version: POLICY_VERSION,
             approver: Some("tester"),
             tags,
+            token: None,
         }
+    }
+
+    /// A history this branch wrote before merging its base (v8 = `chain_transfers`) gets the
+    /// base's v8 and v9 tables, and the v10 step merges the rows an older sync stored for
+    /// EIP-7708 logs (token 0xff…fe): the copy of an ETH row goes, a lone log becomes the ETH
+    /// row, and the view counts each once.
+    // regression: D148, D150
+    #[test]
+    fn a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged() {
+        let path = temp_path("7708");
+        let log = "0xfffffffffffffffffffffffffffffffffffffffe";
+        Writer::open(&path).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            // What this branch wrote before it merged its base: v8 meant `chain_transfers`,
+            // without the base's v8 tables (receipts...) and v9 changes.
+            conn.execute_batch(
+                "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
+                 DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 PRAGMA user_version = 8;",
+            )
+            .unwrap();
+            let row = |hash: &str, token: &str, asset: &str, wei: &str, gwei: Option<i64>| {
+                conn.execute(
+                    "INSERT INTO chain_transfers (chain_id, wallet_name, wallet_address, direction,
+                       tx_hash, from_address, to_address, counterparty_address, asset,
+                       token_address, amount_atomic, amount_gwei, block_number, block_time,
+                       fetched_at)
+                     VALUES (1, 'savings', '0x01', 'in', ?1, '0x02', '0x01', '0x02', ?2, ?3, ?4,
+                       ?5, 7, 7, 7)",
+                    params![hash, asset, token, wei, gwei],
+                )
+                .unwrap();
+            };
+            // An ETH transfer and its log copy; a log alone (500 ETH: over i64 wei).
+            row("0xaa", "", "ETH", "100000000000000", Some(100_000));
+            row("0xaa", log, "token", "100000000000000", None);
+            row("0xbb", log, "token", "500000000000000000000", None);
+        }
+        let w = Writer::open(&path).unwrap();
+        let rows = w
+            .chain_transfers(&ChainFilter {
+                chain_id: 1,
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.len(), 2, "{rows:#?}");
+        assert!(
+            rows.iter()
+                .all(|r| r.asset == "ETH" && r.token_address.is_empty())
+        );
+        let gwei: i64 = w
+            .conn
+            .query_row(
+                "SELECT sum(amount_gwei) FROM all_transfers WHERE direction = 'in'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gwei, 100_000 + 500_000_000_000);
+        for t in [
+            "receipts",
+            "node_errors",
+            "responses",
+            "request_meta_derived",
+        ] {
+            assert!(has_table(&w.conn, t).unwrap(), "{t}");
+        }
+        assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION);
+        drop(w);
+        // Opening again changes nothing.
+        Writer::open(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -2273,6 +2899,224 @@ mod tests {
             })
             .unwrap();
         assert_eq!(old[0].tx_id, "old");
+    }
+
+    /// D150: the engine paying one of the user's own wallets keeps the receiving wallet's
+    /// `in` row (only the sender's copy is the engine's own); `failed` filters reverted
+    /// transfers; a row without a block time is in no time range and has no `at`.
+    // regression: D150, D154
+    #[test]
+    fn chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times() {
+        let path = temp_path("chain-sides");
+        let mut w = Writer::open(&path).unwrap();
+        let (savings, travel) = (Address::repeat_byte(1), Address::repeat_byte(0xa));
+        let chain = 11_155_111;
+        let hash = format!("0x{}", "AB".repeat(32));
+        let id = w.reserve(&tx(&[], U256::from(5u64))).unwrap();
+        w.record_hash(&id, &hash).unwrap();
+        let row =
+            |wallet: Address, dir: &'static str, n: u8, time: Option<u64>, failed| ChainTransfer {
+                wallet_name: if wallet == savings {
+                    "savings"
+                } else {
+                    "travel"
+                }
+                .into(),
+                wallet_address: wallet,
+                direction: dir,
+                tx_hash: if n == 0 {
+                    hash.clone()
+                } else {
+                    format!("0x{}", format!("{n:02x}").repeat(32))
+                },
+                from: if dir == "in" { savings } else { wallet },
+                to: Some(if dir == "in" { wallet } else { travel }),
+                counterparty_name: None,
+                token: None,
+                asset: "ETH".into(),
+                token_decimals: None,
+                amount: U256::from(5_000_000_000u64),
+                block: Some(10 + u64::from(n)),
+                time,
+                failed,
+            };
+        // The engine's payment, seen from both of the user's wallets.
+        w.replace_chain_transfers(
+            chain,
+            savings,
+            Some((0, None)),
+            &[
+                row(savings, "out", 0, Some(1_000), false),
+                // A reverted send from another app, and one the indexer gave no time for.
+                row(savings, "out", 1, Some(2_000), true),
+                row(savings, "out", 2, None, false),
+            ],
+        )
+        .unwrap();
+        w.replace_chain_transfers(
+            chain,
+            travel,
+            Some((0, None)),
+            &[row(travel, "in", 0, Some(1_000), false)],
+        )
+        .unwrap();
+
+        let f = ChainFilter {
+            chain_id: chain,
+            limit: 10,
+            ..Default::default()
+        };
+        // Item 9: the sender's copy is the engine's, the receiver's isn't.
+        let unsynced = w
+            .chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap();
+        assert!(
+            unsynced
+                .iter()
+                .any(|r| r.direction == "in" && r.wallet_name == "travel")
+        );
+        // The engine's row is still pending, so (as in all_transfers) the mined chain row isn't
+        // the engine's yet; it is once the engine records the payment as sent, below.
+        let chain_out = |w: &Writer| {
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .iter()
+            .any(|r| r.tx_hash == hash.to_lowercase() && r.direction == "out")
+        };
+        assert!(chain_out(&w));
+        let ins: i64 = w
+            .conn
+            .query_row(
+                "SELECT count(*) FROM all_transfers WHERE direction = 'in'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            ins, 0,
+            "a payment between the user's wallets is not money received"
+        );
+        let outs: i64 = w
+            .conn
+            .query_row(
+                "SELECT count(*) FROM all_transfers WHERE direction = 'out' AND lower(tx_hash) = ?1",
+                params![hash.to_lowercase()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(outs, 1, "the payment is counted once on the sending side");
+        // The engine's row is still pending: the mined chain row stands in for it, and gives
+        // way once the engine records the payment as sent.
+        let source = |w: &Writer| -> String {
+            w.conn
+                .query_row(
+                    "SELECT source FROM all_transfers WHERE direction = 'out' AND lower(tx_hash) = ?1",
+                    params![hash.to_lowercase()],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(source(&w), "chain");
+        w.conn
+            .execute(
+                "UPDATE transactions SET status = 'sent' WHERE tx_id = ?1",
+                params![id],
+            )
+            .unwrap();
+        assert_eq!(source(&w), "engine");
+        assert!(!chain_out(&w));
+
+        // Names follow the store: saved after the sync, then removed.
+        let name_of_out = |w: &Writer| -> Option<String> {
+            w.conn
+                .query_row(
+                    "SELECT counterparty_name FROM chain_transfers WHERE tx_hash = ?1",
+                    params![format!("0x{}", "01".repeat(32))],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(name_of_out(&w), None);
+        w.name_chain_counterparties(&[(travel, "trips".into()), (travel, "travel".into())])
+            .unwrap();
+        assert_eq!(name_of_out(&w).as_deref(), Some("trips"));
+        w.name_chain_counterparties(&[]).unwrap();
+        assert_eq!(name_of_out(&w), None);
+
+        // Item 10: confirmed and reverted.
+        let failed = w
+            .chain_transfers(&ChainFilter {
+                failed: Some(true),
+                ..f.clone()
+            })
+            .unwrap();
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].failed);
+        let ok = w
+            .chain_transfers(&ChainFilter {
+                failed: Some(false),
+                ..f.clone()
+            })
+            .unwrap();
+        assert!(ok.iter().all(|r| !r.failed) && ok.len() == 3);
+
+        // Item 11: no block time, no time range, no `at`.
+        let since = w
+            .chain_transfers(&ChainFilter {
+                since: Some(0),
+                ..f.clone()
+            })
+            .unwrap();
+        assert_eq!(since.len(), 3);
+        assert!(since.iter().all(|r| r.block_time.is_some()));
+        let at: Option<i64> = w
+            .conn
+            .query_row(
+                "SELECT at FROM all_transfers WHERE source = 'chain' AND tx_hash = ?1",
+                params![format!("0x{}", "02".repeat(32))],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(at, None);
+
+        // The count is count(*) over the same filter.
+        assert_eq!(
+            chain_count(
+                &w.conn,
+                &ChainFilter {
+                    unsynced: true,
+                    ..f.clone()
+                }
+            )
+            .unwrap(),
+            w.chain_transfers(&ChainFilter {
+                unsynced: true,
+                ..f.clone()
+            })
+            .unwrap()
+            .len() as u64
+        );
+        // The hash match can use the expression index.
+        let plan: Vec<String> = w
+            .conn
+            .prepare("EXPLAIN QUERY PLAN SELECT 1 FROM transactions t WHERE lower(t.tx_hash) = 'x'")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains("ix_tx_hash_lower")),
+            "{plan:?}"
+        );
+        drop(w);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -2479,6 +3323,7 @@ mod tests {
             overridden: true,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -2523,6 +3368,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    // regression: D65
     #[test]
     fn wal_and_shm_are_0600_in_a_shared_directory() {
         use std::os::unix::fs::PermissionsExt;
@@ -2552,6 +3398,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // regression: D65
     #[test]
     fn control_characters_never_reach_the_terminal() {
         let path = temp_path("clean");
@@ -2567,6 +3414,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();
@@ -2686,10 +3534,22 @@ mod tests {
             counterparty_name: Some("alice"),
             counterparty_address: Address::with_last_byte(2),
             amount_wei: U256::from(1_500_000_000u64),
+            asset: None,
             uri: "ethereum:0x01@31337?value=1500000000",
         };
         let first = w.add_payment_request(&new).unwrap();
         let second = w.add_payment_request(&new).unwrap();
+        let usdt = w
+            .add_payment_request(&NewPaymentRequest {
+                asset: Some("USDT"),
+                ..new
+            })
+            .unwrap();
+        let all = w.payment_requests(31337, None).unwrap();
+        assert_eq!(all[0].id, usdt);
+        assert_eq!(all[0].asset.as_deref(), Some("USDT"));
+        assert_eq!(all[1].asset, None);
+        assert!(w.settle_payment_request(31337, usdt, "cancelled").unwrap());
         let open = w.payment_requests(31337, Some("pending")).unwrap();
         assert_eq!(
             open.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -2724,7 +3584,7 @@ mod tests {
             .payment_requests(31337, None)
             .unwrap();
         let status: Vec<&str> = rows.iter().map(|r| r.status.as_str()).collect();
-        assert_eq!(status, ["cancelled", "paid"]);
+        assert_eq!(status, ["cancelled", "cancelled", "paid"]);
         assert!(rows.iter().all(|r| r.settled_at.is_some()));
         // The schema refuses any other status.
         let third = w.add_payment_request(&new).unwrap();
@@ -2877,7 +3737,7 @@ mod tests {
         assert_eq!(n, 6);
     }
 
-    /// D137: a retiring payee with a short mandate waits for its last payment; one with more
+    /// D140: a retiring payee with a short mandate waits for its last payment; one with more
     /// than `RETIRE_WAIT_CYCLES` left retires after one more and its mandate is due a cancel,
     /// dropped once the mandate is cancelled.
     #[test]
@@ -2904,6 +3764,7 @@ mod tests {
                 tx_cap_wei: None,
                 weekly_cap_wei: None,
                 ens: None,
+                token_caps: Default::default(),
                 retiring: Some(Retiring {
                     since: 1,
                     mandates: live,
@@ -2948,7 +3809,7 @@ mod tests {
         assert!(retiring_mandates(&w, 31337, alice).unwrap().is_empty());
     }
 
-    /// D138: three strikes in ten minutes flag the session for 24 hours; older strikes are
+    /// D141: three strikes in ten minutes flag the session for 24 hours; older strikes are
     /// forgotten; a flag is set once and cleared by `unflag`.
     #[test]
     fn guard_strikes_flag_the_session_for_a_day() {
@@ -3122,6 +3983,37 @@ mod tests {
         assert_eq!(kept, None);
     }
 
+    /// Both v10 histories reach v11: MVP's (`chain_transfers`, no `payment_requests.asset`)
+    /// and `MVP-StableCoins_and_otherTokens`'s from before it merged MVP (the reverse).
+    // regression: D188
+    #[test]
+    fn either_v10_history_reaches_v11() {
+        for (name, change) in [
+            ("v10-mvp", "ALTER TABLE payment_requests DROP COLUMN asset;"),
+            (
+                "v10-stablecoins",
+                "DROP VIEW all_transfers; DROP TABLE chain_transfers;",
+            ),
+        ] {
+            let path = temp_path(name);
+            drop(Writer::open(&path).unwrap());
+            {
+                let c = Connection::open(&path).unwrap();
+                c.execute_batch(&format!("{change} PRAGMA user_version = 10;"))
+                    .unwrap();
+            }
+            let w = Writer::open(&path).unwrap();
+            assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION, "{name}");
+            assert!(has_table(&w.conn, "chain_transfers").unwrap(), "{name}");
+            assert!(
+                has_column(&w.conn, "payment_requests", "asset").unwrap(),
+                "{name}"
+            );
+            drop(w);
+            Reader::open(&path).unwrap();
+        }
+    }
+
     #[test]
     fn a_v7_history_gains_the_v8_and_v9_tables() {
         let path = temp_path("v7-to-v9");
@@ -3131,6 +4023,7 @@ mod tests {
             c.execute_batch(
                 "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
                  DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 ALTER TABLE payment_requests DROP COLUMN asset;
                  PRAGMA user_version = 7;",
             )
             .unwrap();

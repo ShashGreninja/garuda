@@ -1,0 +1,7 @@
+{
+ "T_chunk": 1.0,
+ "T_line": 1.0,
+ "line_threshold": 0.5,
+ "chunk_threshold": 0.5,
+ "m_cutoff": 0.7
+}

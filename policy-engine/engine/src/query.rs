@@ -39,6 +39,8 @@ const TABLES: &[&str] = &[
     "node_errors",
     "responses",
     "payment_requests",
+    "chain_transfers",
+    "all_transfers",
 ];
 
 /// Meta ids whose values come from the user's own prompt or the P-LLM that only sees it
@@ -100,6 +102,11 @@ const NOTES: &str = "Write exactly one SELECT. Only the tables above can be read
 Amounts: amount_atomic and the *_wei columns are exact wei stored as TEXT; never SUM or compare them. \
 Use amount_gwei (INTEGER, rounded up; 1 ETH = 1000000000 gwei) for sums and comparisons, and name \
 such result columns *_gwei.
+Assets: asset_type 'native' is ETH; 'erc20' is a token named by token_symbol (USDC, USDT), whose \
+amount_atomic is in its own units (token_decimals; 1 USDC = 1 USDT = 1000000) and whose amount_gwei is NULL. \
+Sum a token with SUM(CAST(amount_atomic AS INTEGER)) WHERE token_symbol = 'USDT', named *_usdt_units; \
+never add ETH and token amounts together. A token payment's gas is still ETH (gas_cost_wei). \
+payment_requests.asset is NULL for ETH or a token symbol, and then its amount_gwei is 0.
 Money that moved: status IN ('sent','confirmed'). 'pending' is unsettled; 'reverted', 'abandoned' \
 and 'dropped' moved nothing.
 Times: occurred_at and created_at are Unix seconds, UTC. Use datetime(occurred_at, 'unixepoch') \
@@ -126,6 +133,31 @@ payment_requests: request_id, wallet_name and to_address (the user's wallet that
 counterparty_name and counterparty_address (who was asked), amount_wei and amount_gwei, uri, status \
 pending/paid/cancelled (paid is what the user said, not checked on chain), created_at and settled_at (when it was marked). \
 Join requests on run_id.
+Transfers on the chain (Ephemery, from the chain indexer; also money the user received and payments \
+made outside this wallet) are in chain_transfers: wallet_name and wallet_address (the user's wallet), \
+direction 'in' (received), 'out' (sent) or 'self', tx_hash, from_address, to_address, \
+counterparty_address (the other side), asset ('ETH' or a token symbol), token_address ('' for ETH), \
+amount_atomic (wei for ETH), amount_gwei (ETH only), block_number, block_time (Unix seconds), \
+failed (0/1). A payment this wallet sent is in both tables with the same tx_hash \
+(lower(transactions.tx_hash) = chain_transfers.tx_hash). Addresses here are lowercase.
+SPENDING, RECEIVING AND COUNTS: use the view all_transfers, which has every transfer of the user's \
+addresses once: the payments this wallet made (source 'engine') and, on Ephemery, the chain's \
+transfers this wallet didn't make (source 'chain': money received, and payments made from the same \
+address with another app). A transfer between two of the user's wallets is there once, as 'out'. Columns: source, chain_id, wallet_name, wallet_address, direction \
+('out' sent, 'in' received, 'self'), tx_hash, counterparty_address, counterparty_name (saved name), \
+counterparty (the saved name, else the address: name or group the other side by it), asset ('ETH' \
+or a token symbol), amount_atomic, amount_gwei (ETH only), at (Unix seconds; NULL when the chain \
+indexer gave no time, so no time range counts it), status \
+('confirmed'/'sent' done; 'pending', 'reverted' and the rest not), tag (this wallet's payments \
+only). How much did I spend: SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM all_transfers \
+WHERE direction = 'out' AND asset = 'ETH' AND status IN ('sent','confirmed'). In my last N \
+transactions: choose the rows in a subquery, SELECT coalesce(sum(amount_gwei), 0) AS spent_gwei FROM \
+(SELECT amount_gwei FROM all_transfers WHERE direction = 'out' AND status IN ('sent','confirmed') \
+ORDER BY at DESC LIMIT N); an aggregate with ORDER BY ... LIMIT on itself is refused (it would be the \
+all-time total). Time columns are Unix seconds: compare them with unixepoch(...), never with \
+datetime(), date() or a date string (refused: always false). How many transactions: SELECT count(*) \
+FROM all_transfers WHERE status IN ('sent','confirmed'). Use transactions only for what only it has \
+(gas, caps, mandates). \
 What the chain and the engine answered: receipts holds each mined transaction's receipt JSON by \
 tx_hash (raw text as the node printed it; JSON functions aren't available, so join on tx_hash and use \
 the transactions columns for figures). node_errors holds what the node said when it refused a \
@@ -147,6 +179,18 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
     let data = reads_allowed(store_path)?;
     Ok(match q {
         Query::Sql { sql } => {
+            // Two mistakes that run but answer another question: an aggregate over a LIMIT
+            // (the all-time total, not the last N rows) and a Unix-seconds column compared
+            // with text (always false or always true).
+            if let Some(f) = engine_proto::sql::aggregate_limit(sql) {
+                bail!("query refused: {}", f.message());
+            }
+            if let Some(r) = engine_proto::sql::text_time(sql) {
+                bail!(
+                    "query refused: {}",
+                    engine_proto::sql::text_time_message(&r)
+                );
+            }
             let _one = SQL.lock().unwrap_or_else(|p| p.into_inner());
             let mut conn = storage::Reader::open(db_path)?.into_connection();
             sandbox(&mut conn)?;
@@ -180,7 +224,15 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             status,
             limit,
             format,
+            direction,
         } => {
+            // `in`: money received, which only the chain rows hold (the engine records the
+            // payments it makes). `out`: payments, the engine's and the chain's.
+            let direction = match direction.as_deref().map(str::trim) {
+                None | Some("" | "all") => None,
+                Some(d @ ("in" | "out")) => Some(d),
+                Some(d) => bail!("direction: {d:?} is not one of in, out, all"),
+            };
             let reader = storage::Reader::open(db_path)?;
             let args = crate::log::LogArgs {
                 since: since.clone(),
@@ -199,10 +251,32 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                 (*limit).min(MAX_LOG_ROWS)
             };
             f.limit = want + 1;
-            let mut rows = reader.query(&f)?;
-            let more = rows.len() > want as usize;
-            rows.truncate(want as usize);
-            log_answer(rows, *format, more)?
+            let mine = if direction == Some("in") {
+                vec![]
+            } else {
+                reader.query(&f)?
+            };
+            if format.is_rows() {
+                let mut rows: Vec<Value> = mine
+                    .into_iter()
+                    .map(|r| {
+                        let mut v = serde_json::to_value(r)?;
+                        v["source"] = json!("engine");
+                        Ok(v)
+                    })
+                    .collect::<Result<_>>()?;
+                rows.extend(chain_log(&reader, &data, chain_id, &f, direction)?);
+                // Newest first across both, then the limit.
+                rows.sort_by_key(|r| std::cmp::Reverse(r["occurredAt"].as_i64().unwrap_or(0)));
+                rows.truncate(want as usize);
+                rows_answer(rows)?
+            } else {
+                // Exports hold the engine's own payments (`log::csv` is their shape).
+                let mut rows = mine;
+                let more = rows.len() > want as usize;
+                rows.truncate(want as usize);
+                log_answer(rows, *format, more)?
+            }
         }
         Query::Tx { hash } => {
             let reader = storage::Reader::open(db_path)?;
@@ -246,7 +320,7 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                     limit: MAX_ROWS as u32,
                     ..Default::default()
                 })?)?;
-            // Pending this long counts as stuck, watchdog on or off (D139).
+            // Pending this long counts as stuck, watchdog on or off (D142).
             let before = crate::store::now().saturating_sub(crate::daemon::watch::STUCK_AGE_SECS);
             for r in rows.as_array_mut().into_iter().flatten() {
                 let stuck = r["createdAt"].as_i64().is_some_and(|t| t <= before as i64);
@@ -255,6 +329,105 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
             rows
         }
     })
+}
+
+/// Stored chain transfers the engine's own history lacks (D147), as history rows: the same
+/// keys `query log` rows have, plus `source: "chain"`, `direction`, `counterpartyName` and
+/// `counterpartyAddress`. Left out when the filter needs what only the engine records (tags,
+/// a status other than `confirmed` or `reverted`); `payee` matches the other side by saved
+/// name or address.
+fn chain_log(
+    reader: &storage::Reader,
+    data: &Data,
+    chain_id: u64,
+    f: &storage::Filter,
+    direction: Option<&str>,
+) -> Result<Vec<Value>> {
+    if !f.tags.is_empty() {
+        return Ok(vec![]);
+    }
+    // A chain transfer is `confirmed` or, when it failed, `reverted` (D150); no other status
+    // (pending, sent, abandoned, dropped) is one the chain reports.
+    let failed = match f.status.as_deref() {
+        None => None,
+        Some("confirmed") => Some(false),
+        Some("reverted") => Some(true),
+        Some(_) => return Ok(vec![]),
+    };
+    let counterparty = match &f.payee {
+        None => None,
+        Some(p) => match p.parse::<alloy_primitives::Address>() {
+            Ok(a) => Some(a),
+            Err(_) => match (data.payees.iter())
+                .map(|x| (&x.name, x.address))
+                .chain(data.payers.iter().map(|x| (&x.name, x.address)))
+                .find(|(n, _)| n.eq_ignore_ascii_case(p))
+            {
+                Some((_, a)) => Some(a),
+                None => return Ok(vec![]),
+            },
+        },
+    };
+    let rows = reader.chain_transfers(&storage::ChainFilter {
+        chain_id,
+        direction: direction.map(str::to_string),
+        counterparty,
+        since: f.since,
+        until: f.until,
+        failed,
+        unsynced: true,
+        limit: if f.limit == 0 { 20 } else { f.limit },
+        ..Default::default()
+    })?;
+    let network = crate::cast::pin_of(chain_id).map_or("unknown", |p| p.name);
+    use crate::daemon::activity;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let at = r.block_time.unwrap_or(r.fetched_at);
+            let (name, _) = activity::other_name(data, r);
+            let other = (!r.counterparty_address.is_empty()).then_some(&r.counterparty_address);
+            // payer -> payee, as in `transactions`: the other side pays a received transfer.
+            let (payer_name, payer, payee_name, payee) = if r.direction == "in" {
+                (name.clone(), other.cloned().unwrap_or_default(), Some(r.wallet_name.clone()), r.wallet_address.clone())
+            } else {
+                (Some(r.wallet_name.clone()), r.wallet_address.clone(), name.clone(), other.cloned().unwrap_or_default())
+            };
+            let eth = r.token_address.is_empty();
+            json!({
+                "txId": format!("chain:{}", r.tx_hash),
+                "occurredAt": at,
+                "occurredUtc": r.time_utc,
+                "createdAt": r.fetched_at,
+                "status": if r.failed { "reverted" } else { "confirmed" },
+                "chainId": r.chain_id,
+                "networkName": network,
+                "payerWalletName": payer_name.unwrap_or_else(|| payer.clone()),
+                "payerAddress": payer,
+                "payeeName": payee_name,
+                "payeeAddress": payee,
+                "tags": [],
+                "amountAtomic": r.amount_atomic,
+                "amountDisplay": activity::amount_text(r),
+                "assetType": if eth { "native" } else { "erc20" },
+                "tokenSymbol": (!eth).then_some(&r.asset),
+                "tokenDecimals": r.token_decimals,
+                "txHash": r.tx_hash,
+                "blockNumber": r.block_number,
+                "gasUsed": null,
+                "gasCostWei": null,
+                "totalCostWei": null,
+                "overridden": false,
+                "memo": null,
+                "summary": format!("{} Seen on chain by the indexer.", activity::summary(data, r).trim_end_matches(" Not in the engine's history.")),
+                "source": "chain",
+                "direction": r.direction,
+                "wallet": r.wallet_name,
+                "counterpartyName": name,
+                "counterpartyAddress": other,
+            })
+        })
+        .collect())
 }
 
 /// The latest requests, newest first, with their `user`-trust metadata only.
@@ -298,6 +471,23 @@ fn recent(conn: &Connection, limit: u32) -> Result<Value> {
         }));
     }
     Ok(Value::Array(out))
+}
+
+/// `{symbol: amount}` for each token pinned on `net` (D187), as exact decimals; a read that
+/// fails is left out rather than shown as 0.
+fn token_balances(net: &crate::types::Network, holder: alloy_primitives::Address) -> Value {
+    let mut m = serde_json::Map::new();
+    for t in crate::types::TOKENS {
+        if let Some(token) = crate::cast::token_address(net, t)
+            && let Ok(b) = crate::cast::token_balance(net, token, holder)
+        {
+            m.insert(
+                t.symbol.into(),
+                json!(crate::types::Asset::Token(t).plain(b)),
+            );
+        }
+    }
+    Value::Object(m)
 }
 
 /// `status`: the wallet's state by section (all when `sections` is empty), narrowed to
@@ -348,6 +538,8 @@ pub fn status(
                     "name": p.name,
                     "address": p.address,
                     "balance_eth": crate::cast::balance(&ctx.net, p.address).ok().map(fmt_eth),
+                    // Each token pinned on this network (D187); absent where none is.
+                    "balances": token_balances(&ctx.net, p.address),
                 })
             })
             .collect();
@@ -390,7 +582,9 @@ pub fn status(
                     "counterparty_name": r.counterparty_name,
                     "counterparty_address": r.counterparty_address,
                     "wallet": r.wallet_name,
-                    "amount_eth": fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default()),
+                    "amount_eth": r.asset.is_none().then(|| fmt_eth(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default())),
+                    "amount": crate::types::amount(U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default(), r.asset.as_deref()),
+                    "asset": r.asset.as_deref().unwrap_or("ETH"),
                     "status": r.status,
                     "uri": r.uri,
                     "created_at": r.created_at,
@@ -414,6 +608,7 @@ pub fn status(
                 "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
                 "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "tor": !data.tor_off,
                 "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
@@ -439,7 +634,7 @@ pub fn status(
             .collect::<Result<_>>()?;
         out.insert("payees".into(), Value::Array(list));
     }
-    // Retired payees are kept (D137); the client shows them on request.
+    // Retired payees are kept (D140); the client shows them on request.
     if want("retired") {
         let retired: Vec<Value> = (data.retired.iter())
             .filter(|p| only.as_ref().is_none_or(|o| o.contains(&p.address)))
@@ -509,10 +704,10 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         .map(|r| {
             let amount = U256::from_str_radix(&r.amount_wei, 10).unwrap_or_default();
             format!(
-                "{} #{}: {} ETH into {}",
+                "{} #{}: {} into {}",
                 r.counterparty_name.as_deref().unwrap_or("(unsaved payee)"),
                 r.id,
-                fmt_eth(amount),
+                crate::types::display(amount, r.asset.as_deref()),
                 r.wallet_name
             )
         })
@@ -532,12 +727,21 @@ pub fn context(data: &Data, db_path: &Path, net: &crate::types::Network) -> Resu
         "mandates": mandates,
         "pending": pending,
         "requests": requests,
+        // What a payment can be in on this network (D188): symbols only.
+        "assets": std::iter::once("ETH")
+            .chain(
+                crate::types::TOKENS
+                    .iter()
+                    .filter(|t| crate::cast::token_address(net, t).is_some())
+                    .map(|t| t.symbol),
+            )
+            .collect::<Vec<_>>(),
     }))
 }
 
 fn schema(conn: &Connection) -> Result<Value> {
-    let mut stmt =
-        conn.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1")?;
+    let mut stmt = conn
+        .prepare("SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?1")?;
     let tables = TABLES
         .iter()
         .map(|t| stmt.query_row([t], |r| r.get::<_, String>(0)))
@@ -620,6 +824,28 @@ fn caps(
             let spent = data
                 .week_total(p.address, chain_id, now)
                 .saturating_add(held);
+            // Caps and this week's total per token the payee has a cap in or was paid in on
+            // this chain (D188), in the token's units.
+            let tokens: serde_json::Map<String, Value> = crate::types::TOKENS
+                .iter()
+                .filter_map(|t| {
+                    let a = crate::types::Asset::Token(t);
+                    let (tx, weekly) = p.caps(a);
+                    let spent = data.week_total_of(p.address, chain_id, a, now);
+                    if tx.is_none() && weekly.is_none() && spent.is_zero() {
+                        return None;
+                    }
+                    Some((
+                        t.symbol.to_string(),
+                        json!({
+                            "tx_cap": tx.map(|v| a.plain(v)),
+                            "weekly_cap": weekly.map(|v| a.plain(v)),
+                            "week_total": a.plain(spent),
+                            "weekly_left": weekly.map(|c| a.plain(c.saturating_sub(spent))),
+                        }),
+                    ))
+                })
+                .collect();
             json!({
                 "recurring_reserved_eth": fmt_eth(held),
                 "name": p.name,
@@ -628,6 +854,7 @@ fn caps(
                 "weekly_cap_eth": eth(p.weekly_cap_wei),
                 "week_total_eth": fmt_eth(spent),
                 "weekly_left_eth": eth(p.weekly_cap_wei.map(|c| c.saturating_sub(spent))),
+                "tokens": tokens,
             })
         })
         .collect();
@@ -637,6 +864,22 @@ fn caps(
 /// A `log` answer that fits one line on the socket (`MAX_LINE`, with room for the `done`
 /// around it): rows as a JSON array, or an export envelope (`LogFormat`, D132). Rows that
 /// don't fit are dropped from the oldest end; an export says so in `truncated`.
+/// Rows that fit one line; newest first, so the oldest go.
+fn rows_answer(mut rows: Vec<Value>) -> Result<Value> {
+    const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
+    loop {
+        let v = Value::Array(rows);
+        if v.as_array().is_some_and(Vec::is_empty) || serde_json::to_vec(&v)?.len() <= BUDGET {
+            return Ok(v);
+        }
+        let Value::Array(mut r) = v else {
+            unreachable!()
+        };
+        r.truncate(r.len() * 9 / 10);
+        rows = r;
+    }
+}
+
 fn log_answer(mut rows: Vec<storage::TxRow>, format: LogFormat, more: bool) -> Result<Value> {
     const BUDGET: usize = engine_proto::MAX_LINE - 16 * 1024;
     let mut truncated = more;
@@ -783,6 +1026,7 @@ mod tests {
     }
 
     /// BUG-04 (second pentest): SQL reads request metadata only through the `user` view.
+    // regression: D107 BUG-04
     #[test]
     fn sql_never_returns_derived_meta() {
         let dir = std::env::temp_dir().join(format!("pe-query-{}-meta", std::process::id()));
@@ -818,6 +1062,7 @@ mod tests {
     }
 
     /// BUG-07: a read that names no column is a read of the table.
+    // regression: D90 BUG-07
     #[test]
     fn count_star_reads_only_the_allowed_tables() {
         let c = conn("star");
@@ -838,6 +1083,7 @@ mod tests {
     }
 
     /// BUG-02: no value or answer grows past its bound, however it is built.
+    // regression: D90 BUG-02
     #[test]
     fn big_values_and_answers_are_bounded() {
         let c = conn("big");
@@ -877,6 +1123,7 @@ mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: Some(U256::from(10u64).pow(U256::from(17u64))),
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();
@@ -891,6 +1138,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         });
         let v = caps(&d, 1, 200, &|_| U256::ZERO);
         let p = &v["payees"][0];

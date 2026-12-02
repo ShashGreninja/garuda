@@ -48,18 +48,40 @@ if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
   exit 1
 fi
 UV=
-if [[ $MODE == setgid ]]; then
-  for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
-    if [[ -n $c && -x $c ]]; then UV=$c; break; fi
-  done
-  [[ -n $UV ]] || { echo "uv not found: setgid mode installs the pipeline with it (https://docs.astral.sh/uv/)" >&2; exit 1; }
-  [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
-    { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+for c in "$(command -v uv || true)" "$HUMAN_HOME/.local/bin/uv" "$HUMAN_HOME/.cargo/bin/uv"; do
+  if [[ -n $c && -x $c ]]; then UV=$c; break; fi
+done
+[[ -n $UV ]] || { echo "uv not found: install it from https://docs.astral.sh/uv/" >&2; exit 1; }
+[[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
+  { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+
+read -r -p "Install CUDA-enabled PyTorch for the injection classifier? [y/N] " CUDA_ANSWER
+if [[ $CUDA_ANSWER =~ ^[Yy]$ ]]; then
+  TORCH_EXTRA=cuda
+  echo "CUDA-enabled PyTorch selected. A compatible NVIDIA driver and GPU are required for GPU inference."
+else
+  TORCH_EXTRA=cpu
+  echo "CPU-only PyTorch selected."
+fi
+
+# zkAPI: builds the client, its companion and the proof setup from the repo's zkapi-source
+# branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
+read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
+if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
+  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" \
+    "$HERE/install-zkapi-clientd.sh" "$REPO" ||
+    echo "zkAPI install failed; the rest of setup continues. Rerun policy-engine/scripts/install-zkapi-clientd.sh later." >&2
+fi
+
+if [[ $MODE != setgid ]]; then
+  sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
+    "$UV" sync --project "$REPO" --extra "$TORCH_EXTRA"
 fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
 # checkout in $PIPELINE/app, installed editable (it reads schemas/ beside its code) into
-# $PIPELINE/venv, with an interpreter, Chromium and the injection model under $PIPELINE too.
+# $PIPELINE/venv, with an interpreter, Chromium and both injection models (documents in
+# $PIPELINE/models, web pages and pastes in $PIPELINE/web_models, pipeline D106) under $PIPELINE too.
 # The wallet starts only $PIPELINE/venv/bin/python, and only if every path up to / is
 # root-owned and not group- or other-writable.
 install_pipeline() {
@@ -77,12 +99,19 @@ install_pipeline() {
   export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
   [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
   if [[ -f $REPO/uv.lock ]]; then
-    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes) >"$app/requirements.lock"
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url \
+      --extra "$TORCH_EXTRA") >"$app/requirements.lock"
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi
   "$UV" pip install --python "$py" -e "$app"
   PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
+  # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
+  # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
+  # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
   INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
+  # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
+  # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).
+  WEB_INJECTION_MODEL_DIR=$PIPELINE/web_models "$py" -m pipeline.injection.web_download
   rm -rf "$PIPELINE/.uv-cache"
 }
 

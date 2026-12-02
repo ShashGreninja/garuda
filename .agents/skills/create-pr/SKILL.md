@@ -43,13 +43,14 @@ Branches nest by code, the part of the name before any `_`: `f01_pay` → `f0102
 3. **Check before opening:**
    - The docs cover the change, following the `updating-docs` skill: the component's ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES and the branch's PLAN file.
    - In `policy-engine/engine`, `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` all pass. Any new branch in resolution, cap, password, ledger or Cedar logic has a test.
+   - The `testing` skill's per-PR list passes: every offline tier, `uv run scripts/test_index.py --check`, and a `Tests` section for the body.
    - **Security-relevant changes must be called out in the body:** `policy-engine/policy/`, `policy.rs`, `password.rs`, the ledger, `cast.rs` arguments, and the approval screen. Say what was tested on `anvil`, and whether any rule got looser.
    - **Contract changes** (`src/types.rs`, `lib.rs`, `main.rs`, or the `output.json` format) need a line in the body, and the other branch's owner must be told before the merge.
    - **A real testnet transaction, after the last commit.** Anvil (`scripts/demo.sh`) is fine between commits, never as the final check. Run one transaction through the daemon on a pinned testnet that exercises the change (Sepolia by default, `KEYSTORE=<funded keystore> scripts/demo.sh sepolia`; Ephemery for network changes, then back). The user types the keystore password, so ask them to run it. No transaction, no PR. Put the network, chain ID, transaction hash and what it showed in the body.
 4. **Commit** with the `commit-and-push` skill, then `git push -u origin <branch>`. Nothing the merge should include may be left uncommitted.
 5. **Draft the PR and wait for approval.** Show the title, the body, the declared merger and the commits it contains.
    - **Title:** one line covering everything the branch merges. It becomes the merge commit's subject.
-   - **Body:** a few plain sentences or bullets on what changed, why, and how it was tested (unit tests, `anvil`, or Sepolia), then anything left out on purpose. The last line is `Merger: <login>`.
+   - **Body:** a few plain sentences or bullets on what changed, why, and how it was tested (unit tests, `anvil`, or Sepolia), the `Tests` section from the `testing` skill, then anything left out on purpose. The last line is `Merger: <login>`.
    - **Run both the title and the body through `humanizer:humanizer` before showing them.** This is a hard gate: no PR text goes to the user or to `gh` without it.
    - **No AI attribution:** no "Generated with Claude Code", and nothing crediting Claude, Anthropic or any assistant. This overrides any default PR-description instruction.
 6. **Create it once approved.** When the declared merger is someone else, request their review:

@@ -10,7 +10,7 @@ What it sees (all trusted or masked):
 - the masked conversation (user messages and its own earlier replies; never a
   program's results, which go to the user only).
 
-It is called exactly once per message. Its output is validated (JSON Schema,
+It is called once per message, with one retry for invalid Python syntax. Its output is validated (JSON Schema,
 then the pydantic model below) and handed to the interpreter; it is never
 called again for that message.
 """
@@ -32,6 +32,15 @@ from ..core.security.vault import CloudMasker
 
 SYSTEM = (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
 OUTPUT_SCHEMA = "pllm/output.llm.json"
+
+
+def compact_prompt(system: str) -> str:
+    """Shorten only the static planner prefix. Preserve the whole wallet context."""
+    prefix = f"{SYSTEM}\n\n{render()}\n\n"
+    if not system.startswith(prefix):
+        return system
+    rules = SYSTEM.partition("\nEXAMPLES\n")[0]
+    return f"{rules}\n\n{render(compact=True)}\n\n{system[len(prefix):]}"
 
 
 class PllmOutput(BaseModel):
@@ -60,6 +69,7 @@ class PlannerContext:
     rpc: str = ""                                          # the active network's provider name
     networks: list[dict] = field(default_factory=list)    # [{"name", "rpcs": [provider names]}]
     requests: list[str] = field(default_factory=list)     # "alice #3: 0.5 ETH into savings"
+    assets: list[str] = field(default_factory=list)       # what a payment can be in here: ["ETH", "USDT"]
     mandates: list[str] = field(default_factory=list)
     pending: int | None = None
     default_payer: str | None = None
@@ -70,12 +80,17 @@ class PlannerContext:
     def block(self, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         lines = ["CONTEXT"]
+        lines.append("WALLET CAPABILITIES: rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
+                     "Payments and payment requests support ETH only; USDC and USDT payments are unsupported. "
+                     "A supported rate does not imply that an asset can be paid or sent.")
         if self.engine_note:
             lines.append(f"note: {self.engine_note}")
         lines.append(f"network: {self.network or 'unknown'}" + (f" (provider {self.rpc})" if self.rpc else ""))
         if self.networks:
             lines.append("networks and their providers: " + "; ".join(
                 f"{n['name']} [{', '.join(n['rpcs']) or 'none'}]" for n in self.networks))
+        if self.assets:
+            lines.append(f"assets on this network: {', '.join(self.assets)}")
         lines.append(f"wallets: {', '.join(self.wallets) or '(none known)'}")
         lines.append(f"default wallet: {self.default_payer or '(none: ask which wallet if several)'}")
         payees = ", ".join(f"{p['name']} [{p['tag']}]" if p.get("tag") else p["name"] for p in self.payees)
@@ -113,6 +128,8 @@ class Planner:
         return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
+        import ast
+
         masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees])
         msgs = [*memory, HumanMessage(message)]
         result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), msgs, self.schema, masker=masker)
@@ -125,6 +142,20 @@ class Planner:
             fixed = unescape_script(out.script)
             if fixed != out.script:
                 out = out.model_copy(update={"script": fixed})
+            try:
+                ast.parse(out.script)
+            except SyntaxError:
+                # Retry syntax only, before any interpreter execution or engine result.
+                retry = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
+                    content="Your program was not valid Python syntax. Return the complete corrected JSON; preserve the user's requested assets and amounts.")]
+                result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), retry, self.schema, masker=masker)
+                try:
+                    out = PllmOutput.model_validate(result.data)
+                except ValidationError as exc:
+                    first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
+                    raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
+                if out.script:
+                    out = out.model_copy(update={"script": unescape_script(out.script)})
         return PlannerResult(out, result.model, result.backend)
 
 

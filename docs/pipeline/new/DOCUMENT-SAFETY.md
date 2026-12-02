@@ -2,11 +2,13 @@
 
 **Sources (2026-11-15, D41):** the same tags, formula, levels, bands and report apply to web pages (`$webN`, WEB.md) and pasted text (`$pasteN`, PASTE.md). A web page's hidden text (CSS, `display:none`, off-page, covered, …) is a `white_text` line, except page furniture and short labels, which are `hidden_ui` (withheld like white text, never counted in S, D48); a link target with payment data makes its line `unverified`; text OCR'd from page images is `ocr_only`. Web pages and pastes are checked when the message holding them is sent; documents when attached. The report's first word names the source: "Document", "Web page", "Pasted text".
 
+**The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep the document classifier (v3.3). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
+
 Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (Abhilash Kulkarni's `doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
 
 ## Where it runs
 
-When a file is attached (`--doc`, or `attach <file>` in the chat), **before** any model sees anything:
+When a file is attached (`--doc`, or `/attach <file>` in the wallet), **before** any model sees anything:
 
 ```
 Session.attach(path)
@@ -50,7 +52,7 @@ Addresses that appeared on a withheld line become **suspects**: the Q-LLM extrac
 | T | lines with a text layer (origin `text`) |
 | **u** | U / T (0 when T = 0, e.g. a fully scanned document) |
 | **M** | the classifier's highest chunk score (0-1) |
-| **W** | the classifier had to blame a whole 40-line chunk (8 lines were not enough) |
+| **W** | the classifier could not narrow a flagged chunk to one line: halving it, both halves or neither scored high, so that whole segment (2 to 40 lines) is flagged (D80). The report says "whole chunk blamed" |
 | R | 1.0 if Ic > 0 else M (meta 600) |
 
 The source branch's `delta` (hidden characters + 0.1) and `delta_dash` (1000 if flagged, else mean chunk score) are still computed and kept in the prepared JSON and the trace; the decision does not use them (an average dilutes one bad chunk in a long document; M does not).
@@ -118,7 +120,7 @@ Built by `decide.report_text` from the decision only; shown by `Session.attach` 
 | Where | How |
 |---|---|
 | `pipeline/.env` | `PIPELINE_INJECTION_LEVEL=easy|medium|hard` (default medium) |
-| wallet | `safety easy|medium|hard` sets it (default medium; the wallet doesn't save it between runs); handled in the wallet's code before any model, sent as a `safety` line (PIPELINE-STDIO), no extra confirmation; applies to documents attached from then on |
+| wallet | `/safety easy|medium|hard` sets it (default medium; the wallet doesn't save it between runs); handled in the wallet's code before any model, sent as a `safety` line (PIPELINE-STDIO), no extra confirmation; applies to documents attached from then on |
 
 ## What reaches the engine
 
@@ -135,11 +137,11 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 | File | From `f010102_ocr_injection` | Changed |
 |---|---|---|
-| `pipeline/ocr/extract.py` | `doc_tools/extractor.py` | hidden text -> whole `white_text` line kept (tag characters decoded); image-only lines -> `ocr_only`; unverified lines carry the text-layer reading; `read_document()` returns `DocMessage`; `ocr_file`/`to_ocr_message`/`OcrResult` removed |
-| `pipeline/injection/classifier.py` | `doc_tools/injection_classifier/classifier.py` | core `classify_lines()` returns a `Verdict` (flagged, chunk scores, M, W, delta_dash); fails closed with text-free messages; `classify(dict)` kept |
+| `pipeline/ocr/extract.py` | `doc_tools/extractor.py` | hidden text -> whole `white_text` line kept (tag characters decoded); no new line at a wide gap, so a widely spaced row stays one line (D80); image-only lines -> `ocr_only`; unverified lines carry the text-layer reading; `read_document()` returns `DocMessage`; `ocr_file`/`to_ocr_message`/`OcrResult` removed |
+| `pipeline/injection/classifier.py` | `doc_tools/injection_classifier/classifier.py` | core `classify_lines()` returns a `Verdict` (flagged, chunk scores, M, W, delta_dash); a flagged chunk is narrowed by halving, not by leave-one-line-out (D80); fails closed with text-free messages; `classify(dict)` kept |
 | `pipeline/injection/download.py`, `model_dir.py` | same names | model folder `pipeline/injection/models/injection_classifier/` (git-ignored, 620 MB) |
 | `pipeline/core/doc_contract.py` | `doc_tools/doc_contract.py` | tags `verified/unverified/ocr_only/white_text/injection`, reliability, placeholders; `DocMessage` |
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: `icefireman/injection_classifier_eth@89c8fc5a`, `uv run python -m pipeline.injection.download` once.
+Model: `goohhhhhhh/649@89c8fc5a`, `uv run python -m pipeline.injection.download` once. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D108).

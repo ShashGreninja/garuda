@@ -1,3 +1,6 @@
+//! tier: integration
+//! blocks: PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND, PE-BATCH, PE-HIST, PE-RESOLVE
+//!
 //! f03_engine_refactor. The daemon end to end on `anvil`, driven over its socket the way the
 //! wallet drives it: set the policy password, add a wallet from a keystore, allow reads,
 //! propose a payee, pay (the keystore password approves), go over a cap, decline; tags, log
@@ -281,6 +284,7 @@ fn log(month: Option<&str>) -> Query {
         status: None,
         limit: 0,
         format: LogFormat::Rows,
+        direction: None,
     }
 }
 
@@ -334,6 +338,7 @@ fn stuck_payment(home: &Path) {
             policy_version: storage::POLICY_VERSION,
             approver: None,
             tags: &[storage::DEFAULT_TAG.to_string()],
+            token: None,
         })
         .unwrap();
     let mut s = store::Store::open(&home.join("state/store.json")).unwrap();
@@ -349,6 +354,7 @@ fn stuck_payment(home: &Path) {
         overridden: false,
         request: None,
         history_id: Some(row),
+        asset: None,
     });
     s.save().unwrap();
 }
@@ -357,6 +363,7 @@ fn pay(amount: &str) -> Value {
     json!({"intent": "pay", "payer": "savings", "payees": ["vinay"], "amounts": [amount]})
 }
 
+// regression: D90 BUG-04 BUG-06 BUG-10 BUG-12, D107 BUG-03 BUG-04, I42
 #[test]
 fn daemon_end_to_end() {
     let home = TempDir(std::env::temp_dir().join(format!("pe-daemon-{}", std::process::id())));
@@ -637,7 +644,7 @@ fn daemon_end_to_end() {
 
     // A payee proposal changes nothing until approved, then needs the policy password.
     let add = json!({"intent": "directory", "changes": [
-        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1"},
+        {"change": "payee_add", "name": "vinay", "address": VINAY, "weekly_cap": "0.1", "usdc_weekly_cap": "100", "usdt_weekly_cap": "100"},
         {"change": "tag_add", "name": "rent"},
         {"change": "tag_add", "name": "new1"}
     ]});
@@ -976,7 +983,7 @@ fn daemon_end_to_end() {
     cast(&["rpc", "evm_setAutomine", "false", "--rpc-url", &url]);
     let p = c.submit(pay("0.01"));
     let m = c.answer(&p, secret(KEYSTORE_PASSWORD));
-    // Not asked, but not silent either (D139): the answer says it is stuck and why.
+    // Not asked, but not silent either (D142): the answer says it is stuck and why.
     if let FromEngine::Done { message, .. } = &m {
         assert!(
             message.contains("The watchdog is off") && message.contains("is stuck"),
@@ -1065,7 +1072,7 @@ fn daemon_end_to_end() {
     let steps = vec![
         Step {
             request: json!({"intent": "directory", "changes": [
-                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05"}
+                {"change": "payee_add", "name": "rahul", "address": rahul, "tx_cap": "0.05", "usdc_tx_cap": "50", "usdt_tx_cap": "50"}
             ]}),
             attachments: vec![],
         },
@@ -1261,6 +1268,7 @@ fn daemon_end_to_end() {
     ));
     assert_eq!(code, "unknown_payee");
 
+    usdc(&mut c, &url, &home.0, payer);
     retired_payees(&mut c);
     guard_flag(&mut c);
     payment_requests(&mut c, &home.0, payer);
@@ -1270,7 +1278,114 @@ fn daemon_end_to_end() {
     autopay(&mut c, &url, &home.0, payer);
 }
 
-/// D138: the engine counts the client's strikes; three flag the session, `ready` says so on
+/// D187: USDC on anvil. The mock token's code goes at the pinned USDC address. A USDC
+/// payment is a `transfer` on the token with its own caps; its history row is `erc20` with no
+/// gwei amount, its ledger entry counts only toward USDC, and gas is paid in ETH.
+fn usdc(c: &mut Client, url: &str, home: &Path, payer: Address) {
+    const USDC: &str = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+    let dave = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    let carol = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts");
+    let out = Command::new("forge")
+        .args(["inspect", "MockUSDC", "deployedBytecode"])
+        .current_dir(&dir)
+        .output()
+        .expect("running forge");
+    assert!(out.status.success(), "forge inspect MockUSDC failed");
+    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    cast(&["rpc", "anvil_setCode", USDC, &code, "--rpc-url", url]);
+    // Anvil's first account is unlocked: it mints 200 USDC to the wallet (no key involved).
+    cast(&[
+        "send",
+        USDC,
+        "mint(address,uint256)",
+        &payer.to_string(),
+        "200000000",
+        "--from",
+        "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        "--unlocked",
+        "--rpc-url",
+        url,
+    ]);
+    let held = |who: &str| -> U256 {
+        let out = cast(&[
+            "call",
+            USDC,
+            "balanceOf(address)(uint256)",
+            who,
+            "--rpc-url",
+            url,
+        ]);
+        U256::from_str(out.split_whitespace().next().unwrap()).unwrap()
+    };
+    let pay = |payees: &[&str], amounts: &[&str], assets: &[&str]| json!({"intent": "pay", "payer": "savings", "payees": payees, "amounts": amounts, "assets": assets});
+    let (_, _, s) = done(c.submit(json!({"intent": "status", "sections": ["wallets"]})));
+    assert_eq!(s["wallets"][0]["balances"]["USDC"], "200", "{s}");
+
+    // 5 USDC to vinay: the card is in USDC with vinay's USDC cap, gas in ETH.
+    let eth_before = balance(url, &payer.to_string());
+    let p = c.submit(pay(&["vinay"], &["5"], &["USDC"]));
+    let Prompt::Approve { card, .. } = prompt(&p) else {
+        panic!("{p:?}")
+    };
+    assert_eq!(card.payments[0].asset, "USDC");
+    assert_eq!(card.payments[0].amount_eth, "5");
+    assert_eq!(card.payments[0].weekly_cap_eth.as_deref(), Some("100"));
+    assert_eq!(card.total_eth, "0");
+    assert_eq!(
+        (card.tokens[0].asset.as_str(), card.tokens[0].total.as_str()),
+        ("USDC", "5")
+    );
+    assert!(card.notes.iter().any(|n| n.contains("Gas is paid in ETH")));
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_eq!(data["txs"][0]["status"], "sent");
+    assert_eq!(held(VINAY), U256::from(5_000_000u64));
+    assert_eq!(held(&payer.to_string()), U256::from(195_000_000u64));
+    assert!(
+        balance(url, &payer.to_string()) < eth_before,
+        "gas came out of ETH"
+    );
+    assert_eq!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM transactions WHERE asset_type = 'erc20' AND token_symbol = 'USDC' \
+             AND amount_atomic = '5000000' AND amount_gwei IS NULL AND status = 'sent'"
+        ),
+        1
+    );
+    let e = ledger(home).last().cloned().unwrap();
+    assert_eq!(
+        (e["asset"].as_str(), e["status"].as_str()),
+        (Some("USDC"), Some("sent"))
+    );
+    let (_, _, rows) = done(c.query(log(None)));
+    assert_eq!(rows[0]["amountDisplay"], "5 USDC", "{rows}");
+
+    // Over vinay's 100 USDC weekly cap: the policy password, like ETH; cancelled here.
+    let p = c.submit(pay(&["vinay"], &["96"], &["USDC"]));
+    assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    // More USDC than the wallet holds: refused before any card.
+    let (_, code, _) = done(c.submit(pay(&[dave], &["500"], &["USDC"])));
+    assert_eq!(code, "preflight_failed");
+    // 7 decimals is not a USDC amount.
+    let (_, code, _) = done(c.submit(pay(&[dave], &["0.0000001"], &["USDC"])));
+    assert_eq!(code, "bad_request");
+
+    // ETH and USDC in one request: one card, one transaction each, no batching prompt.
+    let p = c.submit(pay(&[dave, carol], &["0.001", "1.5"], &["ETH", "USDC"]));
+    assert!(
+        card_notes(&p).iter().any(|n| n.contains("own transaction")),
+        "{p:?}"
+    );
+    let (ok, code, data) = approve(c, &p);
+    assert!(ok, "{code} {data}");
+    assert_ne!(data["txs"][0]["tx_hash"], data["txs"][1]["tx_hash"]);
+    assert_eq!(held(carol), U256::from(1_500_000u64));
+}
+
+/// D141: the engine counts the client's strikes; three flag the session, `ready` says so on
 /// every connect, and only `settings` `unflag`, with the policy password, clears it early.
 fn guard_flag(c: &mut Client) {
     let ready = |c: &mut Client| {
@@ -1305,7 +1420,7 @@ fn guard_flag(c: &mut Client) {
     assert!(ok);
 }
 
-/// D137: removing a payee retires it. Its name is no longer paid, a payment to its address
+/// D140: removing a payee retires it. Its name is no longer paid, a payment to its address
 /// is flagged on the card, and saving its address again says whose it was.
 fn retired_payees(c: &mut Client) {
     let erin = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
@@ -1718,7 +1833,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
         c.answer_only(card, secret(KEYSTORE_PASSWORD));
         wait_for(&|p| p.contains("\"hash\""));
         // Just over the highest max fee in the pool, as a real spike would be: a speed-up
-        // then needs about 3x its first fee, inside the default limit (normal, 4x, D139).
+        // then needs about 3x its first fee, inside the default limit (normal, 4x, D142).
         let pool = cast(&["rpc", "txpool_content", "--rpc-url", url]);
         let top = (pool.split("\"maxFeePerGas\":\"0x").skip(1))
             .filter_map(|s| u128::from_str_radix(s.split('"').next()?, 16).ok())
@@ -1873,7 +1988,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     // `"stuck"` with one pending payment goes straight to its card (D135).
     let speed_up =
         |target: &str| json!({"intent": "tx_control", "action": "speed_up", "target": target});
-    // The speed-up limit (D139): economy (2x) is under what this spike needs, so the speed-up
+    // The speed-up limit (D142): economy (2x) is under what this spike needs, so the speed-up
     // is refused before any card; a cancel is never capped. Lowering it asks no password,
     // raising it back does.
     let limit = |l: &str| json!({"intent": "preferences", "speedup_limit": l});
@@ -1933,7 +2048,7 @@ fn watchdog(c: &mut Client, url: &str, home: &Path, payer: Address) {
     let mut stopped = Vec::new();
     for n in 0..2 {
         let p = c.submit(pay1());
-        // The second would queue behind the first: its card says so (D139).
+        // The second would queue behind the first: its card says so (D142).
         let notes = card_notes(&p);
         assert_eq!(
             notes
@@ -2481,7 +2596,7 @@ fn autopay(c: &mut Client, url: &str, home: &Path, payer: Address) {
     ] {
         assert!(notes.iter().any(|n| n.contains(want)), "{want}: {notes:?}");
     }
-    // The card offers a speed (D136); the user picks Express on it.
+    // The card offers a speed (D139); the user picks Express on it.
     assert!(
         matches!(prompt(&p), Prompt::Approve { card, .. } if card.speed.as_deref() == Some("normal"))
     );

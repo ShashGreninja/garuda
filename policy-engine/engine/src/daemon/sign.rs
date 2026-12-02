@@ -142,8 +142,20 @@ pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
 
 /// `unlock` from a file.
 pub fn unlock_file(path: &Path, password: &str) -> Result<Option<SigningKey>> {
+    // Only whether it opened and how long scrypt took; nothing about the key or the password.
+    let mut span = telemetry::Span::start("engine.unlock");
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    unlock(&bytes, password)
+    let key = unlock(&bytes, password);
+    let outcome = match &key {
+        Ok(Some(_)) => "ok",
+        Ok(None) => "wrong_password",
+        Err(_) => "error",
+    };
+    span.set("unlock.outcome", outcome);
+    if outcome != "ok" {
+        span.fail();
+    }
+    key
 }
 
 pub fn address_of(key: &SigningKey) -> Address {
@@ -564,7 +576,7 @@ mod tests {
     }
 
     /// A keystore made by `cast wallet new`, if Foundry is installed (the anvil tests need
-    /// it anyway). Skipped quietly otherwise.
+    /// it anyway). Skipped otherwise, unless `TEST_REQUIRE_TOOLS=1` (CI).
     #[test]
     fn decrypts_a_foundry_keystore() {
         let dir = std::env::temp_dir().join(format!("pe-sign-{}", std::process::id()));
@@ -576,6 +588,10 @@ mod tests {
             .args(["--unsafe-password", "correct horse"])
             .output()
         else {
+            assert!(
+                std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+                "cast is missing"
+            );
             return;
         };
         assert!(out.status.success());
@@ -676,6 +692,7 @@ mod tests {
 
     /// BUG-01: a client's keystore sets scrypt's memory; anything over the bound is refused
     /// before scrypt runs (128 GiB here would abort the daemon).
+    // regression: D90 BUG-01
     #[test]
     fn scrypt_memory_is_bounded_before_it_runs() {
         let ks = |n: u64, r: u32, p: u32| {

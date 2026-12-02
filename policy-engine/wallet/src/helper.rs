@@ -56,7 +56,9 @@ impl Mode {
     pub fn install_hint(self) -> &'static str {
         match self {
             Mode::Dev => {
-                "uv run python -m pipeline.injection.download (documents), uv run playwright install chromium (web pages)"
+                "uv run python -m pipeline.injection.download (documents), \
+                 uv run python -m pipeline.injection.web_download (web pages and pastes), \
+                 uv run playwright install chromium (web pages)"
             }
             Mode::Setgid => "sudo policy-engine/scripts/setup-engine-user.sh --mode setgid",
         }
@@ -82,7 +84,8 @@ impl Launch {
     /// The command that starts the child: this binary again as a trampoline that applies
     /// Landlock and then execs `python -I -m pipeline.serve`, with a cleared environment.
     pub fn command(&self, session: &Path, ports: &[u16]) -> Result<Command> {
-        let (python, install, browsers, models) = match self.mode {
+        // `models`: the document classifier; `web_models`: the web and paste model (pipeline D106).
+        let (python, install, browsers, models, web_models) = match self.mode {
             Mode::Dev => (
                 self.repo.join(".venv/bin/python"),
                 self.repo.clone(),
@@ -103,6 +106,9 @@ impl Launch {
                         self.repo
                             .join("pipeline/injection/models/injection_classifier")
                     }),
+                std::env::var_os("WEB_INJECTION_MODEL_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.repo.join("pipeline/injection/models/web_classifier")),
             ),
             Mode::Setgid => {
                 let i = Path::new(INSTALL);
@@ -128,6 +134,7 @@ impl Launch {
                     i.to_path_buf(),
                     i.join("browsers"),
                     i.join("models"),
+                    i.join("web_models"), // setup-engine-user.sh downloads it there
                 )
             }
         };
@@ -156,7 +163,12 @@ impl Launch {
         ]
         .iter()
         .map(PathBuf::from)
-        .chain([install, browsers.clone(), models.clone()])
+        .chain([
+            install,
+            browsers.clone(),
+            models.clone(),
+            web_models.clone(),
+        ])
         .collect();
         // A uv-managed interpreter outside /usr: its prefix holds the standard library.
         let real = python.canonicalize()?;
@@ -198,10 +210,15 @@ impl Launch {
             .env("TMPDIR", session)
             .env("PLAYWRIGHT_BROWSERS_PATH", browsers)
             .env("INJECTION_MODEL_DIR", models)
+            .env("WEB_INJECTION_MODEL_DIR", web_models)
             .env("HF_HUB_OFFLINE", "1")
             .current_dir(session);
         if crate::trace::enabled() {
             cmd.env("FLOWTRACE", "1"); // dev mode only: the wallet turns tracing on only there
+        }
+        if telemetry::enabled() {
+            // The pipeline prints `OT ` lines on stderr; the sandbox is unchanged (no new port).
+            cmd.env("EF_OTEL", "1");
         }
         Ok(cmd)
     }
@@ -351,9 +368,14 @@ pub fn loopback(url: &str) -> bool {
     matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// The TCP ports the child may connect to under `config`: 443, the local model's port, and
-/// the port of every remote endpoint on this machine (a local OpenAI-compatible server).
+/// The TCP ports the child may connect to under `config`: 443, the local model's port, the
+/// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
+/// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
+/// for inference and only keeps the HTTPS port for web reading.
 pub fn ports(config: &Value) -> Vec<u16> {
+    if config["inference"]["mode"] == "zkapi" {
+        return vec![443];
+    }
     let mut ports = vec![
         443,
         port_of(config["local"]["host"].as_str().unwrap_or(OLLAMA)),
@@ -366,6 +388,9 @@ pub fn ports(config: &Value) -> Vec<u16> {
         if let Some(url) = e["base_url"].as_str().filter(|u| loopback(u)) {
             ports.push(port_of(url));
         }
+    }
+    if let Some(p) = config["proxy"].as_str() {
+        ports.push(port_of(p));
     }
     ports.sort_unstable();
     ports.dedup();
@@ -650,7 +675,8 @@ impl Helper {
             .with_context(|| format!("opening {}", log.display()))?;
         // Tracing: the pipeline's stderr is read here, so its `FT ` lines go to the trace file and
         // the rest to `pipeline.log` as before.
-        let tee = if crate::trace::enabled() {
+        // Telemetry: its `OT ` lines are relayed to the collector (telemetry::relay).
+        let tee = if crate::trace::enabled() || telemetry::enabled() {
             Some(log.try_clone()?)
         } else {
             None
@@ -749,7 +775,8 @@ impl Drop for Helper {
     }
 }
 
-/// The pipeline's stderr when tracing: `FT ` lines to the trace file, everything else to its log.
+/// The pipeline's stderr when tracing or with telemetry on: `FT ` lines to the trace file, `OT `
+/// lines to the telemetry relay (checked there against the allow-list), everything else to its log.
 fn tee_stderr(err: impl Read, mut log: std::fs::File) {
     let mut r = BufReader::new(err);
     let mut buf = Vec::new();
@@ -761,6 +788,8 @@ fn tee_stderr(err: impl Read, mut log: std::fs::File) {
         }
         if buf.starts_with(b"FT ") {
             crate::trace::raw_ft(&String::from_utf8_lossy(&buf));
+        } else if buf.starts_with(b"OT ") {
+            telemetry::relay(&String::from_utf8_lossy(&buf));
         } else {
             let _ = log.write_all(&buf);
         }
@@ -843,6 +872,14 @@ mod tests {
         assert_eq!(port_of("https://ollama.example/v1"), 443);
         assert_eq!(port_of("http://localhost"), 80);
         assert_eq!(port_of("http://u:p@[::1]:8787/v1"), 8787);
+        assert_eq!(
+            ports(&serde_json::json!({
+                "inference": {"mode": "zkapi", "proxy_socket": "/tmp/zkapi.sock"},
+                "proxy": "socks5h://127.0.0.1:9050",
+                "local": {"host": "http://127.0.0.1:11434"}
+            })),
+            [443]
+        );
         for (url, yes) in [
             ("http://127.0.0.1:11434", true),
             ("http://localhost:8787/v1", true),
@@ -857,11 +894,58 @@ mod tests {
             "openrouter": {"base_url": "https://openrouter.ai/api/v1"},
             "zk": {"base_url": "http://localhost:8787/v1"}}});
         assert_eq!(ports(&c), [443, 8787, 11434]);
+        let mut c = c.clone();
+        c["proxy"] = serde_json::json!("socks5h://127.0.0.1:9050");
+        assert_eq!(
+            ports(&c),
+            [443, 8787, 9050, 11434],
+            "the Tor proxy's port (D185)"
+        );
     }
 
-    /// I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
+    /// Pipeline I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
     /// passes; a group-writable directory, a file of another owner or one under a
     /// world-writable directory fails.
+    // regression: pipeline I63
+    #[test]
+    fn the_child_gets_both_model_folders_readable_and_named() {
+        let repo = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"))
+            .join(format!("i62-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join(".venv/bin")).unwrap();
+        std::fs::write(repo.join(".venv/bin/python"), "").unwrap();
+        let session = repo.join("session");
+        std::fs::create_dir_all(&session).unwrap();
+        let launch = Launch {
+            mode: Mode::Dev,
+            repo: repo.clone(),
+        };
+        let cmd = launch.command(&session, &[443]).unwrap();
+        let env = |k: &str| {
+            cmd.get_envs()
+                .find(|(n, _)| *n == k)
+                .and_then(|(_, v)| v)
+                .map(PathBuf::from)
+        };
+        let web = std::env::var_os("WEB_INJECTION_MODEL_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo.join("pipeline/injection/models/web_classifier"));
+        assert_eq!(env("WEB_INJECTION_MODEL_DIR"), Some(web.clone()));
+        assert!(env("INJECTION_MODEL_DIR").is_some());
+        let args: Vec<_> = cmd.get_args().collect();
+        let ro: Vec<PathBuf> = args
+            .windows(2)
+            .filter(|w| w[0] == "--ro")
+            .map(|w| PathBuf::from(w[1]))
+            .collect();
+        assert!(ro.contains(&web), "{ro:?}");
+        assert!(
+            Mode::Dev
+                .install_hint()
+                .contains("pipeline.injection.web_download")
+        );
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
     #[test]
     fn the_install_must_be_owned_and_not_writable() {
         use std::os::unix::fs::PermissionsExt;

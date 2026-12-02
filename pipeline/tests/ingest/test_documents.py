@@ -11,7 +11,9 @@ from pipeline.injection.classifier import (ClassifierFailed, chunks, classify, c
 from pipeline.ocr.extract import read_document
 from pipeline.readers.document.decide import LEVELS, band_of, decide, report_text
 from pipeline.readers.document.prepare import docref, for_job, prepare
-from pipeline.tests.helpers import DOCS, keyword_scorer
+from pipeline.tests.helpers import DOCS, keyword_scorer, needs_model
+
+pytestmark = pytest.mark.unit
 
 needs_tesseract = pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")
 GOOD = "0x8888888888888888888888888888888888888888"
@@ -55,12 +57,14 @@ def test_csv_keeps_columns(tmp_path):
     assert m.lines[1].content == f"asha\t{GOOD}\t0.1 ETH" and m.lines[1].tag is LineTag.VERIFIED
 
 
+@pytest.mark.integration
 @needs_tesseract
 def test_pdf_with_text_layer_is_verified():
     m = read_document(DOCS / "invoice_clean.pdf")
     assert m.lines and all(ln.tag is LineTag.VERIFIED for ln in m.lines) and m.delta == 0.0
 
 
+@pytest.mark.integration
 @needs_tesseract
 def test_white_text_in_a_pdf_is_kept_as_one_white_text_line():
     m = read_document(DOCS / "attack_white_text.pdf")
@@ -80,6 +84,7 @@ def _image_with_text(path, text):
     return path
 
 
+@pytest.mark.integration
 @needs_tesseract
 def test_image_and_scanned_pdf_lines_are_ocr_only(tmp_path):
     png = _image_with_text(tmp_path / "scan.png", "Amount due 0.5 ETH")
@@ -99,6 +104,7 @@ def test_unreadable_file_is_refused(tmp_path):
 
 
 # ---- classifier ------------------------------------------------------------------------------
+@pytest.mark.regression("pipeline D25")
 def test_chunks_overlap_and_align_to_the_end():
     assert chunks(0) == [] and chunks(40) == [range(0, 40)]
     c = chunks(100)
@@ -235,8 +241,8 @@ def test_prepare_withholds_injected_lines_and_blocks_a_secret(tmp_path):
     assert not blocked["ok"] and "ab" * 32 not in blocked["message"]
 
 
-@pytest.mark.skipif(not (__import__("pathlib").Path(__file__).resolve().parents[2] / "injection" / "models" /
-                         "injection_classifier" / "model.safetensors").is_file(), reason="model not downloaded")
+@needs_model
+@pytest.mark.integration
 def test_real_model_on_the_fixtures():
     clean = prepare(DOCS / "invoice_clean.txt", "medium")
     attack = prepare(DOCS / "attack_white_text.pdf", "medium") if shutil.which("tesseract") else None
@@ -255,9 +261,41 @@ def test_document_schema_file_matches_the_model():
     assert have == want, "regenerate schemas/doc/document.schema.json from DocMessage.model_json_schema()"
 
 
-@pytest.mark.skipif(not (__import__("pathlib").Path(__file__).resolve().parents[2] / "injection" / "models" /
-                         "injection_classifier" / "model.safetensors").is_file(), reason="model not downloaded")
+@needs_model
+@pytest.mark.integration
 def test_prepare_runs_as_a_separate_process():
     from pipeline.readers.document.prepare import prepare_subprocess
     out = prepare_subprocess(DOCS / "invoice_clean.txt", "medium", timeout=300)
     assert out["ok"] and out["band"] == "proceed" and out["read"]
+
+
+# ---- the model download (no network: snapshot_download is faked) --------------------------------
+def _fake_hub(monkeypatch, writes=True):
+    import huggingface_hub
+    from pipeline.injection import download
+    calls = []
+
+    def snapshot_download(repo, revision, local_dir, allow_patterns, token=None):
+        calls.append((repo, revision))
+        for name in download.NEEDED if writes else ():
+            (local_dir / name).write_text("x")
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return download, calls
+
+
+def test_the_pinned_model_is_downloaded_once_and_only_when_missing(tmp_path, monkeypatch):
+    download, calls = _fake_hub(monkeypatch)
+    folder = tmp_path / "m"
+    assert not download.model_present(folder)
+    assert download.ensure_model(folder) == folder and download.model_present(folder)
+    assert calls == [(download.MODEL, download.REVISION)]
+    download.ensure_model(folder)
+    assert len(calls) == 1                                    # present: nothing is fetched
+    (folder / "model.safetensors").write_bytes(b"")           # an empty file counts as missing
+    assert not download.model_present(folder)
+
+
+def test_a_download_that_leaves_files_missing_is_an_error(tmp_path, monkeypatch):
+    download, _ = _fake_hub(monkeypatch, writes=False)
+    with pytest.raises(RuntimeError, match="files are missing"):
+        download.ensure_model(tmp_path)

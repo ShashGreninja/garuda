@@ -9,6 +9,10 @@ injection classifier -> safety decision (readers/document/decide.py, one formula
 safety level for all three). The user sees the report, is asked when the decision says
 "ask", and a blocked source is never kept. Only the readable lines are kept, under a
 handle ($docN, $webN, $pasteN); the Q-LLM reads them only when the P-LLM's program asks.
+
+Two classifiers (D106): documents use the document model inside their reader child; web pages
+and pastes use the web model, which stays loaded in one worker child (injection/web_worker.py):
+their reader child returns only the lines, and the session asks the worker for the verdict.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ..core import telemetry
 from ..core.config import Settings
 from ..core.errors import PipelineError
 from ..core.models import ModelGateway
@@ -40,15 +45,17 @@ ASK = ("This {what} shows signs of prompt injection or hidden text. The lines ab
        "Still proceed with the payment using the rest of it?")
 
 
-def prepare_web_subprocess(url: str, level: str) -> dict:
+def read_web_subprocess(url: str) -> dict:
+    """Fetch, browser check and lines of one page in `python -m pipeline.readers.web` (web_lines)."""
     from urllib.parse import urlsplit
-    return run_reader("pipeline.readers.web", {"url": url, "level": level}, urlsplit(url).hostname or url,
-                      WEB_TIMEOUT, "the web reader")
+    return run_reader("pipeline.readers.web", {"url": url}, urlsplit(url).hostname or url, WEB_TIMEOUT,
+                      "the web reader")
 
 
-def prepare_paste_subprocess(text: str, level: str, handle: str) -> dict:
-    return run_reader("pipeline.readers.paste", {"text": text, "level": level, "handle": handle},
-                      f"pasted text {handle}", PASTE_TIMEOUT, "the paste reader")
+def read_paste_subprocess(text: str, handle: str) -> dict:
+    """The lines of one paste in `python -m pipeline.readers.paste` (paste_lines)."""
+    return run_reader("pipeline.readers.paste", {"text": text, "handle": handle}, f"pasted text {handle}",
+                      PASTE_TIMEOUT, "the paste reader")
 
 
 def _ensure_browser(say: Callable[[str], None]) -> None:
@@ -65,8 +72,9 @@ class Session:
     engine: EngineClient | None
     run_interpreter: Callable[[dict], dict]
     prepare: Callable[[Path, str], dict] = prepare_subprocess                 # (path, level) -> prepared document
-    prepare_web: Callable[[str, str], dict] = prepare_web_subprocess          # (url, level) -> prepared page
-    prepare_paste: Callable[[str, str, str], dict] = prepare_paste_subprocess  # (text, level, handle)
+    read_web: Callable[[str], dict] = read_web_subprocess               # url -> a page's lines (web_lines)
+    read_paste: Callable[[str, str], dict] = read_paste_subprocess      # (text, handle) -> a paste's lines
+    web_worker: object | None = None        # the web and paste model's worker (D104, D106): verdict(texts); lazy
     ensure_browser: Callable[[Callable[[str], None]], None] = _ensure_browser
     level: str = "medium"                                       # injection safety level (DOCUMENT-SAFETY.md)
     vault: Vault = field(default_factory=Vault)
@@ -78,6 +86,7 @@ class Session:
     requested_at: int = 0
     context: PlannerContext | None = None                     # this turn's engine context (names only)
     released: Released | None = None                          # this turn's gate result, for serve.py's reply
+    otel_parent: str | None = None                            # this turn's span, for the graph's nodes (telemetry)
     notes: list[str] = field(default_factory=list)            # engine answers (`note`) for the next turn's memory
     config: dict | None = None                                # the wallet's model settings (PIPELINE-STDIO section 5)
     _browser_ready: bool = False
@@ -107,7 +116,7 @@ class Session:
             self._pastes += 1
             lines = sum(1 for ln in paste.splitlines() if ln.strip())
             self.ui.say(f"Checking the pasted text ({lines} line{'s' * (lines != 1)}) as {handle} …")
-            prepared = self.prepare_paste(paste, self.level, handle)
+            prepared = self._checked("paste", self.read_paste(paste, handle))
             if not prepared.get("ok"):
                 raise PipelineError("E_DOCUMENT_BLOCKED", name="the pasted text", detail=_detail(prepared))
             self._admit(handle, prepared, "pasted text", "Pasted text safety report", "the pasted text")
@@ -133,7 +142,7 @@ class Session:
             self._unusable(handle, "E_WEB_UNAVAILABLE", found.host, detail)
             return
         self.ui.say(f"Reading {shown} as {handle} …")
-        prepared = self.prepare_web(found.url, self.level)
+        prepared = self._checked("web", self.read_web(found.url))
         if not prepared.get("ok"):
             self._unusable(handle, prepared.get("code", "E_WEB_UNAVAILABLE"), found.host, _detail(prepared))
             return
@@ -143,6 +152,35 @@ class Session:
             self._unusable(handle, exc.code, prepared.get("host") or found.host,
                            exc.params.get("detail", "you chose not to use it"))
 
+    def _checked(self, kind: str, lines: dict) -> dict:
+        """A reader's lines -> the prepared page or paste (D106): the web model's worker scores the
+        lines, then finish_web / finish_paste run the shared decision. A failed check blocks."""
+        if not lines.get("ok"):
+            return lines
+        from ..injection.classifier import ClassifierFailed
+        from ..readers.document.prepare import _blocked
+
+        name = lines.get("name") if isinstance(lines.get("name"), str) else f"the {kind}"
+        try:
+            if lines.get("stage") != "lines":
+                raise ClassifierFailed("the reader gave no lines to check")
+            verdict = self._web_worker().verdict(lines["classifier_input"])
+            if kind == "web":
+                from ..readers.web.prepare import finish_web
+                return finish_web(lines, self.level, verdict)
+            from ..readers.paste.prepare import finish_paste
+            return finish_paste(lines, self.level, verdict)
+        except ClassifierFailed as exc:
+            return _blocked(name, str(exc))
+        except Exception as exc:  # noqa: BLE001 - a malformed reader result: fail closed, no text
+            return _blocked(name, f"the web check failed ({type(exc).__name__})")
+
+    def _web_worker(self):
+        if self.web_worker is None:
+            from ..injection.web_worker import WebWorker
+            self.web_worker = WebWorker()
+        return self.web_worker
+
     def _unusable(self, handle: str, code: str, name: str, detail: str) -> None:
         self.unusable[handle] = {"code": code, "name": name, "detail": detail}
         if code != "E_CANCELLED":
@@ -151,6 +189,13 @@ class Session:
     def _admit(self, handle: str, prepared: dict, what: str, title: str, name: str) -> None:
         """Show the report, ask or block as the decision says, then keep the readable lines."""
         band = prepared.get("band")
+        # Only the kind of source and the band: never the content, its name or its host.
+        source = {"document": "document", "web page": "web", "pasted text": "paste"}.get(what, "other")
+        telemetry.count("ef_pipeline_reader_verdicts_total", source=source, band=band or "proceed")
+        with telemetry.span("pipeline.reader", **{"doc.source": source, "doc.band": band or "proceed"}):
+            self._admit_checked(handle, prepared, what, title, name, band)
+
+    def _admit_checked(self, handle: str, prepared: dict, what: str, title: str, name: str, band) -> None:
         if band in ("report", "ask", "block"):
             self.ui.show(title, prepared.get("report_text", ""))
         if band == "block":
@@ -212,8 +257,8 @@ def _detail(prepared: dict) -> str:
 def make_session(settings: Settings, ui: UI, progress=None, engine: EngineClient | None = None,
                  run_interpreter: Callable[[dict], dict] | None = None, gateway: ModelGateway | None = None,
                  prepare: Callable[[Path, str], dict] | None = None,
-                 prepare_web: Callable[[str, str], dict] | None = None,
-                 prepare_paste: Callable[[str, str, str], dict] | None = None,
+                 read_web: Callable[[str], dict] | None = None,
+                 read_paste: Callable[[str, str], dict] | None = None, web_worker=None,
                  ensure_browser: Callable | None = None) -> Session:
     gateway = gateway or ModelGateway(settings)
     if progress is not None:
@@ -222,8 +267,9 @@ def make_session(settings: Settings, ui: UI, progress=None, engine: EngineClient
         settings=settings, gateway=gateway, planner=Planner(gateway), ui=ui,
         engine=engine,
         run_interpreter=run_interpreter or (lambda job: run_subprocess(job, settings.interpreter_timeout)),
-        prepare=prepare or prepare_subprocess, prepare_web=prepare_web or prepare_web_subprocess,
-        prepare_paste=prepare_paste or prepare_paste_subprocess, ensure_browser=ensure_browser or _ensure_browser,
+        prepare=prepare or prepare_subprocess, read_web=read_web or read_web_subprocess,
+        read_paste=read_paste or read_paste_subprocess, web_worker=web_worker,
+        ensure_browser=ensure_browser or _ensure_browser,
         level=settings.injection_level,
     )
 

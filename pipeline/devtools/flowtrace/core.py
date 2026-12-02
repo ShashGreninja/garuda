@@ -27,6 +27,7 @@ STAGES: dict[str, tuple[str, str]] = {
     "ingest": ("Ingest", "secret scan, address masking"),
     "context": ("Engine context", "what the engine told the P-LLM"),
     "pllm": ("P-LLM", "chat reply or program + schemas"),
+    "agent": ("External agent", "a script from Claude Code, Codex or Antigravity over MCP, instead of the P-LLM"),
     "interpret": ("Interpreter", "the program, statement by statement"),
     "document": ("Document", "attach: extract, injection check, safety decision"),
     "qllm": ("Q-LLM", "quarantined extraction"),

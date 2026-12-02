@@ -2,8 +2,8 @@
 
     .venv/bin/python -I -m pipeline.serve
 
-The wallet starts it, sends `hello`, then one `turn`, `attach`, `safety`, `ping` or `config`
-at a time. A turn's released requests go back as one `reply`; the wallet runs them on the
+The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `safety`, `ping` or
+`config` at a time (`agent`: a script an external agent wrote, with the user's words, D75). A turn's released requests go back as one `reply`; the wallet runs them on the
 engine, so the pipeline never holds `engine.sock`, an engine prompt or a password. Engine
 reads go out as `query` lines (engine/client.py `RelayEngine`); the user is asked through
 `ui` lines (ui.py `RelayUI`).
@@ -24,6 +24,7 @@ from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 
+from .core import telemetry
 from .core.config import Settings
 from .core.errors import PipelineError
 from .core.models import ModelGateway
@@ -31,6 +32,7 @@ from .core.progress import Event, Phase, Status
 from .core.security import logging as safe_logging
 from .devtools import install_flowtrace
 from .engine.client import RelayEngine
+from .orchestrator.agent import AGENT_NAME, MAX_SCRIPT, run_agent_script
 from .orchestrator.graph import build, run_turn
 from .orchestrator.session import Session, make_session
 from .pllm.planner import Planner
@@ -87,13 +89,20 @@ CHECK = {
     "message": lambda v: isinstance(v, str),
     "data": lambda v: True,
     "results": _results,
+    "script": lambda v: isinstance(v, str) and 0 < len(v) <= MAX_SCRIPT,
+    "user_text": lambda v: isinstance(v, str) and 0 < len(v) <= 4000,
+    "agent_name": lambda v: isinstance(v, str) and AGENT_NAME.fullmatch(v) is not None,
+    # A W3C traceparent while the front end's telemetry is on (docs/OBSERVABILITY.md); a bad
+    # one is refused like any bad field, so it never becomes a parent.
+    "trace": lambda v: telemetry.parse_traceparent(v) is not None,
 }
 # type -> (required fields, optional fields), besides "type"
 FIELDS = {
     "hello": ({"id", "version"}, {"mode", "config", "ready"}),
     "ready": ({"ready"}, set()),
     "config": ({"id", "config"}, set()),
-    "turn": ({"id", "segments"}, {"hint"}),
+    "turn": ({"id", "segments"}, {"hint", "trace"}),
+    "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
     "attach": ({"id", "path"}, {"name"}),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
@@ -207,6 +216,7 @@ class Server:
         self.engine = RelayEngine(self)
         self.session: Session | None = None
         self.graph = None
+        self.last_error: str | None = None   # the code of the last `error` sent, for telemetry
 
     # ---- framing -----------------------------------------------------------------------------
     def send(self, msg: dict) -> None:
@@ -228,6 +238,7 @@ class Server:
         return parse(line)
 
     def error(self, re_: str, code: str, message: str) -> None:
+        self.last_error = code
         self.send({"type": "error", "re": re_, "code": code, "message": message})
 
     def ask(self, msg: dict):
@@ -270,21 +281,47 @@ class Server:
             if self.session is not None and msg["results"]:
                 done = "; ".join(f"{r['intent']}: {r['code']}" for r in msg["results"])
                 self.session.notes.append(f"[engine answered: {done}]")
+                released = self.session.released
+                if released and released.mode in ("single", "parts"):
+                    requests = released.requests
+                    results = msg["results"]
+                    if len(results) <= len(requests) and all(
+                        req.get("intent") == result["intent"]
+                        for req, result in zip(requests, results)
+                    ):
+                        outcomes = []
+                        for req, result in zip(requests, results):
+                            if req.get("intent") != "rate":
+                                continue
+                            code = result["code"]
+                            outcome = {"ok": "succeeded", "unsupported": "unsupported", "refused": "refused",
+                                       "bad_request": "rejected"}.get(code, "did not report success")
+                            outcomes.append(f"{req['base']} to {req['quote']}: {outcome}")
+                        if outcomes:
+                            self.session.notes.append("[rate request outcomes: " + "; ".join(outcomes) + "]")
             return
         if kind in ("answer", "done"):
             raise BadMessage(f"no question is waiting for this {kind}")
         rid = msg["id"]
         if kind != "hello" and self.session is None:
             raise BadMessage("send hello first", rid)
-        try:
-            getattr(self, "on_" + kind)(rid, msg)
-        except BadMessage:
-            raise
-        except PipelineError as exc:
-            self.error(rid, exc.code, exc.message)
-        except Exception:  # noqa: BLE001 - a bug must not kill the wallet's helper or leak a traceback
-            log.exception("%s failed", kind)
-            self.error(rid, "E_INTERNAL", INTERNAL)
+        # One span per message, a child of the front end's turn when it sent `trace`.
+        self.last_error = None
+        with telemetry.span("pipeline.message", msg.get("trace"), **{"msg.type": kind}) as sp:
+            try:
+                getattr(self, "on_" + kind)(rid, msg)
+            except BadMessage:
+                sp.code("bad_message")
+                telemetry.count("ef_pipeline_messages_total", type=kind, code="bad_message")
+                raise
+            except PipelineError as exc:
+                self.error(rid, exc.code, exc.message)
+            except Exception:  # noqa: BLE001 - a bug must not kill the wallet's helper or leak a traceback
+                log.exception("%s failed", kind)
+                self.error(rid, "E_INTERNAL", INTERNAL)
+            code = self.last_error or "ok"
+            sp.code(code)
+        telemetry.count("ef_pipeline_messages_total", type=kind, code=code)
 
     def progress(self, event: Event) -> None:
         if event.status is Status.START and event.phase in SAYS:
@@ -333,6 +370,13 @@ class Server:
             return self.send({"type": "reply", "re": rid,
                               "reply": {"chat": self.session.vault.unmask(state.get("reply", ""))}})
         reply, attach = reply_of(state["released"])
+        self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
+
+    def on_agent(self, rid: str, msg: dict) -> None:
+        """An external agent's script with the user's own words (pipeline D75): no P-LLM; the
+        interpreter and the gate as for a turn, answered with a `reply` like a turn."""
+        released = run_agent_script(self.session, msg["script"], msg["user_text"], msg["agent_name"])
+        reply, attach = reply_of(released)
         self.send({"type": "reply", "re": rid, "reply": reply, **({"attach": attach} if attach else {})})
 
     def on_attach(self, rid: str, msg: dict) -> None:

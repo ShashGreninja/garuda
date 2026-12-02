@@ -83,6 +83,11 @@ pub struct Conn {
     pub decided_at: Option<u64>,
     /// The `requests.run_id`s the message being answered ran, for its `responses` row (D103).
     pub runs: Vec<String>,
+    /// The `traceparent` the last message read carried (docs/ENGINE-SOCKET.md, "Tracing"),
+    /// taken by `handle` for that message's span.
+    pub trace: Option<String>,
+    /// The id and code of the last `done` sent, so the message's span can say how it ended.
+    pub last_done: Option<(String, String)>,
 }
 
 impl Conn {
@@ -100,6 +105,8 @@ impl Conn {
             peer,
             decided_at: None,
             runs: Vec::new(),
+            trace: None,
+            last_done: None,
         })
     }
 
@@ -112,14 +119,17 @@ impl Conn {
             Line::Eof => Read::Eof,
             Line::TooLong => Read::Bad(format!("line over {MAX_LINE} bytes")),
             Line::Data(mut bytes) => {
-                let parsed = serde_json::from_slice::<ToEngine>(&bytes);
+                let parsed = engine_proto::parse_client(&bytes);
                 bytes.zeroize();
                 match parsed {
                     // The id is echoed and logged: no newlines or escapes from a client (BUG-06).
-                    Ok(m) if !valid_id(id_of(&m)) => {
+                    Ok((m, _)) if !valid_id(id_of(&m)) => {
                         Read::Bad("an id is 1 to 64 of A-Z a-z 0-9 _ . : -".into())
                     }
-                    Ok(m) => Read::Msg(m),
+                    Ok((m, trace)) => {
+                        self.trace = trace;
+                        Read::Msg(m)
+                    }
                     Err(e) => Read::Bad(e.to_string()),
                 }
             }
@@ -137,6 +147,8 @@ impl Conn {
     }
 
     pub fn done(&mut self, re: &str, result: Outcome) {
+        let code = result.as_ref().map_or_else(|s| s.code, |_| "ok");
+        self.last_done = Some((re.to_string(), code.to_string()));
         let msg = match result {
             Ok((message, data)) => FromEngine::Done {
                 re: re.into(),
@@ -165,6 +177,35 @@ impl Conn {
     }
 
     fn ask_within(
+        &mut self,
+        re: &str,
+        prompt: Prompt,
+        timeout: Duration,
+    ) -> std::result::Result<Answer, Stop> {
+        // How long the user took, and how it ended; never what was answered.
+        let kind = prompt_kind(&prompt);
+        let mut span = telemetry::Span::start("engine.prompt");
+        span.set("prompt.kind", kind);
+        let started = Instant::now();
+        let answer = self.ask_inner(re, prompt, timeout);
+        let outcome = match &answer {
+            Ok(_) => "answered",
+            Err(s) => s.code,
+        };
+        span.set("prompt.outcome", outcome);
+        telemetry::count(
+            "ef_engine_prompts_total",
+            &[("kind", kind), ("outcome", outcome)],
+        );
+        telemetry::observe(
+            "ef_engine_prompt_wait_seconds",
+            &[("kind", kind)],
+            started.elapsed().as_secs_f64(),
+        );
+        answer
+    }
+
+    fn ask_inner(
         &mut self,
         re: &str,
         prompt: Prompt,
@@ -216,6 +257,20 @@ impl Conn {
     }
 }
 
+/// The prompt's kind, for telemetry: its wire tag, never its contents.
+fn prompt_kind(p: &Prompt) -> &'static str {
+    match p {
+        Prompt::Approve { .. } => "approve",
+        Prompt::Password { .. } => "password",
+        Prompt::KeystorePassword { .. } => "keystore_password",
+        Prompt::KeystoreFile { .. } => "keystore_file",
+        Prompt::NewPassword => "new_password",
+        Prompt::Confirm { .. } => "confirm",
+        Prompt::Stuck { .. } => "stuck",
+        Prompt::Mode { .. } => "mode",
+    }
+}
+
 pub fn id_of(m: &ToEngine) -> &str {
     match m {
         ToEngine::Hello { id, .. }
@@ -223,7 +278,8 @@ pub fn id_of(m: &ToEngine) -> &str {
         | ToEngine::Sequence { id, .. }
         | ToEngine::Query { id, .. }
         | ToEngine::Answer { id, .. }
-        | ToEngine::Strike { id, .. } => id,
+        | ToEngine::Strike { id, .. }
+        | ToEngine::Authorize { id, .. } => id,
     }
 }
 
@@ -387,6 +443,7 @@ mod tests {
         );
     }
 
+    // regression: D107 BUG-02
     #[test]
     fn lines_sent_during_a_prompt_dont_extend_its_deadline() {
         let (engine, client) = UnixStream::pair().unwrap();

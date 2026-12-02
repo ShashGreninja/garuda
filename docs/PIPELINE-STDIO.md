@@ -2,6 +2,8 @@
 
 The `wallet` front end starts the Python pipeline as a child process and talks to it over the child's stdin and stdout (policy-engine D94, pipeline D49). This file is the contract between the two, alongside `docs/PIPELINE-OUTPUT.md` (what a request looks like) and `docs/ENGINE-SOCKET.md` (what the wallet says to the engine). The pipeline never holds `engine.sock`, never sees an engine prompt and never sees a password.
 
+There are two front ends. The `wallet` TUI is the one this file describes. The browser extension's native host `wallet-host` (`policy-engine/bridge/`) is the second: it compiles in the wallet's launcher (`wallet/src/helper.rs`, through `#[path]`), so it starts the same child in the same sandbox and speaks this same protocol (policy engine Extension D162, pipeline D81). Where this file says "the wallet", it holds for `wallet-host` too, except that the host keeps its own model settings (`wallet-extension/models.json`, section 5; [policy-engine/EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)).
+
 Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The onboarding `hint` (policy engine D112) is built on `MVP04`; the wallet's model settings are picked in its Preferences card (D136, `MVP-model-selection-fix`).
 
 ## 1. Process
@@ -11,8 +13,8 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | Start | Dev mode: `<repo>/.venv/bin/python -I -m pipeline.serve`. Setgid mode: only `/opt/ef-pipeline/venv/bin/python -I -m pipeline.serve`, after the ownership check (pipeline I41). Environment cleared, then only `LANG`, `HOME` and `TMPDIR` (both the session dir below), and the variables in section 6 |
 | Sandbox | Landlock applied by the wallet before `exec` (section 6). The child calls `prctl(PR_SET_DUMPABLE, 0)` as its first statement, so no other process of the user can attach to it |
 | Session dir | The wallet makes a private `0700` temp dir per run and passes it as `TMPDIR`. Attached files are copied into it before `attach` names them; it is the only place the child may write |
-| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so and restarts it on the next message (policy engine D137); the message it was working on is not re-run |
-| stderr | Logs only. The wallet writes it to `$TMPDIR/pipeline.log`, never to the screen |
+| Lifetime | One child per wallet run, started when the wallet starts (imports take seconds). Stdin EOF: the child exits. If the child dies, the wallet says so and restarts it on the next message (policy engine D110); the message it was working on is not re-run |
+| stderr | Logs only. The wallet writes it to `$TMPDIR/pipeline.log`, never to the screen. With flowtrace or telemetry on, the front end reads it first: `FT ` lines go to the trace file, `OT ` lines to the telemetry relay ([OBSERVABILITY.md](OBSERVABILITY.md)), the rest to the log |
 | Order | One `turn`, `attach`, `ping` or `config` at a time. The wallet sends the next only after the current one's final answer (`reply`, `attached`, `pong`, `ok` or `error`) |
 
 ## 2. Framing
@@ -28,7 +30,8 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | `hello` | `id`, `version` (1), `mode` (`dev` or `setgid`), `config` (section 5), `ready` (the engine's last `ready` object, verbatim) | `hello` |
 | `ready` | `ready` (a fresh engine `ready`, e.g. after a network switch) | nothing |
 | `config` | `id`, `config` (section 5, whole object, replaces the old one) | `ok` |
-| `turn` | `id`, `segments`: `[{kind: "typed" \| "paste", text}]` (bracketed paste in the TUI becomes a `paste` segment), `hint` (optional, code-written text such as an onboarding question; shown to the P-LLM as context, never as the user's words) | zero or more `ui` and `query`, then `reply` or `error` |
+| `turn` | `id`, `segments`: `[{kind: "typed" \| "paste", text}]` (bracketed paste in the TUI becomes a `paste` segment), `hint` (optional, code-written text such as an onboarding question; shown to the P-LLM as context, never as the user's words), `trace` (optional, a W3C `traceparent` sent only while the front end's telemetry is on: the pipeline's spans become its children, [OBSERVABILITY.md](OBSERVABILITY.md), pipeline D114; an invalid one is `bad_message`) | zero or more `ui` and `query`, then `reply` or `error` |
+| `agent` | `id`, `script` (1-8000 characters: a script an external agent wrote over MCP), `user_text` (1-4000 characters: the user's words as they typed them to the agent), `agent_name` (`[a-z0-9._-]{1,32}`: the agent the user allowed in the wallet, policy engine D180). Sent only by a wallet started with `--agent` ([AGENT-INBOX.md](AGENT-INBOX.md), pipeline D88). No P-LLM: `user_text` is ingested as a typed message in a throwaway copy of the session (no earlier messages, documents or vault), the script runs on the interpreter and the gate checks it in its normal mode; a web address in `user_text`, an `if` or an `insight` request is `E_PLAN_REJECTED` (pipeline D89); meta 101 `mcp:<agent_name>` (pipeline D90), 102 `agent`. `trace` (optional) as for `turn` | zero or more `ui` and `query`, then `reply` or `error`, as for `turn` |
 | `attach` | `id`, `path` (inside the session dir), `name` (the file's original name, for messages) | zero or more `ui`, then `attached` or `error` |
 | `safety` | `id`, `level` (`easy`, `medium`, `hard`) | `ok` |
 | `ping` | `id`, `role` (`pllm` or `qllm`), `which` (`primary` or `fallback`) | `pong` |
@@ -70,7 +73,7 @@ Requests arrive as the release gate built them: `requested_at` and meta set, nam
 
 ## 5. `config`: model settings
 
-Written by the wallet from the user's model settings (`~/.config/wallet/models.json` plus one `<provider>.key` per provider or the provider's env var, all `0600`, policy engine D136), so the child reads no files from the user's home. Each role is a provider (`groq`, `openai`, `openrouter`, `custom`: a `remote` endpoint named after it, `custom-planner` / `custom-extractor` for custom; `ollama`: `local`) and a model. The wallet always sends `fallback: null` and `on_fail: "off"`, so it never sees a `ui` `fallback` or sends `ping` today; both stay in the protocol.
+Written by the wallet from the user's model settings (`wallet-host`: `~/.config/wallet-extension/models.json`; the wallet: `~/.config/wallet/models.json` plus one `<provider>.key` per provider or the provider's env var, all `0600`, policy engine D136), so the child reads no files from the user's home. Each role is a provider (`groq`, `openai`, `openrouter`, `custom`: a `remote` endpoint named after it, `custom-planner` / `custom-extractor` for custom; `ollama`: `local`) and a model. The wallet always sends `fallback: null` and `on_fail: "off"`, so it never sees a `ui` `fallback` or sends `ping` today; both stay in the protocol.
 
 ```json
 {
@@ -83,6 +86,7 @@ Written by the wallet from the user's model settings (`~/.config/wallet/models.j
   "local":  {"host": "http://127.0.0.1:11434", "timeout": 60},
   "remote": {"openrouter": {"base_url": "https://openrouter.ai/api/v1", "key": "<key>", "timeout": 90}},
   "safety": "medium",
+  "inference": {"mode": "normal", "proxy_socket": null},
   "default_payer": "savings"
 }
 ```
@@ -93,10 +97,15 @@ Written by the wallet from the user's model settings (`~/.config/wallet/models.j
 | `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
 | `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |
-| defaults | `fallback` null, `on_fail` `off`, `local` `http://127.0.0.1:11434` / 60 s |
+| defaults | Fresh wallet preferences select OpenRouter (`meta-llama/llama-3.3-70b-instruct`) for the planner and Ollama (`qwen2.5:7b-instruct`) for the extractor. The wallet sends `fallback` null, `on_fail` `off`, and `local` `http://127.0.0.1:11434` / 60 s. |
 | remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
+| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · model calls" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
+| `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route both roles through the wallet-owned proxy |
+| `inference.proxy_socket` | `null` in normal mode; the wallet's private session UDS path in zkAPI mode |
+
+In zkAPI mode the wallet removes provider endpoints and keys from this config, while retaining each role's model name. The pipeline sends OpenAI-compatible chat requests to `POST /v1/chat/completions` over the configured Unix socket and tags them with `X-Wallet-Model-Role: pllm` or `qllm`. It does not use TCP as a fallback. The socket currently returns an explicit unavailable response because the Go client backend is a later phase.
 
 ## 6. Sandbox (wallet side)
 
@@ -104,9 +113,10 @@ Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet bina
 
 | Access | Paths / ports |
 |---|---|
-| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the injection model dir (both under the install in setgid mode) |
+| Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the two injection model dirs: documents and web pages/pastes (all three under the install in setgid mode: `browsers`, `models`, `web_models`) |
 | Read + write | The session dir, `/dev/shm` (Chromium), `/dev/null` |
-| TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
+| TCP connect | 443, plus the port of `local.host` and the port of any loopback `remote` endpoint in normal mode. In normal mode, the Tor `proxy` port is also allowed when configured for remote model calls (D185). Landlock restricts ports rather than hosts (policy engine INADEQUACIES 66). A `config` that changes the allowed port set restarts the child |
+| UDS connect | In zkAPI mode, the wallet-owned zkAPI proxy socket inside the session directory already granted read/write access |
 | Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
 
-Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.
+Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `WEB_INJECTION_MODEL_DIR` (pipeline D106, I63), `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir. While the front end's telemetry is on it also passes `EF_OTEL=1`; that adds no sandbox access either: the `OT ` lines go out on stderr (pipeline D114).

@@ -8,7 +8,7 @@ The format of the file the pipeline writes and the policy engine reads. This is 
 |---|---|
 | **Writer** | Pipeline (Python, pydantic models; code on `f0101_pllm` under `pipeline/`, not on `main` yet) |
 | **Reader** | Policy engine (Rust, `policy-engine/engine/src/input/`) |
-| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `rate`; 3.5, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). Example requests are in `pipeline-outputs/valid/` (`pay.json` and the rest). The spool (D59, D60) was removed in D73. |
+| **Transport** | One request per `submit` message on the engine daemon's socket, `/run/policy-engine/engine.sock` ([ENGINE-SOCKET.md](ENGINE-SOCKET.md), D72): `{"type":"submit","id":...,"request":<this JSON>}`. The engine answers with prompts the client shows the user (approval card, passwords) and one `done`. Reads are intents too (`status`, `history`, `insight`, `activity`, `rate`; 3.5, 3.9, D91), sent as `submit` and answered without a card. The model's grounding is `query context` (section 8). Example requests are in `pipeline-outputs/valid/` (`pay.json` and the rest). The spool (D59, D60) was removed in D73. |
 | **Trust** | Untrusted. An LLM shaped it. The engine re-validates every field and never shows its raw text on the approval screen. |
 
 Status labels used below:
@@ -29,7 +29,7 @@ The rules for `payer`, a payee and an amount, used by every intent (section 2). 
 |---|---|---|
 | `payer` | string | A wallet name from the user's payer list. Name rules below. Never an address. |
 | `payee` | string | A name **or** an address, classified by prefix (below). |
-| `amount` | string | Decimal ETH, more than zero, at most 18 decimals. A JSON string, never a number (floats lose precision). |
+| `amount` | string | Decimal ETH, more than zero, at most 18 decimals. A JSON string, never a number (floats lose precision). In a payment or request whose asset is a token (3.3, policy engine D187, D188) it is in that token instead, with at most its decimals (USDC, USDT: 6). |
 
 - **Every field an intent lists is required** unless section 3 marks it optional. Any other field is rejected (`#[serde(deny_unknown_fields)]`).
 - **Every intent also carries the envelope** (2.1 rules 9 and 10): `requested_at`, required, and `meta`, optional.
@@ -131,7 +131,7 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 
 | Intent | Status | Fields (all required unless noted) | Engine module | Cedar action | Owner |
 |---|---|---|---|---|---|
-| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3) | `input/pay.rs` | `send` (once per payee) | f01_pay |
+| `pay` | Live | `intent`, `payer`, `payees[]`, `amounts[]`; optional `tags[]` (3.3), optional `assets[]` (3.3: ETH, USDC or USDT per payment, D187, D188) | `input/pay.rs` | `send` (once per payee) | f01_pay |
 | `recurring` | Live (daemon, D85; `batch_payer` D87) | `intent`, `payer`, `payees[]`, `amounts[]`, `starts[]`, `every[]`, `counts[]`, `caps[]`; optional `method`, `deposit_cycles`, `align_days`, `skip_missed`; optional `tags[]` and `assets[]` (Parsed when any tag is set or any asset isn't ETH) | `input/recurring.rs` | `send` per mandate: the amount against the tx cap, the worst week against the weekly cap | f02_recurring |
 | `directory` | Live (engine; was `config`, D135) | `intent`, `changes` (a list of objects, not parallel lists; 3.2) | `input/directory.rs` | None: user approval, plus the policy password where 3.2 says (D71) | f03_engine_refactor |
 | `request` | Live (daemon, D102) | `intent`; optional `action` (`create`, the default, `mark_paid` or `cancel`). `create`: `wallet`, `counterparty`, `amount`, optional `asset`. `mark_paid`, `cancel`: `id` only (3.6) | `input/request.rs` | None: a confirm | policy-engine-daemon-intents-request |
@@ -142,16 +142,17 @@ Every row also takes the envelope: `requested_at` (required) and `meta` (optiona
 | `network` | Live | `action` (`use`, `add_rpc`, `remove_rpc`, `calibrate`), `network` (`sepolia`, `ephemery`, `hoodi` or `anvil`; parsed under the name rules, an unpinned name is `bad_request` when it runs), optional `rpc` (a provider name; required for `add_rpc` and `remove_rpc`; with `use`, switches through that provider), `url` (`add_rpc` only, `http(s)://`, at most 512 bytes, no whitespace). `calibrate` takes neither `rpc` nor `url`, and `network` must be the active network (`bad_request` otherwise) | `input/declared.rs`, `daemon/net.rs` | `use`, `remove_rpc`: a confirm naming the network and provider, then the provider's chain ID is checked (`bad_rpc` if wrong or unreachable); `add_rpc`: the policy password, no confirm. `calibrate`: no prompt, no password; measures that chain's gas on an anvil fork (minutes), `data: null`. An unknown provider is `not_found`; presets and `startup` can't be removed (`bad_request`). `data`: `{network, chain_id, rpc}`, `null` for `remove_rpc`. Refused as a `sequence` step | policy-engine-daemon-networks |
 | `wallet` | Live | `action` (`add`, the only one: an existing Foundry keystore the user picks on the engine's prompt; the engine never creates a wallet), `name` (the new wallet's name, section 1's name rules without spaces: it becomes the keystore file's name). Answers: `exists` (name or address already a wallet), `no_password`, `wrong_password`, `declined`, `bad_request` (32 wallets, a keystore over 8 KiB). Nothing else: no file, path, password or key, so the model can never choose which keystore is added | `input/declared.rs`, `daemon/wallet.rs` | None: a confirm and the policy password, then the keystore prompts (policy engine D105) | policy-engine-daemon-features |
 | `settings` | Live (D135) | `action`: `change_password`, `allow_reads`, `deny_reads` or `unflag` (D138). Nothing else. One per request, and alone: never a `sequence` step or one of several requests from one prompt (3.7) | `input/declared.rs`, `daemon/settings.rs` | None: the policy password (3.7) | wallet-engine-admin-messages |
-| `preferences` | Live (D135) | Optional `batch_mode` (`A`, `B`, `B.1`, `B.2`, `ask`), `recurring_method` (`7702`, `batch_payer`, `ask`), `watchdog` (bool), `speedup_limit` (`economy`, `normal`, `express`; D139); at least one (3.7) | `input/declared.rs`, `daemon/settings.rs` | None: a confirm, then the policy password once if any change needs it (3.7) | wallet-engine-admin-messages |
+| `preferences` | Live (D135) | Optional `batch_mode` (`A`, `B`, `B.1`, `B.2`, `ask`), `recurring_method` (`7702`, `batch_payer`, `ask`), `watchdog` (bool), `speedup_limit` (`economy`, `normal`, `express`; D139), `tor` (bool; D185); at least one (3.7) | `input/declared.rs`, `daemon/settings.rs` | None: a confirm, then the policy password once if any change needs it (3.7) | wallet-engine-admin-messages |
 
 **Reads** (no card, no lock; answered by `done.data`; refused while pipeline reads are off, D70):
 
 | Intent | Status | Fields (all optional) | `done.data` |
 |---|---|---|---|
 | `status` | Live | `sections[]` (`wallets`, `caps`, `mandates`, `deposits`, `pending`, `settings`, `tags`, `payees`, `requests`, `retired`; absent = all), `payees[]` (names, addresses or ENS names: narrows the per-payee sections to them; a name, or an ENS name, that isn't a saved payee is `refused`) | An object keyed by section (3.5) |
-| `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`: the `query log` filters (ENGINE-SOCKET: `since` also `30m` and `YYYY`; `status` one of `pending sent reverted confirmed abandoned dropped`). They are checked when the read runs, so an unreadable filter is `refused`, not `bad_request` | History rows, as `query log` |
-| `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
-| `rate` | Live | `base`, `quote` (required, asset symbols, not the same), `amount` (human units of `base`; absent = a fixed size: 0.01 ETH, 10 USDC) | `data`: `{base, quote, amount_in, amount_out, effective_rate, source, route, fee_tier, chain_id, fetched_at}` from Uniswap V3 on Sepolia (QuoterV2 via `cast call`), no card. `effective_rate` is `quote` per `base`, fee and price impact included (not a spot price), truncated to 18 decimals; `fetched_at` is RFC 3339 UTC. A read may come from a 15 s cache. ETH and USDC only: USDT, any other asset or another network is `unsupported` with the reason; the same asset twice or too many decimals is `bad_request`; no usable pool, pools more than 5% apart or an RPC failure is `refused` (policy engine D136) |
+| `history` | Live | `since`, `until`, `month`, `tags[]`, `payee`, `status`, `limit`, `direction` (`in`, `out`, `all`; absent = `all`; D148): the `query log` filters (ENGINE-SOCKET: `since` also `30m` and `YYYY`; `status` one of `pending sent reverted confirmed abandoned dropped`). They are checked when the read runs, so an unreadable filter is `refused`, not `bad_request` | History rows, as `query log`. On Ephemery also the stored chain transfers the engine didn't send (`source: "chain"`, D147). `direction: "in"` lists money received (chain rows only); `"out"` the payments, the engine's and the chain's |
+| `insight` | Live | `sql` (required): one `SELECT` over the sandbox (section 8), which includes `chain_transfers` and the view `all_transfers` (every transfer of the user's addresses once, this wallet's and other apps'; spending and counts read it; `counterparty` is the saved name, else the address, and `tag` the engine payment's tag) (D147, D148). Refused (`refused`): an aggregate with no `GROUP BY` under `ORDER BY ... LIMIT` (it would be the all-time total, not the last N rows), and a Unix-seconds column compared with text (`at >= datetime(...)`, always false); the message carries the rewrite (D148). The user's question goes in meta 700 | `{columns, rows, truncated}`, as `query sql` |
+| `activity` | Live (Ephemery only, D145) | `wallets[]` (wallet names; absent = all), `direction` (`in`, `out`, `all`; absent = `all`), `counterparty` (a name or address), `unsynced` (bool: only transfers the engine's history lacks), `since` (`7d`, `24h`, `30m`, `2w` or `YYYY-MM-DD`, UTC), `limit` (default 50, at most 500) | `{network, chain_id, source, indexer, warning, wallets, rows, unsynced, requests_matched, truncated}` from the chain indexer (3.9) |
+| `rate` | Live | `base`, `quote` (required, asset symbols, not the same), `amount` (human units of `base`; absent = a fixed size: 0.01 ETH, 10 USDC or 10 USDT) | `data`: `{base, quote, amount_in, amount_out, effective_rate, source, route, fee_tier, chain_id, fetched_at}` from Uniswap V3 on Sepolia (QuoterV2 via `cast call`), no card. `effective_rate` is `quote` per `base`, fee and price impact included (not a spot price), truncated to 18 decimals; `fetched_at` is RFC 3339 UTC. A read may come from a 15 s cache. ETH, USDC and USDT are supported for lookup. An unpinned asset or another network is `unsupported` with the reason; the same asset twice or too many decimals is `bad_request`; no usable pool, pools more than 5% apart or an RPC failure is `refused` (policy engine D143) |
 
 **Typed commands are shortcuts, not a second door (D135).** The wallet's slash commands (`/set password`, `/allow reads`, `/batch mode B.1`, `/clear pending`, ...) skip the model and build the same intents locally. Nothing is typed-only: every change the user can type, a prompt can ask for, and the engine's own prompts (a confirm, the policy password, an `approve` card with the keystore password) are what guard it, since the engine can't tell who wrote a request. What the model never handles is secrets: passwords and keystore files are prompts the user answers, never request fields.
 
@@ -195,9 +196,9 @@ A `directory` request (named `config` before D135; the old name is refused as an
 
 | `change` | Fields | Needs the policy password |
 |---|---|---|
-| `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`. With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
-| `payee_set_cap` | `name`, then `tx_cap` and/or `weekly_cap` (at least one). `"none"` removes that cap; leaving a field out keeps the cap as it is | When either cap goes up or is removed |
-| `payee_remove` | `name` | When the payee has a cap. The payee is retired, not deleted, and is "retiring" while a live mandate still pays it (policy engine D137) |
+| `payee_add` | `name`, then `address` or `ens` (exactly one), optional `tx_cap`, optional `weekly_cap`, optional `usdc_tx_cap`, `usdc_weekly_cap`, `usdt_tx_cap`, `usdt_weekly_cap` (in USDC and USDT, policy engine D187, D188; each token cap is given exactly when the ETH cap of the same kind is, else `bad_request`). With `ens` (an ENS name as in section 1), `name` may be left out and is the name's first label; the engine looks the name up on Sepolia only (elsewhere `unsupported`) and saves the address it resolved to, with the name (policy engine D106). With `ens` and no `name`, a first label over 32 characters is `bad_request` ("give one with name"); a failed Sepolia lookup is `bad_request`. `tx_cap` / `weekly_cap` are amounts here; `"none"` isn't accepted | Always (a saved payee looks trusted on the approval screen, D69) |
+| `payee_set_cap` | `name`, then any of `tx_cap`, `weekly_cap`, `usdc_tx_cap`, `usdc_weekly_cap`, `usdt_tx_cap`, `usdt_weekly_cap` (at least one; token ones in that token, at most 6 decimals). `"none"` removes that cap; leaving a field out keeps the cap as it is. After the change each cap kind must be set in all of ETH, USDC and USDT or in none (D187, D188), else `bad_request`. A payment is checked against the caps of its own asset only | When any cap goes up or is removed |
+| `payee_remove` | `name` | When the payee has a cap. The payee is retired, not deleted, and is "retiring" while a live mandate still pays it (policy engine D140) |
 | `tag_add` | `name` | Never |
 | `tag_link` | `payee` (name or address), `tag` (existing, or added earlier in the same request) | Never. The payee's payments default to that tag on the card (3.3) |
 | `tag_unlink` | `payee` | Never |
@@ -211,7 +212,7 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 | Field | Element type | Rules |
 |---|---|---|
 | `tags` | string or null | Optional parallel list (2.4): the pipeline's suggested category per payment, a name under section 1's name rules, or `null` for none. Absent = no suggestions. |
-| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`), uppercased. Absent = all ETH. Any asset other than ETH is answered `unsupported` until tokens land. |
+| `assets` | string | Optional parallel list: the asset per payment, a symbol of 1 to 11 letters or digits (`ETH`, `USDC`, `USDT`), uppercased. Absent = all ETH. On `pay`, `ETH`, `USDC` and `USDT` are paid (policy engine D187, D188): each `amounts[i]` is in its own asset (USDC, USDT: at most 6 decimals), a token only where the engine pins its contract (Sepolia, anvil; elsewhere `unsupported`), checked against the payee's caps in that token (3.2), and a request with any token payment goes out one transaction per payment (no batching); gas is paid in ETH. Any other symbol, and any asset other than ETH on `recurring`, is answered `unsupported`. |
 
 **The card decides the tag, not the payload (D91).** Each payment's default is: the tag the payee is linked to (`tag_link`), else the suggestion, marked **new** if no such tag exists, else `uncategorized`. When the suggestion differs from the default, the card shows `suggested: <name>`, labelled as a suggestion. The user can switch any payment's tag on the card (an existing tag or a new name) and tick **link this payee**. New tags and links are written only when the card is approved; a decline writes nothing. `done.data.txs[]` reports each payment's `tag` and `tag_source` (`linked`, `suggested`, `created`, `chosen`, `none`). `unknown_tag` is returned only for a `directory` `tag_link` to a tag that doesn't exist; `history` filters never return it.
 
@@ -223,15 +224,22 @@ Names follow section 1's name rules, addresses section 1's address rules, and ca
 
 | Section | Content |
 |---|---|
-| `wallets` | `[{name, address, balance_eth}]`; `balance_eth` read from the chain (`null` if the call fails) |
-| `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week |
+| `wallets` | `[{name, address, balance_eth, balances}]`; `balance_eth` read from the chain (`null` if the call fails); `balances` is `{symbol: amount}` for each token pinned on the active network (`{"USDC": "95.5", "USDT": "100"}`, D187, D188), a failed read left out |
+| `caps` | As `query caps`; `weekly_left_eth` per payee is the cap left this week. `tokens` per payee: `{"USDT": {tx_cap, weekly_cap, week_total, weekly_left}}` in that token, for each token the payee has a cap in or was paid in this week (D188) |
 | `mandates`, `deposits` | As `query mandates` |
 | `pending` | As `query pending` |
-| `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, `speedup_limit` (D139), pipeline reads (true whenever reads answer), access mode, `password_set` |
+| `settings` | Network, its provider (`rpc`), chain ID, batching mode, watchdog, `tor` (D185), `speedup_limit` (D139), pipeline reads (true whenever reads answer), access mode, `password_set` |
 | `tags` | As `query tags` |
-| `payees` | `[{name, address, tag, status}]`: each saved payee with its linked tag; `status` is `active` or `retiring` (a mandate still pays it, policy engine D137) |
-| `retired` | `[{name, address, status, retired_on}]`: payees the user removed, kept so a payment to their address is flagged (D137). `status` is `retired`, `retired_on` a UTC day |
-| `requests` | `[{id, counterparty_name, counterparty_address, wallet, amount_eth, status, uri, created_at, settled_at}]`, newest first: every payment request on this network (3.6). `status` is `pending`, `paid` (as the user marked it) or `cancelled`. `payees[]` narrows it to those counterparties |
+| `payees` | `[{name, address, tag, status}]`: each saved payee with its linked tag; `status` is `active` or `retiring` (a mandate still pays it, policy engine D140) |
+| `retired` | `[{name, address, status, retired_on}]`: payees the user removed, kept so a payment to their address is flagged (D140). `status` is `retired`, `retired_on` a UTC day |
+| `requests` | `[{id, counterparty_name, counterparty_address, wallet, amount_eth, amount, asset, status, uri, created_at, settled_at}]` (`amount` in `asset`; `amount_eth` is `null` for a token, D188), newest first: every payment request on this network (3.6). `status` is `pending`, `paid` (as the user marked it) or `cancelled`. `payees[]` narrows it to those counterparties |
+
+When a rate is refused because pools disagree, `data` is
+`{intent: "rate", base, quote, amount_in, pool_quotes: [{fee_tier, amount_out, effective_rate}]}`
+(policy engine D184). Each entry describes an individual pool. Amounts and rates use decimal
+strings in human units, and `effective_rate` is null if it cannot be represented. The response
+has `ok: false`, a warning in `message`, and no selected rate. A sequence preserves this data
+on the refused step.
 
 ### 3.6 Field rules for `request`
 
@@ -246,15 +254,17 @@ doesn't take is refused (`bad_request`).
 |---|---|---|
 | `wallet` | `create` | The user's own wallet that receives: section 1's `payer` name rules. Never an address. |
 | `counterparty` | `create` | Who is asked: section 1's `payee` rules: a saved name, an address, or an ENS name (looked up as for a payment: Sepolia only, a failed lookup is `unknown_payee`, off Sepolia `unsupported`). |
-| `amount` | `create` | Section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, a JSON string. |
-| `asset` | `create` | Optional symbol of 1 to 11 letters or digits. Absent = `ETH`. Anything else is answered `unsupported`. |
+| `amount` | `create` | Section 1's `amount` rules: decimal ETH, more than zero, at most 18 decimals, a JSON string; in the token (at most 6 decimals) with `asset` `USDC` or `USDT`. |
+| `asset` | `create` | Optional symbol of 1 to 11 letters or digits. Absent = `ETH`. `USDC` and `USDT` are Live on Sepolia and anvil (D188; elsewhere `unsupported`). Anything else is answered `unsupported`. |
 | `id` | `mark_paid`, `cancel` | The request's number, a JSON integer of at least 1: `done.data.id` of the create, `status` section `requests`, or `query context`'s `requests`. |
 
 There is no `memo` field. Free text goes in `meta` (2.1 rule 10): the engine stores it and
 never shows it on the card or puts it in the link.
 
-**Create.** On approval the engine answers `done` ok with `data: {id, uri, amount_eth, asset,
-network, chain_id}`. `uri` is an EIP-681 link, `ethereum:<wallet address>@<chain id>?value=<wei>`.
+**Create.** On approval the engine answers `done` ok with `data: {id, uri, amount_eth, amount, asset,
+network, chain_id}`. `uri` is an EIP-681 link, `ethereum:<wallet address>@<chain id>?value=<wei>`;
+for a token, `ethereum:<token>@<chain id>/transfer?address=<wallet address>&uint256=<atomic>`, with
+`amount_eth` `null` and `amount` in the token (D188).
 Declined: code `declined`. Unknown wallet: `unknown_payer`. A name that isn't a saved payee:
 `unknown_payee`. A counterparty equal to the receiving wallet: `bad_request`.
 
@@ -276,7 +286,7 @@ Both are Live and both carry nothing secret: a password is always typed on the e
 | `change_password` | Asks for the current policy password (`password` prompt), then the new one (`new_password`, 4+ characters). With none set it answers `no_password`: the first one is set only outside the socket (D90) | `data: null` |
 | `allow_reads` | Asks for the policy password, whose `reason` names the change, then lets `query` and the read intents answer (D70). Already on: `ok`, nothing asked | `data: null` |
 | `deny_reads` | A `confirm` naming the change, no password; then reads are refused | `data: null` |
-| `unflag` | Clears the prompt guard's session flag before its 24 hours are up (policy engine D138): the policy password, whose `reason` names the change. Not flagged: `ok`, nothing asked | `data: null` |
+| `unflag` | Clears the prompt guard's session flag before its 24 hours are up (policy engine D141): the policy password, whose `reason` names the change. Not flagged: `ok`, nothing asked | `data: null` |
 
 A `settings` request must be alone: the engine answers `bad_request` for a `settings` step in a `sequence`, naming the change and saying to send it on its own; the pipeline's gate refuses the plan before it gets there (3, "Several requests from one prompt").
 
@@ -288,6 +298,7 @@ A `settings` request must be alone: the engine answers `bad_request` for a `sett
 | `recurring_method` | `7702`, `batch_payer` (D87), or `ask` to clear it | Yes, any value |
 | `watchdog` | `true` (stuck payments bring up a `stuck` prompt, D83) or `false` (no prompt, but a stuck payment is still reported: the `unknown_outcome` message says why, `pending` marks it `stuck`, and the next card from that wallet says it would queue behind it; policy engine D139) | Only for `false` |
 | `speedup_limit` | `economy`, `normal` (the default) or `express`: the most a speed-up may raise the max fee, 2x, 4x or 8x the first send's. A speed-up past it is `over_limit`; a cancel is never capped (policy engine D139) | Only when raising it |
+| `tor` | `true` (the default: the engine's RPC and indexer calls go through the local Tor proxy) or `false` (direct). Sent by the wallet's Preferences card and `tor chain on|off`; the pipeline's catalog doesn't emit it (policy engine D185) | Only for `false` |
 
 The engine shows one `confirm` with a line per change (`batching mode: B → B.1`; `needs_password` set where the table says), then asks for the policy password once if any line needs it. A field equal to what is saved is left out of the confirm and needs nothing; if every field is, the answer is `ok` with nothing asked. `done`: `data: null`. A `preferences` request may be a `sequence` step or one of several requests from one prompt.
 
@@ -304,7 +315,28 @@ The resolved set, without repeats, goes on one `approve` card; on approval each 
 
 **`deposit`.** `fund` adds `deposit` and/or `gas` (ETH) to the wallet's RecurringPayer deposit and its executor's gas money; `withdraw` takes back `amount` (`"all"`: the whole deposit), with `sweep_gas` also returning the executor's gas money; `rotate` makes a new executor key, the payer signs `setExecutor`, and the old key sends its gas money to the new one (D88). Each is one `approve` card. `data`: `{contract, executor}`. No RecurringPayer: `not_found`; an executor run still being mined: `busy`; nothing to add or withdraw, or more than the deposit: `bad_request`.
 
-**`tx_control`.** `speed_up` re-signs a pending payment at its nonce with higher fees; `cancel` replaces it with a 0 ETH send to the payer at its nonce. `target` is a hash the payment went out under, or `"stuck"`: the daemon's pending payments on the active network; none is `not_found`, exactly one goes straight to its card, several are listed on a `mode` prompt (`code` the hash, `label` payee and amount, `example` how long it has waited) and the user picks one. Then an `approve` card; a `speed_up` that would raise the max fee past the saved `speedup_limit` (3.7) is `over_limit` before any card, a `cancel` never is (D139). They run on the payment's own network, active or not. `data`: `{tx_hash, first_hash}`. From chat only `"stuck"` works: a typed hash looks like a private key to the pipeline's secret scan, which drops the message (pipeline INADEQUACIES 33), so a hash target comes from the wallet's `/speed up` and `/cancel`. `clear_pending` settles what the chain can answer, then asks about each payment whose nonce is used (ENGINE-SOCKET); `data`: `{settled, cleared, left, waiting}`.
+**`tx_control`.** `speed_up` re-signs a pending payment at its nonce with higher fees; `cancel` replaces it with a 0 ETH send to the payer at its nonce. `target` is a hash the payment went out under, or `"stuck"`: the daemon's pending payments on the active network; none is `not_found`, exactly one goes straight to its card, several are listed on a `mode` prompt (`code` the hash, `label` payee and amount, `example` how long it has waited) and the user picks one. Then an `approve` card; a `speed_up` that would raise the max fee past the saved `speedup_limit` (3.7) is `over_limit` before any card, a `cancel` never is (D142). They run on the payment's own network, active or not. `data`: `{tx_hash, first_hash}`. From chat only `"stuck"` works: a typed hash looks like a private key to the pipeline's secret scan, which drops the message (pipeline INADEQUACIES 33), so a hash target comes from the wallet's `/speed up` and `/cancel`. `clear_pending` settles what the chain can answer, then asks about each payment whose nonce is used (ENGINE-SOCKET); `data`: `{settled, cleared, left, waiting}`.
+
+### 3.9 `activity`: transfers from the chain indexer (Live, D145)
+
+The transfers into and out of the user's wallets as the Ephemery chain indexer saw them,
+including ones the engine never recorded: money the user received, and payments sent from
+another client. A read: no card, no lock, refused while pipeline reads are off.
+
+```json
+{ "intent": "activity", "requested_at": 1794571200, "wallets": ["savings"],
+  "direction": "in", "counterparty": "rahul", "unsynced": true, "since": "30d", "limit": 20 }
+```
+
+- **Ephemery only.** On another network the answer is `unsupported` with `data: {"intent": "activity"}`.
+- `wallets[]` are wallet names (section 1's `payer` rules); an unknown one is `unknown_payer`. `counterparty` follows section 1's `payee` rules; a name must be a saved payee or one of the user's wallets, else `unknown_payee`.
+- Each `rows[]` entry: `wallet`, `direction` (`in`, `out`, `self`), `tx_hash`, `block`, `time`, `from`, `to`, `counterparty`, `counterparty_name` (from the store only), `asset`, `token`, `amount_atomic`, `amount_eth` (ETH rows), `failed`, `final` (at or below the indexer's finalized block), `in_history` (the engine's history has this transfer: a payment with its hash sent from this wallet; a wallet's incoming row never is, D150), `matches_request` (the id of an open payment request this incoming ETH transfer fits: same receiving wallet, sender and amount; each request matches at most one transfer) and `summary`, a fixed-template sentence built from those fields.
+- A payment request matches only a transfer not older than the request.
+- `since` is a span back from now (`7d`, `24h`, `30m`, `2w`) or a UTC date (`YYYY-MM-DD`); anything else is `bad_request`.
+- The engine reads ETH and token transfers only (no staking withdrawals), newest first, following the indexer's pages: without `unsynced` the newest `limit` per wallet, with it up to 5000 per wallet. `truncated` is true when more rows matched than `limit` or the indexer had more than was read (`wallets[].more`).
+- The engine stores what it fetches in the history's `chain_transfers` table (D147) and answers from there; each `activity` fetches anew from a little below the last stored block.
+- `unsynced` counts the matching transfers the history lacks; `requests_matched` lists `{id, tx_hash}`. Nothing is written: a request is still closed only by the user (`request` with `action: "mark_paid"`).
+- The indexer is unreachable, refuses the access token, or is on another chain ID (an Ephemery reset): `indexer_unavailable`.
 
 ---
 
@@ -461,7 +493,7 @@ Reads the user asks for are intents (3, D91). `query` messages on the socket ([E
 |---|---|
 | `directory` | `{"payers": [{name, address}], "payees": [{name, address}]}` |
 | `caps` | `{"chain_id", "payees": [{name, address, tx_cap_eth, weekly_cap_eth, week_total_eth, weekly_left_eth, recurring_reserved_eth}]}` on the daemon's network. A cap that isn't set is `null`. The weekly total counts sent and pending payments over the last 7 days, plus `recurring_reserved_eth`: what the payee's live recurring payments can still collect this week (D85) |
-| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending, requests: [label]}`, on the active network |
+| `context` | `{wallets: [name], payees: [{name, tag}], tags: [name], network, rpc, networks: [{name, rpcs: [name]}], mandates: [label], pending, requests: [label], assets: [symbol]}`, on the active network. `assets`: what a payment can be in there (`["ETH", "USDC", "USDT"]` on Sepolia and anvil, `["ETH"]` elsewhere, D188); a request label shows its asset (`kabir #4: 12.5 USDT into savings`) |
 | `recent` (+ `limit`, 0 = 20, at most 100; `results`) | `[{requested_at, received_at, intent, meta: {<user-trust id>: value}}]`, newest first |
 | `schema` | `{"tables": [CREATE TABLE ...], "notes": "..."}` for `transactions`, `tags`, `transaction_tags`, `mandates`, `mandate_events`, `requests`, `request_meta` (`user` ids only), `payee_tags`, `payment_requests`, `receipts`, `node_errors` and `responses` (D86, D91, D102, policy engine D103, D107) |
 | `sql` (with `"sql": "<SELECT>"`) | `{"columns": [...], "rows": [[...]], "truncated": bool}`. `truncated` when over 1000 rows or 256 KiB. A value over 16 KiB is refused. `insight` with an empty `sql` is rejected at parse |
@@ -508,7 +540,7 @@ Amounts must be summed with `amount_gwei`; the notes in `query schema` say why.
 |---|---|---|---|---|
 | 100 | Pipeline version | string | user | Assigned |
 | 101 | Model that planned the request | string | user | Assigned |
-| 102 | Channel: `typed`, `voice`, `extension`, ... | string | user | Assigned |
+| 102 | Channel: `typed`, `voice`, `extension`, `agent` (a script an external agent wrote over MCP, pipeline D88), ... | string | user | Assigned |
 | 103 | | | | Unassigned |
 | 104 | User's timezone (IANA name) | string | user | Assigned |
 | 105 | The prompt as the user typed it. Pasted text is an attachment and never appears here | string | user | Assigned |

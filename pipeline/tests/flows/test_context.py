@@ -1,8 +1,12 @@
 """`load_context`: what the P-LLM learns from `query context` (names only)."""
 from datetime import datetime, timezone
 
+import pytest
+
 from pipeline.engine.client import Done
 from pipeline.engine.context import load_context
+
+pytestmark = [pytest.mark.unit, pytest.mark.block("PL-SERVE")]   # pipeline/engine/context.py
 
 CONTEXT = {
     "wallets": ["savings"], "payees": [{"name": "alice", "tag": "rent"}], "tags": ["rent"],

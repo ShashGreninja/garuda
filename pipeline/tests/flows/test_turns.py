@@ -10,6 +10,8 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, ScriptedGateway, chat, make_session, program, records
 from pipeline.ui import ScriptedUI
 
+pytestmark = pytest.mark.integration
+
 GOOD = "0x8888888888888888888888888888888888888888"
 INVOICE = {"invoice": {"description": "the payment", "many": False,
                        "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"}}}}
@@ -43,6 +45,57 @@ def test_chat_reply_sends_nothing(daemon):
     assert "saved payees: alice [rent], bob" in call["system"] and "INTENTS" in call["system"]
 
 
+def test_stablecoin_chat_cannot_claim_unsupported_features(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", chat("USDC supports transactions; use ETH as the quote for USDT rates."))
+    state = run_turn(graph, s, "what is the difference between usdc and usdt")
+    assert "Payments currently support ETH only" in state["reply"]
+    assert "check Sepolia pool quotes for either token" in state["reply"]
+    g.push("pllm", chat("I checked the rate for USDC instead."))
+    state = run_turn(graph, s, "I asked for USDT you gave me USDC")
+    assert "USDT quote needs a USDT pool lookup on Sepolia" in state["reply"]
+    assert "I checked" not in state["reply"]
+
+
+def test_rate_syntax_retry_and_both_followup(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", chat("They are different stablecoins."))
+    run_turn(graph, s, "what is the difference between USDC and USDT in ETH")
+    g.push("pllm", program('rate(base="USDC", quote="ETH") rate(base="USDT", quote="ETH")'))
+    g.push("pllm", program('rate(base="USDC", quote="ETH")\nrate(base="USDT", quote="ETH")'))
+    state = run_turn(graph, s, "give me rates for both")
+    assert not state.get("error"), state.get("error")
+    assert [r["base"] for r in sent(state)] == ["USDC", "USDT"]
+    assert len(g.calls) == 3
+
+
+def test_rate_followup_has_request_context_without_engine_results(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('rate(base="USDC", quote="ETH", amount="1")'))
+    run_turn(graph, s, "what is 1 USDC in ETH")
+    g.push("pllm", chat("Which asset would you like?"))
+    run_turn(graph, s, "I meant USDT")
+    assert any("Rate requests: USDC to ETH amount 1" in m for m in g.calls[-1]["messages"])
+
+
+def test_both_rate_followup_cannot_drop_usdt(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", chat("Both are stablecoins."))
+    run_turn(graph, s, "what is the difference between USDC and USDT in ETH")
+    g.push("pllm", program('rate(base="USDC", quote="ETH")'))
+    state = run_turn(graph, s, "give me rates for both")
+    assert state["error"]["code"] == "E_PLAN_REJECTED"
+
+
+def test_activity_turn_releases_a_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", wallets=["savings"])'))
+    state = run_turn(graph, s, "show incoming activity for savings")
+    assert not state.get("error"), state.get("error")
+    [request] = sent(state)
+    assert request["intent"] == "activity" and request["wallets"] == ["savings"]
+
+
 def test_payment_end_to_end(daemon):
     g, s, graph = setup(daemon)
     g.push("pllm", program('pay(payees=["alice"], amounts=["0.01"], tags=["rent"])'))
@@ -53,6 +106,26 @@ def test_payment_end_to_end(daemon):
     assert req["payees"] == ["alice"] and req["payer"] == "savings" and req["tags"] == ["rent"]
     assert req["meta"]["105"] == "pay alice 0.01 eth for rent"
     assert [q["what"] for q in daemon.queries] == ["context", "schema"]
+
+
+def test_usdt_dinner_end_to_end(daemon):
+    """"pay alice 20 dollars in usdt for dinner": the model is told USDT exists here, and the
+    request the wallet gets is one USDT payment tagged by the model's suggestion (D186)."""
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('pay(payees=["alice"], amounts=["20"], assets=["USDT"], tags=["food"])'))
+    state = run_turn(graph, s, "pay alice 20 dollars in usdt for dinner")
+    assert not state.get("error"), state.get("error")
+    assert "assets on this network: ETH, USDT" in g.calls[0]["system"]
+    [req] = sent(state)
+    assert (req["payees"], req["amounts"], req["assets"], req["tags"]) == (["alice"], ["20"], ["USDT"], ["food"])
+    assert not s.ui.asked, "every value was typed: nothing to confirm"
+
+
+def test_usdt_the_user_never_named_is_refused(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('pay(payees=["alice"], amounts=["20"], assets=["USDT"])'))
+    state = run_turn(graph, s, "pay alice 20 dollars")
+    assert state["error"]["code"] == "E_UNGROUNDED" and not sent(state)
 
 
 def test_typed_address_never_reaches_a_model(daemon):
@@ -269,3 +342,13 @@ def test_settings_with_another_request_is_refused_with_a_reason(daemon):
     err = state["error"]
     assert err["code"] == "E_PLAN_REJECTED" and "turning off pipeline reads has to be sent on its own" in err["message"]
     assert not sent(state)
+
+
+def test_did_x_pay_me_is_an_activity_read(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('activity(direction="in", counterparty="alice")'))
+    state = run_turn(graph, s, "did alice pay me?")
+    assert not state.get("error"), state.get("error")
+    [req] = sent(state)
+    assert req["intent"] == "activity" and req["direction"] == "in" and req["counterparty"] == "alice"
+    assert req["meta"]["700"] == "did alice pay me?"

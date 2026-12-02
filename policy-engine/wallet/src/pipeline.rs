@@ -1,7 +1,6 @@
-//! The mock pipeline. `interpret` turns what the user typed into one thing to do with fixed
-//! rules. It answers first; what it doesn't understand (`Unknown`, or a `Chat` hint) goes to
-//! the real pipeline child when one runs (`helper.rs`, docs/PIPELINE-STDIO.md), whose
-//! replies take the same shapes (`reply.rs`).
+//! The `/` command parser. `interpret` turns a `/` command into one thing to do with fixed
+//! rules. Words without `/` never come here: they go to the pipeline child (D137; `helper.rs`,
+//! docs/PIPELINE-STDIO.md), whose replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -114,7 +113,7 @@ impl Read {
         match self {
             Read::Balance(_) => json!({"intent": "status", "sections": ["wallets"]}),
             Read::WeeklyLeft(p) => json!({"intent": "status", "sections": ["caps"], "payees": [p]}),
-            Read::Sql(sql) => json!({"intent": "insight", "sql": sql}),
+            Read::Sql(sql) => json!({"intent": "insight", "sql": engine_proto::sql::repair(sql)}),
         }
     }
 
@@ -216,15 +215,20 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("pay alice.eth 0.01", "to an ENS name (Sepolia)"),
             (
+                "pay kabir 20 usdt [tag food]",
+                "in USDC or USDT (Sepolia, anvil); gas is ETH",
+            ),
+            (
                 "request 0.5 from alice [into savings]",
                 "ask someone to pay you, into which wallet",
             ),
+            ("request 20 usdt from alice", "in USDC or USDT"),
             (
                 "requests",
                 "your requests; mark request 3 paid, cancel request 3",
             ),
             (
-                "add payee rahul 0x… tx cap 5; pay rahul 2",
+                "add payee rahul 0x… tx cap 5 eth 500 usdc 500 usdt; pay rahul 2",
                 "several steps, in order (; or then)",
             ),
         ],
@@ -258,7 +262,10 @@ pub const TOPICS: &[Topic] = &[
         "contacts",
         "payees, caps and tags",
         &[
-            ("add payee vinay 0x… [weekly cap 0.5]", "save a payee"),
+            (
+                "add payee vinay 0x… [weekly cap 0.5 eth 500 usdc 500 usdt]",
+                "save a payee (a cap is set in ETH, USDC and USDT together)",
+            ),
             ("set vinay tx cap 0.1", "change a cap (none removes it)"),
             ("remove payee vinay", "forget a payee"),
             ("add tag rent / remove tag rent", "manage tags"),
@@ -278,6 +285,10 @@ pub const TOPICS: &[Topic] = &[
             (
                 "export history [7d] [tag rent] [csv|json]",
                 "save payments to a file in ~/wallet-exports",
+            ),
+            (
+                "activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]",
+                "transfers the chain indexer saw (Ephemery), received ones too",
             ),
             ("pending / clear pending", "payments not mined yet"),
             ("speed up 0x… / cancel 0x…", "a stuck payment"),
@@ -310,6 +321,10 @@ pub const TOPICS: &[Topic] = &[
             (
                 "watchdog on|off",
                 "ask about stuck payments (off still reports them)",
+            ),
+            (
+                "tor chain on|off",
+                "chain traffic (RPC, indexer) through Tor (off: policy password)",
             ),
             (
                 "speedup limit economy|normal|express",
@@ -410,6 +425,7 @@ pub fn is_command(text: &str) -> bool {
             | ["speed", "up", _]
             | ["cancel", _]
             | ["watchdog", "on" | "off"]
+            | ["tor", "chain", "on" | "off"]
             | ["speedup", "limit", "economy" | "normal" | "express"]
             | ["remove", "tag", _]
             | ["tx", _]
@@ -430,7 +446,23 @@ pub fn is_command(text: &str) -> bool {
             | ["recent" | "context"]
             | ["responses", ..]
             | ["onboard", ..]
-    ) || lower.starts_with('{')
+    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if activity_words(rest))
+        || lower.starts_with('{')
+}
+
+/// Every word is one [`activity`] reads. Anything else ("incoming payments this week") is a
+/// question for the model, which would otherwise lose the words the mock drops.
+fn activity_words(w: &[&str]) -> bool {
+    let mut i = 0;
+    while i < w.len() {
+        i += match (w[i], w.get(i + 1)) {
+            ("in" | "out" | "new" | "unsynced" | "missing", _) => 1,
+            ("wallet" | "with" | "from" | "since", Some(_)) => 2,
+            ("last", Some(n)) if n.parse::<u32>().is_ok() => 2,
+            _ => return false,
+        };
+    }
+    true
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
@@ -582,22 +614,53 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
                 "address"
             };
             let mut change = json!({"change": "payee_add", "name": name, field: orig[3]});
-            if let Some(c) = after(&w, &["weekly", "cap"]) {
-                change["weekly_cap"] = json!(c);
-            }
-            if let Some(c) = after(&w, &["tx", "cap"]) {
-                change["tx_cap"] = json!(c);
+            // `weekly cap 0.5 eth 500 usdc 500 usdt`: a cap is set in ETH and every token
+            // together (D187, D188).
+            for kind in ["weekly", "tx"] {
+                if let Some(c) = after(&w, &[kind, "cap"]) {
+                    change[format!("{kind}_cap")] = json!(c.trim_end_matches("eth"));
+                }
+                for (word, _) in TOKENS {
+                    if let Some(u) = token_cap(&w, kind, word) {
+                        change[format!("{word}_{kind}_cap")] = json!(u);
+                    }
+                }
             }
             directory(change)
         }
         ["set", name, kind @ ("weekly" | "tx"), "cap", rest @ ..] => {
             let value = rest.iter().find(|t| **t != "to");
+            let mut change = json!({"change": "payee_set_cap", "name": name});
             match value {
-                Some(v) => directory(
-                    json!({"change": "payee_set_cap", "name": name, format!("{kind}_cap"): v}),
-                ),
-                None => Reply::Chat("Set it to what? An amount in ETH, or none.".into()),
+                // Removing takes every asset, as they are set together (D187, D188).
+                Some(&"none") => {
+                    change[format!("{kind}_cap")] = json!("none");
+                    for (word, _) in TOKENS {
+                        change[format!("{word}_{kind}_cap")] = json!("none");
+                    }
+                }
+                Some(v)
+                    if token_word(v).is_none()
+                        && !rest
+                            .get(1)
+                            .is_some_and(|n| TOKENS.iter().any(|(t, _)| t == n)) =>
+                {
+                    change[format!("{kind}_cap")] = json!(v.trim_end_matches("eth"));
+                }
+                Some(_) => {}
+                None => {
+                    return Reply::Chat(
+                        "Set it to what? Amounts in ETH, USDC and USDT (0.5 eth 500 usdc 500 usdt), or none."
+                            .into(),
+                    );
+                }
             }
+            for (word, _) in TOKENS {
+                if let Some(u) = token_cap(&w, kind, word) {
+                    change[format!("{word}_{kind}_cap")] = json!(u);
+                }
+            }
+            directory(change)
         }
         ["remove", "payee", name] => directory(json!({"change": "payee_remove", "name": name})),
         ["add", "tag", name] => directory(json!({"change": "tag_add", "name": name})),
@@ -701,6 +764,10 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
+        // D185: the engine routes its RPC and indexer calls through Tor.
+        ["tor", "chain", on @ ("on" | "off")] => {
+            Reply::Submit(json!({"intent": "preferences", "tor": *on == "on"}))
+        }
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),
@@ -710,6 +777,8 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["export", ..] => {
             Reply::Chat("Say: export history [7d|2026-06] [tag rent] [to vinay] [csv|json]".into())
         }
+        ["activity", rest @ ..] => activity(rest, None),
+        ["incoming" | "inbound", rest @ ..] => activity(rest, Some("in")),
         ["add", "wallet", name, _path] => Reply::AddWallet {
             name: name.to_string(),
             path: orig[3].to_string(),
@@ -722,14 +791,14 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
         // Contacts with their linked tags and caps, in one table.
         ["contacts"] => Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps"]})),
-        // `--a` adds the retired ones (D137).
+        // `--a` adds the retired ones (D140).
         ["contacts", "--a" | "-a" | "--all"] => {
             Reply::Submit(json!({"intent": "status", "sections": ["payees", "caps", "retired"]}))
         }
         ["set", "password"] => settings("change_password"),
         ["allow", "reads"] => settings("allow_reads"),
         ["deny", "reads"] => settings("deny_reads"),
-        // Clears the prompt guard's flag early (D138).
+        // Clears the prompt guard's flag early (D141).
         ["unflag"] => settings("unflag"),
         _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
         _ => Reply::Unknown,
@@ -811,6 +880,7 @@ fn export(w: &[&str]) -> Reply {
         status,
         limit: if limit == 0 { MAX_LOG_ROWS } else { limit },
         format,
+        direction: None,
     })
 }
 
@@ -834,13 +904,18 @@ fn log_query(w: &[&str], format: LogFormat) -> Reply {
         status: None,
         limit,
         format,
+        direction: None,
     })
 }
 
 /// The slash commands: the name, what it stands for, and what it shows. They are answered
 /// by the engine at once and never reach a model. An empty second field is the wallet's own.
 pub const SLASH: &[(&str, &str, &str)] = &[
-    ("/pay", "", "send a payment: /pay vinay 0.01"),
+    (
+        "/pay",
+        "",
+        "send a payment: /pay vinay 0.01, /pay kabir 20 usdt",
+    ),
     ("/request", "", "ask for payment: /request 0.5 from alice"),
     (
         "/recurring",
@@ -875,6 +950,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "export history",
         "save your payments to a CSV file (/export json for JSON)",
     ),
+    (
+        "/activity",
+        "activity",
+        "transfers the Ephemery indexer saw (/activity in new: received, not in history)",
+    ),
     ("/tags", "tags", "your tags and how often each is used"),
     ("/pending", "pending", "payments not mined yet"),
     ("/requests", "requests", "payment requests you sent"),
@@ -894,6 +974,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "/unflag",
         "unflag",
         "clear the session flag (needs the policy password)",
+    ),
+    (
+        "/agent",
+        "",
+        "agents you allowed (--agent): /agent, /agent log, /agent revoke all, /agent off or on",
     ),
     (
         "/debug",
@@ -959,6 +1044,32 @@ pub fn quick(text: &str) -> Option<String> {
     }
 }
 
+/// `activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]`: the `activity` intent.
+fn activity(w: &[&str], direction: Option<&str>) -> Reply {
+    let mut r = json!({"intent": "activity"});
+    if let Some(d) = direction.or_else(|| w.iter().copied().find(|t| matches!(*t, "in" | "out"))) {
+        r["direction"] = json!(d);
+    }
+    if w.iter()
+        .any(|t| matches!(*t, "new" | "unsynced" | "missing"))
+    {
+        r["unsynced"] = json!(true);
+    }
+    if let Some(wallet) = after(w, &["wallet"]) {
+        r["wallets"] = json!([wallet]);
+    }
+    if let Some(c) = after(w, &["with"]).or_else(|| after(w, &["from"])) {
+        r["counterparty"] = json!(c);
+    }
+    if let Some(s) = after(w, &["since"]) {
+        r["since"] = json!(s);
+    }
+    if let Some(n) = after(w, &["last"]).and_then(|n| n.parse::<u32>().ok()) {
+        r["limit"] = json!(n);
+    }
+    Reply::Submit(r)
+}
+
 /// The word after the sequence `seq`, if any.
 fn after<'a>(w: &[&'a str], seq: &[&str]) -> Option<&'a str> {
     w.windows(seq.len() + 1)
@@ -972,15 +1083,89 @@ fn is_amount(t: &str) -> bool {
         && t.contains(|c: char| c.is_ascii_digit())
 }
 
+/// The tokens a typed command can name (D187, D188): the word typed and the engine's symbol.
+const TOKENS: &[(&str, &str)] = &[("usdc", "USDC"), ("usdt", "USDT")];
+
+/// An amount word: `0.01`, `0.01eth`, `5usdc`, `20usdt` or `$20`.
 fn eth_amount(t: &str) -> Option<&str> {
-    let amount = t.strip_suffix("eth").unwrap_or(t);
+    let t = t.strip_prefix('$').unwrap_or(t);
+    let amount = std::iter::once("eth")
+        .chain(TOKENS.iter().map(|(w, _)| *w))
+        .find_map(|suffix| t.strip_suffix(suffix))
+        .unwrap_or(t);
     is_amount(amount).then_some(amount)
 }
 
-/// `pay vinay 0.01 [eth] [from savings]` or `pay 0.01 eth to vinay [from savings]`.
+/// `5usdc` -> `("5", "usdc")`: an amount with a token attached.
+fn token_word(t: &str) -> Option<(&str, &'static str)> {
+    TOKENS
+        .iter()
+        .find_map(|(w, _)| t.strip_suffix(w).filter(|a| is_amount(a)).map(|a| (a, *w)))
+}
+
+/// The `token` amount typed in a `<kind> cap ...` phrase: `5 usdc` or `5usdc`, before the
+/// next `tx`/`weekly` phrase.
+fn token_cap<'a>(w: &[&'a str], kind: &str, token: &str) -> Option<&'a str> {
+    let start = w.windows(2).position(|p| p == [kind, "cap"])? + 2;
+    let rest = &w[start..];
+    let end = (rest.iter())
+        .position(|t| matches!(*t, "tx" | "weekly"))
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
+    rest.iter().enumerate().find_map(|(i, t)| {
+        token_word(t)
+            .filter(|(_, w)| *w == token)
+            .map(|(a, _)| a)
+            .or_else(|| (rest.get(i + 1) == Some(&token) && is_amount(t)).then_some(*t))
+    })
+}
+
+/// Words that name an asset or the dollar, never a payee.
+const ASSET_WORDS: &[&str] = &["eth", "usdc", "usdt", "usd", "dollar", "dollars", "in", "$"];
+
+/// The token a typed payment names (D187, D188): `Ok(None)` for ETH, `Ok(Some(symbol))` for
+/// a token, or what to ask when it is unclear. Dollars alone aren't an asset, and a typed
+/// command pays in one asset.
+fn typed_asset(w: &[&str]) -> Result<Option<&'static str>, String> {
+    let named = |word: &str| {
+        w.iter()
+            .any(|t| *t == word || (t.ends_with(word) && eth_amount(t).is_some()))
+    };
+    let tokens: Vec<&'static str> = TOKENS
+        .iter()
+        .filter(|(word, _)| named(word))
+        .map(|(_, symbol)| *symbol)
+        .collect();
+    let eth = named("eth");
+    let dollars = w
+        .iter()
+        .any(|t| matches!(*t, "usd" | "dollar" | "dollars") || t.starts_with('$'));
+    match (tokens.as_slice(), eth, dollars) {
+        ([_, _, ..], _, _) | ([_], true, _) => Err(
+            "One asset per typed payment: send the ETH, USDC and USDT parts separately.".into(),
+        ),
+        ([t], false, _) => Ok(Some(*t)),
+        ([], false, true) => Err(
+            "Dollars in which token? Say USDC or USDT, like: pay kabir 20 usdt.".into(),
+        ),
+        ([], true, true) => Err(
+            "Dollars in ETH need an exchange rate, which isn't supported yet; say the ETH amount, or pay in USDC or USDT.".into(),
+        ),
+        ([], _, false) => Ok(None),
+    }
+}
+
+/// `pay vinay 0.01 [eth] [from savings]`, `pay 0.01 eth to vinay [from savings]`, or the same
+/// in a token: `pay vinay 5 usdc`, `pay kabir 20 usdt`, `pay kabir $20 in usdt` (D187, D188).
 fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
+    let asset = match typed_asset(w) {
+        Ok(a) => a,
+        Err(ask) => return Reply::Chat(ask),
+    };
     let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
-        return Reply::Chat("How much? Say it in ETH, like 0.01.".into());
+        return Reply::Chat(
+            "How much? Say it in ETH like 0.01, or in a token like 5 usdc or 20 usdt.".into(),
+        );
     };
     let payer = after(w, &["from"]).or(default_payer);
     // Several payees: "pay vinay 0.01 and rahul 0.02", name then amount each time.
@@ -988,7 +1173,7 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         .iter()
         .take_while(|t| !matches!(**t, "from" | "tag"))
         .map(|t| t.trim_end_matches(','))
-        .filter(|t| !matches!(*t, "and" | "eth" | "to" | ""))
+        .filter(|t| !matches!(*t, "and" | "to" | "") && !ASSET_WORDS.contains(t))
         .collect();
     if let Some(payer) = payer
         && body.len() >= 4
@@ -1004,15 +1189,20 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
             .step_by(2)
             .filter_map(|t| eth_amount(t))
             .collect();
-        return Reply::Submit(with_tags(
-            json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
-            &tags(w),
+        return Reply::Submit(with_asset(
+            with_tags(
+                json!({"intent": "pay", "payer": payer, "payees": payees, "amounts": amounts}),
+                &tags(w),
+            ),
+            asset,
         ));
     }
     let payee = after(w, &["to"]).or_else(|| {
         w.iter()
             .take_while(|t| **t != "from")
-            .find(|t| eth_amount(t).is_none() && !matches!(**t, "eth" | "to" | "tag"))
+            .find(|t| {
+                eth_amount(t).is_none() && !matches!(**t, "to" | "tag") && !ASSET_WORDS.contains(t)
+            })
             .copied()
     });
     match (payee, payer) {
@@ -1020,11 +1210,23 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
         (_, None) => Reply::Chat(
             "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
         ),
-        (Some(payee), Some(payer)) => Reply::Submit(with_tags(
-            json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
-            &tags(w),
+        (Some(payee), Some(payer)) => Reply::Submit(with_asset(
+            with_tags(
+                json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
+                &tags(w),
+            ),
+            asset,
         )),
     }
+}
+
+/// Adds `assets` (one entry per payee) for a token payment; ETH leaves it out.
+fn with_asset(mut v: Value, asset: Option<&str>) -> Value {
+    if let Some(a) = asset {
+        let n = v["payees"].as_array().map_or(0, Vec::len);
+        v["assets"] = json!(vec![a; n]);
+    }
+    v
 }
 
 /// `request 0.5 eth from alice [into savings]`: ask someone to pay the user. The wallet is
@@ -1038,20 +1240,28 @@ fn request(w: &[&str], default_wallet: Option<&str>) -> Reply {
 
 /// The amount and the receiving wallet for a request to `who`.
 fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
-    let Some(amount) = w.iter().find(|t| is_amount(t)) else {
-        return Reply::Chat("How much? Say it in ETH, like 0.5.".into());
+    let asset = match typed_asset(w) {
+        Ok(a) => a,
+        Err(ask) => return Reply::Chat(ask),
+    };
+    let Some(amount) = w.iter().find_map(|t| eth_amount(t)) else {
+        return Reply::Chat("How much? Say it in ETH like 0.5, or in a token like 20 usdt.".into());
     };
     let Some(wallet) = after(w, &["into"]).or(default_wallet) else {
         return Reply::Chat(
             "Into which wallet? Add one first: add wallet <name> <keystore file>".into(),
         );
     };
-    Reply::Submit(json!({
+    let mut v = json!({
         "intent": "request",
         "wallet": wallet,
         "counterparty": who,
         "amount": amount,
-    }))
+    });
+    if let Some(a) = asset {
+        v["asset"] = json!(a);
+    }
+    Reply::Submit(v)
 }
 
 /// Parse the interval after `/recurring every`, retaining calendar months as months.
@@ -1140,6 +1350,10 @@ pub fn today() -> String {
 /// "How much did I spend this week to vinay on rent": the model's job is to write this SQL
 /// from `query schema`; the mock fills a template. Names are checked before they go in.
 fn spent(w: &[&str]) -> Reply {
+    let safe = |s: &str| {
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
     let window = if w.contains(&"today") {
         "'start of day'"
     } else if w.contains(&"month") {
@@ -1149,19 +1363,30 @@ fn spent(w: &[&str]) -> Reply {
     } else {
         "'-7 days'"
     };
-    let mut sql = format!(
-        "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
-         FROM transactions t WHERE t.status IN ('sent','confirmed') \
-         AND t.occurred_at >= unixepoch('now', {window})"
-    );
-    let safe = |s: &str| {
-        s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    // Every payment from the user's addresses, this wallet's and other apps' (D147). A tag
+    // exists only on this wallet's payments, so `on <tag>` reads `transactions` alone.
+    let tag = after(w, &["on"]).filter(|n| safe(n));
+    let mut sql = if tag.is_some() {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM transactions t WHERE t.status IN ('sent','confirmed') \
+             AND t.occurred_at >= unixepoch('now', {window})"
+        )
+    } else {
+        format!(
+            "SELECT coalesce(sum(t.amount_gwei), 0) AS total_gwei, count(*) AS payments \
+             FROM all_transfers t WHERE t.direction = 'out' AND t.asset = 'ETH' \
+             AND t.status IN ('sent','confirmed') AND t.at >= unixepoch('now', {window})"
+        )
     };
     if let Some(name) = after(w, &["to"]).filter(|n| safe(n)) {
-        sql += &format!(" AND t.payee_name = '{name}'");
+        sql += &if tag.is_some() {
+            format!(" AND t.payee_name = '{name}'")
+        } else {
+            format!(" AND t.counterparty_name = '{name}'")
+        };
     }
-    if let Some(tag) = after(w, &["on"]).filter(|n| safe(n)) {
+    if let Some(tag) = tag {
         sql +=
             &format!(" AND t.tx_id IN (SELECT tx_id FROM transaction_tags WHERE tag_id = '{tag}')");
     }
@@ -1171,6 +1396,55 @@ fn spent(w: &[&str]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D188: typed USDT payments and requests; dollars need a token; one asset per command.
+    #[test]
+    fn typed_usdt_payments_and_requests() {
+        let pay = |t: &str| slash(t, Some("savings"));
+        for typed in [
+            "/pay kabir 20 usdt",
+            "/pay kabir 20usdt",
+            "/pay kabir $20 in usdt",
+            "/pay 20 usdt to kabir",
+            "/pay kabir 20 dollars in usdt",
+        ] {
+            assert_eq!(
+                pay(typed),
+                Some(Reply::Submit(
+                    json!({"intent":"pay","payer":"savings","payees":["kabir"],"amounts":["20"],"assets":["USDT"]})
+                )),
+                "{typed}"
+            );
+        }
+        assert_eq!(
+            pay("/pay kabir 10 and riya 5 usdt"),
+            Some(Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["kabir","riya"],"amounts":["10","5"],"assets":["USDT","USDT"]})
+            ))
+        );
+        // ETH stays as it was: no assets field.
+        assert_eq!(
+            pay("/pay kabir 0.01 eth"),
+            Some(Reply::Submit(
+                json!({"intent":"pay","payer":"savings","payees":["kabir"],"amounts":["0.01"]})
+            ))
+        );
+        for unclear in [
+            "/pay kabir 20 dollars",
+            "/pay kabir $20",
+            "/pay kabir 20 dollars in eth",
+            "/pay kabir 1 eth 5 usdt",
+            "/pay kabir 1 usdc 5 usdt",
+        ] {
+            assert!(matches!(pay(unclear), Some(Reply::Chat(_))), "{unclear}");
+        }
+        assert_eq!(
+            slash("/request 20 usdt from alice", Some("savings")),
+            Some(Reply::Submit(
+                json!({"intent":"request","wallet":"savings","counterparty":"alice","amount":"20","asset":"USDT"})
+            ))
+        );
+    }
 
     /// The parser with the stale forms on (D138): these tests keep checking their code.
     fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
@@ -1358,13 +1632,13 @@ mod tests {
                 json!({"intent":"pay","payer":"rent","payees":["vinay"],"amounts":["0.5"]}),
             ),
             (
-                "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5",
+                "add payee vinay 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 weekly cap 0.5 eth 500 usdc 400usdt",
                 json!({"intent":"directory","changes":[{"change":"payee_add","name":"vinay",
-                    "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5"}]}),
+                    "address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","weekly_cap":"0.5","usdc_weekly_cap":"500","usdt_weekly_cap":"400"}]}),
             ),
             (
                 "set vinay tx cap to none",
-                json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none"}]}),
+                json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none","usdc_tx_cap":"none","usdt_tx_cap":"none"}]}),
             ),
             (
                 "remove payee vinay",
@@ -1396,9 +1670,9 @@ mod tests {
                 json!({"intent":"rate","base":"eth","quote":"usdc"}),
             ),
             (
-                "add payee alice Alice.eth weekly cap 1",
+                "add payee alice Alice.eth weekly cap 1 eth 2000usdc 2000 usdt",
                 json!({"intent":"directory","changes":[{"change":"payee_add","name":"alice",
-                    "ens":"Alice.eth","weekly_cap":"1"}]}),
+                    "ens":"Alice.eth","weekly_cap":"1","usdc_weekly_cap":"2000","usdt_weekly_cap":"2000"}]}),
             ),
             (
                 "pay alice.eth 0.01",
@@ -1504,7 +1778,7 @@ mod tests {
     #[test]
     fn one_prompt_can_hold_several_requests() {
         let Reply::Sequence(steps) = interpret(
-            "add payee rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC tx cap 5 then pay rahul 2",
+            "add payee rahul 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC tx cap 5 eth 500 usdc 500 usdt then pay rahul 2",
             Some("savings"),
         ) else {
             panic!()
@@ -1520,6 +1794,35 @@ mod tests {
             interpret("pay vinay 1; caps", Some("savings")),
             Reply::Chat(_)
         ));
+    }
+
+    #[test]
+    fn activity_reads() {
+        assert!(is_command("activity in new"));
+        assert!(is_command("incoming since 7d last 5 with rahul"));
+        // Words the mock would drop go to the model.
+        assert!(!is_command("incoming payments this week"));
+        assert!(!is_command("activity last week"));
+        assert_eq!(
+            interpret(
+                "activity in new wallet savings with rahul since 7d last 5",
+                None
+            ),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "unsynced": true,
+                "wallets": ["savings"], "counterparty": "rahul", "since": "7d", "limit": 5})
+            )
+        );
+        assert_eq!(
+            interpret("incoming from rahul", None),
+            Reply::Submit(
+                json!({"intent": "activity", "direction": "in", "counterparty": "rahul"})
+            )
+        );
+        assert_eq!(
+            interpret("activity", None),
+            Reply::Submit(json!({"intent": "activity"}))
+        );
     }
 
     #[test]
@@ -1583,6 +1886,11 @@ mod tests {
             interpret("watchdog off", None),
             Reply::Submit(json!({"intent": "preferences", "watchdog": false}))
         );
+        assert_eq!(
+            interpret("tor chain off", None),
+            Reply::Submit(json!({"intent": "preferences", "tor": false}))
+        );
+        assert!(is_command("tor chain on"));
         // D139: how far a speed-up may raise the fee.
         assert_eq!(
             interpret("speedup limit express", None),
@@ -1621,6 +1929,21 @@ mod tests {
             Reply::Chat(_)
         ));
         assert!(matches!(interpret("pay vinay 0.1", None), Reply::Chat(_)));
+        // D187: USDC after the amount, attached or not, in either order.
+        for typed in [
+            "pay vinay 5 usdc",
+            "pay 5usdc to vinay",
+            "pay vinay 5 USDC from savings",
+        ] {
+            assert_eq!(
+                interpret(typed, Some("savings")),
+                Reply::Submit(
+                    json!({"intent": "pay", "payer": "savings", "payees": ["vinay"],
+                    "amounts": ["5"], "assets": ["USDC"]})
+                ),
+                "{typed}"
+            );
+        }
         for cmd in [
             "allow reads",
             "Set Password",

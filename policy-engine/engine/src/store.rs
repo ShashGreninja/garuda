@@ -56,15 +56,52 @@ pub struct Payee {
     /// address is never looked up again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ens: Option<String>,
-    /// Being retired while a mandate still pays it (D137): its name can't be paid without the
+    /// Caps in tokens, by symbol, in the token's smallest unit (D187). A payee with an ETH
+    /// cap of a kind also has that kind for each token, and the reverse: the `directory`
+    /// intent sets them together.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub token_caps: std::collections::BTreeMap<String, TokenCaps>,
+    /// Being retired while a mandate still pays it (D140): its name can't be paid without the
     /// policy password, and it moves to `Data::retired` once its mandates are done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retiring: Option<Retiring>,
 }
 
+/// One token's caps on a payee (D187), in the token's smallest unit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TokenCaps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx: Option<U256>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<U256>,
+}
+
+impl Payee {
+    /// The per-payment and weekly caps for `asset`, in its smallest unit (D187).
+    pub fn caps(&self, asset: crate::types::Asset) -> (Option<U256>, Option<U256>) {
+        match asset {
+            crate::types::Asset::Eth => (self.tx_cap_wei, self.weekly_cap_wei),
+            crate::types::Asset::Token(t) => self
+                .token_caps
+                .get(t.symbol)
+                .map_or((None, None), |c| (c.tx, c.weekly)),
+        }
+    }
+
+    /// The first token missing a cap of a kind the payee has in ETH (D187): such a payee
+    /// predates USDC, and paying it USDC would be uncapped. `None` when it is consistent.
+    pub fn missing_token_cap(&self, asset: crate::types::Asset) -> Option<&'static str> {
+        let (tx, weekly) = self.caps(asset);
+        let missing = (self.tx_cap_wei.is_some() && tx.is_none())
+            || (self.weekly_cap_wei.is_some() && weekly.is_none());
+        (missing && !asset.is_eth()).then(|| asset.symbol())
+    }
+}
+
 /// A live mandate needs no more than this many payments to finish: a payee retired with
 /// fewer left waits for them all; one with more retires after the next and the user is asked
-/// to cancel the mandate (D137).
+/// to cancel the mandate (D140).
 pub const RETIRE_WAIT_CYCLES: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,7 +126,7 @@ pub struct RetiringMandate {
 }
 
 /// A payee the user removed. Kept, never deleted, so a payment to its address is flagged on
-/// the card (D137). Its name can be saved again, for another address.
+/// the card (D140). Its name can be saved again, for another address.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RetiredPayee {
@@ -101,7 +138,7 @@ pub struct RetiredPayee {
 }
 
 /// A mandate of a retired payee the user still has to cancel: the wallet shows its cancel
-/// card when it next connects (D137). Dropped once the mandate is no longer live.
+/// card when it next connects (D140). Dropped once the mandate is no longer live.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CancelDue {
@@ -140,6 +177,9 @@ pub struct LedgerEntry {
     /// one settles the other even before a hash exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_id: Option<String>,
+    /// The token's symbol (D187); absent for ETH. `wei` is then in the token's smallest unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +202,10 @@ pub struct Data {
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watchdog_off: bool,
+    /// `preferences` `tor: false`: chain traffic (RPC, indexer) goes direct instead of through
+    /// the local Tor proxy (D185). Tor is on by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tor_off: bool,
     /// `preferences` `speedup_limit` (D139): `economy`, `normal` or `express`, the most a
     /// speed-up or cancel may raise the max fee (2x, 4x or 8x the first send's). Absent is
     /// normal.
@@ -178,10 +222,10 @@ pub struct Data {
     /// user (`setup-engine-user.sh`), never over the socket.
     #[serde(default, skip_serializing_if = "AccessMode::is_dev")]
     pub access_mode: AccessMode,
-    /// Payees the user removed, oldest first (D137).
+    /// Payees the user removed, oldest first (D140).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired: Vec<RetiredPayee>,
-    /// Mandates of retired payees waiting for the user's cancel (D137).
+    /// Mandates of retired payees waiting for the user's cancel (D140).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cancel_due: Vec<CancelDue>,
 }
@@ -255,17 +299,17 @@ impl Data {
         self.payees.iter().find(|p| p.ens.as_deref() == Some(ens))
     }
 
-    /// The latest retired payee with this address (D137).
+    /// The latest retired payee with this address (D140).
     pub fn retired_by_address(&self, address: Address) -> Option<&RetiredPayee> {
         self.retired.iter().rev().find(|p| p.address == address)
     }
 
-    /// The latest retired payee with this name (D137).
+    /// The latest retired payee with this name (D140).
     pub fn retired_by_name(&self, name: &str) -> Option<&RetiredPayee> {
         self.retired.iter().rev().find(|p| p.name == name)
     }
 
-    /// Moves the payee called `name` to `retired` (D137). None when there is none.
+    /// Moves the payee called `name` to `retired` (D140). None when there is none.
     pub fn retire(&mut self, name: &str, now: u64) -> Option<RetiredPayee> {
         let i = self.payees.iter().position(|p| p.name == name)?;
         let p = self.payees.remove(i);
@@ -281,9 +325,22 @@ impl Data {
 
     /// Sent + pending wei to `payee` on `chain_id` in the 7 days before `now`.
     pub fn week_total(&self, payee: Address, chain_id: u64, now: u64) -> U256 {
+        self.week_total_of(payee, chain_id, crate::types::Asset::Eth, now)
+    }
+
+    /// The rolling 7-day total to `payee` in `asset` (D187): each asset counts on its own.
+    pub fn week_total_of(
+        &self,
+        payee: Address,
+        chain_id: u64,
+        asset: crate::types::Asset,
+        now: u64,
+    ) -> U256 {
+        let sym = (!asset.is_eth()).then(|| asset.symbol());
         self.ledger
             .iter()
             .filter(|e| e.payee == payee && e.chain_id == chain_id)
+            .filter(|e| e.asset.as_deref() == sym)
             .filter(|e| e.status != Status::Reverted)
             .filter(|e| e.timestamp + WEEK_SECS > now)
             .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
@@ -467,6 +524,7 @@ impl Store {
             overridden: !tx.cap_breaches.is_empty(),
             request: self.request.clone(),
             history_id: None,
+            asset: (!tx.asset.is_eth()).then(|| tx.asset.symbol().to_string()),
         });
         self.save()?;
         Ok(id)
@@ -539,6 +597,7 @@ impl Store {
             overridden,
             request,
             history_id: Some(history_id.into()),
+            asset: None,
         });
         true
     }
@@ -564,7 +623,7 @@ impl Store {
 pub(crate) mod tests {
     use super::*;
 
-    /// D137: a removed payee is kept as retired; its name can be saved again for another
+    /// D140: a removed payee is kept as retired; its name can be saved again for another
     /// address, a name lookup finds only the active one, and a store from before loads.
     #[test]
     fn retired_payees_are_kept_and_names_can_be_reused() {
@@ -587,6 +646,7 @@ pub(crate) mod tests {
             weekly_cap_wei: None,
             ens: None,
             retiring: None,
+            token_caps: Default::default(),
         })
         .unwrap();
         assert_eq!(d.payee_by_name("vinay").unwrap().address, new);
@@ -622,6 +682,7 @@ pub(crate) mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }
     }
 
@@ -666,6 +727,7 @@ pub(crate) mod tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         };
         d.add_payee(p("alice", 1)).unwrap();
@@ -739,6 +801,7 @@ pub(crate) mod tests {
                 tx_cap_wei: Some(U256::from(1u64)),
                 weekly_cap_wei: None,
                 ens: None,
+                token_caps: Default::default(),
                 retiring: None,
             })
             .unwrap();

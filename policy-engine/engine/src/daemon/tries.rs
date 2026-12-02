@@ -74,7 +74,9 @@ pub fn wrong(store: &Path, kind: &str) -> Result<(), Stop> {
     let mut all = load(store);
     let c = all.entry(kind.into()).or_default();
     c.wrong = c.wrong.saturating_add(1);
+    telemetry::count("ef_engine_password_failures_total", &[("kind", kind)]);
     if c.wrong >= FREE {
+        telemetry::count("ef_engine_password_lockouts_total", &[("kind", kind)]);
         let doublings = (c.wrong - FREE).min(10);
         c.until = now() + (FIRST_WAIT << doublings).min(MAX_WAIT);
     }
@@ -95,6 +97,7 @@ pub fn right(store: &Path, kind: &str) -> Result<(), Stop> {
 mod tests {
     use super::*;
 
+    // regression: D90 BUG-04
     #[test]
     fn waits_grow_after_three_and_a_right_guess_resets() {
         let dir = std::env::temp_dir().join(format!("pe-tries-{}", std::process::id()));

@@ -42,6 +42,10 @@ ASSET_RE = re.compile(r"^[A-Z0-9]{1,11}$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MONTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[dh]|[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?)$")
+# `activity.since` (daemon/activity.rs `since_secs`): a span back from now, or a UTC day.
+ACTIVITY_SINCE_RE = re.compile(r"^(?:[1-9][0-9]{0,3}[mhdw]|[0-9]{4}-[0-9]{2}-[0-9]{2})$")
+DIRECTIONS = ("in", "out", "all")   # input/read.rs DIRECTIONS
+MAX_ACTIVITY = 500                  # input/read.rs MAX_ACTIVITY
 TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 MANDATE_ID_RE = re.compile(r"^#[0-9]{1,12}$")
 ENS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -100,6 +104,23 @@ def check_asset(v: str) -> str:
     if not isinstance(v, str) or not ASSET_RE.fullmatch(v):
         raise ValueError("an asset is 1-11 uppercase letters or digits, like ETH or USDC")
     return v
+
+
+# Decimals of the assets the engine pays (policy engine D187, D188); any other symbol is
+# answered `unsupported` by the engine.
+ASSET_DECIMALS = {"ETH": 18, "USDC": 6, "USDT": 6}
+# The tokens among them, lowercase: each has caps beside the ETH ones (`usdc_tx_cap`, ...).
+TOKENS = tuple(a.lower() for a in ASSET_DECIMALS if a != "ETH")
+
+
+def check_asset_amount(amount: str, asset: str) -> str:
+    """An amount with no more decimals than its asset has (USDC, USDT: 6)."""
+    check_amount(amount)
+    places = ASSET_DECIMALS.get(asset.upper(), 18)
+    frac = amount.split(".", 1)[1] if "." in amount else ""
+    if len(frac) > places:
+        raise ValueError(f"a {asset.upper()} amount has at most {places} decimals")
+    return amount
 
 
 def check_date(v: str) -> str:
@@ -198,6 +219,7 @@ class PayOutput(_Envelope):
                 _at(f"tags[{i}]", check_name, t)
         for i, a in enumerate(self.assets or []):
             _at(f"assets[{i}]", check_asset, a)
+            _at(f"amounts[{i}]", lambda v, a=a: check_asset_amount(v, a), self.amounts[i])
         _unique_payees(self.payees)
         return self
 
@@ -257,11 +279,24 @@ class PayeeAdd(_Change):
     ens: StrictStr | None = None
     tx_cap: StrictStr | None = None
     weekly_cap: StrictStr | None = None
+    # In USDC and USDT (policy engine D187, D188): given exactly when the ETH cap of the same
+    # kind is.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
+    usdt_tx_cap: StrictStr | None = None
+    usdt_weekly_cap: StrictStr | None = None
 
     @model_validator(mode="after")
     def _check(self):
         if (self.address is None) == (self.ens is None):
             raise ValueError("payee_add takes address or ens, exactly one")
+        for kind in ("tx", "weekly"):
+            for token in TOKENS:
+                f = f"{token}_{kind}_cap"
+                if (getattr(self, f"{kind}_cap") is None) != (getattr(self, f) is None):
+                    raise ValueError(f"payee_add sets {kind}_cap and {f} together, or neither")
+                if getattr(self, f) is not None:
+                    _at(f, lambda v, t=token: check_asset_amount(v, t), getattr(self, f))
         if self.address is not None:
             _at("address", check_address, self.address)
             if self.name is None:
@@ -284,16 +319,23 @@ class _CapChange(_Change):
     @model_validator(mode="after")
     def _check(self):
         check_name(self.name)
-        if self.tx_cap is None and self.weekly_cap is None:
-            raise ValueError(f"{self.change} changes neither cap")
-        for f in ("tx_cap", "weekly_cap"):
-            if getattr(self, f) is not None:
+        caps = ("tx_cap", "weekly_cap") + tuple(f"{t}_{k}_cap" for t in TOKENS for k in ("tx", "weekly"))
+        if all(getattr(self, f, None) is None for f in caps):
+            raise ValueError(f"{self.change} changes no cap")
+        for f in caps:
+            if getattr(self, f, None) is not None:
                 _at(f, check_cap_change, getattr(self, f))
         return self
 
 
 class PayeeSetCap(_CapChange):
     change: Literal["payee_set_cap"]
+    # In USDC and USDT (policy engine D187, D188). The engine refuses a result that leaves a
+    # cap kind set in only some of ETH, USDC and USDT.
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
+    usdt_tx_cap: StrictStr | None = None
+    usdt_weekly_cap: StrictStr | None = None
 
 
 class WalletSetCap(_CapChange):
@@ -488,9 +530,10 @@ class RequestOutput(_Envelope):
                     raise ValueError(f"create needs {f}")
             _at("wallet", check_name, self.wallet)
             _at("counterparty", check_payee, self.counterparty)
-            _at("amount", check_amount, self.amount)
             if self.asset is not None:
                 _at("asset", check_asset, self.asset)
+            # In the asset's decimals (D188): USDC and USDT have 6.
+            _at("amount", lambda v: check_asset_amount(v, self.asset or "ETH"), self.amount)
         else:
             if any(getattr(self, f) is not None for f in ("wallet", "counterparty", "amount", "asset")):
                 raise ValueError(f"{self.action} takes only id")
@@ -583,6 +626,7 @@ class HistoryOutput(_Envelope):
     payee: StrictStr | None = None
     status: StrictStr | None = None
     limit: StrictInt | None = Field(default=None, ge=0, le=1000)
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
 
     @model_validator(mode="after")
     def _check(self):
@@ -598,6 +642,27 @@ class HistoryOutput(_Envelope):
             _at("payee", check_payee, self.payee)
         if self.status is not None and not re.fullmatch(r"[a-z_]{1,20}", self.status):
             raise ValueError("status is a word like pending or sent")
+        return self
+
+
+class ActivityOutput(_Envelope):
+    """PIPELINE-OUTPUT 3.9: transfers the Ephemery chain indexer saw for the user's wallets."""
+    intent: Literal["activity"]
+    wallets: list[StrictStr] | None = Field(default=None, max_length=32)
+    direction: Literal[DIRECTIONS] | None = None  # type: ignore[valid-type]
+    counterparty: StrictStr | None = None
+    unsynced: StrictBool | None = None
+    since: StrictStr | None = None
+    limit: StrictInt | None = Field(default=None, ge=0, le=MAX_ACTIVITY)
+
+    @model_validator(mode="after")
+    def _check(self):
+        for i, w in enumerate(self.wallets or []):
+            _at(f"wallets[{i}]", check_name, w)
+        if self.counterparty is not None:
+            _at("counterparty", check_payee, self.counterparty)
+        if self.since is not None and not ACTIVITY_SINCE_RE.fullmatch(self.since.strip()):
+            raise ValueError("since is 7d, 24h, 30m, 2w or YYYY-MM-DD")
         return self
 
 
@@ -633,7 +698,7 @@ class RateOutput(_Envelope):
 PipelineOutput = Annotated[
     Union[PayOutput, RecurringOutput, DirectoryOutput, SwapOutput, MandateOutput, DepositOutput,
           TxControlOutput, NetworkOutput, RequestOutput, WalletOutput, SettingsOutput, PreferencesOutput,
-          StatusOutput, HistoryOutput, InsightOutput, RateOutput],
+          StatusOutput, HistoryOutput, InsightOutput, ActivityOutput, RateOutput],
     Field(discriminator="intent"),
 ]
 MODELS: dict[str, type[_Envelope]] = {
@@ -641,7 +706,7 @@ MODELS: dict[str, type[_Envelope]] = {
     "mandate": MandateOutput, "deposit": DepositOutput, "tx_control": TxControlOutput,
     "network": NetworkOutput, "request": RequestOutput, "wallet": WalletOutput,
     "settings": SettingsOutput, "preferences": PreferencesOutput, "status": StatusOutput, "history": HistoryOutput,
-    "insight": InsightOutput, "rate": RateOutput,
+    "insight": InsightOutput, "activity": ActivityOutput, "rate": RateOutput,
 }
 _ADAPTER = TypeAdapter(PipelineOutput)
 

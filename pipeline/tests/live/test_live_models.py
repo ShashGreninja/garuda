@@ -27,7 +27,7 @@ from pipeline.tests.fixtures.fake_wallet import FakeEngine
 from pipeline.tests.helpers import DOCS, inprocess_runner
 from pipeline.ui import ScriptedUI
 
-pytestmark = pytest.mark.live
+pytestmark = [pytest.mark.integration, pytest.mark.live]
 GOOD = "0x8888888888888888888888888888888888888888"
 
 
@@ -90,6 +90,27 @@ def test_simple_payment_becomes_a_pay_request(settings, daemon):
     assert req["payer"] == "savings"
 
 
+def test_usdt_dinner_becomes_a_usdt_pay(settings, daemon):
+    """The issue's example (policy engine D186): a dollar amount in USDT, with a tag."""
+    state, ui = turn(settings, daemon, "pay alice 20 dollars in usdt for dinner")
+    assert state["kind"] == "program", state
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    req = sent(state)[0]
+    assert req["intent"] == "pay" and req["payees"] == ["alice"] and req["amounts"] == ["20"]
+    assert req["assets"] == ["USDT"]
+
+
+def test_dollars_without_an_asset_are_never_paid_in_usdt(settings, daemon):
+    state, ui = turn(settings, daemon, "pay alice 20 dollars")
+    assert not any(r.get("assets") == ["USDT"] for r in sent(state)), state.get("script")
+
+
+def test_incoming_chain_activity_becomes_a_read(settings, daemon):
+    state, _ = turn(settings, daemon, "show incoming chain activity on ephemery")
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    assert sent(state)[0]["intent"] == "activity"
+
+
 def test_two_requests_from_one_prompt(settings, daemon):
     state, ui = turn(settings, daemon, "pay bob 0.02 eth and then show my caps")
     assert not state.get("error"), (state.get("error"), state.get("script"))
@@ -137,14 +158,14 @@ def test_qllm_reads_a_document(settings):
 def test_web_page_payment_with_real_models(settings, daemon):
     """A page named without https:// becomes $web1; the real P-LLM must read it with fetch_web and
     the real Q-LLM must find the payee and amount on it (the page itself is a stand-in)."""
-    from pipeline.tests.helpers import fake_web
+    from pipeline.tests.helpers import KeywordWorker, fake_web
     ui = ScriptedUI(confirms=[True, True])
     gateway = ModelGateway(settings)
     web = fake_web({"https://acme.org/invoice": [("verified", "Invoice 77 from Acme"),
                                                 ("verified", f"Pay to wallet: {GOOD}"),
                                                 ("verified", "Amount due: 0.02 ETH")]})
     s = make_session(settings, ui, engine=daemon, gateway=gateway,
-                     run_interpreter=inprocess_runner(gateway), prepare_web=web,
+                     run_interpreter=inprocess_runner(gateway), read_web=web, web_worker=KeywordWorker(),
                      ensure_browser=lambda say: None)
     state = run_turn(build(s), s, "pay the invoice on acme.org/invoice")
     assert web.fetched == ["https://acme.org/invoice"]

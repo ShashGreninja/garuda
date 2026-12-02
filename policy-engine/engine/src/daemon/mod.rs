@@ -7,9 +7,12 @@
 //! `pe-clients` group can connect, the process is not dumpable and writes no core files. A
 //! signing key exists only while the approval card's keystore password is being used.
 
+pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod graphql;
+pub mod indexer;
 pub mod net;
 pub mod pay;
 pub mod recurring;
@@ -17,6 +20,7 @@ pub mod request;
 pub mod settings;
 pub mod sign;
 pub mod tags;
+pub mod tor;
 pub mod tries;
 pub mod wallet;
 pub mod watch;
@@ -25,7 +29,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -51,7 +55,7 @@ const STALE_AFTER: u64 = 600;
 /// How far ahead of the engine's clock `requested_at` may be (clock skew).
 const FUTURE_SLACK: u64 = 60;
 /// Intents answered without a card or the busy lock.
-const READS: &[&str] = &["status", "history", "insight", "rate"];
+const READS: &[&str] = &["status", "history", "insight", "rate", "activity"];
 /// Open connections at once; more are closed at accept. Each is a thread (BUG-03).
 const MAX_CONNECTIONS: usize = 32;
 /// The wallets the engine keeps, and the largest keystore it copies in (BUG-09). Foundry's
@@ -75,6 +79,12 @@ pub struct Ctx {
 
 pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     harden();
+    // Off unless EF_OTEL=1; then spans and metrics to a collector on this machine only.
+    if telemetry::init("policy-engine") {
+        eprintln!("policy-engine daemon: telemetry on (docs/OBSERVABILITY.md)");
+    }
+    // Tor for chain traffic as saved (on unless turned off), before any call goes out (D185).
+    tor::init(!Store::open(&ctx.store_path)?.data.tor_off)?;
     if let Some(dir) = socket.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -91,10 +101,15 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     unsafe { libc::umask(old) };
     let listener = listener.with_context(|| format!("binding {}", socket.display()))?;
     eprintln!(
-        "policy-engine daemon: {} on {}, store {}",
+        "policy-engine daemon: {} on {}, store {}, chain traffic {}",
         socket.display(),
         ctx.net.name,
-        ctx.store_path.display()
+        ctx.store_path.display(),
+        if tor::on() {
+            format!("through Tor at {}", tor::addr())
+        } else {
+            "direct (Tor off)".into()
+        }
     );
     let ctx = Arc::new(ctx);
     {
@@ -104,19 +119,30 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
             loop {
                 // Skipped while a request is open: nothing is settled under a payment in flight.
                 // Every network with something to settle or run, not just the active one.
-                if let Ok(_busy) = ctx.busy.try_lock()
-                    && let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
+                if let Ok(_busy) = ctx.busy.try_lock() {
+                    // One trace per pass: the chain calls it made, and whether it worked.
+                    let mut span = telemetry::Span::root("engine.reconcile");
+                    let _in = span.enter();
+                    let mut outcome = "ok";
+                    if let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
                         let mut history = storage::Writer::open(&ctx.db_path)?;
                         for n in net::served(&ctx.net, &store.data, &history) {
                             if let Err(e) = reconcile(&n, &ctx.store_path, &mut store, &mut history)
                             {
+                                outcome = "error";
                                 eprintln!("reconcile on {}: {e:#}", n.name);
                             }
                         }
                         Ok(())
-                    })
-                {
-                    eprintln!("reconcile: {e:#}");
+                    }) {
+                        outcome = "error";
+                        eprintln!("reconcile: {e:#}");
+                    }
+                    span.set("reconcile.outcome", outcome);
+                    if outcome != "ok" {
+                        span.fail();
+                    }
+                    telemetry::count("ef_engine_reconcile_runs_total", &[("outcome", outcome)]);
                 }
                 std::thread::sleep(RECONCILE_EVERY);
             }
@@ -143,17 +169,29 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
             open.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
+        connections(&open);
         let (ctx, n) = (Arc::clone(&ctx), Arc::clone(&open));
         let spawned = std::thread::Builder::new().spawn(move || {
             serve(s, &ctx);
             n.fetch_sub(1, Ordering::SeqCst);
+            connections(&n);
         });
         if let Err(e) = spawned {
             open.fetch_sub(1, Ordering::SeqCst);
+            connections(&open);
             eprintln!("connection: {e}");
         }
     }
     Ok(())
+}
+
+fn connections(open: &AtomicUsize) {
+    let n = open.load(Ordering::SeqCst);
+    telemetry::gauge(
+        "ef_engine_connections",
+        &[],
+        i64::try_from(n).unwrap_or(i64::MAX),
+    );
 }
 
 /// No ptrace attach or /proc/<pid>/mem by the user's processes, and no core file that could
@@ -184,7 +222,101 @@ fn serve(stream: UnixStream, ctx: &Ctx) {
     }
 }
 
+/// Every intent the engine knows: anything else is counted as `other`, so a client can't
+/// grow the metrics with made-up names.
+const INTENTS: &[&str] = &[
+    "pay",
+    "recurring",
+    "directory",
+    "request",
+    "network",
+    "wallet",
+    "settings",
+    "preferences",
+    "mandate",
+    "deposit",
+    "tx_control",
+    "swap",
+    "status",
+    "history",
+    "insight",
+    "rate",
+    "activity",
+];
+
+fn msg_type(m: &ToEngine) -> &'static str {
+    match m {
+        ToEngine::Hello { .. } => "hello",
+        ToEngine::Submit { .. } => "submit",
+        ToEngine::Sequence { .. } => "sequence",
+        ToEngine::Query { .. } => "query",
+        ToEngine::Answer { .. } => "answer",
+        ToEngine::Strike { .. } => "strike",
+        ToEngine::Authorize { .. } => "authorize",
+    }
+}
+
+/// One client message inside an `engine.message` span, a child of the client's span when the
+/// message carried a `traceparent` (docs/OBSERVABILITY.md). It records the message type, the
+/// intent, the number of steps and the result code; nothing from the request itself.
 fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
+    let trace = c.trace.take();
+    if !telemetry::enabled() {
+        return handle_msg(c, ctx, m);
+    }
+    let kind = msg_type(&m);
+    let id = conn::id_of(&m).to_string();
+    let intent = match &m {
+        ToEngine::Submit { request, .. } => {
+            let i = request.get("intent").and_then(Value::as_str).unwrap_or("");
+            Some(
+                INTENTS
+                    .iter()
+                    .find(|k| **k == i)
+                    .copied()
+                    .unwrap_or("other"),
+            )
+        }
+        _ => None,
+    };
+    let mut span = telemetry::Span::remote(trace.as_deref(), "engine.message");
+    span.set("msg.type", kind);
+    if let Some(i) = intent {
+        span.set("intent", i);
+    }
+    if let ToEngine::Sequence { steps, .. } = &m {
+        span.set("steps", steps.len());
+    }
+    let started = std::time::Instant::now();
+    {
+        let _in = span.enter();
+        c.last_done = None;
+        handle_msg(c, ctx, m);
+    }
+    // A `hello` is answered with `ready`, not `done`.
+    let code = match &c.last_done {
+        Some((re, code)) if *re == id => code.clone(),
+        _ => "ok".to_string(),
+    };
+    span.code(&code);
+    telemetry::count(
+        "ef_engine_messages_total",
+        &[("type", kind), ("code", &code)],
+    );
+    telemetry::observe(
+        "ef_engine_message_seconds",
+        &[("type", kind)],
+        started.elapsed().as_secs_f64(),
+    );
+    if let Some(i) = intent {
+        telemetry::count(
+            "ef_engine_requests_total",
+            &[("intent", i), ("code", &code)],
+        );
+    }
+}
+
+fn handle_msg(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     match m {
         ToEngine::Hello { id, version } => {
             if version != VERSION {
@@ -211,6 +343,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                         // Whether reads answer, so setgid mode reads as on (I42).
                         pipeline_reads: d.reads_open(),
                         watchdog: !d.watchdog_off,
+                        tor: !d.tor_off,
                         flagged: guard::flagged(&ctx.db_path, store::now()),
                         cancel_due: (d.cancel_due.iter())
                             .filter(|m| m.chain_id == chain_id)
@@ -270,6 +403,12 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
         ),
         ToEngine::Query { id, query } => {
             let r = ctx.request().and_then(|ctx| {
+                if matches!(
+                    query,
+                    engine_proto::Query::Log { .. } | engine_proto::Query::Sql { .. }
+                ) {
+                    refresh_chain(&ctx);
+                }
                 query::answer(&query, &ctx.store_path, &ctx.db_path, ctx.net.chain_id)
                     .map(|data| (String::new(), data))
                     .map_err(|e| stop("refused", format!("{e:#}")))
@@ -312,12 +451,13 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             &id,
             Err(stop("no_prompt", "nothing is waiting for an answer")),
         ),
-        // Counted only; no prompt and no lock: a strike never waits behind a card (D138).
+        // Counted only; no prompt and no lock: a strike never waits behind a card (D141).
         ToEngine::Strike { id, why } => {
             let why: String = why.chars().filter(|c| !c.is_control()).take(200).collect();
             let r = storage::Writer::open(&ctx.db_path)
                 .and_then(|mut history| guard::strike(&mut history, store::now()))
                 .map(|newly| {
+                    telemetry::count("ef_engine_strikes_total", &[]);
                     eprintln!("request {id}: prompt guard strike: {why}");
                     let message = if newly {
                         "strike recorded; the session is flagged for 24 hours"
@@ -327,6 +467,33 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
                     (message.to_string(), json!({ "flagged": newly }))
                 })
                 .map_err(Into::into);
+            c.done(&id, r);
+        }
+        // The policy password for a wallet-run action (a zkAPI money move): the same prompt,
+        // check and lock-out as any other, and nothing else changes. Under the lock, like a
+        // card, so a legacy hash upgrade can't race another request's store save.
+        ToEngine::Authorize {
+            id,
+            reason,
+            details,
+        } => {
+            let _guard = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
+            let clean = |s: String, n: usize| -> String {
+                s.chars().filter(|c| !c.is_control()).take(n).collect()
+            };
+            let reason = format!("zkAPI: {}", clean(reason, 120));
+            let details: Vec<String> = details
+                .into_iter()
+                .take(16)
+                .map(|d| clean(d, 200))
+                .collect();
+            let r = Store::open(&ctx.store_path)
+                .map_err(Stop::from)
+                .and_then(|mut store| {
+                    policy_password(c, &id, &mut store, &reason, details)?;
+                    store.save()?;
+                    Ok(("authorized".to_string(), json!({ "authorized": true })))
+                });
             c.done(&id, r);
         }
     }
@@ -381,6 +548,25 @@ fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
 /// `cast publish`, recording the node's error with the transaction's hash when it fails
 /// (D103). `stage` names what was being sent (`payment`, `speed_up`, ...).
 pub(crate) fn publish(
+    net: &Network,
+    history: &mut storage::Writer,
+    raw: &str,
+    run: Option<&str>,
+    stage: &str,
+) -> Result<String> {
+    let mut span = telemetry::Span::start("engine.publish");
+    span.set("tx.stage", stage).set("network", net.name);
+    let sent = publish_unobserved(net, history, raw, run, stage);
+    let outcome = if sent.is_ok() { "ok" } else { "refused" };
+    span.code(outcome);
+    telemetry::count(
+        "ef_engine_tx_published_total",
+        &[("stage", stage), ("outcome", outcome)],
+    );
+    sent
+}
+
+fn publish_unobserved(
     net: &Network,
     history: &mut storage::Writer,
     raw: &str,
@@ -489,12 +675,13 @@ fn run_parsed(
             recurring_method,
             watchdog,
             speedup_limit,
+            tor,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
-            speedup_limit.as_deref(),
+            (speedup_limit.as_deref(), tor),
         ),
         Request::Declared(Declared::Mandate {
             payer,
@@ -538,6 +725,69 @@ fn run_parsed(
     }
 }
 
+/// On Ephemery, with the indexer's token set and reads allowed, stores the wallets' new chain
+/// transfers before a history or SQL read answers (D147), so "my last 5 transactions" includes
+/// money received and payments made outside the wallet. Best effort: a wallet synced in the
+/// last 30 s is skipped, and a failure is logged and the read answers from what is stored.
+/// The sync runs on its own thread and the read waits for it at most [`SYNC_WAIT`], so a slow
+/// indexer never holds a read for its 20 s timeouts; one sync runs at a time, and a read that
+/// finds one running answers at once. After a failure the indexer isn't asked again for
+/// [`SYNC_RETRY_SECS`]. The stored rows' names are brought up to date with the store first,
+/// whether or not the indexer is asked.
+fn refresh_chain(ctx: &Ctx) {
+    let Ok(data) = store::load(&ctx.store_path) else {
+        return;
+    };
+    if !data.reads_open() {
+        return;
+    }
+    if let Err(e) = storage::Writer::open(&ctx.db_path)
+        .and_then(|mut w| w.name_chain_counterparties(&activity::known_names(&data)))
+    {
+        eprintln!("chain names: {e:#}");
+    }
+    let now = store::now();
+    if ctx.net.name != "ephemery"
+        || data.payers.is_empty()
+        || now < SYNC_FAILED_AT.load(Ordering::Relaxed) + SYNC_RETRY_SECS
+        || SYNCING.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    let (net, db_path) = (ctx.net.clone(), ctx.db_path.clone());
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let wallets: Vec<_> = (data.payers.iter())
+            .map(|p| (p.name.clone(), p.address))
+            .collect();
+        // Caught so a panic can't leave SYNCING set and stop every later sync.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ix = indexer::connect().context("connecting")?;
+            activity::sync(&*ix, &net, &data, &wallets, &db_path, true)
+        }));
+        SYNCING.store(false, Ordering::Release);
+        if !matches!(r, Ok(Ok(_))) {
+            SYNC_FAILED_AT.store(now, Ordering::Relaxed);
+            let why = match r {
+                Ok(Err(e)) => format!("{e:#}"),
+                _ => "panicked".into(),
+            };
+            eprintln!("chain sync: {why} (not retried for {SYNC_RETRY_SECS} s)");
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(SYNC_WAIT);
+}
+
+/// How long `refresh_chain` leaves the indexer alone after a failed sync.
+const SYNC_RETRY_SECS: u64 = 60;
+/// How long a read waits for `refresh_chain`'s sync before answering from the stored rows.
+const SYNC_WAIT: Duration = Duration::from_secs(3);
+/// When `refresh_chain`'s last sync failed, in unix seconds.
+static SYNC_FAILED_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether a `refresh_chain` sync is running.
+static SYNCING: AtomicBool = AtomicBool::new(false);
+
 /// A read intent, under the same gate as `query`.
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
@@ -553,22 +803,53 @@ fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
             .map_err(|e| Stop {
                 code: e.code(),
                 message: e.to_string(),
-                data: json!({ "intent": "rate" }),
+                data: e.into_data(),
             })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
             query::status(ctx, &data, &sections, &payees).map_err(refused)?
         }
         ReadRequest::History(q) => {
+            refresh_chain(ctx);
             query::answer(&q, &ctx.store_path, &ctx.db_path, ctx.net.chain_id).map_err(refused)?
         }
-        ReadRequest::Insight { sql } => query::answer(
-            &engine_proto::Query::Sql { sql },
-            &ctx.store_path,
-            &ctx.db_path,
-            ctx.net.chain_id,
-        )
-        .map_err(refused)?,
+        ReadRequest::Activity {
+            wallets,
+            direction,
+            counterparty,
+            unsynced,
+            since,
+            limit,
+        } => {
+            let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
+            activity::on_ephemery(&ctx.net)?;
+            let ix =
+                indexer::connect().map_err(|e| stop("indexer_unavailable", format!("{e:#}")))?;
+            activity::answer(
+                &*ix,
+                &ctx.net,
+                &data,
+                &ctx.db_path,
+                &activity::Ask {
+                    wallets,
+                    direction,
+                    counterparty,
+                    unsynced,
+                    since,
+                    limit,
+                },
+            )?
+        }
+        ReadRequest::Insight { sql } => {
+            refresh_chain(ctx);
+            query::answer(
+                &engine_proto::Query::Sql { sql },
+                &ctx.store_path,
+                &ctx.db_path,
+                ctx.net.chain_id,
+            )
+            .map_err(refused)?
+        }
     };
     Ok((String::new(), data))
 }
@@ -673,7 +954,7 @@ fn duplicate_payees(data: &store::Data, req: &DirectoryRequest) -> Result<(), St
     Ok(())
 }
 
-/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D138). The
+/// The prompt guard's strikes, kept by the engine so a flag outlives the client (D141). The
 /// client decides what is a strike; the engine only counts them. A flag adds warnings in the
 /// client and changes nothing the engine decides.
 pub mod guard {
@@ -731,7 +1012,7 @@ pub mod guard {
 }
 
 /// The live mandates (active or paused, with payments left) that pay `payee` on this chain,
-/// as a retiring payee waits for them (D137).
+/// as a retiring payee waits for them (D140).
 pub fn retiring_mandates(
     history: &storage::Writer,
     chain_id: u64,
@@ -759,7 +1040,7 @@ pub fn retiring_mandates(
     Ok(out)
 }
 
-/// The confirm line for a payee that retires once its mandates are done (D137).
+/// The confirm line for a payee that retires once its mandates are done (D140).
 fn retiring_line(name: &str, live: &[store::RetiringMandate]) -> String {
     let each: Vec<String> = live
         .iter()
@@ -850,6 +1131,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             ens,
             tx_cap_wei,
             weekly_cap_wei,
+            usdc_tx_cap,
+            usdc_weekly_cap,
+            usdt_tx_cap,
+            usdt_weekly_cap,
         } = change
         {
             let r = resolve_ens(&ctx.net, ens, "bad_request")?;
@@ -860,6 +1145,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
                 tx_cap_wei: *tx_cap_wei,
                 weekly_cap_wei: *weekly_cap_wei,
                 ens: Some(r.name),
+                usdc_tx_cap: *usdc_tx_cap,
+                usdc_weekly_cap: *usdc_weekly_cap,
+                usdt_tx_cap: *usdt_tx_cap,
+                usdt_weekly_cap: *usdt_weekly_cap,
             };
         }
     }
@@ -886,7 +1175,7 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             return Err(stop("bad_request", format!("there is no tag \"{t}\"")));
         }
     }
-    // A removed payee a live mandate still pays is retiring until the mandate is done (D137).
+    // A removed payee a live mandate still pays is retiring until the mandate is done (D140).
     for change in &req.changes {
         let crate::types::DirectoryChange::PayeeRemove { name } = change else {
             continue;
@@ -1390,6 +1679,10 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            usdc_tx_cap: None,
+            usdc_weekly_cap: None,
+            usdt_tx_cap: None,
+            usdt_weekly_cap: None,
         }
     }
 
@@ -1402,6 +1695,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();
@@ -1434,6 +1728,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();

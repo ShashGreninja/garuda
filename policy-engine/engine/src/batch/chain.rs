@@ -49,6 +49,7 @@ impl Chain<'_> {
     fn command(&self) -> Command {
         let mut c = Command::new("cast");
         c.env("ETH_RPC_URL", &self.net.rpc_url);
+        crate::daemon::tor::apply(&mut c, &self.net.rpc_url);
         if let Keys::Throwaway {
             home,
             password_file,
@@ -60,6 +61,10 @@ impl Chain<'_> {
     }
 
     pub fn read(&self, args: &[&str]) -> Result<String> {
+        crate::cast::observed(self.net, args, || self.read_unobserved(args))
+    }
+
+    fn read_unobserved(&self, args: &[&str]) -> Result<String> {
         let out = self
             .command()
             .args(args)
@@ -81,6 +86,9 @@ impl Chain<'_> {
             })
             .unwrap_or_else(|| "no details from cast".to_string());
         let detail = crate::cast::scrub(&detail, &self.net.rpc_url);
+        if let Some(tor) = crate::daemon::tor::explain(&detail) {
+            return anyhow!("cast {what} failed: {tor}");
+        }
         anyhow!("cast {what} failed ({}): {detail}", out.status)
     }
 
