@@ -6,6 +6,8 @@
 #   tools/mask-proxy/claude/run.sh claude [ARGS]  # terminal 2: start Claude Code through it
 #   tools/mask-proxy/claude/run.sh env            # print the exports, to use your own `claude`
 #   tools/mask-proxy/claude/run.sh proof [-n N|--all]  # show the last exchanges, with checks
+#   tools/mask-proxy/claude/run.sh try ["PROMPT"|-]  # your own prompts, offline, instant
+#   tools/mask-proxy/claude/run.sh demo ["PROMPT"] # through the full gateway, fake Anthropic
 #
 # Private names and payees: one per line in ~/.mask-proxy/words.txt (read on every request).
 # Placeholder <-> value table: ~/.mask-proxy/claude-table.json (0600, never sent anywhere).
@@ -64,8 +66,20 @@ case "${1:-}" in
     cd "$HERE"
     exec uv run --quiet python proof.py "$@"
     ;;
+  try)
+    shift
+    cd "$HERE"
+    uv sync --quiet
+    exec uv run --quiet python try.py "$@"
+    ;;
+  demo)
+    shift
+    cd "$HERE"
+    uv sync --quiet
+    exec uv run --quiet python demo.py "$@"
+    ;;
   *)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

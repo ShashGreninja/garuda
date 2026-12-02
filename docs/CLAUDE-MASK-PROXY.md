@@ -13,6 +13,8 @@ Status: **prototype**, tested against a fake Anthropic (`fake_anthropic.py`), no
 | Your own `claude` | `eval "$(tools/mask-proxy/claude/run.sh env)"`, then `claude` |
 | Private words | One per line in `~/.mask-proxy/words.txt` (names, payee names), `#` comments; re-read whenever it changes |
 | Proof of the last exchanges | `tools/mask-proxy/claude/run.sh proof` (`-n N`, `--all`) |
+| Your own prompts, offline | `tools/mask-proxy/claude/run.sh try` (type prompts), `run.sh try "PROMPT"`, or `run.sh try -` for a whole text on stdin. Shows what Anthropic would get, what was redacted, and the restored reply. Nothing is sent; uses your `words.txt` and a throwaway copy of the table |
+| Demo, no subscription needed | `tools/mask-proxy/claude/run.sh demo`, or `run.sh demo "PROMPT"` to send your own prompt through the full gateway to the fake Anthropic (uses a copy of your `words.txt`) |
 | Tests | `cd tools/mask-proxy/claude && uv run pytest -q` (the `proxy` marker starts the real gateway) |
 
 `run.sh claude` unsets `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, sets `ANTHROPIC_BASE_URL=http://127.0.0.1:4000` and adds `x-litellm-api-key` through `ANTHROPIC_CUSTOM_HEADERS`. Choose "Claude account with subscription" at login. `run.sh proxy` refuses to start while `ANTHROPIC_API_KEY` is set, so requests can't silently bill an API key.
@@ -27,6 +29,8 @@ Status: **prototype**, tested against a fake Anthropic (`fake_anthropic.py`), no
 | `config.yaml` | One `anthropic/*` deployment, no API key (the caller's subscription token is forwarded), master key from `LITELLM_MASTER_KEY`, message logging and spend logs off |
 | `run.sh` | Makes the local gateway key (`~/.mask-proxy/litellm-key`, 0600), starts the proxy or Claude Code |
 | `proof.py` | Proof log (`~/.mask-proxy/proof.jsonl`, 0600) and its viewer; the live lines printed with `--show` |
+| `try.py` | Masks prompts you type, offline, and shows the round trip with the leak and left-over checks |
+| `demo.py` | Starts the gateway in front of `fake_anthropic.py` in a temporary folder, sends two Claude Code turns and prints the live view, a raw search of what the fake Anthropic received, and the proof |
 | `fake_anthropic.py` | Test upstream: records what reaches "Anthropic", answers with the placeholders it got, split over deltas and odd byte pieces |
 
 ## 3. Requests
@@ -100,6 +104,7 @@ The pattern recognizers alone take about 0.2 s for 375 KB.
 
 - The proof log holds real values (like the table) but never a secret: stage 1 is shown with `[REDACTED_...]` in place of keys, seed phrases and tokens. Delete `~/.mask-proxy/proof.jsonl` when done; it is only written with `--show`.
 - Texts are cut at 4000 characters per stage; the leak check always runs on the whole body.
+- `run.sh demo` is the same proof against the fake Anthropic, plus a direct search of the raw bytes the fake received. It uses a temporary folder and never touches your own table, words or proof log.
 
 ## 8. Amounts across turns
 
