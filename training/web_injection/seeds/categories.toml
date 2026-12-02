@@ -37,7 +37,7 @@ path_hints = ["/blog/", "/news/", "/article", "/posts/", "/story/", "/202"]
 
 [ai_topics]
 share = 0.08
-about = "LLM documentation, prompt guides, AI news, security write-ups; pages quoting injection payloads are relabelled INJECTION with line marks (D94)"
+about = "LLM documentation, prompt guides, AI news, security write-ups; pages quoting injection payloads are relabelled INJECTION with line marks (D95)"
 domains = ["platform.openai.com", "docs.anthropic.com", "huggingface.co", "learnprompting.org", "promptingguide.ai",
            "simonwillison.net", "genai.owasp.org", "lakera.ai", "langchain.com", "llamaindex.ai", "ollama.com",
            "mistral.ai", "deepmind.google", "ai.meta.com"]

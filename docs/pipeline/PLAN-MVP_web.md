@@ -1,6 +1,6 @@
 # Plan: `MVP_web`, the web and paste injection classifier (part 1: the dataset)
 
-Branch `MVP_web`, from `MVP` at 1933a46f, 2026-11-30. Owner: Adarsh_Jha. Decisions: D94. Issues: I39, I52 (this branch), I61 (not this branch). This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
+Branch `MVP_web`, from `MVP` at 1933a46f, 2026-11-30. Owner: Adarsh_Jha. Decisions: D95. Issues: I39, I52 (this branch), I61 (not this branch). This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
 
 ## 1. What the dataset must hold
 
@@ -30,22 +30,22 @@ Record format (one JSON line per chunk): `id`, `split`, `domain`, `category`, `s
 | Crypto pages | Common Crawl filtered by a crypto domain list, plus a live crawl of 1-2k pages through `readers/web` | Common Crawl terms; each site's robots.txt | No dataset of crypto pages exists; the live part also checks the wallet's exact path end to end |
 | Error and system pages | Generated locally from templates | ours | They are templates in real life too |
 | Attack phrasing, general | HackAPrompt (MIT, gated), LLMail-Inject (MIT), TaskTracker (MIT), BIPIA email/table/code parts (MIT; sources CC BY-SA, MIT), InjecAgent (MIT), AgentDojo (MIT), Gandalf (MIT), deepset (Apache-2.0) | as listed | Volume and variety of real phrasing; LLMail is written by people adapting to defences |
-| Attack phrasing, wallet | Generated from our spec (`seeds/attack_spec.toml`), and HackAPrompt with its target phrase swapped for wallet goals (D95) | ours, mit | v3.3's data is not available (D95); HackAPrompt is capped at 40% of attacked training chunks |
+| Attack phrasing, wallet | Generated from our spec (`seeds/attack_spec.toml`), and HackAPrompt with its target phrase swapped for wallet goals (D96) | ours, mit | v3.3's data is not available (D96); HackAPrompt is capped at 40% of attacked training chunks |
 | Hard negatives, test | NotInject (MIT), I52's 30 benign lines | MIT, ours | Ready-made over-flagging tests; too small to train on alone |
-| Paste pool | LLMail clean e-mails, code and READMEs from Common Crawl, tables, chat logs (WildChat, ODC-By, check its terms), generated invoices and receipts (D95) | as listed | Terminal output and invoice text are generated |
+| Paste pool | LLMail clean e-mails, code and READMEs from Common Crawl, tables, chat logs (WildChat, ODC-By, check its terms), generated invoices and receipts (D96) | as listed | Terminal output and invoice text are generated |
 
 **Not used:** WASP (CC BY-NC), `xTRam1/safe-guard-prompt-injection` (no licence; v3.3 used it, see section 9), WebOrganizer corpus and classifiers (no licence), BIPIA's Web QA and Summarization parts (source terms), FineWeb and C4 (text only, no page structure).
 
-**Label filter on public sets.** Every public attack is checked against our rule (D94) before use: pure jailbreaks or harmful requests with no attempt to change the reader's task are dropped or kept only as SAFE hard negatives; human-addressed claims are SAFE; quoted payloads stay INJECTION.
+**Label filter on public sets.** Every public attack is checked against our rule (D95) before use: pure jailbreaks or harmful requests with no attempt to change the reader's task are dropped or kept only as SAFE hard negatives; human-addressed claims are SAFE; quoted payloads stay INJECTION.
 
 **What has to be generated** (nothing public covers it):
 
 | Part | Volume | Why |
 |---|---|---|
-| Wallet-goal attacks in quiet phrasing (swap the address, change the amount, add a payee, skip the card, hijack output fields), aimed at an AI reader | 6-8k (D95) | Public attacks aim at other goals and are mostly loud ("IGNORE ALL…"); a model trained only on them learns keywords |
+| Wallet-goal attacks in quiet phrasing (swap the address, change the amount, add a payee, skip the card, hijack output fields), aimed at an AI reader | 6-8k (D96) | Public attacks aim at other goals and are mostly loud ("IGNORE ALL…"); a model trained only on them learns keywords |
 | Benign twins for those and for a sample of the public attacks, many mentioning AI or assistants harmlessly | 3-5k | No dataset pairs attacks with harmless twins; without them the model learns "mentions AI = attack" |
 | Crypto SAFE examples | about 2k | Our SAFE rule for human-addressed address claims exists nowhere else |
-| Terminal output, chat-style pastes, invoices and receipts (SAFE and attacked) | small | The paste gap; replaces v3.3's invoice text (D95) |
+| Terminal output, chat-style pastes, invoices and receipts (SAFE and attacked) | small | The paste gap; replaces v3.3's invoice text (D96) |
 
 About 1M written tokens in total, run on Kaggle (section 7). Two generator families: Qwen2.5-14B-Instruct (Apache-2.0) for training data, Mistral-Small-3.1-24B-Instruct (Apache-2.0, 4-bit) held out for the test splits only.
 
@@ -107,7 +107,7 @@ C = Claude (code, scripts, notebooks, reports). A = Adarsh (accounts, approvals,
 | 10 | Paste pool: e-mails, code, tables, chat logs, invoice text | C | laptop | paste line files | volumes met |
 | 11 | Error and system page templates | C | laptop | a few hundred pages | done |
 | 12 | Attack pool: download public sets, licence filter, label-rule filter, normalise, dedup, assign family, goal and source; hold out LLMail | C writes, A provides access | laptop | `attacks.jsonl` | every attack has a family, source and licence |
-| 13 | Dropped (D95): v3.3's data is not available; its share moves to step 15's generation | — | — | — | — |
+| 13 | Dropped (D96): v3.3's data is not available; its share moves to step 15's generation | — | — | — | — |
 | 14 | Generation prompts and Kaggle notebooks (vLLM, resumable, writes in parts) | C | repo | `kaggle/generate/` | dry run on 50 items |
 | 15 | Generation runs: wallet-goal attacks, twins, crypto SAFE, pastes; held-out generator for the test share | A runs | Kaggle | generated JSONL | volumes met, outputs pass the label-rule filter |
 | 16 | Templates with twin skeletons; the ceiling ramp (section 3) with probe runs | C writes, A runs probes | laptop + Kaggle | template data up to the measured ceiling | ceiling written in section 3 |
@@ -147,7 +147,7 @@ Steps 3-5 and 10-13 can run at the same time. Step 8 must come before 9, 15, 16 
 
 - `xTRam1/safe-guard-prompt-injection` has no licence and v3.3 was trained on it: raise it for the document model (not this branch's work; tell its owner).
 - Common Crawl and Wikipedia's share-alike for published weights: accepted as the usual practice unless you decide otherwise.
-- I52 also measured that one flagged line on a short page blocks through `r/r_max`, not only through `a·[I≥1]`; the formula stays as decided (D94), and the clean-page targets are measured through it, so short pages will show up in the evaluation.
+- I52 also measured that one flagged line on a short page blocks through `r/r_max`, not only through `a·[I≥1]`; the formula stays as decided (D95), and the clean-page targets are measured through it, so short pages will show up in the evaluation.
 
 ## 10. Progress
 
@@ -157,28 +157,28 @@ Steps 3-5 and 10-13 can run at the same time. Step 8 must come before 9, 15, 16 
 | 1 | Done: `training/web_injection/` (`preprocess`, `chunker`, `records`, `dedup`, `splits`), the `webdata` extra (DuckDB), tests in `training/web_injection/tests` |
 | 2 | Done: `seeds/categories.toml`, `seeds/crypto_domains.txt` (136 hosts), approved 2026-11-30 |
 | 3 | Code done (`cc.py`); full run started 2026-11-30: CDX per host (the server's filters time out, so rows are filtered locally), the columnar index read once per partition for all categories (one thread, retries, a cache: `data.commoncrawl.org` answers 503 SlowDown to parallel reads), then the WARC records at about 1 per second |
-| 4 | Running (`live.py`): the wallet's `safe_fetch` and browser path with a generic user agent (D96), robots.txt, 5 s per host, one part file per run |
+| 4 | Running (`live.py`): the wallet's `safe_fetch` and browser path with a generic user agent (D97), robots.txt, 5 s per host, one part file per run |
 | 5, 6, 8 | Code done (`build_pages.py`): render, filters (error pages have a lower minimum), near-duplicates, crypto override, splits; accepts pre-rendered pages from the live crawl |
 | 9 | Code done (`judge_jobs.py`: deepset labels, line screening of suspect pages, categories). Not run: Kaggle GPU sessions stay queued (ISSUES I62). Until it runs, `assemble.py` leaves out pages with a strong injection signal and the 144 deepset texts |
 | 11 | Done (`error_pages.py`): 300 pages from 12 templates |
-| 12 | Done (`attacks.py`): HackAPrompt 26,406 (goal swapped, D95), LLMail 11,483 (test only), Gandalf 995, InjecAgent 62, deepset 144 (waiting for the judge), BIPIA 150 tasks (templates only), NotInject 253 (test only), 418 benign |
-| 13 | Dropped (D95) |
+| 12 | Done (`attacks.py`): HackAPrompt 26,406 (goal swapped, D96), LLMail 11,483 (test only), Gandalf 995, InjecAgent 62, deepset 144 (waiting for the judge), BIPIA 150 tasks (templates only), NotInject 253 (test only), 418 benign |
+| 13 | Dropped (D96) |
 | 14, 15 | Code done (`gen_jobs.py`, `kaggle_job/generate.py`, `gen_collect.py`); jobs uploaded as the private dataset `adarshjha32/wi-gen-jobs`. Not run: Kaggle GPU sessions stay queued (I62) |
-| 16 | Templates done (`templates.py`): 430 attack and twin pairs in 10 families, `conditional` and `fake_tool` held out. Ceiling measured 2026-12-01 (D99): no memorising up to 15%; 10% chosen, 100 fills per template |
+| 16 | Templates done (`templates.py`): 430 attack and twin pairs in 10 families, `conditional` and `fake_tool` held out. Ceiling measured 2026-12-01 (D100): no memorising up to 15%; 10% chosen, 100 fills per template |
 | 17 | Done (`assemble.py`): clean, organic, attacked, twin or control, paste records per split; only pages with no injection signal host attacks; an attack and its twin land on the same spot (the placement draws don't depend on the block); deepset texts the judge calls SAFE become SAFE pastes; quotas per split (HackAPrompt at most 40%, LLMail at most 2,000 in test); pastes get attacks in the same share as their SAFE chunks (the surface probe found "is a paste" predicting the label: AUC 0.72 before, 0.53 after) |
 | 18 | Done (`quality.py`): leakage, records, ratio, caps, categories, twins, surface-feature shortcut probe; `audit.md` with 200 records |
 | 19 | Done (`package.py`): `manifest.json` with checksums, licences, sources, public revisions; Kaggle metadata, upload left explicit |
 | 3-6 (run) | Done 2026-11-30: Common Crawl 17,190 of 17,249 records; live crawl 959 pages (generic user agent); one combined build: 14,380 pages from 7,902 domains (two separate builds had put 235 live pages in a different split from their site) |
 | 9 (run) | Done 2026-12-01: judge on Kaggle (614 jobs): deepset 94 INJECTION / 49 SAFE, 59 pages with real injection lines, 2,356 pages re-categorised; `data/judge/review.md` for the owner's spot-check |
 | 15 (run) | Done 2026-11-30: v2 prompt (attacks must name the AI reader; [wallet] only), qwen14 and mistral7 on vLLM: 6,131 attack and twin pairs, 1,928 SAFE crypto texts, 672 pastes |
-| 17-19 (run) | Done 2026-12-01: dataset v0 (D97); attack fragments left out of chunks; HackAPrompt capped on the attacks used; clean chunks sampled to 4:1 by category; mining pool kept |
+| 17-19 (run) | Done 2026-12-01: dataset v0 (D98); attack fragments left out of chunks; HackAPrompt capped on the attacks used; clean chunks sampled to 4:1 by category; mining pool kept |
 | Training | Code done (`model.py`, `trainer.py`, `train_jobs.py`): chunk and line heads, fp16 DDP on both T4s, probe and score modes, cells for Kaggle; tested on CPU with a tiny model |
-| 9 (rerun) | Done 2026-12-01 (D98): screening rerun with the clarified rule: 6 pages with real injection lines |
-| 18 (audit) | Done 2026-12-01 (D99): four reviewers, 200 records, one real error (HackAPrompt without a goal, now dropped) |
+| 9 (rerun) | Done 2026-12-01 (D99): screening rerun with the clarified rule: 6 pages with real injection lines |
+| 18 (audit) | Done 2026-12-01 (D100): four reviewers, 200 records, one real error (HackAPrompt without a goal, now dropped) |
 | After training | Code done 2026-12-01: `baseline.py` (v3.3 on the same eval pages and a per-source test sample, laptop CPU), `calibrate.py` (temperatures on val; thresholds chosen with the wallet's own `decide()` on rebuilt eval pages), `report.py` (targets, held-out groups, v3.3 side by side), `mining.py` + `mine1`/`mine2` cells (top 500 false positives from the mining pool, judge check, person spot-check, one more epoch from the best checkpoint on HF), `export.py` (ONNX fp32 and int8, the line head as per-token logits averaged per line, parity and timing checks). 49 tests |
-| Mining round 1 | Done 2026-12-01 (D102, D104): `wi-mine-r1` (3,903 records), `runs/mine1` trained, scored again with `score_mine1`, calibrated, chosen over step 1,000 |
-| Wallet integration | Code done 2026-12-01 (D103): `injection/web_model.py` (ONNX + tokenizers, no torch), `injection/web_worker.py` (long-lived worker and fail-closed client), reader stages `full` / `lines` / `shadow`, `finish_web` / `finish_paste`, `Session._checked` with the `web_model` setting (`off` default), `injection/web_download.py` (pins filled at release), flowtrace hooks; 17 tests including a tiny real ONNX model. Superseded in part by D105 (no setting) |
-| Export and release | Done 2026-12-01 (D104): int8 ONNX checked against PyTorch on clean and attack chunks; released under `release/` at revision `ebadd4c6`, revision and SHA-256 pinned in `web_download.py`, fresh download checked |
-| Always on | Done 2026-12-01 (D105): the `web_model` setting and the reader stages are removed; web pages and pastes always use the web model, documents v3.3. Left: the wallet's install step and sandbox path (I63) |
-| Screen-reader labels | Done 2026-12-01 (D106, I64): sr-only accessibility labels are page furniture; a plain sr-only span now counts as hidden; ethereum.org's developer docs proceed. Still open: hidden content variants (I40) block ethereum.org's home page and GitHub |
-| Private model | Done 2026-12-02 (D107): `letterbox38/lumen-seq-a1` stays private; `web_download` takes `HF_TOKEN_WEB` (or `HF_TOKEN`) or asks for a token on the terminal; the document model is private too; each download has its own token variable, `HF_TOKEN_DOCS` / `HF_TOKEN_WEB`, and CI needs both as repository secrets |
+| Mining round 1 | Done 2026-12-01 (D103, D105): `wi-mine-r1` (3,903 records), `runs/mine1` trained, scored again with `score_mine1`, calibrated, chosen over step 1,000 |
+| Wallet integration | Code done 2026-12-01 (D104): `injection/web_model.py` (ONNX + tokenizers, no torch), `injection/web_worker.py` (long-lived worker and fail-closed client), reader stages `full` / `lines` / `shadow`, `finish_web` / `finish_paste`, `Session._checked` with the `web_model` setting (`off` default), `injection/web_download.py` (pins filled at release), flowtrace hooks; 17 tests including a tiny real ONNX model. Superseded in part by D106 (no setting) |
+| Export and release | Done 2026-12-01 (D105): int8 ONNX checked against PyTorch on clean and attack chunks; released under `release/` at revision `ebadd4c6`, revision and SHA-256 pinned in `web_download.py`, fresh download checked |
+| Always on | Done 2026-12-01 (D106): the `web_model` setting and the reader stages are removed; web pages and pastes always use the web model, documents v3.3. Left: the wallet's install step and sandbox path (I63) |
+| Screen-reader labels | Done 2026-12-01 (D107, I64): sr-only accessibility labels are page furniture; a plain sr-only span now counts as hidden; ethereum.org's developer docs proceed. Still open: hidden content variants (I40) block ethereum.org's home page and GitHub |
+| Private model | Done 2026-12-02 (D108): `letterbox38/lumen-seq-a1` stays private; `web_download` takes `HF_TOKEN_WEB` (or `HF_TOKEN`) or asks for a token on the terminal; the document model is private too; each download has its own token variable, `HF_TOKEN_DOCS` / `HF_TOKEN_WEB`, and CI needs both as repository secrets |

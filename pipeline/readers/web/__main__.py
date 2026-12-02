@@ -1,5 +1,5 @@
 """Child-process entry for web pages: {"url"} on stdin, one JSON line out: web_lines' result
-(the page's lines, no injection check; the session's web-model worker scores them, D105).
+(the page's lines, no injection check; the session's web-model worker scores them, D106).
 
     echo '{"url": "https://example.org/"}' | uv run python -m pipeline.readers.web
 """

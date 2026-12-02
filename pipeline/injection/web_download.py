@@ -1,4 +1,4 @@
-"""Make sure the pinned web and paste model (D94, D103) is in its folder (one time).
+"""Make sure the pinned web and paste model (D95, D104) is in its folder (one time).
 
     uv run python -m pipeline.injection.web_download
 
@@ -9,7 +9,7 @@ below after download, and again whenever a file is already there: a file that do
 is replaced, and a download that doesn't match is deleted and refused. After this, the
 worker (web_worker.py) runs offline.
 
-REVISION and SHA256 pin the released model (D104); a release with no pins refuses to run.
+REVISION and SHA256 pin the released model (D105); a release with no pins refuses to run.
 
 The repository is private, so the download needs a Hugging Face token that can read it. It is
 taken from $HF_TOKEN_WEB, else $HF_TOKEN or a `hf auth login` on this machine; if neither works and this is a
@@ -27,10 +27,10 @@ from .hf_token import TokenSession, ask_token
 from .model_dir import WEB_MODEL_DIR
 
 REPO = "goohhhhhhh/2.9"
-TOKEN_ENV = "HF_TOKEN_WEB"     # this repo's own token variable (D107); HF_TOKEN is the fallback
+TOKEN_ENV = "HF_TOKEN_WEB"     # this repo's own token variable (D108); HF_TOKEN is the fallback
 SUBFOLDER = "release"
-REVISION = "ebadd4c6cf20ea8d3a8959a84891377bf9d28420"   # the release commit on REPO (mine1, D104)
-SHA256: dict[str, str] = {          # mine1, exported 2026-12-01 (D104)
+REVISION = "ebadd4c6cf20ea8d3a8959a84891377bf9d28420"   # the release commit on REPO (mine1, D105)
+SHA256: dict[str, str] = {          # mine1, exported 2026-12-01 (D105)
     "model_int8.onnx": "4785274ee0c30e9f157d2312dc000fcedc07d6724262c57e9844fca1fb044cc3",
     "tokenizer.json": "d7b0f29200689f4cfd05500ca27aefde6b640efed487b8d9f8f7005beeac61b1",
     "calibration.json": "bb745555afa356856631569ae961d086acd7d60c0af106aa374a693b6dee09b9",

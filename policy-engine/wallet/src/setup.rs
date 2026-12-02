@@ -75,6 +75,9 @@ impl App {
             // Keep provider settings on disk for normal mode, but do not pass their keys or
             // endpoints to Python while the selected transport is zkAPI.
             config["remote"] = json!({});
+            if let Some(object) = config.as_object_mut() {
+                object.remove("proxy");
+            }
             for role in ["pllm", "qllm"] {
                 let model = config[role]["primary"]["model"].clone();
                 config[role] = json!({

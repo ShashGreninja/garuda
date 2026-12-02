@@ -90,6 +90,8 @@ pub enum Declared {
         watchdog: Option<bool>,
         /// `economy`, `normal` or `express` (D142).
         speedup_limit: Option<String>,
+        /// Tor for chain traffic, RPC and indexer (D154); off needs the policy password.
+        tor: Option<bool>,
     },
     /// A `directory` request holding a change kind that is declared but not live.
     DirectoryChange { change: &'static str },

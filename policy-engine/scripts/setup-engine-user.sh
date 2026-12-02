@@ -81,7 +81,7 @@ fi
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
 # checkout in $PIPELINE/app, installed editable (it reads schemas/ beside its code) into
 # $PIPELINE/venv, with an interpreter, Chromium and both injection models (documents in
-# $PIPELINE/models, web pages and pastes in $PIPELINE/web_models, pipeline D105) under $PIPELINE too.
+# $PIPELINE/models, web pages and pastes in $PIPELINE/web_models, pipeline D106) under $PIPELINE too.
 # The wallet starts only $PIPELINE/venv/bin/python, and only if every path up to / is
 # root-owned and not group- or other-writable.
 install_pipeline() {
@@ -105,7 +105,7 @@ install_pipeline() {
   fi
   "$UV" pip install --python "$py" -e "$app"
   PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
-  # Both model repositories are private (pipeline D107): the document model uses $HF_TOKEN_DOCS and
+  # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
   # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
   # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
   INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download

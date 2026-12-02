@@ -1,4 +1,4 @@
-"""Extra training data for round 1 (D102): human-written attacks, obfuscation, mined negatives.
+"""Extra training data for round 1 (D103): human-written attacks, obfuscation, mined negatives.
 
     uv run python -m training.web_injection.round1_extra
 

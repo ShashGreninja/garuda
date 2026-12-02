@@ -10,7 +10,7 @@ safety level for all three). The user sees the report, is asked when the decisio
 "ask", and a blocked source is never kept. Only the readable lines are kept, under a
 handle ($docN, $webN, $pasteN); the Q-LLM reads them only when the P-LLM's program asks.
 
-Two classifiers (D105): documents use the document model inside their reader child; web pages
+Two classifiers (D106): documents use the document model inside their reader child; web pages
 and pastes use the web model, which stays loaded in one worker child (injection/web_worker.py):
 their reader child returns only the lines, and the session asks the worker for the verdict.
 """
@@ -73,7 +73,7 @@ class Session:
     prepare: Callable[[Path, str], dict] = prepare_subprocess                 # (path, level) -> prepared document
     read_web: Callable[[str], dict] = read_web_subprocess               # url -> a page's lines (web_lines)
     read_paste: Callable[[str, str], dict] = read_paste_subprocess      # (text, handle) -> a paste's lines
-    web_worker: object | None = None        # the web and paste model's worker (D103, D105): verdict(texts); lazy
+    web_worker: object | None = None        # the web and paste model's worker (D104, D106): verdict(texts); lazy
     ensure_browser: Callable[[Callable[[str], None]], None] = _ensure_browser
     level: str = "medium"                                       # injection safety level (DOCUMENT-SAFETY.md)
     vault: Vault = field(default_factory=Vault)
@@ -151,7 +151,7 @@ class Session:
                            exc.params.get("detail", "you chose not to use it"))
 
     def _checked(self, kind: str, lines: dict) -> dict:
-        """A reader's lines -> the prepared page or paste (D105): the web model's worker scores the
+        """A reader's lines -> the prepared page or paste (D106): the web model's worker scores the
         lines, then finish_web / finish_paste run the shared decision. A failed check blocks."""
         if not lines.get("ok"):
             return lines

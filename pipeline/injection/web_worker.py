@@ -1,4 +1,4 @@
-"""The web and paste model in a long-lived child process (D103).
+"""The web and paste model in a long-lived child process (D104).
 
 Loading the int8 model takes about 3 s, a page about 2 s; a fresh reader process per page
 would pay the load every time. So the session keeps one worker:

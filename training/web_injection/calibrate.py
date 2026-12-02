@@ -13,7 +13,7 @@ per record the chunk logit and one logit per line). Steps:
      probability; decide()'s M term fires at M >= the chunk threshold (passed in as 0.4 * M / t).
   3. grid: for every (line threshold, chunk threshold), decide() runs on every eval page at medium
      and hard. The pair kept: among pairs keeping clean pages under the targets with a margin (asked
-     or blocked on medium <= 2.5%, blocked on hard <= 4%; targets 3% and 5%, D94), the best recall
+     or blocked on medium <= 2.5%, blocked on hard <= 4%; targets 3% and 5%, D95), the best recall
      on val attacks, then the loosest. Test is never used to choose; its recall is only reported.
      Every grid row is kept in calibration.json for the report.
 """

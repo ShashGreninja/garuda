@@ -582,6 +582,7 @@ pub fn status(
                 "batch_mode": s.mode.map_or("ask", crate::multi::settings::Mode::code),
                 "recurring_method": s.recurring.as_deref().unwrap_or("ask"),
                 "watchdog": !data.watchdog_off,
+                "tor": !data.tor_off,
                 "speedup_limit": crate::daemon::watch::limit(data).name(),
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,

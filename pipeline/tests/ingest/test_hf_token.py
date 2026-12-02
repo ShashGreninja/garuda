@@ -1,4 +1,4 @@
-"""The Hugging Face token for the private model repositories (pipeline D107). No network."""
+"""The Hugging Face token for the private model repositories (pipeline D108). No network."""
 import httpx
 import pytest
 from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError

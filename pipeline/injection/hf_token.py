@@ -1,4 +1,4 @@
-"""A Hugging Face token for the private model repositories (pipeline D107).
+"""A Hugging Face token for the private model repositories (pipeline D108).
 
 Both classifiers live in private repositories, owned by different accounts, so each download
 has its own variable: $HF_TOKEN_DOCS for the document model (download.py) and $HF_TOKEN_WEB for

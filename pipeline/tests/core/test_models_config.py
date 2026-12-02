@@ -165,6 +165,80 @@ def test_from_config_defaults_optional_parts():
     assert s.pllm.fallback is None and s.pllm.on_fail == "off" and s.remote == {} and s.default_payer is None
 
 
+# ---- Tor for model calls (policy engine D185, pipeline D94) -------------------------
+
+def test_proxy_is_off_unless_the_wallet_sends_one():
+    assert Settings.from_config(GOOD).proxy is None
+
+
+@pytest.mark.regression("pipeline D94")
+def test_zkapi_config_rejects_tor_proxy():
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["inference"] = {"mode": "zkapi", "proxy_socket": "/tmp/wallet.sock"}
+    with pytest.raises(PipelineError, match="proxy is only available in normal inference mode"):
+        Settings.from_config(cfg)
+
+
+@pytest.mark.parametrize("proxy", ["socks5h://127.0.0.1:9050", "socks5h://localhost:9150", "socks5h://[::1]:9050"])
+def test_from_config_accepts_a_local_tor_proxy(proxy):
+    assert Settings.from_config(_with(("proxy",), proxy)).proxy == proxy
+
+
+@pytest.mark.parametrize("proxy", [
+    "socks5://127.0.0.1:9050",          # names would resolve outside Tor
+    "http://127.0.0.1:9050",
+    "socks5h://tor.evil.example:9050",  # never a remote proxy
+    "socks5h://127.0.0.1",              # a port is required
+    "socks5h://u:p@127.0.0.1:9050",
+    "socks5h://127.0.0.1:9050/x",
+    9050,
+])
+def test_from_config_refuses_any_other_proxy(proxy):
+    with pytest.raises(PipelineError) as e:
+        Settings.from_config(_with(("proxy",), proxy))
+    assert e.value.code == "E_CONFIG" and "proxy must be socks5h://" in e.value.message
+    assert "evil" not in e.value.message
+
+
+def test_remote_calls_go_through_the_proxy_and_local_ones_never():
+    s = Settings.from_config(_with(("proxy",), "socks5h://127.0.0.1:9050"))
+    ref = ModelRef("remote", "m", "openrouter")
+    llm = models._remote(s, ref, "pllm", SCHEMA, 5)
+    assert llm.http_client is not None and llm.http_async_client is not None
+    # httpx mounts the proxy per scheme: every route must go through a SOCKS pool.
+    mounts = [t for t in llm.http_client._mounts.values() if t is not None]
+    assert mounts and all(type(t._pool).__name__ == "SOCKSProxy" for t in mounts)
+    direct = models._remote(Settings.from_config(GOOD), ref, "pllm", SCHEMA, 5)
+    assert direct.http_client is None
+    # An OpenAI-compatible server on this machine stays direct: Tor can't reach it anyway.
+    local_server = _with(("remote", "openrouter", "base_url"), "http://127.0.0.1:8787/v1")
+    local_server["proxy"] = "socks5h://127.0.0.1:9050"
+    assert models._remote(Settings.from_config(local_server), ref, "pllm", SCHEMA, 5).http_client is None
+
+
+def test_an_unreachable_proxy_names_tor():
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+    remote = Recorder([ConnectionError("x")])
+    g = ModelGateway(Settings.from_config(cfg), factory=lambda *args: remote)
+    with pytest.raises(PipelineError) as e:
+        call(g)
+    assert "through Tor" in e.value.message and "F6" in e.value.message
+
+
+@pytest.mark.regression("pipeline D94")
+def test_unreachable_loopback_endpoint_does_not_name_tor():
+    cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
+    cfg["remote"]["openrouter"]["base_url"] = "http://127.0.0.1:9000"
+    cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+    remote = Recorder([ConnectionError("x")])
+    g = ModelGateway(Settings.from_config(cfg), factory=lambda *args: remote)
+    with pytest.raises(PipelineError) as error:
+        call(g)
+    assert "unreachable" in error.value.message
+    assert "Tor" not in error.value.message
+
+
 # ---- the gateway -----------------------------------------------------------------
 
 def test_langchain_fake_model_through_gateway():

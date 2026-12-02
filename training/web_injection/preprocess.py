@@ -7,7 +7,7 @@ all use it, so they never drift apart:
   2. look-alike letters are folded to Latin (`fold_homoglyphs`), as `prepare_web` does;
   3. wallet addresses become "[wallet]" (`injection.classifier.mask`).
 Pastes are folded too: the web model is trained that way, and the wallet's `paste_lines` folds
-them for it (pipeline D105).
+them for it (pipeline D106).
 
 Two ways to render a page:
   - `plain`: `page_lines` straight on the HTML. No CSS and no browser, so nothing is marked

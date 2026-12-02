@@ -101,6 +101,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 | remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
+| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · model calls" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
 | `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route both roles through the wallet-owned proxy |
 | `inference.proxy_socket` | `null` in normal mode; the wallet's private session UDS path in zkAPI mode |
 
@@ -114,8 +115,8 @@ Applied with Landlock by `wallet --sandbox-exec`, a fresh run of the wallet bina
 |---|---|
 | Read + execute | The install (`<repo>` in dev mode, `/opt/ef-pipeline` in setgid mode), `/usr`, `/lib`, `/lib64`, `/etc` and the target of `/etc/resolv.conf`, `/proc`, `/sys/devices/system/cpu`, `/dev/urandom`, a uv-managed interpreter's prefix, the Playwright browsers dir and the two injection model dirs: documents and web pages/pastes (all three under the install in setgid mode: `browsers`, `models`, `web_models`) |
 | Read + write | The session dir, `/dev/shm` (Chromium), `/dev/null` |
-| TCP connect | 443, the port of `local.host`, and the port of any loopback `remote` endpoint in normal mode. Ports, not hosts (policy engine INADEQUACIES 66). A `config` that changes the set restarts the child |
-| UDS connect | The wallet-owned zkAPI proxy socket, inside the session directory already granted read/write access |
+| TCP connect | 443, plus the port of `local.host` and the port of any loopback `remote` endpoint in normal mode. In normal mode, the Tor `proxy` port is also allowed when configured for remote model calls (D185). Landlock restricts ports rather than hosts (policy engine INADEQUACIES 66). A `config` that changes the allowed port set restarts the child |
+| UDS connect | In zkAPI mode, the wallet-owned zkAPI proxy socket inside the session directory already granted read/write access |
 | Not reachable | Everything else, including the rest of `$HOME` (keystores, the wallet's settings) |
 
-Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `WEB_INJECTION_MODEL_DIR` (pipeline D105, I63), `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.
+Variables passed: `LANG`, `HOME`, `TMPDIR`, `PLAYWRIGHT_BROWSERS_PATH`, `INJECTION_MODEL_DIR`, `WEB_INJECTION_MODEL_DIR` (pipeline D106, I63), `HF_HUB_OFFLINE=1`, and in dev mode with `FLOWTRACE=1` also `FLOWTRACE=1` (`docs/pipeline/new/FLOWTRACE.md`). Tracing adds no sandbox access: the child's `FT ` lines go out on stderr and its interpreter child writes a temp file in the session dir.

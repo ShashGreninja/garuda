@@ -8,7 +8,7 @@ folder already has every needed file, nothing is downloaded. Otherwise the pinne
 revision is downloaded from Hugging Face into that folder. After this, classifier.py
 runs offline: it loads only from the folder. INJECTION_MODEL_DIR overrides the folder.
 
-The repository is private (D107), so the download needs a Hugging Face token that can read it:
+The repository is private (D108), so the download needs a Hugging Face token that can read it:
 $HF_TOKEN_DOCS, else $HF_TOKEN or a saved `hf auth login`, else, in a terminal, one typed when asked (hidden input;
 hf_token.py). The token is never printed, logged or saved.
 """
@@ -21,7 +21,7 @@ from .hf_token import TokenSession, ask_token
 from .model_dir import MODEL_DIR
 
 MODEL = "goohhhhhhh/649"
-TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D107); HF_TOKEN is the fallback
+TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D108); HF_TOKEN is the fallback
 REVISION = "89c8fc5ad56e245f0455fc48d955753408346314"
 NEEDED = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json")
 OPTIONAL = ("LICENSE", "NOTICE", "README.md", "training_meta.json")

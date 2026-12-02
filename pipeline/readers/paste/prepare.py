@@ -1,7 +1,7 @@
 """Prepare pasted text: paste -> lines -> injection check -> safety decision.
 
 The decision is the documents' (readers/document/prepare.py `prepare_message`: the same formula
-and safety levels); the classifier is the web model (D105). The reader child
+and safety levels); the classifier is the web model (D106). The reader child
 (`python -m pipeline.readers.paste`) cuts the lines (`paste_lines`); the session gets the web
 model worker's verdict and calls `finish_paste`. Lines are scored with look-alike letters
 folded, as the web model was trained.
@@ -96,7 +96,7 @@ def paste_message(text: str, name: str) -> DocMessage:
 
 
 def paste_lines(text: str, handle: str) -> dict:
-    """The paste as tagged lines, no injection check yet (the web model's worker scores them, D103)."""
+    """The paste as tagged lines, no injection check yet (the web model's worker scores them, D104)."""
     name = f"pasted text {handle}"
     if not text.strip():
         return _blocked(name, "the paste is empty")

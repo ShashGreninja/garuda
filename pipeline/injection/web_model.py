@@ -1,4 +1,4 @@
-"""The web and paste model (D94) in the wallet: line texts in, the same Verdict the document
+"""The web and paste model (D95) in the wallet: line texts in, the same Verdict the document
 classifier gives out, so decide() and everything after it are unchanged.
 
 How it reads a page or paste (exactly as its training data was built):

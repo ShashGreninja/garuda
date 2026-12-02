@@ -119,6 +119,9 @@ class Settings:
     local_host: str = "http://127.0.0.1:11434"
     local_timeout: float = 60.0
     remote: dict[str, Endpoint] = field(default_factory=dict)
+    # socks5h:// on this machine: remote model calls go through Tor (policy engine D185,
+    # pipeline D94). None: direct. Local (Ollama) calls never use it.
+    proxy: str | None = None
     qllm_num_ctx: int = 16384    # local Q-LLM context (tokens): a whole chunk plus its records must fit
     pllm_num_ctx: int = 16384    # local P-LLM context (tokens): the system prompt and catalog alone are ~7000
     default_payer: str | None = None
@@ -140,6 +143,8 @@ class Settings:
         if self.inference_mode not in ("normal", "zkapi"):
             raise _bad("inference.mode must be normal or zkapi")
         if self.inference_mode == "zkapi":
+            if self.proxy is not None:
+                raise _bad("proxy is only available in normal inference mode")
             if (not isinstance(self.wallet_proxy_socket, str)
                     or not self.wallet_proxy_socket.startswith("/")
                     or "\x00" in self.wallet_proxy_socket
@@ -179,7 +184,7 @@ class Settings:
     @classmethod
     def from_config(cls, cfg: dict) -> "Settings":
         """The wallet's `config` object (PIPELINE-STDIO section 5), strictly: unknown keys are refused."""
-        _obj(cfg, "config", ("pllm", "qllm"), ("local", "remote", "safety", "default_payer", "inference"))
+        _obj(cfg, "config", ("pllm", "qllm"), ("local", "remote", "safety", "default_payer", "proxy", "inference"))
         local = _obj(cfg.get("local", {}), "local", (), ("host", "timeout"))
         remote_raw = cfg.get("remote", {})
         if not isinstance(remote_raw, dict):
@@ -215,6 +220,7 @@ class Settings:
             remote=remote,
             injection_level=safety,
             default_payer=(payer or "").strip().lower() or None,
+            proxy=None if cfg.get("proxy") is None else _proxy(cfg["proxy"]),
             inference_mode=mode,
             wallet_proxy_socket=socket,
         )
@@ -301,6 +307,30 @@ def _url(v, where: str, loopback_only: bool) -> str:
         allowed = "http://127.0.0.1 or http://localhost" if loopback_only else \
             "https://, or http://127.0.0.1 / http://localhost,"
         raise _bad(f"{where} must be {allowed} with no user, query or fragment")
+    return v.rstrip("/")
+
+
+def is_loopback(url: str) -> bool:
+    """Whether a URL points at this machine: such an endpoint never goes through Tor."""
+    try:
+        return urlsplit(url).hostname in (*LOOPBACK, "::1")
+    except ValueError:
+        return False
+
+
+def _proxy(v) -> str:
+    """The Tor proxy: socks5h:// (names resolved over Tor) to this machine with a port, and
+    nothing else, so a remote proxy can't be slipped in. The value is never echoed."""
+    ok = False
+    if isinstance(v, str):
+        try:
+            u = urlsplit(v)
+            ok = (u.scheme == "socks5h" and u.hostname in (*LOOPBACK, "::1") and bool(u.port)
+                  and not (u.username or u.password or u.path.strip("/") or u.query or u.fragment))
+        except ValueError:
+            ok = False
+    if not ok:
+        raise _bad("proxy must be socks5h://127.0.0.1:<port> (or localhost) with nothing else")
     return v.rstrip("/")
 
 

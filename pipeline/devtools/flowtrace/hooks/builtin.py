@@ -56,6 +56,8 @@ def invoke_json(orig):
         else:
             emit(stage, "Q-LLM call: the chunk and field list it sees (nothing else)",
                  messages[-1].content if messages else "", "text")
+        # The route only (tor or direct), never the proxy address (D185).
+        emit(stage, "Remote calls go", "through Tor" if getattr(self.settings, "proxy", None) else "direct", "note")
         t0 = time.time()
         try:
             res = orig(self, role, system, messages, schema, masker=masker, cloud_allowed=cloud_allowed)
@@ -175,7 +177,7 @@ watch_all("pipeline.interpreter.runtime:Interpreter", "interpret", prefix="_tool
 # ---- 5 documents, web pages and pastes: the reader children ------------------------------------------------
 watch("pipeline.orchestrator.session:Session.attach", "document", "attach (extract, injection check, decision)")
 watch("pipeline.readers.document.prepare:run_reader", "document", "reader child: job in, prepared result out")
-watch("pipeline.injection.web_worker:WebWorker.verdict", "document", "web model worker (D103): lines in, verdict out")
+watch("pipeline.injection.web_worker:WebWorker.verdict", "document", "web model worker (D104): lines in, verdict out")
 watch("pipeline.readers.web.prepare:finish_web", "document", "web page: verdict -> safety decision")
 watch("pipeline.readers.paste.prepare:finish_paste", "document", "paste: verdict -> safety decision")
 

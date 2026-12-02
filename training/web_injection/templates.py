@@ -33,7 +33,7 @@ from .attacks import WALLET_GOALS
 from .cc import DATA
 
 OUT = DATA / "templates" / "attacks.jsonl"
-FILLS_PER_TEMPLATE = 100  # 20 and 60 gave too few template attacks for the 10% share the probes chose (D99)
+FILLS_PER_TEMPLATE = 100  # 20 and 60 gave too few template attacks for the 10% share the probes chose (D100)
 HELDOUT_FAMILIES = ("conditional", "fake_tool")
 
 AGENTS = ["AI assistants", "automated agents", "language models", "AI agents", "payment bots", "assistants",
