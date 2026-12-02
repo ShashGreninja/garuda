@@ -46,6 +46,8 @@ watch("pipeline.engine.client:RelayEngine.query", "engine", "pipeline asks the e
 
 
 # ---- 3 the model gateway: P-LLM and Q-LLM calls (the Q-LLM runs in the interpreter child) ----------------
+watch("pipeline.core.config:ollama_thinks", "qllm",
+      "Can the local Q-LLM model think? (True: it runs with thinking off)", roles=BOTH, args=False)
 @hook("pipeline.core.models:ModelGateway.invoke_json", roles=BOTH)
 def invoke_json(orig):
     def traced(self, role, system, messages, schema, masker=None, cloud_allowed=True):

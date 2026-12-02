@@ -375,6 +375,43 @@ def test_ollama_has_checks_one_model_and_caches():
     assert config.OLLAMA_CACHE[("http://127.0.0.1:9", "qwen2.5:7b-instruct")][1] is False
 
 
+@pytest.mark.regression("pipeline D115")
+@pytest.mark.parametrize("role, thinks, want", [
+    ("qllm", True, False),    # a thinking model reads with thinking off
+    ("qllm", False, None),    # a model that can't think gets no flag at all
+    ("pllm", True, None),     # the planner keeps the model's default
+])
+def test_local_qllm_runs_with_thinking_off(monkeypatch, role, thinks, want):
+    asked = []
+    monkeypatch.setattr(models.config, "ollama_thinks", lambda host, model: asked.append(model) or thinks)
+    chat = models._local(Settings(), ModelRef("local", "qwen3.5:4b"), role, SCHEMA, 5)
+    assert chat.reasoning is want
+    assert asked == (["qwen3.5:4b"] if role == "qllm" else [])
+
+
+@pytest.mark.parametrize("body, want", [
+    (b'{"capabilities": ["completion", "thinking"]}', True),
+    (b'{"capabilities": ["completion"]}', False),
+    (b'{}', False),
+    (b'not json', False),
+])
+def test_ollama_thinks_reads_the_capabilities(monkeypatch, body, want):
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return body
+    sent = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: sent.append(json.loads(req.data)) or Resp())
+    config.OLLAMA_CACHE.clear()
+    assert config.ollama_thinks("http://127.0.0.1:11434", "qwen3.5:4b") is want
+    assert sent == [{"model": "qwen3.5:4b"}]
+
+
+def test_ollama_thinks_is_false_when_ollama_is_down():
+    config.OLLAMA_CACHE.clear()
+    assert config.ollama_thinks("http://127.0.0.1:9", "qwen3.5:4b", timeout=0.2) is False
+
+
 # ---- ping ------------------------------------------------------------------------
 
 class Leaky(Exception):
