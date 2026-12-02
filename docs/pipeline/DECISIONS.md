@@ -704,9 +704,8 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **The planner is unchanged:** it keeps the model's default. It runs remote today; a local planner's thinking is a separate decision.
 - **Traced:** `ollama_thinks` is watched in flowtrace (`qllm` stage), without its arguments.
 
-### D116. The MCP server's prompts are the agent's `/` commands (2026-12-03)
-- **Choice:** `pipeline/mcp/server.py` advertises the `prompts` capability with two prompts, `wallet` (`request`) and `pay` (`to`, `amount`, optional `from`). Claude Code shows them in its `/` menu as `/mcp__<server>__wallet` and `/mcp__<server>__pay`.
-- **Why:** a tools-only server has no entry in the agent's `/` menu; MCP prompts are the only way a server gets one. The user picks the command, types their request, and the agent is told which tools to call in which order.
-- **Safety unchanged:** the prompt text is advice to the agent, not a trusted input. The wallet still checks the script against `user_text` (the user's words, copied by the agent) and the user approves each payment with their password. Arguments are trimmed and cut to 2000 characters; an unknown prompt or a missing required argument is `-32602`.
-- **Not traced:** the MCP server runs in the agent's process tree, outside the flow `FLOWTRACE=1 demo.sh` records, like the rest of `pipeline/mcp/`.
-- Docs: `docs/pipeline/new/MCP.md`, section "`/` commands".
+### D116. `/ef-wallet` is an agent skill, not MCP prompts (2026-12-03)
+- **Choice:** `agent-skill/ef-wallet/SKILL.md`, a skill the user copies into Claude Code or Antigravity. `/ef-wallet <request>` makes the agent run `wallet_context`, `check_script`, `submit_script` (with the request as `user_text`, word for word) and `get_result`, then report the outcome.
+- **Why not MCP prompts:** both agents run a skill as `/<name> <free text>`. An MCP prompt shows in Claude Code as `/mcp__<server>__<name>` with one field per argument, and Antigravity failed to pass a prompt's arguments in a test, so prompts were tried and removed (`pipeline/mcp/server.py` stays tools-only).
+- **Safety unchanged:** the skill is advice to the agent. The wallet still checks the script against `user_text`, and the user approves each payment with their password; the skill tells the agent never to ask for a password or key and never to retry a `denied` or `cancelled` outcome.
+- Docs: `docs/pipeline/new/MCP.md`, section "`/ef-wallet`".

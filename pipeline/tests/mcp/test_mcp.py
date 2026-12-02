@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from pipeline.mcp import inbox
-from pipeline.mcp.server import PROMPTS, TOOLS, Server, prompt_messages, serve
+from pipeline.mcp.server import TOOLS, Server, serve
 from pipeline.mcp.tools import Harness
 
 pytestmark = pytest.mark.integration
@@ -313,36 +313,3 @@ def test_ping_is_answered_while_a_call_waits_for_the_user():
     w.go.set()
     t.join(10)
     assert len(out.getvalue().splitlines()) == 2
-
-
-def test_prompts_are_the_agents_slash_commands():
-    s = Server(harness())
-    init = s.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    assert "prompts" in init["result"]["capabilities"]
-    listed = s.handle({"jsonrpc": "2.0", "id": 2, "method": "prompts/list"})["result"]["prompts"]
-    assert [p["name"] for p in listed] == ["wallet", "pay"] and listed == PROMPTS
-
-
-def test_a_prompt_carries_the_users_words_and_the_steps():
-    s = Server(harness())
-    got = s.handle({"jsonrpc": "2.0", "id": 1, "method": "prompts/get",
-                    "params": {"name": "wallet", "arguments": {"request": "send 0.01 eth to rahul"}}})["result"]
-    text = got["messages"][0]["content"]["text"]
-    assert got["messages"][0]["role"] == "user" and text.endswith("send 0.01 eth to rahul")
-    for tool in ("wallet_context", "check_script", "submit_script", "get_result"):
-        assert tool in text
-    pay = prompt_messages("pay", {"to": "alice", "amount": "0.01 ETH", "from": "savings"})
-    assert pay["messages"][0]["content"]["text"].endswith("pay 0.01 ETH to alice from savings")
-
-
-@pytest.mark.parametrize("name,args", [("wallet", {}), ("wallet", {"request": "  "}), ("pay", {"to": "alice"}),
-                                       ("nope", {"request": "x"}), ("wallet", None)])
-def test_an_unknown_prompt_or_missing_argument_is_an_error(name, args):
-    out = Server(harness()).handle({"jsonrpc": "2.0", "id": 1, "method": "prompts/get",
-                                    "params": {"name": name, "arguments": args}})
-    assert out["error"]["code"] == -32602
-
-
-def test_a_long_argument_is_cut():
-    text = prompt_messages("wallet", {"request": "a" * 10_000})["messages"][0]["content"]["text"]
-    assert len(text) < 3000

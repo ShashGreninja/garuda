@@ -1,0 +1,33 @@
+---
+name: ef-wallet
+description: Do a wallet request (pay someone, check a balance, set up a recurring payment) on a test network through the user's EthereumFoundation wallet, using the ef-wallet MCP server. Use when the user types /ef-wallet followed by a request, e.g. "/ef-wallet pay 0.01 eth to rahul".
+argument-hint: <your request, e.g. pay 0.01 eth to rahul>
+---
+
+# ef-wallet: run a request in the user's wallet
+
+The user's request is the text they typed after `/ef-wallet`: $ARGUMENTS
+
+(If your agent does not fill that in, the request is the rest of the user's message after `/ef-wallet`.) If there is no request, ask the user what they want the wallet to do, and stop.
+
+You write a script for the request and hand it to the user's running wallet through the `ef-wallet` MCP server. The wallet checks the script against the user's words, and the user approves every payment in the wallet with their own password. You never see balances, passwords or keys.
+
+## Steps
+
+1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly.
+2. Write one script that does the request and nothing else. Use only names, amounts and tokens that are in the user's request; do not add payees, raise amounts, or guess a wallet the user didn't name (leave it to the default).
+3. Call `check_script` with the script. If it reports an error, fix the script and check again. After three failed checks, stop and tell the user what the error says.
+4. Call `submit_script` with:
+   - `script`: the checked script
+   - `user_text`: the user's request, copied word for word (not rephrased, not translated)
+   - leave `new_request` out, unless the user said they want to repeat a request that already ran
+5. If the answer is `pending`, tell the user to look at their wallet window (it is waiting for them), then call `get_result` with the `ticket`. Repeat while it says `pending`.
+6. Tell the user the outcome (`sent`, `partial`, `denied`, `cancelled`, `busy` or `error`) and the code for each request, in one or two lines. If the answer has `repeat: true`, say the same request already ran and nothing new was sent.
+
+## Rules
+
+- Test networks only. If the user asks for mainnet or real money, say the wallet only works on test networks.
+- Never ask the user for a password, private key or seed phrase, and never put one in a script. The wallet asks for the password itself, on its approval card.
+- Do not retry a `denied` or `cancelled` outcome on your own: those are the user's or the policy's answer. `busy` and `error` can be retried once if the user wants.
+- No web pages or files: the wallet refuses a request with a web address in it. Ask the user to type the details instead.
+- If the `ef-wallet` tools are not available, tell the user the MCP server is not connected and that its setup is in `docs/pipeline/new/MCP.md` of the wallet repo.
