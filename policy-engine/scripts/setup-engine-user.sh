@@ -21,6 +21,11 @@ if [[ ${1:-} == --mode ]]; then
   MODE=$2
   shift 2
 fi
+PACKAGED_BROWSERS=false
+if [[ ${1:-} == --packaged-browsers ]]; then
+  PACKAGED_BROWSERS=true
+  shift
+fi
 
 HUMAN=${SUDO_USER:?run this with sudo from your login account}
 ENGINE_USER=policy-engine
@@ -54,6 +59,10 @@ done
 [[ -n $UV ]] || { echo "uv not found: install it from https://docs.astral.sh/uv/" >&2; exit 1; }
 [[ -f $REPO/pyproject.toml && -d $REPO/pipeline && -d $REPO/schemas ]] ||
   { echo "no pipeline checkout at $REPO (pyproject.toml, pipeline/, schemas/)" >&2; exit 1; }
+if $PACKAGED_BROWSERS; then
+  compgen -G "$REPO/browsers/chromium_headless_shell-*" >/dev/null ||
+    { echo "The companion is missing its packaged Chromium Headless Shell." >&2; exit 1; }
+fi
 
 read -r -p "Install CUDA-enabled PyTorch for the injection classifier? [y/N] " CUDA_ANSWER
 if [[ $CUDA_ANSWER =~ ^[Yy]$ ]]; then
@@ -68,7 +77,11 @@ fi
 # branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
 read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
 if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
-  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" \
+  ZKAPI_SOURCE=${ZKAPI_SOURCE_URL:-}
+  if $PACKAGED_BROWSERS && [[ -z $ZKAPI_SOURCE ]]; then
+    ZKAPI_SOURCE=https://github.com/ShashGreninja/EthereumFoundation.git
+  fi
+  sudo -u "$HUMAN" env HOME="$HUMAN_HOME" ZKAPI_SOURCE_URL="$ZKAPI_SOURCE" \
     "$HERE/install-zkapi-clientd.sh" "$REPO" ||
     echo "zkAPI install failed; the rest of setup continues. Rerun policy-engine/scripts/install-zkapi-clientd.sh later." >&2
 fi
@@ -104,14 +117,30 @@ install_pipeline() {
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi
   "$UV" pip install --python "$py" -e "$app"
-  PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium
-  # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
-  # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
-  # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
-  INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
-  # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
-  # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).
-  WEB_INJECTION_MODEL_DIR=$PIPELINE/web_models "$py" -m pipeline.injection.web_download
+  if $PACKAGED_BROWSERS; then
+    # Replace, not merge: an upgrade must not keep the old browser revision or model files.
+    rm -rf "$PIPELINE/browsers"
+    install -d -o root -g root -m 0755 "$PIPELINE/browsers"
+    cp -a "$REPO/browsers/." "$PIPELINE/browsers/"
+    if [[ -d $REPO/classifier ]]; then
+      rm -rf "$PIPELINE/models"
+      install -d -o root -g root -m 0755 "$PIPELINE/models"
+      cp -a "$REPO/classifier/." "$PIPELINE/models/"
+    fi
+  else
+    PLAYWRIGHT_BROWSERS_PATH=$PIPELINE/browsers "$py" -m playwright install chromium --only-shell
+  fi
+  if $PACKAGED_BROWSERS && [[ -f $REPO/unpacked-build && ! -d $REPO/classifier ]]; then
+    echo "This package has no bundled document classifier. Document reads require an installed classifier."
+  else
+    # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
+    # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
+    # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
+    INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
+    # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
+    # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).
+    WEB_INJECTION_MODEL_DIR=$PIPELINE/web_models "$py" -m pipeline.injection.web_download
+  fi
   rm -rf "$PIPELINE/.uv-cache"
 }
 
@@ -166,7 +195,9 @@ else
 fi
 
 systemctl daemon-reload
-systemctl enable --now policy-engine.service
+systemctl enable policy-engine.service
+# Only a packaged upgrade restarts a running engine; other reruns leave open approvals alone.
+if $PACKAGED_BROWSERS; then systemctl restart policy-engine.service; else systemctl start policy-engine.service; fi
 
 if [[ $MODE == setgid ]]; then
   STEP1="Log out of every session, or reboot. Sessions started before this keep the $GROUP

@@ -15,7 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroize;
 
-const DEFAULT_SOCKET: &str = "/run/policy-engine/engine.sock";
+/// The engine socket: the same default as the wallet's (engine_proto, D195 on macOS).
+const DEFAULT_SOCKET: &str = engine_proto::DEFAULT_SOCKET;
 #[path = "../camel.rs"]
 mod camel;
 #[path = "../../../wallet/src/helper.rs"]
@@ -123,11 +124,22 @@ fn log(msg: &str) {
 
 fn drop_group() -> anyhow::Result<()> {
     let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
-    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
-        anyhow::bail!(
-            "could not drop the pe-clients group: {}",
-            io::Error::last_os_error()
-        );
+    if real != effective {
+        // Linux: setresgid sets real, effective and saved at once. macOS has no setresgid;
+        // setregid with the real group as both sets the saved group too (BSD), and the check
+        // after it proves the group can't be taken back (D195).
+        #[cfg(target_os = "linux")]
+        let dropped = unsafe { libc::setresgid(real, real, real) } == 0;
+        #[cfg(target_os = "macos")]
+        let dropped = unsafe { libc::setregid(real, real) } == 0
+            && unsafe { libc::getegid() } == real
+            && unsafe { libc::setegid(effective) } != 0;
+        if !dropped {
+            anyhow::bail!(
+                "could not drop the pe-clients group: {}",
+                io::Error::last_os_error()
+            );
+        }
     }
     Ok(())
 }
@@ -357,8 +369,9 @@ fn eth_text(s: &str) -> bool {
 /// names an action and its fields, the host builds the op. Every op here is one the engine itself
 /// answers with the policy password or an approval card (or, for `rpc_use`, one that only picks an
 /// already-added provider), so a button can never act without the user's say-so in the approval
-/// window. The ops that would run with no prompt at all (watchdog, rpc_remove, tag_remove) are held
-/// by the host until the user confirms them there (`confirm_text`).
+/// window. The ops that would run with no prompt at all (watchdog, tag_remove) are held by the host
+/// until the user confirms them there (`confirm_text`). rpc_remove is not held: the engine's
+/// `network` intent asks the user itself.
 /// `Ok(None)` means the action isn't an admin one.
 ///
 /// Tier 2 ops (`confirm_text` is `Some`) have no engine prompt, so the host holds them until the
@@ -494,9 +507,19 @@ fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
         "batch_mode" => {
             let mode = a["mode"]
                 .as_str()
-                .filter(|x| matches!(*x, "A" | "B" | "B.1" | "B.2"))
+                .filter(|x| matches!(*x, "ask" | "A" | "B" | "B.1" | "B.2"))
                 .ok_or("that batching mode isn't valid")?;
             json!({"op":"batch_mode","mode":mode})
+        }
+        "recurring_method" => {
+            let method = a["method"]
+                .as_str()
+                .filter(|x| matches!(*x, "ask" | "7702" | "batch_payer"))
+                .ok_or("that recurring method isn't valid")?;
+            json!({"op":"recurring_method","method":method})
+        }
+        "chain_tor" => {
+            json!({"op":"chain_tor","on":a["on"].as_bool().ok_or("say on or off")?})
         }
         "rpc_use" => {
             let name = a["name"]
@@ -530,10 +553,6 @@ fn confirm_text(op: &Value) -> Option<String> {
         ),
         "tag_remove" => Some(format!(
             "Hide the tag \"{name}\" from new payments. Past payments keep it."
-        )),
-        "rpc_remove" => Some(format!(
-            "Remove the RPC provider \"{name}\" from {}.",
-            op["network"].as_str().unwrap_or("the active network")
         )),
         _ => None,
     }
@@ -789,6 +808,12 @@ fn admin_request(op: &Value, active: Option<&str>) -> Result<Value, &'static str
         "speedup_limit" => json!({"intent":"preferences", "speedup_limit":op["limit"]}),
         "batch_mode" => {
             json!({"intent":"preferences", "batch_mode":op["mode"].as_str().ok_or("a mode is required")?})
+        }
+        "recurring_method" => {
+            json!({"intent":"preferences", "recurring_method":op["method"].as_str().ok_or("a method is required")?})
+        }
+        "chain_tor" => {
+            json!({"intent":"preferences", "tor":op["on"].as_bool().ok_or("say on or off")?})
         }
         "tag_remove" => {
             json!({"intent":"directory", "changes":[{"change":"tag_remove", "name":op["name"].as_str().ok_or("a tag is required")?}]})
@@ -1066,7 +1091,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 &json!({"type":"model_settings","re":id,"ok":true,"message":"Released the client managed by the extension."}),
             );
         }
-        "model_get" | "model_set" => {
+        "model_get" | "model_set" | "model_tor" => {
             let result = camel::model_settings(&mut s, &m);
             wipe(&mut m);
             match result {
@@ -1074,7 +1099,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
                 ),
                 Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
-                    "message":"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
+                    "message": if ty == "model_tor" {"Could not save Model Tor. Finish any open request and try again."} else {"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."}})),
             }
         }
         "hello" => {
@@ -1375,6 +1400,51 @@ mod tests {
     }
 
     #[test]
+    fn settings_buttons_submit_validated_engine_preferences() {
+        for (action, args, expected) in [
+            ("chain_tor", json!({"on":false}), json!({"tor":false})),
+            ("chain_tor", json!({"on":true}), json!({"tor":true})),
+            (
+                "batch_mode",
+                json!({"mode":"ask"}),
+                json!({"batch_mode":"ask"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"7702"}),
+                json!({"recurring_method":"7702"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"batch_payer"}),
+                json!({"recurring_method":"batch_payer"}),
+            ),
+            (
+                "recurring_method",
+                json!({"method":"ask"}),
+                json!({"recurring_method":"ask"}),
+            ),
+        ] {
+            let op = admin_action(&json!({"action":action,"args":args}))
+                .unwrap()
+                .unwrap();
+            assert!(confirm_text(&op).is_none());
+            let mut request = admin_request(&op, None).unwrap();
+            let fields = request.as_object_mut().unwrap();
+            assert_eq!(fields.remove("intent"), Some(json!("preferences")));
+            assert!(fields.remove("requested_at").unwrap().is_u64());
+            assert_eq!(request, expected);
+        }
+        for (action, args) in [
+            ("chain_tor", json!({"on":"false"})),
+            ("batch_mode", json!({"mode":"other"})),
+            ("recurring_method", json!({"method":"other"})),
+        ] {
+            assert!(admin_action(&json!({"action":action,"args":args})).is_err());
+        }
+    }
+
+    #[test]
     fn admin_buttons_are_fixed_templates() {
         let a = |v: Value| admin_action(&v);
         assert_eq!(
@@ -1437,7 +1507,6 @@ mod tests {
         for (act, args) in [
             ("watchdog", json!({"on":false})),
             ("tag_remove", json!({"name":"old tag"})),
-            ("rpc_remove", json!({"name":"mine","network":"sepolia"})),
         ] {
             let op = a(json!({"action":act,"args":args})).unwrap().unwrap();
             assert!(confirm_text(&op).is_some(), "{act}");
@@ -1449,6 +1518,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(confirm_text(&op), None);
+        let op = a(json!({"action":"rpc_remove","args":{"name":"mine","network":"sepolia"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(confirm_text(&op), None);
+        assert_eq!(admin_request(&op, None).unwrap()["action"], "remove_rpc");
         // not buttons at all
         for op in ["password_set", "calibrate"] {
             assert_eq!(a(json!({"action":op,"args":{}})).unwrap(), None);

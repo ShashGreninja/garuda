@@ -30,7 +30,7 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
-## Opening the wallet window (`launch.py`, D117)
+## Opening the wallet window (`launch.py`, D118)
 
 When no wallet answers on the agent socket, the server opens one in its own terminal window, so the user never has to start `wallet --agent` first. `wallet_context` starts this in the background (the window opens while the agent writes the script); `submit_script` waits for it on the plan's thread before handing the plan over.
 

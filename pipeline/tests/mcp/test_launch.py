@@ -1,4 +1,4 @@
-"""Opening the wallet in its own terminal window when no wallet listens (pipeline D117). The OS call
+"""Opening the wallet in its own terminal window when no wallet listens (pipeline D118). The OS call
 and the socket probe are faked: no window opens here."""
 import os
 import socket

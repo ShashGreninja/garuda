@@ -797,6 +797,9 @@ impl ServerManager {
             // running as orphans. The Go process handles SIGTERM and shuts down walletd.
             unsafe {
                 command.pre_exec(move || {
+                    // macOS has no parent-death signal: there the wallet stops the client on
+                    // exit (Drop) and a crash can leave it running (INADEQUACIES 97).
+                    #[cfg(target_os = "linux")]
                     if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
                         return Err(io::Error::last_os_error());
                     }
@@ -1716,14 +1719,18 @@ mod tests {
                 command.spawn()
             })
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
-        assert!(
-            manager
-                .check_child()
-                .unwrap_err()
-                .to_string()
-                .contains("unexpectedly")
-        );
+        // Poll rather than sleep a fixed 150 ms: a busy CI runner can take longer to reap the child.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let err = loop {
+            match manager.check_child() {
+                Err(e) => break e,
+                Ok(()) if std::time::Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Ok(()) => panic!("the client never exited"),
+            }
+        };
+        assert!(err.to_string().contains("unexpectedly"));
         drop(manager);
         let _ = fs::remove_dir_all(root);
     }

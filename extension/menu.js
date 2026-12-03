@@ -510,7 +510,8 @@ function zkapiPage() {
         if (!link || chatBusy()) return toastMsg("Connect and finish any open request first.");
         link.postMessage({t:"zk_manage"}); closeOverlay();
     }));
-    zk.append(el("div", "note", "For first funding, open setup and keep its terminal open while reviewing the deposit here. Complete a funding operation in one place at a time."));
+    zk.append(el("div", "note", "Setup and recovery need a supported Linux desktop terminal. If it cannot open from Chrome, open the terminal wallet from Ubuntu to finish setup or recovery, then return here and check components."),
+        el("div", "note", "For first funding, open setup and keep its terminal open while reviewing the deposit here. Complete a funding operation in one place at a time."));
     const operation = setupSelect("Funding operation",[["deposit","Deposit"],["topup","Top up (withdraw, then deposit)"],["withdrawal","Withdraw entire private note"],["resume_withdrawal","Resume reserved withdrawal"],["return","Return public ETH"],["return_all","Return all public ETH after fees"]],"deposit");
     const amount = textInput("Amount in ETH",48), destination = textInput("Destination address",42);
     const savedBox = el("div", "act-row"), savedResult = el("div", "note");
@@ -530,6 +531,7 @@ function zkapiPage() {
     const fields = () => {amount.hidden = ["withdrawal","resume_withdrawal","return_all"].includes(operation.select.value); amount.placeholder = operation.select.value === "topup" ? "Extra ETH to add" : "Amount in ETH"; destination.hidden = ["deposit","topup","resume_withdrawal"].includes(operation.select.value); savedBox.hidden = destination.hidden;};
     fields(); operation.select.onchange = fields;
     zk.append(operation.wrap,amount,destination,savedBox,el("div","note","zkAPI funds are outside wallet payment caps. Review the quote and authorize it with the policy password."),
+        el("div", "note", "After a top-up withdrawal completes, fund the displayed address with the extra ETH, then review a separate Deposit for the total shown in chat."),
         smallBtn("Review funding operation",()=>{ if (!link || chatBusy()) return toastMsg("Connect and finish any open request first."); link.postMessage({t:"zk_fund",operation:operation.select.value,amount:amount.value,destination:destination.value}); closeOverlay(); }));
     return zk;
 }
@@ -565,6 +567,10 @@ function settingsPage() {
     }
     theme.append(seg);
     const setup = settingsControls();
+    const preferences = actionBox("Chain and payments");
+    const enginePrefs = el("div");
+    preferences.append(enginePrefs);
+    renderEnginePreferences(enginePrefs);
     const fallback = textInput("Local Ollama fallback model (optional)", 200);
     fallback.value = extensionPrefs.fallbackModel || "";
     setup.append(el("div","sub","Ask before using a fallback model"), fallback, smallBtn("Save fallback", async () => {
@@ -594,7 +600,7 @@ function settingsPage() {
     act.append(clear);
     data.append(act);
 
-    wrap.append(setup, theme, data);
+    wrap.append(preferences, setup, theme, data);
     return wrap;
 }
 

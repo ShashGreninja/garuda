@@ -409,10 +409,14 @@ function onView(role, m, source) {
         } else if (m.t === "zk_fund" || m.t === "zk_setup" || m.t === "zk_manage") {
             if (busy()) return pushEvent({t:"host",m:{type:"notice",text:"Finish the open request first."}});
             if (!toHost({type:m.t,id:nid("z"),operation:m.operation,amount:m.amount,destination:m.destination})) pushEvent({t:"host",m:{type:"notice",text:"Wallet disconnected."}});
-        } else if (["model_get","model_set","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
-            if (m.t === "model_set" && busy()) return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
+        } else if (["model_get","model_set","model_tor","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
+            if (["model_set", "model_tor"].includes(m.t) && busy()) return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
             const id = nid("m");
             const msg = { type: m.t, id };
+            if (m.t === "model_tor") {
+                if (typeof m.on !== "boolean") return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Choose On or Off for Model Tor." });
+                msg.on = m.on;
+            }
             if (m.t === "model_set") for (const k of ["role", "provider", "model", "url", "key"]) {
                 if (typeof m[k] === "string") msg[k] = m[k];
             }

@@ -1307,3 +1307,45 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **The pipeline's telemetry is relayed, not sent:** the pipeline's sandbox keeps its ports (pipeline D114). The front end reads its stderr as for flowtrace and passes `OT ` lines to `telemetry::relay`, which checks them like untrusted input (only `pipeline.*`/`interpreter.*` span names and `ef_pipeline_*` metrics, valid ids, sane times, listed attributes, clean values).
 - **Shared files:** none. `daemon/mod.rs` initialises it (not `main.rs`); `types.rs` and `lib.rs` are unchanged.
 - **Rejected:** the OpenTelemetry Rust SDK with `opentelemetry-otlp` (tokio or a blocking `reqwest` runtime and about a hundred crates in the daemon, for what one thread and a socket do); a Prometheus `/metrics` listener in the daemon (a new inbound socket on the process that signs); Tempo instead of Jaeger (the user chose Jaeger; the collector makes it a one-line swap); opening the collector's port in the pipeline's Landlock rules (Landlock checks the port, not the host, so it would be an exfiltration path).
+
+### D195. macOS: Garuda for macOS, and the wallet, engine and wallet-host built for it (`MVP-Garuda-Installer-MAC`) (2026-12-03)
+
+Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merged yet.
+
+- **Installer:** `installer-mac/` is a separate copy of Garuda (the user's choice, so the macOS installer doesn't depend on the Linux branch). Detection uses `sw_vers` and `sysctl`. The Q-LLM tiers go by unified memory on Apple Silicon: 24 GB or more gets `qwen3.5:9b` on Metal, 16 GB gets `qwen3.5:4b`, and less is remote. An Intel Mac with 16 GB and AVX2 gets `qwen3.5:4b` on the CPU. The planner runs locally from 64 GB. PyTorch is MPS on Apple Silicon and 2.2 (the last Intel wheel) on Intel. Regular privacy only, because zkAPI has no macOS build. The manifest has no distribution packages: LibreOffice is its disk image, mounted read-only and copied with `ditto`. Manifest components choose by `arch`. Seatbelt replaces the Landlock check, with the same "quit first" warning.
+- **System setup:** `dscl` makes a hidden account `_policyengine` (with its own group) and `pe-clients`, with free numbers in 200–400. The engine's home is `/var/db/policy-engine`. A LaunchDaemon (`org.ethereumfoundation.policy-engine`) runs as that account with group `pe-clients`, umask 077 and no core files. The socket is `/usr/local/var/policy-engine/engine.sock`, because macOS clears `/var/run` at boot; a new file takes its folder's group, so the socket belongs to `pe-clients`. `wallet` and `wallet-host` are setgid `pe-clients` with mode 2750 and a macOS ACL for the owner (`chmod +a`); the owner leaves `pe-clients` through `dseditgroup`. Native hosts are registered under `~/Library/Application Support/<browser>/NativeMessagingHosts`.
+- **The pipeline's sandbox on macOS is Seatbelt.** `wallet --sandbox-exec` calls `sandbox_init` (libsystem_sandbox, what `sandbox-exec` uses) before it runs Python. The profile follows the Landlock rules:
+  - Deny by default, then import `system.sb` (what any process needs to start).
+  - Read and execute the `--ro` trees; read and write the `--rw` ones.
+  - TCP out to the `--port`s, by port like Landlock (INADEQUACIES 66).
+  - File metadata, sysctl reads, POSIX shared memory, and DNS through mDNSResponder.
+
+  Paths are resolved first, because Seatbelt matches real paths and `/var`, `/tmp` and `/etc` are links into `/private`. Dev mode also allows reading Homebrew's `Cellar` and `opt`, which a Homebrew Python loads its libraries from. Setgid mode runs Garuda's self-contained Python and doesn't need them. `sandbox_init` is deprecated in Apple's headers, but there is no public replacement for a command-line process.
+- **The rest of the runtime:**
+
+  | Linux | macOS |
+  |---|---|
+  | `SO_PEERCRED` | `getpeereid`, plus `LOCAL_PEERPID` for an agent's pid |
+  | `prctl(PR_SET_DUMPABLE)` | `ptrace(PT_DENY_ATTACH)` |
+  | `setresgid` | `setregid(real, real)`, then a check that `setegid(pe-clients)` now fails |
+  | `PR_SET_NO_NEW_PRIVS` | none; the trampoline drops the group itself |
+  | `PR_SET_PDEATHSIG` | none (INADEQUACIES 97) |
+  | `/proc/<pid>` for an agent's name and parent | `proc_name` and `proc_pidinfo` |
+
+  `landlock` is a Linux-only dependency. `engine_proto::DEFAULT_SOCKET` is the macOS path on macOS.
+- **Verified natively on macOS 26 (Apple M2):**
+  - the sandbox tests (`wallet/tests/sandbox.rs`, now cross-platform: read, write and port rules);
+  - both wallet e2e tests, which go through the wallet, the Seatbelt-sandboxed pipeline, the daemon and anvil to a mined payment;
+  - the whole Rust workspace, the bridge, and Garuda for macOS's Go tests.
+
+  Linux was re-checked on a Linux machine: fmt, clippy and the same tests.
+- **Rejected:**
+  - App Sandbox and entitlements: they're for signed `.app` bundles, not a command-line child.
+  - `sandbox-exec` as a separate process: it's another binary to trust, and `sandbox_init` is the call it makes anyway.
+  - Merging Garuda into this branch to share one codebase: the user chose a separate copy.
+
+### D196. Load the private extension build unpacked (`MVP-final-extension`) (2026-12-02)
+
+Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
+
+Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.

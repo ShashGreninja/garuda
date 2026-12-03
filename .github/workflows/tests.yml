@@ -102,3 +102,47 @@ jobs:
         with:
           node-version: 22
       - run: node --test extension/tests/*.test.js
+
+  # macOS (policy-engine D195): the wallet, engine and wallet-host on Apple Silicon, the pipeline
+  # in its Seatbelt sandbox (wallet/tests/sandbox.rs, and the e2e tests through it), and Garuda
+  # for macOS.
+  rust-macos:
+    runs-on: macos-latest
+    env:
+      TEST_REQUIRE_TOOLS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            policy-engine
+            policy-engine/bridge
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: The pipeline's .venv (for the wallet's e2e test)
+        run: uv sync --extra cpu
+      - name: Workspace (engine, proto, wallet)
+        working-directory: policy-engine
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Bridge (its own workspace)
+        working-directory: policy-engine
+        run: |
+          cargo clippy --manifest-path bridge/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path bridge/Cargo.toml
+
+  go-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer-mac/go.mod
+      - run: go vet ./... && go test ./...
+        working-directory: installer-mac
