@@ -1719,14 +1719,18 @@ mod tests {
                 command.spawn()
             })
             .unwrap();
-        thread::sleep(Duration::from_millis(150));
-        assert!(
-            manager
-                .check_child()
-                .unwrap_err()
-                .to_string()
-                .contains("unexpectedly")
-        );
+        // Poll rather than sleep a fixed 150 ms: a busy CI runner can take longer to reap the child.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let err = loop {
+            match manager.check_child() {
+                Err(e) => break e,
+                Ok(()) if std::time::Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                Ok(()) => panic!("the client never exited"),
+            }
+        };
+        assert!(err.to_string().contains("unexpectedly"));
         drop(manager);
         let _ = fs::remove_dir_all(root);
     }

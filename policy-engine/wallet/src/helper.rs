@@ -477,7 +477,11 @@ impl Session {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
-        let p = std::env::temp_dir().join(format!("wallet-{}-{nanos}", std::process::id()));
+        // A counter as well: macOS clocks tick in microseconds, so two sessions started in the
+        // same microsecond (parallel tests) would otherwise get the same name.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("wallet-{}-{nanos}-{n}", std::process::id()));
         // `create` fails if anything is already there, so nobody can plant it first.
         DirBuilder::new()
             .mode(0o700)
@@ -1141,5 +1145,12 @@ mod tests {
         std::fs::write(p.join("x"), "y").unwrap();
         drop(s);
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn sessions_started_together_get_their_own_dirs() {
+        let a = Session::new().unwrap();
+        let b = Session::new().unwrap();
+        assert_ne!(a.0, b.0);
     }
 }
