@@ -325,7 +325,7 @@ mod tests {
     fn ready(re: &str, password_set: bool, payers: &[&str]) -> FromEngine {
         serde_json::from_value(json!({"type": "ready", "re": re, "version": 1,
             "network": "anvil", "chain_id": 31337, "payers": payers,
-            "password_set": password_set, "pipeline_reads": false, "rpc": "local"}))
+            "password_set": password_set, "pipeline_reads": false, "rpc": "local", "tor": false}))
         .unwrap()
     }
 

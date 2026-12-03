@@ -100,6 +100,8 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 ## Access and safety
 
+Tor for remote chain traffic and normal remote model calls is controlled in wallet Preferences (F6). Turning it off takes the policy password. See [D202](policy-engine/DECISIONS.md#d202-one-tor-preference-for-chain-traffic-and-remote-models-tor-fixes-2026-12-03).
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |

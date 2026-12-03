@@ -4,9 +4,8 @@
 //! the models go to `models.json` and keys to `<provider>.key`, both `0600`, and on to the
 //! pipeline child (D136). Picking a remote provider is the user's consent to send it prompts,
 //! names and addresses masked. The model never changes anything here: a `preference` intent
-//! only opens the card with a value staged (D129), never a URL or a key. The two Tor rows
-//! (D185) are the user's alone: chain traffic is an engine setting (off takes the password),
-//! model calls a wallet one saved in `models.json`; no `preference` stages either.
+//! only opens the card with a value staged (D129). The Tor row uses the engine's saved
+//! setting for chain traffic and normal remote model calls (D202).
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -41,10 +40,8 @@ pub enum Row {
     /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
     Reads,
-    /// Chain traffic (RPC, indexer) through Tor, an engine setting (D185).
-    TorChain,
-    /// Remote model calls through Tor, a wallet setting (D185).
-    TorModels,
+    /// Tor for chain traffic and remote model calls (D202).
+    Tor,
     ZkApiMode,
     ZkApiComponents,
     /// Of the Planner (0, P-LLM) or the Extractor (1, Q-LLM).
@@ -54,15 +51,14 @@ pub enum Row {
     Url(usize),
 }
 
-pub const ROWS: [Row; 18] = [
+pub const ROWS: [Row; 17] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
     Row::SpeedupLimit,
     Row::Reads,
-    Row::TorChain,
-    Row::TorModels,
+    Row::Tor,
     Row::ZkApiMode,
     Row::ZkApiComponents,
     Row::Provider(0),
@@ -86,8 +82,7 @@ impl Row {
             Row::Watchdog => "Watchdog",
             Row::SpeedupLimit => "Speed-up limit",
             Row::Reads => "Pipeline reads",
-            Row::TorChain => "Tor · chain traffic",
-            Row::TorModels => "Tor · model calls",
+            Row::Tor => "Tor · chain and models",
             Row::ZkApiMode => "zkAPI mode",
             Row::ZkApiComponents => "zkAPI components",
             Row::Provider(_) => "Provider",
@@ -118,9 +113,7 @@ impl App {
             Row::Wallet => self.payers.clone(),
             Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
             Row::Recurring => list(&["ask", "7702", "batch_payer"]),
-            Row::Watchdog | Row::Reads | Row::TorChain | Row::TorModels | Row::ZkApiMode => {
-                list(&["on", "off"])
-            }
+            Row::Watchdog | Row::Reads | Row::Tor | Row::ZkApiMode => list(&["on", "off"]),
             Row::SpeedupLimit => list(&["economy", "normal", "express"]),
             Row::Provider(r) => {
                 let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
@@ -155,8 +148,7 @@ impl App {
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
             Row::SpeedupLimit => s("speedup_limit"),
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
-            Row::TorChain => self.ready.as_ref().map_or("…".into(), |r| on(r.tor)),
-            Row::TorModels => on(self.models.models.tor),
+            Row::Tor => self.ready.as_ref().map_or("…".into(), |r| on(r.tor)),
             Row::ZkApiMode => on(self.zkapi_mode.enabled()),
             Row::ZkApiComponents => server_manager::component_status().display(),
             Row::Provider(r) => self.role(r).map_or(SAME.into(), |x| x.provider.clone()),
@@ -355,11 +347,7 @@ impl App {
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }
-            Row::TorChain => return self.run_command(&format!("tor chain {v}")),
-            Row::TorModels => {
-                self.models.models.tor = on;
-                self.models_changed();
-            }
+            Row::Tor => return self.run_command(&format!("tor chain {v}")),
             Row::ZkApiMode => {
                 if let Err(error) = self.set_zkapi_enabled(on) {
                     self.flash(format!("zkAPI mode was not saved: {error}"));
@@ -475,7 +463,7 @@ impl App {
         for (i, row) in ROWS.into_iter().enumerate() {
             match row {
                 Row::Wallet => lines.push(head(" Wallet and payments", None)),
-                Row::TorChain => lines.push(head(" Privacy · Tor", None)),
+                Row::Tor => lines.push(head(" Privacy · Tor", None)),
                 Row::ZkApiMode => {
                     lines.push(head(" zkAPI · optional inference provider", None));
                 }
@@ -600,7 +588,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Ready, Screen};
+    use crate::{FromEngine, Ready, Screen};
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixStream;
 
@@ -639,7 +627,6 @@ mod tests {
         app.models.models = models::Models {
             planner: Role::of(models::provider("openrouter").unwrap()),
             extractor: None,
-            tor: false,
         };
         app.payers = vec!["savings".into(), "travel".into()];
         app.nav.go(Screen::Chat);
@@ -748,6 +735,56 @@ mod tests {
     }
 
     #[test]
+    fn tor_preference_updates_model_routing_from_the_engine() {
+        let (wallet, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(wallet, tx, None);
+        let ready = |tor| FromEngine::Ready {
+            re: "ready".into(),
+            version: 2,
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            networks: vec![],
+            payers: vec![],
+            pipeline_reads: false,
+            password_set: true,
+            watchdog: true,
+            tor,
+            flagged: false,
+            cancel_due: vec![],
+        };
+        app.engine(ready(false));
+        assert!(app.config.get("proxy").is_none());
+
+        app.nav.go(Screen::Chat);
+        app.open_prefs(ROWS.iter().position(|row| *row == Row::Tor).unwrap());
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        let mut line = String::new();
+        BufReader::new(&engine).read_line(&mut line).unwrap();
+        let crate::ToEngine::Submit { request, .. } = serde_json::from_str(&line).unwrap() else {
+            panic!("{line}")
+        };
+        assert_eq!(request["intent"], "preferences");
+        assert_eq!(request["tor"], true);
+        assert_eq!(app.current(Row::Tor), "off");
+        assert!(app.config.get("proxy").is_none());
+
+        app.engine(ready(true));
+        assert_eq!(app.current(Row::Tor), "on");
+        assert!(
+            app.config["proxy"]
+                .as_str()
+                .unwrap()
+                .starts_with("socks5h://")
+        );
+        app.engine(ready(false));
+        assert_eq!(app.current(Row::Tor), "off");
+        assert!(app.config.get("proxy").is_none());
+    }
+
+    #[test]
     fn zkapi_preference_persists_mode_without_changing_pipeline_model_config() {
         let (w, _engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -758,10 +795,17 @@ mod tests {
         app.models.models = models::Models {
             planner: Role::of(models::provider("openrouter").unwrap()),
             extractor: Some(Role::of(models::provider("groq").unwrap())),
-            tor: true,
         };
         models::save_key(&dir, "openrouter", "normal-openrouter-secret").unwrap();
         models::save_key(&dir, "groq", "normal-groq-secret").unwrap();
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: false,
+            watchdog: true,
+            tor: true,
+        });
         app.config = app.pipeline_config();
         app.zkapi_start();
         let pipeline_config = app.config.clone();

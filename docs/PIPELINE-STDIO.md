@@ -101,7 +101,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 | remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
-| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · model calls" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
+| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · chain and models" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
 | `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route every remote model through the wallet-owned proxy; a local model (`backend: local`) still runs on Ollama, and the sandbox keeps Ollama's port for it (policy-engine D198) |
 | `inference.proxy_socket` | `null` in normal mode; the wallet's private session UDS path in zkAPI mode |
 

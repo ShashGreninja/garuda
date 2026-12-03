@@ -325,7 +325,7 @@ pub const TOPICS: &[Topic] = &[
             ),
             (
                 "tor chain on|off",
-                "chain traffic (RPC, indexer) through Tor (off: policy password)",
+                "chain traffic and remote models through Tor (off: policy password)",
             ),
             (
                 "speedup limit economy|normal|express",

@@ -73,6 +73,7 @@ impl App {
             .to_config(self.models.dir.as_deref(), safety, &payer);
         if !self.zkapi_mode.enabled() {
             config["inference"] = json!({"mode": "normal", "proxy_socket": null});
+            crate::models::configure_tor(&mut config, self.ready.as_ref().is_some_and(|r| r.tor));
             return config;
         }
         // Provider settings stay on disk for normal mode; none of them reach Python here.
@@ -163,7 +164,14 @@ impl App {
                 })
                 .collect();
         }
-        (self.models.models.badge().into_iter())
+        let via_tor = self.config["proxy"]
+            .is_string()
+            .then(|| ("via Tor".into(), false));
+        self.models
+            .models
+            .badge()
+            .into_iter()
+            .chain(via_tor)
             .map(|(text, remote)| {
                 let style = if remote {
                     Style::new().fg(Color::White).bg(Color::Red)
@@ -242,7 +250,6 @@ mod tests {
                 model: "qwen3.5:4b".into(),
                 ..Role::of(provider("ollama").unwrap())
             }),
-            tor: false,
         };
         let text: String = (app.model_badge().iter())
             .map(|s| s.content.to_string())

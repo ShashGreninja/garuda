@@ -65,19 +65,22 @@ pub fn proxy_for(url: &str) -> Option<String> {
 /// Sends `cmd`'s traffic to `url` through Tor when it should. Every proxy variable is set, so
 /// one in the daemon's environment can't route around it; `socks5h` resolves names over Tor.
 pub fn apply(cmd: &mut Command, url: &str) {
-    if let Some(p) = proxy_for(url) {
-        for k in [
-            "ALL_PROXY",
-            "all_proxy",
-            "HTTPS_PROXY",
-            "https_proxy",
-            "HTTP_PROXY",
-            "http_proxy",
-        ] {
-            cmd.env(k, &p);
+    let proxy = proxy_for(url);
+    for key in [
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Some(proxy) = &proxy {
+            cmd.env(key, proxy);
+        } else {
+            cmd.env_remove(key);
         }
-        cmd.env_remove("NO_PROXY").env_remove("no_proxy");
     }
+    cmd.env_remove("NO_PROXY").env_remove("no_proxy");
 }
 
 /// A clearer message for a call that failed because the proxy didn't answer.
@@ -88,7 +91,7 @@ pub fn explain(detail: &str) -> Option<String> {
         || d.contains(&format!("port {}", addr().rsplit(':').next().unwrap_or("")));
     (on() && proxy).then(|| {
         format!(
-            "Tor isn't reachable at {}: start tor, or turn \"Tor · chain traffic\" off in Preferences (F6)",
+            "Tor isn't reachable at {}: start tor, or turn \"Tor · chain and models\" off in Preferences (F6)",
             addr()
         )
     })
@@ -122,7 +125,8 @@ mod tests {
         for local in ["http://127.0.0.1:8545", "http://localhost:8545/"] {
             let mut c = Command::new("cast");
             apply(&mut c, local);
-            assert!(envs(&c).is_empty(), "{local}");
+            assert!(envs(&c).iter().all(|(_, value)| value.is_none()), "{local}");
+            assert!(envs(&c).contains(&("ALL_PROXY".into(), None)), "{local}");
         }
     }
 
