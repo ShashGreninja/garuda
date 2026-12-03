@@ -1,6 +1,6 @@
 """Prepare an attached document: file -> lines -> injection check -> safety decision.
 
-    extract (ocr/extract.py read_document) -> classify every line (injection/classifier.py)
+    extract (ocr/extract.py read_document) -> classify every line (injection/doc_model.py, D117)
       -> decide (decide.py, the safety level's table) -> secret scan + sanitise the lines that
       may be read -> a plain JSON "prepared document"
 
@@ -52,7 +52,9 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
     classifier, the same formula and levels (decide.py). `classifier_input` is the text the
     classifier scores, one entry per line (default: the lines themselves; web pages pass
     lines with look-alike letters folded). `label` names the source in the report. `verdict`:
-    one already computed for these lines (the web model's worker, D104); then no model is loaded here."""
+    one already computed for these lines (the web model's worker, D104); then no model is loaded here.
+    Otherwise the document model scores them (D117). `scorer`: a stand-in score function for offline
+    tests, run through classifier.py's chunking instead of the model."""
     if not msg.lines:
         return _blocked(name, "no readable line was found")
     if verdict is None:
@@ -60,7 +62,11 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
 
         texts = classifier_input if classifier_input is not None else [ln.content for ln in msg.lines]
         try:
-            verdict = classify_lines(texts, scorer)
+            if scorer is not None:
+                verdict = classify_lines(texts, scorer)
+            else:
+                from ...injection.doc_model import DocModel
+                verdict = DocModel().verdict(texts)
         except ClassifierFailed as exc:
             return _blocked(name, str(exc))
     d = decide(msg, verdict.flagged, verdict.max_score, verdict.whole_chunk, level,

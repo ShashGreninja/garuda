@@ -555,8 +555,8 @@ fn ready_to_run() -> bool {
         "something already listens on 127.0.0.1:8545, where the engine expects anvil (a demo?)"
     } else if !python.exists() {
         "no .venv (run `uv sync --extra cpu` in the repo)"
-    } else if helper::landlock_abi() < 1 {
-        "this kernel has no Landlock"
+    } else if !helper::sandbox_available() {
+        "this system has no pipeline sandbox (Landlock or Seatbelt)"
     } else {
         return true;
     };

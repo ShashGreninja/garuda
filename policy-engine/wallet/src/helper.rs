@@ -14,6 +14,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
 use landlock::{
     ABI, Access, AccessFs, AccessNet, NetPort, Ruleset, RulesetAttr, RulesetCreatedAttr,
     RulesetStatus, Scope, path_beneath_rules,
@@ -112,9 +113,9 @@ impl Launch {
             ),
             Mode::Setgid => {
                 let i = Path::new(INSTALL);
-                if landlock_abi() < 1 {
+                if !sandbox_available() {
                     bail!(
-                        "this kernel has no Landlock, and setgid mode runs the pipeline only inside it"
+                        "this system has no working pipeline sandbox ({SANDBOX}), and setgid mode runs the pipeline only inside it"
                     );
                 }
                 let python = i.join("venv/bin/python");
@@ -160,6 +161,13 @@ impl Launch {
             "/proc",
             "/sys/devices/system/cpu",
             "/dev/urandom",
+            // macOS: the system libraries and frameworks, /etc's real home, time zones and
+            // certificates (D195). Paths that don't exist on a system are never reachable.
+            "/System",
+            "/Library/Frameworks",
+            "/private/etc",
+            "/private/var/db/timezone",
+            "/dev/random",
         ]
         .iter()
         .map(PathBuf::from)
@@ -176,6 +184,19 @@ impl Launch {
             && !prefix.starts_with("/usr")
         {
             ro.push(prefix.to_path_buf());
+        }
+        // macOS dev mode: a Homebrew Python loads Homebrew's own libraries (OpenSSL and the
+        // rest), read-only. Setgid mode runs Garuda's self-contained Python and never needs them.
+        #[cfg(target_os = "macos")]
+        if self.mode == Mode::Dev {
+            for p in [
+                "/opt/homebrew/Cellar",
+                "/opt/homebrew/opt",
+                "/usr/local/Cellar",
+                "/usr/local/opt",
+            ] {
+                ro.push(PathBuf::from(p));
+            }
         }
         // Name resolution: /etc/resolv.conf is often a link into /run.
         if let Ok(r) = Path::new("/etc/resolv.conf").canonicalize() {
@@ -255,7 +276,22 @@ pub fn check_owned(paths: &[PathBuf], owner: u32) -> Result<()> {
     Ok(())
 }
 
+/// The pipeline's sandbox on this system, for messages.
+#[cfg(target_os = "linux")]
+pub const SANDBOX: &str = "Landlock";
+#[cfg(target_os = "macos")]
+pub const SANDBOX: &str = "Seatbelt";
+
+/// Whether the pipeline child can be sandboxed here: Landlock on Linux, Seatbelt on macOS.
+pub fn sandbox_available() -> bool {
+    #[cfg(target_os = "linux")]
+    return landlock_abi() >= 1;
+    #[cfg(target_os = "macos")]
+    return seatbelt::available();
+}
+
 /// The kernel's Landlock ABI version, 0 when it has none.
+#[cfg(target_os = "linux")]
 pub fn landlock_abi() -> i64 {
     // SAFETY: the version query takes no pointer it reads.
     let v = unsafe {
@@ -270,10 +306,10 @@ pub fn landlock_abi() -> i64 {
 }
 
 /// `wallet --sandbox-exec [--require] [--port N]... [--ro PATH]... [--rw PATH]... -- PROG
-/// ARGS...`: drops the group again, restricts itself with Landlock (best effort; `--require`
-/// refuses when nothing is enforced) to reading and executing the `--ro` trees, writing the
-/// `--rw` ones and TCP connections to the `--port`s, then becomes PROG. Errors go to stderr,
-/// the pipeline log.
+/// ARGS...`: drops the group again, restricts itself (Landlock on Linux, Seatbelt on macOS;
+/// best effort, `--require` refuses when nothing is enforced) to reading and executing the
+/// `--ro` trees, writing the `--rw` ones and TCP connections to the `--port`s, then becomes
+/// PROG. Errors go to stderr, the pipeline log.
 pub fn sandbox_exec(args: &[String]) -> ! {
     let Err(e) = sandboxed(args);
     eprintln!("wallet --sandbox-exec: {e:#}");
@@ -299,14 +335,20 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
             other => bail!("unexpected {other:?}"),
         }
     };
+    restrict(require, &ports, &ro, &rw)?;
+    Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
+}
+
+#[cfg(target_os = "linux")]
+fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
     let abi = ABI::V9;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
         .handle_access(AccessNet::from_all(abi))?
         .scope(Scope::from_all(abi))?
         .create()?
-        .add_rules(path_beneath_rules(&ro, AccessFs::from_read(abi)))?
-        .add_rules(path_beneath_rules(&rw, AccessFs::from_all(abi)))?
+        .add_rules(path_beneath_rules(ro, AccessFs::from_read(abi)))?
+        .add_rules(path_beneath_rules(rw, AccessFs::from_all(abi)))?
         .add_rules(
             ports
                 .iter()
@@ -319,7 +361,111 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
         }
         eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
     }
-    Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
+    match seatbelt::apply(&seatbelt::profile(ports, ro, rw)) {
+        Ok(()) => Ok(()),
+        Err(e) if require => {
+            Err(e.context("Seatbelt refused the profile; setgid mode refuses to run without it"))
+        }
+        Err(e) => {
+            eprintln!("warning: {e:#}; the pipeline runs without its sandbox");
+            Ok(())
+        }
+    }
+}
+
+/// The macOS sandbox for the pipeline child (policy-engine D195): Seatbelt, the kernel sandbox
+/// behind `sandbox-exec`, given a profile that denies everything but what the Linux Landlock
+/// rules allow: read and run the `--ro` trees, read and write the `--rw` ones, TCP out to the
+/// `--port`s (any host, as Landlock: by port, not host, INADEQUACIES 66), plus what any macOS
+/// process needs to start (the system profile, name lookups through mDNSResponder).
+#[cfg(target_os = "macos")]
+pub(crate) mod seatbelt {
+    use std::ffi::{CStr, CString, c_char, c_int};
+
+    use anyhow::{Result, bail};
+
+    unsafe extern "C" {
+        // libsystem_sandbox, part of libSystem: what sandbox-exec calls. Deprecated in the
+        // headers but kept by Apple for its own tools; there is no public replacement for a
+        // command-line process.
+        fn sandbox_init(profile: *const c_char, flags: u64, errorbuf: *mut *mut c_char) -> c_int;
+        fn sandbox_free_error(errorbuf: *mut c_char);
+    }
+
+    /// A path as an SBPL string literal, resolved first: Seatbelt matches the real path, and on
+    /// macOS /var, /tmp and /etc are links into /private (Landlock, holding the opened folder,
+    /// never needed this).
+    fn lit(p: &str) -> String {
+        let real = std::fs::canonicalize(p)
+            .map_or_else(|_| p.to_string(), |r| r.to_string_lossy().into_owned());
+        let p = real.as_str();
+        format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+
+    pub fn profile(ports: &[u16], ro: &[&String], rw: &[&String]) -> String {
+        let sub = |ps: &[&String]| {
+            ps.iter()
+                .map(|p| format!("(subpath {})", lit(p)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut s = String::from(
+            "(version 1)\n(deny default)\n(import \"system.sb\")\n\
+             (allow process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n\
+             (allow file-read-metadata)\n(allow ipc-posix-shm)\n\
+             (allow mach-lookup (global-name \"com.apple.dnssd.service\"))\n\
+             (allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n",
+        );
+        if !ro.is_empty() {
+            s += &format!(
+                "(allow file-read* {})\n(allow process-exec {})\n",
+                sub(ro),
+                sub(ro)
+            );
+        }
+        if !rw.is_empty() {
+            s += &format!("(allow file-read* file-write* {})\n", sub(rw));
+        }
+        for p in ports {
+            s += &format!("(allow network-outbound (remote tcp \"*:{p}\"))\n");
+        }
+        s
+    }
+
+    /// Restricts this process, and everything it runs, to `profile`. There is no way back.
+    pub fn apply(profile: &str) -> Result<()> {
+        let c = CString::new(profile)?;
+        let mut err: *mut c_char = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated profile and an out-pointer the library fills or leaves null.
+        if unsafe { sandbox_init(c.as_ptr(), 0, &mut err) } == 0 {
+            return Ok(());
+        }
+        let why = if err.is_null() {
+            "no reason given".to_string()
+        } else {
+            // SAFETY: on failure the library sets a C string it allocated; freed right after.
+            let w = unsafe { CStr::from_ptr(err) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { sandbox_free_error(err) };
+            w
+        };
+        bail!("Seatbelt: {why}")
+    }
+
+    /// Whether Seatbelt works here: a child under a deny-by-default profile runs `true`. A child,
+    /// so the wallet itself is never sandboxed by the check.
+    pub fn available() -> bool {
+        std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(deny default)(import \"system.sb\")(allow process-exec)(allow file-read*)", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
 }
 
 /// The private `0700` directory of one wallet run: the child's `TMPDIR`, attached files and
@@ -331,7 +477,11 @@ impl Session {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
-        let p = std::env::temp_dir().join(format!("wallet-{}-{nanos}", std::process::id()));
+        // A counter as well: macOS clocks tick in microseconds, so two sessions started in the
+        // same microsecond (parallel tests) would otherwise get the same name.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("wallet-{}-{nanos}-{n}", std::process::id()));
         // `create` fails if anything is already there, so nobody can plant it first.
         DirBuilder::new()
             .mode(0o700)
@@ -706,6 +856,9 @@ impl Helper {
             .process_group(0);
         // SAFETY: one async-signal-safe syscall, no allocation. With no_new_privs the
         // setgid bit of the re-executed wallet is ignored, so the child never gets the group.
+        // macOS has no no_new_privs: there the trampoline drops the group it gets back before it
+        // runs anything (drop_group, which then checks the group can't be taken again).
+        #[cfg(target_os = "linux")]
         unsafe {
             cmd.pre_exec(|| {
                 if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
@@ -1180,5 +1333,13 @@ mod tests {
         std::fs::write(p.join("x"), "y").unwrap();
         drop(s);
         assert!(!p.exists());
+    }
+
+    // regression: PR #112
+    #[test]
+    fn sessions_started_together_get_their_own_dirs() {
+        let a = Session::new().unwrap();
+        let b = Session::new().unwrap();
+        assert_ne!(a.0, b.0);
     }
 }

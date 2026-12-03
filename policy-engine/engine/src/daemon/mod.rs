@@ -195,11 +195,14 @@ fn connections(open: &AtomicUsize) {
 }
 
 /// No ptrace attach or /proc/<pid>/mem by the user's processes, and no core file that could
-/// hold a key or a password.
+/// hold a key or a password. macOS: PT_DENY_ATTACH refuses any debugger from now on (D195).
 fn harden() {
     // SAFETY: plain syscalls on this process with constant arguments.
     unsafe {
+        #[cfg(target_os = "linux")]
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        #[cfg(target_os = "macos")]
+        libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
         let zero = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,

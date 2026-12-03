@@ -578,7 +578,19 @@ mod interface_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("zkapi-proxy-{}-{stamp}.sock", std::process::id()))
+        // /tmp on macOS: its temp folder is long, and a socket path must fit 104 bytes (D195).
+        let base = if cfg!(target_os = "macos") {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        // A counter too: macOS clocks tick in microseconds, so parallel tests shared a socket.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        base.join(format!(
+            "zkapi-proxy-{}-{stamp}-{n}.sock",
+            std::process::id()
+        ))
     }
 
     fn request(path: &Path, role: &str) -> String {

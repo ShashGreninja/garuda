@@ -17,9 +17,15 @@ The extension host reads `${XDG_CONFIG_HOME:-$HOME/.config}/wallet-extension/mod
 
 The extension saves onboarding progress, chosen wallet and appearance in profile-local extension storage. Setup offers the existing wallet, network and model, supports skipping and can be restarted from Settings. Resetting extension data starts setup again but does not remove host model configuration or engine wallets. Clearing ordinary website cookies is not an extension-data reset.
 
+Settings shows the engine's saved Tor preference ("Tor · chain and models", D204), batching mode, and recurring method. Changes use the engine's confirmation window. Batching mode and recurring method changes require the policy password, as does turning Tor off. The one Tor preference also covers remote provider calls; the host reads it from the engine's `ready.tor` before each turn, and model settings have no Tor switch of their own. The zkAPI route uses its Unix socket and clears the model proxy, ordinary provider credentials, and model fallback when the host configures the pipeline.
+
 Switching networks during setup uses the engine's confirmation window. The setup page shows that it is waiting and can reopen the confirmation; a declined switch leaves the current network unchanged. A panel running against an older worker or native host reports that the extension or host needs to be reloaded or updated.
 
+Removing an RPC provider uses the engine's confirmation. The native host submits the validated provider name and network without opening a second confirmation.
+
 ## Running the host
+
+The [user guide](EXTENSION-RELEASE.md) covers the packaged companion and Chrome's **Load unpacked** flow. The companion registers the extension ID derived from the packaged manifest key. The steps below apply when building from source.
 
 1. In the Linux or WSL checkout, run `uv sync --extra cpu` (without a PyTorch extra the injection classifier can't run and every attached document is blocked; `--extra cuda` for CUDA) and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.
 2. Register the rebuilt binary with `extension/native-host/install.sh --mode demo --host /absolute/path/to/wallet-host`. The demo launcher selects the newest demo engine socket. In setgid mode the host uses the root-owned pipeline installed by `policy-engine/scripts/setup-engine-user.sh`.
@@ -32,6 +38,7 @@ In dev mode `EF_PIPELINE_DIR` can point the host to a different checkout contain
 - Browser chat keeps context in a CaMeL session while that session is open. Switching chats resets the session. Stored browser transcripts stay available in the panel.
 - The panel tracks typed and pasted spans across textarea edits. The host checks the segments against the submitted text before forwarding them. When origin information is missing on recall or retry, the panel treats the text as pasted.
 - Settings saves document safety and an optional local Ollama fallback in the browser profile. Changing either starts a fresh pipeline session on the next turn. A failed primary can prompt for a single use, permission for the session, or refusal.
+- When zkAPI inference becomes unavailable, the host closes that pipeline peer so a retry after reconnecting gets a new Unix socket. Failed funding approvals tell the user when to request a fresh quote or check status and recover an operation before retrying.
 - Activity can inspect a transaction, the latest 20 requests and the latest 20 responses. It can download up to 1000 history rows as CSV or JSON with since, tag and payee filters. These reads return directly to the panel. Chat can request read-permission changes through the settings intent. In setgid mode reads stay open by engine design.
 - The zkAPI tab can select zkAPI inference, check components and funding status, open interactive setup or the upstream recovery menu in a desktop terminal, and start or stop the configured client. Opening either terminal requires policy-password authorization. The panel remains usable while that terminal is open (D170). Verified stale sockets do not prevent opening the terminal; live or unsafe sockets do (D168). The host can also connect to an already running Sepolia or Anvil client. Selecting zkAPI starts a new pipeline session on the next turn. Startup and inference failures surface in chat.
 - First setup uses the engine's network, which must be Sepolia or Anvil. Existing profiles must already use one of those networks (D177).

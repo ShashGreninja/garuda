@@ -53,14 +53,14 @@ BLOCKS = {
     "extension/": "FE-EXT",
     "installer/": "IN-GARUDA",
     "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
-    "policy-engine/telemetry/": "OBS", "pipeline/tests/core/test_telemetry.py": "OBS, PL-CORE",
+    "policy-engine/telemetry/": "OBS", "installer-mac/": "IN-GARUDA-MAC", "pipeline/tests/core/test_telemetry.py": "OBS, PL-CORE",
     "pipeline/tests/serve/test_telemetry_serve.py": "OBS, PL-SERVE",
     "pipeline/tests/serve/test_agent_message.py": "FE-AGENT, PL-SERVE", "policy-engine/wallet/src/agent.rs": "FE-AGENT",
 }
 ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV", "PL-TRAIN",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",
               "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT",
-              "FE-AGENT", "OBS", "IN-GARUDA"]
+              "FE-AGENT", "OBS", "IN-GARUDA", "IN-GARUDA-MAC"]
 
 # ponytail: needs are guessed per file from words in its (test) source; a helper in another file is missed.
 NEEDS = {"anvil": r"\banvil\b", "cast": r'"cast"', "forge": r'"forge"', "curl": r'"curl"', "python3": r'"python3"',
@@ -192,6 +192,19 @@ def solidity_tests() -> list[dict]:
             if m:
                 out.append(test("solidity", rel, i + 1, m.group(1), header(text, "tier"), regs_in(comment_block(lines, i)),
                                 header(text, "blocks"), needs=["forge"], note="fuzz" if m.group(2).strip() else ""))
+    return out
+
+
+def go_tests() -> list[dict]:
+    out = []
+    for f in sorted(ROOT.glob("installer-mac/**/*_test.go")):
+        rel, text = f.relative_to(ROOT).as_posix(), f.read_text(errors="replace")
+        lines = text.splitlines()
+        for i, ln in enumerate(lines):
+            m = re.match(r"func\s+(Test\w*)\s*\(\s*\w+\s+\*testing\.T\s*\)", ln)
+            if m:
+                out.append(test("go", rel, i + 1, m.group(1), header(text, "tier"), regs_in(comment_block(lines, i)),
+                                header(text, "blocks"), needs=["go"]))
     return out
 
 

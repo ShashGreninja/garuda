@@ -220,11 +220,12 @@ fn stored_models(dir: &std::path::Path) -> Result<Models> {
 /// Fixed settings operations; model credentials are never included in the reply.
 pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
     let dir = model_dir().context("model settings directory unavailable")?;
-    if m["type"] == "model_set" {
+    let writes = matches!(m["type"].as_str(), Some("model_set"));
+    if writes {
         ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
     }
     let response = model_settings_in(&dir, m)?;
-    if m["type"] == "model_set" {
+    if writes {
         s.camel.peer = None;
     }
     Ok(response)
@@ -279,7 +280,9 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
             "has_key": camel_models::key(dir, &role.provider).is_some()
         })
     };
-    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
+    Ok(
+        json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}),
+    )
 }
 
 fn configure_fallback(config: &mut Value, model: &str) {
@@ -415,7 +418,7 @@ fn run_turn(
         fail(
             s,
             if s.camel.zk {
-                "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
+                "zkAPI unavailable. In the zkAPI tab, check components and start the configured client or open setup, then retry your message."
             } else {
                 "Could not start the CaMeL turn. Check the native host setup and extension model settings."
             },
@@ -649,9 +652,23 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             if re == s.camel.turn_id {
                 s.camel.otel_code(&code);
             }
-            assistant(s, &message, true);
+            let disconnected = s.camel.zk && code == "E_MODEL_UNAVAILABLE";
+            if disconnected {
+                assistant(
+                    s,
+                    &format!(
+                        "{message} Open the zkAPI tab to check components and reconnect the client before retrying."
+                    ),
+                    true,
+                );
+            } else {
+                assistant(s, &message, true);
+            }
             if re == s.camel.turn_id {
                 answered(s, &re)?;
+                if disconnected {
+                    s.camel.peer = None;
+                }
                 finish(s);
             } else {
                 // An attachment or configuration failure must never release the queued turn.
@@ -1034,6 +1051,18 @@ mod model_settings_tests {
         Models::default().save(&dir).unwrap();
         assert_eq!(model_settings_in(&dir, &get).unwrap(), defaults);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    // regression: policy-engine D204: Tor is the engine's one preference, not a model setting.
+    fn model_settings_have_no_tor_switch() {
+        let session = Session::new().unwrap();
+        let dir = &session.0;
+        let get = json!({"type":"model_get"});
+        let before = model_settings_in(dir, &get).unwrap();
+        assert!(before.get("tor").is_none());
+        // An old panel's `model_tor` changes nothing.
+        assert_eq!(model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(), before);
     }
 
     #[test]

@@ -47,6 +47,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-BRIDGE | Extension native host (`wallet-host`, CaMeL host) | `policy-engine/bridge/` |
 | FE-EXT | Browser extension | `extension/` |
 | FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
+| IN-GARUDA-MAC | Garuda for macOS, the Go installer: detection, the installation map, the manifest, the install engine, the macOS setup, the terminal UI | `installer-mac/` |
 | OBS | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay), the pipeline's `OT` lines, and the allow-list shared with the collector and dashboards | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`, `observability/` |
 | IN-GARUDA | Garuda, the Go installer: detection, the installation map, the manifest, the terminal UI | `installer/` |
 
@@ -80,6 +81,7 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
 | Go | `cd installer && go vet ./... && go test ./...` | Go (the version in `installer/go.mod`) |
 | Go, Garuda's real install | `installer/container-test.sh`: `TestContainerInstall` installs and uninstalls as root in Debian 13 and Fedora 44 containers (skipped by plain `go test`, which must not change the machine) | podman (or `ENGINE=docker`), network for apt and dnf |
+| Go (Garuda for macOS) | `cd installer-mac && go vet ./... && go test ./...` | Go (the version in `installer-mac/go.mod`) |
 | E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
 | Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |

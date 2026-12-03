@@ -1340,6 +1340,48 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **Not tested with a real Ollama:** the tests use a fake one (a Python HTTP server). That Ollama serves models from a folder it can't write, with `OLLAMA_NOPRUNE=1`, is checked on the first real install (INADEQUACIES 93).
 - **Rejected:** a systemd user unit (another piece to install and keep in step, for a process only the front ends need); starting it at login (it would hold memory all day, against D192's on-demand choice); using the user's Ollama when one runs (it may lack the model Garuda chose, and the extraction would fail until the user pulls it).
 
+### D195. macOS: Garuda for macOS, and the wallet, engine and wallet-host built for it (`MVP-Garuda-Installer-MAC`) (2026-12-03)
+
+Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merged yet.
+
+- **Installer:** `installer-mac/` is a separate copy of Garuda (the user's choice, so the macOS installer doesn't depend on the Linux branch). Detection uses `sw_vers` and `sysctl`. The Q-LLM tiers go by unified memory on Apple Silicon: 24 GB or more gets `qwen3.5:9b` on Metal, 16 GB gets `qwen3.5:4b`, and less is remote. An Intel Mac with 16 GB and AVX2 gets `qwen3.5:4b` on the CPU. The planner runs locally from 64 GB. PyTorch is MPS on Apple Silicon and 2.2 (the last Intel wheel) on Intel. Regular privacy only, because zkAPI has no macOS build. The manifest has no distribution packages: LibreOffice is its disk image, mounted read-only and copied with `ditto`. Manifest components choose by `arch`. Seatbelt replaces the Landlock check, with the same "quit first" warning.
+- **System setup:** `dscl` makes a hidden account `_policyengine` (with its own group) and `pe-clients`, with free numbers in 200–400. The engine's home is `/var/db/policy-engine`. A LaunchDaemon (`org.ethereumfoundation.policy-engine`) runs as that account with group `pe-clients`, umask 077 and no core files. The socket is `/usr/local/var/policy-engine/engine.sock`, because macOS clears `/var/run` at boot; a new file takes its folder's group, so the socket belongs to `pe-clients`. `wallet` and `wallet-host` are setgid `pe-clients` with mode 2750 and a macOS ACL for the owner (`chmod +a`); the owner leaves `pe-clients` through `dseditgroup`. Native hosts are registered under `~/Library/Application Support/<browser>/NativeMessagingHosts`.
+- **The pipeline's sandbox on macOS is Seatbelt.** `wallet --sandbox-exec` calls `sandbox_init` (libsystem_sandbox, what `sandbox-exec` uses) before it runs Python. The profile follows the Landlock rules:
+  - Deny by default, then import `system.sb` (what any process needs to start).
+  - Read and execute the `--ro` trees; read and write the `--rw` ones.
+  - TCP out to the `--port`s, by port like Landlock (INADEQUACIES 66).
+  - File metadata, sysctl reads, POSIX shared memory, and DNS through mDNSResponder.
+
+  Paths are resolved first, because Seatbelt matches real paths and `/var`, `/tmp` and `/etc` are links into `/private`. Dev mode also allows reading Homebrew's `Cellar` and `opt`, which a Homebrew Python loads its libraries from. Setgid mode runs Garuda's self-contained Python and doesn't need them. `sandbox_init` is deprecated in Apple's headers, but there is no public replacement for a command-line process.
+- **The rest of the runtime:**
+
+  | Linux | macOS |
+  |---|---|
+  | `SO_PEERCRED` | `getpeereid`, plus `LOCAL_PEERPID` for an agent's pid |
+  | `prctl(PR_SET_DUMPABLE)` | `ptrace(PT_DENY_ATTACH)` |
+  | `setresgid` | `setregid(real, real)`, then a check that `setegid(pe-clients)` now fails |
+  | `PR_SET_NO_NEW_PRIVS` | none; the trampoline drops the group itself |
+  | `PR_SET_PDEATHSIG` | none (INADEQUACIES 97) |
+  | `/proc/<pid>` for an agent's name and parent | `proc_name` and `proc_pidinfo` |
+
+  `landlock` is a Linux-only dependency. `engine_proto::DEFAULT_SOCKET` is the macOS path on macOS.
+- **Verified natively on macOS 26 (Apple M2):**
+  - the sandbox tests (`wallet/tests/sandbox.rs`, now cross-platform: read, write and port rules);
+  - both wallet e2e tests, which go through the wallet, the Seatbelt-sandboxed pipeline, the daemon and anvil to a mined payment;
+  - the whole Rust workspace, the bridge, and Garuda for macOS's Go tests.
+
+  Linux was re-checked on a Linux machine: fmt, clippy and the same tests.
+- **Rejected:**
+  - App Sandbox and entitlements: they're for signed `.app` bundles, not a command-line child.
+  - `sandbox-exec` as a separate process: it's another binary to trust, and `sandbox_init` is the call it makes anyway.
+  - Merging Garuda into this branch to share one codebase: the user chose a separate copy.
+
+### D196. Load the private extension build unpacked (`MVP-final-extension`) (2026-12-02)
+
+Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
+
+Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+
 ### D197. Garuda's Ollama checked for real, and Garuda reads `.tar.zst` (`MVP-garuda-installer`) (2026-12-03)
 
 - **Checked for real (corrects D194's "not tested with a real Ollama"):** in a Debian 13 container, Ollama v0.40.19 (its `.tar.zst` checked against the release's `sha256sum.txt`) was unpacked to `/opt/garuda/ollama`; root pulled `smollm2:135m` through a private `ollama serve` on another port, as Garuda's `pullModel` does; `/opt/garuda` was made root-owned and not group- or other-writable, as Garuda's setup does. Then an ordinary user ran `ollama serve` on `127.0.0.1:11435` with `OLLAMA_MODELS=/opt/garuda/ollama/models`, as `helper::Ollama` does: `/api/tags` listed the model and `/api/generate` answered, with no error in the log, both with and without `OLLAMA_NOPRUNE=1`. Nothing under `/opt/garuda` changed; Ollama wrote only `~/.ollama/cache` in the user's home. `OLLAMA_NOPRUNE=1` stays as a guard.
@@ -1412,3 +1454,9 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 
 - Corrects D205's "`models.json`'s `tor` is written `true` except for Regular". With D204 merged (PR #121), the wallet and native host take Tor for remote models from the engine's `ready.tor`, which Garuda's levels already set through `torOff`, and no longer read the field. Garuda drops it from the `models.json` it writes; files that already have it keep it, unread.
 - Checked on a Fedora 44 VM (SELinux enforcing) with PR #121 merged: Regular read balances with `tor.service` stopped; Enhanced showed no balance with Tor stopped and read it with Tor running; Maximum started the pipeline on zkAPI without an API key.
+
+### D207. MVP merged into `MVP-garuda-installer`; Garuda's entries move to D197-D206 (2026-12-04)
+
+- `MVP` had taken D195 (macOS, `MVP-Garuda-Installer-MAC`) and D196 (the unpacked extension, `MVP-final-extension`) and INADEQUACIES 96 and 97, leaving D192-D194 and 93-95 to this branch. This branch's later entries are renumbered: D195-D204 become D197-D206 (D204 is PR #121's `tor-fixes` entry) and INADEQUACIES 96 (Tor bridges) becomes 98. Every reference in code, tests, docs and the installer README moved with them; commit messages before the merge keep the old numbers (`ed5b5015`'s D203 is D205, `cf6a976b`'s D204 is D206). The earlier INADEQUACIES 96 that D199 and D201 cite (the headless browser's libraries) was fixed and removed before this merge.
+- Conflicts: CI keeps both the Linux `go` job (with the container install test) and MVP's `rust-macos` and `go-macos` jobs; TESTING lists both Garudas; `scripts/test_index.py` has both `IN-GARUDA` and `IN-GARUDA-MAC`; wallet-host's zkAPI failure message takes MVP's wording with this branch's `s.camel.zk`.
+- **Model Tor removed from the extension (follows D204):** MVP's extension Settings (`39fc26a6`) added a Model Tor switch that wrote `models.json`'s `tor`, which D204 made unread, so it would have done nothing. The switch, the host's `model_tor` operation and its test are removed; Settings' remaining switch is labelled "Tor · chain and models" like F6 and covers both. A `model_tor` from an older panel is ignored. Tests: `model_settings_have_no_tor_switch` (bridge) and "model settings show no Tor switch of their own" (extension).

@@ -176,6 +176,34 @@ function settingsControls() {
     return box;
 }
 
+async function renderEnginePreferences(container) {
+    container.replaceChildren(el("div", "note", "Loading chain and payment preferences…"));
+    const reply = await read({ intent: "status", sections: ["settings"] });
+    if (!container.isConnected) return;
+    container.replaceChildren();
+    const saved = reply?.ok && reply.data?.settings;
+    if (!saved) {
+        container.append(el("div", "note", reply?.message || reply?.text || "Connect to the wallet to load chain and payment preferences."),
+            setupButton("Retry preferences", () => renderEnginePreferences(container)));
+        return;
+    }
+    const prefs = [
+        ["Tor · chain and models", [["true", "On"], ["false", "Off"]], String(saved.tor), "chain_tor", v => ({ on: v === "true" })],
+        ["Batching mode", [["ask", "Ask every time"], ...["A", "B", "B.1", "B.2"].map(v => [v, v])], saved.batch_mode, "batch_mode", mode => ({ mode })],
+        ["Recurring method", [["ask", "Ask every time"], ["7702", "EIP-7702"], ["batch_payer", "Batch payer"]], saved.recurring_method, "recurring_method", method => ({ method })],
+    ];
+    for (const [label, options, current, action, args] of prefs) {
+        const supported = options.some(([value]) => value === current);
+        const { wrap, select } = setupSelect(label, supported ? options : [["", "Unavailable"]], current);
+        const save = setupButton("Review " + label.toLowerCase(), () => doAction(action, args(select.value)));
+        select.disabled = !supported;
+        save.disabled = true;
+        select.onchange = () => { save.disabled = select.value === current; };
+        container.append(wrap, save);
+    }
+    container.append(el("p", "note", "Tor carries remote RPC, indexer and remote model traffic. Turning it off requires the policy password."));
+}
+
 async function renderModels(container) {
     container.replaceChildren(el("div", "note", "Loading model settings…"));
     const result = await settingsRequest("model_get");

@@ -1,7 +1,8 @@
 """Where the classifier models live (git-ignored). The only place this is defined.
 
-MODEL_DIR       the document classifier (v3.3): pipeline/injection/models/injection_classifier/,
-                or $INJECTION_MODEL_DIR; used by classifier.py and download.py
+MODEL_DIR       the document model (D117, int8 ONNX + tokenizer + calibration.json):
+                pipeline/injection/models/injection_classifier/, or $INJECTION_MODEL_DIR;
+                used by doc_model.py and download.py
 WEB_MODEL_DIR   the web and paste model (D95, int8 ONNX + tokenizer + calibration.json):
                 pipeline/injection/models/web_classifier/, or $WEB_INJECTION_MODEL_DIR;
                 used by web_model.py and web_download.py

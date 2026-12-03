@@ -1,6 +1,7 @@
 """`python -I -m pipeline.serve` as the wallet starts it: from /, with a cleared environment."""
 import json
 import os
+import socket
 import subprocess
 import sys
 
@@ -28,12 +29,17 @@ def talk(proc, msg: dict | bytes) -> dict:
 
 
 def test_hello_ping_bad_message_and_framing(child):
-    got = talk(child, {"type": "hello", "id": "w1", "version": 1, "mode": "dev", "config": None, "ready": None})
-    assert set(got) == {"type", "re", "version", "documents", "web"} and got["re"] == "w1"
-    if sys.platform.startswith("linux"):     # non-dumpable: its /proc files belong to root
-        assert os.stat(f"/proc/{child.pid}/environ").st_uid == 0
-    pong = talk(child, {"type": "ping", "id": "w2", "role": "pllm", "which": "primary"})
-    assert pong["type"] == "pong" and pong["re"] == "w2" and pong["ok"] is False
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        port = unavailable.getsockname()[1]
+        role = {"primary": {"backend": "local", "model": "test-model"}}
+        cfg = {"pllm": role, "qllm": role, "local": {"host": f"http://127.0.0.1:{port}"}}
+        got = talk(child, {"type": "hello", "id": "w1", "version": 1, "mode": "dev", "config": cfg, "ready": None})
+        assert set(got) == {"type", "re", "version", "documents", "web"} and got["re"] == "w1"
+        if sys.platform.startswith("linux"):     # non-dumpable: its /proc files belong to root
+            assert os.stat(f"/proc/{child.pid}/environ").st_uid == 0
+        pong = talk(child, {"type": "ping", "id": "w2", "role": "pllm", "which": "primary"})
+        assert pong["type"] == "pong" and pong["re"] == "w2" and pong["ok"] is False
     err = talk(child, {"type": "hello", "id": "w3", "version": 1, "colour": "red"})
     assert err == {"type": "error", "re": "w3", "code": "bad_message", "message": "unknown field 'colour' in hello"}
     child.stdin.write(b"{" + b" " * MAX_LINE + b"}\n")       # over 1 MiB: the child closes

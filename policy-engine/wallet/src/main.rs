@@ -225,11 +225,22 @@ const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
 fn drop_group() -> Result<()> {
     // SAFETY: plain syscalls on this process's credentials.
     let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
-    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
-        bail!(
-            "could not drop the pe-clients group: {}",
-            std::io::Error::last_os_error()
-        );
+    if real != effective {
+        // Linux: setresgid sets real, effective and saved at once. macOS has no setresgid;
+        // setregid with the real group as both sets the saved group too (BSD), and the check
+        // after it proves the group can't be taken back (D195).
+        #[cfg(target_os = "linux")]
+        let dropped = unsafe { libc::setresgid(real, real, real) } == 0;
+        #[cfg(target_os = "macos")]
+        let dropped = unsafe { libc::setregid(real, real) } == 0
+            && unsafe { libc::getegid() } == real
+            && unsafe { libc::setegid(effective) } != 0;
+        if !dropped {
+            bail!(
+                "could not drop the pe-clients group: {}",
+                std::io::Error::last_os_error()
+            );
+        }
     }
     Ok(())
 }
@@ -2018,10 +2029,13 @@ impl App {
         let mode = launch.mode;
         match session.and_then(|dir| launch.command(&dir, &ports)) {
             Ok(cmd) => {
-                if mode == helper::Mode::Dev && helper::landlock_abi() < 1 && !self.pipe_tried {
+                if mode == helper::Mode::Dev && !helper::sandbox_available() && !self.pipe_tried {
                     self.say(
                         Who::Error,
-                        "This kernel has no Landlock: the pipeline runs without its sandbox.",
+                        format!(
+                            "This system has no working {}: the pipeline runs without its sandbox.",
+                            helper::SANDBOX
+                        ),
                     );
                 }
                 self.pipe_tried = true;
