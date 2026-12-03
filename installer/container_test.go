@@ -65,8 +65,14 @@ case "$1 $2" in
 esac
 `
 	cast := tarGz(t, entry{name: "cast", body: castFake, mode: 0o755})
+	// zkapi-clientd makes its profile, unless /tmp/zkapi-broken says setup failed first.
+	zkFake := `#!/bin/sh
+echo "$(id -u) $*" >> /tmp/zkapi.calls
+[ -e /tmp/zkapi-broken ] && exit 1
+mkdir -p "$2" && echo '{}' > "$2/config.json"
+`
 	zk := tarGz(t,
-		entry{name: "bin/zkapi-clientd", body: "#!/bin/sh\n", mode: 0o755},
+		entry{name: "bin/zkapi-clientd", body: zkFake, mode: 0o755},
 		entry{name: "bin/zkapi-walletd", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "share/zkapi-clientd/proof-setup/keys", body: "k", mode: 0o644})
 	files := map[string][]byte{"/core.tar.gz": core, "/cast.tar.gz": cast, "/zkapi.tar.gz": zk}
@@ -145,6 +151,47 @@ esac
 	}
 	if b, _ := os.ReadFile(ks + "/travel"); string(b) != `{"Crypto":{}}` {
 		t.Errorf("imported keystore %q: not the owner's file, or not copied whole", b)
+	}
+
+	// zkAPI's setup (D201): Garuda's answers become zkapi-clientd's flags, run as alice on the
+	// profile the wallet reads; a profile already there is left alone; bad answers are asked
+	// again, and ended input or a failed setup never fails the install.
+	zdir := "/home/alice/.config/zkapi-clientd"
+	zkRun := func(answers string) string {
+		t.Helper()
+		var o bytes.Buffer
+		if err := zkapiSetup("alice", strings.NewReader(answers), &o); err != nil {
+			t.Fatal(err)
+		}
+		return o.String()
+	}
+	// The test made ~/.config as root; a real one is alice's. Sepolia, fund now: $0 and -5 are
+	// refused, then the default $20.
+	os.Chown("/home/alice/.config", auid, agid)
+	if o := zkRun("1\n1\n0\n-5\n\n"); !strings.Contains(o, "zkAPI is set up") {
+		t.Errorf("Sepolia, fund now:\n%s", o)
+	}
+	if o := zkRun("2\n1\n7.5\n"); !strings.Contains(o, "already set up") {
+		t.Errorf("a second run touched the existing profile:\n%s", o)
+	}
+	os.RemoveAll(zdir)
+	if o := zkRun("3\n2\n2\n"); !strings.Contains(o, "press Ctrl+C") || strings.Contains(o, "Sepolia password") {
+		t.Errorf("mainnet, fund later:\n%s", o)
+	}
+	os.RemoveAll(zdir)
+	if o := zkRun("1\n"); !strings.Contains(o, "input ended") {
+		t.Errorf("ended input:\n%s", o)
+	}
+	os.WriteFile("/tmp/zkapi-broken", nil, 0o644)
+	if o := zkRun("1\n2\n"); !strings.Contains(o, "isn't set up") || !strings.Contains(o, "--network sepolia") {
+		t.Errorf("failed setup:\n%s", o)
+	}
+	os.Remove("/tmp/zkapi-broken")
+	calls, _ = os.ReadFile("/tmp/zkapi.calls")
+	want = fmt.Sprintf("%[1]d --config-dir %[2]s config --network sepolia --usd 20\n"+
+		"%[1]d --config-dir %[2]s config --network mainnet\n%[1]d --config-dir %[2]s config --network sepolia\n", auid, zdir)
+	if string(calls) != want {
+		t.Errorf("zkapi-clientd calls:\n%s\nwant:\n%s", calls, want)
 	}
 
 	// The engine: its user, its private home, its password set as itself, setgid access mode.

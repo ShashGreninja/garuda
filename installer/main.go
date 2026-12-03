@@ -57,16 +57,22 @@ func main() {
 		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
 		return
 	}
-	installed, err := runUI(man, *demo)
+	privacy, err := runUI(man, *demo)
 	if err != nil {
 		fail(err)
 	}
-	if installed {
+	if privacy != "" {
+		owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 		if err := finish(os.Stdin, os.Stdout); err != nil {
 			fail(err)
 		}
-		if err := ownerWallet(or(os.Getenv("SUDO_USER"), os.Getenv("USER")), os.Stdin, os.Stdout); err != nil {
+		if err := ownerWallet(owner, os.Stdin, os.Stdout); err != nil {
 			fail(err)
+		}
+		if privacy == "enhanced" {
+			if err := zkapiSetup(owner, os.Stdin, os.Stdout); err != nil {
+				fail(err)
+			}
 		}
 		fmt.Println("Done. Open a new terminal and run: wallet")
 	}

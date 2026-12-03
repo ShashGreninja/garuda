@@ -362,6 +362,26 @@ fn key_ok(key: &str) -> bool {
         && (key.chars()).all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
 
+/// The `config` for zkAPI mode, from a normal one (the wallet and wallet-host): no provider
+/// URLs, keys, Tor proxy or fallbacks. Each role keeps its backend, since zkAPI carries only
+/// remote models and a local one stays on Ollama (D198); a remote role's endpoint is only the
+/// provider's name.
+pub fn zkapi_config(config: &mut Value, proxy_socket: Option<String>) {
+    config["remote"] = json!({});
+    if let Some(object) = config.as_object_mut() {
+        object.remove("proxy");
+    }
+    for role in ["pllm", "qllm"] {
+        let primary = &config[role]["primary"];
+        let mut p = json!({"backend": primary["backend"], "model": primary["model"]});
+        if primary["backend"] == "remote" {
+            p["endpoint"] = primary["endpoint"].clone();
+        }
+        config[role] = json!({"primary": p, "fallback": null, "on_fail": "off"});
+    }
+    config["inference"] = json!({"mode": "zkapi", "proxy_socket": proxy_socket});
+}
+
 /// A provider's key: its env var, else `<dir>/<provider>.key`.
 pub fn key(dir: &Path, provider: &str) -> Option<Zeroizing<String>> {
     let env = self::provider(provider)?.env?;

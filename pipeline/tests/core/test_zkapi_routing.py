@@ -249,3 +249,28 @@ def test_wallet_uds_clients_are_closed_after_each_test():
         if key[0].startswith("/tmp/pytest-"):
             client.close()
             del _UDS_CLIENTS[key]
+
+
+def test_the_wallets_zkapi_config_keeps_each_roles_backend():
+    """The config the wallet sends in zkapi mode: a remote planner named only by its provider
+    (no URL or key anywhere) and a local extractor. It parses, the planner goes through zkAPI
+    and the extractor stays on Ollama.
+    regression: policy-engine D201"""
+    from pipeline.core.config import REMOTE_TIMEOUT
+    from pipeline.core.models import via_zkapi
+
+    settings = Settings.from_config({
+        "pllm": {"primary": {"backend": "remote", "model": "some/planner", "endpoint": "openrouter"},
+                 "fallback": None, "on_fail": "off"},
+        "qllm": {"primary": {"backend": "local", "model": "qwen3.5:4b"}, "fallback": None, "on_fail": "off"},
+        "remote": {},
+        "inference": {"mode": "zkapi", "proxy_socket": "/run/user/1000/wallet/zkapi-proxy.sock"},
+    })
+    assert via_zkapi(settings, settings.pllm.primary)
+    assert not via_zkapi(settings, settings.qllm.primary)
+    assert settings.timeout_for(settings.pllm.primary) == REMOTE_TIMEOUT
+    with pytest.raises(PipelineError):  # normal mode still needs the provider's entry
+        Settings.from_config({
+            "pllm": {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}},
+            "qllm": {"primary": {"backend": "local", "model": "qwen3.5:4b"}},
+        })

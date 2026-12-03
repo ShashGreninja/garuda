@@ -44,14 +44,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	as := func(name string, args ...string) *exec.Cmd {
-		cmd := exec.Command(name, args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
-		cmd.Env = []string{"HOME=" + home, "PATH=/usr/local/bin:/usr/bin:/bin", "TERM=" + os.Getenv("TERM")}
-		cmd.Dir = home
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, out
-		return cmd
-	}
+	as := asOwner(home, uid, gid, out)
 	dir := filepath.Join(home, ".foundry", "keystores")
 	if err := as("/bin/sh", "-c", `umask 077 && mkdir -p "$0"`, dir).Run(); err != nil {
 		return fmt.Errorf("creating %s: %w", dir, err)
@@ -131,6 +124,19 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
 		name = n
 	}
 	return register(as, name, filepath.Join(dir, name), out)
+}
+
+// asOwner makes commands that run as the owner, in their home, on the terminal (cast and
+// zkapi-clientd read passwords from it themselves).
+func asOwner(home string, uid, gid int, out io.Writer) func(string, ...string) *exec.Cmd {
+	return func(name string, args ...string) *exec.Cmd {
+		cmd := exec.Command(name, args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}}
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/local/bin:/usr/bin:/bin", "TERM=" + os.Getenv("TERM")}
+		cmd.Dir = home
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, out
+		return cmd
+	}
 }
 
 // importKeystore copies a keystore file in, as the owner (so only a file the owner can read).

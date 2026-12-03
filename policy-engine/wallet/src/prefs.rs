@@ -791,6 +791,13 @@ mod tests {
             zkapi_config["qllm"]["primary"]["model"],
             pipeline_config["qllm"]["primary"]["model"]
         );
+        // Each role keeps its backend, so only the remote ones go through zkAPI (D198).
+        for role in ["pllm", "qllm"] {
+            assert_eq!(
+                zkapi_config[role]["primary"]["backend"],
+                pipeline_config[role]["primary"]["backend"]
+            );
+        }
         assert!(
             !zkapi_config
                 .to_string()

@@ -49,6 +49,8 @@ On a new machine you need Git, Go 1.25+, Rust, Foundry (`anvil`, `cast`, `forge`
 
 Then press Enter in terminal 1, turn on zkAPI with F7, and fund the client's payment address with `./zkapi-test.sh fund <address>`. `./zkapi-test.sh status` shows what is running; `./zkapi-test.sh stop` stops the stack.
 
+Before you send a request, set the planner to a remote provider in Preferences (F6), for example OpenRouter with `qwen2.5:7b-instruct`. The stack's provider serves the Preferences presets and every installed Ollama model by forwarding them to Ollama. zkAPI carries only remote models (policy-engine D198). A role set to Ollama goes straight to Ollama and never reaches zkAPI, even though the answer looks the same.
+
 `setup` fetches the `zkapi-source` branch from this repo's origin; set `ZKAPI_TEST_SOURCE_REF` for another commit. `bin/`, `source/`, `target/` and `run/` are built locally and never committed.
 
 ## Config

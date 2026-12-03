@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func press(m model, keys ...string) model {
@@ -158,5 +159,31 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	// Debian once ran dnf: the family never reached the installer.
 	if m.inst.Family != "rpm" {
 		t.Errorf("the installer got family %q, want the detected rpm", m.inst.Family)
+	}
+}
+
+// Highlighting enhanced privacy shows what zkAPI's setup will involve, before anything is
+// chosen; regular privacy, or a machine without zkAPI, shows none of it.
+// regression: policy-engine D201
+func TestEnhancedPrivacyPreviewsTheZkapiSetup(t *testing.T) {
+	m := press(started(t, sys(16, true)), "enter") // the map, then the privacy screen
+	plain := func(m model) string {
+		return strings.Join(strings.Fields(strings.NewReplacer("│", " ", "┃", " ").Replace(ansi.Strip(m.View()))), " ")
+	}
+	v := plain(m)
+	for _, want := range []string{"What zkAPI setup involves", "Sepolia (test ETH, the default) or mainnet (real ETH)",
+		"testnet password", "Back that folder up", "network fees are extra", "checks every 5 seconds",
+		"maximum network fee", "wallet's zkAPI panel (F7)", "run garuda again"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the preview lacks %q:\n%s", want, m.View())
+		}
+	}
+	if strings.Contains(plain(press(m, "right")), "What zkAPI setup involves") {
+		t.Error("the preview shows with regular privacy highlighted")
+	}
+	s := sys(16, true)
+	s.Arch = "arm64"
+	if strings.Contains(plain(press(started(t, s), "enter")), "What zkAPI setup involves") {
+		t.Error("the preview shows on a machine without zkAPI")
 	}
 }

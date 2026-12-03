@@ -93,7 +93,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 
 | Field | Rule |
 |---|---|
-| `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`) |
+| `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`; in zkAPI mode `endpoint` only names the provider, `remote` is empty and the call goes through the wallet's proxy, pipeline D116) |
 | `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
 | `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |

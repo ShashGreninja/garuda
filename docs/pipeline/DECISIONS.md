@@ -703,3 +703,8 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **Only to models that can think:** `config.ollama_thinks` reads the model's `capabilities` from Ollama's `/api/show`, cached for a minute like `ollama_has`. Any failure counts as "can't think", so no flag is sent: some Ollama versions refuse a `think` flag for a model without the capability.
 - **The planner is unchanged:** it keeps the model's default. It runs remote today; a local planner's thinking is a separate decision.
 - **Traced:** `ollama_thinks` is watched in flowtrace (`qllm` stage), without its arguments.
+
+### D116. In zkAPI mode a remote model needs no `remote` entry (`MVP-garuda-installer`) (2026-12-03)
+
+- **Choice:** with `inference.mode: zkapi`, a role with `backend: remote` may name an `endpoint` that isn't in `remote`: the call goes through the wallet's proxy (policy-engine D198), and the front ends leave the providers' URLs and keys out of the config. Its timeout is then 90 s (`REMOTE_TIMEOUT`). Normal mode still requires the entry.
+- **Why:** the wallet and wallet-host rewrote both roles to `backend: local` in zkAPI mode, which after D198 sent a remote planner to Ollama. They now keep each role's backend (policy-engine D201), and this is what lets that config parse.

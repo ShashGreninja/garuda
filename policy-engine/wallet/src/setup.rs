@@ -71,22 +71,11 @@ impl App {
             .models
             .models
             .to_config(self.models.dir.as_deref(), safety, &payer);
-        if self.zkapi_mode.enabled() {
-            // Keep provider settings on disk for normal mode, but do not pass their keys or
-            // endpoints to Python while the selected transport is zkAPI.
-            config["remote"] = json!({});
-            if let Some(object) = config.as_object_mut() {
-                object.remove("proxy");
-            }
-            for role in ["pllm", "qllm"] {
-                let model = config[role]["primary"]["model"].clone();
-                config[role] = json!({
-                    "primary": {"backend": "local", "model": model},
-                    "fallback": null,
-                    "on_fail": "off",
-                });
-            }
+        if !self.zkapi_mode.enabled() {
+            config["inference"] = json!({"mode": "normal", "proxy_socket": null});
+            return config;
         }
+        // Provider settings stay on disk for normal mode; none of them reach Python here.
         let proxy_socket = self
             .zkapi_proxy
             .as_ref()
@@ -100,10 +89,7 @@ impl App {
                         .into_owned()
                 })
             });
-        config["inference"] = json!({
-            "mode": if self.zkapi_mode.enabled() { "zkapi" } else { "normal" },
-            "proxy_socket": if self.zkapi_mode.enabled() { proxy_socket } else { None },
-        });
+        crate::models::zkapi_config(&mut config, proxy_socket);
         config
     }
 
@@ -166,17 +152,16 @@ impl App {
             return vec![Span::raw(" · models: not set (F6)")];
         }
         if self.zkapi_mode.enabled() {
-            let mut out = vec![Span::raw(format!(
-                " · Planner: zkAPI {}",
-                self.models.models.planner.model
-            ))];
-            if let Some(extractor) = &self.models.models.extractor {
-                out.push(Span::raw(format!(
-                    " · Extractor: zkAPI {}",
-                    extractor.model
-                )));
-            }
-            return out;
+            // Only a remote role goes through zkAPI; a local one stays on Ollama (D198).
+            let m = &self.models.models;
+            return (std::iter::once(&m.planner).chain(&m.extractor))
+                .enumerate()
+                .map(|(i, r)| {
+                    let via = if r.is_remote() { "zkAPI" } else { &r.provider };
+                    let name = crate::models::ROLE_NAMES[i];
+                    Span::raw(format!(" · {name}: {via} {}", r.model))
+                })
+                .collect();
         }
         (self.models.models.badge().into_iter())
             .map(|(text, remote)| {
@@ -234,5 +219,36 @@ mod tests {
         app.models_start(Some(dir.clone()));
         assert!(app.models.saved && !app.models.bad);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // tier: unit
+    // zkAPI carries only remote models, so the status line says zkAPI only for those.
+    // regression: policy-engine D201
+    #[test]
+    fn in_zkapi_mode_only_remote_roles_are_labelled_zkapi() {
+        use crate::models::{Models, Role, provider};
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        let dir = std::env::temp_dir().join(format!("wallet-badge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.models.dir = Some(dir.clone());
+        app.zkapi_start();
+        app.zkapi_mode.set_enabled(true).unwrap();
+        app.models.saved = true;
+        app.models.models = Models {
+            planner: Role::of(provider("openrouter").unwrap()),
+            extractor: Some(Role {
+                model: "qwen3.5:4b".into(),
+                ..Role::of(provider("ollama").unwrap())
+            }),
+            tor: false,
+        };
+        let text: String = (app.model_badge().iter())
+            .map(|s| s.content.to_string())
+            .collect();
+        assert!(text.contains(" · Planner: zkAPI "), "{text}");
+        assert!(text.contains(" · Extractor: ollama qwen3.5:4b"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

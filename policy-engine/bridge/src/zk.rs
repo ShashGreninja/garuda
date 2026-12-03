@@ -125,14 +125,7 @@ pub fn proxy(dir: &Path) -> Result<zkapi_proxy::Server> {
 }
 
 pub fn configure(config: &mut Value, path: &Path) {
-    config["remote"] = json!({});
-    if let Some(object) = config.as_object_mut() {
-        object.remove("proxy");
-    }
-    for role in ["pllm", "qllm"] {
-        config[role] = json!({"primary":{"backend":"local","model":config[role]["primary"]["model"]},"fallback":null,"on_fail":"off"});
-    }
-    config["inference"] = json!({"mode":"zkapi","proxy_socket":path});
+    crate::camel_models::zkapi_config(config, Some(path.to_string_lossy().into_owned()));
 }
 
 pub fn status() -> String {
@@ -454,8 +447,8 @@ mod tests {
         let mut config = json!({
             "remote": {"custom": {"key": "secret", "base_url": "private-url"}},
             "proxy": "socks5h://127.0.0.1:9050",
-            "pllm": {"primary": {"model": "p"}, "fallback": {"model": "backup"}},
-            "qllm": {"primary": {"model": "q"}}
+            "pllm": {"primary": {"backend": "remote", "model": "p", "endpoint": "custom"}, "fallback": {"model": "backup"}},
+            "qllm": {"primary": {"backend": "local", "model": "q"}}
         });
         configure(&mut config, Path::new("/test/proxy.sock"));
         assert_eq!(
@@ -464,12 +457,15 @@ mod tests {
         );
         assert_eq!(config["remote"], json!({}));
         assert!(config.get("proxy").is_none());
-        for (role, name) in [("pllm", "p"), ("qllm", "q")] {
-            assert_eq!(
-                config[role],
-                json!({"primary":{"backend":"local","model":name},"fallback":null,"on_fail":"off"})
-            );
-        }
+        // Each role keeps its backend: only the remote planner goes through zkAPI (D198).
+        assert_eq!(
+            config["pllm"],
+            json!({"primary":{"backend":"remote","model":"p","endpoint":"custom"},"fallback":null,"on_fail":"off"})
+        );
+        assert_eq!(
+            config["qllm"],
+            json!({"primary":{"backend":"local","model":"q"},"fallback":null,"on_fail":"off"})
+        );
     }
     #[test]
     fn only_explicit_engine_authorization_releases_a_quote() {

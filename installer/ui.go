@@ -509,8 +509,19 @@ func (m model) viewPrivacy() string {
 	if m.width > 0 && m.width < 76 {
 		cards = lipgloss.JoinVertical(lipgloss.Left, ec.Render(enh), rc.Render(reg))
 	}
+	// Enhanced privacy highlighted: what its setup at the end of the install will involve.
+	if m.cursor == 0 && m.plan.ZKAPI {
+		w := lipgloss.Width(cards)
+		lines := []string{sAccent.Render("What zkAPI setup involves, after the install"), ""}
+		for i, s := range zkapiPreview { // wrapped lines hang under the text, not the number
+			lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top,
+				sAccent.Render(fmt.Sprintf("%d. ", i+1)), sText.Width(w-9).Render(s)))
+		}
+		cards += "\n" + sPanel.Padding(0, 2).Width(w-2).Render( // short: the screen is already tall
+			strings.Join(lines, "\n"))
+	}
 	return sTitle.Render("Choose your privacy mode") + "\n" + cards + "\n" +
-		sMuted.Render("zkAPI is installed either way, so you can switch later in the wallet's Preferences.") + "\n\n" +
+		sMuted.Render("zkAPI is installed either way. To turn enhanced privacy on later, run garuda again.") + "\n\n" +
 		keys("←/→ choose", "enter install", "esc back to the map", "q quit")
 }
 
@@ -679,7 +690,8 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 }
 
 // runUI runs the flow; installed is true once a real install has done every step.
-func runUI(man Manifest, demo bool) (installed bool, err error) {
+// runUI returns the privacy mode installed, or "" when nothing was.
+func runUI(man Manifest, demo bool) (privacy string, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 	m := newModel(man, demo, owner)
 	if !demo {
@@ -687,11 +699,14 @@ func runUI(man Manifest, demo bool) (installed bool, err error) {
 	}
 	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	fm := final.(model)
 	if fm.err != nil {
-		return false, fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
+		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
 	}
-	return !demo && fm.screen == scDone && fm.stepAt == len(fm.steps), nil
+	if demo || fm.screen != scDone || fm.stepAt != len(fm.steps) {
+		return "", nil
+	}
+	return fm.plan.Privacy, nil
 }

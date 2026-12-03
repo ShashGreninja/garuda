@@ -225,11 +225,20 @@ impl App {
         if self.zkapi_mode.enabled()
             && let Err(error) = self.activate_zkapi(false)
         {
-            let _ = self.zkapi_mode.set_enabled(false);
-            self.say(
-                Who::Error,
-                format!("zkAPI could not start; mode was turned off: {error}"),
-            );
+            if needs_funding(&error) {
+                // Garuda's "fund later" (D201): zkAPI stays on, and remote models wait for it.
+                self.say(
+                    Who::Note,
+                    "zkAPI has no private balance yet: fund it in the zkAPI panel (F7). \
+                     Remote models wait until then.",
+                );
+            } else {
+                let _ = self.zkapi_mode.set_enabled(false);
+                self.say(
+                    Who::Error,
+                    format!("zkAPI could not start; mode was turned off: {error}"),
+                );
+            }
         }
         self.refresh_inference_config();
     }
@@ -295,6 +304,7 @@ impl App {
                 &client,
                 &paths.config_dir,
                 &mut crate::server_manager::UpstreamAccountSetup,
+                fund_if_needed,
             )?;
             let start = || {
                 crate::server_manager::ServerManager::start(
