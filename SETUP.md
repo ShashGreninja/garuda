@@ -109,10 +109,11 @@ uv sync --extra cpu
 
 This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-only PyTorch for the injection classifier. `setup-engine-user.sh` asks whether to use the optional CUDA build instead. The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
-Two downloads are needed once for attachments and web pages:
+Install the document classifier for attachments. Web pages and pasted text use a separate model. Both model downloads require authorized Hugging Face access. Web pages also need Playwright Chromium.
 
 ```sh
 uv run python -m pipeline.injection.download      # the document injection model, about 680 MB
+uv run python -m pipeline.injection.web_download  # the web and paste model
 uv run playwright install chromium                # the browser for reading web pages
 ```
 
@@ -159,7 +160,7 @@ Test ETH: see the faucets in the [eth-clients/sepolia README](https://github.com
 
 | Mode | Who can reach the engine | Where the pipeline runs from | Use it when |
 |---|---|---|---|
-| `dev` | You and anything you run (your login joins `pe-clients`). Reads wait for `allow reads`. | This checkout's `.venv` | You work on the code |
+| `dev` | You and anything you run (your login joins `pe-clients`). Reads wait for `/allow reads`. | This checkout's `.venv` | You work on the code |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline` | You want the stronger separation |
 
 ### Install
@@ -227,7 +228,7 @@ wallet
 ```
 
 ```text
-add wallet savings ~/.foundry/keystores/savings
+/add wallet savings ~/.foundry/keystores/savings
 ```
 
 It asks for the policy password, then the keystore password, and copies the keystore to the engine still encrypted. Keep your own copy as a backup.
@@ -247,7 +248,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Open Preferences with F6. The planner (P-LLM) defaults to OpenRouter with `meta-llama/llama-3.3-70b-instruct`, and the extractor (Q-LLM) defaults to Ollama with `qwen2.5:7b-instruct` for reading files and pages locally. Enter your OpenRouter key in the planner's API key row to save and use these choices. If `OPENROUTER_API_KEY` is already set, press Enter on the Planner Provider row to save the choices. You can change either provider. The wallet saves model choices in `~/.config/wallet/models.json` and a key entered in Preferences in `~/.config/wallet/openrouter.key` (both mode `0600`).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
+Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode, type `/allow reads` to enable questions like "how much did I spend?". Type `/help` for the command list.
 
 ## 7. Where things live
 
@@ -279,7 +280,7 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 | `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
 | Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
-| `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `allow reads` in the wallet |
+| `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `/allow reads` in the wallet |
 | `this kernel has no Landlock` | `setgid` mode needs Landlock | Use a newer kernel, or `--mode dev` |
 | The wallet refuses to start the pipeline in `setgid` mode (ownership) | Something under `/opt/ef-pipeline` isn't root-owned | `sudo policy-engine/scripts/setup-engine-user.sh` |
 | `missing .../target/release/...` from the setup script | Not built | `(cd policy-engine && cargo build --release)` |
@@ -296,7 +297,7 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 
 Pick the smallest level that fixes your problem. Each level lists exactly what it deletes.
 
-> **Back up your keystores first.** If you deleted your own copy after `add wallet`, the engine's copy in `/var/lib/policy-engine/.foundry/keystores/` is the only one. Deleting it loses those funds for good.
+> **Back up your keystores first.** If you deleted your own copy after `/add wallet`, the engine's copy in `/var/lib/policy-engine/.foundry/keystores/` is the only one. Deleting it loses those funds for good.
 >
 > ```sh
 > sudo cp -a /var/lib/policy-engine/.foundry/keystores ~/pe-keystores-backup
@@ -339,7 +340,7 @@ sudo rm -rf /var/lib/policy-engine/.config/policy-engine /var/lib/policy-engine/
 sudo policy-engine/scripts/setup-engine-user.sh       # recreates the folders, asks for a new policy password, starts the service
 ```
 
-The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `add wallet <name> <file>`, from your backup.
+The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `/add wallet <name> <file>`, from your backup.
 
 ### Level 4: uninstall everything
 

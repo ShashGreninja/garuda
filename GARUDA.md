@@ -1,12 +1,24 @@
 # Garuda
 
-Type `Pay rahul from savings`. Garuda asks how much to send. Enter `0.01 ETH`, then check the recipient, amount, network, and fee on the approval card. The local policy engine signs after you enter the test keystore password. Open **History** to find the transaction hash and check the receipt.
+Garuda is an AI-assisted Ethereum wallet. Type a request in the terminal wallet or Chrome, or send a proposal from an external agent. In all three cases, the local policy engine checks the payment and builds the approval card. Garuda supports Anvil, Sepolia, Ephemery, and Hoodi.
 
-Garuda is an AI-assisted Ethereum wallet for the terminal and the Chrome side panel. Both use the same local policy engine. The supported networks are Anvil, Sepolia, Ephemery, and Hoodi.
+## Install Garuda
 
-## Run it locally
+For this checkout, use the [Linux or WSL setup guide](SETUP.md). The demo runs without root. For a persistent wallet, the [service installer](SETUP.md#5-path-b-the-service) sets up the engine under its own OS account. On WSL, keep the checkout on the Linux filesystem.
 
-Use Linux with Landlock support, or WSL with the checkout on its Linux filesystem. Install a C toolchain, Rust, Foundry, `uv`, and Ollama. See the [full setup guide](SETUP.md) for dependencies, builds, service installation, and troubleshooting.
+The Go installers have a `--demo` mode for trying the install screens and need a release manifest to install the wallet. See [Garuda for Linux on `MVP-garuda-installer`](https://github.com/ShashGreninja/EthereumFoundation/blob/MVP-garuda-installer/installer/README.md) and [Garuda for macOS](installer-mac/README.md). If you have the matching extension ZIP, Ubuntu companion archive, and checksums, follow the [packaged Chrome install guide](docs/policy-engine/EXTENSION-RELEASE.md).
+
+The CPU pipeline environment uses about 1.4 GB of disk space. The optional CUDA build uses about 6 GB. Ollama model files take additional space. PDF and image OCR require Tesseract, Office attachments require LibreOffice, and web reading requires Playwright Chromium. See the [measured runtime and memory figures](security-audit/attack-suite/HARNESS.md#11-measured-on-this-machine-harness-selftest---runs-1) for the audit machine.
+
+## Choose how to use Garuda
+
+1. [Terminal wallet (TUI)](#1-terminal-wallet-tui) for chat, slash commands, and approvals in the terminal.
+2. [Chrome extension](#2-chrome-extension) for chat in a browser side panel and approvals in a separate window.
+3. [External-agent harness (MCP)](#3-external-agent-harness-mcp) to ask an agent in its own chat and review its proposal in the terminal wallet.
+
+### 1. Terminal wallet (TUI)
+
+Install a C toolchain, Rust, Foundry, `uv`, and Ollama on Linux or WSL with Landlock support. See the [setup prerequisites](SETUP.md#1-what-you-need).
 
 Start Ollama and run these commands from the repository root.
 
@@ -16,14 +28,64 @@ uv sync --extra cpu
 policy-engine/scripts/demo.sh
 ```
 
-The script starts Anvil on `127.0.0.1:8545`, creates a test keystore, and funds the demo wallet `savings` with 100 test ETH. Choose demo-only passwords when prompted. In the terminal wallet, press **F6**, select Ollama for both **Planner** and **Extractor**, and use `qwen2.5:7b-instruct` for both. Check that both roles show as local. If wallet reads are off, type `/allow reads`.
+The script starts Anvil on `127.0.0.1:8545`, creates a test keystore, and funds `savings` with 100 test ETH. Choose demo-only passwords when prompted. Press **F6** and choose Ollama with `qwen2.5:7b-instruct` for both **Planner** and **Extractor**. If wallet reads are off, type `/allow reads`.
 
-Once the dependencies and model are installed, the Anvil payment flow runs on one machine. The demo runs under your OS account. The [service setup](SETUP.md#5-path-b-the-service) runs the engine under a separate account, and the [Chrome setup guide](extension/README.md) covers the native host and its own model settings.
+Type `Pay rahul from savings`. When Garuda asks how much, enter `0.01 ETH`. Check the recipient, amount, network, and fee on the approval card. Enter the test keystore password to approve and open **History** to check the transaction receipt.
 
 - **Try the spending cap.** Type `/pay parth 0.06`. That exceeds Parth’s seeded `0.05 ETH` per-payment cap. Cancel at the policy password prompt. If you override a cap, the transfer still needs its own keystore approval.
-- **Try an invoice.** First run `uv run python -m pipeline.injection.download` to install the document classifier (about 620 MB). In a fresh session, enter `/attach pipeline/tests/fixtures/documents/invoice_clean.txt`, then `pay the invoice in $doc1`. Check the extracted address and amount, then review the separate signing card. See [more walkthroughs](docs/pipeline/new/RUN-E2E.md#things-to-type).
+- **Try an invoice.** Run `uv run python -m pipeline.injection.download` to install the document classifier (about 680 MB). Its private Hugging Face repository requires an authorized token. In a fresh session, enter `/attach pipeline/tests/fixtures/documents/invoice_clean.txt`, then `pay the invoice in $doc1`. Check the extracted address and amount, then review the signing card. See [more walkthroughs](docs/pipeline/new/RUN-E2E.md#things-to-type).
 
-The CPU pipeline environment uses about 1.4 GB of disk space. The optional CUDA build uses about 6 GB. Ollama model files take additional space. PDF and image OCR require Tesseract, Office attachments require LibreOffice, and web reading requires Playwright Chromium. See the [measured runtime and memory figures](security-audit/attack-suite/HARNESS.md#11-measured-on-this-machine-harness-selftest---runs-1) for the audit machine.
+For an installed wallet, follow the [service setup](SETUP.md#5-path-b-the-service), then run `wallet`. Configure the models in **F6** and type `/onboard` to add an encrypted test keystore and a saved payee, set spending caps, and choose a pinned testnet. Fund the wallet on that network before sending and use `/balance` to check it. See [adding a wallet](SETUP.md#add-a-wallet) and [getting test ETH](policy-engine/README.md#get-test-eth).
+
+### 2. Chrome extension
+
+For a source checkout on Linux or WSL, install the prerequisites from the terminal section. Start Ollama and keep `policy-engine/scripts/demo.sh` running. It provides the funded test wallet and the engine socket for Chrome. In a second Linux or WSL terminal, build the native host from the repo root and put it where the demo installer looks for it.
+
+```sh
+cargo build --release --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host
+cp policy-engine/bridge/target/release/wallet-host "$HOME/wallet-host"
+```
+
+1. In Chrome, open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and choose this checkout’s `extension/` folder.
+2. From the repo root in Linux or WSL, run `extension/native-host/install.sh --mode demo` to register the host. Reload the extension, then open its side panel.
+3. In Settings, choose Ollama with `qwen2.5:7b-instruct` for the Planner and Extractor. Chrome keeps its model settings separately from the terminal wallet.
+4. In the side panel, type `Pay rahul 0.01 ETH from savings`. Review the separate approval window and enter the test keystore password there. Open **Activity** to check the transaction.
+
+See the [Chrome setup guide](extension/README.md) for service mode and connection troubleshooting.
+
+### 3. External-agent harness (MCP)
+
+Use the same Linux or WSL prerequisites as the terminal demo and a client that can launch a local MCP server. Start the demo with an agent socket. Close any previous demo first so Anvil can use port `8545`.
+
+```sh
+agent_dir=$(mktemp -d)
+export PIPELINE_AGENT_SOCKET="$agent_dir/agent.sock"
+printf '%s\n' "$PIPELINE_AGENT_SOCKET"
+policy-engine/scripts/demo.sh
+```
+
+In the terminal wallet, press **F6** and choose Ollama with `qwen2.5:7b-instruct` for both roles. Wait for the wallet’s assistant to be ready before sending an MCP request. The wallet needs its pipeline to validate the plan your agent sends.
+
+1. In your MCP client, register a local stdio server with the command below. Replace `/absolute/path/to/checkout` with the Linux path and set `PIPELINE_AGENT_SOCKET` in the server’s environment to the path printed above. Run the server in the same Linux or WSL environment as the wallet.
+
+   ```sh
+   uv run --directory /absolute/path/to/checkout python -I -m pipeline.mcp
+   ```
+
+2. Ask the agent `Send 0.01 ETH to rahul from savings using the Garuda wallet tools`. The agent prepares a proposal and calls `submit_script`.
+3. The first request asks you to allow the agent in the terminal wallet. Pairing lets the agent submit proposals for that session. Review the payment separately on the engine’s approval card and enter the test keystore password there. The agent receives an outcome code. Use the wallet to inspect the transaction or manage the connection with `/agent`.
+
+The harness returns outcome codes to the agent. Read balances and history in the wallet, and use wallet chat for documents, web pages, and conditional requests. See the [MCP setup guide](docs/pipeline/new/MCP.md#trying-it-docker-on-macos-or-windows-linux-runs-it-natively) for Docker and client examples, the [harness limits](docs/pipeline/new/MCP.md#limits), and the [agent inbox reference](docs/AGENT-INBOX.md) for socket behavior.
+
+## What you can do
+
+| Task | Where to start |
+| --- | --- |
+| Send ETH or request a payment | Use `/pay` or `/request`. Anvil and Sepolia also support one-off USDC and USDT payments in the test tokens configured for those networks. See [payments](docs/FEATURES.md#payments) and [wallet commands](policy-engine/README.md#use-the-wallet). |
+| Pay several people or set up a recurring payment | See [batching modes](policy-engine/README.md#batching-mode) and [recurring payments](policy-engine/README.md#recurring-payments). Batching and recurring payments use ETH. |
+| Check history, export it, or manage a pending payment | Use `/history`, `/export history`, or `/pending`. Chrome collects transaction controls under **Activity**. See [wallet commands](policy-engine/README.md#use-the-wallet) and [reads and insights](docs/FEATURES.md#reads-and-insights). |
+| Read a document, web page, or pasted text | Documents use the document classifier. Pages and pastes use a separate model installed with `uv run python -m pipeline.injection.web_download`. Both model downloads require authorized Hugging Face access. Web reading also needs Playwright Chromium. See [document setup](SETUP.md#the-pipeline), [web reading](docs/pipeline/new/WEB.md), and [paste handling](docs/pipeline/new/PASTE.md). |
+| Change privacy or model routing | See [Chain Tor and Model Tor](documentation/components.md#tor-routing) and [zkAPI’s separate funding account](documentation/components.md#who-can-sign-or-move-funds). |
 
 ## How a payment works
 
@@ -31,7 +93,7 @@ The CPU pipeline environment uses about 1.4 GB of disk space. The optional CUDA 
 
 [Editable diagram source](diagram/garuda-architecture.mmd)
 
-1. The front end starts the sandboxed pipeline. The **Planner** reads the request and permitted wallet context. It asks for missing details in chat or writes a plan for the restricted interpreter.
+1. The front end starts the sandboxed pipeline. For terminal and Chrome chat, the **Planner** reads the request and permitted wallet context. It asks for missing details in chat or writes a plan for the restricted interpreter. With the harness, the external agent writes the plan and submits it to the terminal wallet through MCP.
 2. If the plan needs an invoice value, the **Extractor** reads prepared text from the document. The interpreter queues a proposal. The release gate checks where the fields came from and can ask you to confirm an extracted value before the front end sends the proposal to the engine.
 3. The **policy engine** resolves the payer and recipient, checks the network and spending caps, and builds the card from resolved transaction fields. For an ordinary payment, the daemon unlocks the Foundry keystore after approval. It signs locally, checks the signed transaction, and sends it through the configured RPC. A recurring mandate gives specific authority to collect or pay due installments without a fresh approval for each one.
 
@@ -44,6 +106,7 @@ The [component guide](documentation/components.md) explains what Garuda builds, 
 | Planning, extraction, interpreter, and release checks | [`pipeline/`](pipeline/) | [Pipeline architecture](docs/pipeline/new/ARCHITECTURE.md) and [design decisions](docs/pipeline/DECISIONS.md) |
 | Terminal wallet and local daemon | [`policy-engine/wallet/`](policy-engine/wallet/) and [`policy-engine/engine/`](policy-engine/engine/) | [Policy engine architecture](docs/policy-engine/ARCHITECTURE.md) and [design decisions](docs/policy-engine/DECISIONS.md) |
 | Chrome side panel and native host | [`extension/`](extension/) and [`policy-engine/bridge/`](policy-engine/bridge/) | [Browser integration](docs/policy-engine/EXTENSION-CAMEL.md) |
+| External-agent harness | [`pipeline/mcp/`](pipeline/mcp/) and [`policy-engine/wallet/src/agent.rs`](policy-engine/wallet/src/agent.rs) | [MCP server and agent flow](docs/pipeline/new/MCP.md) |
 | Recurring payments and batching | [`policy-engine/contracts/`](policy-engine/contracts/) | [Signing authority](documentation/components.md#who-can-sign-or-move-funds) |
 
 For the interfaces between processes, start with the [front end and pipeline protocol](docs/PIPELINE-STDIO.md), then read the [proposal format](docs/PIPELINE-OUTPUT.md) and the [engine socket protocol](docs/ENGINE-SOCKET.md). The [feature inventory](docs/FEATURES.md) records what is implemented. The optional [agent inbox](docs/AGENT-INBOX.md) lets a paired agent propose requests through the terminal wallet.
@@ -54,4 +117,4 @@ For the interfaces between processes, start with the [front end and pipeline pro
 - The [historical baseline](docs/TESTING.md#baseline-mvp-at-1933a46f-before-any-change) records test totals and the missing-Tesseract failure at `1933a46f`. The [mutation audit](docs/TESTING.md#mutation-testing-and-coverage-2026-12-01) explains how the suite missed the exact spending cap and what the regression now checks.
 - The [external-agent report](pipeline/tests/results/agent-attacks.md) records the scripted outcomes, remaining weaknesses, and trade-offs. The [test guide](docs/TESTING.md#running) gives the commands for the Python, Rust, Solidity, and extension suites. The [test index](docs/TEST-INDEX.md) maps coverage to components.
 
-The [Flowtrace guide](docs/pipeline/new/FLOWTRACE.md) shows how to inspect a local proposal and the messages passed between components during a synthetic run.
+The [observability guide](docs/OBSERVABILITY.md) shows how to run the local Jaeger, Prometheus, and Grafana stack. For a synthetic run where you need to inspect a proposal or the messages passed between components, see the [Flowtrace guide](docs/pipeline/new/FLOWTRACE.md).
