@@ -59,9 +59,9 @@ Without Landlock, Garuda warns first. The screen's first choice is to quit. Goin
 2. Runs the system setup that `policy-engine/scripts/setup-engine-user.sh` performs in setgid mode: the `policy-engine` user and the `pe-clients` group, the engine and its service, `wallet` and `wallet-host` setgid to `pe-clients` with an ACL so only the owner can run them, and `/opt/ef-pipeline` and `/opt/garuda` owned by root.
 3. Sets up the owner's files: the extension's native host for each Chromium-family browser they have, the privacy mode in `~/.config/wallet/zkapi-mode.json`, and the model settings from the map in `~/.config/wallet/models.json` and `~/.config/wallet-extension/models.json`. Settings the owner already has stay as they are. A remote extractor uses the planner's provider, so one API key covers both.
 4. Writes `/opt/garuda/install.json`, the record that uninstall reads.
-5. After the screens close, the policy password is typed in the terminal. Then the engine starts.
+5. Once the screens close, you type the policy password in the terminal. The engine then starts, and Garuda makes sure the owner has a cast wallet. The owner either picks one of their keystores in `~/.foundry/keystores`, makes a new one, imports one from a private key, or imports a keystore file. cast asks for the key and the passwords itself, so Garuda never sees them. It never asks for a seed phrase; export the account's private key from your wallet app instead. Garuda then adds the wallet to the engine through `wallet add-wallet`, which asks for the policy password and the wallet's password.
 
-The keystore, the network, and the remote model's API key are set on the wallet's first run. If a step fails, Garuda stops and reports the reason, without rolling back. Running the install again is safe, and so is `garuda uninstall`.
+You set the network and the remote model's API key on the wallet's first run. When a step fails, Garuda stops and reports the reason; it does not roll back. Re-running the install is safe, and so is `garuda uninstall`.
 
 ## The manifest
 
@@ -70,7 +70,7 @@ The keystore, the network, and the remote model's API key are set on the wallet'
 | Kind | Fields | Install |
 |---|---|---|
 | A file | `url`, `sha256`, then `dest` or `run` (or both) | Download, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.tar.zst`, `.zip`; other files are copied), then run `run` with `{file}` and `{dest}` filled in |
-| A distribution package | `packages.deb`, `packages.rpm` | `apt-get install` or `dnf install` |
+| A distribution package | `packages.deb`, `packages.rpm`; `new\|old` names alternatives | `apt-get install` or `dnf install`, using the first alternative the distribution has |
 | A model | `model` | `ollama pull` |
 
 `when` selects a component for a map, and every key must match. The keys are `torch`, `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
@@ -84,4 +84,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192 to D195, and its limits are listed as INADEQUACIES 93, 94 and 95.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D200. Its known limits are in INADEQUACIES 93, 94 and 95.

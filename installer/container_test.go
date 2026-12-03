@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,10 +53,18 @@ esac
 `
 	core := tarGz(t,
 		entry{name: "policy-engine", body: engineFake, mode: 0o755},
-		entry{name: "wallet", body: "#!/bin/sh\necho wallet ran\n", mode: 0o755},
+		entry{name: "wallet", body: "#!/bin/sh\n[ \"$1\" = add-wallet ] && echo \"$(id -u) $*\" >> /tmp/add-wallet.calls\necho wallet ran\n", mode: 0o755},
 		entry{name: "wallet-host", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "policy-engine.service", body: "[Service]\n", mode: 0o644})
-	cast := tarGz(t, entry{name: "cast", body: "#!/bin/sh\n", mode: 0o755})
+	// cast as the wallet step calls it: `wallet new DIR NAME -p`, `wallet import NAME -i -k DIR`.
+	castFake := `#!/bin/sh
+case "$1 $2" in
+  "wallet new") printf '{"crypto":{}}' > "$3/$4" ;;
+  "wallet address") if [ -e /tmp/cast-mistyped ]; then rm /tmp/cast-mistyped; exit 1; fi ;;
+  "wallet import") printf '{"crypto":{}}' > "$6/$3" ;;
+esac
+`
+	cast := tarGz(t, entry{name: "cast", body: castFake, mode: 0o755})
 	zk := tarGz(t,
 		entry{name: "bin/zkapi-clientd", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "bin/zkapi-walletd", body: "#!/bin/sh\n", mode: 0o755},
@@ -89,6 +98,53 @@ esac
 	var out bytes.Buffer
 	if err := finish(strings.NewReader("hunter22\n"), &out); err != nil {
 		t.Fatal(err)
+	}
+
+	// The owner's cast wallet (D200): made, then picked again, then another imported; each one
+	// registered through `wallet add-wallet` as alice. The engine's socket only has to exist.
+	os.MkdirAll("/run/policy-engine", 0o750)
+	os.WriteFile(engineSocket, nil, 0o600)
+	ks := "/home/alice/.foundry/keystores"
+	auid, agid := aliceIDs(t)
+	// The first time, the password typed again doesn't match: that keystore goes, and the next
+	// try makes savings.
+	os.WriteFile("/tmp/cast-mistyped", nil, 0o600)
+	os.Chown("/tmp/cast-mistyped", auid, agid) // cast runs as alice, in sticky /tmp
+	if err := ownerWallet("alice", strings.NewReader("1\nsavings\n1\nsavings\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/tmp/cast-mistyped"); err == nil || !strings.Contains(out.String(), "didn't match") {
+		t.Error("the mistyped password wasn't caught")
+	}
+	if err := ownerWallet("alice", strings.NewReader("savings\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile("/home/alice/bad.json", []byte(`{"not":"a keystore"}`), 0o600)
+	os.WriteFile("/home/alice/old.json", []byte(`{"Crypto":{}}`), 0o600)
+	os.WriteFile("/root-only.json", []byte(`{"crypto":{}}`), 0o600)
+	for _, f := range []string{"/home/alice/bad.json", "/home/alice/old.json"} {
+		os.Chown(f, auid, agid)
+	}
+	answers := "\n3\ntravel\n/home/alice/bad.json\n3\ntravel\n/root-only.json\n3\ntravel\n~/old.json\n"
+	if err := ownerWallet("alice", strings.NewReader(answers), &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerWallet("alice", strings.NewReader(""), &out); err == nil {
+		t.Error("an ended input must stop the wallet step, not loop")
+	}
+	calls, _ := os.ReadFile("/tmp/add-wallet.calls")
+	want := fmt.Sprintf("%d add-wallet savings %[2]s/savings\n%[1]d add-wallet savings %[2]s/savings\n%[1]d add-wallet travel %[2]s/travel\n", auid, ks)
+	if string(calls) != want {
+		t.Errorf("wallet add-wallet calls:\n%s\nwant:\n%s", calls, want)
+	}
+	for _, f := range []string{ks, ks + "/savings", ks + "/travel"} {
+		st := stat(t, f)
+		if int(st.Uid) != auid || st.Mode&0o077 != 0 {
+			t.Errorf("%s: uid %d mode %o", f, st.Uid, st.Mode&0o777)
+		}
+	}
+	if b, _ := os.ReadFile(ks + "/travel"); string(b) != `{"Crypto":{}}` {
+		t.Errorf("imported keystore %q: not the owner's file, or not copied whole", b)
 	}
 
 	// The engine: its user, its private home, its password set as itself, setgid access mode.
@@ -211,6 +267,16 @@ func stat(t *testing.T, p string) syscall.Stat_t {
 		t.Fatal(err)
 	}
 	return st
+}
+
+func aliceIDs(t *testing.T) (int, int) {
+	u, err := user.Lookup("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return uid, gid
 }
 
 func asUser(name, bin string) error {

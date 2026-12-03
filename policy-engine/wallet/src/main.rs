@@ -4,6 +4,7 @@
 //! asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+mod addwallet;
 mod agent;
 mod editor;
 mod export;
@@ -68,6 +69,7 @@ fn main() -> Result<()> {
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
+    let mut add_wallet = None;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -82,13 +84,22 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
+            // Garuda's install (D200): register a keystore without the TUI.
+            "add-wallet" => {
+                let name = args.next().context("add-wallet needs a name")?;
+                let path = args.next().context("add-wallet needs a keystore file")?;
+                add_wallet = Some((name, path));
+            }
             "--agent-socket" => {
                 agent_on = true;
                 agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
             }
             "-h" | "--help" => {
                 println!(
-                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\n\
+                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\n\
+                     add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
+                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
                      `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
@@ -105,6 +116,12 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    if let Some((name, path)) = add_wallet {
+        let keystore = read_keystore(&path)?;
+        let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
+        println!("Added wallet {name} ({address}).");
+        return Ok(());
+    }
     let flowtrace = trace::init(mode == helper::Mode::Dev);
     // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md). After drop_group, and never in the
     // `--sandbox-exec` trampoline above, which returns before this.

@@ -65,6 +65,9 @@ func main() {
 		if err := finish(os.Stdin, os.Stdout); err != nil {
 			fail(err)
 		}
+		if err := ownerWallet(or(os.Getenv("SUDO_USER"), os.Getenv("USER")), os.Stdin, os.Stdout); err != nil {
+			fail(err)
+		}
 		fmt.Println("Done. Open a new terminal and run: wallet")
 	}
 }
