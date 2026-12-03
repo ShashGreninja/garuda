@@ -2938,13 +2938,19 @@ impl App {
         if let Ok(raw) = serde_json::to_string(&m) {
             self.seen.extend(fmt::ids(&raw).map(str::to_string));
         }
-        if matches!(m, FromEngine::Ready { .. }) {
+        if let FromEngine::Ready { tor, .. } = &m {
             // The child gets every `ready` (in its `hello`, then as `ready`).
             let ready = serde_json::to_value(&m).unwrap_or_default();
             self.last_ready = Some(ready.clone());
             if self.pipe.is_some() {
                 self.pipe_send(json!({"type": "ready", "ready": ready}));
-            } else if !self.pipe_tried {
+            }
+            let mut config = self.config.clone();
+            models::configure_tor(&mut config, *tor);
+            if config != self.config {
+                self.set_config(config);
+            }
+            if self.pipe.is_none() && !self.pipe_tried {
                 self.pipe_ready();
             }
         }

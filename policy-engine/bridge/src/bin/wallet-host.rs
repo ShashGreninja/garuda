@@ -845,7 +845,9 @@ fn handle_engine_line(line: &str, sh: &Sh) {
             .as_str()
             .filter(|n| NETWORKS.contains(n))
             .map(str::to_string);
-        camel::ready(&mut s, m.clone());
+        if camel::ready(sh, &mut s, m.clone()) {
+            return;
+        }
     }
     if camel::engine_private(&mut s, ty, re, &m) {
         return;

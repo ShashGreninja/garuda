@@ -148,7 +148,7 @@ pub fn preferences(
         // doesn't (D185).
         lines.push(ConfigLine {
             text: format!(
-                "Tor for chain traffic: {} (RPC and indexer see {})",
+                "Tor for chain traffic and remote models: {} (services see {})",
                 if on { "on" } else { "off" },
                 if on {
                     "a Tor exit, not your IP"

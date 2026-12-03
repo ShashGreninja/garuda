@@ -27,6 +27,13 @@ struct Peer {
     files: HashMap<String, Value>,
 }
 
+struct PendingTurn {
+    hello_id: String,
+    segments: Value,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+}
+
 enum Item {
     Submit(Value, Vec<String>),
     Check(Value, Vec<Item>, Vec<Item>),
@@ -39,6 +46,7 @@ pub(super) struct State {
     fallback_pending: bool,
     launch: Launch,
     ready: Option<Value>,
+    pending_turn: Option<PendingTurn>,
     peer: Option<Peer>,
     /// Garuda's Ollama, started while the host runs (policy-engine D194).
     ollama: camel_helper::Ollama,
@@ -103,6 +111,7 @@ impl State {
             fallback_pending: false,
             launch,
             ready: None,
+            pending_turn: None,
             peer: None,
             ollama: camel_helper::Ollama::new(
                 camel_models::GARUDA_OLLAMA_BIN,
@@ -295,6 +304,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
             .map_err(anyhow::Error::msg)?;
     }
     let mut config = models.to_config(dir.as_deref(), &s.camel.safety, &json!(wallet));
+    camel_models::configure_tor(&mut config, ready["tor"].as_bool().unwrap_or(true));
     configure_fallback(&mut config, &s.camel.fallback_model);
     config["local"]["timeout"] = json!(240);
     let epoch = s.n + 1;
@@ -373,11 +383,38 @@ pub(super) fn start_turn(
         s.camel.zk = zk;
         s.camel.fallback_model = fallback.to_owned();
     }
+    if zk {
+        run_turn(sh, s, segments, wallet, attachments);
+        return;
+    }
+
+    // The TUI can change Tor while the browser is open. Ask the engine before inference.
+    let hello_id = next_id(s, "ct:");
+    if let Err(e) = send_engine(s, &json!({"type":"hello","id":hello_id,"version":2})) {
+        log(&format!("refreshing CaMeL routing: {e:#}"));
+        fail(s, "Could not read the wallet's Tor preference.");
+        return;
+    }
+    s.camel.pending_turn = Some(PendingTurn {
+        hello_id,
+        segments,
+        wallet,
+        attachments,
+    });
+}
+
+fn run_turn(
+    sh: &Sh,
+    s: &mut Shared,
+    segments: Value,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+) {
     if let Err(e) = queue_turn(sh, s, segments, wallet, attachments) {
         log(&format!("starting CaMeL turn: {e:#}"));
         fail(
             s,
-            if zk {
+            if s.camel.zk {
                 "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
             } else {
                 "Could not start the CaMeL turn. Check the native host setup and extension model settings."
@@ -406,6 +443,14 @@ fn queue_turn(
         let mut config =
             peer.models
                 .to_config(model_dir().as_deref(), &s.camel.safety, &json!(wallet));
+        camel_models::configure_tor(
+            &mut config,
+            s.camel
+                .ready
+                .as_ref()
+                .and_then(|r| r["tor"].as_bool())
+                .unwrap_or(true),
+        );
         configure_fallback(&mut config, &s.camel.fallback_model);
         if let Some(proxy) = &peer.proxy {
             crate::zk::configure(&mut config, proxy.path());
@@ -441,7 +486,12 @@ fn queue_turn(
         peer.attaching.insert(id, attachment);
     }
     // Up before the turn, so the first model call finds it (a cold start waits here).
-    let config = s.camel.peer.as_ref().map(|p| p.config.clone()).unwrap_or_default();
+    let config = s
+        .camel
+        .peer
+        .as_ref()
+        .map(|p| p.config.clone())
+        .unwrap_or_default();
     s.camel.ollama.ensure(&config, true)?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
@@ -462,11 +512,35 @@ fn queue_turn(
     send(s, turn)
 }
 
-pub(super) fn ready(s: &mut Shared, ready: Value) {
+pub(super) fn ready(sh: &Sh, s: &mut Shared, ready: Value) -> bool {
+    let for_turn = s
+        .camel
+        .pending_turn
+        .as_ref()
+        .is_some_and(|turn| ready["re"] == turn.hello_id);
+    if let Some(peer) = &s.camel.peer {
+        let mut config = peer.config.clone();
+        camel_models::configure_tor(&mut config, ready["tor"].as_bool().unwrap_or(true));
+        if config["proxy"] != peer.config["proxy"] {
+            // The port is part of the child's sandbox. Restart before sending the next turn.
+            if for_turn || !s.turn {
+                s.camel.peer = None;
+            } else {
+                s.camel.reset = true;
+            }
+        }
+    }
     s.camel.ready = Some(ready.clone());
     if s.camel.peer.is_some() && send(s, json!({"type":"ready","ready":ready})).is_err() {
+        s.camel.pending_turn = None;
         fail(s, "The CaMeL session ended. Try again.");
+        return for_turn;
     }
+    if for_turn {
+        let turn = s.camel.pending_turn.take().expect("matched pending turn");
+        run_turn(sh, s, turn.segments, turn.wallet, turn.attachments);
+    }
+    for_turn
 }
 
 fn answered(s: &mut Shared, re: &str) -> Result<()> {
@@ -844,6 +918,18 @@ fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) 
 }
 
 pub(super) fn engine_private(s: &mut Shared, ty: &str, re: &str, message: &Value) -> bool {
+    if re.starts_with("ct:") {
+        if ty == "done"
+            && s.camel
+                .pending_turn
+                .as_ref()
+                .is_some_and(|turn| turn.hello_id == re)
+        {
+            s.camel.pending_turn = None;
+            fail(s, "Could not read the wallet's Tor preference.");
+        }
+        return true;
+    }
     if re.starts_with("cq:") {
         if ty == "done" && s.camel.query.as_ref().is_some_and(|(id, _)| id == re) {
             let (_, pid) = s.camel.query.take().unwrap();
