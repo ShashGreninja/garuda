@@ -162,7 +162,7 @@ class Settings:
                     continue
                 if ref.backend not in BACKENDS:
                     raise _bad(f"{role}: backend must be local or remote")
-                # In zkapi mode a remote model goes through the wallet's proxy (D198), and the
+                # In zkapi mode a remote model goes through the wallet's proxy (D200), and the
                 # wallet leaves the providers' URLs and keys out of the config.
                 if ref.backend == "remote" and ref.endpoint not in self.remote and self.inference_mode != "zkapi":
                     raise _bad(f"{role}: remote endpoint {ref.endpoint!r} is not in remote")

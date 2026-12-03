@@ -298,7 +298,7 @@ A `settings` request must be alone: the engine answers `bad_request` for a `sett
 | `recurring_method` | `7702`, `batch_payer` (D87), or `ask` to clear it | Yes, any value |
 | `watchdog` | `true` (stuck payments bring up a `stuck` prompt, D83) or `false` (no prompt, but a stuck payment is still reported: the `unknown_outcome` message says why, `pending` marks it `stuck`, and the next card from that wallet says it would queue behind it; policy engine D139) | Only for `false` |
 | `speedup_limit` | `economy`, `normal` (the default) or `express`: the most a speed-up may raise the max fee, 2x, 4x or 8x the first send's. A speed-up past it is `over_limit`; a cancel is never capped (policy engine D139) | Only when raising it |
-| `tor` | `true` (the default: remote RPC, indexer and normal-mode model calls go through the local Tor proxy) or `false` (direct). Sent by the wallet's Preferences card and `tor chain on|off`; the pipeline's catalog doesn't emit it (policy engine D202) | Only for `false` |
+| `tor` | `true` (the default: remote RPC, indexer and normal-mode model calls go through the local Tor proxy) or `false` (direct). Sent by the wallet's Preferences card and `tor chain on|off`; the pipeline's catalog doesn't emit it (policy engine D204) | Only for `false` |
 
 The engine shows one `confirm` with a line per change (`batching mode: B → B.1`; `needs_password` set where the table says), then asks for the policy password once if any line needs it. A field equal to what is saved is left out of the confirm and needs nothing; if every field is, the answer is `ok` with nothing asked. `done`: `data: null`. A `preferences` request may be a `sequence` step or one of several requests from one prompt.
 

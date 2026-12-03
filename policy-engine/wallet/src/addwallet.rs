@@ -1,5 +1,5 @@
 //! `wallet add-wallet NAME KEYSTORE`: the `wallet` intent's add (D105) without the TUI, so
-//! Garuda can register the owner's keystore during the install (D200). The engine asks exactly
+//! Garuda can register the owner's keystore during the install (D202). The engine asks exactly
 //! as it does for `add wallet NAME PATH` in the TUI: a confirm, the policy password, the keystore
 //! file (sent still encrypted) and its password. Passwords are read hidden from the terminal,
 //! go only to the engine and are wiped after sending.

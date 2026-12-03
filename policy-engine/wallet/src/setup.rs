@@ -153,7 +153,7 @@ impl App {
             return vec![Span::raw(" · models: not set (F6)")];
         }
         if self.zkapi_mode.enabled() {
-            // Only a remote role goes through zkAPI; a local one stays on Ollama (D198).
+            // Only a remote role goes through zkAPI; a local one stays on Ollama (D200).
             let m = &self.models.models;
             return (std::iter::once(&m.planner).chain(&m.extractor))
                 .enumerate()
@@ -231,7 +231,7 @@ mod tests {
 
     // tier: unit
     // zkAPI carries only remote models, so the status line says zkAPI only for those.
-    // regression: policy-engine D201
+    // regression: policy-engine D203
     #[test]
     fn in_zkapi_mode_only_remote_roles_are_labelled_zkapi() {
         use crate::models::{Models, Role, provider};

@@ -5,7 +5,7 @@
 //! pipeline child (D136). Picking a remote provider is the user's consent to send it prompts,
 //! names and addresses masked. The model never changes anything here: a `preference` intent
 //! only opens the card with a value staged (D129). The Tor row uses the engine's saved
-//! setting for chain traffic and normal remote model calls (D202).
+//! setting for chain traffic and normal remote model calls (D204).
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -40,7 +40,7 @@ pub enum Row {
     /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
     Reads,
-    /// Tor for chain traffic and remote model calls (D202).
+    /// Tor for chain traffic and remote model calls (D204).
     Tor,
     ZkApiMode,
     ZkApiComponents,
@@ -835,7 +835,7 @@ mod tests {
             zkapi_config["qllm"]["primary"]["model"],
             pipeline_config["qllm"]["primary"]["model"]
         );
-        // Each role keeps its backend, so only the remote ones go through zkAPI (D198).
+        // Each role keeps its backend, so only the remote ones go through zkAPI (D200).
         for role in ["pllm", "qllm"] {
             assert_eq!(
                 zkapi_config[role]["primary"]["backend"],

@@ -381,7 +381,7 @@ pub fn loopback(url: &str) -> bool {
 /// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
 /// Tor proxy's while model calls go through Tor (D185). zkAPI carries only remote inference,
 /// through its Unix socket: it keeps HTTPS for web reading, and Ollama's port when a role is
-/// local (D198).
+/// local (D200).
 pub fn ports(config: &Value) -> Vec<u16> {
     if config["inference"]["mode"] == "zkapi" {
         let mut ports = vec![443];
@@ -968,7 +968,7 @@ mod tests {
             !owner.up() && owner.child.is_none(),
             "nothing local: not started"
         );
-        // zkAPI carries only remote inference: a local extractor still needs Ollama (D198).
+        // zkAPI carries only remote inference: a local extractor still needs Ollama (D200).
         assert!(owner.wanted(&config("local", "zkapi")));
         let mut other = Ollama::new(&fake, dir.join("models"), "http://127.0.0.1:11434");
         assert!(
@@ -1038,7 +1038,7 @@ mod tests {
         }
     }
 
-    // regression: policy-engine D198
+    // regression: policy-engine D200
     // zkAPI carries only remote inference, so a local extractor still reaches Ollama.
     #[test]
     fn zkapi_mode_keeps_a_local_roles_ollama_port() {

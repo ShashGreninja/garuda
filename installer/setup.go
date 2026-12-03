@@ -392,7 +392,7 @@ func torWorks(addr string) bool {
 }
 
 // storePath is the engine's store; `torOff` in it is the engine's one Tor switch (policy-engine
-// D185, D202: absent is on).
+// D185, D204: absent is on).
 var storePath = engineHome + "/.config/policy-engine/store.json"
 
 // setTor saves the level's Tor setting in the engine's store, under the store's own lock (the

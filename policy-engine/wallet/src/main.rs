@@ -84,7 +84,7 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
-            // Garuda's install (D200): register a keystore without the TUI.
+            // Garuda's install (D202): register a keystore without the TUI.
             "add-wallet" => {
                 let name = args.next().context("add-wallet needs a name")?;
                 let path = args.next().context("add-wallet needs a keystore file")?;

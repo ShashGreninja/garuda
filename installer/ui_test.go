@@ -124,7 +124,7 @@ func TestOldDriverAsks(t *testing.T) {
 }
 
 // A real install runs each step once, in order, and stops at the first error with it on screen.
-// regression: policy-engine D197
+// regression: policy-engine D199
 func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	m := started(t, sys(16, true))
 	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
@@ -164,7 +164,7 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 
 // Highlighting maximum privacy shows what zkAPI's setup will involve, before anything is
 // chosen; the other levels, or a machine without zkAPI, show none of it.
-// regression: policy-engine D201
+// regression: policy-engine D203
 func TestMaximumPrivacyPreviewsTheZkapiSetup(t *testing.T) {
 	m := press(started(t, sys(16, true)), "enter") // the map, then the privacy screen
 	if strings.Contains(ansi.Strip(m.View()), "What zkAPI setup involves") {

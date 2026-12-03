@@ -443,7 +443,7 @@ pub fn ensure_account(
 ) -> io::Result<()> {
     match setup.status(binary, config_dir)? {
         AccountStatus::Configured => Ok(()),
-        // At launch the wallet doesn't set zkAPI up: Garuda does, at install (D201).
+        // At launch the wallet doesn't set zkAPI up: Garuda does, at install (D203).
         AccountStatus::NotConfigured if !open_setup => Err(io::Error::other(
             "zkAPI isn't set up: run garuda again and choose enhanced privacy, or zkapi-clientd config",
         )),
@@ -1271,7 +1271,7 @@ mod tests {
 
     // tier: unit
     // At launch a missing profile is an error, not a setup terminal: Garuda sets zkAPI up.
-    // regression: policy-engine D201
+    // regression: policy-engine D203
     #[test]
     fn launch_never_opens_zkapi_setup() {
         let mut missing = fake(vec![Ok(AccountStatus::NotConfigured)], true);

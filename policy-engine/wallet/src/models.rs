@@ -363,7 +363,7 @@ fn key_ok(key: &str) -> bool {
 
 /// The `config` for zkAPI mode, from a normal one (the wallet and wallet-host): no provider
 /// URLs, keys, Tor proxy or fallbacks. Each role keeps its backend, since zkAPI carries only
-/// remote models and a local one stays on Ollama (D198); a remote role's endpoint is only the
+/// remote models and a local one stays on Ollama (D200); a remote role's endpoint is only the
 /// provider's name.
 pub fn zkapi_config(config: &mut Value, proxy_socket: Option<String>) {
     config["remote"] = json!({});

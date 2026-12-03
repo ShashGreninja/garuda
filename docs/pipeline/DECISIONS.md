@@ -395,7 +395,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Limit:** the retry fixes only provider 413s on remote planner calls. A local model with a small `PLLM_NUM_CTX` never sends 413: Ollama cuts the prompt instead, and no compact form fits a ~3k-token window.
 
 ### D75. The wallet selects direct-provider or wallet-proxy inference for both roles (2026-11-27)
-- **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header (since policy-engine D198, only remote models do: a local model stays on Ollama); provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
+- **Choice:** `inference.mode` and `inference.proxy_socket` arrive through the existing wallet `config` message. `normal` leaves the existing `ChatOllama` / `ChatOpenAI` path unchanged. `zkapi` makes both roles use `ChatOpenAI` with an HTTPX Unix-socket transport and a role header (since policy-engine D200, only remote models do: a local model stays on Ollama); provider endpoints and keys are omitted from the pipeline config, and model failures never fall back to provider APIs.
 - **Why:** the Rust wallet owns the persisted mode and proxy listener; Python does not read wallet files. HTTPX's custom UDS transport has no TCP fallback. The wallet proxy currently returns an explicit 503 because the Go-client backend has not been connected.
 - **Follow-up:** I56 tracks Go-client UDS integration and readiness.
 ### D78. `submit_script` answers within 45 s and never sends the same plan twice by accident (`MVP_harness_ingiration`) (2026-11-30)
@@ -706,5 +706,5 @@ Supersedes D108's repository names and its "different accounts, so one token may
 
 ### D116. In zkAPI mode a remote model needs no `remote` entry (`MVP-garuda-installer`) (2026-12-03)
 
-- **Choice:** with `inference.mode: zkapi`, a role with `backend: remote` may name an `endpoint` that isn't in `remote`: the call goes through the wallet's proxy (policy-engine D198), and the front ends leave the providers' URLs and keys out of the config. Its timeout is then 90 s (`REMOTE_TIMEOUT`). Normal mode still requires the entry.
-- **Why:** the wallet and wallet-host rewrote both roles to `backend: local` in zkAPI mode, which after D198 sent a remote planner to Ollama. They now keep each role's backend (policy-engine D201), and this is what lets that config parse.
+- **Choice:** with `inference.mode: zkapi`, a role with `backend: remote` may name an `endpoint` that isn't in `remote`: the call goes through the wallet's proxy (policy-engine D200), and the front ends leave the providers' URLs and keys out of the config. Its timeout is then 90 s (`REMOTE_TIMEOUT`). Normal mode still requires the entry.
+- **Why:** the wallet and wallet-host rewrote both roles to `backend: local` in zkAPI mode, which after D200 sent a remote planner to Ollama. They now keep each role's backend (policy-engine D203), and this is what lets that config parse.

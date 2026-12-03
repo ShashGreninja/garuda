@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// zkAPI's setup (policy-engine D201): the last step of an install with enhanced privacy. Garuda
+// zkAPI's setup (policy-engine D203): the last step of an install with enhanced privacy. Garuda
 // asks the network, fund now or later and the deposit; zkapi-clientd then runs on the same
 // terminal and asks the rest itself, as cast does for keys: the Sepolia password, and the deposit
 // (address and QR code, the wait, the approval). It reads those from /dev/tty and clears typed-

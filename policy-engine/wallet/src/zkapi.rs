@@ -230,7 +230,7 @@ impl App {
         self.refresh_inference_config();
     }
 
-    /// Unfunded (Garuda's "fund later", D201), zkAPI stays on and its proxy still starts: the
+    /// Unfunded (Garuda's "fund later", D203), zkAPI stays on and its proxy still starts: the
     /// pipeline needs the socket to run at all, and remote calls get "backend unavailable"
     /// until the account is funded. Any other failure turns the mode off.
     fn zkapi_start_failed(&mut self, error: &std::io::Error) {

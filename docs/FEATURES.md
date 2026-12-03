@@ -100,7 +100,7 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 ## Access and safety
 
-Tor for remote chain traffic and normal remote model calls is controlled in wallet Preferences (F6). Turning it off takes the policy password. See [D202](policy-engine/DECISIONS.md#d202-one-tor-preference-for-chain-traffic-and-remote-models-tor-fixes-2026-12-03).
+Tor for remote chain traffic and normal remote model calls is controlled in wallet Preferences (F6). Turning it off takes the policy password. See [D204](policy-engine/DECISIONS.md#d202-one-tor-preference-for-chain-traffic-and-remote-models-tor-fixes-2026-12-03).
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
@@ -140,5 +140,5 @@ Tor for remote chain traffic and normal remote model calls is controlled in wall
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Garuda installer (machine detection, installation map, privacy level, install and uninstall) | Branch | `installer/`, `wallet/src/helper.rs` (`Ollama`), `wallet/src/addwallet.rs` (D192 to D203) | Installs for real with a real manifest: downloads checked against SHA-256, distro packages, Ollama models, the setgid system setup, the policy password, the owner's cast wallet (picked, made or imported, then registered with the engine through `wallet add-wallet`, D200), Tor from the distribution and three privacy levels: Regular, Enhanced (Tor) and Maximum (Tor and zkAPI, D203), zkAPI's setup with Maximum (previewed on the privacy screen; over Tor; network, then `zkapi-clientd` asks the Sepolia password and runs the deposit, or fund later in F7, D201), the first model settings, uninstall. The wallet and the extension start Garuda's Ollama (port 11435) while they run. The built-in manifest is a demo (`--demo`) until the components are fixed (INADEQUACIES 93) |
+| Garuda installer (machine detection, installation map, privacy level, install and uninstall) | Branch | `installer/`, `wallet/src/helper.rs` (`Ollama`), `wallet/src/addwallet.rs` (D192 to D205) | Installs for real with a real manifest: downloads checked against SHA-256, distro packages, Ollama models, the setgid system setup, the policy password, the owner's cast wallet (picked, made or imported, then registered with the engine through `wallet add-wallet`, D202), Tor from the distribution and three privacy levels: Regular, Enhanced (Tor) and Maximum (Tor and zkAPI, D205), zkAPI's setup with Maximum (previewed on the privacy screen; over Tor; network, then `zkapi-clientd` asks the Sepolia password and runs the deposit, or fund later in F7, D203), the first model settings, uninstall. The wallet and the extension start Garuda's Ollama (port 11435) while they run. The built-in manifest is a demo (`--demo`) until the components are fixed (INADEQUACIES 93) |
 

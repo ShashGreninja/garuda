@@ -28,7 +28,7 @@ impl Step {
             Step::Wallets => Step::Payees,
             Step::Payees => Step::Caps,
             Step::Caps => Step::Network,
-            // zkAPI isn't a step: Garuda sets it up at install (D201).
+            // zkAPI isn't a step: Garuda sets it up at install (D203).
             Step::Network | Step::Finish => Step::Finish,
         }
     }

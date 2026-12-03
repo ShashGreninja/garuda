@@ -215,7 +215,7 @@ def test_zkapi_proxy_failure_does_not_fall_back_to_provider_api(tmp_path):
     assert not _ProviderHandler.seen
 
 
-# regression: policy-engine D198
+# regression: policy-engine D200
 @pytest.mark.integration
 def test_zkapi_mode_keeps_a_local_extractor_on_ollama(tmp_path, monkeypatch):
     """zkAPI carries only remote inference: with a local extractor, only the planner goes
@@ -255,7 +255,7 @@ def test_the_wallets_zkapi_config_keeps_each_roles_backend():
     """The config the wallet sends in zkapi mode: a remote planner named only by its provider
     (no URL or key anywhere) and a local extractor. It parses, the planner goes through zkAPI
     and the extractor stays on Ollama.
-    regression: policy-engine D201"""
+    regression: policy-engine D203"""
     from pipeline.core.config import REMOTE_TIMEOUT
     from pipeline.core.models import via_zkapi
 

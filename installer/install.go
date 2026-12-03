@@ -136,7 +136,7 @@ func (c counter) Write(p []byte) (int, error) { c.n.Add(int64(len(p))); return l
 
 // packages installs the distro's packages. A name like "libasound2t64|libasound2" installs the
 // first alternative the package manager has: Debian 13 and Ubuntu 24.04 renamed libraries with
-// t64, and Ubuntu 24.04 won't take the old name (D199).
+// t64, and Ubuntu 24.04 won't take the old name (D201).
 func (in *Installer) packages(names string) error {
 	if in.Family != "deb" && in.Family != "rpm" {
 		return fmt.Errorf("no package manager for distribution family %q", in.Family)

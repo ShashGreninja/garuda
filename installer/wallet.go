@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The owner's cast wallet (policy-engine D200): at the end of the install Garuda makes sure the
+// The owner's cast wallet (policy-engine D202): at the end of the install Garuda makes sure the
 // owner has a Foundry keystore and registers it with the engine. Garuda never sees a key or a
 // password: cast asks for them itself (`cast wallet new -p`, `cast wallet import -i`, both hidden),
 // and so does `wallet add-wallet`. A seed phrase is never asked for: cast takes one only on its
