@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 330 | 158 | — | — | 22 | 12 | 488 |
+| python | 354 | 158 | — | — | 22 | 12 | 512 |
 | rust | 451 | 12 | 2 | — | 40 | 7 | 465 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 867 | 170 | 2 | — | 63 | 19 | 1039 |
+| **all** | 891 | 170 | 2 | — | 63 | 19 | 1063 |
 
 ## Blocks × tiers
 
@@ -46,7 +46,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-SANDBOX](#fe-sandbox) | 5 | 1 | 2 | — | 1 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
-| [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
+| [FE-AGENT](#fe-agent) | 39 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1207,6 +1207,30 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_macos_opens_terminal_app | `pipeline/tests/mcp/test_launch.py:58` | unit |  |  |  |
+| test_linux_uses_each_terminals_own_arguments | `pipeline/tests/mcp/test_launch.py:63` | unit |  |  | 9 cases |
+| test_linux_takes_the_first_terminal_in_order | `pipeline/tests/mcp/test_launch.py:70` | unit |  |  |  |
+| test_linux_prefers_the_users_terminal_variable | `pipeline/tests/mcp/test_launch.py:75` | unit |  |  |  |
+| test_the_override_wins_on_every_system | `pipeline/tests/mcp/test_launch.py:81` | unit |  |  |  |
+| test_linux_without_a_screen_says_so | `pipeline/tests/mcp/test_launch.py:86` | unit |  |  |  |
+| test_linux_without_a_terminal_says_so | `pipeline/tests/mcp/test_launch.py:91` | unit |  |  |  |
+| test_other_systems_are_refused | `pipeline/tests/mcp/test_launch.py:96` | unit |  |  |  |
+| test_the_script_runs_only_the_wallet_on_this_servers_socket | `pipeline/tests/mcp/test_launch.py:103` | unit |  |  |  |
+| test_macos_gets_a_command_file | `pipeline/tests/mcp/test_launch.py:110` | unit |  |  |  |
+| test_an_open_launch_directory_is_refused | `pipeline/tests/mcp/test_launch.py:114` | unit |  |  |  |
+| test_the_wallet_path_must_be_absolute_and_executable | `pipeline/tests/mcp/test_launch.py:121` | unit |  |  |  |
+| test_the_installed_wallet_is_the_default | `pipeline/tests/mcp/test_launch.py:128` | unit |  |  |  |
+| test_a_listening_wallet_opens_nothing | `pipeline/tests/mcp/test_launch.py:136` | unit |  |  |  |
+| test_no_wallet_opens_one_window_and_waits_for_it | `pipeline/tests/mcp/test_launch.py:143` | unit |  |  |  |
+| test_autostart_off_opens_nothing | `pipeline/tests/mcp/test_launch.py:153` | unit |  |  |  |
+| test_a_wallet_that_never_listens_times_out_with_the_manual_command | `pipeline/tests/mcp/test_launch.py:159` | unit |  |  |  |
+| test_a_terminal_that_cant_start_says_so | `pipeline/tests/mcp/test_launch.py:167` | unit |  |  |  |
+| test_the_manual_command_names_a_custom_socket | `pipeline/tests/mcp/test_launch.py:175` | unit |  |  |  |
+| test_two_calls_at_once_open_one_window | `pipeline/tests/mcp/test_launch.py:180` | unit |  |  |  |
+| test_a_leftover_socket_file_is_not_a_running_wallet | `pipeline/tests/mcp/test_launch.py:190` | unit |  |  |  |
+| test_submit_opens_the_wallet_before_handing_it_the_plan | `pipeline/tests/mcp/test_launch.py:205` | unit |  |  |  |
+| test_a_failed_launch_is_a_wallet_unavailable_error_and_nothing_is_sent | `pipeline/tests/mcp/test_launch.py:214` | unit |  |  |  |
+| test_wallet_context_opens_the_window_in_the_background | `pipeline/tests/mcp/test_launch.py:226` | unit |  |  |  |
 | test_initialize_and_tool_list | `pipeline/tests/mcp/test_mcp.py:36` | integration |  |  |  |
 | test_wallet_context_has_the_language_and_the_catalog | `pipeline/tests/mcp/test_mcp.py:47` | integration |  |  |  |
 | test_check_script | `pipeline/tests/mcp/test_mcp.py:52` | integration |  |  |  |

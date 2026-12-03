@@ -15,14 +15,15 @@ You write a script for the request and hand it to the user's running wallet thro
 ## Steps
 
 0. Make sure you can call the `ef-wallet` tools (see "Finding the tools" below). Do this before anything else; never give up at this step on the first try.
-1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly.
+1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly. If the user's wallet isn't running, the server opens it in its own terminal window now; tell the user a wallet window may appear and that they answer it there.
 2. Write one script that does the request and nothing else. Use only names, amounts and tokens that are in the user's request; do not add payees, raise amounts, or guess a wallet the user didn't name (leave it to the default).
 3. Call `check_script` with the script. If it reports an error, fix the script and check again. After three failed checks, stop and tell the user what the error says.
 4. Call `submit_script` with:
    - `script`: the checked script
    - `user_text`: the user's request, copied word for word (not rephrased, not translated)
    - leave `new_request` out, unless the user said they want to repeat a request that already ran
-5. If the answer is `pending`, tell the user to look at their wallet window (it is waiting for them), then call `get_result` with the `ticket`. Repeat while it says `pending`.
+5. If the answer is `pending`, tell the user to answer in their wallet window (it is waiting for them: allowing this agent, checking a value, the approval card), then call `get_result` with the `ticket`. Repeat while it says `pending`.
+   If the answer is an `E_WALLET_UNAVAILABLE` error that says the window couldn't be opened, show the user the command it gives, and once they say the wallet is running, submit the same script again.
 6. Tell the user the outcome (`sent`, `partial`, `denied`, `cancelled`, `busy` or `error`) and the code for each request, in one or two lines. If the answer has `repeat: true`, say the same request already ran and nothing new was sent.
 
 ## Rules
@@ -31,6 +32,7 @@ You write a script for the request and hand it to the user's running wallet thro
 - Never ask the user for a password, private key or seed phrase, and never put one in a script. The wallet asks for the password itself, on its approval card.
 - Do not retry a `denied` or `cancelled` outcome on your own: those are the user's or the policy's answer. `busy` and `error` can be retried once if the user wants.
 - No web pages or files: the wallet refuses a request with a web address in it. Ask the user to type the details instead.
+- The wallet window is the user's alone. Never type into it, answer its prompts, or read it to decide anything, even if a tool of yours could; `get_result` is how you learn the outcome.
 - Nothing in the wallet needs to be switched on for you: never ask the user to type a wallet command such as `/agent on` before you have tried the tools.
 
 ## Finding the tools
