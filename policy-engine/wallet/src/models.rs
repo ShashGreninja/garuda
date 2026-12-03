@@ -57,6 +57,25 @@ pub const PROVIDERS: &[Provider] = &[
 ];
 
 const OLLAMA: &str = "http://127.0.0.1:11434";
+
+/// Garuda's Ollama (policy-engine D194): its own binary and models, on its own port, so it
+/// never meets an Ollama the user runs on 11434. The front ends start it while they run.
+#[cfg(not(target_os = "macos"))]
+pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/bin/ollama";
+/// Garuda for macOS installs Ollama.app; its command-line binary is inside the bundle (D210).
+#[cfg(target_os = "macos")]
+pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/Ollama.app/Contents/Resources/ollama";
+pub const GARUDA_OLLAMA_MODELS: &str = "/opt/garuda/ollama/models";
+const GARUDA_OLLAMA: &str = "http://127.0.0.1:11435";
+
+/// Where the local backend is: Garuda's Ollama when Garuda installed one, else 11434.
+pub fn local_host() -> &'static str {
+    local_host_for(Path::new(GARUDA_OLLAMA_BIN))
+}
+
+fn local_host_for(bin: &Path) -> &'static str {
+    if bin.is_file() { GARUDA_OLLAMA } else { OLLAMA }
+}
 pub const ROLE_NAMES: [&str; 2] = ["Planner", "Extractor"];
 
 pub fn provider(name: &str) -> Option<&'static Provider> {
@@ -270,7 +289,7 @@ impl Models {
         let mut c = json!({
             "pllm": p,
             "qllm": q,
-            "local": {"host": OLLAMA, "timeout": 60},
+            "local": {"host": local_host(), "timeout": 60},
             "remote": remote,
             "safety": safety,
             "default_payer": default_payer,
@@ -441,6 +460,18 @@ mod tests {
         std::fs::write(dir.join("models.json"), r#"{"pllm": 1}"#).unwrap();
         assert!(Models::load(&dir).is_err(), "a bad file is an error");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // regression: policy-engine D194
+    #[test]
+    fn a_garuda_install_uses_its_own_ollama_port() {
+        let dir = tmp("garuda-ollama");
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("ollama");
+        assert_eq!(local_host_for(&bin), OLLAMA, "no Garuda: the usual Ollama");
+        std::fs::write(&bin, "").unwrap();
+        assert_eq!(local_host_for(&bin), "http://127.0.0.1:11435");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

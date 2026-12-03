@@ -35,7 +35,6 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 
 - Picking, making or importing the owner's `cast` keystore during the install and registering it with `wallet add-wallet` (f61be45d, D200). On the Mac the owner does it by hand on the wallet's first run.
 - zkAPI (Maximum privacy): the Mac offers Regular and Enhanced only; the zkAPI client ships for Linux x86_64.
-- Starting Ollama from the wallet and writing first model settings (3fb20baf).
 - The download name taken from the manifest URL instead of a redirect (1c030cfc), needed once components are hosted on GitHub releases.
 
 ## 4. First-run problems the test hit
