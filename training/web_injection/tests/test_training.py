@@ -18,6 +18,17 @@ from training.web_injection.model import LineChunkModel, pool_lines
 pytestmark = [pytest.mark.unit,           # the tests that train or export are marked integration
               pytest.mark.skipif(not (MODEL_DIR / "tokenizer.json").exists(), reason="tokenizer files not installed")]
 
+# The document model's folder (pipeline D117) holds tokenizer.json, the same file as v3.3's, but no
+# tokenizer_config.json, so its special tokens (v3.3's tokenizer_config.json) are written here.
+TOKENIZER_CONFIG = {"tokenizer_class": "TokenizersBackend", "model_max_length": 8192,
+                    "bos_token": "<bos>", "cls_token": "<bos>", "eos_token": "<eos>", "sep_token": "<eos>",
+                    "pad_token": "<pad>", "mask_token": "<mask>", "unk_token": "<unk>"}
+
+
+def _tokenizer_files(dest):
+    shutil.copy(MODEL_DIR / "tokenizer.json", dest / "tokenizer.json")
+    (dest / "tokenizer_config.json").write_text(json.dumps(TOKENIZER_CONFIG))
+
 
 def test_pool_lines_means_per_line():
     hidden = torch.arange(12, dtype=torch.float32).view(1, 4, 3)
@@ -34,8 +45,7 @@ def tiny(tmp_path_factory):
     cfg = ModernBertConfig(vocab_size=300, hidden_size=32, num_hidden_layers=2, num_attention_heads=2,
                            intermediate_size=64, max_position_embeddings=1024, pad_token_id=0)
     ModernBertModel(cfg).save_pretrained(str(d))
-    for name in ("tokenizer.json", "tokenizer_config.json"):
-        shutil.copy(MODEL_DIR / name, d / name)
+    _tokenizer_files(d)
     remap = (np.arange(256000) % 299 + 1).astype(np.int32)      # any ID -> one of the tiny table's rows
     remap[0] = 0
     np.save(d / "remap.npy", remap)
@@ -107,8 +117,7 @@ def test_model_heads_state_has_only_heads(tiny):
 
 
 def test_encoder_without_remap_uses_tokenizer_ids(tmp_path):
-    for name in ("tokenizer.json", "tokenizer_config.json"):
-        shutil.copy(MODEL_DIR / name, tmp_path / name)
+    _tokenizer_files(tmp_path)
     enc = trainer.Encoder(tmp_path, 512)
     it = enc(_rec(2, "train", False))
     assert enc.remap is None and it["input_ids"][0] == enc.tok.cls_token_id
