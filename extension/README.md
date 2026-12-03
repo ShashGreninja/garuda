@@ -16,6 +16,8 @@ side panel ──native messaging (stdio)──► wallet-host ──► engine.
 
 On Linux the host runs directly. On Windows it runs inside WSL, and Chrome starts it through `wsl.exe`. The protocol and the model settings are in [docs/policy-engine/EXTENSION-CAMEL.md](../docs/policy-engine/EXTENSION-CAMEL.md).
 
+The [user guide](../docs/policy-engine/EXTENSION-RELEASE.md) covers installing the packaged companion and loading the extension folder in Chrome.
+
 ## Setup (Linux, or Windows + WSL)
 
 You need the engine set up as for the terminal wallet. See `SETUP.md`. On Windows, run every command below inside WSL.

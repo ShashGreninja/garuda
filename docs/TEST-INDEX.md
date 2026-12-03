@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 330 | 158 | — | — | 22 | 12 | 488 |
-| rust | 452 | 14 | 2 | — | 41 | 7 | 468 |
+| python | 330 | 159 | — | — | 23 | 12 | 489 |
+| rust | 456 | 14 | 2 | — | 42 | 7 | 472 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 890 | 172 | 2 | — | 67 | 19 | 1064 |
+| js | 37 | — | — | — | 1 | — | 37 |
+| **all** | 897 | 173 | 2 | — | 69 | 19 | 1072 |
 
 ## Blocks × tiers
 
@@ -21,7 +21,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
-| [PL-CORE](#pl-core) | 77 | 3 | 2 | — | 8 | — |
+| [PL-CORE](#pl-core) | 77 | 4 | 2 | — | 9 | — |
 | [PL-PLLM](#pl-pllm) | 2 | 12 | — | — | 2 | 12 |
 | [PL-QLLM](#pl-qllm) | 18 | 12 | — | — | — | 12 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
@@ -44,8 +44,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-DAEMON](#pe-daemon) | 10 | 3 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 2 | — |
-| [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
-| [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
+| [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
+| [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
@@ -82,56 +82,57 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_planner_retries_oversized_prompt_without_losing_history_or_context | `pipeline/tests/core/test_models_config.py:70` | unit | pipeline D74 | anvil |  |
-| test_compact_catalog_keeps_every_field_doc | `pipeline/tests/core/test_models_config.py:86` | unit | pipeline D74 | anvil |  |
-| test_from_config_parses_the_stdio_example | `pipeline/tests/core/test_models_config.py:99` | unit |  | anvil |  |
-| test_key_is_not_in_repr_or_str | `pipeline/tests/core/test_models_config.py:109` | unit |  | anvil |  |
-| test_from_config_refuses | `pipeline/tests/core/test_models_config.py:128` | unit |  | anvil | 20 cases |
-| test_from_config_accepts_https_and_local_openai_servers | `pipeline/tests/core/test_models_config.py:157` | unit |  | anvil | 3 cases |
-| test_from_config_defaults_optional_parts | `pipeline/tests/core/test_models_config.py:162` | unit |  | anvil |  |
-| test_proxy_is_off_unless_the_wallet_sends_one | `pipeline/tests/core/test_models_config.py:170` | unit |  | anvil |  |
-| test_zkapi_config_rejects_tor_proxy | `pipeline/tests/core/test_models_config.py:174` | unit | pipeline D94 | anvil |  |
-| test_from_config_accepts_a_local_tor_proxy | `pipeline/tests/core/test_models_config.py:182` | unit |  | anvil | 3 cases |
-| test_from_config_refuses_any_other_proxy | `pipeline/tests/core/test_models_config.py:187` | unit |  | anvil | 7 cases |
-| test_remote_calls_go_through_the_proxy_and_local_ones_never | `pipeline/tests/core/test_models_config.py:203` | unit |  | anvil |  |
-| test_an_unreachable_proxy_names_tor | `pipeline/tests/core/test_models_config.py:219` | unit |  | anvil |  |
-| test_unreachable_loopback_endpoint_does_not_name_tor | `pipeline/tests/core/test_models_config.py:229` | unit | pipeline D94 | anvil |  |
-| test_langchain_fake_model_through_gateway | `pipeline/tests/core/test_models_config.py:244` | unit |  | anvil |  |
-| test_invalid_output_gets_one_repair_attempt | `pipeline/tests/core/test_models_config.py:250` | unit |  | anvil |  |
-| test_auto_falls_back_and_names_the_model_that_answered | `pipeline/tests/core/test_models_config.py:256` | unit |  | anvil |  |
-| test_repair_failure_then_fallback | `pipeline/tests/core/test_models_config.py:261` | unit |  | anvil |  |
-| test_off_reports_the_failure_without_trying_the_fallback | `pipeline/tests/core/test_models_config.py:267` | unit |  | anvil |  |
-| test_no_fallback_configured_raises | `pipeline/tests/core/test_models_config.py:275` | unit |  | anvil |  |
-| test_both_failing_names_both | `pipeline/tests/core/test_models_config.py:281` | unit |  | anvil |  |
-| test_ask_once_asks_every_time | `pipeline/tests/core/test_models_config.py:297` | unit |  | anvil |  |
-| test_ask_always_sticks_as_auto_for_that_role | `pipeline/tests/core/test_models_config.py:306` | unit |  | anvil |  |
-| test_ask_never_sticks_as_off | `pipeline/tests/core/test_models_config.py:314` | unit |  | anvil |  |
-| test_ask_without_anyone_to_ask_does_not_fall_back | `pipeline/tests/core/test_models_config.py:325` | unit |  | anvil |  |
-| test_remote_input_is_masked_and_output_unmasked | `pipeline/tests/core/test_models_config.py:330` | unit |  | anvil |  |
-| test_remote_without_a_masker_still_masks_pii | `pipeline/tests/core/test_models_config.py:341` | unit |  | anvil |  |
-| test_local_input_is_not_masked | `pipeline/tests/core/test_models_config.py:347` | unit |  | anvil |  |
-| test_cloud_allowed_false_keeps_the_call_off_remote_models | `pipeline/tests/core/test_models_config.py:354` | unit |  | anvil |  |
-| test_per_role_local_check | `pipeline/tests/core/test_models_config.py:361` | unit |  | anvil |  |
-| test_ollama_has_checks_one_model_and_caches | `pipeline/tests/core/test_models_config.py:373` | unit |  | anvil |  |
-| test_local_qllm_runs_with_thinking_off | `pipeline/tests/core/test_models_config.py:378` | unit | pipeline D115 | anvil | 3 cases |
-| test_ollama_thinks_reads_the_capabilities | `pipeline/tests/core/test_models_config.py:392` | unit |  | anvil | 4 cases |
-| test_ollama_thinks_is_false_when_ollama_is_down | `pipeline/tests/core/test_models_config.py:410` | unit |  | anvil |  |
-| test_ping_success | `pipeline/tests/core/test_models_config.py:424` | unit |  | anvil |  |
-| test_ping_failure_message_is_safe | `pipeline/tests/core/test_models_config.py:429` | unit |  | anvil | 3 cases |
-| test_ping_bad_json_and_missing_fallback | `pipeline/tests/core/test_models_config.py:437` | unit |  | anvil |  |
-| test_ping_sends_no_user_data_and_a_short_timeout | `pipeline/tests/core/test_models_config.py:443` | unit |  | anvil |  |
-| test_default_factory_builds_both_kinds | `pipeline/tests/core/test_models_config.py:457` | unit |  | anvil |  |
-| test_local_pllm_gets_its_context_and_a_grammar_safe_schema | `pipeline/tests/core/test_models_config.py:469` | unit | pipeline D60 | anvil |  |
-| test_extract_object | `pipeline/tests/core/test_models_config.py:488` | unit |  | anvil | 5 cases |
-| test_property_extract_object_never_raises_on_model_text | `pipeline/tests/core/test_models_config.py:504` | unit |  | anvil |  |
-| test_property_extract_object_finds_a_json_object_in_any_prose | `pipeline/tests/core/test_models_config.py:511` | unit |  | anvil |  |
-| test_extract_object_treats_too_deep_nesting_as_no_object | `pipeline/tests/core/test_models_config.py:517` | unit | pipeline I59 | anvil |  |
-| test_tracing_is_forced_off | `pipeline/tests/core/test_models_config.py:529` | unit |  | anvil |  |
-| test_from_env_cloud_opt_in_defaults_to_remote_planner_only | `pipeline/tests/core/test_models_config.py:534` | unit | pipeline D91 | anvil |  |
-| test_settings_from_env | `pipeline/tests/core/test_models_config.py:551` | unit |  | anvil |  |
-| test_from_env_without_cloud_consent_is_local_only | `pipeline/tests/core/test_models_config.py:564` | unit |  | anvil |  |
-| test_settings_validation | `pipeline/tests/core/test_models_config.py:572` | unit |  | anvil | 4 cases |
-| test_disable_tracing_respects_opt_in | `pipeline/tests/core/test_models_config.py:580` | unit |  | anvil |  |
+| test_planner_retries_oversized_prompt_without_losing_history_or_context | `pipeline/tests/core/test_models_config.py:71` | unit | pipeline D74 | anvil |  |
+| test_compact_catalog_keeps_every_field_doc | `pipeline/tests/core/test_models_config.py:87` | unit | pipeline D74 | anvil |  |
+| test_from_config_parses_the_stdio_example | `pipeline/tests/core/test_models_config.py:100` | unit |  | anvil |  |
+| test_key_is_not_in_repr_or_str | `pipeline/tests/core/test_models_config.py:110` | unit |  | anvil |  |
+| test_from_config_refuses | `pipeline/tests/core/test_models_config.py:129` | unit |  | anvil | 20 cases |
+| test_from_config_accepts_https_and_local_openai_servers | `pipeline/tests/core/test_models_config.py:158` | unit |  | anvil | 3 cases |
+| test_from_config_defaults_optional_parts | `pipeline/tests/core/test_models_config.py:163` | unit |  | anvil |  |
+| test_proxy_is_off_unless_the_wallet_sends_one | `pipeline/tests/core/test_models_config.py:171` | unit |  | anvil |  |
+| test_zkapi_config_rejects_tor_proxy | `pipeline/tests/core/test_models_config.py:175` | unit | pipeline D94 | anvil |  |
+| test_from_config_accepts_a_local_tor_proxy | `pipeline/tests/core/test_models_config.py:183` | unit |  | anvil | 3 cases |
+| test_from_config_refuses_any_other_proxy | `pipeline/tests/core/test_models_config.py:188` | unit |  | anvil | 7 cases |
+| test_remote_calls_go_through_the_proxy_and_local_ones_never | `pipeline/tests/core/test_models_config.py:204` | unit |  | anvil |  |
+| test_an_unreachable_proxy_names_tor | `pipeline/tests/core/test_models_config.py:220` | unit |  | anvil |  |
+| test_refused_socks_connection_never_resolves_the_remote_provider_locally | `pipeline/tests/core/test_models_config.py:230` | integration | D185 | anvil |  |
+| test_unreachable_loopback_endpoint_does_not_name_tor | `pipeline/tests/core/test_models_config.py:255` | unit | pipeline D94 | anvil |  |
+| test_langchain_fake_model_through_gateway | `pipeline/tests/core/test_models_config.py:270` | unit |  | anvil |  |
+| test_invalid_output_gets_one_repair_attempt | `pipeline/tests/core/test_models_config.py:276` | unit |  | anvil |  |
+| test_auto_falls_back_and_names_the_model_that_answered | `pipeline/tests/core/test_models_config.py:282` | unit |  | anvil |  |
+| test_repair_failure_then_fallback | `pipeline/tests/core/test_models_config.py:287` | unit |  | anvil |  |
+| test_off_reports_the_failure_without_trying_the_fallback | `pipeline/tests/core/test_models_config.py:293` | unit |  | anvil |  |
+| test_no_fallback_configured_raises | `pipeline/tests/core/test_models_config.py:301` | unit |  | anvil |  |
+| test_both_failing_names_both | `pipeline/tests/core/test_models_config.py:307` | unit |  | anvil |  |
+| test_ask_once_asks_every_time | `pipeline/tests/core/test_models_config.py:323` | unit |  | anvil |  |
+| test_ask_always_sticks_as_auto_for_that_role | `pipeline/tests/core/test_models_config.py:332` | unit |  | anvil |  |
+| test_ask_never_sticks_as_off | `pipeline/tests/core/test_models_config.py:340` | unit |  | anvil |  |
+| test_ask_without_anyone_to_ask_does_not_fall_back | `pipeline/tests/core/test_models_config.py:351` | unit |  | anvil |  |
+| test_remote_input_is_masked_and_output_unmasked | `pipeline/tests/core/test_models_config.py:356` | unit |  | anvil |  |
+| test_remote_without_a_masker_still_masks_pii | `pipeline/tests/core/test_models_config.py:367` | unit |  | anvil |  |
+| test_local_input_is_not_masked | `pipeline/tests/core/test_models_config.py:373` | unit |  | anvil |  |
+| test_cloud_allowed_false_keeps_the_call_off_remote_models | `pipeline/tests/core/test_models_config.py:380` | unit |  | anvil |  |
+| test_per_role_local_check | `pipeline/tests/core/test_models_config.py:387` | unit |  | anvil |  |
+| test_ollama_has_checks_one_model_and_caches | `pipeline/tests/core/test_models_config.py:399` | unit |  | anvil |  |
+| test_local_qllm_runs_with_thinking_off | `pipeline/tests/core/test_models_config.py:404` | unit | pipeline D115 | anvil | 3 cases |
+| test_ollama_thinks_reads_the_capabilities | `pipeline/tests/core/test_models_config.py:418` | unit |  | anvil | 4 cases |
+| test_ollama_thinks_is_false_when_ollama_is_down | `pipeline/tests/core/test_models_config.py:436` | unit |  | anvil |  |
+| test_ping_success | `pipeline/tests/core/test_models_config.py:450` | unit |  | anvil |  |
+| test_ping_failure_message_is_safe | `pipeline/tests/core/test_models_config.py:455` | unit |  | anvil | 3 cases |
+| test_ping_bad_json_and_missing_fallback | `pipeline/tests/core/test_models_config.py:463` | unit |  | anvil |  |
+| test_ping_sends_no_user_data_and_a_short_timeout | `pipeline/tests/core/test_models_config.py:469` | unit |  | anvil |  |
+| test_default_factory_builds_both_kinds | `pipeline/tests/core/test_models_config.py:483` | unit |  | anvil |  |
+| test_local_pllm_gets_its_context_and_a_grammar_safe_schema | `pipeline/tests/core/test_models_config.py:495` | unit | pipeline D60 | anvil |  |
+| test_extract_object | `pipeline/tests/core/test_models_config.py:514` | unit |  | anvil | 5 cases |
+| test_property_extract_object_never_raises_on_model_text | `pipeline/tests/core/test_models_config.py:530` | unit |  | anvil |  |
+| test_property_extract_object_finds_a_json_object_in_any_prose | `pipeline/tests/core/test_models_config.py:537` | unit |  | anvil |  |
+| test_extract_object_treats_too_deep_nesting_as_no_object | `pipeline/tests/core/test_models_config.py:543` | unit | pipeline I59 | anvil |  |
+| test_tracing_is_forced_off | `pipeline/tests/core/test_models_config.py:555` | unit |  | anvil |  |
+| test_from_env_cloud_opt_in_defaults_to_remote_planner_only | `pipeline/tests/core/test_models_config.py:560` | unit | pipeline D91 | anvil |  |
+| test_settings_from_env | `pipeline/tests/core/test_models_config.py:577` | unit |  | anvil |  |
+| test_from_env_without_cloud_consent_is_local_only | `pipeline/tests/core/test_models_config.py:590` | unit |  | anvil |  |
+| test_settings_validation | `pipeline/tests/core/test_models_config.py:598` | unit |  | anvil | 4 cases |
+| test_disable_tracing_respects_opt_in | `pipeline/tests/core/test_models_config.py:606` | unit |  | anvil |  |
 | test_events_carry_no_metadata | `pipeline/tests/core/test_progress.py:46` | unit |  |  |  |
 | test_gateway_emits_one_phase_per_call_including_the_repair_attempt | `pipeline/tests/core/test_progress.py:50` | unit |  |  |  |
 | test_failed_model_call_ends_its_phase_as_failed | `pipeline/tests/core/test_progress.py:58` | unit |  |  |  |
@@ -507,8 +508,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_ping_without_a_test_call_answers_not_ok | `pipeline/tests/serve/test_serve.py:258` | integration |  |  |  |
 | test_ping_and_fallback_through_the_gateway | `pipeline/tests/serve/test_serve.py:265` | integration |  |  |  |
 | test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:281` | integration |  |  |  |
-| test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:30` | integration |  |  |  |
-| test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:44` | integration |  |  |  |
+| test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:31` | integration |  |  |  |
+| test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:50` | integration |  |  |  |
 | test_a_program_turn_is_one_trace_under_the_wallets_span | `pipeline/tests/serve/test_telemetry_serve.py:27` | integration |  |  |  |
 | test_a_turn_that_fails_records_its_code | `pipeline/tests/serve/test_telemetry_serve.py:49` | integration |  |  |  |
 | test_a_chat_turn_and_a_bad_trace | `pipeline/tests/serve/test_telemetry_serve.py:59` | integration |  |  |  |
@@ -1138,32 +1139,36 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1367` | unit |  | anvil |  |
-| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1390` | unit |  | anvil |  |
-| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1472` | unit |  | anvil |  |
-| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1494` | unit |  | anvil |  |
-| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1508` | unit |  | anvil |  |
-| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1519` | unit | extension RED-TEAM finding 1 | anvil |  |
-| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1528` | unit |  | anvil |  |
-| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1545` | unit |  | anvil |  |
-| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1552` | unit |  | anvil |  |
-| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1559` | unit |  | anvil |  |
-| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1571` | unit |  | anvil |  |
-| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1604` | unit |  | anvil |  |
-| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1631` | unit |  | anvil |  |
-| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1649` | unit |  | anvil |  |
-| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1662` | unit |  | anvil |  |
-| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1680` | unit |  | anvil |  |
-| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1701` | unit |  | anvil |  |
-| fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:909` | unit | D182 |  |  |
-| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:938` | unit |  |  |  |
+| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1380` | unit |  | anvil |  |
+| settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1403` | unit |  | anvil |  |
+| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1448` | unit |  | anvil |  |
+| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1534` | unit |  | anvil |  |
+| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1556` | unit |  | anvil |  |
+| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1570` | unit |  | anvil |  |
+| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1581` | unit | extension RED-TEAM finding 1 | anvil |  |
+| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1590` | unit |  | anvil |  |
+| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1607` | unit |  | anvil |  |
+| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1614` | unit |  | anvil |  |
+| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1621` | unit |  | anvil |  |
+| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1633` | unit |  | anvil |  |
+| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1666` | unit |  | anvil |  |
+| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1693` | unit |  | anvil |  |
+| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1711` | unit |  | anvil |  |
+| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1724` | unit |  | anvil |  |
+| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1742` | unit |  | anvil |  |
+| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1763` | unit |  | anvil |  |
+| fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:929` | unit | D182 |  |  |
+| model_tor_persists_without_changing_model_roles | `policy-engine/bridge/src/camel.rs:958` | unit |  |  |  |
+| settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:978` | unit |  |  |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
-| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:453` | unit |  |  |  |
-| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:475` | unit |  |  |  |
-| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:486` | unit | D166 |  |  |
-| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:503` | unit | D168 |  |  |
-| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:539` | unit | D169 |  |  |
+| hint_never_doubles_the_period | `policy-engine/bridge/src/zk.rs:490` | unit | PR #112 |  |  |
+| quote_and_disconnect_failures_give_distinct_recovery_steps | `policy-engine/bridge/src/zk.rs:502` | unit |  |  |  |
+| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:510` | unit |  |  |  |
+| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:532` | unit |  |  |  |
+| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:543` | unit | D166 |  |  |
+| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:560` | unit | D168 |  |  |
+| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:596` | unit | D169 |  |  |
 | browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:36` | integration |  | anvil |  |
 | zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:183` | integration |  | anvil |  |
 | recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:246` | integration | D167 | anvil |  |
@@ -1174,12 +1179,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | pipeline choices send the selected record index | `extension/tests/approve.test.js:14` | unit |  | node |  |
 | pipeline choice can be cancelled | `extension/tests/approve.test.js:20` | unit |  | node |  |
-| the card shows the resolved payee, amount and warnings | `extension/tests/approve.test.js:38` | unit |  | node |  |
-| approve without a password sends nothing | `extension/tests/approve.test.js:50` | unit |  | node |  |
-| approve sends the password as the answer to the open prompt, then clears the field | `extension/tests/approve.test.js:57` | unit |  | node |  |
-| decline sends a cancel | `extension/tests/approve.test.js:66` | unit |  | node |  |
-| an unknown prompt kind can only be declined | `extension/tests/approve.test.js:72` | unit |  | node |  |
-| a new policy password needs 4 characters and a matching repeat | `extension/tests/approve.test.js:78` | unit |  | node |  |
+| confirmation opens with focus on No | `extension/tests/approve.test.js:38` | unit |  | node |  |
+| the card shows the resolved payee, amount and warnings | `extension/tests/approve.test.js:52` | unit |  | node |  |
+| approve without a password sends nothing | `extension/tests/approve.test.js:64` | unit |  | node |  |
+| approve sends the password as the answer to the open prompt, then clears the field | `extension/tests/approve.test.js:71` | unit |  | node |  |
+| decline sends a cancel | `extension/tests/approve.test.js:80` | unit |  | node |  |
+| an unknown prompt kind can only be declined | `extension/tests/approve.test.js:86` | unit |  | node |  |
+| a new policy password needs 4 characters and a matching repeat | `extension/tests/approve.test.js:92` | unit |  | node |  |
 | hideUrls keeps only scheme and host of a URL (D125) | `extension/tests/background.test.js:33` | unit |  | node |  |
 | cleanTitle collapses whitespace and caps the length | `extension/tests/background.test.js:40` | unit |  | node |  |
 | trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:47` | unit |  | node |  |
@@ -1205,7 +1211,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:111` | unit | D184 | node |  |
 | insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:133` | unit |  | node |  |
 | meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:143` | unit |  | node |  |
-| zkAPI controls have their own tab | `extension/tests/menu.test.js:6` | unit |  | node |  |
+| chain and payment preferences show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
+| model Tor uses host settings and restores the saved value on failure | `extension/tests/menu.test.js:32` | unit |  | node |  |
+| zkAPI controls have their own tab | `extension/tests/menu.test.js:61` | unit |  | node |  |
 
 ### FE-AGENT
 
@@ -1361,13 +1369,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1151`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1186`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
 | D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:891`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1201`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2909`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1568`) |
-| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:486`) |
+| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:543`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
-| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:503`) |
-| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:539`) |
-| D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:909`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
+| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:560`) |
+| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:596`) |
+| D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:929`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
 | D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7647`) |
+| D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1313`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:3990`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3373`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3403`) |
 | D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:697`) |
@@ -1379,22 +1388,22 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:519`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
-| PR #112 | sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1152`) |
-| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1519`) |
+| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1152`) |
+| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1581`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
-| pipeline D115 | test_local_qllm_runs_with_thinking_off (`pipeline/tests/core/test_models_config.py:378`) |
+| pipeline D115 | test_local_qllm_runs_with_thinking_off (`pipeline/tests/core/test_models_config.py:404`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:107`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
-| pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:469`) |
+| pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
 | pipeline D62 | test_a_fetch_only_message_is_taught_as_chat (`pipeline/tests/test_planner_prompt.py:9`)<br>test_web_pages_are_no_longer_listed_as_something_to_refuse (`pipeline/tests/test_planner_prompt.py:15`) |
 | pipeline D63 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline D65 | test_config_is_retired_for_directory (`pipeline/tests/catalog/test_contract.py:143`)<br>test_a_key_in_a_typed_url_is_dropped_before_the_fetch_and_points_to_rpc_add (`pipeline/tests/flows/test_web_and_paste.py:120`) |
 | pipeline D73 | test_fetch_connects_to_checked_address_with_original_tls_hostname (`pipeline/tests/web/test_urls_and_fetch.py:93`)<br>test_fetch_rejects_compressed_body_before_reading_it (`pipeline/tests/web/test_urls_and_fetch.py:104`) |
-| pipeline D74 | test_planner_retries_oversized_prompt_without_losing_history_or_context (`pipeline/tests/core/test_models_config.py:70`)<br>test_compact_catalog_keeps_every_field_doc (`pipeline/tests/core/test_models_config.py:86`) |
-| pipeline D91 | test_from_env_cloud_opt_in_defaults_to_remote_planner_only (`pipeline/tests/core/test_models_config.py:534`) |
-| pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:229`) |
+| pipeline D74 | test_planner_retries_oversized_prompt_without_losing_history_or_context (`pipeline/tests/core/test_models_config.py:71`)<br>test_compact_catalog_keeps_every_field_doc (`pipeline/tests/core/test_models_config.py:87`) |
+| pipeline D91 | test_from_env_cloud_opt_in_defaults_to_remote_planner_only (`pipeline/tests/core/test_models_config.py:560`) |
+| pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:175`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:255`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
-| pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
+| pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1064`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 | policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`) |

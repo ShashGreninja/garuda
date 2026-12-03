@@ -1343,3 +1343,9 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merge
   - App Sandbox and entitlements: they're for signed `.app` bundles, not a command-line child.
   - `sandbox-exec` as a separate process: it's another binary to trust, and `sandbox_init` is the call it makes anyway.
   - Merging Garuda into this branch to share one codebase: the user chose a separate copy.
+
+### D196. Load the private extension build unpacked (`MVP-final-extension`) (2026-12-02)
+
+Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
+
+Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
