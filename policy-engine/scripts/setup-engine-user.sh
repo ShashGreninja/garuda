@@ -117,9 +117,12 @@ install_pipeline() {
   fi
   "$UV" pip install --python "$py" -e "$app"
   if $PACKAGED_BROWSERS; then
+    # Replace, not merge: an upgrade must not keep the old browser revision or model files.
+    rm -rf "$PIPELINE/browsers"
     install -d -o root -g root -m 0755 "$PIPELINE/browsers"
     cp -a "$REPO/browsers/." "$PIPELINE/browsers/"
     if [[ -d $REPO/classifier ]]; then
+      rm -rf "$PIPELINE/models"
       install -d -o root -g root -m 0755 "$PIPELINE/models"
       cp -a "$REPO/classifier/." "$PIPELINE/models/"
     fi
@@ -186,7 +189,8 @@ fi
 
 systemctl daemon-reload
 systemctl enable policy-engine.service
-systemctl restart policy-engine.service
+# Only a packaged upgrade restarts a running engine; other reruns leave open approvals alone.
+if $PACKAGED_BROWSERS; then systemctl restart policy-engine.service; else systemctl start policy-engine.service; fi
 
 if [[ $MODE == setgid ]]; then
   STEP1="Log out of every session, or reboot. Sessions started before this keep the $GROUP

@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 234 | 141 | — | — | 20 | 10 | 375 |
-| rust | 419 | 10 | 2 | — | 37 | 7 | 431 |
+| rust | 420 | 10 | 2 | — | 37 | 7 | 432 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 37 | — | — | — | 1 | — | 37 |
-| **all** | 742 | 151 | 2 | — | 58 | 17 | 895 |
+| **all** | 743 | 151 | 2 | — | 58 | 17 | 896 |
 
 ## Blocks × tiers
 
@@ -43,7 +43,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-DAEMON](#pe-daemon) | 10 | 2 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 143 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 4 | 1 | 2 | — | — | — |
-| [FE-BRIDGE](#fe-bridge) | 29 | 3 | — | — | 6 | — |
+| [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
@@ -993,35 +993,36 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1353` | unit |  | anvil |  |
-| settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1376` | unit |  | anvil |  |
-| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1421` | unit |  | anvil |  |
-| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1507` | unit |  | anvil |  |
-| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1529` | unit |  | anvil |  |
-| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1543` | unit |  | anvil |  |
-| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1554` | unit | extension RED-TEAM finding 1 | anvil |  |
-| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1563` | unit |  | anvil |  |
-| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1580` | unit |  | anvil |  |
-| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1587` | unit |  | anvil |  |
-| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1594` | unit |  | anvil |  |
-| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1606` | unit |  | anvil |  |
-| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1639` | unit |  | anvil |  |
-| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1666` | unit |  | anvil |  |
-| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1684` | unit |  | anvil |  |
-| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1697` | unit |  | anvil |  |
-| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1715` | unit |  | anvil |  |
-| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1736` | unit |  | anvil |  |
+| legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1354` | unit |  | anvil |  |
+| settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1377` | unit |  | anvil |  |
+| admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1422` | unit |  | anvil |  |
+| payee_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1508` | unit |  | anvil |  |
+| ids | `policy-engine/bridge/src/bin/wallet-host.rs:1530` | unit |  | anvil |  |
+| browser_reads_are_a_short_list | `policy-engine/bridge/src/bin/wallet-host.rs:1544` | unit |  | anvil |  |
+| prompts_only_for_the_open_submit | `policy-engine/bridge/src/bin/wallet-host.rs:1555` | unit | extension RED-TEAM finding 1 | anvil |  |
+| stamp_overrides_time_and_meta | `policy-engine/bridge/src/bin/wallet-host.rs:1564` | unit |  | anvil |  |
+| stamp_refuses_what_is_not_a_request | `policy-engine/bridge/src/bin/wallet-host.rs:1581` | unit |  | anvil |  |
+| stamp_clips_the_prompt | `policy-engine/bridge/src/bin/wallet-host.rs:1588` | unit |  | anvil |  |
+| reads_are_built_from_a_fixed_shape | `policy-engine/bridge/src/bin/wallet-host.rs:1595` | unit |  | anvil |  |
+| actions_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1607` | unit |  | anvil |  |
+| attachments_follow_the_engine_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1640` | unit |  | anvil |  |
+| history_is_a_few_plain_turns | `policy-engine/bridge/src/bin/wallet-host.rs:1667` | unit |  | anvil |  |
+| the_chosen_wallet_follows_the_name_rules | `policy-engine/bridge/src/bin/wallet-host.rs:1685` | unit |  | anvil |  |
+| condition_reads_are_fixed_shapes | `policy-engine/bridge/src/bin/wallet-host.rs:1698` | unit |  | anvil |  |
+| a_condition_sees_one_value_only | `policy-engine/bridge/src/bin/wallet-host.rs:1716` | unit |  | anvil |  |
+| wipe_clears_the_secret | `policy-engine/bridge/src/bin/wallet-host.rs:1737` | unit |  | anvil |  |
 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor | `policy-engine/bridge/src/camel.rs:867` | unit | D182 |  |  |
 | model_tor_persists_without_changing_model_roles | `policy-engine/bridge/src/camel.rs:896` | unit |  |  |  |
 | settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:916` | unit |  |  |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
-| quote_and_disconnect_failures_give_distinct_recovery_steps | `policy-engine/bridge/src/zk.rs:470` | unit |  |  |  |
-| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:478` | unit |  |  |  |
-| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:500` | unit |  |  |  |
-| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:511` | unit | D166 |  |  |
-| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:528` | unit | D168 |  |  |
-| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:555` | unit | D169 |  |  |
+| hint_never_doubles_the_period | `policy-engine/bridge/src/zk.rs:489` | unit |  |  |  |
+| quote_and_disconnect_failures_give_distinct_recovery_steps | `policy-engine/bridge/src/zk.rs:501` | unit |  |  |  |
+| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:509` | unit |  |  |  |
+| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:531` | unit |  |  |  |
+| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:542` | unit | D166 |  |  |
+| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:559` | unit | D168 |  |  |
+| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:586` | unit | D169 |  |  |
 | browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:36` | integration |  | anvil |  |
 | zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:183` | integration |  | anvil |  |
 | recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:246` | integration | D167 | anvil |  |
@@ -1155,10 +1156,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1149`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1184`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
 | D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:698`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1199`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2833`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1565`) |
-| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:511`) |
+| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:542`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
-| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:528`) |
-| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:555`) |
+| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:559`) |
+| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:586`) |
 | D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:867`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
 | D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7422`) |
@@ -1173,7 +1174,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:518`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:366`) |
-| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1554`) |
+| extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1555`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:107`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:458`) |

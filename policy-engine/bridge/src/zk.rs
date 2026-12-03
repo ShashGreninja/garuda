@@ -179,7 +179,7 @@ pub fn status() -> String {
             phase(&withdrawal),
             returned
                 .as_ref()
-                .map(&phase)
+                .map(phase)
                 .unwrap_or_else(|| "unknown".into()),
             address,
             public_balance,
@@ -195,7 +195,13 @@ pub fn status() -> String {
     })();
     format!(
         "{components}\n{}",
-        info.unwrap_or_else(|e| format!("Unavailable: {e}. Open setup for a new profile or start the configured client, then check again."))
+        info.unwrap_or_else(|e| format!(
+            "Unavailable: {}",
+            hint(
+                e,
+                "Open setup for a new profile or start the configured client, then check again."
+            )
+        ))
     )
 }
 
@@ -210,7 +216,7 @@ impl Move {
     pub fn prepare(m: &Value) -> Result<Self> {
         let (paths, admin) = profile()?;
         UdsAdminReadiness.check(&paths).map_err(|err| {
-            anyhow::anyhow!("{err}. Start the configured client or keep the setup terminal open, then request a new quote.")
+            anyhow::anyhow!(hint(err, "Start the configured client or keep the setup terminal open, then request a new quote."))
         })?;
         let amount = m["amount"].as_str().unwrap_or("").trim();
         let mut topup = None;
@@ -436,8 +442,9 @@ impl Move {
                 .admin
                 .post(route, &body)
                 .and_then(|v| self.admin.state(v))
-                .map_err(|error| format!(
-                    "{error}. Check zkAPI status before retrying. If the operation is still pending after reconnecting, open the recovery menu."
+                .map_err(|error| hint(
+                    error,
+                    "Check zkAPI status before retrying. If the operation is still pending after reconnecting, open the recovery menu.",
                 ))?;
         };
         if let Some(total) = self.topup_total {
@@ -455,17 +462,41 @@ impl Move {
 fn approval_error(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
     if lower.contains("quote") && (lower.contains("expired") || lower.contains("changed")) {
-        format!("{error}. Request a fresh quote in the zkAPI tab and approve it again.")
+        hint(
+            error,
+            "Request a fresh quote in the zkAPI tab and approve it again.",
+        )
     } else {
-        format!(
-            "{error}. Check zkAPI status before retrying. If an operation was recorded, use the recovery menu to resume it."
+        hint(
+            error,
+            "Check zkAPI status before retrying. If an operation was recorded, use the recovery menu to resume it.",
         )
     }
+}
+
+/// An error followed by what to do next, without a doubled period when the error ends in one.
+fn hint(error: impl std::fmt::Display, next: &str) -> String {
+    format!(
+        "{}. {next}",
+        error.to_string().trim_end().trim_end_matches('.')
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hint_never_doubles_the_period() {
+        assert_eq!(
+            hint("client disconnected.", "Retry."),
+            "client disconnected. Retry."
+        );
+        assert_eq!(
+            hint("client disconnected", "Retry."),
+            "client disconnected. Retry."
+        );
+    }
+
     #[test]
     fn quote_and_disconnect_failures_give_distinct_recovery_steps() {
         assert!(approval_error("fee quote changed or expired").contains("approve it again"));

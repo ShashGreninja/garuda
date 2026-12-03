@@ -21,7 +21,8 @@ case ${1:-} in
   uninstall)
     [[ $EUID != 0 ]] || { echo "Run as your Ubuntu login user. The installer invokes sudo." >&2; exit 1; }
     [[ -f $marker ]] || { echo "No packaged companion installed." >&2; exit 1; }
-    if [[ -n ${WSL_DISTRO_NAME:-} ]]; then
+    # Same check as install.sh, so uninstall removes whichever registration install made.
+    if grep -qi microsoft /proc/version 2>/dev/null && command -v powershell.exe >/dev/null; then
       ps1=$(wslpath -w "$here/extension/native-host/install.ps1")
       powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ps1" -Uninstall
     else

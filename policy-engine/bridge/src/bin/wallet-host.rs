@@ -357,8 +357,9 @@ fn eth_text(s: &str) -> bool {
 /// names an action and its fields, the host builds the op. Every op here is one the engine itself
 /// answers with the policy password or an approval card (or, for `rpc_use`, one that only picks an
 /// already-added provider), so a button can never act without the user's say-so in the approval
-/// window. The ops that would run with no prompt at all (watchdog, rpc_remove, tag_remove) are held
-/// by the host until the user confirms them there (`confirm_text`).
+/// window. The ops that would run with no prompt at all (watchdog, tag_remove) are held by the host
+/// until the user confirms them there (`confirm_text`). rpc_remove is not held: the engine's
+/// `network` intent asks the user itself.
 /// `Ok(None)` means the action isn't an admin one.
 ///
 /// Tier 2 ops (`confirm_text` is `Some`) have no engine prompt, so the host holds them until the
