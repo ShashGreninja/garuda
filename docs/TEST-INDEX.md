@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 371 | 159 | — | — | 55 | 12 | 530 |
-| rust | 486 | 22 | 2 | — | 62 | 7 | 510 |
+| rust | 470 | 22 | 2 | — | 60 | 7 | 494 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 40 | — | — | — | 4 | — | 40 |
-| **all** | 971 | 181 | 2 | — | 124 | 19 | 1154 |
+| js | 52 | — | — | — | 4 | — | 52 |
+| **all** | 967 | 181 | 2 | — | 122 | 19 | 1150 |
 
 ## Blocks × tiers
 
@@ -41,15 +41,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-HIST](#pe-hist) | 42 | 4 | — | — | 10 | — |
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
-| [PE-DAEMON](#pe-daemon) | 19 | 3 | 2 | — | 5 | 1 |
+| [PE-DAEMON](#pe-daemon) | 12 | 3 | 2 | — | 4 | 1 |
 | [FE-WALLET](#fe-wallet) | 146 | — | 2 | — | 5 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 7 | 3 | 2 | — | 3 | — |
 | [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
-| [FE-EXT](#fe-ext) | 40 | — | — | — | 4 | — |
+| [FE-EXT](#fe-ext) | 52 | — | — | — | 4 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
-| [(none)](#(none)) | 9 | 1 | — | — | 1 | — |
+| [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
 
@@ -1017,13 +1017,6 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an_agents_request_is_named_from_its_meta | `policy-engine/engine/src/daemon/mod.rs:1825` | unit | D201 |  |  |
 | a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset | `policy-engine/engine/src/daemon/pay.rs:1190` | unit | D205 | anvil |  |
 | the_card_adds_up | `policy-engine/engine/src/daemon/pay.rs:1215` | unit |  | anvil |  |
-| a_new_keystore_unlocks_with_its_password_only | `policy-engine/engine/src/daemon/sign 2.rs:512` | unit |  | anvil, cast |  |
-| signs_and_checks | `policy-engine/engine/src/daemon/sign 2.rs:544` | unit |  | anvil, cast |  |
-| many_keys_and_nonces_sign_canonically | `policy-engine/engine/src/daemon/sign 2.rs:562` | unit |  | anvil, cast |  |
-| decrypts_a_foundry_keystore | `policy-engine/engine/src/daemon/sign 2.rs:581` | unit |  | anvil, cast |  |
-| a_speed_up_changes_only_the_fees | `policy-engine/engine/src/daemon/sign 2.rs:612` | unit |  | anvil, cast |  |
-| a_set_code_transaction_signs_checks_and_reprices | `policy-engine/engine/src/daemon/sign 2.rs:635` | unit |  | anvil, cast |  |
-| scrypt_memory_is_bounded_before_it_runs | `policy-engine/engine/src/daemon/sign 2.rs:697` | unit | D90 BUG-01 | anvil, cast |  |
 | a_link_beats_the_suggestion_and_only_an_approved_card_writes | `policy-engine/engine/src/daemon/tags.rs:130` | unit |  |  |  |
 | remote_urls_go_through_tor_and_loopback_stays_direct | `policy-engine/engine/src/daemon/tor.rs:113` | unit |  | cast |  |
 | the_proxy_address_is_loopback_only | `policy-engine/engine/src/daemon/tor.rs:130` | unit |  | cast |  |
@@ -1262,12 +1255,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:47` | unit |  | node |  |
 | only the approval window answers, and only the open prompt | `extension/tests/background.test.js:61` | unit |  | node |  |
 | no answer is sent when no prompt is open | `extension/tests/background.test.js:74` | unit |  | node |  |
-| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:80` | unit |  | node |  |
-| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:87` | unit |  | node |  |
-| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:96` | unit |  | node |  |
-| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:106` | unit |  | node |  |
-| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:114` | unit |  | node |  |
-| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:125` | unit |  | node |  |
+| approval popup stays beside the side panel and fits small displays | `extension/tests/background.test.js:80` | unit |  | node |  |
+| repeated Review clicks share a pending approval popup | `extension/tests/background.test.js:95` | unit |  | node |  |
+| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:111` | unit |  | node |  |
+| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:118` | unit |  | node |  |
+| a connected engine without Chain Tor support gets no privacy writes | `extension/tests/background.test.js:129` | unit |  | node |  |
+| privacy changes preserve routing when Chain Tor approval is declined | `extension/tests/background.test.js:146` | unit |  | node |  |
+| a partial privacy change is saved for retry and Maximum routes chat to zkAPI | `extension/tests/background.test.js:166` | unit |  | node |  |
+| applied Enhanced and Regular use the configured models even with a legacy zkAPI choice | `extension/tests/background.test.js:198` | unit |  | node |  |
+| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:215` | unit |  | node |  |
+| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:225` | unit |  | node |  |
+| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:233` | unit |  | node |  |
+| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:244` | unit |  | node |  |
 | no script writes HTML: every value is drawn as text | `extension/tests/cards.test.js:13` | unit |  | node |  |
 | markup in a value stays literal text | `extension/tests/cards.test.js:24` | unit |  | node |  |
 | orDash and short | `extension/tests/cards.test.js:31` | unit |  | node |  |
@@ -1279,14 +1278,20 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | nice turns field names into labels | `extension/tests/cards.test.js:86` | unit |  | node |  |
 | a payment result says Sent only when every payment was sent | `extension/tests/cards.test.js:93` | unit |  | node |  |
 | errorCard is a refusal and shows the code | `extension/tests/cards.test.js:101` | unit |  | node |  |
-| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:111` | unit | D184 | node |  |
-| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:133` | unit |  | node |  |
-| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:143` | unit |  | node |  |
-| a prompt that looks like it holds a secret is never kept in the history | `extension/tests/cards.test.js:151` | unit | pipeline D123 | node |  |
-| the caps card shows each wallet's own limit beside the payees' caps | `extension/tests/cards.test.js:166` | unit | D205 | node |  |
-| chain and payment preferences show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
-| model Tor uses host settings and restores the saved value on failure | `extension/tests/menu.test.js:32` | unit |  | node |  |
-| zkAPI controls have their own tab | `extension/tests/menu.test.js:61` | unit |  | node |  |
+| refused local Anvil connections explain how to recover | `extension/tests/cards.test.js:110` | unit |  | node |  |
+| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:118` | unit | D184 | node |  |
+| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:140` | unit |  | node |  |
+| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:150` | unit |  | node |  |
+| a prompt that looks like it holds a secret is never kept in the history | `extension/tests/cards.test.js:158` | unit | pipeline D123 | node |  |
+| the caps card shows each wallet's own limit beside the payees' caps | `extension/tests/cards.test.js:173` | unit | D205 | node |  |
+| payment defaults show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
+| settings show model preferences and fallback, with onboarding in its own disclosure | `extension/tests/menu.test.js:48` | unit |  | node |  |
+| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:64` | unit |  | node |  |
+| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:93` | unit |  | node |  |
+| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:102` | unit |  | node |  |
+| onboarding resumes on the review step and preserves an existing composer draft | `extension/tests/menu.test.js:143` | unit |  | node |  |
+| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:168` | unit |  | node |  |
+| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:177` | unit |  | node |  |
 
 ### FE-AGENT
 
@@ -1425,15 +1430,6 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| usdt_is_pinned_on_sepolia_and_anvil_only | `policy-engine/engine/src/cast 2.rs:832` | unit |  | anvil |  |
-| only_test_nets_are_reachable | `policy-engine/engine/src/cast 2.rs:848` | unit |  | anvil |  |
-| rpc_urls_are_http_and_never_echoed | `policy-engine/engine/src/cast 2.rs:880` | unit |  | anvil |  |
-| payment_gas_ceiling | `policy-engine/engine/src/cast 2.rs:891` | unit | D149, D154 | anvil |  |
-| scrub_hides_the_key_in_any_form | `policy-engine/engine/src/cast 2.rs:909` | unit |  | anvil |  |
-| redact_drops_keys | `policy-engine/engine/src/cast 2.rs:921` | unit |  | anvil |  |
-| quantities_parse_as_hex_or_decimal | `policy-engine/engine/src/cast 2.rs:934` | unit |  | anvil |  |
-| receipts_keep_reverts_apart_from_failures | `policy-engine/engine/src/cast 2.rs:942` | unit |  | anvil |  |
-| error_envelopes_are_unwrapped | `policy-engine/engine/src/cast 2.rs:975` | unit |  | anvil |  |
 | authorize_asks_the_policy_password_and_nothing_else | `policy-engine/engine/tests/authorize.rs:108` | integration |  | anvil |  |
 
 ## Regression ledger
@@ -1446,10 +1442,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D107 BUG-04 | sql_never_returns_derived_meta (`policy-engine/engine/src/query.rs:1106`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
 | D139 | re_sends_stop_at_the_speed_ceiling (`policy-engine/engine/src/daemon/autopay.rs:1158`) |
 | D148 | an_eip7708_log_is_the_same_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1230`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2912`)<br>a_time_column_compared_with_text_is_read_as_unix_seconds (`policy-engine/proto/src/sql.rs:381`)<br>the_last_n_sum_is_found_and_rewritten (`policy-engine/proto/src/sql.rs:432`) |
-| D149 | payment_gas_ceiling (`policy-engine/engine/src/cast 2.rs:891`)<br>payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1025`) |
+| D149 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1025`) |
 | D150 | an_empty_page_with_a_cursor_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1085`)<br>the_fallback_page_is_more_and_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1117`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2912`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`) |
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1151`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1186`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
-| D154 | payment_gas_ceiling (`policy-engine/engine/src/cast 2.rs:891`)<br>payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1025`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1201`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
+| D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1025`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1201`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1568`) |
 | D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:543`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
@@ -1457,19 +1453,19 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:596`) |
 | D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:929`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:640`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
-| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7735`) |
+| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:118`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7735`) |
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1313`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:4122`) |
 | D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:109`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1825`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
 | D202 | a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
 | D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1039`) |
 | D204 | a_denial_names_the_rules_that_made_it (`policy-engine/engine/src/policy.rs:301`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`)<br>only_eth_usdc_and_usdt (`policy-engine/verify/tests/proofs.rs:89`)<br>never_looser_than_the_policy_before_d204 (`policy-engine/verify/tests/proofs.rs:132`) |
-| D205 | the caps card shows each wallet's own limit beside the payees' caps (`extension/tests/cards.test.js:166`)<br>test_a_wallet_limit_is_released_with_its_amounts_grounded (`pipeline/tests/gate/test_release.py:634`)<br>a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password (`policy-engine/engine/src/config.rs:405`)<br>a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset (`policy-engine/engine/src/daemon/pay.rs:1190`)<br>a_wallet_limit_counts_every_payee_and_the_password_overrides_it (`policy-engine/engine/src/policy.rs:328`)<br>a_wallets_week_counts_its_own_payments_and_those_from_before_d205 (`policy-engine/engine/src/store.rs:718`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`) |
+| D205 | the caps card shows each wallet's own limit beside the payees' caps (`extension/tests/cards.test.js:173`)<br>test_a_wallet_limit_is_released_with_its_amounts_grounded (`pipeline/tests/gate/test_release.py:634`)<br>a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password (`policy-engine/engine/src/config.rs:405`)<br>a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset (`policy-engine/engine/src/daemon/pay.rs:1190`)<br>a_wallet_limit_counts_every_payee_and_the_password_overrides_it (`policy-engine/engine/src/policy.rs:328`)<br>a_wallets_week_counts_its_own_payments_and_those_from_before_d205 (`policy-engine/engine/src/store.rs:718`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`) |
 | D206 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>the_rule_for_unsaved_payees (`policy-engine/engine/src/policy.rs:371`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`) |
 | D207 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>a_new_payee_inside_the_cool_off_needs_the_password (`policy-engine/engine/src/policy.rs:395`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`) |
 | D208 | no_request_makes_any_rule_error (`policy-engine/verify/tests/proofs.rs:39`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3504`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3534`) |
-| D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign 2.rs:697`)<br>scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:731`) |
+| D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:731`) |
 | D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1163`) |
 | D90 BUG-04 | waits_grow_after_three_and_a_right_guess_resets (`policy-engine/engine/src/daemon/tries.rs:156`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
 | D90 BUG-06 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
@@ -1490,7 +1486,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D119 | test_a_token_or_dollars_in_an_earlier_message_dont_stop_an_eth_payment (`pipeline/tests/gate/test_release.py:415`)<br>test_an_amount_typed_only_as_a_token_or_dollars_is_never_paid_in_eth (`pipeline/tests/gate/test_release.py:425`)<br>test_a_token_named_in_this_message_must_still_be_paid_as_that_token (`pipeline/tests/gate/test_release.py:434`)<br>test_the_same_number_typed_bare_too_is_grounded_for_eth (`pipeline/tests/gate/test_release.py:444`)<br>test_a_recurring_payment_typed_in_a_token_is_not_set_up_in_eth (`pipeline/tests/gate/test_release.py:451`) |
 | pipeline D121 | test_stablecoin_chat_cannot_claim_unsupported_features (`pipeline/tests/flows/test_turns.py:48`)<br>test_payment_support_comes_from_the_engines_assets (`pipeline/tests/test_planner_prompt.py:20`) |
 | pipeline D122 | test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth (`pipeline/tests/gate/test_release.py:548`)<br>test_units_still_ground_what_they_mean (`pipeline/tests/gate/test_release.py:557`)<br>test_a_cap_typed_in_eth_is_confirmed_for_the_token_caps_not_refused (`pipeline/tests/gate/test_release.py:567`)<br>test_a_payee_the_user_negated_is_asked_about (`pipeline/tests/gate/test_release.py:579`)<br>test_a_payee_named_without_a_negation_is_not_asked_about (`pipeline/tests/gate/test_release.py:591`) |
-| pipeline D123 | a prompt that looks like it holds a secret is never kept in the history (`extension/tests/cards.test.js:151`)<br>test_a_mandate_number_typed_as_a_reference_is_grounded (`pipeline/tests/gate/test_release.py:600`)<br>test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate (`pipeline/tests/gate/test_release.py:607`)<br>test_a_request_number_needs_a_reference_or_a_label (`pipeline/tests/gate/test_release.py:615`)<br>test_typed_values_are_whole_words (`pipeline/tests/gate/test_release.py:624`) |
+| pipeline D123 | a prompt that looks like it holds a secret is never kept in the history (`extension/tests/cards.test.js:158`)<br>test_a_mandate_number_typed_as_a_reference_is_grounded (`pipeline/tests/gate/test_release.py:600`)<br>test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate (`pipeline/tests/gate/test_release.py:607`)<br>test_a_request_number_needs_a_reference_or_a_label (`pipeline/tests/gate/test_release.py:615`)<br>test_typed_values_are_whole_words (`pipeline/tests/gate/test_release.py:624`) |
 | pipeline D124 | test_flowtrace_masks_a_bare_key_and_cuts_urls_to_their_host (`pipeline/tests/core/test_log_redaction.py:18`)<br>test_flowtrace_redacts_key_shaped_values_under_any_name (`pipeline/tests/core/test_log_redaction.py:28`)<br>test_scrub_urls (`pipeline/tests/core/test_log_redaction.py:33`)<br>test_a_logged_traceback_is_redacted_too (`pipeline/tests/core/test_log_redaction.py:53`)<br>test_stderr_writes_are_redacted_and_trace_lines_pass (`pipeline/tests/core/test_log_redaction.py:65`)<br>test_setup_guards_stderr_once (`pipeline/tests/core/test_log_redaction.py:78`) |
 | pipeline D125 | test_the_sandbox_is_asked_for_first (`pipeline/tests/web/test_browser_launch.py:26`)<br>test_without_a_usable_sandbox_it_falls_back_and_says_so (`pipeline/tests/web/test_browser_launch.py:32`)<br>test_a_missing_browser_is_not_retried (`pipeline/tests/web/test_browser_launch.py:39`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |

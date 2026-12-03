@@ -1,8 +1,8 @@
 //! tier: integration
 //! blocks: PE-SEND
 //!
-//! A `cast` earlier on PATH can't change what the daemon signs (policy-engine D200, pentest
-//! F-SIGN-1). Before D200 the unsigned transaction came from `cast mktx --raw-unsigned`, and
+//! A `cast` earlier on PATH can't change what the daemon signs (policy-engine D209, pentest
+//! F-SIGN-1). Before D209 the unsigned transaction came from `cast mktx --raw-unsigned`, and
 //! `sign::check` compared the signed bytes with cast's own: a fake `cast` in `~/.foundry/bin`
 //! (writable by any process the user runs) sent the payment to a stranger, or to chain ID 1,
 //! behind a correct card. Its own test binary, because it points PATH at the fake for the

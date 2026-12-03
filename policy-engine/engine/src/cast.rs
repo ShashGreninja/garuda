@@ -645,7 +645,7 @@ pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
 /// An unsigned EIP-1559 call with raw calldata, or a contract creation when `to` is `None`
 /// (`data` is then the init code): every transaction the daemon signs that isn't a type 4.
 ///
-/// Built in-process, not by `cast mktx` (D200): the daemon signs these bytes after the card, and
+/// Built in-process, not by `cast mktx` (D209): the daemon signs these bytes after the card, and
 /// `sign::check` compares the signed transaction with them, so a `cast` earlier on PATH (any
 /// process the user runs can put one in `~/.foundry/bin`) could otherwise change the payee, the
 /// amount or the chain behind a correct card. The chain ID is the pinned network's, never the
@@ -809,7 +809,7 @@ mod tests {
         }
     }
 
-    /// D200: what the daemon signs is built in-process from the engine's own fields, with the
+    /// D209: what the daemon signs is built in-process from the engine's own fields, with the
     /// pinned chain ID, so no `cast` (a fake one on PATH included) chooses these bytes. A node
     /// that can't be reached doesn't matter: nothing is asked of it.
     // regression: F-SIGN-1
@@ -851,7 +851,7 @@ mod tests {
         assert!(err.to_string().contains("above the max fee"), "{err}");
     }
 
-    /// D200: the in-process bytes equal real `cast mktx --raw-unsigned` for a transfer, a call
+    /// D209: the in-process bytes equal real `cast mktx --raw-unsigned` for a transfer, a call
     /// with calldata, a contract creation and zero values. Skipped without Foundry, unless
     /// `TEST_REQUIRE_TOOLS=1` (CI).
     #[test]
