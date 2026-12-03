@@ -71,7 +71,7 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 	}
 
 	fmt.Fprint(out, "\n"+sTitle.Render("zkAPI setup")+"\n"+
-		"Enhanced privacy pays for remote models through zkAPI. Which network?\n"+
+		"Maximum privacy pays for remote models through zkAPI. Which network?\n"+
 		"  1. Sepolia: test ETH, free from a faucet\n"+
 		"  2. Mainnet: real ETH\n")
 	n, ok := ask("Choose 1 or 2 [1]: ", "1", oneOf("1", "2"))
