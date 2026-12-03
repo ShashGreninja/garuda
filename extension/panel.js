@@ -4,6 +4,7 @@
 const thread = $("thread");
 const scroller = $("scroller");
 const ta = $("ask");
+const themeMedia = matchMedia("(prefers-color-scheme: dark)");
 let link = null;
 let state = { conn: "connecting", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let eventCount = 0;
@@ -29,6 +30,7 @@ function connectWorker() {
             state = m.state;
             sess = m.sessions;
             renderAll(m.events);
+            reportPanelBounds();
         } else if (m.k === "state") {
             state = m.state;
             renderState();
@@ -60,9 +62,26 @@ function connectWorker() {
     });
 }
 
+async function reportPanelBounds() {
+    const connection = link;
+    if (!connection) return;
+    try {
+        const { id } = await chrome.windows.getCurrent();
+        if (link !== connection) return;
+        connection.postMessage({
+            t: "panel_bounds", windowId: id, panelWidth: innerWidth,
+            work: { left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight },
+        });
+    } catch { /* The worker can position the popup from the browser window alone. */ }
+}
+
+window.addEventListener("resize", reportPanelBounds);
+window.addEventListener("focus", reportPanelBounds);
+
 function say(text, files, segments) {
     if (!link) return;
     if (!routingPrefsLoaded) return toastMsg("Waiting for saved inference settings. Reopen the panel if settings failed to load.");
+    if (state.privacy?.blocked) return toastMsg("Finish applying a privacy mode before sending a message.");
     const m = { t: "user_text", text, n: ++sayN };
     m.safety = extensionPrefs.safety || "medium";
     if (extensionPrefs.zkapi === true) m.t = "zk_turn";
@@ -138,15 +157,16 @@ function renderState() {
     if (state.prompt) $("needsText").textContent = "Something is waiting for you";
 
     const blocked = !up || !r || chatBusy() || pendingText !== null;
-    $("send").disabled = blocked;
-    $("attachBtn").disabled = blocked;
+    $("send").disabled = blocked || !!state.privacy?.blocked;
+    $("attachBtn").disabled = blocked || !!state.privacy?.blocked;
     for (const c of $("chips").children) c.disabled = blocked;
-    ta.placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
+    ta.placeholder = state.prompt ? "Answer the open approval first" : state.privacy?.blocked ? "Finish applying a mode in Privacy" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
     $("send").dataset.tip = blocked ? "Wait for the current request" : "Send";
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
-    refreshSetupWallets();
+    refreshSetup();
+    refreshPrivacyPanel();
 }
 
 /* ---------- network and provider switcher ---------- */
@@ -310,15 +330,15 @@ function showWelcome() {
         b.type = "button";
         b.append(icon(ico, 15), el("span", "", label));
         b.title = sub;
-        b.onclick = () => runAction(act);
+        b.onclick = event => runAction(act, event.currentTarget);
         grid.append(b);
     }
     w.append(grid);
     thread.prepend(w);
 }
 
-function runAction(act) {
-    if (act.open) { openOverlay(act.open); return; }
+function runAction(act, opener) {
+    if (act.open) { openOverlay(act.open, opener); return; }
     if (act.send) {
         if (chatBusy()) return toastMsg("Wait for the current request to finish.");
         say(act.send);
@@ -686,7 +706,7 @@ const CHIPS = [
 for (const [label, act] of CHIPS) {
     const b = el("button", "chip", label);
     b.type = "button";
-    b.onclick = () => runAction(act);
+    b.onclick = event => runAction(act, event.currentTarget);
     $("chips").append(b);
 }
 
@@ -785,7 +805,7 @@ function openWalletPop(trigger) {
     const manage = el("button", "wp-manage");
     manage.type = "button";
     manage.append(icon("plus", 14), document.createTextNode("Add or manage wallets"));
-    manage.onclick = () => { closeWalletPop(); openOverlay("Wallets"); };
+    manage.onclick = () => { closeWalletPop(); openOverlay("Wallet", $("walletBtn")); };
     pop.append(manage);
     document.body.append(pop);
     const r = trigger.getBoundingClientRect();
@@ -802,15 +822,15 @@ function openWalletPop(trigger) {
 /* ---------- header and global keys ---------- */
 
 $("newBtn").onclick = newChat;
-$("walletBtn").onclick = () => openOverlay("Wallets");
-$("settingsBtn").onclick = () => openOverlay("Settings");
+$("walletBtn").onclick = event => openOverlay("Wallet", event.currentTarget);
+$("settingsBtn").onclick = event => openOverlay("Settings", event.currentTarget);
 $("menuClose").onclick = closeOverlay;
-$("themeBtn").onclick = () => applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
+$("themeBtn").onclick = cycleTheme;
 $("review").onclick = () => link && link.postMessage({ t: "review" });
 document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && overlayOpen() && !$("dialog").childElementCount && appEl.dataset.sidebar !== "open") closeOverlay();
 });
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
+themeMedia.addEventListener("change", renderTheme);
 
 autosize();
 connectWorker();

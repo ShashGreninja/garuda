@@ -11,8 +11,8 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | python | 340 | 159 | — | — | 23 | 12 | 499 |
 | rust | 456 | 14 | 2 | — | 42 | 7 | 472 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 37 | — | — | — | 1 | — | 37 |
-| **all** | 907 | 173 | 2 | — | 69 | 19 | 1082 |
+| js | 49 | — | — | — | 1 | — | 49 |
+| **all** | 919 | 173 | 2 | — | 69 | 19 | 1094 |
 
 ## Blocks × tiers
 
@@ -45,7 +45,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 2 | — |
 | [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
-| [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
+| [FE-EXT](#fe-ext) | 49 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
@@ -1201,12 +1201,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:47` | unit |  | node |  |
 | only the approval window answers, and only the open prompt | `extension/tests/background.test.js:61` | unit |  | node |  |
 | no answer is sent when no prompt is open | `extension/tests/background.test.js:74` | unit |  | node |  |
-| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:80` | unit |  | node |  |
-| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:87` | unit |  | node |  |
-| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:96` | unit |  | node |  |
-| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:106` | unit |  | node |  |
-| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:114` | unit |  | node |  |
-| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:125` | unit |  | node |  |
+| approval popup stays beside the side panel and fits small displays | `extension/tests/background.test.js:80` | unit |  | node |  |
+| repeated Review clicks share a pending approval popup | `extension/tests/background.test.js:95` | unit |  | node |  |
+| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:111` | unit |  | node |  |
+| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:118` | unit |  | node |  |
+| a connected engine without Chain Tor support gets no privacy writes | `extension/tests/background.test.js:129` | unit |  | node |  |
+| privacy changes preserve routing when Chain Tor approval is declined | `extension/tests/background.test.js:146` | unit |  | node |  |
+| a partial privacy change is saved for retry and Maximum routes chat to zkAPI | `extension/tests/background.test.js:166` | unit |  | node |  |
+| applied Enhanced and Regular use the configured models even with a legacy zkAPI choice | `extension/tests/background.test.js:198` | unit |  | node |  |
+| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:215` | unit |  | node |  |
+| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:225` | unit |  | node |  |
+| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:233` | unit |  | node |  |
+| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:244` | unit |  | node |  |
 | no script writes HTML: every value is drawn as text | `extension/tests/cards.test.js:13` | unit |  | node |  |
 | markup in a value stays literal text | `extension/tests/cards.test.js:24` | unit |  | node |  |
 | orDash and short | `extension/tests/cards.test.js:31` | unit |  | node |  |
@@ -1218,12 +1224,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | nice turns field names into labels | `extension/tests/cards.test.js:86` | unit |  | node |  |
 | a payment result says Sent only when every payment was sent | `extension/tests/cards.test.js:93` | unit |  | node |  |
 | errorCard is a refusal and shows the code | `extension/tests/cards.test.js:101` | unit |  | node |  |
-| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:111` | unit | D184 | node |  |
-| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:133` | unit |  | node |  |
-| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:143` | unit |  | node |  |
-| chain and payment preferences show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
-| model Tor uses host settings and restores the saved value on failure | `extension/tests/menu.test.js:32` | unit |  | node |  |
-| zkAPI controls have their own tab | `extension/tests/menu.test.js:61` | unit |  | node |  |
+| refused local Anvil connections explain how to recover | `extension/tests/cards.test.js:110` | unit |  | node |  |
+| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:118` | unit | D184 | node |  |
+| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:140` | unit |  | node |  |
+| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:150` | unit |  | node |  |
+| payment defaults show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
+| settings show model preferences and fallback, with onboarding in its own disclosure | `extension/tests/menu.test.js:48` | unit |  | node |  |
+| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:64` | unit |  | node |  |
+| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:93` | unit |  | node |  |
+| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:102` | unit |  | node |  |
+| onboarding resumes on the review step and preserves an existing composer draft | `extension/tests/menu.test.js:143` | unit |  | node |  |
+| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:168` | unit |  | node |  |
+| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:177` | unit |  | node |  |
 
 ### FE-AGENT
 
@@ -1385,7 +1397,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:596`) |
 | D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:929`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
-| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7647`) |
+| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:118`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7647`) |
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1313`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:3990`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3373`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3403`) |
