@@ -79,6 +79,10 @@ pub struct Ctx {
 
 pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     harden();
+    // Off unless EF_OTEL=1; then spans and metrics to a collector on this machine only.
+    if telemetry::init("policy-engine") {
+        eprintln!("policy-engine daemon: telemetry on (docs/OBSERVABILITY.md)");
+    }
     // Tor for chain traffic as saved (on unless turned off), before any call goes out (D185).
     tor::init(!Store::open(&ctx.store_path)?.data.tor_off)?;
     if let Some(dir) = socket.parent() {
@@ -115,19 +119,30 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
             loop {
                 // Skipped while a request is open: nothing is settled under a payment in flight.
                 // Every network with something to settle or run, not just the active one.
-                if let Ok(_busy) = ctx.busy.try_lock()
-                    && let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
+                if let Ok(_busy) = ctx.busy.try_lock() {
+                    // One trace per pass: the chain calls it made, and whether it worked.
+                    let mut span = telemetry::Span::root("engine.reconcile");
+                    let _in = span.enter();
+                    let mut outcome = "ok";
+                    if let Err(e) = Store::open(&ctx.store_path).and_then(|mut store| {
                         let mut history = storage::Writer::open(&ctx.db_path)?;
                         for n in net::served(&ctx.net, &store.data, &history) {
                             if let Err(e) = reconcile(&n, &ctx.store_path, &mut store, &mut history)
                             {
+                                outcome = "error";
                                 eprintln!("reconcile on {}: {e:#}", n.name);
                             }
                         }
                         Ok(())
-                    })
-                {
-                    eprintln!("reconcile: {e:#}");
+                    }) {
+                        outcome = "error";
+                        eprintln!("reconcile: {e:#}");
+                    }
+                    span.set("reconcile.outcome", outcome);
+                    if outcome != "ok" {
+                        span.fail();
+                    }
+                    telemetry::count("ef_engine_reconcile_runs_total", &[("outcome", outcome)]);
                 }
                 std::thread::sleep(RECONCILE_EVERY);
             }
@@ -154,25 +169,40 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
             open.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
+        connections(&open);
         let (ctx, n) = (Arc::clone(&ctx), Arc::clone(&open));
         let spawned = std::thread::Builder::new().spawn(move || {
             serve(s, &ctx);
             n.fetch_sub(1, Ordering::SeqCst);
+            connections(&n);
         });
         if let Err(e) = spawned {
             open.fetch_sub(1, Ordering::SeqCst);
+            connections(&open);
             eprintln!("connection: {e}");
         }
     }
     Ok(())
 }
 
+fn connections(open: &AtomicUsize) {
+    let n = open.load(Ordering::SeqCst);
+    telemetry::gauge(
+        "ef_engine_connections",
+        &[],
+        i64::try_from(n).unwrap_or(i64::MAX),
+    );
+}
+
 /// No ptrace attach or /proc/<pid>/mem by the user's processes, and no core file that could
-/// hold a key or a password.
+/// hold a key or a password. macOS: PT_DENY_ATTACH refuses any debugger from now on (D195).
 fn harden() {
     // SAFETY: plain syscalls on this process with constant arguments.
     unsafe {
+        #[cfg(target_os = "linux")]
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+        #[cfg(target_os = "macos")]
+        libc::ptrace(libc::PT_DENY_ATTACH, 0, std::ptr::null_mut(), 0);
         let zero = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
@@ -195,7 +225,101 @@ fn serve(stream: UnixStream, ctx: &Ctx) {
     }
 }
 
+/// Every intent the engine knows: anything else is counted as `other`, so a client can't
+/// grow the metrics with made-up names.
+const INTENTS: &[&str] = &[
+    "pay",
+    "recurring",
+    "directory",
+    "request",
+    "network",
+    "wallet",
+    "settings",
+    "preferences",
+    "mandate",
+    "deposit",
+    "tx_control",
+    "swap",
+    "status",
+    "history",
+    "insight",
+    "rate",
+    "activity",
+];
+
+fn msg_type(m: &ToEngine) -> &'static str {
+    match m {
+        ToEngine::Hello { .. } => "hello",
+        ToEngine::Submit { .. } => "submit",
+        ToEngine::Sequence { .. } => "sequence",
+        ToEngine::Query { .. } => "query",
+        ToEngine::Answer { .. } => "answer",
+        ToEngine::Strike { .. } => "strike",
+        ToEngine::Authorize { .. } => "authorize",
+    }
+}
+
+/// One client message inside an `engine.message` span, a child of the client's span when the
+/// message carried a `traceparent` (docs/OBSERVABILITY.md). It records the message type, the
+/// intent, the number of steps and the result code; nothing from the request itself.
 fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
+    let trace = c.trace.take();
+    if !telemetry::enabled() {
+        return handle_msg(c, ctx, m);
+    }
+    let kind = msg_type(&m);
+    let id = conn::id_of(&m).to_string();
+    let intent = match &m {
+        ToEngine::Submit { request, .. } => {
+            let i = request.get("intent").and_then(Value::as_str).unwrap_or("");
+            Some(
+                INTENTS
+                    .iter()
+                    .find(|k| **k == i)
+                    .copied()
+                    .unwrap_or("other"),
+            )
+        }
+        _ => None,
+    };
+    let mut span = telemetry::Span::remote(trace.as_deref(), "engine.message");
+    span.set("msg.type", kind);
+    if let Some(i) = intent {
+        span.set("intent", i);
+    }
+    if let ToEngine::Sequence { steps, .. } = &m {
+        span.set("steps", steps.len());
+    }
+    let started = std::time::Instant::now();
+    {
+        let _in = span.enter();
+        c.last_done = None;
+        handle_msg(c, ctx, m);
+    }
+    // A `hello` is answered with `ready`, not `done`.
+    let code = match &c.last_done {
+        Some((re, code)) if *re == id => code.clone(),
+        _ => "ok".to_string(),
+    };
+    span.code(&code);
+    telemetry::count(
+        "ef_engine_messages_total",
+        &[("type", kind), ("code", &code)],
+    );
+    telemetry::observe(
+        "ef_engine_message_seconds",
+        &[("type", kind)],
+        started.elapsed().as_secs_f64(),
+    );
+    if let Some(i) = intent {
+        telemetry::count(
+            "ef_engine_requests_total",
+            &[("intent", i), ("code", &code)],
+        );
+    }
+}
+
+fn handle_msg(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     match m {
         ToEngine::Hello { id, version } => {
             if version != VERSION {
@@ -336,6 +460,7 @@ fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
             let r = storage::Writer::open(&ctx.db_path)
                 .and_then(|mut history| guard::strike(&mut history, store::now()))
                 .map(|newly| {
+                    telemetry::count("ef_engine_strikes_total", &[]);
                     eprintln!("request {id}: prompt guard strike: {why}");
                     let message = if newly {
                         "strike recorded; the session is flagged for 24 hours"
@@ -426,6 +551,25 @@ fn respond(c: &mut Conn, ctx: &Ctx, re: &str, kind: &str, r: Outcome) {
 /// `cast publish`, recording the node's error with the transaction's hash when it fails
 /// (D103). `stage` names what was being sent (`payment`, `speed_up`, ...).
 pub(crate) fn publish(
+    net: &Network,
+    history: &mut storage::Writer,
+    raw: &str,
+    run: Option<&str>,
+    stage: &str,
+) -> Result<String> {
+    let mut span = telemetry::Span::start("engine.publish");
+    span.set("tx.stage", stage).set("network", net.name);
+    let sent = publish_unobserved(net, history, raw, run, stage);
+    let outcome = if sent.is_ok() { "ok" } else { "refused" };
+    span.code(outcome);
+    telemetry::count(
+        "ef_engine_tx_published_total",
+        &[("stage", stage), ("outcome", outcome)],
+    );
+    sent
+}
+
+fn publish_unobserved(
     net: &Network,
     history: &mut storage::Writer,
     raw: &str,
@@ -990,6 +1134,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
             ens,
             tx_cap_wei,
             weekly_cap_wei,
+            usdc_tx_cap,
+            usdc_weekly_cap,
+            usdt_tx_cap,
+            usdt_weekly_cap,
         } = change
         {
             let r = resolve_ens(&ctx.net, ens, "bad_request")?;
@@ -1000,6 +1148,10 @@ fn apply_config(c: &mut Conn, ctx: &Ctx, re: &str, req: &DirectoryRequest) -> Ou
                 tx_cap_wei: *tx_cap_wei,
                 weekly_cap_wei: *weekly_cap_wei,
                 ens: Some(r.name),
+                usdc_tx_cap: *usdc_tx_cap,
+                usdc_weekly_cap: *usdc_weekly_cap,
+                usdt_tx_cap: *usdt_tx_cap,
+                usdt_weekly_cap: *usdt_weekly_cap,
             };
         }
     }
@@ -1530,6 +1682,10 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            usdc_tx_cap: None,
+            usdc_weekly_cap: None,
+            usdt_tx_cap: None,
+            usdt_weekly_cap: None,
         }
     }
 
@@ -1542,6 +1698,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();
@@ -1574,6 +1731,7 @@ mod duplicate_tests {
             tx_cap_wei: None,
             weekly_cap_wei: None,
             ens: None,
+            token_caps: Default::default(),
             retiring: None,
         })
         .unwrap();

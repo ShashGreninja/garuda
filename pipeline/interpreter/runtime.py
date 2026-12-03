@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from ..catalog import intents as intent_models
+from ..core import telemetry
 from ..catalog.spec import CONDITION_ARGS, INTENTS, TOOLS
 from ..core.doc_contract import RELIABILITY, LineTag, worst
 from ..core.errors import PipelineError
@@ -374,7 +375,8 @@ class Interpreter:
             raise ScriptError(f"{name}() isn't available", line, "E_SCRIPT_REJECTED")
         if tool.condition:
             return self._read_handle(name, args, kwargs, line)
-        return getattr(self, f"_tool_{name}")(args, kwargs, line)
+        with telemetry.span("interpreter.tool", **{"tool.name": name}):
+            return getattr(self, f"_tool_{name}")(args, kwargs, line)
 
     def _read_handle(self, name: str, args, kwargs, line: int) -> ReadHandle:
         read, arg, _kind = CONDITION_ARGS[name]

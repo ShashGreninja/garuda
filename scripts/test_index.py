@@ -30,7 +30,7 @@ BLOCKS = {
     "pipeline/tests/qllm/": "PL-QLLM", "pipeline/tests/interpreter/": "PL-INT", "pipeline/tests/gate/": "PL-GATE",
     "pipeline/tests/flows/": "PL-ORCH", "pipeline/tests/ingest/": "PL-READ", "pipeline/tests/paste/": "PL-READ",
     "pipeline/tests/web/": "PL-READ", "pipeline/tests/serve/": "PL-SERVE", "pipeline/tests/engine/": "PL-SERVE, PE-INPUT",
-    "pipeline/tests/devtools/": "PL-DEV", "pipeline/tests/live/": "PL-PLLM, PL-QLLM",
+    "pipeline/tests/devtools/": "PL-DEV", "training/web_injection/tests/": "PL-TRAIN", "pipeline/tests/live/": "PL-PLLM, PL-QLLM",
     "policy-engine/proto/": "PE-PROTO",
     "policy-engine/engine/src/input/": "PE-INPUT", "policy-engine/engine/src/input/directory.rs": "PE-RESOLVE",
     **{f"policy-engine/engine/src/{f}.rs": "PE-RESOLVE" for f in ("resolve", "ens", "store")},
@@ -52,12 +52,14 @@ BLOCKS = {
     "policy-engine/bridge/": "FE-BRIDGE",
     "extension/": "FE-EXT",
     "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
+    "policy-engine/telemetry/": "OBS", "installer-mac/": "IN-GARUDA-MAC", "pipeline/tests/core/test_telemetry.py": "OBS, PL-CORE",
+    "pipeline/tests/serve/test_telemetry_serve.py": "OBS, PL-SERVE",
     "pipeline/tests/serve/test_agent_message.py": "FE-AGENT, PL-SERVE", "policy-engine/wallet/src/agent.rs": "FE-AGENT",
 }
-ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV",
+ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV", "PL-TRAIN",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",
               "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT",
-              "FE-AGENT"]
+              "FE-AGENT", "OBS", "IN-GARUDA-MAC"]
 
 # ponytail: needs are guessed per file from words in its (test) source; a helper in another file is missed.
 NEEDS = {"anvil": r"\banvil\b", "cast": r'"cast"', "forge": r'"forge"', "curl": r'"curl"', "python3": r'"python3"',
@@ -104,13 +106,15 @@ def python_tests() -> list[dict]:
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests"], plugins=[Collector()])
+        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests", "training/web_injection/tests"],
+                         plugins=[Collector()])
     if rc not in (0, 5):
         sys.exit(f"pytest collection failed ({rc}):\n{buf.getvalue()[-3000:]}")
     sources: dict[str, str] = {}
     grouped: dict[str, dict] = {}
     for it in items:
         path, line, _ = it.location
+        path = path.replace("\\", "/")  # pytest uses the OS separator here
         node = it.nodeid.split("[", 1)[0]  # parametrized cases are one test
         marks = list(it.iter_markers())
         names = {m.name for m in marks}
@@ -187,6 +191,19 @@ def solidity_tests() -> list[dict]:
             if m:
                 out.append(test("solidity", rel, i + 1, m.group(1), header(text, "tier"), regs_in(comment_block(lines, i)),
                                 header(text, "blocks"), needs=["forge"], note="fuzz" if m.group(2).strip() else ""))
+    return out
+
+
+def go_tests() -> list[dict]:
+    out = []
+    for f in sorted(ROOT.glob("installer-mac/**/*_test.go")):
+        rel, text = f.relative_to(ROOT).as_posix(), f.read_text(errors="replace")
+        lines = text.splitlines()
+        for i, ln in enumerate(lines):
+            m = re.match(r"func\s+(Test\w*)\s*\(\s*\w+\s+\*testing\.T\s*\)", ln)
+            if m:
+                out.append(test("go", rel, i + 1, m.group(1), header(text, "tier"), regs_in(comment_block(lines, i)),
+                                header(text, "blocks"), needs=["go"]))
     return out
 
 
@@ -298,7 +315,7 @@ def selftest() -> None:
 def main() -> int:
     selftest()
     os.chdir(ROOT)
-    tests = python_tests() + rust_tests() + solidity_tests() + js_tests()
+    tests = python_tests() + rust_tests() + solidity_tests() + js_tests() + go_tests()
     text = render(tests)
     untagged = defaultdict(int)
     for t in tests:
@@ -307,10 +324,10 @@ def main() -> int:
     if untagged:
         print("untagged tests: " + ", ".join(f"{k} {v}" for k, v in sorted(untagged.items())), file=sys.stderr)
     if "--check" not in sys.argv[1:]:
-        OUT.write_text(text)
+        OUT.write_text(text, encoding="utf-8")
         print(f"wrote {OUT.relative_to(ROOT)}: {len(tests)} tests")
         return 0
-    old = OUT.read_text() if OUT.exists() else ""
+    old = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
     if old == text:
         print(f"{OUT.relative_to(ROOT)} is up to date ({len(tests)} tests)")
         return 0

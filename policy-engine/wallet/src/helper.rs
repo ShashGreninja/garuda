@@ -14,6 +14,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
 use landlock::{
     ABI, Access, AccessFs, AccessNet, NetPort, Ruleset, RulesetAttr, RulesetCreatedAttr,
     RulesetStatus, Scope, path_beneath_rules,
@@ -56,7 +57,9 @@ impl Mode {
     pub fn install_hint(self) -> &'static str {
         match self {
             Mode::Dev => {
-                "uv run python -m pipeline.injection.download (documents), uv run playwright install chromium (web pages)"
+                "uv run python -m pipeline.injection.download (documents), \
+                 uv run python -m pipeline.injection.web_download (web pages and pastes), \
+                 uv run playwright install chromium (web pages)"
             }
             Mode::Setgid => "sudo policy-engine/scripts/setup-engine-user.sh --mode setgid",
         }
@@ -82,7 +85,8 @@ impl Launch {
     /// The command that starts the child: this binary again as a trampoline that applies
     /// Landlock and then execs `python -I -m pipeline.serve`, with a cleared environment.
     pub fn command(&self, session: &Path, ports: &[u16]) -> Result<Command> {
-        let (python, install, browsers, models) = match self.mode {
+        // `models`: the document classifier; `web_models`: the web and paste model (pipeline D106).
+        let (python, install, browsers, models, web_models) = match self.mode {
             Mode::Dev => (
                 self.repo.join(".venv/bin/python"),
                 self.repo.clone(),
@@ -103,12 +107,15 @@ impl Launch {
                         self.repo
                             .join("pipeline/injection/models/injection_classifier")
                     }),
+                std::env::var_os("WEB_INJECTION_MODEL_DIR")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.repo.join("pipeline/injection/models/web_classifier")),
             ),
             Mode::Setgid => {
                 let i = Path::new(INSTALL);
-                if landlock_abi() < 1 {
+                if !sandbox_available() {
                     bail!(
-                        "this kernel has no Landlock, and setgid mode runs the pipeline only inside it"
+                        "this system has no working pipeline sandbox ({SANDBOX}), and setgid mode runs the pipeline only inside it"
                     );
                 }
                 let python = i.join("venv/bin/python");
@@ -128,6 +135,7 @@ impl Launch {
                     i.to_path_buf(),
                     i.join("browsers"),
                     i.join("models"),
+                    i.join("web_models"), // setup-engine-user.sh downloads it there
                 )
             }
         };
@@ -153,10 +161,22 @@ impl Launch {
             "/proc",
             "/sys/devices/system/cpu",
             "/dev/urandom",
+            // macOS: the system libraries and frameworks, /etc's real home, time zones and
+            // certificates (D195). Paths that don't exist on a system are never reachable.
+            "/System",
+            "/Library/Frameworks",
+            "/private/etc",
+            "/private/var/db/timezone",
+            "/dev/random",
         ]
         .iter()
         .map(PathBuf::from)
-        .chain([install, browsers.clone(), models.clone()])
+        .chain([
+            install,
+            browsers.clone(),
+            models.clone(),
+            web_models.clone(),
+        ])
         .collect();
         // A uv-managed interpreter outside /usr: its prefix holds the standard library.
         let real = python.canonicalize()?;
@@ -164,6 +184,19 @@ impl Launch {
             && !prefix.starts_with("/usr")
         {
             ro.push(prefix.to_path_buf());
+        }
+        // macOS dev mode: a Homebrew Python loads Homebrew's own libraries (OpenSSL and the
+        // rest), read-only. Setgid mode runs Garuda's self-contained Python and never needs them.
+        #[cfg(target_os = "macos")]
+        if self.mode == Mode::Dev {
+            for p in [
+                "/opt/homebrew/Cellar",
+                "/opt/homebrew/opt",
+                "/usr/local/Cellar",
+                "/usr/local/opt",
+            ] {
+                ro.push(PathBuf::from(p));
+            }
         }
         // Name resolution: /etc/resolv.conf is often a link into /run.
         if let Ok(r) = Path::new("/etc/resolv.conf").canonicalize() {
@@ -198,10 +231,15 @@ impl Launch {
             .env("TMPDIR", session)
             .env("PLAYWRIGHT_BROWSERS_PATH", browsers)
             .env("INJECTION_MODEL_DIR", models)
+            .env("WEB_INJECTION_MODEL_DIR", web_models)
             .env("HF_HUB_OFFLINE", "1")
             .current_dir(session);
         if crate::trace::enabled() {
             cmd.env("FLOWTRACE", "1"); // dev mode only: the wallet turns tracing on only there
+        }
+        if telemetry::enabled() {
+            // The pipeline prints `OT ` lines on stderr; the sandbox is unchanged (no new port).
+            cmd.env("EF_OTEL", "1");
         }
         Ok(cmd)
     }
@@ -238,7 +276,22 @@ pub fn check_owned(paths: &[PathBuf], owner: u32) -> Result<()> {
     Ok(())
 }
 
+/// The pipeline's sandbox on this system, for messages.
+#[cfg(target_os = "linux")]
+pub const SANDBOX: &str = "Landlock";
+#[cfg(target_os = "macos")]
+pub const SANDBOX: &str = "Seatbelt";
+
+/// Whether the pipeline child can be sandboxed here: Landlock on Linux, Seatbelt on macOS.
+pub fn sandbox_available() -> bool {
+    #[cfg(target_os = "linux")]
+    return landlock_abi() >= 1;
+    #[cfg(target_os = "macos")]
+    return seatbelt::available();
+}
+
 /// The kernel's Landlock ABI version, 0 when it has none.
+#[cfg(target_os = "linux")]
 pub fn landlock_abi() -> i64 {
     // SAFETY: the version query takes no pointer it reads.
     let v = unsafe {
@@ -253,10 +306,10 @@ pub fn landlock_abi() -> i64 {
 }
 
 /// `wallet --sandbox-exec [--require] [--port N]... [--ro PATH]... [--rw PATH]... -- PROG
-/// ARGS...`: drops the group again, restricts itself with Landlock (best effort; `--require`
-/// refuses when nothing is enforced) to reading and executing the `--ro` trees, writing the
-/// `--rw` ones and TCP connections to the `--port`s, then becomes PROG. Errors go to stderr,
-/// the pipeline log.
+/// ARGS...`: drops the group again, restricts itself (Landlock on Linux, Seatbelt on macOS;
+/// best effort, `--require` refuses when nothing is enforced) to reading and executing the
+/// `--ro` trees, writing the `--rw` ones and TCP connections to the `--port`s, then becomes
+/// PROG. Errors go to stderr, the pipeline log.
 pub fn sandbox_exec(args: &[String]) -> ! {
     let Err(e) = sandboxed(args);
     eprintln!("wallet --sandbox-exec: {e:#}");
@@ -282,14 +335,20 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
             other => bail!("unexpected {other:?}"),
         }
     };
+    restrict(require, &ports, &ro, &rw)?;
+    Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
+}
+
+#[cfg(target_os = "linux")]
+fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
     let abi = ABI::V9;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
         .handle_access(AccessNet::from_all(abi))?
         .scope(Scope::from_all(abi))?
         .create()?
-        .add_rules(path_beneath_rules(&ro, AccessFs::from_read(abi)))?
-        .add_rules(path_beneath_rules(&rw, AccessFs::from_all(abi)))?
+        .add_rules(path_beneath_rules(ro, AccessFs::from_read(abi)))?
+        .add_rules(path_beneath_rules(rw, AccessFs::from_all(abi)))?
         .add_rules(
             ports
                 .iter()
@@ -302,7 +361,111 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
         }
         eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
     }
-    Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
+    match seatbelt::apply(&seatbelt::profile(ports, ro, rw)) {
+        Ok(()) => Ok(()),
+        Err(e) if require => {
+            Err(e.context("Seatbelt refused the profile; setgid mode refuses to run without it"))
+        }
+        Err(e) => {
+            eprintln!("warning: {e:#}; the pipeline runs without its sandbox");
+            Ok(())
+        }
+    }
+}
+
+/// The macOS sandbox for the pipeline child (policy-engine D195): Seatbelt, the kernel sandbox
+/// behind `sandbox-exec`, given a profile that denies everything but what the Linux Landlock
+/// rules allow: read and run the `--ro` trees, read and write the `--rw` ones, TCP out to the
+/// `--port`s (any host, as Landlock: by port, not host, INADEQUACIES 66), plus what any macOS
+/// process needs to start (the system profile, name lookups through mDNSResponder).
+#[cfg(target_os = "macos")]
+pub(crate) mod seatbelt {
+    use std::ffi::{CStr, CString, c_char, c_int};
+
+    use anyhow::{Result, bail};
+
+    unsafe extern "C" {
+        // libsystem_sandbox, part of libSystem: what sandbox-exec calls. Deprecated in the
+        // headers but kept by Apple for its own tools; there is no public replacement for a
+        // command-line process.
+        fn sandbox_init(profile: *const c_char, flags: u64, errorbuf: *mut *mut c_char) -> c_int;
+        fn sandbox_free_error(errorbuf: *mut c_char);
+    }
+
+    /// A path as an SBPL string literal, resolved first: Seatbelt matches the real path, and on
+    /// macOS /var, /tmp and /etc are links into /private (Landlock, holding the opened folder,
+    /// never needed this).
+    fn lit(p: &str) -> String {
+        let real = std::fs::canonicalize(p)
+            .map_or_else(|_| p.to_string(), |r| r.to_string_lossy().into_owned());
+        let p = real.as_str();
+        format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+
+    pub fn profile(ports: &[u16], ro: &[&String], rw: &[&String]) -> String {
+        let sub = |ps: &[&String]| {
+            ps.iter()
+                .map(|p| format!("(subpath {})", lit(p)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let mut s = String::from(
+            "(version 1)\n(deny default)\n(import \"system.sb\")\n\
+             (allow process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n\
+             (allow file-read-metadata)\n(allow ipc-posix-shm)\n\
+             (allow mach-lookup (global-name \"com.apple.dnssd.service\"))\n\
+             (allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n",
+        );
+        if !ro.is_empty() {
+            s += &format!(
+                "(allow file-read* {})\n(allow process-exec {})\n",
+                sub(ro),
+                sub(ro)
+            );
+        }
+        if !rw.is_empty() {
+            s += &format!("(allow file-read* file-write* {})\n", sub(rw));
+        }
+        for p in ports {
+            s += &format!("(allow network-outbound (remote tcp \"*:{p}\"))\n");
+        }
+        s
+    }
+
+    /// Restricts this process, and everything it runs, to `profile`. There is no way back.
+    pub fn apply(profile: &str) -> Result<()> {
+        let c = CString::new(profile)?;
+        let mut err: *mut c_char = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated profile and an out-pointer the library fills or leaves null.
+        if unsafe { sandbox_init(c.as_ptr(), 0, &mut err) } == 0 {
+            return Ok(());
+        }
+        let why = if err.is_null() {
+            "no reason given".to_string()
+        } else {
+            // SAFETY: on failure the library sets a C string it allocated; freed right after.
+            let w = unsafe { CStr::from_ptr(err) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { sandbox_free_error(err) };
+            w
+        };
+        bail!("Seatbelt: {why}")
+    }
+
+    /// Whether Seatbelt works here: a child under a deny-by-default profile runs `true`. A child,
+    /// so the wallet itself is never sandboxed by the check.
+    pub fn available() -> bool {
+        std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(deny default)(import \"system.sb\")(allow process-exec)(allow file-read*)", "/usr/bin/true"])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
 }
 
 /// The private `0700` directory of one wallet run: the child's `TMPDIR`, attached files and
@@ -658,7 +821,8 @@ impl Helper {
             .with_context(|| format!("opening {}", log.display()))?;
         // Tracing: the pipeline's stderr is read here, so its `FT ` lines go to the trace file and
         // the rest to `pipeline.log` as before.
-        let tee = if crate::trace::enabled() {
+        // Telemetry: its `OT ` lines are relayed to the collector (telemetry::relay).
+        let tee = if crate::trace::enabled() || telemetry::enabled() {
             Some(log.try_clone()?)
         } else {
             None
@@ -674,6 +838,9 @@ impl Helper {
             .process_group(0);
         // SAFETY: one async-signal-safe syscall, no allocation. With no_new_privs the
         // setgid bit of the re-executed wallet is ignored, so the child never gets the group.
+        // macOS has no no_new_privs: there the trampoline drops the group it gets back before it
+        // runs anything (drop_group, which then checks the group can't be taken again).
+        #[cfg(target_os = "linux")]
         unsafe {
             cmd.pre_exec(|| {
                 if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
@@ -757,7 +924,8 @@ impl Drop for Helper {
     }
 }
 
-/// The pipeline's stderr when tracing: `FT ` lines to the trace file, everything else to its log.
+/// The pipeline's stderr when tracing or with telemetry on: `FT ` lines to the trace file, `OT `
+/// lines to the telemetry relay (checked there against the allow-list), everything else to its log.
 fn tee_stderr(err: impl Read, mut log: std::fs::File) {
     let mut r = BufReader::new(err);
     let mut buf = Vec::new();
@@ -769,6 +937,8 @@ fn tee_stderr(err: impl Read, mut log: std::fs::File) {
         }
         if buf.starts_with(b"FT ") {
             crate::trace::raw_ft(&String::from_utf8_lossy(&buf));
+        } else if buf.starts_with(b"OT ") {
+            telemetry::relay(&String::from_utf8_lossy(&buf));
         } else {
             let _ = log.write_all(&buf);
         }
@@ -885,6 +1055,46 @@ mod tests {
     /// Pipeline I41(b) with the owner injected, so it runs unprivileged: a tree under the build dir
     /// passes; a group-writable directory, a file of another owner or one under a
     /// world-writable directory fails.
+    // regression: pipeline I63
+    #[test]
+    fn the_child_gets_both_model_folders_readable_and_named() {
+        let repo = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"))
+            .join(format!("i62-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join(".venv/bin")).unwrap();
+        std::fs::write(repo.join(".venv/bin/python"), "").unwrap();
+        let session = repo.join("session");
+        std::fs::create_dir_all(&session).unwrap();
+        let launch = Launch {
+            mode: Mode::Dev,
+            repo: repo.clone(),
+        };
+        let cmd = launch.command(&session, &[443]).unwrap();
+        let env = |k: &str| {
+            cmd.get_envs()
+                .find(|(n, _)| *n == k)
+                .and_then(|(_, v)| v)
+                .map(PathBuf::from)
+        };
+        let web = std::env::var_os("WEB_INJECTION_MODEL_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo.join("pipeline/injection/models/web_classifier"));
+        assert_eq!(env("WEB_INJECTION_MODEL_DIR"), Some(web.clone()));
+        assert!(env("INJECTION_MODEL_DIR").is_some());
+        let args: Vec<_> = cmd.get_args().collect();
+        let ro: Vec<PathBuf> = args
+            .windows(2)
+            .filter(|w| w[0] == "--ro")
+            .map(|w| PathBuf::from(w[1]))
+            .collect();
+        assert!(ro.contains(&web), "{ro:?}");
+        assert!(
+            Mode::Dev
+                .install_hint()
+                .contains("pipeline.injection.web_download")
+        );
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
     #[test]
     fn the_install_must_be_owned_and_not_writable() {
         use std::os::unix::fs::PermissionsExt;

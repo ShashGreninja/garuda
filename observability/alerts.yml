@@ -1,0 +1,71 @@
+# Alert rules (docs/OBSERVABILITY.md). There is no Alertmanager in the local stack: firing
+# alerts show in Prometheus (http://127.0.0.1:9090/alerts) and on the Grafana dashboards.
+groups:
+  - name: ef-wallet
+    rules:
+      - alert: TelemetryCollectorDown
+        expr: up{job="otel-collector"} == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: The OpenTelemetry Collector isn't answering; no telemetry is being kept.
+
+      - alert: PaymentStuck
+        expr: increase(ef_engine_tx_receipts_total{outcome="stuck"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: A payment was reported stuck in the last 15 minutes (speed it up or cancel it in the wallet).
+
+      - alert: PaymentReverted
+        expr: increase(ef_engine_tx_receipts_total{outcome="reverted"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: A transaction was mined but reverted in the last 15 minutes.
+
+      - alert: ModelCallsFailing
+        expr: |
+          sum(rate(ef_pipeline_model_calls_total{outcome!="ok"}[10m]))
+            / clamp_min(sum(rate(ef_pipeline_model_calls_total[10m])), 1e-9) > 0.25
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than a quarter of model calls failed over 10 minutes (provider, key, Ollama or Tor).
+
+      - alert: RpcErrors
+        expr: |
+          sum(rate(ef_engine_rpc_calls_total{outcome!="ok"}[10m]))
+            / clamp_min(sum(rate(ef_engine_rpc_calls_total[10m])), 1e-9) > 0.2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than a fifth of chain calls failed over 10 minutes (RPC provider or network).
+
+      - alert: TorUnreachable
+        expr: increase(ef_engine_rpc_calls_total{outcome="tor_unreachable"}[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: Chain calls failed because the Tor proxy couldn't be reached (is tor running?).
+
+      - alert: PolicyPasswordGuessing
+        expr: sum(increase(ef_engine_password_failures_total[10m])) >= 5
+        labels: { severity: critical }
+        annotations:
+          summary: Five or more wrong policy or keystore passwords in 10 minutes.
+
+      - alert: PasswordLockout
+        expr: sum(increase(ef_engine_password_lockouts_total[10m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: The engine locked out password entry after repeated wrong tries.
+
+      - alert: InjectionBlocked
+        expr: sum(increase(ef_pipeline_reader_verdicts_total{band=~"ask|block"}[10m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: A document, web page or paste was held back by the injection checks.
+
+      - alert: PromptGuardStrikes
+        expr: sum(increase(ef_engine_strikes_total[10m])) >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: Three prompt-guard strikes in 10 minutes; the session is flagged.

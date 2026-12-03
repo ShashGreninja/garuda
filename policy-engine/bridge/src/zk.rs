@@ -558,7 +558,13 @@ mod tests {
     #[test]
     fn setup_allows_only_a_verified_stale_socket() {
         use std::os::unix::{fs::PermissionsExt, net::UnixListener};
-        let dir = std::env::temp_dir().join(format!(
+        // /tmp on macOS: its temp folder is long, and a socket path must fit 104 bytes (D195).
+        let base = if cfg!(target_os = "macos") {
+            std::path::PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let dir = base.join(format!(
             "zk-setup-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

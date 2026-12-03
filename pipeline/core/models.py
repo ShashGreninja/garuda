@@ -26,13 +26,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
 from urllib.parse import urlsplit
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from . import config, schemas
+from . import config, schemas, telemetry
 from .config import ModelRef, Settings
 from .errors import PipelineError
 from .jsonparse import extract_object
@@ -89,12 +90,16 @@ def grammar_schema(node):
 def _local(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
     from langchain_ollama import ChatOllama
 
+    # The Q-LLM runs with thinking off (pipeline D115): reasoning before the extraction makes
+    # it many times slower for little gain. A model that can't think gets no flag at all.
+    think_off = role == "qllm" and config.ollama_thinks(settings.local_host, ref.model)
     return ChatOllama(
         model=ref.model,
         base_url=settings.local_host,
         temperature=0,
         format=grammar_schema(schema),
         num_ctx=settings.qllm_num_ctx if role == "qllm" else settings.pllm_num_ctx,
+        reasoning=False if think_off else None,
         client_kwargs={"timeout": timeout},
     )
 
@@ -224,6 +229,7 @@ class ModelGateway(PhaseEmitter):
                 raise PipelineError("E_MODEL_UNAVAILABLE", detail=f"{failed}; no fallback is set")
             if not self._use_fallback(role, rm.primary, error, rm.fallback):
                 raise PipelineError("E_MODEL_UNAVAILABLE", detail=f"{failed}; the fallback is off")
+            telemetry.count("ef_pipeline_model_fallbacks_total", role=role)
             try:
                 return self._call(rm.fallback, *args)
             except _Failed as exc:
@@ -243,6 +249,26 @@ class ModelGateway(PhaseEmitter):
 
     def _call(self, ref: ModelRef, role: str, system: str, messages: Sequence[BaseMessage], schema: dict,
               masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
+        """One model, in a `pipeline.model_call` span (docs/OBSERVABILITY.md): the role, backend,
+        model name, how it ended and how long it took; never the prompt or the reply."""
+        backend = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
+        started = time.monotonic()
+        with telemetry.span("pipeline.model_call", **{"model.role": role, "model.backend": backend,
+                                                      "model.name": ref.model}) as sp:
+            outcome = "failed"
+            try:
+                result = self._call_model(ref, role, system, messages, schema, masker, cloud_allowed)
+                outcome = "ok"
+                return result
+            finally:
+                sp.set("model.outcome", outcome)
+                if outcome != "ok":
+                    sp.code("model_failed")
+                telemetry.count("ef_pipeline_model_calls_total", role=role, backend=backend, outcome=outcome)
+                telemetry.observe("ef_pipeline_model_seconds", time.monotonic() - started, role=role, backend=backend)
+
+    def _call_model(self, ref: ModelRef, role: str, system: str, messages: Sequence[BaseMessage], schema: dict,
+                    masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
         remote = ref.backend == "remote" or self.settings.inference_mode == "zkapi"
         if remote and not cloud_allowed:
             raise _Failed("remote models aren't allowed for this call")

@@ -106,6 +106,9 @@ fn main() -> Result<()> {
     })?;
     drop_group()?;
     let flowtrace = trace::init(mode == helper::Mode::Dev);
+    // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md). After drop_group, and never in the
+    // `--sandbox-exec` trampoline above, which returns before this.
+    telemetry::init("wallet");
     let (tx, rx) = mpsc::channel();
     let reader = stream.try_clone()?;
     let engine_tx = tx.clone();
@@ -152,6 +155,12 @@ fn main() -> Result<()> {
     if let Some(p) = &flowtrace {
         app.say(Who::Note, format!("Flowtrace is on: {}", p.display()));
     }
+    if telemetry::enabled() {
+        app.say(
+            Who::Note,
+            "Telemetry is on: spans and metrics, never their contents, go to the collector on this machine (docs/OBSERVABILITY.md).",
+        );
+    }
     app.say(
         Who::Note,
         format!(
@@ -184,6 +193,9 @@ fn main() -> Result<()> {
         let _ = ratatui::crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
     }
     ratatui::restore();
+    // A turn still open ends here, and what is queued goes out before the process does.
+    drop(app);
+    telemetry::flush(Duration::from_secs(2));
     result
 }
 
@@ -196,11 +208,22 @@ const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
 fn drop_group() -> Result<()> {
     // SAFETY: plain syscalls on this process's credentials.
     let (real, effective) = unsafe { (libc::getgid(), libc::getegid()) };
-    if real != effective && unsafe { libc::setresgid(real, real, real) } != 0 {
-        bail!(
-            "could not drop the pe-clients group: {}",
-            std::io::Error::last_os_error()
-        );
+    if real != effective {
+        // Linux: setresgid sets real, effective and saved at once. macOS has no setresgid;
+        // setregid with the real group as both sets the saved group too (BSD), and the check
+        // after it proves the group can't be taken back (D195).
+        #[cfg(target_os = "linux")]
+        let dropped = unsafe { libc::setresgid(real, real, real) } == 0;
+        #[cfg(target_os = "macos")]
+        let dropped = unsafe { libc::setregid(real, real) } == 0
+            && unsafe { libc::getegid() } == real
+            && unsafe { libc::setegid(effective) } != 0;
+        if !dropped {
+            bail!(
+                "could not drop the pe-clients group: {}",
+                std::io::Error::last_os_error()
+            );
+        }
     }
     Ok(())
 }
@@ -485,6 +508,18 @@ struct Ready {
 /// Attached files the pipeline named for a request: `$docN` handle and file.
 type Docs = Vec<(String, Attachment)>;
 
+/// The span of one typed message or agent plan, from the `turn` (or `agent`) sent to the
+/// pipeline to the engine's last answer for it. Its `traceparent` goes on the `turn` and on the
+/// engine requests it leads to, so one trace shows the wallet, the pipeline and the engine.
+struct OtelTurn {
+    span: telemetry::Span,
+    started: Instant,
+    /// `typed` or `agent`.
+    source: &'static str,
+    /// The first code that wasn't `ok`: the pipeline's error or an engine result.
+    code: Option<String>,
+}
+
 struct App {
     w: UnixStream,
     n: u32,
@@ -593,6 +628,8 @@ struct App {
     last_ready: Option<Value>,
     /// The text of the message the pipeline is working on (dropped if the pipeline stops).
     turn: Option<String>,
+    /// Telemetry for the typed message or agent plan being worked on (docs/OBSERVABILITY.md).
+    otel: Option<OtelTurn>,
     /// The external agent's plan being run, answered on its connection when it ends.
     agent: Option<agent::Job>,
     /// The agents of this session: allowed, refused, paused (D158). In memory only.
@@ -716,6 +753,7 @@ impl App {
             session: None,
             last_ready: None,
             turn: None,
+            otel: None,
             agent: None,
             agents: agent::Agents::default(),
             pairing: None,
@@ -821,6 +859,81 @@ impl App {
     }
 
     fn handle(&mut self, ev: Ev) {
+        self.handle_ev(ev);
+        self.otel_maybe_end();
+    }
+
+    // ---- telemetry (docs/OBSERVABILITY.md) ------------------------------------------------
+
+    /// Starts the span of a new message or agent plan; its `traceparent`, while telemetry is on.
+    fn otel_begin(&mut self, source: &'static str) -> Option<String> {
+        self.otel_end();
+        if !telemetry::enabled() {
+            return None;
+        }
+        let name = if source == "agent" {
+            "wallet.agent_plan"
+        } else {
+            "wallet.turn"
+        };
+        let mut span = telemetry::Span::root(name);
+        span.set("turn.source", source);
+        let tp = span.traceparent();
+        self.otel = Some(OtelTurn {
+            span,
+            started: Instant::now(),
+            source,
+            code: None,
+        });
+        tp
+    }
+
+    fn otel_code(&mut self, code: &str) {
+        if let Some(t) = &mut self.otel
+            && code != "ok"
+            && t.code.is_none()
+        {
+            t.code = Some(code.to_string());
+        }
+    }
+
+    fn otel_end(&mut self) {
+        if let Some(mut t) = self.otel.take() {
+            let code = t.code.take().unwrap_or_else(|| "ok".into());
+            t.span.code(&code);
+            telemetry::count(
+                "ef_wallet_turns_total",
+                &[("source", t.source), ("outcome", &code)],
+            );
+            telemetry::observe(
+                "ef_wallet_turn_seconds",
+                &[("source", t.source)],
+                t.started.elapsed().as_secs_f64(),
+            );
+        }
+    }
+
+    /// Ends the open span once nothing of its message is left: no answer from the pipeline
+    /// awaited, no question or card open, no engine request out.
+    fn otel_maybe_end(&mut self) {
+        if self.otel.is_none()
+            || self.thinking
+            || self.turn.is_some()
+            || self.ask.is_some()
+            || self.modal.is_some()
+            || !self.intents.is_empty()
+            || !self.queue.is_empty()
+        {
+            return;
+        }
+        let open = (self.pending.values())
+            .any(|k| matches!(k, Kind::Submit | Kind::Cond(_) | Kind::Relay(..)));
+        if !open {
+            self.otel_end();
+        }
+    }
+
+    fn handle_ev(&mut self, ev: Ev) {
         match ev {
             Ev::Engine(m) => self.engine(*m),
             Ev::Agent(plan) => self.agent_plan(*plan),
@@ -856,8 +969,13 @@ impl App {
     /// Sends one message to the engine; returns its id.
     fn send(&mut self, kind: Kind, msg: impl FnOnce(String) -> ToEngine) -> String {
         let id = self.id();
+        // The open message's trace, on what it leads to; never on the quiet background reads.
+        let trace = match kind {
+            Kind::Context(_) | Kind::Hello | Kind::Networks => None,
+            _ => self.otel.as_ref().and_then(|t| t.span.traceparent()),
+        };
         self.pending.insert(id.clone(), kind);
-        let mut line = engine_proto::line(&msg(id.clone()));
+        let mut line = engine_proto::line_traced(&msg(id.clone()), trace.as_deref());
         trace::engine_out(&line);
         if let Err(e) = self.w.write_all(&line) {
             self.say(Who::Error, format!("Could not reach the engine: {e}"));
@@ -1763,6 +1881,9 @@ impl App {
         if let Some(hint) = self.onboard_hint() {
             turn["hint"] = json!(hint);
         }
+        if let Some(tp) = self.otel_begin("typed") {
+            turn["trace"] = json!(tp);
+        }
         self.pipe_send(turn);
     }
 
@@ -1880,10 +2001,13 @@ impl App {
         let mode = launch.mode;
         match session.and_then(|dir| launch.command(&dir, &ports)) {
             Ok(cmd) => {
-                if mode == helper::Mode::Dev && helper::landlock_abi() < 1 && !self.pipe_tried {
+                if mode == helper::Mode::Dev && !helper::sandbox_available() && !self.pipe_tried {
                     self.say(
                         Who::Error,
-                        "This kernel has no Landlock: the pipeline runs without its sandbox.",
+                        format!(
+                            "This system has no working {}: the pipeline runs without its sandbox.",
+                            helper::SANDBOX
+                        ),
                     );
                 }
                 self.pipe_tried = true;
@@ -2097,6 +2221,7 @@ impl App {
             FromPipe::Error { re, code, message } => {
                 if self.attaching.remove(&re).is_some() || self.turn.take().is_some() {
                     self.thinking = false;
+                    self.otel_code(&code);
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
                 if self.agent.as_ref().is_some_and(|j| j.id == re) {
@@ -2712,10 +2837,12 @@ impl App {
         self.turn = Some(plan.user_text.clone());
         self.thinking = true;
         let (who, words) = (plan.agent.clone(), plan.user_text.clone());
-        self.pipe_send(
-            json!({"type": "agent", "id": id, "script": plan.script, "user_text": plan.user_text,
-                   "agent_name": plan.agent.name}),
-        );
+        let mut msg = json!({"type": "agent", "id": id, "script": plan.script,
+                             "user_text": plan.user_text, "agent_name": plan.agent.name});
+        if let Some(tp) = self.otel_begin("agent") {
+            msg["trace"] = json!(tp);
+        }
+        self.pipe_send(msg);
         if self.pipe.is_some() {
             self.agent = Some(agent::Job {
                 id,
@@ -2993,6 +3120,9 @@ impl App {
 
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
+        if matches!(kind, Some(Kind::Submit)) {
+            self.otel_code(&code);
+        }
         self.keystores.remove(&re);
         // A strike's answer isn't shown: the warning was already said (D141).
         if let Some(Kind::Strike) = kind {
@@ -4773,6 +4903,10 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         row("From", format!("{}  {}", c.payer_name, c.payer_address)),
         row("Balance", format!("{} ETH", c.balance_eth)),
     ];
+    // A token the card pays: the wallet's balance of it (D187).
+    for t in &c.tokens {
+        l.push(row("", format!("{} {}", t.balance, t.asset)));
+    }
     for (i, p) in c.payments.iter().enumerate() {
         let who = match (&p.payee_name, p.saved) {
             (Some(n), true) => format!("{n} (saved)"),
@@ -4782,12 +4916,14 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
         l.push(Line::raw(""));
         l.push(row("To", who));
         l.push(row("", p.payee_address.clone()));
-        l.push(row("Amount", format!("{} ETH", p.amount_eth)));
-        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} ETH"));
+        // Amount and caps in the payment's own asset (D187).
+        let a = p.asset.clone();
+        l.push(row("Amount", format!("{} {a}", p.amount_eth)));
+        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} {a}"));
         l.push(row(
             "Caps",
             format!(
-                "per payment {} · weekly {} · this week {} ETH",
+                "per payment {} · weekly {} · this week {} {a}",
                 cap(&p.tx_cap_eth),
                 cap(&p.weekly_cap_eth),
                 p.week_total_eth
@@ -4851,6 +4987,9 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     // What is sent, what the network takes, and what leaves the wallet, each on its own line
     // and exact: nothing is rounded where the user approves.
     l.push(row("Sending", format!("{} ETH", c.total_eth)));
+    for t in &c.tokens {
+        l.push(row("", format!("{} {}", t.total, t.asset)));
+    }
     l.push(row(
         "Fee",
         // The whole fee in gwei (exact), with the ETH the Total line adds up.
@@ -4866,9 +5005,22 @@ fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'stat
     l.push(Line::from(vec![
         Span::styled(format!("{:<9}", "Total"), bold),
         Span::styled(
-            match fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
-                Some(t) => format!("up to {t} ETH leaves {}", c.payer_name),
-                None => format!("{} ETH + up to {} ETH fee", c.total_eth, c.max_fee_eth),
+            {
+                // Tokens are never added to ETH: each is its own line (D187).
+                let tokens: String = (c.tokens.iter())
+                    .map(|t| format!(" and {} {}", t.total, t.asset))
+                    .collect();
+                match fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
+                    Some(t) => format!(
+                        "up to {t} ETH{tokens} {} {}",
+                        if tokens.is_empty() { "leaves" } else { "leave" },
+                        c.payer_name
+                    ),
+                    None => format!(
+                        "{} ETH + up to {} ETH fee{tokens}",
+                        c.total_eth, c.max_fee_eth
+                    ),
+                }
             },
             bold,
         ),
@@ -5761,21 +5913,35 @@ fn show_status(data: &Value) -> Vec<(Who, String)> {
             )),
             "requests" => out.push((Who::Wallet, show_requests(v))),
             "wallets" => {
+                // A column per token the network pins, only where it does (D187, D188).
+                let tokens: Vec<&str> = ["USDC", "USDT"]
+                    .into_iter()
+                    .filter(|t| {
+                        (v.as_array().into_iter().flatten()).any(|w| w["balances"][t].is_string())
+                    })
+                    .collect();
                 let rows = (v.as_array().into_iter().flatten())
                     .map(|w| {
-                        vec![
+                        let mut r = vec![
                             str_cell(&w["name"]),
                             fmt::short_addr(w["address"].as_str().unwrap_or("-")),
                             eth_cell(&w["balance_eth"]),
-                        ]
+                        ];
+                        for t in &tokens {
+                            r.push(
+                                w["balances"][t]
+                                    .as_str()
+                                    .map_or("-".into(), |b| format!("{} {t}", fmt::eth(b))),
+                            );
+                        }
+                        r
                     })
                     .collect();
-                out.push(tab(
-                    "Wallets",
-                    &["Name", "Address", "Balance"],
-                    rows,
-                    "No wallets yet.",
-                ));
+                let heads: Vec<&str> = ["Name", "Address", "Balance"]
+                    .into_iter()
+                    .chain(tokens.iter().copied())
+                    .collect();
+                out.push(tab("Wallets", &heads, rows, "No wallets yet."));
             }
             other => out.push(show_fields(&title_case(other), v)),
         }
@@ -6170,6 +6336,7 @@ mod tests {
             tags: Vec::new(),
             files: Vec::new(),
             notes: Vec::new(),
+            tokens: Vec::new(),
             speed: None,
         };
         app.view = panel::View::History;
@@ -6552,6 +6719,58 @@ mod tests {
         );
     }
 
+    /// D188: a USDT payment's card shows USDT amounts and caps, and gas in ETH.
+    #[test]
+    fn a_usdt_card_shows_usdt_amounts_and_eth_gas() {
+        let card = Card {
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            payer_name: "savings".into(),
+            payer_address: "0xabc".into(),
+            balance_eth: "0.4".into(),
+            payments: vec![engine_proto::CardPayment {
+                payee_name: Some("kabir".into()),
+                payee_address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".into(),
+                saved: true,
+                asset: "USDT".into(),
+                amount_eth: "20".into(),
+                tx_cap_eth: Some("25".into()),
+                weekly_cap_eth: None,
+                week_total_eth: "20".into(),
+                over_cap: false,
+                tag: "food".into(),
+                tag_source: "suggested".into(),
+                suggested_tag: None,
+                tag_is_new: false,
+            }],
+            total_eth: "0".into(),
+            tokens: vec![engine_proto::CardToken {
+                asset: "USDT".into(),
+                total: "20".into(),
+                balance: "150.5".into(),
+            }],
+            max_fee_eth: "0.0002".into(),
+            tags: vec![],
+            files: vec![],
+            notes: vec![],
+            speed: None,
+        };
+        let text: Vec<String> = card_lines(&card, &[], None)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.to_string()).collect())
+            .collect();
+        let all = text.join("\n");
+        for want in [
+            "150.5 USDT",
+            "20 USDT",
+            "per payment 25 USDT · weekly none · this week 20 USDT",
+            "and 20 USDT leave savings",
+        ] {
+            assert!(all.contains(want), "{want:?} missing from:\n{all}");
+        }
+        assert!(!all.contains("20 ETH"), "{all}");
+    }
+
     #[test]
     fn cap_override_and_new_password_popups() {
         let (w, _engine) = UnixStream::pair().unwrap();
@@ -6579,12 +6798,14 @@ mod tests {
                 tag_source: "linked".into(),
                 suggested_tag: None,
                 tag_is_new: false,
+                asset: "ETH".into(),
             }],
             total_eth: "0.5".into(),
             max_fee_eth: "0.000021".into(),
             tags: vec![],
             files: vec![],
             notes: vec![],
+            tokens: Vec::new(),
             speed: None,
         };
         app.engine(FromEngine::Prompt {
@@ -6773,12 +6994,14 @@ mod tests {
                 tag_source: "none".into(),
                 suggested_tag: Some("food".into()),
                 tag_is_new: false,
+                asset: "ETH".into(),
             }],
             total_eth: "0.01".into(),
             max_fee_eth: "0.00002".into(),
             tags: vec!["rent".into(), "food".into(), "fuel".into()],
             files: vec![],
             notes: vec![],
+            tokens: Vec::new(),
             speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
@@ -7070,6 +7293,7 @@ code: rpc_failed",
             tag_source: "linked".into(),
             suggested_tag: None,
             tag_is_new: false,
+            asset: "ETH".into(),
         };
         app.engine(FromEngine::Prompt {
             id: "p3".into(),
@@ -7087,6 +7311,7 @@ code: rpc_failed",
                     tags: vec![],
                     files: vec![],
                     notes: vec![],
+                    tokens: Vec::new(),
                     speed: None,
                 },
                 wrong_tries: 0,
@@ -7755,6 +7980,7 @@ code: rpc_failed",
             files: vec![],
             notes: vec![],
             speed: Some("normal".into()),
+            tokens: Vec::new(),
         };
         app.engine(FromEngine::Prompt {
             id: "p1".into(),

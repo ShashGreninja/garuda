@@ -121,6 +121,7 @@ fn engine_payment(db: &Path, n: u8, at: u64) {
             weekly_cap_wei: None,
             week_total_before_wei: U256::ZERO,
             policy_version: "cedar-1",
+            token: None,
             approver: None,
             tags: &[],
         })

@@ -661,7 +661,8 @@ pub fn answer(
         ) else {
             continue;
         };
-        if !addrs.contains(&to) {
+        // A token request's amount is in the token's units (D188): never an ETH transfer's.
+        if r.asset.is_some() || !addrs.contains(&to) {
             continue;
         }
         let mut cands = reader
@@ -857,6 +858,7 @@ mod tests {
             weekly_cap_wei: None,
             ens: None,
             retiring: None,
+            token_caps: Default::default(),
         });
         d
     }
@@ -1286,6 +1288,7 @@ mod tests {
             counterparty_address: RAHUL.parse().unwrap(),
             amount_wei: U256::from(100_000_000_000_000_000u64),
             uri: "ethereum:x",
+            asset: None,
         })
         .unwrap();
         drop(w);
@@ -1303,6 +1306,39 @@ mod tests {
                 .ends_with("It fits open payment request #1.")
         );
         assert_eq!(v["requests_matched"], json!([{"id": 1, "tx_hash": h(1)}]));
+    }
+
+    // regression: D188
+    #[test]
+    fn a_token_request_is_never_matched_to_an_eth_transfer() {
+        let db = Db::new("token-requests");
+        let mut w = storage::Writer::open(&db.path()).unwrap();
+        let run = storage::run_id();
+        w.add_request(&storage::NewRequest {
+            run_id: &run,
+            requested_at: 1,
+            intent: "request",
+            sha256: "x",
+            approver: None,
+        })
+        .unwrap();
+        // The same number as h(1)'s ETH amount, but in USDT's atomic units (D188).
+        w.add_payment_request(&storage::NewPaymentRequest {
+            run_id: &run,
+            chain_id: ID,
+            wallet_name: "savings",
+            to_address: SAVINGS.parse().unwrap(),
+            counterparty_name: Some("rahul"),
+            counterparty_address: RAHUL.parse().unwrap(),
+            amount_wei: U256::from(100_000_000_000_000_000u64),
+            uri: "ethereum:x",
+            asset: Some("USDT"),
+        })
+        .unwrap();
+        drop(w);
+        let ix = fake(items());
+        let v = answer(&ix, &net("ephemery"), &data(), &db.path(), &ask()).unwrap();
+        assert_eq!(v["requests_matched"], json!([]));
     }
 
     #[test]

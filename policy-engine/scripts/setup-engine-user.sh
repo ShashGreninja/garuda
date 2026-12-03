@@ -93,7 +93,8 @@ fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
 # checkout in $PIPELINE/app, installed editable (it reads schemas/ beside its code) into
-# $PIPELINE/venv, with an interpreter, Chromium and the injection model under $PIPELINE too.
+# $PIPELINE/venv, with an interpreter, Chromium and both injection models (documents in
+# $PIPELINE/models, web pages and pastes in $PIPELINE/web_models, pipeline D106) under $PIPELINE too.
 # The wallet starts only $PIPELINE/venv/bin/python, and only if every path up to / is
 # root-owned and not group- or other-writable.
 install_pipeline() {
@@ -132,7 +133,13 @@ install_pipeline() {
   if $PACKAGED_BROWSERS && [[ -f $REPO/unpacked-build && ! -d $REPO/classifier ]]; then
     echo "This package has no bundled document classifier. Document reads require an installed classifier."
   else
+    # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
+    # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
+    # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
     INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
+    # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
+    # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).
+    WEB_INJECTION_MODEL_DIR=$PIPELINE/web_models "$py" -m pipeline.injection.web_download
   fi
   rm -rf "$PIPELINE/.uv-cache"
 }

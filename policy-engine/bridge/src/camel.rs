@@ -48,9 +48,49 @@ pub(super) struct State {
     plan: VecDeque<Item>,
     results: Vec<Value>,
     intents: Vec<String>,
+    /// Telemetry for the open turn (docs/OBSERVABILITY.md): from the `turn` sent to the
+    /// pipeline to `finish`. Its `traceparent` goes on the turn and on its engine requests.
+    otel: Option<HostTurn>,
+}
+
+struct HostTurn {
+    span: telemetry::Span,
+    started: std::time::Instant,
+    /// The first code that wasn't `ok`.
+    code: Option<String>,
 }
 
 impl State {
+    /// The open turn's `traceparent`, for the engine requests it leads to.
+    pub(super) fn traceparent(&self) -> Option<String> {
+        self.otel.as_ref().and_then(|t| t.span.traceparent())
+    }
+
+    fn otel_code(&mut self, code: &str) {
+        if let Some(t) = &mut self.otel
+            && code != "ok"
+            && t.code.is_none()
+        {
+            t.code = Some(code.to_string());
+        }
+    }
+
+    fn otel_end(&mut self) {
+        if let Some(mut t) = self.otel.take() {
+            let code = t.code.take().unwrap_or_else(|| "ok".into());
+            t.span.code(&code);
+            telemetry::count(
+                "ef_wallet_turns_total",
+                &[("source", "extension"), ("outcome", &code)],
+            );
+            telemetry::observe(
+                "ef_wallet_turn_seconds",
+                &[("source", "extension")],
+                t.started.elapsed().as_secs_f64(),
+            );
+        }
+    }
+
     pub(super) fn new(launch: Launch) -> Self {
         Self {
             zk: false,
@@ -68,6 +108,7 @@ impl State {
             choice_count: None,
             condition: None,
             plan: VecDeque::new(),
+            otel: None,
             results: Vec::new(),
             intents: Vec::new(),
         }
@@ -104,6 +145,10 @@ fn finish(s: &mut Shared) {
     s.camel.intents.clear();
     s.camel.query = None;
     let results = std::mem::take(&mut s.camel.results);
+    for r in &results {
+        s.camel.otel_code(r["code"].as_str().unwrap_or("ok"));
+    }
+    s.camel.otel_end();
     if !results.is_empty()
         && s.camel.peer.is_some()
         && let Err(e) = send(s, json!({"type":"note","results":results}))
@@ -390,7 +435,21 @@ fn queue_turn(
     }
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
-    send(s, json!({"type":"turn","id":id,"segments":segments}))
+    let mut turn = json!({"type":"turn","id":id,"segments":segments});
+    s.camel.otel_end();
+    if telemetry::enabled() {
+        let mut span = telemetry::Span::root("host.turn");
+        span.set("turn.source", "extension");
+        if let Some(tp) = span.traceparent() {
+            turn["trace"] = json!(tp);
+        }
+        s.camel.otel = Some(HostTurn {
+            span,
+            started: std::time::Instant::now(),
+            code: None,
+        });
+    }
+    send(s, turn)
 }
 
 pub(super) fn ready(s: &mut Shared, ready: Value) {
@@ -503,6 +562,9 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             }
         }
         FromPipe::Error { re, code, message } => {
+            if re == s.camel.turn_id {
+                s.camel.otel_code(&code);
+            }
             let disconnected = s.camel.zk && code == "E_MODEL_UNAVAILABLE";
             if disconnected {
                 assistant(

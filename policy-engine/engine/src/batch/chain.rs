@@ -61,6 +61,10 @@ impl Chain<'_> {
     }
 
     pub fn read(&self, args: &[&str]) -> Result<String> {
+        crate::cast::observed(self.net, args, || self.read_unobserved(args))
+    }
+
+    fn read_unobserved(&self, args: &[&str]) -> Result<String> {
         let out = self
             .command()
             .args(args)
