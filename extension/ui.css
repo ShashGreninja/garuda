@@ -293,6 +293,11 @@ a.link:hover { background-size: 100% 1px; }
 .menu-body { flex: 1; overflow-y: auto; padding: 4px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
 .payment-tabs { flex: none; }
 .payment-content { display: flex; flex-direction: column; gap: 12px; }
+.privacy-slider { display: block; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.privacy-labels { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 13px; }
+.privacy-slider ~ [role="status"] { margin-top: 10px; }
+.privacy-slider ~ [role="status"] .btn { margin-inline-start: 6px; }
+.privacy-zk { display: contents; }
 .menu-section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .menu-section > summary { cursor: pointer; padding: 10px 13px; font-weight: 600; }
 .menu-section-content { display: grid; gap: 8px; min-width: 0; padding: 0 13px 12px; }
@@ -324,6 +329,12 @@ a.link:hover { background-size: 100% 1px; }
 .timer { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
 .stack { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 body.win { overflow: auto; background: var(--glow), var(--bg); }
+.win .stack { padding: 12px; gap: 12px; overflow-wrap: anywhere; }
+.win .win-head { padding: 10px 12px; overflow-wrap: anywhere; }
+.win .foot-actions { flex-wrap: wrap; }
+.win .foot-actions .btn { flex: 1 1 120px; }
+.win .row { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
+.win .row .k { max-width: 100%; }
 label.field { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
 select, input[type=password], input[type=file], .field-input { width: 100%; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 9px 11px; outline: 0; }
 select:focus, input[type=password]:focus, .field-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }

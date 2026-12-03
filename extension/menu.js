@@ -45,7 +45,7 @@ let menuOpener;
 function buildTabs(list, names, panel, select) {
     const tabs = names.map(name => {
         const t = el("button", "tab", name);
-        t.id = panel.id + "-" + name.toLowerCase();
+        t.id = panel.id + "-" + name.toLowerCase().replaceAll(" ", "-");
         t.type = "button";
         t.setAttribute("role", "tab");
         t.setAttribute("aria-controls", panel.id);
@@ -86,7 +86,7 @@ function closeOverlay() {
     page = null;
     $("walletBtn").setAttribute("aria-expanded", "false");
     $("settingsBtn").setAttribute("aria-expanded", "false");
-    menuOpener?.focus();
+    if (!resumeSetup()) menuOpener?.focus();
 }
 
 function openOverlay(name, opener = document.activeElement) {
@@ -140,9 +140,14 @@ function openPayments(body) {
         selectTab(tabs, panel, name);
         panel.replaceChildren();
         body.scrollTop = 0;
+        if (name === "Payment defaults") {
+            const defaults = el("div");
+            panel.append(defaults);
+            return renderPaymentDefaults(defaults);
+        }
         return loadMenuRead(panel, name, PAYMENT_PAGES.get(name));
     };
-    buildTabs(tabs, [...PAYMENT_PAGES.keys()], panel, select);
+    buildTabs(tabs, [...PAYMENT_PAGES.keys(), "Payment defaults"], panel, select);
     body.append(tabs, panel);
     return select("Recurring");
 }
@@ -563,18 +568,66 @@ function cycleTheme() {
     savePrefs().catch(console.error);
 }
 
+let refreshPrivacyPanel = () => {};
+
 function openPrivacy(body) {
-    const tor = actionBox("Tor");
-    const chainTor = el("div"), modelTor = el("div");
-    tor.append(chainTor, modelTor);
-    const zk = actionBox("zkAPI");
-    const mode = setupSelect("Inference route",[["normal","Configured provider"],["zkapi","zkAPI"]],extensionPrefs.zkapi ? "zkapi":"normal");
-    mode.select.onchange = async () => {
-        const old = extensionPrefs.zkapi;
-        extensionPrefs.zkapi = mode.select.value === "zkapi";
-        try { await savePrefs(); } catch { extensionPrefs.zkapi = old; mode.select.value = old ? "zkapi":"normal"; toastMsg("Could not save inference route."); }
+    const modes = ["Regular", "Enhanced", "Maximum"];
+    const slider = el("input", "privacy-slider");
+    slider.type = "range";
+    slider.min = 0;
+    slider.max = 2;
+    slider.step = 1;
+    slider.setAttribute("aria-label", "Privacy mode");
+    const labels = el("div", "privacy-labels");
+    labels.setAttribute("aria-hidden", "true");
+    labels.append(...modes.map(mode => el("span", "", mode)));
+    const controls = el("div", "actions-box");
+    const status = el("div", "note");
+    status.setAttribute("role", "status");
+    const message = el("span");
+    const apply = smallBtn("Apply Regular", () => change(slider.value));
+    status.append(message, apply);
+    controls.append(slider, labels, status);
+    const zk = el("div", "privacy-zk");
+    body.append(controls, zk);
+    const change = value => {
+        link?.postMessage({ t: "privacy_set", mode: modes[Number(value)].toLowerCase() });
     };
-    zk.append(mode.wrap);
+    slider.oninput = () => slider.setAttribute("aria-valuetext", modes[Number(slider.value)]);
+    slider.onchange = () => change(slider.value);
+    refreshPrivacyPanel = () => {
+        if (!body.contains(controls)) return;
+        const p = state.privacy || {};
+        const mode = p.target || p.pending || p.mode || "regular";
+        const index = modes.findIndex(label => label.toLowerCase() === mode);
+        const legacyEngine = !!state.ready && typeof state.ready.tor !== "boolean";
+        slider.value = index;
+        slider.setAttribute("aria-valuetext", modes[index]);
+        slider.disabled = panelProtocol < 3 || !state.ready || legacyEngine || !!p.changing || chatBusy();
+        const applied = !p.blocked && (p.mode === mode
+            || (mode === "regular" && p.chain === false && p.model === false && !extensionPrefs.zkapi));
+        apply.hidden = slider.disabled || applied;
+        apply.textContent = (p.pending || p.mode) ? `Retry ${modes[index]}` : "Apply Regular";
+        message.textContent = panelProtocol < 3 ? "Reload the extension to change privacy modes."
+            : !state.ready ? "Connect to the wallet to change privacy mode."
+            : legacyEngine ? "Wallet connected. Update the wallet companion to use privacy modes."
+            : p.changing ? "Applying privacy mode. Check the approval window if prompted."
+            : chatBusy() ? "Finish the open request before changing privacy mode."
+            : p.error || (applied ? (mode === "enhanced" ? "Tor is used for chain traffic and remote models." : "")
+                : p.pending || p.mode ? "Privacy settings need to be reapplied before chat can resume."
+                : "Regular hasn’t been applied. Your current routing is still active.");
+        status.hidden = !message.textContent && apply.hidden;
+        if (applied && mode === "maximum") {
+            if (!zk.childElementCount) zk.append(...zkapiControls());
+        } else if (zk.childElementCount) {
+            zk.replaceChildren();
+        }
+    };
+    refreshPrivacyPanel();
+    if (panelProtocol >= 3) link?.postMessage({ t: "privacy_get" });
+}
+
+function zkapiControls() {
     const client = el("div");
     const info = el("div","note");
     const check = async type => {
@@ -614,9 +667,7 @@ function openPrivacy(body) {
         el("div","note","zkAPI funds are outside wallet payment caps. Review the quote and authorize it with the policy password."),
         el("div", "note", "After a top-up withdrawal completes, fund the displayed address with the extra ETH, then review a separate Deposit for the total shown in chat."),
         smallBtn("Review funding operation",()=>{ if (!link || chatBusy()) return toastMsg("Connect and finish any open request first."); link.postMessage({t:"zk_fund",operation:operation.select.value,amount:amount.value,destination:destination.value}); closeOverlay(); }));
-    body.append(tor, zk, disclosure("zkAPI client and recovery", client), funding);
-    renderEnginePreferences(chainTor, "tor");
-    renderModelTor(modelTor);
+    return [disclosure("zkAPI client and recovery", client), funding];
 }
 
 function helpPage() {
@@ -637,10 +688,10 @@ function openSettings(body, showHelp) {
         smallBtn("Clear session flag", () => doAction("clear_session_flag", {})),
         smallBtn("Change policy password", () => doAction("change_policy_password", {})));
     const modelSettings = el("div", "setup-models");
-    const paymentDefaults = el("div");
     const fallback = textInput("Local Ollama fallback model (optional)", 200);
     fallback.value = extensionPrefs.fallbackModel || "";
-    const localFallback = disclosure("Local fallback", el("div","note","Ask before using a fallback model."), fallback, smallBtn("Save fallback", async () => {
+    const localFallback = actionBox("Local fallback");
+    localFallback.append(el("div","note","Ask before using a fallback model."), fallback, smallBtn("Save fallback", async () => {
         const previous = extensionPrefs.fallbackModel;
         extensionPrefs.fallbackModel = fallback.value.trim();
         try { await savePrefs(); toastMsg("Fallback saved for the next pipeline session."); }
@@ -668,15 +719,14 @@ function openSettings(body, showHelp) {
     data.append(act);
 
     const help = disclosure("Help", helpPage());
-    body.append(modelSettings, localFallback, disclosure("Wallet and network", walletSettingsControls()),
-        disclosure("Payment defaults", paymentDefaults), safetySection, disclosure("Conversations", data), help);
+    body.append(modelSettings, localFallback, disclosure("Onboarding", setupButton("Run setup again", restartSetup)),
+        safetySection, disclosure("Conversations", data), help);
     if (showHelp) {
         help.open = true;
         help.firstChild.focus();
         help.scrollIntoView({ block: "nearest" });
     }
     renderModels(modelSettings);
-    renderEnginePreferences(paymentDefaults, "payments");
 }
 
 buildTabs($("tabs"), PAGES, $("menuBody"), openPage);

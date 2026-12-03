@@ -83,7 +83,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
 
-Settings shows the saved batching mode and recurring method. Privacy shows Chain Tor and Model Tor. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
+**Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|

@@ -111,13 +111,17 @@ To attach invoices, use the attach button: up to 8 files, 600 KB in all. The pip
 
 The menu's buttons cover batch mode, mandates, deposits, clearing pending payments, the watchdog, removing a tag and RPC providers. Each button sends a fixed request. The engine then asks for the policy password, a confirmation or an approval card, exactly as it does in the terminal.
 
-The gear opens five tabs. Use **Payments** for Recurring, Payees and Requests. **Wallet** includes RPC providers for the active network. The URL field is masked and goes straight to the host and engine. Adding a provider requires the policy password and a chain-ID check.
+The gear opens five tabs. Use **Payments** for Recurring, Payees, Requests and Payment defaults. **Wallet** includes RPC providers for the active network. The URL field is masked and goes straight to the host and engine. Adding a provider requires the policy password and a chain-ID check.
+
+Setup puts the wallet and network on the first screen and shows the current models and privacy mode on the second. Open Settings or Privacy from that screen to make changes, then close the panel to return to setup. To reopen the guide from chat, use **Settings → Onboarding → Run setup again**.
 
 The theme button in the chat header cycles through Dark, Light and System. The **A** beside the sun or moon means the panel follows your system appearance.
 
 **Payments → Recurring** includes every saved wallet, even when it has no active schedule. You can withdraw part of a deposit or withdraw it all with the executor gas. **Analytics** shows recent payments and has sections to inspect activity or download history. In **Settings → Safety**, you can change the policy password or clear a session flag. The engine asks for the current password when needed. **Commands** opens Help in Settings.
 
-Use **Privacy** for Chain Tor, Model Tor and zkAPI. Choose the inference route there, then expand the client or funding section to check the client or review a quote. For a withdrawal or return, enter an address or choose a saved wallet or payee. For first funding, open setup in the terminal and leave it open while using its client from the panel. Handle one funding operation at a time. The policy password is required to open setup or recovery and to approve a quote. Top-up withdraws first. Review and approve the deposit separately. Returning all public ETH shows the amount after the estimated fees on the approval card.
+In **Privacy**, Regular turns off Tor for chain traffic and remote models. Enhanced turns it on for both. Maximum also uses zkAPI for inference. If the current routing differs from Regular when you first open Privacy, it stays in use until you apply a mode. Turning off Chain Tor requires the policy password.
+
+In Maximum, expand the client or funding section to check the client or review a quote. For a withdrawal or return, enter an address or choose a saved wallet or payee. For first funding, open setup in the terminal and leave it open while using its client from the panel. Handle one funding operation at a time. The policy password is required to open setup or recovery and to approve a quote. Top-up withdraws first. Review and approve the deposit separately. Returning all public ETH shows the amount after the estimated fees on the approval card.
 
 ## How it is built
 

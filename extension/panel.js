@@ -30,6 +30,7 @@ function connectWorker() {
             state = m.state;
             sess = m.sessions;
             renderAll(m.events);
+            reportPanelBounds();
         } else if (m.k === "state") {
             state = m.state;
             renderState();
@@ -61,9 +62,26 @@ function connectWorker() {
     });
 }
 
+async function reportPanelBounds() {
+    const connection = link;
+    if (!connection) return;
+    try {
+        const { id } = await chrome.windows.getCurrent();
+        if (link !== connection) return;
+        connection.postMessage({
+            t: "panel_bounds", windowId: id, panelWidth: innerWidth,
+            work: { left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight },
+        });
+    } catch { /* The worker can position the popup from the browser window alone. */ }
+}
+
+window.addEventListener("resize", reportPanelBounds);
+window.addEventListener("focus", reportPanelBounds);
+
 function say(text, files, segments) {
     if (!link) return;
     if (!routingPrefsLoaded) return toastMsg("Waiting for saved inference settings. Reopen the panel if settings failed to load.");
+    if (state.privacy?.blocked) return toastMsg("Finish applying a privacy mode before sending a message.");
     const m = { t: "user_text", text, n: ++sayN };
     m.safety = extensionPrefs.safety || "medium";
     if (extensionPrefs.zkapi === true) m.t = "zk_turn";
@@ -139,15 +157,16 @@ function renderState() {
     if (state.prompt) $("needsText").textContent = "Something is waiting for you";
 
     const blocked = !up || !r || chatBusy() || pendingText !== null;
-    $("send").disabled = blocked;
-    $("attachBtn").disabled = blocked;
+    $("send").disabled = blocked || !!state.privacy?.blocked;
+    $("attachBtn").disabled = blocked || !!state.privacy?.blocked;
     for (const c of $("chips").children) c.disabled = blocked;
-    ta.placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
+    ta.placeholder = state.prompt ? "Answer the open approval first" : state.privacy?.blocked ? "Finish applying a mode in Privacy" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
     $("send").dataset.tip = blocked ? "Wait for the current request" : "Send";
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
-    refreshSetupWallets();
+    refreshSetup();
+    refreshPrivacyPanel();
 }
 
 /* ---------- network and provider switcher ---------- */

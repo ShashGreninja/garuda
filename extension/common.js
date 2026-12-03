@@ -153,6 +153,10 @@ const CODE_WORDS = {
 
 function codeWords(m) {
     let text = CODE_WORDS[m.code] || "The wallet refused this. Nothing was sent.";
+    if (m.code === "bad_rpc" && /connection refused/i.test(m.message)
+        && /http:\/\/(?:127\.0\.0\.1|localhost):8545(?:\/|\s|$)/.test(m.message)) {
+        return "The local RPC on port 8545 is offline. Start Anvil for local testing or choose a provider for your testnet.";
+    }
     if (m.code === "unsupported" && m.data?.intent === "rate") return "Exchange rate unavailable.";
     if (m.code === "unsupported" && m.data && m.data.intent) text = `"${m.data.intent}" isn't built yet.`;
     return text;

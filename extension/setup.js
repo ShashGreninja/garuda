@@ -4,7 +4,9 @@ let routingPrefsLoaded = false;
 const pendingSettings = new Map();
 let settingsN = 0;
 let setupBox = null;
-let setupWallets = "";
+let setupConnectionKey = "";
+let setupDraft = {};
+let setupSubmitting = false;
 
 function settingsRequest(type, fields = {}, onProgress = null) {
     return new Promise((resolve) => {
@@ -67,129 +69,205 @@ async function networkChange(network, onProgress) {
     return settingsRequest("setup_network", { network }, onProgress);
 }
 
+function setupStep() {
+    return extensionPrefs.setup === "review" || extensionPrefs.setup === 2 ? "review" : "wallet";
+}
+
 function showSetup() {
     if (!setupBox) {
         setupBox = el("section", "setup-overlay");
         setupBox.setAttribute("role", "dialog");
         setupBox.setAttribute("aria-modal", "true");
-        setupBox.setAttribute("aria-label", "Wallet setup");
+        setupBox.setAttribute("aria-labelledby", "setup-title");
         document.body.append(setupBox);
     }
-    renderSetup();
+    setupBox.hidden = false;
+    $("app").inert = true;
+    renderSetup(true);
 }
-async function finishSetup() {
-    extensionPrefs.setup = "done";
-    try { await savePrefs(); } catch { toastMsg("Could not save setup progress."); return; }
-    setupBox?.remove(); setupBox = null;
+
+function openSetupPanel(panel, opener) {
+    setupBox.hidden = true;
+    $("app").inert = false;
+    $("menuClose").setAttribute("aria-label", "Back to setup");
+    $("menuClose").dataset.tip = "Back to setup";
+    openOverlay(panel, opener);
 }
-async function nextSetup() {
-    extensionPrefs.setup = Math.min((Number(extensionPrefs.setup) || 0) + 1, 2);
-    try { await savePrefs(); } catch { toastMsg("Could not save setup progress."); return; }
-    renderSetup();
+
+function resumeSetup() {
+    if (!setupBox?.hidden) return false;
+    $("menuClose").setAttribute("aria-label", "Back to chat");
+    $("menuClose").dataset.tip = "Back to chat";
+    showSetup();
+    return true;
 }
-function renderSetup() {
-    if (!setupBox) return;
-    const step = Math.min(Number(extensionPrefs.setup) || 0, 2);
-    setupBox.replaceChildren();
-    const card = el("div", "setup-card");
-    card.append(el("div", "setup-kicker", `SETUP  ${step + 1} / 3`));
-    const body = el("div", "setup-content");
-    const status = el("div", "note"); status.setAttribute("role", "status");
-    const actions = el("div", "actions setup-actions");
-    const skip = setupButton("Skip setup", finishSetup);
-    if (step === 0) {
-        setupWallets = JSON.stringify([!!state.ready, walletNames()]);
-        card.append(el("h2", "", "Choose a wallet"), el("p", "note", "Choose an existing wallet for this browser profile."));
-        const names = walletNames();
-        const choices = setupSelect("Default wallet", names.map(n => [n, n]), currentWallet());
-        if (names.length) body.append(choices.wrap);
-        else body.append(el("p", "note", state.ready ? "No wallets found. Add one from Wallet after setup." : "Connect to the wallet to choose a wallet."));
-        actions.append(skip, setupButton("Continue", async () => {
-            if (names.length && walletNames().includes(choices.select.value)) chooseWallet(choices.select.value);
-            await nextSetup();
-        }, true));
-    } else if (step === 1) {
-        card.append(el("h2", "", "Choose a network"), el("p", "note", "Your wallet uses pinned test networks."));
-        const choices = setupSelect("Network", NETS.map(n => [n, n]), state.ready?.network);
-        body.append(choices.wrap);
-        const review = setupButton("Open confirmation", () => link?.postMessage({ t: "review" }));
-        review.hidden = true;
-        const skipStep = setupButton("Skip this step", nextSetup);
-        const next = setupButton("Continue", async () => {
-            next.disabled = true; choices.select.disabled = true; skip.disabled = true; skipStep.disabled = true;
-            status.textContent = "Requesting the network change…";
-            const result = await networkChange(choices.select.value, message => { status.textContent = message; review.hidden = false; });
-            next.disabled = false; choices.select.disabled = false; skip.disabled = false; skipStep.disabled = false; review.hidden = true;
-            if (!result.ok) { status.textContent = result.message || "The network was not changed."; return; }
-            await nextSetup();
-        }, true);
-        body.append(review);
-        actions.append(skip, next, skipStep);
-    } else {
-        card.append(el("h2", "", "Your model"), el("p", "note", "Keep your current model, or change it later in Settings."));
-        const info = el("p", "note", "Loading model settings…"); body.append(info);
-        const retry = setupButton("Retry", () => loadModel()); retry.hidden = true; body.append(retry);
-        const loadModel = () => { info.textContent = "Loading model settings…"; retry.hidden = true; settingsRequest("model_get").then(r => {
-            if (!info.isConnected) return;
-            info.textContent = r.ok ? `Planner: ${r.settings.planner.provider} · ${r.settings.planner.model}` : (r.message || "Model settings are unavailable.");
-            retry.hidden = !!r.ok;
-        }); };
-        loadModel();
-        actions.append(setupButton("Finish", finishSetup, true));
+
+async function saveSetupStep(step) {
+    const previous = extensionPrefs.setup;
+    extensionPrefs.setup = step;
+    try {
+        await savePrefs();
+        return true;
+    } catch {
+        extensionPrefs.setup = previous;
+        toastMsg("Could not save setup progress.");
+        return false;
     }
-    body.append(status); card.append(body, actions); setupBox.append(card);
 }
 
-function refreshSetupWallets() {
-    if (setupBox && (Number(extensionPrefs.setup) || 0) === 0 &&
-        setupWallets !== JSON.stringify([!!state.ready, walletNames()])) renderSetup();
+async function finishSetup(startChat = false) {
+    if (!await saveSetupStep("done")) return;
+    setupBox?.remove();
+    setupBox = null;
+    setupDraft = {};
+    $("app").inert = false;
+    if (startChat && state.ready && currentWallet() && !$("ask").value) {
+        fill("Show my balance");
+    } else {
+        $("ask").focus();
+    }
 }
 
-function walletSettingsControls() {
-    const box = el("div");
+async function goToSetupStep(step) {
+    if (await saveSetupStep(step)) renderSetup(true);
+}
+
+function setupConnection() {
+    return JSON.stringify([state.conn, state.ready?.network, walletNames(), panelProtocol]);
+}
+
+function renderSetup(focus = false) {
+    if (!setupBox || setupBox.hidden) return;
+    const review = setupStep() === "review";
+    setupConnectionKey = setupConnection();
+    const card = el("div", "setup-card");
+    const title = el("h2", "", review ? "Models and privacy" : "Wallet and network");
+    title.id = "setup-title";
+    title.tabIndex = -1;
+    card.append(el("div", "setup-kicker", review ? "Step 2 of 2" : "Step 1 of 2"), title);
+    const body = el("div", "setup-content");
+    const actions = el("div", "actions setup-actions");
+    actions.append(setupButton("Skip setup", () => finishSetup()));
+    const status = el("p", "note");
+    status.setAttribute("role", "status");
+    if (review) {
+        renderSetupReview(body);
+        actions.append(setupButton("Back", () => goToSetupStep("wallet")), setupButton("Start chatting", () => finishSetup(true), true));
+    } else {
+        renderSetupWallet(body, actions, status);
+        body.append(status);
+    }
+    card.append(body, actions);
+    setupBox.replaceChildren(card);
+    if (focus) title.focus();
+}
+
+function renderSetupWallet(body, actions, status) {
     const names = walletNames();
-    const wallets = setupSelect("Default wallet", names.map(n => [n, n]), currentWallet());
-    if (!names.length) wallets.wrap.append(el("div", "note", "No connected wallets."));
-    wallets.select.disabled = !names.length;
-    wallets.select.onchange = () => { if (walletNames().includes(wallets.select.value)) chooseWallet(wallets.select.value); };
-    const network = setupSelect("Network", NETS.map(n => [n, n]), state.ready?.network);
-    const result = el("div", "note"); result.setAttribute("role", "status");
+    const wallet = setupSelect("Wallet", names.map(name => [name, name]), names.includes(setupDraft.wallet) ? setupDraft.wallet : currentWallet());
+    const network = setupSelect("Network", NETS.map(name => [name, name]), setupDraft.network || state.ready?.network);
+    wallet.select.onchange = () => { setupDraft.wallet = wallet.select.value; };
+    network.select.onchange = () => { setupDraft.network = network.select.value; };
+    if (state.ready) {
+        if (names.length) body.append(wallet.wrap);
+        else {
+            const open = setupButton("Open Wallet", () => openSetupPanel("Wallet", open));
+            body.append(el("p", "note", "No saved wallet."), open);
+        }
+        body.append(network.wrap);
+    } else {
+        status.textContent = state.conn === "down" ? "Connect the wallet companion to continue." : "Connecting to your wallet…";
+    }
     const review = setupButton("Open confirmation", () => link?.postMessage({ t: "review" }));
     review.hidden = true;
-    network.select.disabled = !state.ready;
-    network.select.onchange = async () => {
-        network.select.disabled = true;
-        result.textContent = "Requesting the network change…";
-        const r = await networkChange(network.select.value, message => { result.textContent = message; review.hidden = false; });
-        review.hidden = true;
-        result.textContent = r.ok ? "Network updated." : (r.message || "Network was not changed.");
-        if (!r.ok && state.ready) network.select.value = state.ready.network;
-        network.select.disabled = !state.ready;
-    };
-    box.append(wallets.wrap, network.wrap, result, review);
-    box.append(setupButton("Run setup again", async () => {
-        extensionPrefs.setup = 0;
-        try { await savePrefs(); closeOverlay(); showSetup(); } catch { toastMsg("Could not save setup progress."); }
-    }));
-    return box;
+    body.append(review);
+    const next = setupButton("Continue", async () => {
+        setupSubmitting = true;
+        const buttons = Array.from(actions.children);
+        for (const control of [...buttons, wallet.select, network.select]) control.disabled = true;
+        const changing = state.ready?.network !== network.select.value;
+        if (changing) status.textContent = "Requesting the network change…";
+        try {
+            const result = await networkChange(network.select.value, message => {
+                status.textContent = message;
+                review.hidden = false;
+            });
+            if (!result.ok) {
+                status.textContent = result.message || "The network was not changed.";
+                return;
+            }
+            const name = wallet.select.value;
+            if (walletNames().includes(name) && name !== extensionPrefs.wallet) chooseWallet(name);
+            await goToSetupStep("review");
+        } finally {
+            setupSubmitting = false;
+            review.hidden = true;
+            for (const control of [...buttons, wallet.select, network.select]) control.disabled = false;
+            next.disabled = !state.ready;
+        }
+    }, true);
+    next.disabled = !state.ready;
+    actions.append(next);
 }
 
-async function renderEnginePreferences(container, group) {
-    const tor = group === "tor";
-    const label = tor ? "Chain Tor" : "Payment defaults";
-    container.replaceChildren(el("div", "note", "Loading " + label.toLowerCase() + "…"));
+function renderSetupReview(body) {
+    const models = el("p", "note", "Loading model settings…");
+    const configure = setupButton("Configure models", () => openSetupPanel("Settings", configure));
+    const privacy = el("p", "note");
+    privacy.dataset.setupPrivacy = "";
+    const change = setupButton("Change privacy", () => openSetupPanel("Privacy", change));
+    body.append(el("div", "sub", "Models"), models, configure, el("div", "sub", "Privacy"), privacy, change);
+    renderSetupPrivacy(privacy);
+    settingsRequest("model_get").then(reply => {
+        if (!models.isConnected) return;
+        const { planner, extractor } = reply.settings || {};
+        if (!reply.ok || !planner) {
+            models.textContent = reply.message || "Model settings unavailable.";
+            return;
+        }
+        const label = role => [role.provider, role.model].filter(Boolean).join(" · ");
+        models.replaceChildren(el("span", "", `Planner: ${label(planner)}`), el("br"),
+            el("span", "", `Extractor: ${extractor ? label(extractor) : "Same as Planner"}`));
+    });
+    if (state.ready && panelProtocol >= 3) link?.postMessage({ t: "privacy_get" });
+}
+
+function renderSetupPrivacy(node) {
+    const privacy = state.privacy;
+    const labels = { regular: "Regular", enhanced: "Enhanced", maximum: "Maximum" };
+    node.textContent = privacy?.blocked ? "Finish applying a mode in Privacy."
+        : labels[privacy?.mode] || "Your current routing is still active.";
+}
+
+function refreshSetup() {
+    if (!setupBox || setupBox.hidden || setupSubmitting) return;
+    if (setupConnectionKey !== setupConnection()) renderSetup(setupBox.contains(document.activeElement));
+    else {
+        const status = setupBox.querySelector("[data-setup-privacy]");
+        if (status) renderSetupPrivacy(status);
+    }
+}
+
+async function restartSetup() {
+    if (!await saveSetupStep("wallet")) return;
+    setupDraft = {};
+    closeOverlay();
+    showSetup();
+}
+
+
+async function renderPaymentDefaults(container) {
+    container.replaceChildren(el("div", "note", "Loading payment defaults…"));
     const reply = await read({ intent: "status", sections: ["settings"] });
     if (!container.isConnected) return;
     container.replaceChildren();
     const saved = reply?.ok && reply.data?.settings;
     if (!saved) {
-        container.append(el("div", "note", reply?.message || reply?.text || "Connect to the wallet to load " + label.toLowerCase() + "."),
-            setupButton("Retry " + label.toLowerCase(), () => renderEnginePreferences(container, group)));
+        container.append(el("div", "note", reply?.message || reply?.text || "Connect to the wallet to load payment defaults."),
+            setupButton("Retry payment defaults", () => renderPaymentDefaults(container)));
         return;
     }
-    const prefs = tor ? [
-        ["Chain Tor", [["true", "On"], ["false", "Off"]], String(saved.tor), "chain_tor", v => ({ on: v === "true" })],
-    ] : [
+    const prefs = [
         ["Batching mode", [["ask", "Ask every time"], ...["A", "B", "B.1", "B.2"].map(v => [v, v])], saved.batch_mode, "batch_mode", mode => ({ mode })],
         ["Recurring method", [["ask", "Ask every time"], ["7702", "EIP-7702"], ["batch_payer", "Batch payer"]], saved.recurring_method, "recurring_method", method => ({ method })],
     ];
@@ -202,31 +280,6 @@ async function renderEnginePreferences(container, group) {
         select.onchange = () => { save.disabled = select.value === current; };
         container.append(wrap, save);
     }
-    if (tor) container.append(el("p", "note", "Chain Tor routes remote RPC and indexer traffic. Turning it off requires the policy password."));
-}
-
-async function renderModelTor(container) {
-    container.replaceChildren(el("div", "note", "Loading Model Tor…"));
-    const result = await settingsRequest("model_get");
-    if (!container.isConnected) return;
-    container.replaceChildren();
-    if (!result.ok || typeof result.settings?.tor !== "boolean") {
-        container.append(el("div", "note", result.message || "Model Tor unavailable."), setupButton("Retry Model Tor", () => renderModelTor(container)));
-        return;
-    }
-    const { wrap, select } = setupSelect("Model Tor", [["true", "On"], ["false", "Off"]], String(result.settings.tor));
-    const status = el("div", "note");
-    status.setAttribute("role", "status");
-    let saved = select.value;
-    select.onchange = async () => {
-        select.disabled = true;
-        const r = await settingsRequest("model_tor", { on: select.value === "true" });
-        if (r.ok) saved = String(r.settings.tor);
-        select.value = saved;
-        status.textContent = r.ok ? "Model Tor saved." : (r.message || "Could not save Model Tor.");
-        select.disabled = false;
-    };
-    container.append(wrap, el("p", "note", "Applies to remote model calls. Local models and zkAPI keep their own connections."), status);
 }
 
 async function renderModels(container) {
