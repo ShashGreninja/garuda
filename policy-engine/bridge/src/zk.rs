@@ -108,7 +108,7 @@ pub fn setup(recovery_menu: bool, engine_network: Option<&str>) -> Result<()> {
     let exit = crate::server_manager::config_terminal(&binary, &paths.config_dir, &args, false)?;
     ensure!(
         exit.status.success(),
-        "zkAPI setup closed without completing."
+        "zkAPI setup closed without completing. Reopen setup to continue, then check components in the zkAPI tab."
     );
     profile()?;
     Ok(())
@@ -195,7 +195,13 @@ pub fn status() -> String {
     })();
     format!(
         "{components}\n{}",
-        info.unwrap_or_else(|e| format!("Unavailable: {e}"))
+        info.unwrap_or_else(|e| format!(
+            "Unavailable: {}",
+            hint(
+                e,
+                "Open setup for a new profile or start the configured client, then check again."
+            )
+        ))
     )
 }
 
@@ -209,7 +215,9 @@ pub struct Move {
 impl Move {
     pub fn prepare(m: &Value) -> Result<Self> {
         let (paths, admin) = profile()?;
-        UdsAdminReadiness.check(&paths)?;
+        UdsAdminReadiness.check(&paths).map_err(|err| {
+            anyhow::anyhow!(hint(err, "Start the configured client or keep the setup terminal open, then request a new quote."))
+        })?;
         let amount = m["amount"].as_str().unwrap_or("").trim();
         let mut topup = None;
         let topup_address;
@@ -306,7 +314,7 @@ impl Move {
             .map_err(anyhow::Error::msg)?;
         ensure!(
             !quote.shortfall_wei.bytes().any(|digit| digit != b'0'),
-            "Insufficient funds at {}. Shortfall {} ETH.",
+            "Insufficient funds at {}. Add {} ETH on the profile's network, then request a new quote.",
             quote.address,
             exact_eth(&quote.shortfall_wei, 18)
         );
@@ -386,7 +394,8 @@ impl Move {
         let mut state = self
             .admin
             .post(self.endpoint, &json!({"quote_id":self.quote.id}))
-            .and_then(|v| self.admin.state(v))?;
+            .and_then(|v| self.admin.state(v))
+            .map_err(|error| approval_error(&error))?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let phase = loop {
             let phase = state["phase"].as_str().unwrap_or("unknown");
@@ -432,7 +441,11 @@ impl Move {
             state = self
                 .admin
                 .post(route, &body)
-                .and_then(|v| self.admin.state(v))?;
+                .and_then(|v| self.admin.state(v))
+                .map_err(|error| hint(
+                    error,
+                    "Check zkAPI status before retrying. If the operation is still pending after reconnecting, open the recovery menu.",
+                ))?;
         };
         if let Some(total) = self.topup_total {
             Ok(format!(
@@ -446,9 +459,53 @@ impl Move {
     }
 }
 
+fn approval_error(error: &str) -> String {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("quote") && (lower.contains("expired") || lower.contains("changed")) {
+        hint(
+            error,
+            "Request a fresh quote in the zkAPI tab and approve it again.",
+        )
+    } else {
+        hint(
+            error,
+            "Check zkAPI status before retrying. If an operation was recorded, use the recovery menu to resume it.",
+        )
+    }
+}
+
+/// An error followed by what to do next, without a doubled period when the error ends in one.
+fn hint(error: impl std::fmt::Display, next: &str) -> String {
+    format!(
+        "{}. {next}",
+        error.to_string().trim_end().trim_end_matches('.')
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    // regression: PR #112
+    #[test]
+    fn hint_never_doubles_the_period() {
+        assert_eq!(
+            hint("client disconnected.", "Retry."),
+            "client disconnected. Retry."
+        );
+        assert_eq!(
+            hint("client disconnected", "Retry."),
+            "client disconnected. Retry."
+        );
+    }
+
+    #[test]
+    fn quote_and_disconnect_failures_give_distinct_recovery_steps() {
+        assert!(approval_error("fee quote changed or expired").contains("approve it again"));
+        assert!(
+            approval_error("client disconnected").contains("Check zkAPI status before retrying")
+        );
+    }
+
     #[test]
     fn zk_config_removes_provider_secrets_and_fallbacks_for_both_roles() {
         let mut config = json!({
@@ -508,9 +565,12 @@ mod tests {
         } else {
             std::env::temp_dir()
         };
+        // A counter too: macOS clocks tick in microseconds, so parallel tests could share it.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = base.join(format!(
-            "zk-setup-{}-{}",
+            "zk-setup-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

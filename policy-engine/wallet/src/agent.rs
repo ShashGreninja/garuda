@@ -710,12 +710,11 @@ mod tests {
         d
     }
 
-    fn rand_tag() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-            % 1_000_000
+    /// Unique within this test process. A clock stamp was not: on macOS it ticks in
+    /// microseconds, so parallel tests got the same folder and removed each other's sockets.
+    fn rand_tag() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     const KEY: &str = "abababababababababababababababababababababababababababababababab";
