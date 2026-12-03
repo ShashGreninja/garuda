@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 330 | 159 | — | — | 23 | 12 | 489 |
-| rust | 455 | 14 | 2 | — | 40 | 7 | 471 |
+| rust | 455 | 14 | 2 | — | 41 | 7 | 471 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 37 | — | — | — | 1 | — | 37 |
-| **all** | 896 | 173 | 2 | — | 67 | 19 | 1071 |
+| **all** | 896 | 173 | 2 | — | 68 | 19 | 1071 |
 
 ## Blocks × tiers
 
@@ -44,7 +44,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-DAEMON](#pe-daemon) | 10 | 3 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 5 | 3 | 2 | — | 1 | — |
-| [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 6 | — |
+| [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
 | [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
@@ -1161,13 +1161,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | settings_keep_keys_private_and_validate_roles | `policy-engine/bridge/src/camel.rs:978` | unit |  |  |  |
 | only_grounding_reads_are_forwarded | `policy-engine/bridge/src/pipeline_protocol.rs:39` | unit |  |  |  |
 | pipeline_ids_are_bounded_and_unambiguous | `policy-engine/bridge/src/pipeline_protocol.rs:51` | unit |  |  |  |
-| hint_never_doubles_the_period | `policy-engine/bridge/src/zk.rs:489` | unit |  |  |  |
-| quote_and_disconnect_failures_give_distinct_recovery_steps | `policy-engine/bridge/src/zk.rs:501` | unit |  |  |  |
-| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:509` | unit |  |  |  |
-| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:531` | unit |  |  |  |
-| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:542` | unit | D166 |  |  |
-| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:559` | unit | D168 |  |  |
-| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:592` | unit | D169 |  |  |
+| hint_never_doubles_the_period | `policy-engine/bridge/src/zk.rs:490` | unit | PR #112 |  |  |
+| quote_and_disconnect_failures_give_distinct_recovery_steps | `policy-engine/bridge/src/zk.rs:502` | unit |  |  |  |
+| zk_config_removes_provider_secrets_and_fallbacks_for_both_roles | `policy-engine/bridge/src/zk.rs:510` | unit |  |  |  |
+| only_explicit_engine_authorization_releases_a_quote | `policy-engine/bridge/src/zk.rs:532` | unit |  |  |  |
+| resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:543` | unit | D166 |  |  |
+| setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:560` | unit | D168 |  |  |
+| startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:593` | unit | D169 |  |  |
 | browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:36` | integration |  | anvil |  |
 | zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:183` | integration |  | anvil |  |
 | recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:246` | integration | D167 | anvil |  |
@@ -1368,10 +1368,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1151`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1186`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
 | D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:891`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1201`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:2909`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
 | D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1568`) |
-| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:542`) |
+| D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:543`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:246`) |
-| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:559`) |
-| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:592`) |
+| D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:560`) |
+| D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:593`) |
 | D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:929`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:149`)<br>entering_a_key_saves_the_first_run_model_choices (`policy-engine/wallet/src/prefs.rs:613`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
 | D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:111`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:7647`) |
@@ -1387,6 +1387,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:519`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
+| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1581`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline D115 | test_local_qllm_runs_with_thinking_off (`pipeline/tests/core/test_models_config.py:404`) |

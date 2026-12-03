@@ -485,6 +485,7 @@ fn hint(error: impl std::fmt::Display, next: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // regression: PR #112
     #[test]
     fn hint_never_doubles_the_period() {
         assert_eq!(
