@@ -20,6 +20,8 @@ struct Peer {
     helper: Helper,
     session: Session,
     models: Models,
+    /// The `config` the child has, to know whether a turn needs Garuda's Ollama.
+    config: Value,
     wallet: Option<String>,
     attaching: HashMap<String, Value>,
     files: HashMap<String, Value>,
@@ -38,6 +40,8 @@ pub(super) struct State {
     launch: Launch,
     ready: Option<Value>,
     peer: Option<Peer>,
+    /// Garuda's Ollama, started while the host runs (policy-engine D194).
+    ollama: camel_helper::Ollama,
     pub(super) reset: bool,
     uid: String,
     turn_id: String,
@@ -100,6 +104,11 @@ impl State {
             launch,
             ready: None,
             peer: None,
+            ollama: camel_helper::Ollama::new(
+                camel_models::GARUDA_OLLAMA_BIN,
+                camel_models::GARUDA_OLLAMA_MODELS,
+                camel_models::local_host(),
+            ),
             reset: false,
             uid: String::new(),
             turn_id: String::new(),
@@ -202,11 +211,12 @@ fn stored_models(dir: &std::path::Path) -> Result<Models> {
 /// Fixed settings operations; model credentials are never included in the reply.
 pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
     let dir = model_dir().context("model settings directory unavailable")?;
-    if m["type"] == "model_set" {
+    let writes = matches!(m["type"].as_str(), Some("model_set" | "model_tor"));
+    if writes {
         ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
     }
     let response = model_settings_in(&dir, m)?;
-    if m["type"] == "model_set" {
+    if writes {
         s.camel.peer = None;
     }
     Ok(response)
@@ -214,7 +224,10 @@ pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
 
 fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
     let mut models = stored_models(dir)?;
-    if m["type"] == "model_set" {
+    if m["type"] == "model_tor" {
+        models.tor = m["on"].as_bool().context("say on or off")?;
+        models.save(dir)?;
+    } else if m["type"] == "model_set" {
         let role = m["role"].as_str().context("choose a role")?;
         ensure!(role == "planner" || role == "extractor", "unknown role");
         let provider = m["provider"].as_str().context("choose a provider")?;
@@ -261,7 +274,9 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
             "has_key": camel_models::key(dir, &role.provider).is_some()
         })
     };
-    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
+    Ok(
+        json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show), "tor": models.tor}),
+    )
 }
 
 fn configure_fallback(config: &mut Value, model: &str) {
@@ -298,19 +313,22 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     } else {
         None
     };
+    // Starting now, without waiting: it is usually up by the first turn.
+    s.camel.ollama.ensure(&config, false)?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
     let mut helper = Helper::spawn(cmd, &session.0.join("pipeline.log"), epoch, tx)?;
     helper.send(json!({
         "type":"hello","id":hello_id,"version":1,"mode":launch.mode.name(),
-        "config":config,"ready":ready
+        "config":config.clone(),"ready":ready
     }))?;
     s.camel.peer = Some(Peer {
         proxy,
         helper,
         session,
         models,
+        config,
         wallet,
         attaching: HashMap::new(),
         files: HashMap::new(),
@@ -366,7 +384,7 @@ pub(super) fn start_turn(
         fail(
             s,
             if zk {
-                "zkAPI unavailable. Check the testnet profile, client and wallet service in the zkAPI tab."
+                "zkAPI unavailable. In the zkAPI tab, check components and start the configured client or open setup, then retry your message."
             } else {
                 "Could not start the CaMeL turn. Check the native host setup and extension model settings."
             },
@@ -400,7 +418,8 @@ fn queue_turn(
         }
         config["local"]["timeout"] = json!(240);
         peer.helper
-            .send(json!({"type":"config","id":id,"config":config}))?;
+            .send(json!({"type":"config","id":id,"config":config.clone()}))?;
+        peer.config = config;
         peer.wallet = wallet;
     }
 
@@ -427,6 +446,9 @@ fn queue_turn(
             .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
         peer.attaching.insert(id, attachment);
     }
+    // Up before the turn, so the first model call finds it (a cold start waits here).
+    let config = s.camel.peer.as_ref().map(|p| p.config.clone()).unwrap_or_default();
+    s.camel.ollama.ensure(&config, true)?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -559,9 +581,23 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             if re == s.camel.turn_id {
                 s.camel.otel_code(&code);
             }
-            assistant(s, &message, true);
+            let disconnected = s.camel.zk && code == "E_MODEL_UNAVAILABLE";
+            if disconnected {
+                assistant(
+                    s,
+                    &format!(
+                        "{message} Open the zkAPI tab to check components and reconnect the client before retrying."
+                    ),
+                    true,
+                );
+            } else {
+                assistant(s, &message, true);
+            }
             if re == s.camel.turn_id {
                 answered(s, &re)?;
+                if disconnected {
+                    s.camel.peer = None;
+                }
                 finish(s);
             } else {
                 // An attachment or configuration failure must never release the queued turn.
@@ -932,6 +968,26 @@ mod model_settings_tests {
         Models::default().save(&dir).unwrap();
         assert_eq!(model_settings_in(&dir, &get).unwrap(), defaults);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn model_tor_persists_without_changing_model_roles() {
+        let session = Session::new().unwrap();
+        let dir = &session.0;
+        let get = json!({"type":"model_get"});
+        let before = model_settings_in(dir, &get).unwrap();
+        assert_eq!(before["tor"], false);
+        let saved = model_settings_in(dir, &json!({"type":"model_tor","on":true})).unwrap();
+        assert_eq!(saved["planner"], before["planner"]);
+        assert_eq!(saved["extractor"], before["extractor"]);
+        assert_eq!(saved["tor"], true);
+        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
+        assert!(model_settings_in(dir, &json!({"type":"model_tor","on":"false"})).is_err());
+        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
+        assert_eq!(
+            model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(),
+            before
+        );
     }
 
     #[test]

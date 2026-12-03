@@ -180,6 +180,7 @@ watch_all("pipeline.interpreter.runtime:Interpreter", "interpret", prefix="_tool
 watch("pipeline.orchestrator.session:Session.attach", "document", "attach (extract, injection check, decision)")
 watch("pipeline.readers.document.prepare:run_reader", "document", "reader child: job in, prepared result out")
 watch("pipeline.injection.web_worker:WebWorker.verdict", "document", "web model worker (D104): lines in, verdict out")
+watch("pipeline.injection.doc_model:DocModel.verdict", "document", "document model (D117): lines in, verdict out")
 watch("pipeline.readers.web.prepare:finish_web", "document", "web page: verdict -> safety decision")
 watch("pipeline.readers.paste.prepare:finish_paste", "document", "paste: verdict -> safety decision")
 
@@ -227,4 +228,5 @@ watch_all("pipeline.ui:RelayUI", "ui", prefix="", args=True, result=True)  # say
 
 # External agents over MCP (pipeline D75): the MCP tool, then the wallet child's run of the script.
 watch("pipeline.mcp.tools:Harness.submit_script", "agent", "MCP: the agent hands a script and the user's words to the wallet")
+watch("pipeline.mcp.launch:ensure_wallet", "agent", "MCP: open the wallet in its own terminal window if none is listening")
 watch("pipeline.serve:run_agent_script", "agent", "the agent's script: ingest, interpreter, gate (no P-LLM)")

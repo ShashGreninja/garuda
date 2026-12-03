@@ -9,7 +9,7 @@ Status: **prototype** on `MVP_harness_ingiration`: the client (`pipeline/mcp/inb
 | Item | Rule |
 |---|---|
 | Path | Wallet: `--agent-socket PATH`, else `PIPELINE_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`, else `<tempdir>/ef-wallet-<uid>/agent.sock`. Client: the same rule without the flag. Set `PIPELINE_AGENT_SOCKET` on both sides when their environments differ |
-| Enabled | Only when the wallet runs with `--agent` or `--agent-socket`. Without it there is no socket, no thread, and `submit_script` answers `E_WALLET_UNAVAILABLE` |
+| Enabled | Only when the wallet runs with `--agent` or `--agent-socket`. Without it there is no socket, no thread, and `submit_script` answers `E_WALLET_UNAVAILABLE`. When nothing answers, the MCP server first opens the wallet in a terminal window with `--agent-socket` set to its own path (pipeline D118, [MCP.md](pipeline/new/MCP.md)) |
 | Wallet side | Creates the directory `0700` (refuses to start if it exists and isn't the user's own with no group or other bits), refuses to start if another wallet answers on the socket, removes a stale socket of its own, binds, `chmod 0600`, removes it on exit. A connection whose peer uid (`SO_PEERCRED` / `getpeereid`) isn't the wallet's is closed unanswered |
 | Client side | Before connecting: the directory is the user's own and `mode & 077 == 0`, the socket is a socket and the user's own (`lstat`); otherwise it refuses and sends nothing |
 | Connections | Each connection is read on its own thread, at most 8 at once; more are closed unanswered, so a silent client can't hold up the others (policy engine D181). One plan per connection. One plan at a time: while a plan, a turn, a pipeline question, an engine card or a plan's later items are open, a new plan gets `result{outcome: "busy"}` |
@@ -34,10 +34,10 @@ One JSON object per line, UTF-8, at most 1 MiB. Unknown `type`s and fields are r
 |---|---|
 | `sent` | Every request reached the engine and was answered `ok` (reads count as answered) |
 | `partial` | Some requests were answered `ok` and some weren't; `message` says how many went through and `results` which (policy engine D181) |
-| `denied` | The engine refused every request that wasn't a read (caps, Cedar, a stale request, a wrong password); `results` says which |
+| `denied` | The engine refused every request that wasn't a read (caps, Cedar, a stale request, a wrong password), or a request may have been partly sent (`not_sent`, `unknown_outcome`); `results` says which |
 | `cancelled` | The user said no at the pipeline's check (`E_CANCELLED`), declined an engine card, or didn't allow this agent (now or earlier this wallet session) |
 | `busy` | Something else was open; nothing ran |
-| `error` | Agents are paused (`/agent off`), the wallet isn't asking about new agents for a while (three refusals in ten minutes), the plan line was malformed, the pipeline refused the script (its code and message in `message`), the pipeline isn't running, the child or the engine closed, or nothing reached the engine (a text answer) |
+| `error` | Agents are paused (`/agent off`), the wallet isn't asking about new agents for a while (three refusals in ten minutes), the plan line was malformed, the pipeline refused the script (its code and message in `message`), the pipeline child couldn't start (an agent's plan doesn't need models picked, policy engine D211), the child or the engine closed, nothing reached the engine (a text answer), or every request stopped before anything was sent without a refusal (`preflight_failed`, `keystore_mismatch`, `signing_failed`, `bad_rpc`, `indexer_unavailable`, `busy`, `bad_request`, `bad_message`, `bad_version`; D211) |
 
 ## 5. Wallet behaviour
 

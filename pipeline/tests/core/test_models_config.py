@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 
 import pytest
 from hypothesis import given, settings as hsettings, strategies as st
@@ -224,6 +225,31 @@ def test_an_unreachable_proxy_names_tor():
     with pytest.raises(PipelineError) as e:
         call(g)
     assert "through Tor" in e.value.message and "F6" in e.value.message
+
+
+@pytest.mark.integration
+@pytest.mark.regression("policy engine D185")
+def test_refused_socks_connection_never_resolves_the_remote_provider_locally(monkeypatch):
+    lookups = []
+    getaddrinfo = socket.getaddrinfo
+
+    def lookup(host, *args, **kwargs):
+        lookups.append(host)
+        if host != "127.0.0.1":
+            raise socket.gaierror("unexpected local DNS query")
+        return getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setenv("NO_PROXY", "*")
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        port = unavailable.getsockname()[1]
+        cfg = _with(("proxy",), f"socks5h://127.0.0.1:{port}")
+        cfg["remote"]["openrouter"]["base_url"] = "https://tor-routing.invalid/v1"
+        cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+        with pytest.raises(PipelineError, match="through Tor"):
+            call(ModelGateway(Settings.from_config(cfg)))
+    assert lookups and set(lookups) == {"127.0.0.1"}
 
 
 @pytest.mark.regression("pipeline D94")

@@ -2,9 +2,22 @@ param(
     [string]$ExtensionId = "",
     [ValidateSet("setgid", "demo")][string]$Mode = "setgid",
     [string]$Distro = "",
-    [string]$HostPath = ""
+    [string]$HostPath = "",
+    [switch]$Uninstall
 )
 $ErrorActionPreference = "Stop"
+
+$dir = Join-Path $env:LOCALAPPDATA "ef-wallet"
+$bat = Join-Path $dir "wallet-host.bat"
+$json = Join-Path $dir "com.ef.wallet.json"
+$registryKey = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.ef.wallet"
+if ($Uninstall) {
+    if (Test-Path -LiteralPath $registryKey) { Remove-Item -LiteralPath $registryKey }
+    foreach ($path in @($bat, $json)) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+    }
+    return
+}
 
 # The ID Chrome gives the extension is a function of the public `key` in manifest.json: SHA-256 of the
 # DER key, first 16 bytes, each hex digit mapped 0-f to a-p. Deriving it keeps the manifest the one
@@ -19,12 +32,10 @@ if (-not $ExtensionId) {
 if ($ExtensionId -notmatch '^[a-p]{32}$') { throw "ExtensionId must be 32 letters a to p" }
 Write-Host "Extension ID: $ExtensionId (from extension/manifest.json; it should match chrome://extensions)"
 
-$dir = Join-Path $env:LOCALAPPDATA "ef-wallet"
 New-Item -ItemType Directory -Force $dir | Out-Null
-$bat = Join-Path $dir "wallet-host.bat"
-$json = Join-Path $dir "com.ef.wallet.json"
 
-$wsl = if ($Distro) { "wsl.exe -d $Distro" } else { "wsl.exe" }
+if ($Distro -and $Distro -notmatch '^[a-zA-Z0-9_. -]+$') { throw "Invalid WSL distribution name." }
+$wsl = if ($Distro) { "wsl.exe -d `"$Distro`"" } else { "wsl.exe" }
 if ($Mode -eq "setgid") {
     $hp = if ($HostPath) { $HostPath } else { "/usr/local/bin/wallet-host" }
     $cmd = "$wsl -e ""$hp"""
@@ -45,5 +56,6 @@ $manifest = [ordered]@{
 [System.IO.File]::WriteAllText($json, $manifest, (New-Object System.Text.UTF8Encoding $false))
 
 reg.exe add "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.ef.wallet" /ve /t REG_SZ /d "$json" /f | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Chrome native host registration failed." }
 Write-Host "Installed ($Mode mode). Host: $bat"
 Write-Host "Now reload the extension in chrome://extensions and reopen the side panel."
