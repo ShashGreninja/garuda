@@ -553,13 +553,19 @@ new ResizeObserver(() => {
 }).observe(ta);
 /* up/down arrows walk through earlier prompts, like a shell */
 let promptHist = [];
-try { promptHist = JSON.parse(localStorage.getItem("promptHistory") || "[]").filter((x) => typeof x === "string").slice(-50); } catch { /* none */ }
+try {
+    const saved = JSON.parse(localStorage.getItem("promptHistory") || "[]");
+    promptHist = (Array.isArray(saved) ? saved : []).filter((x) => typeof x === "string").filter(keepInHistory).slice(-50);
+    // An entry saved before this check that looks like a secret is dropped from storage too.
+    if (Array.isArray(saved) && promptHist.length !== saved.length) localStorage.setItem("promptHistory", JSON.stringify(promptHist));
+} catch { /* none */ }
 let histPos = -1;
 let histDraft = "";
 function remember(text) {
+    histPos = -1;
+    if (!keepInHistory(text)) return;
     if (promptHist[promptHist.length - 1] !== text) promptHist.push(text);
     promptHist = promptHist.slice(-50);
-    histPos = -1;
     try { localStorage.setItem("promptHistory", JSON.stringify(promptHist)); } catch { /* private window */ }
 }
 function recall(i) {

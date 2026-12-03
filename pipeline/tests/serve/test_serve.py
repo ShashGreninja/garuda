@@ -226,7 +226,8 @@ def test_rate_note_pairs_codes_with_the_released_requests():
     messages = str(g.calls[1]["messages"])
     assert "USDC to ETH: succeeded; USDT to ETH: unsupported" in messages
     assert "WALLET CAPABILITIES" in g.calls[1]["system"]
-    assert "Payments and payment requests support ETH only" in g.calls[1]["system"]
+    # The assets the engine's context lists, never "ETH only" (pipeline D121).
+    assert "Payments and payment requests here support ETH, USDT." in g.calls[1]["system"]
 
 
 def test_unmatched_result_note_does_not_describe_a_rate():

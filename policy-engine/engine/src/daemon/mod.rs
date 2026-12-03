@@ -609,11 +609,13 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         sha256: &sha256,
         approver: c.peer.as_deref(),
     })?;
-    // Nothing in a run reads the metadata; it is stored once the request has run.
+    // Nothing in a run reads the metadata but who asked (D201); it is stored once the request has run.
     let meta = std::mem::take(&mut parsed.meta);
     c.decided_at = None;
     c.runs.push(run.clone());
+    c.origin = origin_of(&meta);
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
+    c.origin = None;
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     let kept: &[(u16, String)] = if out.is_ok() { &meta } else { &[] };
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
@@ -1249,6 +1251,60 @@ const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wal
 /// Asks for the policy password, up to three tries, and fewer once wrong guesses have
 /// piled up (`tries`). A right password whose hash is from before the pepper gets a
 /// peppered hash in `store.data`, saved with the caller's next `store.save()` (D104).
+/// Who asked, when the request is an external agent's (D201): meta 102 `agent`, named by meta 101
+/// `mcp:<name>[:<key fingerprint>]`. The wallet writes both itself for a plan from its agent socket
+/// (it is the engine's client, as trusted as the prompts it answers), so the pipeline can't hide
+/// an agent's plan as typed. Anything malformed still marks the request as an agent's.
+pub fn origin_of(meta: &[(u16, String)]) -> Option<String> {
+    let get = |id: u16| meta.iter().find(|(k, _)| *k == id).map(|(_, v)| v.as_str());
+    if get(102) != Some("agent") {
+        return None;
+    }
+    let mut parts = get(101)
+        .and_then(|v| v.strip_prefix("mcp:"))
+        .unwrap_or("")
+        .split(':');
+    let name = parts.next().filter(|n| {
+        (1..=32).contains(&n.len())
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    });
+    let key = parts
+        .next()
+        .filter(|k| (4..=16).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_hexdigit()));
+    Some(match (name, key) {
+        (Some(n), Some(k)) => format!("your agent {n} (key {k})"),
+        (Some(n), None) => format!("your agent {n}"),
+        _ => "an external agent".to_string(),
+    })
+}
+
+/// An agent's request that pays an unsaved address or sets up, changes or funds an ongoing
+/// payment needs the policy password, not only the keystore password on the card (D201): the
+/// agent wrote both the plan and the words it was checked against.
+pub fn agent_password(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    what: &str,
+    details: Vec<String>,
+    summary: Option<Box<engine_proto::Card>>,
+) -> Result<(), Stop> {
+    let Some(origin) = c.origin.clone() else {
+        return Ok(());
+    };
+    policy_password_with(
+        c,
+        re,
+        store,
+        &format!(
+            "{origin} asks to {what}; a request from an agent needs the policy password for this"
+        ),
+        details,
+        summary,
+    )
+}
+
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
@@ -1741,5 +1797,37 @@ mod duplicate_tests {
         ];
         let e = duplicate_payees(&d, &DirectoryRequest { changes }).unwrap_err();
         assert_eq!(e.data["name"], "carol");
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_of;
+
+    fn m(v: &[(u16, &str)]) -> Vec<(u16, String)> {
+        v.iter().map(|(k, s)| (*k, s.to_string())).collect()
+    }
+
+    // regression: D201 H1
+    #[test]
+    fn an_agents_request_is_named_from_its_meta() {
+        assert_eq!(origin_of(&m(&[(102, "typed"), (101, "mcp:x")])), None);
+        assert_eq!(origin_of(&m(&[])), None);
+        assert_eq!(
+            origin_of(&m(&[(102, "agent"), (101, "mcp:claude-code:1a2b3c4d")])).as_deref(),
+            Some("your agent claude-code (key 1a2b3c4d)")
+        );
+        assert_eq!(
+            origin_of(&m(&[(102, "agent"), (101, "mcp:codex")])).as_deref(),
+            Some("your agent codex")
+        );
+        // A name the wallet would never write still marks it as an agent's, never as typed.
+        for bad in ["mcp:Evil Name", "openrouter:model", "mcp:a:not-hex!"] {
+            let got = origin_of(&m(&[(102, "agent"), (101, bad)])).unwrap();
+            assert!(
+                got == "an external agent" || got == "your agent a",
+                "{bad}: {got}"
+            );
+        }
     }
 }

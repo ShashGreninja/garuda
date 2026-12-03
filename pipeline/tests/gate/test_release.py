@@ -541,3 +541,89 @@ def test_property_a_raw_address_in_the_program_is_never_released(raw, noise, typ
     with pytest.raises(PipelineError) as e:
         release(f'pay(payees=["{addr}"], amounts=["1"])', f"{noise} pay 1 eth" + f" to {addr}" * typed)
     assert e.value.code == "E_UNGROUNDED"
+
+
+# ---- units and negation (pipeline D122, audit H3) ------------------------------------------
+
+@pytest.mark.regression("pipeline D122", "H3")
+@pytest.mark.parametrize("text,amount", [("pay alice 500 gwei", "500"), ("pay alice 2 wei", "2"),
+                                         ("send alice 3 gwei", "3")])
+def test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth(text, amount):
+    with pytest.raises(PipelineError) as e:
+        release(f'pay(payees=["alice"], amounts=["{amount}"])', text)
+    assert e.value.code == "E_PLAN_REJECTED" and f"you wrote {amount} in" in e.value.message
+
+
+@pytest.mark.regression("pipeline D122", "H3")
+def test_units_still_ground_what_they_mean():
+    for script, text in [('pay(payees=["alice"], amounts=["0.0000005"])', "pay alice 500 gwei"),
+                         ('pay(payees=["alice"], amounts=["2"])', "pay alice 2 eth"),
+                         ('pay(payees=["alice"], amounts=["2"])', "pay alice 2"),
+                         ('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', "pay kabir $20 in usdt")]:
+        rel, ui = release(script, text)
+        assert not ui.asked, (text, ui.asked)
+
+
+@pytest.mark.regression("pipeline D122")
+def test_a_cap_typed_in_eth_is_confirmed_for_the_token_caps_not_refused():
+    # The planner sets ETH, USDC and USDT caps together; "0.5 eth" for the USDC cap is asked about.
+    ui = ScriptedUI(confirms=[True])
+    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "alice", "weekly_cap": "0.5", '
+                     '"usdc_weekly_cap": "0.5", "usdt_weekly_cap": "0.5"}])', "cap alice at 0.5 eth a week", ui=ui)
+    [(_, lines)] = ui.asked
+    # The ETH cap was typed in ETH, so only the two token caps are asked about.
+    assert [ln.split(" = ")[0] for ln in lines] == ["changes[0].usdc_weekly_cap", "changes[0].usdt_weekly_cap"], lines
+    assert all("you wrote 0.5 in ETH" in ln for ln in lines), lines
+
+
+@pytest.mark.regression("pipeline D122", "H3")
+@pytest.mark.parametrize("text", ["send 0.5 to alice, not bob", "don't pay bob 0.5", "pay alice 0.5 instead of bob",
+                                  "never send bob 0.5"])
+def test_a_payee_the_user_negated_is_asked_about(text):
+    ui = ScriptedUI(confirms=[False])
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["bob"], amounts=["0.5"])', text, ui=ui)
+    assert e.value.code == "E_CANCELLED"
+    [(_, lines)] = ui.asked
+    assert any("payees[0] = bob" in ln and "not" in ln for ln in lines), lines
+
+
+@pytest.mark.regression("pipeline D122")
+@pytest.mark.parametrize("text", ["pay bob 0.5, not alice", "pay bob 0.5", "don't forget: pay bob 0.5"])
+def test_a_payee_named_without_a_negation_is_not_asked_about(text):
+    rel, ui = release('pay(payees=["bob"], amounts=["0.5"])', text)
+    assert not ui.asked and rel.requests[0]["payees"] == ["bob"]
+
+
+# ---- record numbers and whole words (pipeline D123) ----------------------------------------
+
+@pytest.mark.regression("pipeline D123")
+@pytest.mark.parametrize("text", ["pause mandate 3", "pause #3", "pause # 3", "pause number 3"])
+def test_a_mandate_number_typed_as_a_reference_is_grounded(text):
+    rel, _ = release('mandate(action="pause", mandates=["#3"])', text)
+    assert rel.requests[0]["mandates"] == ["#3"]
+
+
+@pytest.mark.regression("pipeline D123")
+@pytest.mark.parametrize("text", ["pay alice 0.3 and pause netflix", "pause netflix, 3 days late", "pause #33"])
+def test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate(text):
+    with pytest.raises(PipelineError) as e:
+        release('mandate(action="pause", mandates=["#3"])', text)
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("pipeline D123")
+def test_a_request_number_needs_a_reference_or_a_label():
+    rel, _ = release('request(action="mark_paid", id=3)', "mark request #3 paid")
+    assert rel.requests[0]["id"] == 3
+    with pytest.raises(PipelineError) as e:
+        release('request(action="mark_paid", id=3)', "mark the 3 eth request paid")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("pipeline D123")
+def test_typed_values_are_whole_words():
+    from pipeline.gate.release import typed_whole
+    assert typed_whole("mynode", ["use mynode for sepolia"]) and typed_whole("usdc", ["20usdc"])
+    assert not typed_whole("al", ["pay alice"]) and not typed_whole("$web1", ["add $web10"])
+    assert not typed_whole("node", ["use mynode"])

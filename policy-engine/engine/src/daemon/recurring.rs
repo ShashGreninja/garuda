@@ -418,6 +418,14 @@ pub fn create(
         )
     })?;
     let file = mandate::from_recurring(&req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    super::agent_password(
+        c,
+        re,
+        &mut store,
+        "set up recurring payments",
+        Vec::new(),
+        None,
+    )?;
     let today = mandate::today();
     if let Some(m) = file.mandates.iter().find(|m| m.start < today) {
         return Err(stop(
@@ -909,6 +917,14 @@ pub fn change(
     op: Op,
     refs: &[String],
 ) -> Outcome {
+    super::agent_password(
+        c,
+        re,
+        store,
+        "change recurring payments",
+        refs.to_vec(),
+        None,
+    )?;
     let net = &ctx.net;
     let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {
         stop(

@@ -40,6 +40,23 @@ from dataclasses import dataclass, field
 
 from .fetch import IMAGE_POLICY, STYLE_POLICY, FetchError, FetchedPage, safe_fetch
 
+NO_SANDBOX = ("warning: Chromium's own sandbox can't start here (on Linux it needs user namespaces, which "
+              "Ubuntu 24.04 restricts); the page is checked with it off, inside the pipeline's sandbox")
+
+
+def launch(chromium, error_type):
+    """Headless Chromium with its own sandbox on where it can start (D125), so a page that breaks
+    the renderer is held by Chromium as well as by the pipeline's Landlock or Seatbelt sandbox.
+    Where it can't (Linux without unprivileged user namespaces, or nested in Seatbelt), it falls
+    back to the sandbox off, as before D125, and says so on stderr (the pipeline log)."""
+    try:
+        return chromium.launch(headless=True, chromium_sandbox=True)
+    except error_type as exc:
+        if "Executable doesn't exist" in str(exc):
+            raise
+        print(NO_SANDBOX, file=sys.stderr)
+        return chromium.launch(headless=True, chromium_sandbox=False)
+
 HIDDEN_OPEN, HIDDEN_CLOSE = "\ue000", "\ue001"   # hidden text that counts (white_text)
 UI_OPEN, UI_CLOSE = "\ue005", "\ue006"           # hidden page furniture: menus, dialogs (hidden_ui, D48)
 WIDTH = 1280
@@ -259,7 +276,7 @@ def render(page: FetchedPage, fetch=safe_fetch) -> Rendered:
     try:
         with sync_playwright() as pw:
             try:
-                browser = pw.chromium.launch(headless=True)
+                browser = launch(pw.chromium, PwError)
             except PwError as exc:
                 text = str(exc)
                 if "Executable doesn't exist" in text:

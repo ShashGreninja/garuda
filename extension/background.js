@@ -297,7 +297,9 @@ function onHost(m) {
         if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
         if (state.thinking) thinking(true);
-        setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, at: Date.now() } });
+        // `origin`: the engine's own line when an external agent asked (policy engine D201).
+        const origin = typeof m.origin === "string" ? m.origin.slice(0, 120) : null;
+        setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, origin, at: Date.now() } });
         pushEvent({ t: "host", m });
         openApprove();
     } else if (m.type === "done") {

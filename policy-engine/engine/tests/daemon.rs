@@ -1271,6 +1271,7 @@ fn daemon_end_to_end() {
     usdc(&mut c, &url, &home.0, payer);
     retired_payees(&mut c);
     guard_flag(&mut c);
+    agent_origin(&mut c);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
@@ -1418,6 +1419,55 @@ fn guard_flag(c: &mut Client) {
     // Not flagged: nothing to clear, and no password asked.
     let (ok, _, _) = done(c.submit(json!({"intent": "settings", "action": "unflag"})));
     assert!(ok);
+}
+
+/// D201: a request whose meta says an external agent sent it is labelled on every prompt, and
+/// one that pays an address that isn't a saved payee needs the policy password first. The same
+/// payment typed in the wallet goes straight to its card.
+// regression: D201 H1
+fn agent_origin(c: &mut Client) {
+    const STRANGER: &str = "0x1111111111111111111111111111111111111111";
+    let agent = |mut r: Value| {
+        r["meta"] = json!({"101": "mcp:claude-code:1a2b3c4d", "102": "agent"});
+        r
+    };
+    let to_stranger =
+        json!({"intent": "pay", "payer": "savings", "payees": [STRANGER], "amounts": ["0.001"]});
+    let origin = |m: &FromEngine| match m {
+        FromEngine::Prompt { origin, .. } => origin.clone(),
+        other => panic!("expected a prompt, got {other:?}"),
+    };
+
+    let p = c.submit(agent(to_stranger.clone()));
+    assert_eq!(
+        origin(&p).as_deref(),
+        Some("your agent claude-code (key 1a2b3c4d)")
+    );
+    match prompt(&p) {
+        Prompt::Password {
+            reason, details, ..
+        } => {
+            assert!(reason.contains("isn't a saved payee"), "{reason}");
+            assert!(details.iter().any(|d| d.contains(STRANGER)), "{details:?}");
+        }
+        other => panic!("an agent's unsaved payee needs the policy password first: {other:?}"),
+    }
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // Typed in the wallet: no origin, and the card comes first.
+    let p = c.submit(to_stranger);
+    assert_eq!(origin(&p), None);
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // An agent paying a saved payee: labelled, straight to the card.
+    let p = c.submit(agent(pay("0.001")));
+    assert_eq!(
+        origin(&p).as_deref(),
+        Some("your agent claude-code (key 1a2b3c4d)")
+    );
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 }
 
 /// D140: removing a payee retires it. Its name is no longer paid, a payment to its address

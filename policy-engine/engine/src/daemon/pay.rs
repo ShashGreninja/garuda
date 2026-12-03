@@ -78,6 +78,22 @@ pub fn run(
             Some(Box::new(summary.clone())),
         )?;
     }
+    // An agent's payment to an address that isn't a saved payee has no cap to stop it (D201).
+    let unsaved: Vec<String> = txs
+        .iter()
+        .filter(|t| !t.payee_known)
+        .map(|t| format!("{} (not a saved payee)", t.payee_address))
+        .collect();
+    if !unsaved.is_empty() {
+        super::agent_password(
+            c,
+            re,
+            &mut store,
+            "pay an address that isn't a saved payee",
+            unsaved,
+            Some(Box::new(summary.clone())),
+        )?;
+    }
     override_caps(c, re, &mut store, &mut txs, Some(summary))?;
     // Several payees go in the batching mode the user picks now (D81, D123); a first batch
     // deploys the payer's BatchPayer on its own card before the payments' card.
