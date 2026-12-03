@@ -60,8 +60,8 @@ func TestRecommendSystemPieces(t *testing.T) {
 		t.Fatalf("got %+v", p)
 	}
 	s.Arch = "arm64"
-	if p := Recommend(s); p.ZKAPI || p.Privacy != "regular" || len(p.Notes) == 0 {
-		t.Fatalf("arm64 must offer regular privacy only, with a note: %+v", p)
+	if p := Recommend(s); p.ZKAPI || p.Privacy != "enhanced" || len(p.Notes) == 0 {
+		t.Fatalf("arm64 must not offer maximum privacy, and say so: %+v", p)
 	}
 }
 

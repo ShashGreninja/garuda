@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 459 | 12 | 2 | — | 47 | 7 | 473 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 904 | 172 | 2 | — | 77 | 19 | 1078 |
+| **all** | 905 | 172 | 2 | — | 78 | 19 | 1079 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 28 | 1 | — | — | 7 | — |
+| [IN-GARUDA](#in-garuda) | 29 | 1 | — | — | 8 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1330,17 +1330,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
 | TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
 | TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
-| TestUnpackTarGz | `installer/install_test.go:62` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer/install_test.go:90` | unit | policy-engine D192 | go |  |
-| TestUnpackTarZst | `installer/install_test.go:114` | unit |  | go |  |
-| TestUnpackZipAndPlainFile | `installer/install_test.go:129` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer/install_test.go:153` | unit | policy-engine D192 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:194` | unit | policy-engine D197 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:215` | unit |  | go |  |
-| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:241` | unit | policy-engine D199 | go |  |
-| TestUnknownFamilyIsAnError | `installer/install_test.go:259` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:266` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:285` | unit |  | go |  |
+| TestUnpackTarGz | `installer/install_test.go:63` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer/install_test.go:91` | unit | policy-engine D192 | go |  |
+| TestUnpackTarZst | `installer/install_test.go:115` | unit |  | go |  |
+| TestUnpackZipAndPlainFile | `installer/install_test.go:130` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer/install_test.go:154` | unit | policy-engine D192 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:195` | unit | policy-engine D197 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:216` | unit |  | go |  |
+| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:242` | unit | policy-engine D199 | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:260` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:267` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:286` | unit |  | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:316` | unit | policy-engine D203 | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
@@ -1352,7 +1353,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
 | TestOldDriverAsks | `installer/ui_test.go:115` | unit |  | go |  |
 | TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:128` | unit | policy-engine D197 | go |  |
-| TestEnhancedPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:168` | unit | policy-engine D201 | go |  |
+| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:168` | unit | policy-engine D201 | go |  |
 
 ### (none)
 
@@ -1410,12 +1411,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1099`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:90`)<br>TestComponentChecksTheHash (`installer/install_test.go:153`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
 | policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:927`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:483`) |
-| policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:194`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:128`) |
+| policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:195`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:128`) |
 | policy-engine D198 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1044`) |
-| policy-engine D199 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:241`) |
-| policy-engine D201 | TestEnhancedPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:168`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1276`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:228`) |
+| policy-engine D199 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:242`) |
+| policy-engine D201 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:168`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1276`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:228`) |
+| policy-engine D203 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:316`) |
 | policy-engine I57 | every_slash_shortcut_runs (`policy-engine/wallet/src/pipeline.rs:1515`) |
 | policy-engine I58 | an_unfunded_zkapi_still_gives_the_pipeline_a_proxy (`policy-engine/wallet/src/zkapi.rs:441`) |
 

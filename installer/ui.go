@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,7 +39,7 @@ var (
 	sPicked = lipgloss.NewStyle().Background(lipgloss.Color(lime)).Foreground(lipgloss.Color(ink)).Bold(true).Padding(0, 1)
 	sChip   = lipgloss.NewStyle().Background(lipgloss.Color(sky)).Foreground(lipgloss.Color(ink)).Bold(true).Padding(0, 1)
 	sPanel  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2)
-	sCard   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cMuted).Padding(1, 2).Width(34)
+	sCard   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cMuted).Padding(1, 2).Width(30)
 	sCardOn = sCard.BorderForeground(cAccent).Border(lipgloss.ThickBorder())
 )
 
@@ -224,25 +225,22 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		case "r":
 			m.plan = m.rec
 		case "enter":
-			m.screen, m.cursor = scPrivacy, 0
-			if !m.plan.ZKAPI {
-				m.cursor = 1
-			}
+			m.screen, m.cursor = scPrivacy, slices.Index(levels, m.plan.Privacy)
 		}
 	case scModel:
 		m.screen = scMap
 	case scPrivacy:
 		switch k {
 		case "left", "h", "up", "k":
-			if m.plan.ZKAPI {
-				m.cursor = 0
-			}
+			m.cursor = max(m.cursor-1, 0)
 		case "right", "l", "down", "j":
-			m.cursor = 1
+			if m.cursor < 1 || m.plan.ZKAPI { // maximum needs zkAPI
+				m.cursor = min(m.cursor+1, len(levels)-1)
+			}
 		case "esc", "backspace":
 			m.screen, m.cursor = scMap, 0
 		case "enter":
-			m.plan.Privacy = []string{"enhanced", "regular"}[m.cursor]
+			m.plan.Privacy = levels[m.cursor]
 			m.screen = scInstall
 			m.steps = m.installSteps()
 			for _, s := range m.steps {
@@ -487,41 +485,52 @@ func (m model) viewModel() string {
 	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("any key back")
 }
 
+// levels are the privacy levels, in the order of their cards. Every one installs Tor and zkAPI.
+var levels = []string{"regular", "enhanced", "maximum"}
+
 func (m model) viewPrivacy() string {
-	enh := sAccent.Render("Enhanced privacy") + "\n\n" +
-		sText.Render("Model requests go through zkAPI, paid from a prepaid deposit with zero-knowledge proofs, so they aren't tied to an account.") +
-		"\n\n" + sMuted.Render("x86_64 only")
-	reg := sAccent.Render("Regular privacy") + "\n\n" +
-		sText.Render("Model requests go straight to the provider you set up on the wallet's first run.")
-	ec, rc := sCard, sCard
-	if m.cursor == 0 {
-		ec = sCardOn
-	} else {
-		rc = sCardOn
+	texts := []string{
+		sAccent.Render("Regular") + "\n\n" +
+			sText.Render("Model requests and chain traffic go straight to their servers, which see your IP address."),
+		sAccent.Render("Enhanced") + "\n\n" +
+			sText.Render("Model requests and chain traffic go through Tor, so the servers don't see your IP address."),
+		sAccent.Render("Maximum") + "\n\n" +
+			sText.Render("Tor, and model requests go through zkAPI, paid from a prepaid deposit with zero-knowledge proofs, so they aren't tied to an account.") +
+			"\n\n" + sMuted.Render("x86_64 only"),
 	}
 	if !m.plan.ZKAPI {
-		enh = sMuted.Render("Enhanced privacy\n\nNeeds an x86_64 machine.")
+		texts[2] = sMuted.Render("Maximum\n\nNeeds an x86_64 machine.")
 	}
-	// Same height for both cards, so the pair reads as one choice.
-	h := max(lipgloss.Height(ec.Render(enh)), lipgloss.Height(rc.Render(reg))) - 2
-	ec, rc = ec.Height(h), rc.Height(h)
-	cards := lipgloss.JoinHorizontal(lipgloss.Top, ec.Render(enh), "  ", rc.Render(reg))
-	if m.width > 0 && m.width < 76 {
-		cards = lipgloss.JoinVertical(lipgloss.Left, ec.Render(enh), rc.Render(reg))
+	h := 0
+	for _, t := range texts {
+		h = max(h, lipgloss.Height(sCard.Render(t))-2)
 	}
-	// Enhanced privacy highlighted: what its setup at the end of the install will involve.
-	if m.cursor == 0 && m.plan.ZKAPI {
-		w := lipgloss.Width(cards)
+	// Same height for every card, so they read as one choice.
+	var cards []string
+	for i, t := range texts {
+		st := sCard
+		if i == m.cursor {
+			st = sCardOn
+		}
+		cards = append(cards, st.Height(h).Render(t))
+	}
+	row := lipgloss.JoinHorizontal(lipgloss.Top, cards[0], "  ", cards[1], "  ", cards[2])
+	if m.width > 0 && m.width < lipgloss.Width(row)+2 {
+		row = lipgloss.JoinVertical(lipgloss.Left, cards...)
+	}
+	// Maximum highlighted: what its zkAPI setup at the end of the install will involve.
+	if levels[m.cursor] == "maximum" {
+		w := lipgloss.Width(row)
 		lines := []string{sAccent.Render("What zkAPI setup involves, after the install"), ""}
 		for i, s := range zkapiPreview { // wrapped lines hang under the text, not the number
 			lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top,
 				sAccent.Render(fmt.Sprintf("%d. ", i+1)), sText.Width(w-9).Render(s)))
 		}
-		cards += "\n" + sPanel.Padding(0, 2).Width(w-2).Render( // short: the screen is already tall
+		row += "\n" + sPanel.Padding(0, 2).Width(w-2).Render( // short: the screen is already tall
 			strings.Join(lines, "\n"))
 	}
-	return sTitle.Render("Choose your privacy mode") + "\n" + cards + "\n" +
-		sMuted.Render("zkAPI is installed either way. To turn enhanced privacy on later, run garuda again.") + "\n\n" +
+	return sTitle.Render("Choose your privacy level") + "\n" + row + "\n" +
+		sMuted.Render("Tor and zkAPI are installed at every level. To change the level later, run garuda again.") + "\n\n" +
 		keys("←/→ choose", "enter install", "esc back to the map", "q quit")
 }
 
@@ -690,7 +699,7 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 }
 
 // runUI runs the flow; installed is true once a real install has done every step.
-// runUI returns the privacy mode installed, or "" when nothing was.
+// runUI returns the privacy level installed, or "" when nothing was.
 func runUI(man Manifest, demo bool) (privacy string, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 	m := newModel(man, demo, owner)

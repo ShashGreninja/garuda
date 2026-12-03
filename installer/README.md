@@ -1,6 +1,6 @@
 # Garuda
 
-Garuda is the wallet's installer, a single Go binary that runs in the terminal. It reads the machine and proposes an installation map. The user can change the map, pick the privacy mode, and then install what the manifest lists for that map.
+Garuda is the wallet's installer, a single Go binary that runs in the terminal. It reads the machine and proposes an installation map. You can change the map and pick a privacy level. Then Garuda installs what the manifest lists for that map.
 
 **The built-in manifest is a demo.** Its components are not settled yet, so it uses placeholder URLs and checksums. It runs only with `--demo`, which walks through the whole flow without changing anything. A real install needs a real manifest, passed with `--manifest`. Until one is published, install with [SETUP.md](../SETUP.md).
 
@@ -53,14 +53,26 @@ NVIDIA cards use CUDA. If the driver is older than 570, Garuda asks before it fa
 
 Without Landlock, Garuda warns first. The screen's first choice is to quit. Going on without the sandbox takes a deliberate choice.
 
+## Privacy levels
+
+Garuda installs Tor from your distribution at every level. The privacy screen has three levels:
+
+| Level | Model requests | Chain traffic |
+|---|---|---|
+| Regular | Straight to the provider | Straight to the RPC and the indexer |
+| Enhanced (the default) | Through Tor | Through Tor |
+| Maximum | Through zkAPI, over Tor | Through Tor |
+
+Maximum requires zkAPI, which runs only on x86_64. To change the level later, run Garuda again. You can also turn Tor on or off in the wallet's Preferences (F6).
+
 ## What an install does
 
 1. Installs each component in the manifest that matches the map, in the manifest's order. A file is downloaded and kept only if its SHA-256 matches. It is then unpacked into its `dest`, and its `run` command runs. A package goes through `apt-get` or `dnf`. A model is pulled by a private Ollama that Garuda starts and stops again.
 2. Runs the system setup that `policy-engine/scripts/setup-engine-user.sh` performs in setgid mode: the `policy-engine` user and the `pe-clients` group, the engine and its service, `wallet` and `wallet-host` setgid to `pe-clients` with an ACL so only the owner can run them, and `/opt/ef-pipeline` and `/opt/garuda` owned by root.
-3. Sets up the owner's files: the extension's native host for each Chromium-family browser they have, the privacy mode in `~/.config/wallet/zkapi-mode.json`, and the model settings from the map in `~/.config/wallet/models.json` and `~/.config/wallet-extension/models.json`. Settings the owner already has stay as they are. A remote extractor uses the planner's provider, so one API key covers both.
+3. Sets up the owner's files. That covers the extension's native host for each Chromium-family browser they have, whether zkAPI is on (Maximum) in `~/.config/wallet/zkapi-mode.json`, and the model settings from the map in `~/.config/wallet/models.json` and `~/.config/wallet-extension/models.json`. Settings the owner already has are kept. A remote extractor uses the planner's provider, so a single API key covers both.
 4. Writes `/opt/garuda/install.json`, the record that uninstall reads.
-5. Once the screens close, you type the policy password in the terminal. The engine then starts, and Garuda makes sure the owner has a cast wallet. The owner either picks one of their keystores in `~/.foundry/keystores`, makes a new one, imports one from a private key, or imports a keystore file. cast asks for the key and the passwords itself, so Garuda never sees them. It never asks for a seed phrase; export the account's private key from your wallet app instead. Garuda then adds the wallet to the engine through `wallet add-wallet`, which asks for the policy password and the wallet's password.
-6. If you pick enhanced privacy, zkAPI is set up next. Garuda asks which network to use (Sepolia by default, or mainnet) and whether to fund now or later. To fund now, it also asks for a deposit in USD. zkapi-clientd then takes over the same terminal. It asks for the Sepolia password and creates the private wallet in `~/.config/zkapi-clientd`, so back up that folder. To fund now, it shows an address and a QR code, waits for the ETH, and asks you to approve the deposit. To fund later, press Ctrl+C when it asks for an amount, then fund it from the wallet's zkAPI panel (F7). The privacy screen lists these steps while enhanced privacy is highlighted, before you choose.
+5. Once the screens close, you type the policy password in the terminal. Garuda saves the level's Tor setting in the engine's store, starts Tor unless you picked Regular, and starts the engine. Then it makes sure the owner has a cast wallet. The owner either picks one of their keystores in `~/.foundry/keystores`, makes a new one, imports one from a private key, or imports a keystore file. cast asks for the key and the passwords itself, so Garuda never sees them. It never asks for a seed phrase; export the account's private key from your wallet app instead. Garuda then adds the wallet to the engine through `wallet add-wallet`, which asks for the policy password and the wallet's password.
+6. With Enhanced or Maximum, Garuda then waits up to two minutes for Tor to connect. If Tor doesn't connect, the network may be blocking it, and Garuda says so. With Maximum, it skips zkAPI's setup and shows the command to run later. If Tor does connect and you picked Maximum, zkAPI is set up next. Its traffic, including the deposit, goes through Tor. Garuda asks which network to use (Sepolia by default, or mainnet) and whether to fund now or later. To fund now, it also asks for a deposit in USD. zkapi-clientd then takes over the same terminal. It asks for the Sepolia password and creates the private wallet in `~/.config/zkapi-clientd`, so back up that folder. To fund now, it shows an address and a QR code, waits for the ETH, and asks you to approve the deposit. To fund later, press Ctrl+C when it asks for an amount, then fund it from the wallet's zkAPI panel (F7). The privacy screen lists these steps while Maximum is highlighted, before you choose.
 
 You set the network and the remote model's API key on the wallet's first run. When a step fails, Garuda stops and reports the reason; it does not roll back. Re-running the install is safe, and so is `garuda uninstall`.
 
@@ -85,4 +97,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D201. Its known limits are in INADEQUACIES 93, 94 and 95.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D203. Its known limits are in INADEQUACIES 93 to 96.

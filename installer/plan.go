@@ -55,8 +55,8 @@ type Plan struct {
 	Torches []string
 	Office  string // "install", "skip" or "present"
 	Browser string // "install" or "present"
-	Privacy string // "enhanced" or "regular"
-	ZKAPI   bool   // enhanced privacy is available on this machine
+	Privacy string // "regular", "enhanced" (Tor) or "maximum" (Tor and zkAPI)
+	ZKAPI   bool   // maximum privacy is available on this machine
 	GPU     *GPU   // the card the plan uses, nil for none
 	Notes   []string
 
@@ -117,8 +117,7 @@ func Recommend(s System) Plan {
 		p.PLocal = true
 	}
 	if !p.ZKAPI {
-		p.Privacy = "regular"
-		p.Notes = append(p.Notes, "Enhanced privacy (zkAPI) needs an x86_64 machine, so only regular privacy is offered.")
+		p.Notes = append(p.Notes, "Maximum privacy (zkAPI) needs an x86_64 machine, so it isn't offered.")
 	}
 	return p
 }

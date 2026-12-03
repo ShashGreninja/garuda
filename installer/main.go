@@ -1,5 +1,5 @@
 // Garuda installs the wallet: it reads the machine, proposes an installation map the user can
-// change, asks for the privacy mode and installs what the manifest lists for that map.
+// change, asks for the privacy level and installs what the manifest lists for that map.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -63,13 +64,24 @@ func main() {
 	}
 	if privacy != "" {
 		owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
-		if err := finish(os.Stdin, os.Stdout); err != nil {
+		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
 			fail(err)
 		}
 		if err := ownerWallet(owner, os.Stdin, os.Stdout); err != nil {
 			fail(err)
 		}
-		if privacy == "enhanced" {
+		// Tor started in finish and bootstraps while the wallet step runs. A network that blocks
+		// Tor leaves the wallet unable to reach the chain, and zkAPI goes over Tor too: say so.
+		torOK := privacy == "regular" || waitTor(torAddr, 2*time.Minute, os.Stdout)
+		if !torOK {
+			fmt.Println("\nTor can't connect from this network: it may block Tor. Until it can, the wallet can't\n" +
+				"reach the chain or remote models. Try another network, or run garuda again and pick Regular\n" +
+				"(or turn Tor off in the wallet's Preferences, F6).")
+		}
+		if privacy == "maximum" && !torOK {
+			fmt.Println("zkAPI isn't set up: its traffic goes through Tor. Once Tor connects, run:\n" +
+				"  zkapi-clientd config --network sepolia --relay-url " + torRelay)
+		} else if privacy == "maximum" {
 			if err := zkapiSetup(owner, os.Stdin, os.Stdout); err != nil {
 				fail(err)
 			}
@@ -125,7 +137,7 @@ func uninstallPlan(demo bool) string {
 		"/var/lib/policy-engine: your store, history and keystores",
 		"the policy-engine user and pe-clients group, which own that data",
 		"~/.config/wallet: model settings and API keys",
-		"LibreOffice, Tesseract and the Vulkan runtime (they belong to your distribution)",
+		"LibreOffice, Tesseract, Tor and the Vulkan runtime (they belong to your distribution)",
 	} {
 		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
 	}

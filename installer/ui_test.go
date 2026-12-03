@@ -73,7 +73,7 @@ func TestFlowToDone(t *testing.T) {
 		t.Fatal("enter on the map opens the privacy selector")
 	}
 	t.Log("\n" + m.View())
-	m = press(m, "right", "enter")
+	m = press(m, "left", "enter")
 	if m.screen != scInstall || m.plan.Privacy != "regular" {
 		t.Fatalf("screen %d privacy %s", m.screen, m.plan.Privacy)
 	}
@@ -128,7 +128,7 @@ func TestOldDriverAsks(t *testing.T) {
 func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	m := started(t, sys(16, true))
 	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
-	m = press(m, "enter", "enter") // the map, then enhanced privacy
+	m = press(m, "enter", "enter") // the map, then enhanced privacy (Tor), highlighted first
 	if m.screen != scInstall {
 		t.Fatalf("screen %d, want the install", m.screen)
 	}
@@ -162,11 +162,15 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	}
 }
 
-// Highlighting enhanced privacy shows what zkAPI's setup will involve, before anything is
-// chosen; regular privacy, or a machine without zkAPI, shows none of it.
+// Highlighting maximum privacy shows what zkAPI's setup will involve, before anything is
+// chosen; the other levels, or a machine without zkAPI, show none of it.
 // regression: policy-engine D201
-func TestEnhancedPrivacyPreviewsTheZkapiSetup(t *testing.T) {
+func TestMaximumPrivacyPreviewsTheZkapiSetup(t *testing.T) {
 	m := press(started(t, sys(16, true)), "enter") // the map, then the privacy screen
+	if strings.Contains(ansi.Strip(m.View()), "What zkAPI setup involves") {
+		t.Error("the preview shows with enhanced privacy highlighted")
+	}
+	m = press(m, "right")
 	plain := func(m model) string {
 		return strings.Join(strings.Fields(strings.NewReplacer("│", " ", "┃", " ").Replace(ansi.Strip(m.View()))), " ")
 	}
@@ -178,12 +182,13 @@ func TestEnhancedPrivacyPreviewsTheZkapiSetup(t *testing.T) {
 			t.Errorf("the preview lacks %q:\n%s", want, m.View())
 		}
 	}
-	if strings.Contains(plain(press(m, "right")), "What zkAPI setup involves") {
+	if strings.Contains(plain(press(m, "left", "left")), "What zkAPI setup involves") {
 		t.Error("the preview shows with regular privacy highlighted")
 	}
 	s := sys(16, true)
 	s.Arch = "arm64"
-	if strings.Contains(plain(press(started(t, s), "enter")), "What zkAPI setup involves") {
-		t.Error("the preview shows on a machine without zkAPI")
+	m = press(started(t, s), "enter", "right")
+	if strings.Contains(plain(m), "What zkAPI setup involves") || m.cursor != 1 {
+		t.Errorf("a machine without zkAPI reached maximum (cursor %d)", m.cursor)
 	}
 }

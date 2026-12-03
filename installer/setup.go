@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -15,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // The system setup, ported from policy-engine/scripts/setup-engine-user.sh in setgid mode
@@ -53,7 +56,7 @@ var setupSteps = []setupStep{
 	{"Put zkAPI on the path", (*Installer).zkapi},
 	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
 	{"Register the extension's native host", (*Installer).nativeHost},
-	{"Save the privacy mode", (*Installer).privacy},
+	{"Save the privacy level", (*Installer).privacy},
 	{"Save the model settings", (*Installer).models},
 }
 
@@ -250,13 +253,14 @@ func (in *Installer) nativeHost() error {
 	return nil
 }
 
-// privacy saves the privacy mode where the wallet reads it: ~/.config/wallet/zkapi-mode.json.
+// privacy saves whether zkAPI is on (maximum privacy) where the wallet reads it:
+// ~/.config/wallet/zkapi-mode.json. Tor is the engine's setting, saved by finish.
 func (in *Installer) privacy() error {
 	home, uid, gid, err := ownerHome(in.Owner)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "enhanced"})
+	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "maximum"})
 	return ownerWrite(home, filepath.Join(home, ".config", "wallet", "zkapi-mode.json"), b, 0o600, uid, gid)
 }
 
@@ -301,13 +305,14 @@ func modelSettings(p Plan) []byte {
 	} else if p.PLLM == "local" {
 		extractor = role(false, "") // a remote extractor beside a local planner
 	}
-	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": false}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": p.Privacy != "regular"}, "", "  ")
 	return b
 }
 
 // finish runs after the UI, in the terminal: the policy password (only the engine sets it, never
-// over its socket: BUG-12), then the service. Without systemd (a container) it says so.
-func finish(stdin io.Reader, stdout io.Writer) error {
+// over its socket: BUG-12), the level's Tor setting, then Tor and the service. Without systemd (a
+// container) it says so.
+func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 	store, _ := os.ReadFile(engineHome + "/.config/policy-engine/store.json")
 	if !strings.Contains(string(store), `"passwordHash"`) {
 		fmt.Fprintln(stdout, "Choose the policy password. It guards your caps and settings; at least 4 characters.")
@@ -317,14 +322,126 @@ func finish(stdin io.Reader, stdout io.Writer) error {
 			return fmt.Errorf("setting the policy password: %w", err)
 		}
 	}
-	if _, err := os.Stat("/run/systemd/system"); err != nil {
+	_, err := os.Stat("/run/systemd/system")
+	systemd := err == nil
+	if systemd { // a running engine holds the store's lock (and its Tor setting): run garuda again
+		_ = run("systemctl", "stop", "policy-engine.service")
+	}
+	if err := setTor(privacy != "regular"); err != nil {
+		return err
+	}
+	if !systemd {
 		fmt.Fprintln(stdout, "No systemd here: start the engine yourself with "+binDir+"/policy-engine daemon.")
 		return nil
+	}
+	if privacy != "regular" {
+		if err := run("systemctl", "enable", "--now", "tor.service"); err != nil {
+			return err
+		}
 	}
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
 	return run("systemctl", "enable", "--now", "policy-engine.service")
+}
+
+// torAddr is the distribution's Tor SOCKS port, which the engine and the wallet use by default.
+const torAddr = "127.0.0.1:9050"
+
+// waitTor waits until Tor can open a circuit, up to max. Tor answers a SOCKS5 CONNECT with a
+// failure until it has bootstrapped, so a successful one means Tor works from this network.
+func waitTor(addr string, max time.Duration, out io.Writer) bool {
+	end := time.Now().Add(max)
+	for said := false; ; said = true {
+		if torWorks(addr) {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		if !said {
+			fmt.Fprintf(out, "\nWaiting for Tor to connect, for up to %d minutes...\n", int(max.Minutes()))
+		}
+		time.Sleep(3 * time.Second)
+	}
+}
+
+// torWorks makes one SOCKS5 CONNECT through Tor, to a public host's port 443.
+func torWorks(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(30 * time.Second))
+	host := "check.torproject.org"
+	reply := make([]byte, 2)
+	connect := append(append([]byte{5, 1, 0, 3, byte(len(host))}, host...), 443>>8, 443&0xff)
+	_, err = c.Write([]byte{5, 1, 0}) // version 5, one method: no authentication
+	if err == nil {
+		_, err = io.ReadFull(c, reply)
+	}
+	if err != nil || reply[0] != 5 || reply[1] != 0 {
+		return false
+	}
+	if _, err := c.Write(connect); err != nil {
+		return false
+	}
+	_, err = io.ReadFull(c, reply)
+	return err == nil && reply[0] == 5 && reply[1] == 0 // 0: succeeded
+}
+
+// storePath is the engine's store; `torOff` in it is the engine's one Tor switch (policy-engine
+// D185, D202: absent is on).
+var storePath = engineHome + "/.config/policy-engine/store.json"
+
+// setTor saves the level's Tor setting in the engine's store, under the store's own lock (the
+// engine flocks store.lock). The owner chose it here, as root, so turning Tor off takes no policy
+// password, unlike in Preferences. Owner and mode stay the file's.
+func setTor(on bool) error {
+	info, err := os.Stat(storePath)
+	if err != nil {
+		return fmt.Errorf("the policy engine's store: %w", err)
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	lock, err := os.OpenFile(strings.TrimSuffix(storePath, ".json")+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := lock.Chown(int(st.Uid), int(st.Gid)); err != nil { // the engine's, if made here
+		return err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("the policy engine's store is in use: stop the policy engine, then run garuda again")
+	}
+	b, err := os.ReadFile(storePath)
+	if err != nil {
+		return err
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(b, &data); err != nil {
+		return fmt.Errorf("reading %s: %w", storePath, err)
+	}
+	if on {
+		delete(data, "torOff")
+	} else {
+		data["torOff"] = json.RawMessage("true")
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(storePath), ".store-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	b, _ = json.MarshalIndent(data, "", "  ")
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := errors.Join(tmp.Chmod(info.Mode().Perm()), tmp.Chown(int(st.Uid), int(st.Gid)), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), storePath)
 }
 
 // asEngine runs the policy engine as its own user, with its home.
