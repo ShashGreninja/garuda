@@ -305,7 +305,7 @@ func modelSettings(p Plan) []byte {
 	} else if p.PLLM == "local" {
 		extractor = role(false, "") // a remote extractor beside a local planner
 	}
-	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": p.Privacy != "regular"}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor}, "", "  ")
 	return b
 }
 
