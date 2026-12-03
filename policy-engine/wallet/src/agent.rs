@@ -241,38 +241,60 @@ fn same(a: &str, b: &str) -> bool {
             == 0
 }
 
-/// The connecting process for the pairing question: its name, id and parent's name, read from
-/// `/proc` (Linux). Elsewhere, or when it is gone, as much as is known.
+/// The connecting process for the pairing question: its name, id and parent's name, from
+/// `/proc` on Linux and libproc on macOS (D195). When it is gone, as much as is known.
 pub(crate) fn peer_process(pid: Option<i32>) -> String {
     let Some(pid) = pid.filter(|p| *p > 0) else {
         return "unknown (this OS doesn't say)".into();
     };
     let comm = |p: i32| {
-        std::fs::read_to_string(format!("/proc/{p}/comm"))
-            .ok()
-            .map(|s| {
-                s.trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(32)
-                    .collect::<String>()
-            })
+        proc_comm(p).map(|s| {
+            s.trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(32)
+                .collect::<String>()
+        })
     };
     let Some(name) = comm(pid) else {
         return format!("pid {pid}");
     };
-    // /proc/<pid>/stat: "pid (comm) state ppid ..."; comm may hold spaces, so split after ')'.
-    let parent = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|s| {
-            s.rsplit_once(')')
-                .and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse::<i32>().ok())
-        })
-        .and_then(comm);
+    let parent = proc_parent(pid).and_then(comm);
     match parent {
         Some(parent) => format!("{name} (pid {pid}), started by {parent}"),
         None => format!("{name} (pid {pid})"),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn proc_comm(p: i32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{p}/comm")).ok()
+}
+
+/// /proc/<pid>/stat: "pid (comm) state ppid ..."; comm may hold spaces, so split after ')'.
+#[cfg(target_os = "linux")]
+fn proc_parent(p: i32) -> Option<i32> {
+    let s = std::fs::read_to_string(format!("/proc/{p}/stat")).ok()?;
+    let (_, rest) = s.rsplit_once(')')?;
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+fn proc_comm(p: i32) -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: proc_name writes at most `buf.len()` bytes and returns how many.
+    let n = unsafe { libc::proc_name(p, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn proc_parent(p: i32) -> Option<i32> {
+    // SAFETY: proc_bsdinfo is a plain C struct; proc_pidinfo fills at most `size` bytes of it.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let n =
+        unsafe { libc::proc_pidinfo(p, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (n == size).then_some(info.pbi_ppid as i32)
 }
 
 /// Whether the agent is still waiting on this connection: false once it has closed it (an agent
@@ -448,12 +470,34 @@ fn peer_cred(conn: &UnixStream) -> Option<(u32, Option<i32>)> {
     (rc == 0).then_some((cred.uid, Some(cred.pid)))
 }
 
+/// macOS: the uid from getpeereid, the pid from LOCAL_PEERPID (D195).
 #[cfg(not(target_os = "linux"))]
 fn peer_cred(conn: &UnixStream) -> Option<(u32, Option<i32>)> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: a valid socket fd and two out-parameters.
     let rc = unsafe { libc::getpeereid(conn.as_raw_fd(), &mut uid, &mut gid) };
-    (rc == 0).then_some((uid, None))
+    if rc != 0 {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    let pid = {
+        let mut pid: libc::pid_t = 0;
+        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        // SAFETY: getsockopt writes at most `len` bytes into `pid`. SOL_LOCAL is 0.
+        let rc = unsafe {
+            libc::getsockopt(
+                conn.as_raw_fd(),
+                0,
+                libc::LOCAL_PEERPID,
+                (&raw mut pid).cast(),
+                &mut len,
+            )
+        };
+        (rc == 0 && pid > 0).then_some(pid)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let pid = None;
+    Some((uid, pid))
 }
 
 /// The one `plan` line, read strictly: exactly `type`, `version` (2), `script`, `user_text`,
@@ -666,12 +710,11 @@ mod tests {
         d
     }
 
-    fn rand_tag() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-            % 1_000_000
+    /// Unique within this test process. A clock stamp was not: on macOS it ticks in
+    /// microseconds, so parallel tests got the same folder and removed each other's sockets.
+    fn rand_tag() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     const KEY: &str = "abababababababababababababababababababababababababababababababab";
@@ -881,7 +924,7 @@ mod tests {
     #[test]
     fn the_peer_process_is_named() {
         let me = peer_process(Some(std::process::id() as i32));
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
             assert!(
                 me.contains(&format!("pid {}", std::process::id())) && me.contains("started by"),
                 "{me}"
@@ -1011,8 +1054,9 @@ mod tests {
         assert_eq!(plan.agent.name, "a");
         assert_eq!(
             plan.agent.pid,
-            cfg!(target_os = "linux").then_some(std::process::id() as i32),
-            "the connecting process (this test) is known on Linux"
+            cfg!(any(target_os = "linux", target_os = "macos"))
+                .then_some(std::process::id() as i32),
+            "the connecting process (this test) is known on Linux and macOS"
         );
         answer(&mut plan.conn, "busy", &[], "");
         let mut got = String::new();

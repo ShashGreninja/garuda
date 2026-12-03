@@ -190,7 +190,9 @@ fn start_chain(home: &Path) -> Chain {
     seed.submit(json!({"intent": "wallet", "action": "add", "name": "savings"}));
     seed.submit(json!({"intent": "settings", "action": "allow_reads"}));
     seed.submit(json!({"intent": "directory", "changes": [
-        {"change": "payee_add", "name": "alice", "address": ALICE, "tx_cap": "0.05", "weekly_cap": "0.1"},
+        // Each cap kind is set in ETH, USDC and USDT together (D187, D188).
+        {"change": "payee_add", "name": "alice", "address": ALICE, "tx_cap": "0.05", "weekly_cap": "0.1",
+         "usdc_tx_cap": "50", "usdc_weekly_cap": "100", "usdt_tx_cap": "50", "usdt_weekly_cap": "100"},
     ]}));
     Chain {
         url,
@@ -553,8 +555,8 @@ fn ready_to_run() -> bool {
         "something already listens on 127.0.0.1:8545, where the engine expects anvil (a demo?)"
     } else if !python.exists() {
         "no .venv (run `uv sync --extra cpu` in the repo)"
-    } else if helper::landlock_abi() < 1 {
-        "this kernel has no Landlock"
+    } else if !helper::sandbox_available() {
+        "this system has no pipeline sandbox (Landlock or Seatbelt)"
     } else {
         return true;
     };

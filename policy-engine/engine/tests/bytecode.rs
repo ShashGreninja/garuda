@@ -35,6 +35,12 @@ fn bytecode_matches_forge() {
             abi::RECURRING_PAYER_RUNTIME,
             "deployedBytecode",
         ),
+        // Planted on anvil by scripts/demo.sh (D186); never deployed elsewhere.
+        (
+            "TestUSDT",
+            policy_engine::cast::TEST_USDT_RUNTIME,
+            "deployedBytecode",
+        ),
     ] {
         let out = Command::new("forge")
             .args(["inspect", name, field])

@@ -30,7 +30,7 @@ Text that starts with `/` is a wallet command, run by its parser (only the forms
 | `if savings has more than 1 eth pay rahul 0.1, else pay rahul 0.01` | a `plan` with an `if` item; the wallet reads the balance and runs one branch |
 | `how much did I spend today?` | `insight` SQL; the wallet shows the table |
 
-Documents other than `.txt/.md/.csv` need `tesseract` (and LibreOffice for docx/xlsx), and the injection classifier (`icefireman/injection_classifier_eth`, 620 MB) must be downloaded once: `uv run python -m pipeline.injection.download`. Without it every document is blocked (fail closed), and `hello` tells the wallet `documents: false`.
+Documents other than `.txt/.md/.csv` need `tesseract` (and LibreOffice for docx/xlsx), and the document model (D117, about 680 MB) must be downloaded once: `uv run python -m pipeline.injection.download`. Without it every document is blocked (fail closed), and `hello` tells the wallet `documents: false`.
 
 ## The pipeline by hand
 

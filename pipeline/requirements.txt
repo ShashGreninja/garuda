@@ -61,6 +61,8 @@ filelock==4.2.10
     #   huggingface-hub
     #   tldextract
     #   torch
+flatbuffers==25.12.19
+    # via onnxruntime
 fsspec==2026.9.0
     # via
     #   huggingface-hub
@@ -160,9 +162,13 @@ mpmath==1.3.0
 networkx==3.7
     # via torch
 numpy==2.5.4
-    # via transformers
+    # via
+    #   onnxruntime
+    #   transformers
 ollama==0.6.3
     # via langchain-ollama
+onnxruntime==1.32.0
+    # via ethereum-foundation-pipeline
 openai==3.49.0
     # via langchain-openai
 openpyxl==3.1.5
@@ -178,6 +184,7 @@ packaging==26.3
     #   huggingface-hub
     #   langchain-core
     #   langsmith
+    #   onnxruntime
     #   pytesseract
     #   transformers
 pillow==13.0.0
@@ -186,6 +193,8 @@ pillow==13.0.0
     #   pytesseract
 playwright==1.65.2
     # via ethereum-foundation-pipeline
+protobuf==7.36.2
+    # via onnxruntime
 pycryptodome==3.24.1
     # via eth-hash
 pydantic==2.14.3

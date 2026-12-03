@@ -24,6 +24,7 @@ from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 
+from .core import telemetry
 from .core.config import Settings
 from .core.errors import PipelineError
 from .core.models import ModelGateway
@@ -91,14 +92,17 @@ CHECK = {
     "script": lambda v: isinstance(v, str) and 0 < len(v) <= MAX_SCRIPT,
     "user_text": lambda v: isinstance(v, str) and 0 < len(v) <= 4000,
     "agent_name": lambda v: isinstance(v, str) and AGENT_NAME.fullmatch(v) is not None,
+    # A W3C traceparent while the front end's telemetry is on (docs/OBSERVABILITY.md); a bad
+    # one is refused like any bad field, so it never becomes a parent.
+    "trace": lambda v: telemetry.parse_traceparent(v) is not None,
 }
 # type -> (required fields, optional fields), besides "type"
 FIELDS = {
     "hello": ({"id", "version"}, {"mode", "config", "ready"}),
     "ready": ({"ready"}, set()),
     "config": ({"id", "config"}, set()),
-    "turn": ({"id", "segments"}, {"hint"}),
-    "agent": ({"id", "script", "user_text", "agent_name"}, set()),
+    "turn": ({"id", "segments"}, {"hint", "trace"}),
+    "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
     "attach": ({"id", "path"}, {"name"}),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
@@ -186,8 +190,9 @@ def reply_of(released) -> tuple[dict, dict[str, list[str]]]:
 def documents_installed() -> bool:
     try:
         from .injection.model_dir import MODEL_DIR
-        return (find_spec("torch") is not None and find_spec("transformers") is not None
-                and (MODEL_DIR / "config.json").is_file())
+        from .injection.web_model import MODEL_FILE
+        return (find_spec("onnxruntime") is not None and find_spec("tokenizers") is not None
+                and all((MODEL_DIR / n).is_file() for n in (MODEL_FILE, "tokenizer.json", "calibration.json")))
     except (OSError, ImportError, ValueError):
         return False
 
@@ -212,6 +217,7 @@ class Server:
         self.engine = RelayEngine(self)
         self.session: Session | None = None
         self.graph = None
+        self.last_error: str | None = None   # the code of the last `error` sent, for telemetry
 
     # ---- framing -----------------------------------------------------------------------------
     def send(self, msg: dict) -> None:
@@ -233,6 +239,7 @@ class Server:
         return parse(line)
 
     def error(self, re_: str, code: str, message: str) -> None:
+        self.last_error = code
         self.send({"type": "error", "re": re_, "code": code, "message": message})
 
     def ask(self, msg: dict):
@@ -299,15 +306,23 @@ class Server:
         rid = msg["id"]
         if kind != "hello" and self.session is None:
             raise BadMessage("send hello first", rid)
-        try:
-            getattr(self, "on_" + kind)(rid, msg)
-        except BadMessage:
-            raise
-        except PipelineError as exc:
-            self.error(rid, exc.code, exc.message)
-        except Exception:  # noqa: BLE001 - a bug must not kill the wallet's helper or leak a traceback
-            log.exception("%s failed", kind)
-            self.error(rid, "E_INTERNAL", INTERNAL)
+        # One span per message, a child of the front end's turn when it sent `trace`.
+        self.last_error = None
+        with telemetry.span("pipeline.message", msg.get("trace"), **{"msg.type": kind}) as sp:
+            try:
+                getattr(self, "on_" + kind)(rid, msg)
+            except BadMessage:
+                sp.code("bad_message")
+                telemetry.count("ef_pipeline_messages_total", type=kind, code="bad_message")
+                raise
+            except PipelineError as exc:
+                self.error(rid, exc.code, exc.message)
+            except Exception:  # noqa: BLE001 - a bug must not kill the wallet's helper or leak a traceback
+                log.exception("%s failed", kind)
+                self.error(rid, "E_INTERNAL", INTERNAL)
+            code = self.last_error or "ok"
+            sp.code(code)
+        telemetry.count("ef_pipeline_messages_total", type=kind, code=code)
 
     def progress(self, event: Event) -> None:
         if event.status is Status.START and event.phase in SAYS:

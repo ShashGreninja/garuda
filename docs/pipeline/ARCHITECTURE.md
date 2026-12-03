@@ -42,6 +42,8 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 
 Never call `python` directly. Python 3.14, uv project with `package = true` (so `python -I -m pipeline.serve` imports the installed package). Configuration: [new/ARCHITECTURE.md](new/ARCHITECTURE.md#configuration-pipelineenv-or-environment).
 
+**Assets (D110, D111, D112).** A payment or a payment request can be in ETH or, where `query context` lists them, USDC or USDT (policy engine D187, D188); a payee's caps are set in all three together. The planner writes `assets=["USDT"]` only when the user named the token, and the gate checks that the user typed it (field kind `asset`, `_ground_assets`); a dollar amount is the same number in the token the user named and is never converted to ETH.
+
 ## Layout
 
 | Path | What |
@@ -53,11 +55,12 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/interpreter/` | program checker/evaluator, values and provenance, schema types, the child process |
 | `pipeline/qllm/` | the Q-LLM extractor and its prompt |
 | `pipeline/readers/document/` | attach-time preparation: `prepare.py` (extract, classify, decide), `decide.py` (risk score, levels), `sanitize.py` |
-| `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines, then the document decision (WEB.md, D41-D44) |
-| `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines, then the document decision (PASTE.md, D45) |
+| `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines (the reader child), then the web model's verdict and the document decision in the session (WEB.md, D41-D44, D106) |
+| `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines (the reader child), then the web model's verdict and the document decision in the session (PASTE.md, D45, D106) |
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
-| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68) |
+| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); PyTorch CPU by default or CUDA opt-in (D68). Also the web and paste model (D95-D107): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, private repository: a Hugging Face token, D108), `chunker.py` (the chunks it was trained on) |
 | `pipeline/gate/` | the release gate |
+| `pipeline/core/telemetry.py` | spans and metrics as `OT` lines on stderr, relayed by the front end (D114, [../OBSERVABILITY.md](../OBSERVABILITY.md)); off unless `EF_OTEL=1` |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
 | `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
@@ -82,7 +85,7 @@ Details: [new/TESTING.md](new/TESTING.md).
 ## Document path (attach time: `readers/document/prepare.py`)
 
 ```
-attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py classify_lines ─► readers/document/decide.py
+attach <file> ─► ocr/extract.py read_document ─► injection/doc_model.py DocModel.verdict  ─► readers/document/decide.py
                  tagged lines (verified, unverified,   every line scored; flagged -> injection;     variables, risk score S,
                  ocr_only, white_text)                 chunk scores, M, W                          band: proceed/report/ask/block
              ─► report shown, question asked (band ask), blocked (band block) ─► $docN = readable lines only
@@ -92,8 +95,9 @@ attach <file> ─► ocr/extract.py read_document ─► injection/classifier.py
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
 - Safety level easy / medium (default) / hard: the wallet's `/safety <level>` command (PIPELINE-STDIO `safety`), `config.safety`, or `PIPELINE_INJECTION_LEVEL` in tests.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
-- Code copied from branch `f010102_ocr_injection` and adapted (D36). Model `icefireman/injection_classifier_eth`, downloaded once with `uv run python -m pipeline.injection.download` into the git-ignored `pipeline/injection/models/`. System tools: tesseract 5.x, LibreOffice.
+- Code copied from branch `f010102_ocr_injection` and adapted (D36). The document model (D117: v3.3's encoder fine-tuned with the web model's recipe, INJECTION and PAYMENT_CHANGE outputs with a chunk head and a per-line head each, int8 ONNX; a line either output marks is flagged as an injection line) replaced v3.3 (`goohhhhhhh/649`); it uses `web_model.py`'s line arithmetic and is downloaded once with `uv run python -m pipeline.injection.download` (three files with SHA-256 pins) into the git-ignored `pipeline/injection/models/injection_classifier/` (or `$INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D108, `injection/hf_token.py`). System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
+- Web pages and pastes use the same decision with a different classifier (D106): their reader child returns the lines, the session asks the web model's worker for the verdict and runs `finish_web` / `finish_paste`. The model is downloaded once with `uv run python -m pipeline.injection.web_download` into `pipeline/injection/models/web_classifier/` (or `$WEB_INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_WEB` (else `$HF_TOKEN`) or typed when asked (D108). Without the model every page and paste is blocked.
 
 ## Remote planner requests
 

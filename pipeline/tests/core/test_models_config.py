@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 
 import pytest
 from hypothesis import given, settings as hsettings, strategies as st
@@ -226,6 +227,31 @@ def test_an_unreachable_proxy_names_tor():
     assert "through Tor" in e.value.message and "F6" in e.value.message
 
 
+@pytest.mark.integration
+@pytest.mark.regression("policy engine D185")
+def test_refused_socks_connection_never_resolves_the_remote_provider_locally(monkeypatch):
+    lookups = []
+    getaddrinfo = socket.getaddrinfo
+
+    def lookup(host, *args, **kwargs):
+        lookups.append(host)
+        if host != "127.0.0.1":
+            raise socket.gaierror("unexpected local DNS query")
+        return getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setenv("NO_PROXY", "*")
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        port = unavailable.getsockname()[1]
+        cfg = _with(("proxy",), f"socks5h://127.0.0.1:{port}")
+        cfg["remote"]["openrouter"]["base_url"] = "https://tor-routing.invalid/v1"
+        cfg["pllm"] = {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}}
+        with pytest.raises(PipelineError, match="through Tor"):
+            call(ModelGateway(Settings.from_config(cfg)))
+    assert lookups and set(lookups) == {"127.0.0.1"}
+
+
 @pytest.mark.regression("pipeline D94")
 def test_unreachable_loopback_endpoint_does_not_name_tor():
     cfg = _with(("proxy",), "socks5h://127.0.0.1:9050")
@@ -373,6 +399,43 @@ def test_per_role_local_check(monkeypatch):
 def test_ollama_has_checks_one_model_and_caches():
     assert not ollama_has("http://127.0.0.1:9", "qwen2.5:7b-instruct", timeout=0.2)
     assert config.OLLAMA_CACHE[("http://127.0.0.1:9", "qwen2.5:7b-instruct")][1] is False
+
+
+@pytest.mark.regression("pipeline D115")
+@pytest.mark.parametrize("role, thinks, want", [
+    ("qllm", True, False),    # a thinking model reads with thinking off
+    ("qllm", False, None),    # a model that can't think gets no flag at all
+    ("pllm", True, None),     # the planner keeps the model's default
+])
+def test_local_qllm_runs_with_thinking_off(monkeypatch, role, thinks, want):
+    asked = []
+    monkeypatch.setattr(models.config, "ollama_thinks", lambda host, model: asked.append(model) or thinks)
+    chat = models._local(Settings(), ModelRef("local", "qwen3.5:4b"), role, SCHEMA, 5)
+    assert chat.reasoning is want
+    assert asked == (["qwen3.5:4b"] if role == "qllm" else [])
+
+
+@pytest.mark.parametrize("body, want", [
+    (b'{"capabilities": ["completion", "thinking"]}', True),
+    (b'{"capabilities": ["completion"]}', False),
+    (b'{}', False),
+    (b'not json', False),
+])
+def test_ollama_thinks_reads_the_capabilities(monkeypatch, body, want):
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return body
+    sent = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout: sent.append(json.loads(req.data)) or Resp())
+    config.OLLAMA_CACHE.clear()
+    assert config.ollama_thinks("http://127.0.0.1:11434", "qwen3.5:4b") is want
+    assert sent == [{"model": "qwen3.5:4b"}]
+
+
+def test_ollama_thinks_is_false_when_ollama_is_down():
+    config.OLLAMA_CACHE.clear()
+    assert config.ollama_thinks("http://127.0.0.1:9", "qwen3.5:4b", timeout=0.2) is False
 
 
 # ---- ping ------------------------------------------------------------------------

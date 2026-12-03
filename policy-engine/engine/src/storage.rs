@@ -34,22 +34,25 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 10;
-/// The version `SCHEMA` itself creates; `V4` to `V10` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 11;
+/// The version `SCHEMA` itself creates; `V4` to `V11` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
 const V6_VERSION: i64 = 6;
 const V7_VERSION: i64 = 7;
 const V8_VERSION: i64 = 8;
+const V9_VERSION: i64 = 9;
+const V10_VERSION: i64 = 10;
 /// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
 pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 /// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
 pub const MAX_LOGGED_DATA: usize = 64 * 1024;
-const V9_VERSION: i64 = 9;
 pub const DEFAULT_TAG: &str = "uncategorized";
 /// Bumped when the compiled-in Cedar policy changes meaning, so old rows can be explained.
-pub const POLICY_VERSION: &str = "cedar-1";
+/// `cedar-2`: payments carry an asset and USDC has its own caps (D187).
+/// `cedar-3`: USDT has its own caps too (D188).
+pub const POLICY_VERSION: &str = "cedar-3";
 
 // Several daemon threads can open a fresh history at once. Serialize the version check and
 // migrations within the daemon so they cannot both apply the same ALTER TABLE.
@@ -410,6 +413,15 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
   value   TEXT NOT NULL,
   PRIMARY KEY (run_id, meta_id)
 ) STRICT;
+"#;
+
+/// v11 (D188): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
+/// otherwise; its `amount_wei` then holds the token's atomic units and its `amount_gwei` is 0,
+/// so no ETH sum counts it. Payments already had
+/// `asset_type`, `token_address`, `token_symbol` and `token_decimals`. It was v10 on the
+/// `MVP-StableCoins_and_otherTokens` branch before MVP's `chain_transfers` took v10.
+const V11: &str = r#"
+ALTER TABLE payment_requests ADD COLUMN asset TEXT;
 "#;
 
 /// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
@@ -786,7 +798,10 @@ pub struct NewPaymentRequest<'a> {
     pub to_address: Address,
     pub counterparty_name: Option<&'a str>,
     pub counterparty_address: Address,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: U256,
+    /// A token symbol (`USDT`), `None` for ETH (D188).
+    pub asset: Option<&'a str>,
     pub uri: &'a str,
 }
 
@@ -798,7 +813,10 @@ pub struct PaymentRequestRow {
     pub to_address: String,
     pub counterparty_name: Option<String>,
     pub counterparty_address: String,
+    /// Wei, or `asset`'s atomic units.
     pub amount_wei: String,
+    /// A token symbol (`USDT`), `None` for ETH.
+    pub asset: Option<String>,
     pub uri: String,
     pub status: String,
     pub created_at: i64,
@@ -832,6 +850,10 @@ pub struct NewTx<'a> {
     pub policy_version: &'a str,
     pub approver: Option<&'a str>,
     pub tags: &'a [String],
+    /// A token payment's `(symbol, contract, decimals)` (D187); `None` for ETH. The row is
+    /// then `erc20`, `amount_atomic` is in the token's smallest unit, and `amount_gwei` is
+    /// left NULL so no ETH sum ever counts it.
+    pub token: Option<(&'a str, Address, u8)>,
 }
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
@@ -901,7 +923,10 @@ pub struct PendingTx {
     pub payer_address: String,
     pub payee_address: String,
     pub payee_name: Option<String>,
+    /// Wei, or `token_symbol`'s atomic units.
     pub amount_wei: String,
+    /// The token paid (D188), `None` for ETH.
+    pub token_symbol: Option<String>,
 }
 
 /// A broadcast transaction: `(tx_hash, kind, signed raw)`.
@@ -980,6 +1005,17 @@ fn has_table(conn: &Connection, name: &str) -> Result<bool> {
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
             params![name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2",
+            params![table, column],
             |_| Ok(()),
         )
         .optional()?
@@ -1083,7 +1119,8 @@ impl Writer {
                     "BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {V3}; COMMIT;"
                 ))
                 .context("migrating the history to schema v3")?,
-            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION => {}
+            V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION
+            | V10_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -1134,11 +1171,25 @@ impl Writer {
             ))
             .context("migrating the history to schema v9")?;
         }
-        if v < SCHEMA_VERSION {
+        // A history from `MVP-StableCoins_and_otherTokens` before it merged MVP is v10 with
+        // `payment_requests.asset` and without `chain_transfers`. V10 only creates tables and
+        // indexes IF NOT EXISTS, and NATIVE_REPAIR has nothing to repair in a new table.
+        if v < V10_VERSION || (v == V10_VERSION && !has_table(&conn, "chain_transfers")?) {
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {V10} {NATIVE_REPAIR} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {V10} {NATIVE_REPAIR} PRAGMA user_version = {V10_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v10")?;
+        }
+        if v < SCHEMA_VERSION {
+            let add = if has_column(&conn, "payment_requests", "asset")? {
+                ""
+            } else {
+                V11
+            };
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {add} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v11")?;
         }
         let view: Option<String> = conn
             .query_row(
@@ -1303,16 +1354,18 @@ impl Writer {
                asset_type, amount_atomic, amount_gwei,
                occurred_at, created_at, overridden, breaches,
                tx_cap_wei, weekly_cap_wei, week_total_before_wei,
-               policy_version, approval_decision, approver
+               policy_version, approval_decision, approver,
+               token_address, token_symbol, token_decimals
              ) VALUES (
                ?1, ?2, ?3, ?4,
                ?5, ?6, 0, 'pending',
                ?7, ?8, ?9, ?10,
                ?11, ?12, ?13,
-               'native', ?14, ?15,
+               ?25, ?14, ?15,
                ?16, ?17, ?18, ?19,
                ?20, ?21, ?22,
-               ?23, 'confirmed', ?24
+               ?23, 'confirmed', ?24,
+               ?26, ?27, ?28
              )",
             params![
                 id,
@@ -1339,6 +1392,14 @@ impl Writer {
                 week_before,
                 tx.policy_version,
                 tx.approver,
+                if tx.token.is_some() {
+                    "erc20"
+                } else {
+                    "native"
+                },
+                tx.token.map(|t| format!("{:#x}", t.1)),
+                tx.token.map(|t| t.0),
+                tx.token.map(|t| i64::from(t.2)),
             ],
         )?;
 
@@ -1389,18 +1450,19 @@ impl Writer {
         (gas_limit, max_fee_wei): (Option<u64>, Option<U256>),
         status: &str,
     ) -> Result<()> {
-        let amount: String = self.conn.query_row(
-            "SELECT amount_atomic FROM transactions WHERE tx_id = ?1",
+        let (amount, asset): (String, String) = self.conn.query_row(
+            "SELECT amount_atomic, asset_type FROM transactions WHERE tx_id = ?1",
             params![tx_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let amount = U256::from_str_radix(&amount, 10)?;
 
         let gas_price = receipt.gas_price_wei.or(max_fee_wei);
         let gas_cost = gas_price.map(|p| U256::from(receipt.gas_used).saturating_mul(p));
-        // A reverted transfer moved no value, so its only cost is gas.
+        // A reverted transfer moved no value, so its only cost is gas; so is a token
+        // payment's ETH cost (`total_cost_wei` is in wei, D188).
         let total = gas_cost.map(|c| {
-            if receipt.success {
+            if receipt.success && asset == "native" {
                 amount.saturating_add(c)
             } else {
                 c
@@ -1561,7 +1623,8 @@ impl Writer {
     pub fn pending(&self, chain_id: u64, older_than_secs: u64) -> Result<Vec<PendingTx>> {
         let cutoff = crate::store::now().saturating_sub(older_than_secs) as i64;
         let mut stmt = self.conn.prepare(
-            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic
+            "SELECT tx_id, tx_hash, run_id, payer_address, payee_address, payee_name, amount_atomic,
+                    token_symbol
              FROM transactions
              WHERE status = 'pending' AND tx_hash IS NOT NULL
                AND chain_id = ?1 AND created_at < ?2
@@ -1576,6 +1639,7 @@ impl Writer {
                 payee_address: r.get(4)?,
                 payee_name: r.get(5)?,
                 amount_wei: r.get(6)?,
+                token_symbol: clean_opt(r.get(7)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1720,8 +1784,8 @@ impl Writer {
         self.conn.execute(
             "INSERT INTO payment_requests
                (run_id, chain_id, wallet_name, to_address, counterparty_name,
-                counterparty_address, amount_wei, amount_gwei, uri, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                counterparty_address, amount_wei, amount_gwei, uri, created_at, asset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 r.run_id,
                 r.chain_id as i64,
@@ -1730,9 +1794,15 @@ impl Writer {
                 r.counterparty_name,
                 format!("{:#x}", r.counterparty_address),
                 r.amount_wei.to_string(),
-                crate::caps::amount_gwei(r.amount_wei)?,
+                // gwei is an ETH unit: a token request stores 0 there (the column is NOT NULL).
+                if r.asset.is_none() {
+                    crate::caps::amount_gwei(r.amount_wei)?
+                } else {
+                    0
+                },
                 r.uri,
-                crate::store::now() as i64
+                crate::store::now() as i64,
+                r.asset
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -2307,7 +2377,10 @@ impl Reader {
             row.memo = clean_opt(row.memo);
             row.mandate = clean_opt(row.mandate);
             row.amount_display =
-                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals);
+                display_amount(&row.amount_atomic, &row.asset_type, row.token_decimals).replace(
+                    " TOKEN",
+                    &format!(" {}", row.token_symbol.as_deref().unwrap_or("")),
+                );
             row.summary = crate::log::summary(
                 &row.status,
                 &row.amount_display,
@@ -2511,7 +2584,7 @@ fn payment_requests(
 ) -> Result<Vec<PaymentRequestRow>> {
     let mut stmt = conn.prepare(
         "SELECT request_id, wallet_name, to_address, counterparty_name, counterparty_address,
-                amount_wei, uri, status, created_at, settled_at
+                amount_wei, uri, status, created_at, settled_at, asset
          FROM payment_requests WHERE chain_id = ?1 AND (?2 IS NULL OR status = ?2)
          ORDER BY request_id DESC",
     )?;
@@ -2528,6 +2601,7 @@ fn payment_requests(
                 status: r.get(7)?,
                 created_at: r.get(8)?,
                 settled_at: r.get(9)?,
+                asset: clean_opt(r.get(10)?),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2627,7 +2701,8 @@ fn display_amount(amount: &str, asset: &str, decimals: Option<i64>) -> String {
             _ => return amount.to_string(),
         },
     };
-    let symbol = if asset == "native" { "ETH" } else { "" };
+    // A token row is named by its symbol, filled in by the caller (D187).
+    let symbol = if asset == "native" { "ETH" } else { "TOKEN" };
     format!("{} {symbol}", fmt_units(raw, digits))
         .trim_end()
         .to_string()
@@ -2694,6 +2769,7 @@ mod tests {
             policy_version: POLICY_VERSION,
             approver: Some("tester"),
             tags,
+            token: None,
         }
     }
 
@@ -3247,6 +3323,7 @@ mod tests {
             overridden: true,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         w.import_legacy(&entries).unwrap();
@@ -3337,6 +3414,7 @@ mod tests {
             overridden: false,
             request: None,
             history_id: None,
+            asset: None,
         }];
         w.import_legacy(&entries).unwrap();
         let r = Reader::open(&path).unwrap();
@@ -3456,10 +3534,22 @@ mod tests {
             counterparty_name: Some("alice"),
             counterparty_address: Address::with_last_byte(2),
             amount_wei: U256::from(1_500_000_000u64),
+            asset: None,
             uri: "ethereum:0x01@31337?value=1500000000",
         };
         let first = w.add_payment_request(&new).unwrap();
         let second = w.add_payment_request(&new).unwrap();
+        let usdt = w
+            .add_payment_request(&NewPaymentRequest {
+                asset: Some("USDT"),
+                ..new
+            })
+            .unwrap();
+        let all = w.payment_requests(31337, None).unwrap();
+        assert_eq!(all[0].id, usdt);
+        assert_eq!(all[0].asset.as_deref(), Some("USDT"));
+        assert_eq!(all[1].asset, None);
+        assert!(w.settle_payment_request(31337, usdt, "cancelled").unwrap());
         let open = w.payment_requests(31337, Some("pending")).unwrap();
         assert_eq!(
             open.iter().map(|r| r.id).collect::<Vec<_>>(),
@@ -3494,7 +3584,7 @@ mod tests {
             .payment_requests(31337, None)
             .unwrap();
         let status: Vec<&str> = rows.iter().map(|r| r.status.as_str()).collect();
-        assert_eq!(status, ["cancelled", "paid"]);
+        assert_eq!(status, ["cancelled", "cancelled", "paid"]);
         assert!(rows.iter().all(|r| r.settled_at.is_some()));
         // The schema refuses any other status.
         let third = w.add_payment_request(&new).unwrap();
@@ -3674,6 +3764,7 @@ mod tests {
                 tx_cap_wei: None,
                 weekly_cap_wei: None,
                 ens: None,
+                token_caps: Default::default(),
                 retiring: Some(Retiring {
                     since: 1,
                     mandates: live,
@@ -3892,6 +3983,37 @@ mod tests {
         assert_eq!(kept, None);
     }
 
+    /// Both v10 histories reach v11: MVP's (`chain_transfers`, no `payment_requests.asset`)
+    /// and `MVP-StableCoins_and_otherTokens`'s from before it merged MVP (the reverse).
+    // regression: D188
+    #[test]
+    fn either_v10_history_reaches_v11() {
+        for (name, change) in [
+            ("v10-mvp", "ALTER TABLE payment_requests DROP COLUMN asset;"),
+            (
+                "v10-stablecoins",
+                "DROP VIEW all_transfers; DROP TABLE chain_transfers;",
+            ),
+        ] {
+            let path = temp_path(name);
+            drop(Writer::open(&path).unwrap());
+            {
+                let c = Connection::open(&path).unwrap();
+                c.execute_batch(&format!("{change} PRAGMA user_version = 10;"))
+                    .unwrap();
+            }
+            let w = Writer::open(&path).unwrap();
+            assert_eq!(schema_version(&w.conn).unwrap(), SCHEMA_VERSION, "{name}");
+            assert!(has_table(&w.conn, "chain_transfers").unwrap(), "{name}");
+            assert!(
+                has_column(&w.conn, "payment_requests", "asset").unwrap(),
+                "{name}"
+            );
+            drop(w);
+            Reader::open(&path).unwrap();
+        }
+    }
+
     #[test]
     fn a_v7_history_gains_the_v8_and_v9_tables() {
         let path = temp_path("v7-to-v9");
@@ -3901,6 +4023,7 @@ mod tests {
             c.execute_batch(
                 "DROP TABLE receipts; DROP TABLE node_errors; DROP TABLE responses;
                  DROP TABLE request_meta_derived; ALTER TABLE mandates DROP COLUMN align_days;
+                 ALTER TABLE payment_requests DROP COLUMN asset;
                  PRAGMA user_version = 7;",
             )
             .unwrap();

@@ -1,6 +1,7 @@
 """The document path: contract, extractor tags, classifier, safety decision, preparation."""
 import math
 import shutil
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -269,33 +270,44 @@ def test_prepare_runs_as_a_separate_process():
     assert out["ok"] and out["band"] == "proceed" and out["read"]
 
 
-# ---- the model download (no network: snapshot_download is faked) --------------------------------
-def _fake_hub(monkeypatch, writes=True):
+# ---- the model download (D117; no network: hf_hub_download is faked) ----------------------------
+def _fake_hub(monkeypatch, content=lambda name: name):
+    import hashlib
     import huggingface_hub
     from pipeline.injection import download
     calls = []
 
-    def snapshot_download(repo, revision, local_dir, allow_patterns):
-        calls.append((repo, revision))
-        for name in download.NEEDED if writes else ():
-            (local_dir / name).write_text("x")
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
-    return download, calls
+    def hf_hub_download(repo, filename, revision, local_dir, token=None):
+        calls.append((repo, filename, revision))
+        out = Path(local_dir) / filename
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(content(Path(filename).name))
+        return str(out)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hf_hub_download)
+    pins = {n: hashlib.sha256(n.encode()).hexdigest() for n in download.NEEDED}
+    return download, calls, pins
 
 
 def test_the_pinned_model_is_downloaded_once_and_only_when_missing(tmp_path, monkeypatch):
-    download, calls = _fake_hub(monkeypatch)
-    folder = tmp_path / "m"
-    assert not download.model_present(folder)
-    assert download.ensure_model(folder) == folder and download.model_present(folder)
-    assert calls == [(download.MODEL, download.REVISION)]
-    download.ensure_model(folder)
-    assert len(calls) == 1                                    # present: nothing is fetched
-    (folder / "model.safetensors").write_bytes(b"")           # an empty file counts as missing
-    assert not download.model_present(folder)
+    download, calls, pins = _fake_hub(monkeypatch)
+    folder, pin = tmp_path / "m", {"repo": "o/r", "revision": "abc", "sha256": pins}
+    assert download.ensure_model(folder, **pin) == folder
+    assert sorted(calls) == sorted(("o/r", f"release/{n}", "abc") for n in download.NEEDED)
+    download.ensure_model(folder, **pin)
+    assert len(calls) == len(download.NEEDED)                 # present and matching: nothing is fetched
+    (folder / "calibration.json").write_text("changed")      # a file that no longer matches is fetched again
+    download.ensure_model(folder, **pin)
+    assert len(calls) == 2 * len(download.NEEDED)
 
 
-def test_a_download_that_leaves_files_missing_is_an_error(tmp_path, monkeypatch):
-    download, _ = _fake_hub(monkeypatch, writes=False)
-    with pytest.raises(RuntimeError, match="files are missing"):
-        download.ensure_model(tmp_path)
+def test_a_download_that_does_not_match_its_pin_is_refused(tmp_path, monkeypatch):
+    download, _, pins = _fake_hub(monkeypatch, content=lambda name: "tampered")
+    with pytest.raises(RuntimeError, match="does not match its pinned SHA-256"):
+        download.ensure_model(tmp_path / "m", repo="o/r", revision="abc", sha256=pins)
+    assert not (tmp_path / "m" / "model_int8.onnx").exists()
+
+
+def test_an_unreleased_document_model_refuses_to_download(tmp_path):
+    from pipeline.injection import download
+    with pytest.raises(RuntimeError, match="not been released"):
+        download.ensure_model(tmp_path, repo="o/r", revision="", sha256={})

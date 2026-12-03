@@ -34,14 +34,21 @@ jobs:
           workspaces: policy-engine
       - uses: foundry-rs/foundry-toolchain@v1
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: uv sync --extra cpu
+      - run: uv sync --extra cpu --extra webdata          # webdata: onnx and duckdb for training/web_injection/tests
       - run: uv run playwright install --with-deps chromium
-      - name: Cache the injection classifier
+      - name: Cache the injection classifiers (documents, and web pages and pastes)
         uses: actions/cache@v4
         with:
           path: pipeline/injection/models
-          key: injection-model-${{ hashFiles('pipeline/injection/download.py') }}
-      - run: uv run python -m pipeline.injection.download
+          key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py', 'pipeline/injection/hf_token.py') }}
+      - name: "Download the document model (private repository, needs the HF_TOKEN_DOCS repository secret, pipeline D108)"
+        run: uv run python -m pipeline.injection.download
+        env:
+          HF_TOKEN_DOCS: ${{ secrets.HF_TOKEN_DOCS }}
+      - name: Download the web model (pinned revision and SHA-256, pipeline D104-D106)
+        run: uv run python -m pipeline.injection.web_download   # private repository: needs the HF_TOKEN_WEB repository secret
+        env:
+          HF_TOKEN_WEB: ${{ secrets.HF_TOKEN_WEB }}
       - name: Build the policy-engine binary (for engine/test_real_engine.py)
         run: cargo build -p policy-engine
         working-directory: policy-engine
@@ -95,3 +102,47 @@ jobs:
         with:
           node-version: 22
       - run: node --test extension/tests/*.test.js
+
+  # macOS (policy-engine D195): the wallet, engine and wallet-host on Apple Silicon, the pipeline
+  # in its Seatbelt sandbox (wallet/tests/sandbox.rs, and the e2e tests through it), and Garuda
+  # for macOS.
+  rust-macos:
+    runs-on: macos-latest
+    env:
+      TEST_REQUIRE_TOOLS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            policy-engine
+            policy-engine/bridge
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: The pipeline's .venv (for the wallet's e2e test)
+        run: uv sync --extra cpu
+      - name: Workspace (engine, proto, wallet)
+        working-directory: policy-engine
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Bridge (its own workspace)
+        working-directory: policy-engine
+        run: |
+          cargo clippy --manifest-path bridge/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path bridge/Cargo.toml
+
+  go-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer-mac/go.mod
+      - run: go vet ./... && go test ./...
+        working-directory: installer-mac

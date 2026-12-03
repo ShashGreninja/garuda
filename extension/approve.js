@@ -301,8 +301,10 @@ function renderConfirm(p) {
         c.body.append(el("div", "line", `• ${l.text}${l.needs_password ? "  (needs the policy password)" : ""}`));
     }
     main.append(c.wrap);
-    main.append(actions(btn("No", "", () => answer({ kind: "no" })), btn("Yes", "primary", () => answer({ kind: "yes" }))));
+    const decline = btn("No", "", () => answer({ kind: "no" }));
+    main.append(actions(decline, btn("Yes", "primary", () => answer({ kind: "yes" }))));
     main.append(actions(btn("Stop", "", () => answer({ kind: "cancel" }))));
+    decline.focus();
 }
 
 function renderStuck(p) {

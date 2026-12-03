@@ -2,6 +2,10 @@
 
 **Sources (2026-11-15, D41):** the same tags, formula, levels, bands and report apply to web pages (`$webN`, WEB.md) and pasted text (`$pasteN`, PASTE.md). A web page's hidden text (CSS, `display:none`, off-page, covered, …) is a `white_text` line, except page furniture and short labels, which are `hidden_ui` (withheld like white text, never counted in S, D48); a link target with payment data makes its line `unverified`; text OCR'd from page images is `ocr_only`. Web pages and pastes are checked when the message holding them is sent; documents when attached. The report's first word names the source: "Document", "Web page", "Pasted text".
 
+**The document model (2026-12-03, D117):** documents are scored by a new model instead of v3.3: the web model's line arithmetic (no halving), with two outputs per line, INJECTION and PAYMENT_CHANGE (the payment address or account changed). A line either output marks (each at its own calibrated threshold) is flagged and withheld like any injection line; there is no separate change tag and the formula below is unchanged. M fires at the model's calibrated `m_cutoff`.
+
+**The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep their own model (v3.3 until D117, then the document model below). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
+
 Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (Abhilash Kulkarni's `doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
 
 ## Where it runs
@@ -12,7 +16,7 @@ When a file is attached (`--doc`, or `/attach <file>` in the wallet), **before**
 Session.attach(path)
   └─ prepare (separate short process: python -m pipeline.readers.document)
         1. pipeline/ocr/extract.py          read_document(path) -> DocMessage (tagged lines)
-        2. pipeline/injection/classifier.py classify_lines(all lines) -> flagged lines, chunk scores, M, W
+        2. pipeline/injection/doc_model.py  DocModel.verdict(all lines) -> flagged lines, chunk scores, M, W (D117)
         3. pipeline/readers/document/decide.py  variables -> S -> band; what may be read; placeholders
         4. prepare.py                       sanitise + secret scan of the readable lines -> prepared JSON
   └─ the session shows the report (band report/ask/block), asks when band = ask, blocks when band = block
@@ -142,4 +146,4 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: `icefireman/injection_classifier_eth@89c8fc5a`, `uv run python -m pipeline.injection.download` once.
+Model: the document model (D117; v3.3, `goohhhhhhh/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D108).

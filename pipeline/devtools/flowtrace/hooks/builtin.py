@@ -46,6 +46,8 @@ watch("pipeline.engine.client:RelayEngine.query", "engine", "pipeline asks the e
 
 
 # ---- 3 the model gateway: P-LLM and Q-LLM calls (the Q-LLM runs in the interpreter child) ----------------
+watch("pipeline.core.config:ollama_thinks", "qllm",
+      "Can the local Q-LLM model think? (True: it runs with thinking off)", roles=BOTH, args=False)
 @hook("pipeline.core.models:ModelGateway.invoke_json", roles=BOTH)
 def invoke_json(orig):
     def traced(self, role, system, messages, schema, masker=None, cloud_allowed=True):
@@ -177,6 +179,10 @@ watch_all("pipeline.interpreter.runtime:Interpreter", "interpret", prefix="_tool
 # ---- 5 documents, web pages and pastes: the reader children ------------------------------------------------
 watch("pipeline.orchestrator.session:Session.attach", "document", "attach (extract, injection check, decision)")
 watch("pipeline.readers.document.prepare:run_reader", "document", "reader child: job in, prepared result out")
+watch("pipeline.injection.web_worker:WebWorker.verdict", "document", "web model worker (D104): lines in, verdict out")
+watch("pipeline.injection.doc_model:DocModel.verdict", "document", "document model (D117): lines in, verdict out")
+watch("pipeline.readers.web.prepare:finish_web", "document", "web page: verdict -> safety decision")
+watch("pipeline.readers.paste.prepare:finish_paste", "document", "paste: verdict -> safety decision")
 
 
 # ---- 6 the Q-LLM's checks --------------------------------------------------------------------------------
