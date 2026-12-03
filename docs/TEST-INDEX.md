@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 454 | 12 | 2 | — | 43 | 7 | 468 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 896 | 172 | 2 | — | 71 | 19 | 1070 |
+| **all** | 897 | 172 | 2 | — | 72 | 19 | 1071 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 26 | 1 | — | — | 5 | — |
+| [IN-GARUDA](#in-garuda) | 27 | 1 | — | — | 6 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1331,9 +1331,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestComponentChecksTheHash | `installer/install_test.go:153` | unit | policy-engine D192 | go |  |
 | TestComponentKeepsTheManifestsFileName | `installer/install_test.go:194` | unit | policy-engine D197 | go |  |
 | TestPullModelStartsAndStopsOllama | `installer/install_test.go:215` | unit |  | go |  |
-| TestUnknownFamilyIsAnError | `installer/install_test.go:239` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:246` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:265` | unit |  | go |  |
+| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:241` | unit | policy-engine D199 | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:259` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:266` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:285` | unit |  | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
@@ -1406,6 +1407,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:927`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:463`) |
 | policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:194`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:127`) |
 | policy-engine D198 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1044`) |
+| policy-engine D199 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:241`) |
 
 ## Live and manual tests
 

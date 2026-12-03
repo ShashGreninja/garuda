@@ -68,7 +68,8 @@ esac
 		{ID: "core", URL: srv.URL + "/core.tar.gz", SHA256: sum(core), Dest: coreDir},
 		{ID: "cast", URL: srv.URL + "/cast.tar.gz", SHA256: sum(cast), Dest: castDir},
 		{ID: "zkapi", URL: srv.URL + "/zkapi.tar.gz", SHA256: sum(zk), Dest: zkapiDir},
-		{ID: "acl", Packages: map[string]string{"deb": "acl", "rpm": "acl"}},
+		// The real package manager picks the alternative it has (D199).
+		{ID: "acl", Packages: map[string]string{"deb": "garuda-no-such-package|acl", "rpm": "garuda-no-such-package|acl"}},
 	}}
 	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
 	for _, c := range man.Components {

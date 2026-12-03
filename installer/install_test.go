@@ -236,6 +236,26 @@ esac
 	}
 }
 
+// regression: policy-engine D199
+// Ubuntu 24.04 has only libasound2t64; Debian 12 only libasound2.
+func TestPackagesPickTheFirstAvailableAlternative(t *testing.T) {
+	has := map[string]bool{"libasound2t64": true, "acl": true}
+	defer func(f func(string, string) bool) { available = f }(available)
+	available = func(_, name string) bool { return has[name] }
+	if p, err := pick("deb", []string{"libasound2t64", "libasound2"}); p != "libasound2t64" || err != nil {
+		t.Errorf("got %q, %v", p, err)
+	}
+	if p, err := pick("deb", []string{"libfoo-new", "acl"}); p != "acl" || err != nil {
+		t.Errorf("fell back to %q, %v", p, err)
+	}
+	if _, err := pick("deb", []string{"a", "b"}); err == nil || !strings.Contains(err.Error(), "none of a, b") {
+		t.Errorf("no alternative available: %v", err)
+	}
+	if p, _ := pick("deb", []string{"unchecked"}); p != "unchecked" {
+		t.Error("a single name goes to the package manager as it is")
+	}
+}
+
 func TestUnknownFamilyIsAnError(t *testing.T) {
 	err := (&Installer{}).packages("acl")
 	if err == nil || !strings.Contains(err.Error(), "family") {

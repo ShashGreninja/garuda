@@ -134,21 +134,54 @@ type counter struct{ n *atomic.Int64 }
 
 func (c counter) Write(p []byte) (int, error) { c.n.Add(int64(len(p))); return len(p), nil }
 
+// packages installs the distro's packages. A name like "libasound2t64|libasound2" installs the
+// first alternative the package manager has: Debian 13 and Ubuntu 24.04 renamed libraries with
+// t64, and Ubuntu 24.04 won't take the old name (D199).
 func (in *Installer) packages(names string) error {
-	pkgs := strings.Fields(names)
-	if in.Family == "deb" {
-		if !in.aptUpdated {
-			if err := run("apt-get", "update", "-q"); err != nil {
-				return err
-			}
-			in.aptUpdated = true
-		}
-		return run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
-	}
-	if in.Family != "rpm" {
+	if in.Family != "deb" && in.Family != "rpm" {
 		return fmt.Errorf("no package manager for distribution family %q", in.Family)
 	}
+	if in.Family == "deb" && !in.aptUpdated {
+		if err := run("apt-get", "update", "-q"); err != nil {
+			return err
+		}
+		in.aptUpdated = true
+	}
+	var pkgs []string
+	for _, name := range strings.Fields(names) {
+		p, err := pick(in.Family, strings.Split(name, "|"))
+		if err != nil {
+			return err
+		}
+		pkgs = append(pkgs, p)
+	}
+	if in.Family == "deb" {
+		return run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
+	}
 	return run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
+}
+
+func pick(family string, alts []string) (string, error) {
+	if len(alts) == 1 {
+		return alts[0], nil // no choice: the package manager's own error says what's wrong
+	}
+	for _, a := range alts {
+		if available(family, a) {
+			return a, nil
+		}
+	}
+	return "", fmt.Errorf("none of %s is available from this distribution's packages", strings.Join(alts, ", "))
+}
+
+// available reports whether the package manager can install a package by that name (a var so
+// tests can answer). apt names a pure virtual package without a candidate: that isn't enough.
+var available = func(family, name string) bool {
+	if family == "deb" {
+		out, err := exec.Command("apt-cache", "policy", name).Output()
+		return err == nil && strings.Contains(string(out), "Candidate:") && !strings.Contains(string(out), "Candidate: (none)")
+	}
+	out, err := exec.Command("dnf", "-q", "repoquery", name).Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
 // unpack puts an archive's files under dest (.tar.gz, .tgz, .tar.zst or .zip; Ollama ships only
