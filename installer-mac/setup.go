@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -159,14 +160,46 @@ func pickID(used map[int]bool) (string, error) {
 	return "", fmt.Errorf("no free user or group number between 200 and 400")
 }
 
+// ensureDir makes d with mode, owned by uid:gid. Folders above d that are missing are made 0755
+// and left root's: MkdirAll would give them d's mode, and a 0750 /usr/local/var (missing on a Mac
+// without Homebrew) would shut the owner's wallet out of engine.sock below it.
 func ensureDir(d string, mode fs.FileMode, uid, gid int) error {
-	if err := os.MkdirAll(d, mode); err != nil {
+	if err := mkParents(filepath.Dir(d)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(d, mode); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := os.Chown(d, uid, gid); err != nil {
 		return err
 	}
 	return os.Chmod(d, mode)
+}
+
+// mkParents makes every missing folder down to d, each 0755 whatever the umask. Folders that
+// already exist keep their mode.
+func mkParents(d string) error {
+	var missing []string
+	for p := d; ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		if err := os.Chmod(missing[i], 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (in *Installer) engine() error {
@@ -315,15 +348,28 @@ func (in *Installer) nativeHost() error {
 		"name": hostName, "description": "AI Wallet native host", "path": binDir + "/wallet-host",
 		"type": "stdio", "allowed_origins": []string{"chrome-extension://" + in.Manifest.ExtensionID + "/"},
 	}, "", "  ")
-	in.hosts = nil
-	for _, d := range hostDirs(home, func(p string) bool { _, err := os.Stat(p); return err == nil }) {
+	dirs := hostDirs(home, func(p string) bool { _, err := os.Stat(p); return err == nil })
+	in.hosts, in.skippedHosts, err = registerHosts(home, dirs, append(b, '\n'), uid, gid)
+	return err
+}
+
+// registerHosts writes the host file into each folder. macOS privacy protection (TCC) answers
+// EPERM inside another app's data folder unless the terminal has Full Disk Access; the wallet
+// doesn't need the extension, so such a browser is skipped and reported on the final screen
+// instead of stopping the install.
+func registerHosts(home string, dirs []string, b []byte, uid, gid int) (written, skipped []string, err error) {
+	for _, d := range dirs {
 		f := filepath.Join(d, hostName+".json")
-		if err := ownerWrite(home, f, append(b, '\n'), 0o644, uid, gid); err != nil {
-			return err
+		if err := ownerWrite(home, f, b, 0o644, uid, gid); err != nil {
+			if errors.Is(err, fs.ErrPermission) {
+				skipped = append(skipped, d)
+				continue
+			}
+			return written, skipped, err
 		}
-		in.hosts = append(in.hosts, f)
+		written = append(written, f)
 	}
-	return nil
+	return written, skipped, nil
 }
 
 // hostDirs: the NativeMessagingHosts folder of every browser the owner has a profile for, or
@@ -340,6 +386,16 @@ func hostDirs(home string, exists func(string) bool) []string {
 		dirs = []string{filepath.Join(support, browsers[0], "NativeMessagingHosts")}
 	}
 	return dirs
+}
+
+// hostBrowsers names the browsers of native-host folders: ".../Google/Chrome/NativeMessagingHosts"
+// is "Chrome".
+func hostBrowsers(dirs []string) []string {
+	names := make([]string, len(dirs))
+	for i, d := range dirs {
+		names[i] = strings.TrimSuffix(filepath.Base(filepath.Dir(d)), "-Browser")
+	}
+	return names
 }
 
 // privacy saves the privacy mode where the wallet reads it: ~/.config/wallet/zkapi-mode.json.
@@ -490,6 +546,11 @@ func ownerWrite(home, file string, b []byte, mode fs.FileMode, uid, gid int) err
 	parts := strings.Split(filepath.Dir(rel), string(filepath.Separator))
 	for i := range parts {
 		d := filepath.Join(parts[:i+1]...)
+		// Look before making: inside a TCC-protected folder macOS answers mkdir with EPERM, not
+		// EEXIST, even when the folder is already there.
+		if fi, err := root.Stat(d); err == nil && fi.IsDir() {
+			continue
+		}
 		if err := root.Mkdir(d, 0o700); err == nil {
 			if err := root.Lchown(d, uid, gid); err != nil {
 				return err

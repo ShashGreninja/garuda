@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 456 | 14 | 2 | — | 42 | 7 | 472 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 37 | — | — | — | 1 | — | 37 |
-| **all** | 931 | 173 | 2 | — | 69 | 19 | 1106 |
+| **all** | 934 | 173 | 2 | — | 72 | 19 | 1109 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 39 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 25 | — | — | — | 6 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1371,6 +1371,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:172` | unit |  | go |  |
 | TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:196` | unit |  | go |  |
 | TestOwnerWriteStaysInHome | `installer-mac/install_test.go:202` | unit |  | go |  |
+| TestPutReplacesAFileWithANewOne | `installer-mac/install_test.go:230` | unit | I62 | go |  |
 | TestDemoManifestLoads | `installer-mac/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer-mac/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer-mac/manifest_test.go:49` | unit |  | go |  |
@@ -1378,6 +1379,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestRecommendSystemPieces | `installer-mac/plan_test.go:54` | unit |  | go |  |
 | TestFacts | `installer-mac/plan_test.go:75` | unit |  | go |  |
 | TestModelSettings | `installer-mac/plan_test.go:92` | unit | policy-engine D194 | go |  |
+| TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:12` | unit | I60 | go |  |
+| TestRegisterHostsSkipsAFolderMacOSRefuses | `installer-mac/setup_test.go:39` | unit | I61 | go |  |
 | TestFlowToDone | `installer-mac/ui_test.go:45` | unit |  | go |  |
 | TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:98` | unit |  | go |  |
 | TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:115` | unit |  | go |  |
@@ -1422,6 +1425,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:519`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
+| I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:12`) |
+| I61 | TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:39`) |
+| I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:230`) |
 | PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1152`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1581`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |

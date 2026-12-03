@@ -225,3 +225,34 @@ func TestOwnerWriteStaysInHome(t *testing.T) {
 		t.Errorf("found %v outside home", ents)
 	}
 }
+
+// regression: I62
+func TestPutReplacesAFileWithANewOne(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := put(root, "bin/python", 0o755, "", strings.NewReader("old")); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(filepath.Join(dir, "bin/python"))
+	if err := put(root, "bin/python", 0o755, "", strings.NewReader("new")); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(filepath.Join(dir, "bin/python"))
+	// A new file, not the old one truncated: macOS keeps a code signature per vnode.
+	if os.SameFile(before, after) {
+		t.Error("the re-run rewrote the old file in place")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "bin/python")); string(b) != "new" {
+		t.Errorf("content is %q", b)
+	}
+	if after.Mode().Perm() != 0o755 {
+		t.Errorf("mode is %v", after.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(filepath.Join(dir, "bin")); len(ents) != 1 {
+		t.Errorf("left %v behind", ents)
+	}
+}

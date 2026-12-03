@@ -542,6 +542,11 @@ func (m model) viewDone() string {
 		sText.Render(". Its first run sets your") + "\n")
 	b.WriteString(sText.Render("  keystore, the network and the remote model's API key.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
+	if m.inst != nil && len(m.inst.skippedHosts) > 0 {
+		b.WriteString(sWarn.Render("! macOS blocked the extension's setup for "+strings.Join(hostBrowsers(m.inst.skippedHosts), ", ")+".") + "\n")
+		b.WriteString(sText.Render("  Give your terminal Full Disk Access (System Settings › Privacy") + "\n")
+		b.WriteString(sText.Render("  & Security) and run garuda again to use the extension.") + "\n")
+	}
 	b.WriteString(sAccent.Render("› ") + sText.Render("To remove Garuda: ") + sAccent.Render("garuda uninstall") +
 		sText.Render(" (your wallet data is kept).") + "\n")
 	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("enter finish")
