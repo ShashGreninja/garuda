@@ -34,10 +34,10 @@ One JSON object per line, UTF-8, at most 1 MiB. Unknown `type`s and fields are r
 |---|---|
 | `sent` | Every request reached the engine and was answered `ok` (reads count as answered) |
 | `partial` | Some requests were answered `ok` and some weren't; `message` says how many went through and `results` which (policy engine D181) |
-| `denied` | The engine refused every request that wasn't a read (caps, Cedar, a stale request, a wrong password); `results` says which |
+| `denied` | The engine refused every request that wasn't a read (caps, Cedar, a stale request, a wrong password), or a request may have been partly sent (`not_sent`, `unknown_outcome`); `results` says which |
 | `cancelled` | The user said no at the pipeline's check (`E_CANCELLED`), declined an engine card, or didn't allow this agent (now or earlier this wallet session) |
 | `busy` | Something else was open; nothing ran |
-| `error` | Agents are paused (`/agent off`), the wallet isn't asking about new agents for a while (three refusals in ten minutes), the plan line was malformed, the pipeline refused the script (its code and message in `message`), the pipeline isn't running, the child or the engine closed, or nothing reached the engine (a text answer) |
+| `error` | Agents are paused (`/agent off`), the wallet isn't asking about new agents for a while (three refusals in ten minutes), the plan line was malformed, the pipeline refused the script (its code and message in `message`), the pipeline child couldn't start (an agent's plan doesn't need models picked, policy engine D211), the child or the engine closed, nothing reached the engine (a text answer), or every request stopped before anything was sent without a refusal (`preflight_failed`, `keystore_mismatch`, `signing_failed`, `bad_rpc`, `indexer_unavailable`, `busy`, `bad_request`, `bad_message`, `bad_version`; D211) |
 
 ## 5. Wallet behaviour
 

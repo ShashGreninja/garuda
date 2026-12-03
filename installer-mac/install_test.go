@@ -256,3 +256,26 @@ func TestPutReplacesAFileWithANewOne(t *testing.T) {
 		t.Errorf("left %v behind", ents)
 	}
 }
+
+// regression: policy-engine D211 (Linux D197)
+// GitHub sends a release file through a redirect to storage named by a random ID.
+func TestComponentKeepsTheManifestsFileName(t *testing.T) {
+	body := tarGz(t, entry{name: "python/bin/python3.14", body: "macho", mode: 0o755})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/releases/python.tar.gz", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/storage/4b62478d-0614-4639-9188-9497f7d3e75a?sig=x", http.StatusFound)
+	})
+	mux.HandleFunc("/storage/", func(w http.ResponseWriter, r *http.Request) { w.Write(body) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	downloads = t.TempDir()
+	sum := sha256.Sum256(body)
+	dest := t.TempDir()
+	c := Component{ID: "python", URL: srv.URL + "/releases/python.tar.gz", SHA256: hex.EncodeToString(sum[:]), Dest: dest}
+	if err := (&Installer{}).Component(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "python/bin/python3.14")); err != nil {
+		t.Fatalf("not unpacked: %v", err)
+	}
+}

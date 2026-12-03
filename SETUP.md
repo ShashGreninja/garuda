@@ -339,7 +339,16 @@ sudo rm -rf /var/lib/policy-engine/.config/policy-engine /var/lib/policy-engine/
 sudo policy-engine/scripts/setup-engine-user.sh       # recreates the folders, asks for a new policy password, starts the service
 ```
 
-The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `add wallet <name> <file>`, from your backup.
+The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `add wallet <name> <file>`, from your backup. Under a name that the old store used, the engine renames the old copy to `<name>.orphan-<time>` and keeps it.
+
+On a Mac installed with Garuda, the engine's home is `/var/db/policy-engine` and launchd runs it:
+
+```sh
+sudo cp -a /var/db/policy-engine/.foundry/keystores ~/pe-keystores-backup && sudo chown -R "$USER": ~/pe-keystores-backup
+sudo launchctl bootout system/org.ethereumfoundation.policy-engine
+sudo rm -rf /var/db/policy-engine/.config/policy-engine /var/db/policy-engine/.local
+./garuda --manifest <your manifest>   # Garuda again (it asks for sudo): recreates the folders, asks for a new policy password, starts the engine
+```
 
 ### Level 4: uninstall everything
 

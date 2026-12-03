@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -100,7 +101,13 @@ func (in *Installer) fetch(c Component) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
 	}
-	name := filepath.Join(downloads, path.Base(resp.Request.URL.Path))
+	// The manifest's name, not the final URL's: GitHub redirects a release file to storage
+	// whose last path part is a random ID, which would lose ".tar.gz" or ".dmg" (D197, D211).
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Join(downloads, path.Base(u.Path))
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", err

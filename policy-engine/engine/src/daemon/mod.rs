@@ -1652,6 +1652,7 @@ pub(crate) fn add_payer(
         .create(&dir)
         .map_err(anyhow::Error::from)?;
     let path = dir.join(&name);
+    set_aside_orphan(store, &path, &name)?;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1669,11 +1670,64 @@ pub(crate) fn add_payer(
     Ok(payer)
 }
 
+/// A keystore copy no saved wallet uses (left by a reset of the engine's data) is renamed to
+/// `<name>.orphan-<unix time>`, so the name can be added again; nothing is deleted. A copy a
+/// saved wallet uses is never touched (D211).
+fn set_aside_orphan(store: &Store, path: &std::path::Path, name: &str) -> Result<(), Stop> {
+    if !path.exists() || store.data.payers.iter().any(|p| p.account == name) {
+        return Ok(());
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let aside = path.with_file_name(format!("{name}.orphan-{secs}"));
+    std::fs::rename(path, &aside)
+        .with_context(|| format!("moving the old {} aside", path.display()))?;
+    eprintln!(
+        "keystore {} belonged to no wallet; kept as {}",
+        path.display(),
+        aside.display()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod duplicate_tests {
     use super::*;
     use crate::store::{Data, Payee};
     use crate::types::DirectoryChange;
+
+    // regression: policy-engine D211
+    #[test]
+    fn an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept() {
+        let dir = std::env::temp_dir().join(format!("pe-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("store.json")).unwrap();
+        let path = dir.join("savings");
+        std::fs::write(&path, b"old").unwrap();
+        store.data.payers.push(Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(9),
+            account: "savings".into(),
+        });
+        set_aside_orphan(&store, &path, "savings").unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"old",
+            "a saved wallet's keystore stays"
+        );
+        store.data.payers.clear();
+        set_aside_orphan(&store, &path, "savings").unwrap();
+        assert!(!path.exists(), "the name is free again");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("savings.orphan-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "the old copy is kept, not deleted");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn add(name: &str, byte: u8) -> DirectoryChange {
         DirectoryChange::PayeeAdd {
