@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 330 | 158 | — | — | 22 | 12 | 488 |
-| rust | 453 | 12 | 2 | — | 42 | 7 | 467 |
+| python | 330 | 159 | — | — | 22 | 12 | 489 |
+| rust | 454 | 12 | 2 | — | 43 | 7 | 468 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 895 | 171 | 2 | — | 70 | 19 | 1068 |
+| **all** | 896 | 172 | 2 | — | 71 | 19 | 1070 |
 
 ## Blocks × tiers
 
@@ -21,7 +21,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
-| [PL-CORE](#pl-core) | 77 | 3 | 2 | — | 8 | — |
+| [PL-CORE](#pl-core) | 77 | 4 | 2 | — | 8 | — |
 | [PL-PLLM](#pl-pllm) | 2 | 12 | — | — | 2 | 12 |
 | [PL-QLLM](#pl-qllm) | 18 | 12 | — | — | — | 12 |
 | [PL-INT](#pl-int) | 29 | 3 | — | — | — | — |
@@ -43,7 +43,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 10 | 3 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 146 | — | 2 | — | 5 | 1 |
-| [FE-SANDBOX](#fe-sandbox) | 6 | 1 | 2 | — | 2 | — |
+| [FE-SANDBOX](#fe-sandbox) | 7 | 1 | 2 | — | 3 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
@@ -157,11 +157,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_the_rust_side_uses_only_listed_names | `pipeline/tests/core/test_telemetry.py:118` | unit |  |  |  |
 | test_the_collector_keeps_the_same_keys_and_labels | `pipeline/tests/core/test_telemetry.py:136` | unit |  |  |  |
 | test_the_dashboards_and_alerts_name_only_metrics_that_exist | `pipeline/tests/core/test_telemetry.py:146` | unit |  |  |  |
-| test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket | `pipeline/tests/core/test_zkapi_routing.py:153` | unit |  |  |  |
-| test_normal_mode_uses_direct_provider_api_without_wallet_socket | `pipeline/tests/core/test_zkapi_routing.py:169` | integration |  |  | 2 cases |
-| test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response | `pipeline/tests/core/test_zkapi_routing.py:184` | integration |  |  | 2 cases |
-| test_zkapi_proxy_failure_does_not_fall_back_to_provider_api | `pipeline/tests/core/test_zkapi_routing.py:205` | integration |  |  |  |
-| test_wallet_uds_clients_are_closed_after_each_test | `pipeline/tests/core/test_zkapi_routing.py:217` | unit |  |  |  |
+| test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket | `pipeline/tests/core/test_zkapi_routing.py:154` | unit |  |  |  |
+| test_normal_mode_uses_direct_provider_api_without_wallet_socket | `pipeline/tests/core/test_zkapi_routing.py:170` | integration |  |  | 2 cases |
+| test_zkapi_mode_uses_role_tagged_uds_and_returns_openai_response | `pipeline/tests/core/test_zkapi_routing.py:185` | integration |  |  | 2 cases |
+| test_zkapi_proxy_failure_does_not_fall_back_to_provider_api | `pipeline/tests/core/test_zkapi_routing.py:206` | integration |  |  |  |
+| test_zkapi_mode_keeps_a_local_extractor_on_ollama | `pipeline/tests/core/test_zkapi_routing.py:219` | integration |  |  |  |
+| test_wallet_uds_clients_are_closed_after_each_test | `pipeline/tests/core/test_zkapi_routing.py:246` | unit |  |  |  |
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
 
@@ -1125,12 +1126,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:574` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:670` | e2e |  | anvil, cast |  |
-| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:919` | unit | policy-engine D194 | injection model, python3 |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:995` | unit |  | injection model, python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:1033` | unit |  | injection model, python3 |  |
-| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1074` | unit | pipeline I63 | injection model, python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1113` | unit |  | injection model, python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1151` | unit |  | injection model, python3 |  |
+| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:927` | unit | policy-engine D194 | injection model, python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:1004` | unit |  | injection model, python3 |  |
+| zkapi_mode_keeps_a_local_roles_ollama_port | `policy-engine/wallet/src/helper.rs:1044` | unit | policy-engine D198 | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:1058` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1099` | unit | pipeline I63 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1138` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1176` | unit |  | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:37` | integration |  |  |  |
 
 ### FE-BRIDGE
@@ -1398,11 +1400,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:174`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:229`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
-| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1074`) |
+| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1099`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 | policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:90`)<br>TestComponentChecksTheHash (`installer/install_test.go:153`) |
-| policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:919`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:463`) |
+| policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:927`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:463`) |
 | policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:194`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:127`) |
+| policy-engine D198 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1044`) |
 
 ## Live and manual tests
 

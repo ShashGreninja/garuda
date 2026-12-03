@@ -102,7 +102,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
 | `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · model calls" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
-| `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route both roles through the wallet-owned proxy |
+| `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route every remote model through the wallet-owned proxy; a local model (`backend: local`) still runs on Ollama, and the sandbox keeps Ollama's port for it (policy-engine D198) |
 | `inference.proxy_socket` | `null` in normal mode; the wallet's private session UDS path in zkAPI mode |
 
 In zkAPI mode the wallet removes provider endpoints and keys from this config, while retaining each role's model name. The pipeline sends OpenAI-compatible chat requests to `POST /v1/chat/completions` over the configured Unix socket and tags them with `X-Wallet-Model-Role: pllm` or `qllm`. It does not use TCP as a fallback. The socket currently returns an explicit unavailable response because the Go client backend is a later phase.

@@ -363,6 +363,15 @@ pub(crate) fn host_of(url: &str) -> &str {
     host.split(':').next().unwrap_or(host)
 }
 
+/// Whether some role's primary or fallback model runs on Ollama.
+fn any_local(config: &Value) -> bool {
+    ["pllm", "qllm"].iter().any(|r| {
+        ["primary", "fallback"]
+            .iter()
+            .any(|k| config[r][k]["backend"] == "local")
+    })
+}
+
 /// Whether a URL points at this machine (`127.0.0.1`, `localhost`, `[::1]`).
 pub fn loopback(url: &str) -> bool {
     matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
@@ -370,11 +379,16 @@ pub fn loopback(url: &str) -> bool {
 
 /// The TCP ports the child may connect to under `config`: 443, the local model's port, the
 /// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
-/// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
-/// for inference and only keeps the HTTPS port for web reading.
+/// Tor proxy's while model calls go through Tor (D185). zkAPI carries only remote inference,
+/// through its Unix socket: it keeps HTTPS for web reading, and Ollama's port when a role is
+/// local (D198).
 pub fn ports(config: &Value) -> Vec<u16> {
     if config["inference"]["mode"] == "zkapi" {
-        return vec![443];
+        let mut ports = vec![443];
+        if any_local(config) {
+            ports.push(port_of(config["local"]["host"].as_str().unwrap_or(OLLAMA)));
+        }
+        return ports;
     }
     let mut ports = vec![
         443,
@@ -847,13 +861,7 @@ impl Ollama {
 
     /// Whether `config` sends anything to this Ollama.
     pub fn wanted(&self, config: &Value) -> bool {
-        config["inference"]["mode"] != "zkapi"
-            && config["local"]["host"] == self.host.as_str()
-            && ["pllm", "qllm"].iter().any(|r| {
-                ["primary", "fallback"]
-                    .iter()
-                    .any(|k| config[r][k]["backend"] == "local")
-            })
+        config["local"]["host"] == self.host.as_str() && any_local(config)
     }
 
     fn up(&self) -> bool {
@@ -956,11 +964,12 @@ mod tests {
 
         let mut owner = Ollama::new(&fake, dir.join("models"), &host);
         owner.ensure(&config("remote", "normal"), true).unwrap();
-        owner.ensure(&config("local", "zkapi"), true).unwrap();
         assert!(
             !owner.up() && owner.child.is_none(),
             "nothing local: not started"
         );
+        // zkAPI carries only remote inference: a local extractor still needs Ollama (D198).
+        assert!(owner.wanted(&config("local", "zkapi")));
         let mut other = Ollama::new(&fake, dir.join("models"), "http://127.0.0.1:11434");
         assert!(
             !other.wanted(&config("local", "normal")),
@@ -1027,6 +1036,22 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    // regression: policy-engine D198
+    // zkAPI carries only remote inference, so a local extractor still reaches Ollama.
+    #[test]
+    fn zkapi_mode_keeps_a_local_roles_ollama_port() {
+        let c = |qllm: &str| {
+            json!({
+                "inference": {"mode": "zkapi", "proxy_socket": "/tmp/zkapi.sock"},
+                "pllm": {"primary": {"backend": "remote"}},
+                "qllm": {"primary": {"backend": qllm}},
+                "local": {"host": "http://127.0.0.1:11435"}
+            })
+        };
+        assert_eq!(ports(&c("local")), [443, 11435]);
+        assert_eq!(ports(&c("remote")), [443]);
     }
 
     #[test]

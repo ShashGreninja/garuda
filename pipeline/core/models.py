@@ -170,10 +170,16 @@ def _zkapi(settings: Settings, ref: ModelRef, role: str, schema: dict, timeout: 
 KINDS: dict[str, Callable[[Settings, ModelRef, str, dict, float], ChatLike]] = {"local": _local, "remote": _remote}
 
 
+def via_zkapi(settings: Settings, ref: ModelRef) -> bool:
+    """zkAPI carries only remote inference: in zkapi mode a local model still runs on Ollama."""
+    return settings.inference_mode == "zkapi" and ref.backend == "remote"
+
+
 def default_factory(settings: Settings) -> ChatFactory:
-    if settings.inference_mode == "zkapi":
-        return lambda ref, role, schema, timeout: _zkapi(settings, ref, role, schema, timeout)
-    return lambda ref, role, schema, timeout: KINDS[ref.backend](settings, ref, role, schema, timeout)
+    def make(ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
+        kind = _zkapi if via_zkapi(settings, ref) else KINDS[ref.backend]
+        return kind(settings, ref, role, schema, timeout)
+    return make
 
 
 def describe(exc: Exception) -> str:
@@ -218,9 +224,9 @@ class ModelGateway(PhaseEmitter):
                 return self._call(rm.primary, *args)
             except _Failed as exc:
                 error = str(exc)
-            model_label = f"zkapi:{rm.primary.model}" if self.settings.inference_mode == "zkapi" else str(rm.primary)
+            model_label = f"zkapi:{rm.primary.model}" if via_zkapi(self.settings, rm.primary) else str(rm.primary)
             failed = f"{role} {model_label}: {error}"
-            if self.settings.inference_mode == "zkapi":
+            if via_zkapi(self.settings, rm.primary):
                 raise PipelineError(
                     "E_MODEL_UNAVAILABLE",
                     detail=f"{failed}; zkAPI mode does not fall back to provider APIs",
@@ -251,7 +257,7 @@ class ModelGateway(PhaseEmitter):
               masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
         """One model, in a `pipeline.model_call` span (docs/OBSERVABILITY.md): the role, backend,
         model name, how it ended and how long it took; never the prompt or the reply."""
-        backend = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
+        backend = "zkapi" if via_zkapi(self.settings, ref) else ref.backend
         started = time.monotonic()
         with telemetry.span("pipeline.model_call", **{"model.role": role, "model.backend": backend,
                                                       "model.name": ref.model}) as sp:
@@ -269,14 +275,14 @@ class ModelGateway(PhaseEmitter):
 
     def _call_model(self, ref: ModelRef, role: str, system: str, messages: Sequence[BaseMessage], schema: dict,
                     masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
-        remote = ref.backend == "remote" or self.settings.inference_mode == "zkapi"
+        remote = ref.backend == "remote"
         if remote and not cloud_allowed:
             raise _Failed("remote models aren't allowed for this call")
         s = self.settings
         if not remote and s.local_probe and not config.ollama_has(s.local_host, ref.model):
             raise _Failed(f"Ollama isn't running or {ref.model} isn't pulled")
         mask = (masker or CloudMasker()) if remote else None
-        backend_name = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
+        backend_name = "zkapi" if via_zkapi(self.settings, ref) else ref.backend
         sys_text = system + SCHEMA_INSTRUCTION + json.dumps(schema, separators=(",", ":"))
         convo: list[BaseMessage] = [SystemMessage(_m(mask, sys_text))]
         convo += [_mask_message(mask, m) for m in messages]
@@ -338,7 +344,7 @@ class ModelGateway(PhaseEmitter):
         ref = {"primary": rm.primary, "fallback": rm.fallback}.get(which)
         if ref is None:
             return {"ok": False, "backend": "", "model": "", "message": f"no {which} model is set for {role}"}
-        backend = "zkapi" if self.settings.inference_mode == "zkapi" else ref.backend
+        backend = "zkapi" if via_zkapi(self.settings, ref) else ref.backend
         out = {"backend": backend, "model": ref.model}
         if ref.backend == "local":
             config.OLLAMA_CACHE.pop((self.settings.local_host, ref.model), None)   # re-probe on the next call
