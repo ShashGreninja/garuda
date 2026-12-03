@@ -14,10 +14,8 @@ use std::time::{Duration, Instant};
 use engine_proto::ToEngine;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use serde_json::{Value, json};
 
 use crate::server_manager::{self, RuntimePaths};
@@ -737,6 +735,7 @@ impl App {
     }
 
     pub(crate) fn zk_key(&mut self, k: KeyEvent) -> bool {
+        self.popup_scroll.set(None);
         if let Some((field, text)) = &mut self.zk.input {
             match k.code {
                 KeyCode::Esc => self.zk.input = None,
@@ -781,9 +780,10 @@ impl App {
             }
             KeyCode::Enter if idle && self.zk.flow.is_some() => self.zk_continue(),
             KeyCode::Char('o' | 'O') if idle => {
-                let on = !self.zkapi_mode.enabled();
-                if let Err(e) = self.set_zkapi_enabled(on) {
-                    self.zk_fail(e);
+                if self.zkapi_mode.enabled() {
+                    self.start_zk_in_background();
+                } else {
+                    self.request_privacy(crate::prefs::Privacy::Maximum);
                 }
             }
             KeyCode::Char('f' | 'F') if idle => self.zk_fund(),
@@ -1253,6 +1253,12 @@ impl App {
     /// Stops the client and runs `zkapi-clientd config …` in a terminal (the TUI is
     /// suspended meanwhile), then starts it again if zkAPI is on.
     fn zk_terminal(&mut self, args: &[&'static str]) {
+        if self.zk_starting {
+            return self.zk_fail("Wait for the current zkAPI connection attempt to finish.".into());
+        }
+        if !self.zkapi_mode.enabled() {
+            return self.zk_fail("Select Maximum privacy in Preferences to set up zkAPI.".into());
+        }
         self.zkapi_terminal = Some(args.to_vec());
         self.zkapi_setup_pending = true;
         self.flash("Opening zkAPI setup…");
@@ -1272,6 +1278,8 @@ impl App {
         let dim = Style::new().fg(Color::DarkGray);
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let s = &self.zk.status;
+        let width = crate::centered(f.area(), 0).width.min(80);
+        let inner = width.saturating_sub(4);
         let row = |label: &str, value: String| {
             Line::from(vec![
                 Span::styled(format!(" {label:<17}"), bold),
@@ -1377,15 +1385,14 @@ impl App {
                 ));
             }
             lines.push(Line::styled(
-                format!(" › {text}▏"),
-                Style::new().fg(Color::Yellow),
+                format!(" {}▌ ", crate::input_tail(text, inner.saturating_sub(3))),
+                Style::new().bg(crate::look::FOCUS),
             ));
-            lines.push(Line::styled(" Enter confirm · Esc cancel", dim));
         } else if let Some(flow) = &self.zk.flow {
             lines.extend(self.flow_lines(flow, &network));
         } else if self.zk.menu_approved {
             lines.push(Line::styled(
-                " Approved. Enter: open the zkAPI wallet menu · Esc cancel",
+                " The policy password was accepted.",
                 Style::new().fg(Color::Green),
             ));
         }
@@ -1417,70 +1424,77 @@ impl App {
                 lines.push(Line::styled(format!(" {l}"), dim));
             }
         }
-        let hints = vec![
-            Line::styled(
-                format!(
-                    " [O] on/off  [F] {}  [W] withdraw{}{}",
-                    self.zk_fund_label(),
-                    if self.zk_running() {
-                        "  [A] auto-withdraw"
+        let idle = self.zk.busy.is_none() && !self.zk.authorizing;
+        let mut buttons = Vec::new();
+        if self.zk.input.is_some() {
+            buttons.extend([("Continue", KeyCode::Enter), ("Cancel", KeyCode::Esc)]);
+        } else if idle && (self.zk.menu_approved || self.zk.flow.is_some()) {
+            buttons.extend([
+                (
+                    if self.zk.menu_approved {
+                        "Open wallet menu"
                     } else {
-                        ""
+                        "Continue"
                     },
-                    if self.zk_running() && return_allowed(s) {
-                        "  [R] return"
-                    } else {
-                        ""
-                    }
+                    KeyCode::Enter,
                 ),
-                dim,
-            ),
-            Line::styled(
-                " [N] network  [M] advanced menu  [L] log  [S] restart  Esc close",
-                dim,
-            ),
-        ];
-        // The size comes from the wrapped rows, not the line count: a long address or
-        // message wraps, and must not push the key hints or the last error off the box.
-        let area = f.area();
-        let w = 80.min(area.width);
-        let inner_w = w.saturating_sub(2);
-        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let foot = Paragraph::new(hints).wrap(Wrap { trim: false });
-        let body_rows = body.line_count(inner_w) as u16;
-        let foot_rows = foot.line_count(inner_w) as u16;
-        let h = (body_rows + 1 + foot_rows + 2).min(area.height);
-        let area = Rect::new(
-            area.x + (area.width - w) / 2,
-            area.y + (area.height - h) / 2,
-            w,
-            h,
+                ("Cancel", KeyCode::Esc),
+            ]);
+        } else {
+            buttons.push(("Close", KeyCode::Esc));
+            if idle {
+                buttons.extend([
+                    (
+                        if self.zkapi_mode.enabled() {
+                            "Retry Maximum mode"
+                        } else {
+                            "Select Maximum mode"
+                        },
+                        KeyCode::Char('o'),
+                    ),
+                    (self.zk_fund_label(), KeyCode::Char('f')),
+                ]);
+                if self.zk_running() {
+                    buttons.extend([
+                        ("Withdraw", KeyCode::Char('w')),
+                        ("Auto-withdraw", KeyCode::Char('a')),
+                    ]);
+                    if return_allowed(s) {
+                        buttons.push(("Return public ETH", KeyCode::Char('r')));
+                    }
+                }
+                buttons.extend([
+                    ("Network settings", KeyCode::Char('n')),
+                    ("Advanced menu", KeyCode::Char('m')),
+                    ("Restart client", KeyCode::Char('s')),
+                ]);
+            }
+            buttons.push((
+                if self.zk.show_log {
+                    "Hide log"
+                } else {
+                    "Show log"
+                },
+                KeyCode::Char('l'),
+            ));
+        }
+        let body = crate::look::wrap_lines(&lines, inner);
+        let controls = crate::key_buttons(inner, &buttons);
+        let available = f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize;
+        let offset = self.popup_offset("zkapi", body.len().saturating_sub(available));
+        let (body, _) = crate::draw_popup(
+            f,
+            &mut self.hits.borrow_mut(),
+            " zkAPI ",
+            &body,
+            &controls,
+            ("zkapi", width, offset),
         );
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(" zkAPI · F7 ");
-        let inner = block.inner(area);
-        f.render_widget(Clear, area);
-        f.render_widget(block, area);
-        // The hints stay at the bottom; on a short screen the body keeps its end (the
-        // prompt, progress and last error) and loses its top first.
-        let foot_h = foot_rows.min(inner.height);
-        let body_h = inner.height.saturating_sub(foot_h + 1);
-        let skip = body_rows.saturating_sub(body_h);
-        f.render_widget(
-            body.scroll((skip, 0)),
-            Rect::new(inner.x, inner.y, inner.width, body_h),
-        );
-        f.render_widget(
-            foot,
-            Rect::new(
-                inner.x,
-                inner.y + inner.height - foot_h,
-                inner.width,
-                foot_h,
-            ),
-        );
+        if self.zk.input.is_some()
+            && let Some(caret) = crate::find_text(f.buffer_mut(), body, "▌")
+        {
+            f.set_cursor_position((caret.x, caret.y));
+        }
     }
 
     /// The note's expiry row: yellow from the reminders on, red in the last week without an
@@ -2466,6 +2480,10 @@ mod tests {
         *WITHDRAWAL.lock().unwrap() = None;
         app.zk.flow = None;
 
+        let setup_dir = dir.join("mode-fixture");
+        app.zkapi_mode = crate::zkapi::ModeState::load(Some(setup_dir));
+        app.zkapi_mode.set_enabled(true).unwrap();
+
         // [M]: upstream's menu moves money with only Enter, so the policy password first.
         key(&mut app, KeyCode::Char('m'));
         assert_eq!(app.zkapi_terminal, None);
@@ -2641,7 +2659,7 @@ mod tests {
             "Expires",
             "(3 days left)",
             "auto-withdraw off",
-            "[A] auto-withdraw",
+            "  Auto-withdraw  ",
         ] {
             assert!(screen.contains(want), "{want} missing:\n{screen}");
         }
@@ -2657,7 +2675,11 @@ mod tests {
         let screen: String = (term.backend().buffer().content.iter())
             .map(|c| c.symbol())
             .collect();
-        for want in ["END-OF-NOTE", "[S] restart", "[O] on/off"] {
+        for want in [
+            "END-OF-NOTE",
+            "  Restart client  ",
+            "  Retry Maximum mode  ",
+        ] {
             assert!(screen.contains(want), "{want} missing:\n{screen}");
         }
         // Too short a screen: the hints and the end of the body (the error) stay.
@@ -2666,7 +2688,7 @@ mod tests {
         let screen: String = (term.backend().buffer().content.iter())
             .map(|c| c.symbol())
             .collect();
-        for want in ["END-OF-NOTE", "[S] restart"] {
+        for want in ["END-OF-NOTE", "  Restart client  "] {
             assert!(screen.contains(want), "{want} missing:\n{screen}");
         }
         app.zk.note = None;

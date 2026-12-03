@@ -1349,3 +1349,33 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merge
 Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+
+### D204. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
+- Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
+- Regular connects directly. Enhanced uses Tor for chain traffic and remote inference. Maximum uses Tor for chain traffic and the zkAPI client's loopback SOCKS5 relay for remote inference. Maximum stays selected while setup is pending. Its remote model calls fail when the protected route is unavailable. Local roles still use Ollama. The installer supplies the wallet's model settings, engine Tor flag, and zkAPI mode file.
+- The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
+- Payment displays use exact Sending totals, compact balances and fees, and exact values on hover. The approval card shows the network and full recipient address. Cap utilization is based on the engine's resolved amounts. A weekly breach takes precedence in the warning. The existing policy and keystore password checks still run in the engine.
+
+### D205. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
+
+- Continuation lines use the original value column for labeled fields and the text column for lists. Long unbroken values can span several rows. Each visible part of a shortened value retains its exact-value hover.
+- Cards pack whole action buttons onto rows and calculate click targets from the same layout. The mouse wheel scrolls long card bodies while the action buttons stay visible. Buttons use brackets and a distinct background, with hover feedback and keyboard access.
+- The approval card puts the exact Sending amount first and keeps the password field beside Approve and Decline. Payment and tag selection have their own buttons. Pipeline questions and Preferences expose their choices as buttons, with an explicit Apply or Configure action for staged preferences.
+
+### D206. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
+
+- Buttons use a filled background and horizontal padding. The fill spans every row of a wrapped button and the full mouse hit area. Hover and keyboard focus distinguish the active controls.
+
+### D207. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home, Chat and Preferences are anchored to the right edge. The header reserves space for the history arrows at widths that show them. Wallet, network and status text use the remaining space on the left.
+
+### D208. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
+
+- The footer shows the zkAPI button while Maximum privacy is selected, including when setup is pending. Regular and Enhanced omit the button.
+
+### D209. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
+
+- The side panel starts one row below the navigation and keeps its lower edge next to the composer. Its body text starts one row below the tab border. The title drops its status note when the available width would cut it off.

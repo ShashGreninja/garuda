@@ -62,7 +62,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/gate/` | the release gate |
 | `pipeline/core/telemetry.py` | spans and metrics as `OT` lines on stderr, relayed by the front end (D114, [../OBSERVABILITY.md](../OBSERVABILITY.md)); off unless `EF_OTEL=1` |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
-| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (local roles use Ollama, and remote roles use the role-tagged wallet socket in Maximum privacy, D118), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 

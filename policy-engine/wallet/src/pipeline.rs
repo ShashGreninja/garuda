@@ -317,14 +317,17 @@ pub const TOPICS: &[Topic] = &[
                 "saved recurring method (policy password)",
             ),
             ("set password", "change the policy password"),
-            ("allow reads / deny reads", "let the pipeline read balances"),
+            (
+                "allow reads / deny reads",
+                "let the assistant read balances, caps, and history",
+            ),
             (
                 "watchdog on|off",
                 "ask about stuck payments (off still reports them)",
             ),
             (
                 "tor chain on|off",
-                "chain traffic (RPC, indexer) through Tor (off: policy password)",
+                "switch privacy to Enhanced or Regular (off: policy password)",
             ),
             (
                 "speedup limit economy|normal|express",

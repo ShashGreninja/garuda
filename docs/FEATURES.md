@@ -10,6 +10,16 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | **Branch** | Built on a branch, not merged yet |
 | **Planned** | Agreed, not built |
 
+## Terminal wallet
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Garuda Home and Chat | Live | `wallet/src/{main,home,look}.rs` | Charcoal surfaces, a shared installer wordmark that transitions into Chat, and a full-height transaction card beside the conversation (D204) |
+| Preferences and privacy levels | Live | F6, `/prefs` | Guided Local and Remote setup, a payment card, and Regular, Enhanced or Maximum privacy (D204) |
+| Assistant reads | Live | Preferences, `/allow reads`, `/deny reads` | On by default. Off blocks assistant reads while the wallet can still show history and Home stats (D204) |
+| Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D204) |
+| Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D205) |
+
 ## Payments
 
 | Feature | Status | Where | Notes |

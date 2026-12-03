@@ -196,8 +196,9 @@ pub struct Data {
     pub never_ask: Vec<String>,
     #[serde(default)]
     pub ledger: Vec<LedgerEntry>,
-    /// `settings` `allow_reads` / `deny_reads`: whether `query` answers. Stays until changed (D70).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// `settings` `allow_reads` / `deny_reads`: whether `query` answers.
+    /// The legacy store omitted the field when off. Missing now enables wallet-owned reads.
+    #[serde(default = "default_pipeline_reads")]
     pub pipeline_reads: bool,
     /// `preferences` `watchdog: false`: the daemon stops asking about stuck payments (D83). On by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -449,6 +450,10 @@ pub fn names(data: &Data) -> serde_json::Value {
     })
 }
 
+fn default_pipeline_reads() -> bool {
+    true
+}
+
 /// Reads and validates the store without locking it, for read-only commands (`query`), which
 /// must keep working while a payment holds the lock. `save` renames, so this sees a whole file.
 pub fn load(path: &Path) -> Result<Data> {
@@ -456,7 +461,11 @@ pub fn load(path: &Path) -> Result<Data> {
         Ok(text) => {
             serde_json::from_str(&text).with_context(|| format!("{} is corrupt", path.display()))?
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data {
+            pipeline_reads: true,
+            tor_off: true,
+            ..Data::default()
+        },
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
     data.validate()
@@ -701,6 +710,20 @@ pub(crate) mod tests {
         };
         assert_eq!(d.week_total(a, 1, 1_000_000), U256::from(3u64));
         assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
+    }
+
+    // regression: policy engine D204
+    #[test]
+    fn new_and_legacy_stores_default_to_reads_and_preserve_explicit_opt_out() {
+        let fresh = load(&temp_store_path("fresh-privacy")).unwrap();
+        assert!(fresh.reads_open() && fresh.tor_off);
+        let legacy: Data = serde_json::from_str("{}").unwrap();
+        assert!(legacy.reads_open() && !legacy.tor_off);
+        let mut disabled = fresh;
+        disabled.pipeline_reads = false;
+        let stored: Data =
+            serde_json::from_str(&serde_json::to_string(&disabled).unwrap()).unwrap();
+        assert!(!stored.reads_open());
     }
 
     #[test]
