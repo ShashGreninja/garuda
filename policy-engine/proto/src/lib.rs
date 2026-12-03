@@ -219,6 +219,9 @@ pub enum Query {
     Tx { hash: String },
     /// Every tag, with how many payments carry it.
     Tags,
+    /// The Cedar policy and schema the engine enforces, as compiled in, and their SHA-256
+    /// (D204): `{"sha256", "policy", "schema"}`. Nothing in it is the user's.
+    Policy,
     /// Payments whose outcome isn't known yet.
     Pending,
     /// Recurring payments (mandates) on this chain, with their state on chain: cycles paid,

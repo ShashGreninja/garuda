@@ -490,6 +490,7 @@ mod tests {
         assert_eq!(names(&data, &history), ["anvil"]);
         // A pending payment on Sepolia, and a deposit contract on Hoodi.
         data.ledger.push(store::LedgerEntry {
+            payer: None,
             id: 1,
             chain_id: 11_155_111,
             payee: alloy_primitives::Address::ZERO,

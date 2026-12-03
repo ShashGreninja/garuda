@@ -11,6 +11,7 @@ pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod decisions;
 pub mod graphql;
 pub mod indexer;
 pub mod net;
@@ -614,8 +615,16 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     c.decided_at = None;
     c.runs.push(run.clone());
     c.origin = origin_of(&meta);
+    c.decisions.clear();
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
     c.origin = None;
+    let decisions = std::mem::take(&mut c.decisions);
+    if !decisions.is_empty()
+        && let Err(e) =
+            storage::Writer::open(&ctx.db_path).and_then(|mut h| h.add_decisions(&run, &decisions))
+    {
+        eprintln!("request {re}: could not record its policy decisions: {e:#}");
+    }
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     let kept: &[(u16, String)] = if out.is_ok() { &meta } else { &[] };
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
@@ -681,12 +690,15 @@ fn run_parsed(
             watchdog,
             speedup_limit,
             tor,
+            unsaved_payees,
+            payee_cooloff_hours,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
             (speedup_limit.as_deref(), tor),
+            (unsaved_payees.as_deref(), payee_cooloff_hours),
         ),
         Request::Declared(Declared::Mandate {
             payer,

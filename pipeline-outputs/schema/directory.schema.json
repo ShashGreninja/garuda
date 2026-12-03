@@ -372,6 +372,7 @@
     },
     "WalletSetCap": {
       "additionalProperties": false,
+      "description": "A wallet's own limits over everything it sends, any payee (policy engine D205): the same\nfields and rules as a payee's caps.",
       "properties": {
         "change": {
           "const": "wallet_set_cap",
@@ -393,6 +394,54 @@
           ],
           "default": null,
           "title": "Tx Cap"
+        },
+        "usdc_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Tx Cap"
+        },
+        "usdc_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Weekly Cap"
+        },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
         },
         "weekly_cap": {
           "anyOf": [

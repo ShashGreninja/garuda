@@ -762,3 +762,7 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **Choice:** `launch()` asks for `chromium_sandbox=True` first and falls back to off, with a line in the pipeline log, when it can't start (Linux without unprivileged user namespaces, which Ubuntu 24.04 restricts; possibly nested inside Seatbelt). Forcing it would stop web pages being read on a stock Ubuntu 24.04. A missing browser is not retried.
 - **Not measured:** on which systems the sandboxed launch starts; Playwright's Chromium wasn't installed where this was written.
 - **Tests:** `web/test_browser_launch.py`.
+
+### D126. The catalog's wallet limits, unsaved-payee rule and cool-off (`MVP_audit_fixes`) (2026-12-03)
+- **Choice:** `directory` `wallet_set_cap` takes the token limits too (policy engine D205) and is no longer only parsed; the gate treats its fields like a payee's caps (D122's units: `tx_cap`/`weekly_cap` ETH, `usdc_*`/`usdt_*` their token). `preferences` takes `unsaved_payees` (`allow`, `password`, `block`; free, an enum the engine confirms) and `payee_cooloff_hours` (0-168; kind `amount`, so a number nobody typed is confirmed) (policy engine D206, D207). A catalog line says a wallet limit is the wallet's own, over every payee.
+- **Tests:** `gate/test_release.py` `test_a_wallet_limit_is_released_with_its_amounts_grounded`, `test_the_unsaved_payee_rule_and_the_cool_off_are_released`; the pipeline-outputs examples.

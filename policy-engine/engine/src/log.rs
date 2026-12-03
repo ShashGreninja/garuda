@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn log_never_writes_the_schema() {
-        assert_eq!(SCHEMA_VERSION, 11);
+        assert_eq!(SCHEMA_VERSION, 12);
     }
 
     #[test]

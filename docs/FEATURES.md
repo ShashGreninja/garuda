@@ -52,7 +52,11 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `directory` `payee_rename` | |
-| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
+| Wallet-wide limits | Live | `directory` `wallet_set_cap`; typed `set wallet <name> weekly limit …`; `daemon/pay.rs` `add_wallet_week` | Per payment and weekly, in ETH, USDC and USDT together, over everything the wallet sends to anyone, one-off addresses included; a request's earlier payments and live mandates count; raising or removing needs the policy password (D205) |
+| Rule for unsaved payees | Live | `preferences` `unsaved_payees`; typed `unsaved payees allow|password|block`; Preferences card; extension Settings | `allow` (default), `password`, or `block` (saved payees only, no override); towards allow needs the policy password (D206) |
+| Cool-off for new payees | Live | `preferences` `payee_cooloff_hours`; typed `payee cooloff <hours>`; Preferences card; extension Settings | Off by default; paying a payee saved more recently needs the policy password (D207) |
+| Policy decisions recorded and explained | Live | `policy_decisions` (schema v12), `query tx`, `query policy`, `/policy`, the card's "Checked by policy" line | Named Cedar rules (`@id`); the password prompt lists which rules a payment hit (D204) |
+| Proofs about the policy | Live (CI) | `policy-engine/verify`, CI job `policy-proofs` | Cedar's symbolic compiler and cvc5: no rule errors; nothing over a cap or limit without the password; `block` is final; never looser than before (D208) |
 
 ## Tags
 

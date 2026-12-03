@@ -8,6 +8,9 @@ use serde::Deserialize;
 
 use crate::types::Declared;
 
+/// The longest cool-off for new payees (D207): a week.
+pub const MAX_COOLOFF_HOURS: u64 = 168;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Swap {
@@ -83,6 +86,10 @@ struct Preferences {
     speedup_limit: Option<String>,
     #[serde(default)]
     tor: Option<bool>,
+    #[serde(default)]
+    unsaved_payees: Option<String>,
+    #[serde(default)]
+    payee_cooloff_hours: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -296,10 +303,28 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 && r.watchdog.is_none()
                 && r.speedup_limit.is_none()
                 && r.tor.is_none()
+                && r.unsaved_payees.is_none()
+                && r.payee_cooloff_hours.is_none()
             {
                 bail!(
-                    "preferences needs at least one of batch_mode, recurring_method, watchdog, speedup_limit, tor"
+                    "preferences needs at least one of batch_mode, recurring_method, watchdog, speedup_limit, tor, unsaved_payees, payee_cooloff_hours"
                 );
+            }
+            let unsaved_payees = r
+                .unsaved_payees
+                .map(|m| {
+                    let m = m.trim().to_ascii_lowercase();
+                    crate::types::UnsavedRule::parse(&m)
+                        .map(|_| m.clone())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "unsaved_payees: {m:?} must be allow, password or block"
+                            )
+                        })
+                })
+                .transpose()?;
+            if let Some(h) = r.payee_cooloff_hours.filter(|h| *h > MAX_COOLOFF_HOURS) {
+                bail!("payee_cooloff_hours: {h} is more than {MAX_COOLOFF_HOURS} (a week)");
             }
             let speedup_limit = r
                 .speedup_limit
@@ -329,6 +354,8 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
                 watchdog: r.watchdog,
                 speedup_limit,
                 tor: r.tor,
+                unsaved_payees,
+                payee_cooloff_hours: r.payee_cooloff_hours,
             }
         }
         other => bail!("unknown intent {other:?}"),
@@ -372,6 +399,8 @@ mod tests {
                 watchdog: None,
                 speedup_limit: None,
                 tor: None,
+                unsaved_payees: None,
+                payee_cooloff_hours: None,
             }
         );
         assert_eq!(
@@ -382,7 +411,22 @@ mod tests {
                 watchdog: None,
                 speedup_limit: None,
                 tor: Some(false),
+                unsaved_payees: None,
+                payee_cooloff_hours: None,
             }
+        );
+        // D206, D207.
+        assert!(matches!(
+            declared(r#""intent":"preferences","unsaved_payees":"Block","payee_cooloff_hours":24"#).unwrap(),
+            Declared::Preferences { unsaved_payees: Some(r), payee_cooloff_hours: Some(24), .. } if r == "block"
+        ));
+        refused(
+            r#""intent":"preferences","unsaved_payees":"maybe""#,
+            "unsaved_payees",
+        );
+        refused(
+            r#""intent":"preferences","payee_cooloff_hours":169"#,
+            "payee_cooloff_hours",
         );
         refused(r#""intent":"preferences","batch_mode":"C""#, "batch_mode");
         refused(

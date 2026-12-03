@@ -91,6 +91,8 @@ pub struct Conn {
     /// Who asked for the request being run, when it is an external agent's (D201): every prompt
     /// carries it, and risky agent requests need the policy password (`daemon::agent_password`).
     pub origin: Option<String>,
+    /// The Cedar decisions of the request being run (D204), written with its outcome.
+    pub decisions: Vec<crate::storage::NewDecision>,
 }
 
 impl Conn {
@@ -111,6 +113,7 @@ impl Conn {
             trace: None,
             last_done: None,
             origin: None,
+            decisions: Vec::new(),
         })
     }
 

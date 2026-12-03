@@ -253,6 +253,8 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
+    /// `query policy` (D204): the Cedar policy the engine enforces and its hash.
+    Policy,
     /// A `hello` whose `ready` lists the networks (`rpcs`).
     Networks,
     Sql,
@@ -2405,6 +2407,7 @@ impl App {
                     Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
+                    Query::Policy => Kind::Policy,
                     Query::Mandates => Kind::Mandates,
                     Query::Context | Query::Recent { .. } => Kind::Json,
                     Query::Responses { .. } => Kind::Responses,
@@ -3298,6 +3301,11 @@ impl App {
             }
             Some(Kind::Tx) => show_tx(&data),
             Some(Kind::Tags) => vec![show_tags(&data)],
+            Some(Kind::Policy) => wallet(format!(
+                "The policy the engine enforces (D204)\nSHA-256 {}\n\n{}",
+                data["sha256"].as_str().unwrap_or("?"),
+                data["policy"].as_str().unwrap_or("")
+            )),
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
@@ -5592,7 +5600,7 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
             ]
         })
         .collect();
-    vec![tab(
+    let mut out = vec![tab(
         "Spending caps",
         &[
             "Contact",
@@ -5603,7 +5611,34 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
         ],
         rows,
         "No saved contacts.",
-    )]
+    )];
+    // Each wallet's own limits, over everything it sends (D205).
+    let wallets: Vec<Vec<String>> = (data["wallets"].as_array().into_iter().flatten())
+        .map(|w| {
+            vec![
+                str_cell(&w["name"]),
+                eth_cell(&w["tx_cap_eth"]),
+                eth_cell(&w["weekly_cap_eth"]),
+                eth_cell(&w["week_total_eth"]),
+                eth_cell(&w["weekly_left_eth"]),
+            ]
+        })
+        .collect();
+    if !wallets.is_empty() {
+        out.push(tab(
+            "Wallet limits (every payee, saved or not)",
+            &[
+                "Wallet",
+                "Per payment",
+                "Weekly",
+                "Sent this week",
+                "Left this week",
+            ],
+            wallets,
+            "",
+        ));
+    }
+    out
 }
 
 fn show_directory(data: &Value) -> Vec<(Who, String)> {
@@ -5799,6 +5834,16 @@ fn show_tx(data: &Value) -> Vec<(Who, String)> {
     if !errors.is_empty() {
         more += "\nThe node said:";
         for l in errors {
+            more += &format!("\n  {l}");
+        }
+    }
+    // The Cedar decisions that checked it (D204).
+    let decisions: Vec<&str> = (data["decisions"].as_array().into_iter().flatten())
+        .filter_map(|d| d["line"].as_str())
+        .collect();
+    if !decisions.is_empty() {
+        more += "\nChecked by:";
+        for l in decisions {
             more += &format!("\n  {l}");
         }
     }

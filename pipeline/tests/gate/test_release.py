@@ -627,3 +627,32 @@ def test_typed_values_are_whole_words():
     assert typed_whole("mynode", ["use mynode for sepolia"]) and typed_whole("usdc", ["20usdc"])
     assert not typed_whole("al", ["pay alice"]) and not typed_whole("$web1", ["add $web10"])
     assert not typed_whole("node", ["use mynode"])
+
+
+# ---- wallet limits and the new preferences (policy engine D205-D207) -------------------------
+
+@pytest.mark.regression("policy engine D205")
+def test_a_wallet_limit_is_released_with_its_amounts_grounded():
+    rel, ui = release('directory(changes=[{"change": "wallet_set_cap", "name": "savings", "weekly_cap": "1", '
+                      '"usdc_weekly_cap": "1000", "usdt_weekly_cap": "1000"}])',
+                      "limit savings to 1 eth, 1000 usdc and 1000 usdt a week")
+    assert not ui.asked
+    [ch] = rel.requests[0]["changes"]
+    assert (ch["change"], ch["name"], ch["weekly_cap"]) == ("wallet_set_cap", "savings", "1")
+    # A wallet the engine doesn't list is refused like any payer.
+    with pytest.raises(PipelineError) as e:
+        release('directory(changes=[{"change": "wallet_set_cap", "name": "travel", "weekly_cap": "1", '
+                '"usdc_weekly_cap": "1", "usdt_weekly_cap": "1"}])', "limit travel to 1 eth 1 usdc 1 usdt")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("policy engine D206", "policy engine D207")
+def test_the_unsaved_payee_rule_and_the_cool_off_are_released():
+    rel, ui = release('preferences(unsaved_payees="block", payee_cooloff_hours=24)',
+                      "only pay saved payees, and wait 24 hours before paying a new one")
+    assert not ui.asked
+    assert (rel.requests[0]["unsaved_payees"], rel.requests[0]["payee_cooloff_hours"]) == ("block", 24)
+    # A cool-off nobody typed is asked about.
+    ui = ScriptedUI(confirms=[True])
+    rel, _ = release('preferences(payee_cooloff_hours=48)', "make new payees wait a bit", ui=ui)
+    assert any("payee_cooloff_hours = 48" in ln for _, lines in ui.asked for ln in lines)

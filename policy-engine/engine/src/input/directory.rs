@@ -73,10 +73,16 @@ enum RawChange {
         name: String,
         new_name: String,
     },
+    /// A wallet's own limits (D205): like `payee_set_cap`, a limit left out is unchanged,
+    /// `"none"` removes it, and ETH, USDC and USDT are set together.
     WalletSetCap {
         name: String,
         tx_cap: Option<String>,
         weekly_cap: Option<String>,
+        usdc_tx_cap: Option<String>,
+        usdc_weekly_cap: Option<String>,
+        usdt_tx_cap: Option<String>,
+        usdt_weekly_cap: Option<String>,
     },
 }
 
@@ -249,15 +255,35 @@ pub fn parse(json: &str) -> Result<Request> {
                     name,
                     tx_cap,
                     weekly_cap,
+                    usdc_tx_cap,
+                    usdc_weekly_cap,
+                    usdt_tx_cap,
+                    usdt_weekly_cap,
                 } => {
-                    super::name(&name)?;
-                    if tx_cap.is_none() && weekly_cap.is_none() {
-                        bail!("wallet_set_cap changes neither cap");
+                    if [
+                        &tx_cap,
+                        &weekly_cap,
+                        &usdc_tx_cap,
+                        &usdc_weekly_cap,
+                        &usdt_tx_cap,
+                        &usdt_weekly_cap,
+                    ]
+                    .iter()
+                    .all(|c| c.is_none())
+                    {
+                        bail!("wallet_set_cap changes no limit");
                     }
-                    cap_change(tx_cap).context("tx_cap")?;
-                    cap_change(weekly_cap).context("weekly_cap")?;
-                    declared.get_or_insert("wallet_set_cap");
-                    return Ok(None);
+                    DirectoryChange::WalletSetCap {
+                        name: super::name(&name)?,
+                        tx_cap_wei: cap_change(tx_cap).context("tx_cap")?,
+                        weekly_cap_wei: cap_change(weekly_cap).context("weekly_cap")?,
+                        usdc_tx_cap: token_change(usdc_tx_cap, usdc).context("usdc_tx_cap")?,
+                        usdc_weekly_cap: token_change(usdc_weekly_cap, usdc)
+                            .context("usdc_weekly_cap")?,
+                        usdt_tx_cap: token_change(usdt_tx_cap, usdt).context("usdt_tx_cap")?,
+                        usdt_weekly_cap: token_change(usdt_weekly_cap, usdt)
+                            .context("usdt_weekly_cap")?,
+                    }
                 }
             }))
             .with_context(|| format!("changes[{i}]"))

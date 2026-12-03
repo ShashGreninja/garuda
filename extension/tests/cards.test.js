@@ -161,3 +161,19 @@ test("a prompt that looks like it holds a secret is never kept in the history", 
         assert.equal(keep(secret), false, secret);
     }
 });
+
+// regression: policy engine D205
+test("the caps card shows each wallet's own limit beside the payees' caps", () => {
+    const c = ui();
+    const card = c.get("statusCard")({ caps: {
+        payees: [{ name: "alice", weekly_cap_eth: "0.5", weekly_left_eth: "0.4", week_total_eth: "0.1" }],
+        wallets: [{ name: "savings", weekly_cap_eth: "1", weekly_left_eth: "0.7", week_total_eth: "0.3", tx_cap_eth: "0.2" }],
+    } });
+    const text = card.body.textContent;
+    assert.match(text, /wallet savings/);
+    assert.match(text, /0\.7 left of 1 ETH this week, to anyone/);
+    assert.match(text, /alice/);
+    // Wallet limits alone (no saved payees) still show.
+    const only = c.get("statusCard")({ caps: { payees: [], wallets: [{ name: "daily", weekly_cap_eth: "2", weekly_left_eth: "2", week_total_eth: "0" }] } });
+    assert.match(only.body.textContent, /wallet daily/);
+});
