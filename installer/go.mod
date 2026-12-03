@@ -7,6 +7,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/charmbracelet/x/ansi v0.11.6
+	github.com/klauspost/compress v1.20.5
 )
 
 require (

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type entry struct {
@@ -104,6 +107,22 @@ func TestUnpackRefusesToLeaveDest(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(parent, "evil")); err == nil {
 			t.Errorf("%s: wrote outside dest", name)
 		}
+	}
+}
+
+// Ollama ships only .tar.zst (policy-engine D195).
+func TestUnpackTarZst(t *testing.T) {
+	gz, _ := gzip.NewReader(bytes.NewReader(tarGz(t, entry{name: "bin/ollama", body: "elf", mode: 0o755})))
+	var buf bytes.Buffer
+	zw, _ := zstd.NewWriter(&buf)
+	io.Copy(zw, gz)
+	zw.Close()
+	dest := t.TempDir()
+	if err := unpack(writeTemp(t, "ollama-linux-amd64.tar.zst", buf.Bytes()), dest); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "bin/ollama")); string(b) != "elf" {
+		t.Fatalf("bin/ollama = %q", b)
 	}
 }
 

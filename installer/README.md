@@ -69,7 +69,7 @@ The keystore, the network, and the remote model's API key are set on the wallet'
 
 | Kind | Fields | Install |
 |---|---|---|
-| A file | `url`, `sha256`, then `dest` or `run` (or both) | Download, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.zip`; other files are copied), then run `run` with `{file}` and `{dest}` filled in |
+| A file | `url`, `sha256`, then `dest` or `run` (or both) | Download, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.tar.zst`, `.zip`; other files are copied), then run `run` with `{file}` and `{dest}` filled in |
 | A distribution package | `packages.deb`, `packages.rpm` | `apt-get install` or `dnf install` |
 | A model | `model` | `ollama pull` |
 
@@ -84,4 +84,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192, D193 and D194, and its limits are listed as INADEQUACIES 93, 94 and 95.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. Garuda's decisions are policy-engine D192 to D195, and its limits are listed as INADEQUACIES 93, 94 and 95.

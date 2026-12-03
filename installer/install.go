@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Where components land. The pipeline keeps its own tree at /opt/ef-pipeline, because the wallet
@@ -139,7 +141,8 @@ func (in *Installer) packages(names string) error {
 	return run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
 }
 
-// unpack puts an archive's files under dest (.tar.gz, .tgz or .zip); any other file is copied in.
+// unpack puts an archive's files under dest (.tar.gz, .tgz, .tar.zst or .zip; Ollama ships only
+// .tar.zst); any other file is copied in.
 // Every path goes through os.Root, so an entry can't write outside dest, and a symlink must point
 // inside it. Modes keep only the permission bits, without setuid, setgid or write for others.
 func unpack(file, dest string) error {
@@ -152,17 +155,24 @@ func unpack(file, dest string) error {
 	}
 	defer root.Close()
 	switch {
-	case strings.HasSuffix(file, ".tar.gz"), strings.HasSuffix(file, ".tgz"):
+	case strings.HasSuffix(file, ".tar.gz"), strings.HasSuffix(file, ".tgz"), strings.HasSuffix(file, ".tar.zst"):
 		f, err := os.Open(file)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		gz, err := gzip.NewReader(f)
-		if err != nil {
+		var r io.Reader
+		if strings.HasSuffix(file, ".zst") {
+			zr, err := zstd.NewReader(f)
+			if err != nil {
+				return err
+			}
+			defer zr.Close()
+			r = zr
+		} else if r, err = gzip.NewReader(f); err != nil {
 			return err
 		}
-		tr := tar.NewReader(gz)
+		tr := tar.NewReader(r)
 		for {
 			h, err := tr.Next()
 			if err == io.EOF {

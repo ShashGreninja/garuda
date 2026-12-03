@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 453 | 12 | 2 | — | 42 | 7 | 467 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 892 | 171 | 2 | — | 68 | 19 | 1065 |
+| **all** | 893 | 171 | 2 | — | 68 | 19 | 1066 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 23 | 1 | — | — | 3 | — |
+| [IN-GARUDA](#in-garuda) | 24 | 1 | — | — | 3 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1322,13 +1322,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
 | TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
 | TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
-| TestUnpackTarGz | `installer/install_test.go:59` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer/install_test.go:87` | unit | policy-engine D192 | go |  |
-| TestUnpackZipAndPlainFile | `installer/install_test.go:110` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer/install_test.go:134` | unit | policy-engine D192 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:173` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:197` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:216` | unit |  | go |  |
+| TestUnpackTarGz | `installer/install_test.go:62` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer/install_test.go:90` | unit | policy-engine D192 | go |  |
+| TestUnpackTarZst | `installer/install_test.go:114` | unit |  | go |  |
+| TestUnpackZipAndPlainFile | `installer/install_test.go:129` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer/install_test.go:153` | unit | policy-engine D192 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:192` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:216` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:235` | unit |  | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
@@ -1397,7 +1398,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1074`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:87`)<br>TestComponentChecksTheHash (`installer/install_test.go:134`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:90`)<br>TestComponentChecksTheHash (`installer/install_test.go:153`) |
 | policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:919`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:463`) |
 
 ## Live and manual tests
