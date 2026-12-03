@@ -1,5 +1,7 @@
 # EthereumFoundation
 
+[Garuda guide](GARUDA.md) for the local demo, architecture, and test results.
+
 A terminal wallet with an AI assistant, for Ethereum testnets. You type what you want in plain words, like "send rahul half a thousandth of an eth from savings". The assistant turns that into a structured request. A separate policy engine checks the request against your saved payees and caps, shows you an approval card built only from data it resolved itself, and signs only after you type the keystore password on that card.
 
 It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.

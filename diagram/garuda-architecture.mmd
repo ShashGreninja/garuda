@@ -1,0 +1,44 @@
+---
+config:
+  htmlLabels: false
+  flowchart:
+    nodeSpacing: 30
+    rankSpacing: 35
+---
+flowchart TB
+    accTitle: Garuda payment architecture
+    accDescr: A request travels from the terminal or Chrome through a sandboxed pipeline to the local policy engine. The user approves before the engine signs.
+    user(["User"])
+    subgraph app["On your machine"]
+        tui["Terminal wallet"]
+        host["Chrome side panel + native host"]
+        subgraph pipe["Sandboxed pipeline"]
+            planner["Planner"]
+            interpreter["Interpreter"]
+            extractor["Source reader and Extractor"]
+            gate["Release gate"]
+            planner -->|Plan| interpreter
+            extractor <-->|Source values| interpreter
+            interpreter --> gate
+        end
+        subgraph engine["Policy engine"]
+            policy["Resolve payment and check Cedar policy"]
+            card["Build approval card"]
+            sign["Unlock keystore and sign"]
+            policy --> card -->|Keystore approval| sign
+        end
+        local["Local Ollama"]
+        anvil["Local Anvil"]
+        tui --> planner
+        host --> planner
+        gate -->|Proposal via front end and Unix socket| policy
+        sign --> anvil
+    end
+    optional["Optional external connections"]
+    user <-->|Chat and approval| tui
+    user <-->|Chat and approval window| host
+    planner -.->|Inference| local
+    extractor -.->|Inference| local
+    planner -.->|Remote inference| optional
+    extractor -.->|Web fetch or remote extraction| optional
+    sign -.->|Remote RPC broadcast| optional
