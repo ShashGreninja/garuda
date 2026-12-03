@@ -54,6 +54,8 @@ fn stale(text: &str, w: &[&str]) -> bool {
     text.trim_start().starts_with('{')
         || (w.first() == Some(&"pay") && w.contains(&"from"))
         || (w.first() == Some(&"resume") && w.contains(&"missed"))
+        // `status <sections>`, except the one `/balance` sends.
+        || (w.first() == Some(&"status") && w.len() > 1 && w[1..] != ["wallets"])
         || matches!(
             w,
             ["send", ..]
@@ -67,7 +69,6 @@ fn stale(text: &str, w: &[&str]) -> bool {
                 | ["speed", "up"]
                 | ["cancel"]
                 | ["networks"]
-                | ["status", _, ..]
                 | ["recent" | "context" | "limits" | "payees" | "wallets" | "directory"]
                 | ["responses", ..]
         )
@@ -1504,6 +1505,17 @@ mod tests {
             if !typed.is_empty() {
                 assert!(quick(name).is_some(), "{name}");
             }
+        }
+    }
+
+    // tier: unit
+    // Every `/` shortcut in /help runs: none of them turns into a stale form (D138).
+    // regression: policy-engine I57
+    #[test]
+    fn every_slash_shortcut_runs() {
+        for (name, typed, _) in SLASH.iter().filter(|(_, t, _)| !t.is_empty()) {
+            let reply = super::interpret(&quick(name).unwrap(), Some("savings"));
+            assert!(!matches!(reply, Reply::Stale), "{name} -> {typed}");
         }
     }
 

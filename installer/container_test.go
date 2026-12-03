@@ -48,7 +48,7 @@ func TestContainerInstall(t *testing.T) {
 	engineFake := `#!/bin/sh
 case "$1" in
   access-mode) echo "$2" > "$HOME/access-mode" ;;
-  password) read -r pw; printf '{"passwordHash":"%s"}' "$pw" > "$HOME/.config/policy-engine/store.json" ;;
+  password) umask 077; read -r pw; printf '{"passwordHash":"%s"}' "$pw" > "$HOME/.config/policy-engine/store.json" ;;
 esac
 `
 	core := tarGz(t,
@@ -86,7 +86,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		// The real package manager picks the alternative it has (D199).
 		{ID: "acl", Packages: map[string]string{"deb": "garuda-no-such-package|acl", "rpm": "garuda-no-such-package|acl"}},
 	}}
-	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
+	in := &Installer{Manifest: man, Plan: Plan{Privacy: "maximum", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
 	for _, c := range man.Components {
 		if err := in.Component(c); err != nil {
 			t.Fatal(err)
@@ -102,8 +102,32 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := finish(strings.NewReader("hunter22\n"), &out); err != nil {
+	if err := finish(strings.NewReader("hunter22\n"), &out, "maximum"); err != nil {
 		t.Fatal(err)
+	}
+	// The level's Tor setting in the engine's store (D203): absent is on; regular turns it off,
+	// keeping the rest of the store and its owner and mode.
+	if b, _ := os.ReadFile(storePath); strings.Contains(string(b), "torOff") || !strings.Contains(string(b), "hunter22") {
+		t.Errorf("maximum: store %s", b)
+	}
+	if err := finish(strings.NewReader(""), &out, "regular"); err != nil {
+		t.Fatal(err)
+	}
+	var store map[string]any
+	if b, _ := os.ReadFile(storePath); json.Unmarshal(b, &store) != nil || store["torOff"] != true || store["passwordHash"] != "hunter22" {
+		t.Errorf("regular: store %v", store)
+	}
+	euid, _, _ := userIDs(engineUser)
+	for _, f := range []string{storePath, strings.TrimSuffix(storePath, ".json") + ".lock"} {
+		if st := stat(t, f); int(st.Uid) != euid || st.Mode&0o777 != 0o600 {
+			t.Errorf("%s: uid %d mode %o", f, st.Uid, st.Mode&0o777)
+		}
+	}
+	if err := setTor(true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(storePath); strings.Contains(string(b), "torOff") {
+		t.Errorf("enhanced again: store %s", b)
 	}
 
 	// The owner's cast wallet (D200): made, then picked again, then another imported; each one
@@ -188,8 +212,9 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	}
 	os.Remove("/tmp/zkapi-broken")
 	calls, _ = os.ReadFile("/tmp/zkapi.calls")
-	want = fmt.Sprintf("%[1]d --config-dir %[2]s config --network sepolia --usd 20\n"+
-		"%[1]d --config-dir %[2]s config --network mainnet\n%[1]d --config-dir %[2]s config --network sepolia\n", auid, zdir)
+	want = fmt.Sprintf("%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s --usd 20\n"+
+		"%[1]d --config-dir %[2]s config --network mainnet --relay-url %[3]s\n"+
+		"%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s\n", auid, zdir, torRelay)
 	if string(calls) != want {
 		t.Errorf("zkapi-clientd calls:\n%s\nwant:\n%s", calls, want)
 	}
@@ -251,7 +276,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Errorf("%s/app: uid %d mode %o", pipelineRoot, st.Uid, st.Mode&0o777)
 	}
 
-	// alice's files: the native host for Chromium (the browser she has) and the privacy mode.
+	// alice's files: the native host for Chromium (the browser she has) and the privacy level.
 	host := "/home/alice/.config/chromium/NativeMessagingHosts/" + hostName + ".json"
 	var reg struct {
 		Path    string   `json:"path"`
@@ -267,7 +292,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	}
 	mode := "/home/alice/.config/wallet/zkapi-mode.json"
 	if b, _ := os.ReadFile(mode); string(b) != `{"enabled":true}` {
-		t.Errorf("privacy mode %q", b)
+		t.Errorf("zkAPI mode %q", b)
 	}
 	var models struct {
 		Planner   map[string]string  `json:"planner"`

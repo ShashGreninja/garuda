@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -306,5 +307,48 @@ func TestOwnerWriteStaysInHome(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(outside); len(ents) != 0 {
 		t.Errorf("found %v outside home", ents)
+	}
+}
+
+// Tor works only once a SOCKS5 CONNECT through it succeeds: a Tor that hasn't bootstrapped
+// (it answers with a failure), or none at all, doesn't count.
+// regression: policy-engine D203
+func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
+	fake := func(status byte) string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			b := make([]byte, 64)
+			io.ReadFull(c, b[:3]) // version, one method, no authentication
+			c.Write([]byte{5, 0})
+			io.ReadFull(c, b[:5]) // version, connect, reserved, domain, its length
+			n := int(b[4])
+			io.ReadFull(c, b[:n+2]) // the host and its port
+			if string(b[:n]) != "check.torproject.org" {
+				return
+			}
+			c.Write([]byte{5, status, 0, 1, 0, 0, 0, 0, 0, 0})
+		}()
+		return l.Addr().String()
+	}
+	if !torWorks(fake(0)) {
+		t.Error("a circuit opened, but Tor didn't count as working")
+	}
+	if torWorks(fake(1)) {
+		t.Error("Tor refused the connection, but counted as working")
+	}
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := l.Addr().String()
+	l.Close()
+	if torWorks(addr) || waitTor(addr, 0, io.Discard) {
+		t.Error("nothing listens, but Tor counted as working")
 	}
 }

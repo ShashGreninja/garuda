@@ -17,6 +17,10 @@ import (
 // (address and QR code, the wait, the approval). It reads those from /dev/tty and clears typed-
 // ahead input before an approval, so nothing but the person at the terminal authorizes a deposit.
 
+// torRelay sends zkAPI's own traffic (inference and deposits) through the Tor that Garuda
+// installs: maximum privacy is zkAPI over Tor.
+const torRelay = "socks5://" + torAddr
+
 var usdAmount = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6})?$`)
 
 // zkapiPreview is what the setup involves, shown on the privacy screen before anything is chosen.
@@ -62,12 +66,12 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 		return func(a string) bool { return strings.Contains(" "+strings.Join(xs, " ")+" ", " "+a+" ") }
 	}
 	stopped := func() error {
-		fmt.Fprintln(out, "\nzkAPI isn't set up: the input ended. Set it up later with: zkapi-clientd config --network sepolia")
+		fmt.Fprintln(out, "\nzkAPI isn't set up: the input ended. Set it up later with: zkapi-clientd config --network sepolia --relay-url "+torRelay)
 		return nil
 	}
 
 	fmt.Fprint(out, "\n"+sTitle.Render("zkAPI setup")+"\n"+
-		"Enhanced privacy pays for remote models through zkAPI. Which network?\n"+
+		"Maximum privacy pays for remote models through zkAPI. Which network?\n"+
 		"  1. Sepolia: test ETH, free from a faucet\n"+
 		"  2. Mainnet: real ETH\n")
 	n, ok := ask("Choose 1 or 2 [1]: ", "1", oneOf("1", "2"))
@@ -83,7 +87,7 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 	if !ok {
 		return stopped()
 	}
-	args := []string{"--config-dir", dir, "config", "--network", network}
+	args := []string{"--config-dir", dir, "config", "--network", network, "--relay-url", torRelay}
 	if f == "1" {
 		usd, ok := ask("Deposit in USD, network fees extra [20]: ", "20", func(a string) bool {
 			return usdAmount.MatchString(a) && strings.Trim(a, "0.") != ""
@@ -94,7 +98,7 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 		args = append(args, "--usd", usd)
 	}
 
-	fmt.Fprintln(out, "\nzkAPI takes it from here, in this terminal:")
+	fmt.Fprintln(out, "\nzkAPI takes it from here, in this terminal. Its traffic goes through Tor.")
 	if network == "sepolia" {
 		fmt.Fprintln(out, "  - It asks for the Sepolia password (from the zkAPI team) and checks it.")
 	}
@@ -113,7 +117,7 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 	signal.Stop(sig)
 
 	if _, statErr := os.Lstat(filepath.Join(dir, "config.json")); statErr != nil {
-		fmt.Fprintf(out, "\nzkAPI isn't set up (%v). Set it up later with: zkapi-clientd config --network %s\n", err, network)
+		fmt.Fprintf(out, "\nzkAPI isn't set up (%v). Set it up later with: zkapi-clientd config --network %s --relay-url %s\n", err, network, torRelay)
 		return nil
 	}
 	// Ctrl+C during the deposit also exits 0, so success doesn't prove a deposit.

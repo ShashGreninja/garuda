@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 331 | 159 | — | — | 22 | 12 | 490 |
-| rust | 458 | 12 | 2 | — | 45 | 7 | 472 |
+| rust | 460 | 12 | 2 | — | 47 | 7 | 474 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 903 | 172 | 2 | — | 75 | 19 | 1077 |
+| **all** | 906 | 172 | 2 | — | 78 | 19 | 1080 |
 
 ## Blocks × tiers
 
@@ -42,13 +42,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 10 | 3 | 2 | — | 2 | 1 |
-| [FE-WALLET](#fe-wallet) | 150 | — | 2 | — | 7 | 1 |
+| [FE-WALLET](#fe-wallet) | 152 | — | 2 | — | 9 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 7 | 1 | 2 | — | 3 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 28 | 1 | — | — | 7 | — |
+| [IN-GARUDA](#in-garuda) | 29 | 1 | — | — | 8 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1050,21 +1050,22 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | chain_rows_say_which_way_and_who | `policy-engine/wallet/src/panel.rs:220` | unit |  | anvil |  |
 | reads_off_and_no_card_say_so | `policy-engine/wallet/src/panel.rs:235` | unit |  | anvil |  |
 | a_card_shows_waiting_or_its_outcome | `policy-engine/wallet/src/panel.rs:241` | unit |  | anvil |  |
-| typed_usdt_payments_and_requests | `policy-engine/wallet/src/pipeline.rs:1402` | unit |  | anvil |  |
-| every_help_example_runs | `policy-engine/wallet/src/pipeline.rs:1458` | unit |  | anvil |  |
-| stale_forms_are_never_run | `policy-engine/wallet/src/pipeline.rs:1511` | unit |  | anvil |  |
-| help_is_short_topics_then_one_topic | `policy-engine/wallet/src/pipeline.rs:1560` | unit |  | anvil |  |
-| slash_commands_use_local_parser | `policy-engine/wallet/src/pipeline.rs:1577` | unit |  | anvil |  |
-| phrases_become_pipeline_outputs_the_engine_accepts | `policy-engine/wallet/src/pipeline.rs:1624` | unit |  | anvil |  |
-| independent_parts_are_separate_requests | `policy-engine/wallet/src/pipeline.rs:1721` | unit |  | anvil |  |
-| conditions_read_and_compare_exactly | `policy-engine/wallet/src/pipeline.rs:1741` | unit |  | anvil |  |
-| one_prompt_can_hold_several_requests | `policy-engine/wallet/src/pipeline.rs:1779` | unit |  | anvil |  |
-| activity_reads | `policy-engine/wallet/src/pipeline.rs:1800` | unit |  | anvil |  |
-| tags_history_and_pending | `policy-engine/wallet/src/pipeline.rs:1829` | unit |  | anvil |  |
-| questions_become_queries_and_the_rest_is_chat | `policy-engine/wallet/src/pipeline.rs:1913` | unit |  | anvil |  |
-| mandates_commands | `policy-engine/wallet/src/pipeline.rs:1974` | unit |  | anvil |  |
-| networks_and_rpcs | `policy-engine/wallet/src/pipeline.rs:2047` | unit |  | anvil |  |
-| typed_commands_build_intents | `policy-engine/wallet/src/pipeline.rs:2084` | unit |  | anvil |  |
+| typed_usdt_payments_and_requests | `policy-engine/wallet/src/pipeline.rs:1403` | unit |  | anvil |  |
+| every_help_example_runs | `policy-engine/wallet/src/pipeline.rs:1459` | unit |  | anvil |  |
+| every_slash_shortcut_runs | `policy-engine/wallet/src/pipeline.rs:1515` | unit | policy-engine I57 | anvil |  |
+| stale_forms_are_never_run | `policy-engine/wallet/src/pipeline.rs:1523` | unit |  | anvil |  |
+| help_is_short_topics_then_one_topic | `policy-engine/wallet/src/pipeline.rs:1572` | unit |  | anvil |  |
+| slash_commands_use_local_parser | `policy-engine/wallet/src/pipeline.rs:1589` | unit |  | anvil |  |
+| phrases_become_pipeline_outputs_the_engine_accepts | `policy-engine/wallet/src/pipeline.rs:1636` | unit |  | anvil |  |
+| independent_parts_are_separate_requests | `policy-engine/wallet/src/pipeline.rs:1733` | unit |  | anvil |  |
+| conditions_read_and_compare_exactly | `policy-engine/wallet/src/pipeline.rs:1753` | unit |  | anvil |  |
+| one_prompt_can_hold_several_requests | `policy-engine/wallet/src/pipeline.rs:1791` | unit |  | anvil |  |
+| activity_reads | `policy-engine/wallet/src/pipeline.rs:1812` | unit |  | anvil |  |
+| tags_history_and_pending | `policy-engine/wallet/src/pipeline.rs:1841` | unit |  | anvil |  |
+| questions_become_queries_and_the_rest_is_chat | `policy-engine/wallet/src/pipeline.rs:1925` | unit |  | anvil |  |
+| mandates_commands | `policy-engine/wallet/src/pipeline.rs:1986` | unit |  | anvil |  |
+| networks_and_rpcs | `policy-engine/wallet/src/pipeline.rs:2059` | unit |  | anvil |  |
+| typed_commands_build_intents | `policy-engine/wallet/src/pipeline.rs:2096` | unit |  | anvil |  |
 | entering_a_key_saves_the_first_run_model_choices | `policy-engine/wallet/src/prefs.rs:601` | unit | D182 | anvil |  |
 | the_card_changes_each_preference | `policy-engine/wallet/src/prefs.rs:620` | unit |  | anvil |  |
 | tor_preference_updates_model_routing_from_the_engine | `policy-engine/wallet/src/prefs.rs:738` | unit |  | anvil |  |
@@ -1097,10 +1098,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | columns_line_up | `policy-engine/wallet/src/table.rs:48` | unit |  |  |  |
 | secret_keys_are_masked_and_vault_tokens_are_not | `policy-engine/wallet/src/trace.rs:246` | unit |  |  |  |
 | a_turn_keeps_its_length_not_its_text | `policy-engine/wallet/src/trace.rs:257` | unit |  |  |  |
-| only_an_empty_balance_opens_guided_funding | `policy-engine/wallet/src/zkapi.rs:431` | unit |  | anvil |  |
-| mode_defaults_off_and_persists_explicit_changes_privately | `policy-engine/wallet/src/zkapi.rs:456` | unit |  | anvil |  |
-| a_test_profile_keeps_its_own_mode_file | `policy-engine/wallet/src/zkapi.rs:476` | unit |  | anvil |  |
-| invalid_mode_state_is_not_silently_enabled | `policy-engine/wallet/src/zkapi.rs:498` | unit |  | anvil |  |
+| an_unfunded_zkapi_still_gives_the_pipeline_a_proxy | `policy-engine/wallet/src/zkapi.rs:441` | unit | policy-engine I58 | anvil |  |
+| only_an_empty_balance_opens_guided_funding | `policy-engine/wallet/src/zkapi.rs:461` | unit |  | anvil |  |
+| mode_defaults_off_and_persists_explicit_changes_privately | `policy-engine/wallet/src/zkapi.rs:486` | unit |  | anvil |  |
+| a_test_profile_keeps_its_own_mode_file | `policy-engine/wallet/src/zkapi.rs:506` | unit |  | anvil |  |
+| invalid_mode_state_is_not_silently_enabled | `policy-engine/wallet/src/zkapi.rs:528` | unit |  | anvil |  |
 | requests_carry_both_credentials_and_read_every_reply_shape | `policy-engine/wallet/src/zkapi_admin.rs:456` | unit |  |  |  |
 | a_status_for_another_network_or_a_missing_socket_is_refused | `policy-engine/wallet/src/zkapi_admin.rs:504` | unit |  |  |  |
 | a_socket_that_is_not_private_is_never_sent_credentials | `policy-engine/wallet/src/zkapi_admin.rs:518` | unit |  |  |  |
@@ -1329,17 +1331,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
 | TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
 | TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
-| TestUnpackTarGz | `installer/install_test.go:62` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer/install_test.go:90` | unit | policy-engine D192 | go |  |
-| TestUnpackTarZst | `installer/install_test.go:114` | unit |  | go |  |
-| TestUnpackZipAndPlainFile | `installer/install_test.go:129` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer/install_test.go:153` | unit | policy-engine D192 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:194` | unit | policy-engine D197 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:215` | unit |  | go |  |
-| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:241` | unit | policy-engine D199 | go |  |
-| TestUnknownFamilyIsAnError | `installer/install_test.go:259` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:266` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:285` | unit |  | go |  |
+| TestUnpackTarGz | `installer/install_test.go:63` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer/install_test.go:91` | unit | policy-engine D192 | go |  |
+| TestUnpackTarZst | `installer/install_test.go:115` | unit |  | go |  |
+| TestUnpackZipAndPlainFile | `installer/install_test.go:130` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer/install_test.go:154` | unit | policy-engine D192 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:195` | unit | policy-engine D197 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:216` | unit |  | go |  |
+| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:242` | unit | policy-engine D199 | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:260` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:267` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:286` | unit |  | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:316` | unit | policy-engine D203 | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
@@ -1351,7 +1354,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
 | TestOldDriverAsks | `installer/ui_test.go:115` | unit |  | go |  |
 | TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:128` | unit | policy-engine D197 | go |  |
-| TestEnhancedPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:168` | unit | policy-engine D201 | go |  |
+| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:168` | unit | policy-engine D201 | go |  |
 
 ### (none)
 
@@ -1409,12 +1412,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:517`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1099`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:90`)<br>TestComponentChecksTheHash (`installer/install_test.go:153`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
 | policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:927`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:481`) |
-| policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:194`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:128`) |
+| policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:195`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:128`) |
 | policy-engine D198 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1044`) |
-| policy-engine D199 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:241`) |
-| policy-engine D201 | TestEnhancedPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:168`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1276`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:236`) |
+| policy-engine D199 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:242`) |
+| policy-engine D201 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:168`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1276`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:236`) |
+| policy-engine D203 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:316`) |
+| policy-engine I57 | every_slash_shortcut_runs (`policy-engine/wallet/src/pipeline.rs:1515`) |
+| policy-engine I58 | an_unfunded_zkapi_still_gives_the_pipeline_a_proxy (`policy-engine/wallet/src/zkapi.rs:441`) |
 
 ## Live and manual tests
 
