@@ -508,9 +508,12 @@ mod tests {
         } else {
             std::env::temp_dir()
         };
+        // A counter too: macOS clocks tick in microseconds, so parallel tests could share it.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = base.join(format!(
-            "zk-setup-{}-{}",
+            "zk-setup-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
