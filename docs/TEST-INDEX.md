@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 453 | 12 | 2 | — | 42 | 7 | 467 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 893 | 171 | 2 | — | 68 | 19 | 1066 |
+| **all** | 895 | 171 | 2 | — | 70 | 19 | 1068 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 24 | 1 | — | — | 3 | — |
+| [IN-GARUDA](#in-garuda) | 26 | 1 | — | — | 5 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1327,9 +1327,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestUnpackTarZst | `installer/install_test.go:114` | unit |  | go |  |
 | TestUnpackZipAndPlainFile | `installer/install_test.go:129` | unit |  | go |  |
 | TestComponentChecksTheHash | `installer/install_test.go:153` | unit | policy-engine D192 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:192` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:216` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:235` | unit |  | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:194` | unit | policy-engine D197 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:215` | unit |  | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:239` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:246` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:265` | unit |  | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
@@ -1340,7 +1342,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestFlowToDone | `installer/ui_test.go:45` | unit |  | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:98` | unit |  | go |  |
 | TestOldDriverAsks | `installer/ui_test.go:114` | unit |  | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:126` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:127` | unit | policy-engine D197 | go |  |
 
 ### (none)
 
@@ -1400,6 +1402,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 | policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:90`)<br>TestComponentChecksTheHash (`installer/install_test.go:153`) |
 | policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:919`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:463`) |
+| policy-engine D197 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:194`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:127`) |
 
 ## Live and manual tests
 

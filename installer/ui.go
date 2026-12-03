@@ -249,7 +249,7 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 				m.totalMB += float64(s.sizeMB)
 			}
 			if m.inst != nil {
-				m.inst.Plan = m.plan
+				m.inst.Plan, m.inst.Family = m.plan, m.sys.Family
 				return m, tea.Batch(tick(), m.runStep())
 			}
 			return m, tick()

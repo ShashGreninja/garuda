@@ -123,6 +123,7 @@ func TestOldDriverAsks(t *testing.T) {
 }
 
 // A real install runs each step once, in order, and stops at the first error with it on screen.
+// regression: policy-engine D197
 func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	m := started(t, sys(16, true))
 	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
@@ -153,5 +154,9 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	}
 	if m.inst.Plan.Privacy != "enhanced" {
 		t.Errorf("the installer got privacy %q", m.inst.Plan.Privacy)
+	}
+	// Debian once ran dnf: the family never reached the installer.
+	if m.inst.Family != "rpm" {
+		t.Errorf("the installer got family %q, want the detected rpm", m.inst.Family)
 	}
 }
