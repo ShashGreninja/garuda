@@ -225,22 +225,28 @@ impl App {
         if self.zkapi_mode.enabled()
             && let Err(error) = self.activate_zkapi(false)
         {
-            if needs_funding(&error) {
-                // Garuda's "fund later" (D201): zkAPI stays on, and remote models wait for it.
-                self.say(
-                    Who::Note,
-                    "zkAPI has no private balance yet: fund it in the zkAPI panel (F7). \
-                     Remote models wait until then.",
-                );
-            } else {
-                let _ = self.zkapi_mode.set_enabled(false);
-                self.say(
-                    Who::Error,
-                    format!("zkAPI could not start; mode was turned off: {error}"),
-                );
-            }
+            self.zkapi_start_failed(&error);
         }
         self.refresh_inference_config();
+    }
+
+    /// Unfunded (Garuda's "fund later", D201), zkAPI stays on and its proxy still starts: the
+    /// pipeline needs the socket to run at all, and remote calls get "backend unavailable"
+    /// until the account is funded. Any other failure turns the mode off.
+    fn zkapi_start_failed(&mut self, error: &std::io::Error) {
+        if needs_funding(error) && self.start_zkapi_proxy().is_ok() {
+            self.say(
+                Who::Note,
+                "zkAPI has no private balance yet: fund it in the zkAPI panel (F7). \
+                 Remote models wait until then.",
+            );
+        } else {
+            let _ = self.zkapi_mode.set_enabled(false);
+            self.say(
+                Who::Error,
+                format!("zkAPI could not start; mode was turned off: {error}"),
+            );
+        }
     }
 
     pub(crate) fn set_zkapi_enabled(&mut self, enabled: bool) -> Result<(), String> {
@@ -426,6 +432,30 @@ fn run_config_terminal(args: &[&str]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // tier: unit
+    // Garuda's "fund later" leaves zkAPI on with no balance: the pipeline still gets a proxy
+    // socket (it refuses to start without one); any other failure turns the mode off.
+    // regression: policy-engine I58
+    #[test]
+    fn an_unfunded_zkapi_still_gives_the_pipeline_a_proxy() {
+        let (w, _engine) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        let dir = std::env::temp_dir().join(format!("wallet-unfunded-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        app.models.dir = Some(dir.clone());
+        app.zkapi_start();
+        app.zkapi_mode.set_enabled(true).unwrap();
+
+        app.zkapi_start_failed(&std::io::Error::other("zkapi-clientd: no private balance"));
+        assert!(app.zkapi_mode.enabled());
+        assert!(app.pipeline_config()["inference"]["proxy_socket"].is_string());
+
+        app.zkapi_start_failed(&std::io::Error::other("companion did not start"));
+        assert!(!app.zkapi_mode.enabled());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_an_empty_balance_opens_guided_funding() {
