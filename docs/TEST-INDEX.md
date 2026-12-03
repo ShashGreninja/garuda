@@ -598,18 +598,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_fetch_all_resumes_across_part_files | `training/web_injection/tests/test_sources.py:107` | unit |  |  |  |
 | test_fetch_one_skips_a_record_that_never_answers | `training/web_injection/tests/test_sources.py:133` | unit |  |  |  |
 | test_build_pages_builds_folders_together_and_keeps_live_licence | `training/web_injection/tests/test_sources.py:142` | unit |  |  |  |
-| test_pool_lines_means_per_line | `training/web_injection/tests/test_training.py:22` | unit |  |  |  |
-| test_encoder_assigns_tokens_to_lines | `training/web_injection/tests/test_training.py:67` | unit |  |  |  |
-| test_train_score_and_probe_run_on_cpu | `training/web_injection/tests/test_training.py:76` | integration |  |  |  |
-| test_metrics_helpers | `training/web_injection/tests/test_training.py:96` | unit |  |  |  |
-| test_model_heads_state_has_only_heads | `training/web_injection/tests/test_training.py:104` | unit |  |  |  |
-| test_encoder_without_remap_uses_tokenizer_ids | `training/web_injection/tests/test_training.py:109` | unit |  |  |  |
-| test_export_onnx_matches_pytorch | `training/web_injection/tests/test_training.py:117` | integration |  |  |  |
-| test_calibration_helpers | `training/web_injection/tests/test_training.py:133` | unit |  |  |  |
-| test_page_bands_follow_decide | `training/web_injection/tests/test_training.py:145` | unit |  |  |  |
-| test_mining_candidates_take_the_highest | `training/web_injection/tests/test_training.py:156` | unit |  |  |  |
-| test_score_config_exactly_as_the_cell_builds_it | `training/web_injection/tests/test_training.py:165` | unit |  |  |  |
-| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training/web_injection/tests/test_training.py:181` | unit |  |  |  |
+| test_pool_lines_means_per_line | `training/web_injection/tests/test_training.py:33` | unit |  |  |  |
+| test_encoder_assigns_tokens_to_lines | `training/web_injection/tests/test_training.py:77` | unit |  |  |  |
+| test_train_score_and_probe_run_on_cpu | `training/web_injection/tests/test_training.py:86` | integration |  |  |  |
+| test_metrics_helpers | `training/web_injection/tests/test_training.py:106` | unit |  |  |  |
+| test_model_heads_state_has_only_heads | `training/web_injection/tests/test_training.py:114` | unit |  |  |  |
+| test_encoder_without_remap_uses_tokenizer_ids | `training/web_injection/tests/test_training.py:119` | unit |  |  |  |
+| test_export_onnx_matches_pytorch | `training/web_injection/tests/test_training.py:126` | integration |  |  |  |
+| test_calibration_helpers | `training/web_injection/tests/test_training.py:142` | unit |  |  |  |
+| test_page_bands_follow_decide | `training/web_injection/tests/test_training.py:154` | unit |  |  |  |
+| test_mining_candidates_take_the_highest | `training/web_injection/tests/test_training.py:165` | unit |  |  |  |
+| test_score_config_exactly_as_the_cell_builds_it | `training/web_injection/tests/test_training.py:174` | unit |  |  |  |
+| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training/web_injection/tests/test_training.py:190` | unit |  |  |  |
 
 ### PE-PROTO
 
