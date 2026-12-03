@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,13 +56,18 @@ esac
 		entry{name: "wallet-host", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "policy-engine.service", body: "[Service]\n", mode: 0o644})
 	cast := tarGz(t, entry{name: "cast", body: "#!/bin/sh\n", mode: 0o755})
-	files := map[string][]byte{"/core.tar.gz": core, "/cast.tar.gz": cast}
+	zk := tarGz(t,
+		entry{name: "bin/zkapi-clientd", body: "#!/bin/sh\n", mode: 0o755},
+		entry{name: "bin/zkapi-walletd", body: "#!/bin/sh\n", mode: 0o755},
+		entry{name: "share/zkapi-clientd/proof-setup/keys", body: "k", mode: 0o644})
+	files := map[string][]byte{"/core.tar.gz": core, "/cast.tar.gz": cast, "/zkapi.tar.gz": zk}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(files[r.URL.Path]) }))
 	defer srv.Close()
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 	man := Manifest{Release: "test", ExtensionID: "abcdefghijklmnopabcdefghijklmnop", Components: []Component{
 		{ID: "core", URL: srv.URL + "/core.tar.gz", SHA256: sum(core), Dest: coreDir},
 		{ID: "cast", URL: srv.URL + "/cast.tar.gz", SHA256: sum(cast), Dest: castDir},
+		{ID: "zkapi", URL: srv.URL + "/zkapi.tar.gz", SHA256: sum(zk), Dest: zkapiDir},
 		{ID: "acl", Packages: map[string]string{"deb": "acl", "rpm": "acl"}},
 	}}
 	in := &Installer{Manifest: man, Plan: Plan{Privacy: "enhanced", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
@@ -125,6 +131,17 @@ esac
 		t.Error("bob can run wallet")
 	}
 
+	// zkAPI on PATH, and its proof files where zkapi-clientd looks: beside the resolved binary.
+	for _, b := range zkapiLinks {
+		real, err := filepath.EvalSymlinks(binDir + "/" + b)
+		if err != nil || real != zkapiDir+"/bin/"+b {
+			t.Errorf("%s resolves to %q: %v", b, real, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(zkapiDir, "bin", "..", "share", "zkapi-clientd", "proof-setup", "keys")); err != nil {
+		t.Errorf("proof files: %v", err)
+	}
+
 	// The pipeline tree: root-owned, nothing group- or other-writable.
 	if st := stat(t, pipelineRoot+"/app"); st.Uid != 0 || st.Mode&0o022 != 0 {
 		t.Errorf("%s/app: uid %d mode %o", pipelineRoot, st.Uid, st.Mode&0o777)
@@ -171,7 +188,7 @@ esac
 	if err := Uninstall(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{binDir + "/wallet", binDir + "/policy-engine", binDir + "/cast", unitPath, host, InstallRoot, pipelineRoot} {
+	for _, p := range []string{binDir + "/wallet", binDir + "/policy-engine", binDir + "/cast", binDir + "/zkapi-clientd", binDir + "/zkapi-walletd", unitPath, host, InstallRoot, pipelineRoot} {
 		if _, err := os.Lstat(p); err == nil {
 			t.Errorf("%s is still there", p)
 		}

@@ -30,6 +30,7 @@ const (
 	envPath      = "/etc/policy-engine/env"
 	coreDir      = InstallRoot + "/core"
 	castDir      = InstallRoot + "/foundry"
+	zkapiDir     = InstallRoot + "/zkapi" // bin/ and share/zkapi-clientd/proof-setup/
 	hostName     = "com.ef.wallet"
 )
 
@@ -49,6 +50,7 @@ var setupSteps = []setupStep{
 	{"Create the policy-engine user and the pe-clients group", (*Installer).users},
 	{"Install the policy engine, cast and the service", (*Installer).engine},
 	{"Install wallet and wallet-host setgid pe-clients", (*Installer).wallet},
+	{"Put zkAPI on the path", (*Installer).zkapi},
 	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
 	{"Register the extension's native host", (*Installer).nativeHost},
 	{"Save the privacy mode", (*Installer).privacy},
@@ -143,6 +145,26 @@ func (in *Installer) wallet() error {
 		}
 	}
 	return engineCmd("access-mode", "setgid")
+}
+
+// zkapiLinks are the zkAPI programs Garuda links into binDir.
+var zkapiLinks = []string{"zkapi-clientd", "zkapi-walletd"}
+
+// zkapi links zkapi-clientd and zkapi-walletd into binDir: the wallet finds zkapi-clientd on
+// PATH, which finds zkapi-walletd on PATH and, through the link, its proof files at
+// ../share/zkapi-clientd/proof-setup beside the real binary.
+func (in *Installer) zkapi() error {
+	for _, b := range zkapiLinks {
+		target := zkapiDir + "/bin/" + b
+		if _, err := os.Stat(target); err != nil {
+			return fmt.Errorf("zkAPI: %w", err)
+		}
+		os.Remove(binDir + "/" + b)
+		if err := os.Symlink(target, binDir+"/"+b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // accessACL encodes a POSIX access ACL as the kernel's system.posix_acl_access xattr: the owner,
@@ -331,6 +353,9 @@ func Uninstall() error {
 		_ = run("systemctl", "disable", "--now", "policy-engine.service")
 	}
 	paths := []string{unitPath, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/cast"}
+	for _, b := range zkapiLinks {
+		paths = append(paths, binDir+"/"+b)
+	}
 	paths = append(paths, rec.NativeHosts...)
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {

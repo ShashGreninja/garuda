@@ -103,9 +103,9 @@ func uninstallPlan(demo bool) string {
 	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
 	b.WriteString(sText.Render("Removes:") + "\n")
 	for _, s := range []string{
-		InstallRoot + " (Ollama, its models, zkAPI, Tesseract)",
+		InstallRoot + " (Ollama, its models, zkAPI)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
-		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
+		"/usr/local/bin/policy-engine, wallet, wallet-host, cast, zkapi-clientd, zkapi-walletd",
 		"the policy-engine service",
 		"the extension's native-host registrations",
 	} {
@@ -116,7 +116,7 @@ func uninstallPlan(demo bool) string {
 		"/var/lib/policy-engine: your store, history and keystores",
 		"the policy-engine user and pe-clients group, which own that data",
 		"~/.config/wallet: model settings and API keys",
-		"LibreOffice and the Vulkan runtime (they belong to your distribution)",
+		"LibreOffice, Tesseract and the Vulkan runtime (they belong to your distribution)",
 	} {
 		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
 	}
