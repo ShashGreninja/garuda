@@ -29,13 +29,15 @@ def interp(script, schemas=None, records=()):
         wallets=("savings", "daily")))
 
 
-def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=(), sources=None):
+def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=(), sources=None, earlier=()):
+    """`text` is this message; `earlier`, the user's messages before it in the conversation."""
     vault = vault or Vault()
     masked = vault.mask(text)
     result = interp(script, schemas, records)
     assert result["ok"], result
     ui = ui or ScriptedUI()
-    rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=[masked], wallets=["savings", "daily"],
+    texts = [vault.mask(t) for t in earlier] + [masked]
+    rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=texts, wallets=["savings", "daily"],
                                      default_payer="savings", requested_at=int(time.time()), prompt=masked,
                                      script=script, model="cloud:test", request_labels=list(labels),
                                      sources=dict(sources or {})))
@@ -408,6 +410,50 @@ def test_dollars_without_a_token_are_never_paid_as_eth():
         assert e.value.code == "E_PLAN_REJECTED", text
     rel, _ = release('pay(payees=["alice"], amounts=["20"], assets=["USDT"])', "pay alice 20 dollars in usdt")
     assert rel.requests[0]["assets"] == ["USDT"]
+
+
+@pytest.mark.regression("pipeline D119")
+@pytest.mark.parametrize("earlier", ["how much usdc is 0.01 eth?", "what's the usdt rate?", "my rent is 500 dollars",
+                                     "is $5 a lot of gas?"])
+def test_a_token_or_dollars_in_an_earlier_message_dont_stop_an_eth_payment(earlier):
+    # The whole conversation used to count: one rate question about USDC refused every later ETH payment.
+    rel, ui = release('pay(payees=["alice"], amounts=["0.01"])', "pay alice 0.01", earlier=[earlier])
+    assert rel.requests[0]["amounts"] == ["0.01"] and rel.requests[0].get("assets") in (None, ["ETH"])
+    assert not ui.asked
+
+
+@pytest.mark.regression("pipeline D119")
+@pytest.mark.parametrize("earlier", ["pay alice 10 usdc", "pay alice 10 dollars", "pay alice $10"])
+def test_an_amount_typed_only_as_a_token_or_dollars_is_never_paid_in_eth(earlier):
+    # Narrowing the token rule to this message must not let an earlier "10 usdc" become 10 ETH.
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "yes, just send it", earlier=[earlier])
+    assert e.value.code == "E_PLAN_REJECTED" and "you wrote 10 in" in e.value.message
+
+
+@pytest.mark.regression("pipeline D119")
+def test_a_token_named_in_this_message_must_still_be_paid_as_that_token():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "in usdc please", earlier=["pay alice 10"])
+    assert e.value.code == "E_PLAN_REJECTED" and "USDC" in e.value.message
+    rel, _ = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "in usdc please",
+                     earlier=["pay alice 10"])
+    assert rel.requests[0]["assets"] == ["USDC"]
+
+
+@pytest.mark.regression("pipeline D119")
+def test_the_same_number_typed_bare_too_is_grounded_for_eth():
+    rel, _ = release('pay(payees=["kabir", "alice"], amounts=["10", "10"], assets=["USDC", "ETH"])',
+                     "pay kabir 10 usdc and alice 10")
+    assert rel.requests[0]["assets"] == ["USDC", "ETH"]
+
+
+@pytest.mark.regression("pipeline D119")
+def test_a_recurring_payment_typed_in_a_token_is_not_set_up_in_eth():
+    with pytest.raises(PipelineError) as e:
+        release('recurring(payees=["netflix"], amounts=["10"], starts=["2099-01-01"], every=["month"], '
+                'counts=[12], caps=["10"])', "pay netflix 10 usdt every month from 2099-01-01 for 12 months")
+    assert e.value.code == "E_PLAN_REJECTED"
 
 
 def test_too_many_usdt_decimals_stop_at_their_line():

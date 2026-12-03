@@ -27,7 +27,7 @@ Removing an RPC provider uses the engine's confirmation. The native host submits
 
 The [user guide](EXTENSION-RELEASE.md) covers the packaged companion and Chrome's **Load unpacked** flow. The companion registers the extension ID derived from the packaged manifest key. The steps below apply when building from source.
 
-1. In the Linux or WSL checkout, run `uv sync --extra cpu` (without a PyTorch extra the injection classifier can't run and every attached document is blocked; `--extra cuda` for CUDA) and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.
+1. In the Linux or WSL checkout, run `uv sync` (the injection classifiers need their downloaded models, not PyTorch: without the models every attached document is blocked) and build the native host with `cargo build --manifest-path policy-engine/bridge/Cargo.toml --bin wallet-host`.
 2. Register the rebuilt binary with `extension/native-host/install.sh --mode demo --host /absolute/path/to/wallet-host`. The demo launcher selects the newest demo engine socket. In setgid mode the host uses the root-owned pipeline installed by `policy-engine/scripts/setup-engine-user.sh`.
 3. Reload the extension and open its side panel. Registration derives the extension ID from the manifest key.
 

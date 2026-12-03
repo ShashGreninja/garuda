@@ -1349,3 +1349,13 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merge
 Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+
+### D200. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
+
+Numbered after D197-D199, which other branches use.
+
+- **The bug (pentest F-SIGN-1, audit H2):** `cast::mktx_call` ran `cast mktx --raw-unsigned` and checked only that the output started with `0x02`; `sign::check` then compared the signed transaction with cast's own bytes, never with the engine's payee, amount or chain. `cast` is found on PATH, and in dev and demo mode any process the user runs can put one in `~/.foundry/bin`. The pentest's fake `cast` sent a payment to a stranger behind a card showing the right payee, and once signed a chain ID 1 (mainnet) transaction.
+- **Choice:** `sign::unsigned_1559` builds the type 2 RLP in-process (chain ID, nonce, tip, max fee, gas, `to` or empty for a creation, value, data, an empty access list), the way `unsigned_7702` already built type 4. `mktx_call` keeps its signature, so its ten callers (pay, batch, watchdog speed-up and cancel, recurring, autopay) are unchanged; the chain ID is the pinned network's (`net.chain_id`), and a tip above the max fee is refused. No transaction the daemon signs comes from `cast` any more.
+- **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
+- **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
+- **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.

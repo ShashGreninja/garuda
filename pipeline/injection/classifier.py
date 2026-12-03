@@ -1,5 +1,11 @@
 """Injection classifier: document lines in, flagged lines and chunk scores out.
 
+The wallet no longer runs this module's v3.3 model (PyTorch): documents use doc_model.py and web
+pages and pastes web_model.py, both on onnxruntime (D117, D120). What stays in use is the shared
+plumbing (`mask`, `ClassifierFailed`, `Verdict`) and `classify_lines` with a stand-in scorer for
+offline tests; `default_scorer` is only for training/web_injection/baseline.py, with the training
+extras installed (`uv sync --extra cpu --extra webdata`).
+
 Copied from branch f010102_ocr_injection (doc_tools/injection_classifier/classifier.py).
 Changed here:
   - the core is `classify_lines(texts)`, returning every chunk's score, the highest
@@ -86,7 +92,8 @@ def default_scorer() -> _Model:
         return _Model()
     except Exception as exc:
         raise ClassifierFailed(
-            "the injection model is not installed; run `uv run python -m pipeline.injection.download` once") from exc
+            "the v3.3 injection model needs the training extras (uv sync --extra cpu --extra webdata) and its "
+            "own model files; the wallet uses doc_model.py instead") from exc
 
 
 def chunks(n: int, size: int = CHUNK_LINES, overlap: int = OVERLAP_LINES) -> list[range]:

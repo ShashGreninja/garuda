@@ -76,7 +76,7 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 |---|---|---|
 | Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
-| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync --extra cpu`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
+| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
 | Go (Garuda for macOS) | `cd installer-mac && go vet ./... && go test ./...` | Go (the version in `installer-mac/go.mod`) |
 | E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |

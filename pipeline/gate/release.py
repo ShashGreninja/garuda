@@ -90,12 +90,44 @@ class Released:
     attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
 
 
-def _ground_assets(plains: list[dict], texts: list[str]) -> None:
-    """A token in `assets` (or a request's `asset`) must be one the user typed, and a token the
-    user typed must be paid as that token (policy engine D187, D188). Without the second rule
-    "pay alice 10 usdc" with `assets` left out would release 10 ETH: the amount is grounded,
-    the asset is not."""
-    typed = {m.group(1).upper() for t in texts for m in _TOKENS.finditer(TOKEN.sub(" ", t))}
+_NOT_ETH = {"usdc", "usdt", "usd"}
+_UNIT_NAME = {"usdc": "USDC", "usdt": "USDT", "usd": "dollars"}
+
+
+def _tokens(text: str) -> set[str]:
+    return {m.group(1).upper() for m in _TOKENS.finditer(TOKEN.sub(" ", text))}
+
+
+def typed_units(texts: list[str]) -> dict[Decimal, set[str]]:
+    """Each number the user typed -> the units it was typed with: "" (bare), "eth", "gwei", "wei",
+    "usdc", "usdt" or "usd" ("20 dollars", "$20"). The number as typed, not converted (D119)."""
+    out: dict[Decimal, set[str]] = {}
+    for text in texts:
+        text = TOKEN.sub(" ", text)
+        for m in _NUM.finditer(text):
+            try:
+                n = Decimal(m.group(1)).normalize()
+            except InvalidOperation:
+                continue
+            unit = (m.group(2) or "").lower()
+            unit = {"ether": "eth", "dollar": "usd", "dollars": "usd"}.get(unit, unit)
+            if not unit and text[:m.start()].rstrip().endswith("$"):
+                unit = "usd"
+            out.setdefault(n, set()).add(unit)
+    return out
+
+
+def _ground_assets(plains: list[dict], reqs: list[dict], texts: list[str], current: str) -> None:
+    """Assets, checked in code (policy engine D187, D188; pipeline D110-D112, D119):
+
+    - a token in `assets` (or a request's `asset`) must be one the user typed in this conversation;
+    - a token the user typed in THIS message must be paid as that token, so "pay alice 10 usdc" with
+      `assets` left out can't release 10 ETH. Only this message: a token asked about earlier (a rate
+      question) must not stop a later ETH payment (D119);
+    - an ETH amount the user typed only as a token or as dollars ("10 usdc", "20 dollars", "$20"), in
+      any message, is refused: there is no exchange rate, so it would pay that number in ETH;
+    - dollars in this message with no token in it name no asset: a plan that pays or requests is refused."""
+    typed = {sym for t in texts for sym in _tokens(t)}
     paid: set[str] = set()
     for p in plains:
         if p.get("intent") not in ("pay", "recurring", "request"):
@@ -106,16 +138,44 @@ def _ground_assets(plains: list[dict], texts: list[str]) -> None:
                 if sym not in typed:
                     raise PipelineError("E_UNGROUNDED", what=f"an asset ({sym})")
                 paid.add(sym)
-    missing = sorted(typed - paid)
-    if missing and any(p.get("intent") in ("pay", "request") for p in plains):
+    pays = any(p.get("intent") in ("pay", "request") for p in plains)
+    now = _tokens(current)
+    if (missing := sorted(now - paid)) and pays:
         raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
                                                       "pays ETH; nothing was sent")
-    # Dollars name no asset and there is no exchange rate (D110, D112): with no token typed, a plan
-    # that pays or requests anything would turn "20 dollars" into 20 ETH.
-    if not typed and any(_DOLLARS.search(TOKEN.sub(" ", t)) for t in texts) and any(
-            p.get("intent") in ("pay", "request") for p in plains):
+    units = typed_units(texts)
+    for p, req in zip(plains, reqs):
+        for amount, text in _eth_amounts(p, req):
+            seen = units.get(amount)
+            if seen and seen <= _NOT_ETH:
+                names = " or ".join(sorted(_UNIT_NAME[u] for u in seen))
+                raise PipelineError("E_PLAN_REJECTED", detail=f"you wrote {text} in {names}, but the plan pays "
+                                                              f"{text} ETH; nothing was sent")
+    if not now and _DOLLARS.search(TOKEN.sub(" ", current)) and pays:
         raise PipelineError("E_PLAN_REJECTED", detail="dollars name no asset; say USDC or USDT (there is "
                                                       "no exchange rate to ETH); nothing was sent")
+
+
+def _eth_amounts(plain: dict, req: dict):
+    """(amount, as written) for each ETH amount of a pay, recurring or request that the program wrote
+    (a literal: a document's amount is confirmed with its source instead)."""
+    intent = plain.get("intent")
+    if intent in ("pay", "recurring"):
+        wires = req["args"].get("amounts")
+        amounts, assets = plain.get("amounts") or [], plain.get("assets") or []
+    elif intent == "request" and plain.get("amount") is not None:
+        wires, amounts, assets = [req["args"].get("amount")], [plain["amount"]], [plain.get("asset") or "ETH"]
+    else:
+        return
+    wires = wires if isinstance(wires, list) else [wires]
+    for i, (wire, amount) in enumerate(zip(wires, amounts)):
+        asset = assets[i] if i < len(assets) and isinstance(assets[i], str) else "ETH"
+        if asset.upper() != "ETH" or not is_leaf(wire) or wire["p"] != "literal":
+            continue
+        try:
+            yield Decimal(str(amount)).normalize(), str(amount)
+        except InvalidOperation:
+            continue
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -200,7 +260,7 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
-        _ground_assets(plains, g.user_texts)
+        _ground_assets(plains, reqs, g.user_texts, g.prompt)
         _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         if confirm_lines:
