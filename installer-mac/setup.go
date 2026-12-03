@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // The system setup on macOS (policy-engine D195): the setgid mode of
@@ -35,6 +37,20 @@ const (
 	castDir      = InstallRoot + "/foundry"
 	hostName     = "com.ef.wallet"
 	network      = "sepolia"
+
+	// Tor (D209): the Tor Project's expert bundle, unpacked into torDir by the tor component, run
+	// by Garuda's own LaunchDaemon as a hidden account, as the distribution's tor.service is on
+	// Linux (D203).
+	torUser  = "_garudator"
+	torHome  = "/var/db/garuda-tor" // Tor's DataDirectory: its keys and cached consensus
+	torDir   = InstallRoot + "/tor"
+	torBin   = torDir + "/tor/tor"
+	torrc    = torDir + "/torrc"
+	torLabel = "org.ethereumfoundation.tor"
+	torPlist = "/Library/LaunchDaemons/" + torLabel + ".plist"
+	// torAddr is the SOCKS port the engine (POLICY_TOR_SOCKS) and the wallet (WALLET_TOR_SOCKS)
+	// use by default.
+	torAddr = "127.0.0.1:9050"
 )
 
 var extensionID = regexp.MustCompile(`^[a-p]{32}$`)
@@ -52,6 +68,7 @@ type setupStep struct {
 var setupSteps = []setupStep{
 	{"Create the _policyengine account and the pe-clients group (dscl)", (*Installer).users},
 	{"Install the policy engine, cast and its launch daemon", (*Installer).engine},
+	{"Set up Tor's account and launch daemon", (*Installer).tor},
 	{"Install wallet and wallet-host setgid pe-clients", (*Installer).wallet},
 	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
 	{"Register the extension's native host", (*Installer).nativeHost},
@@ -70,21 +87,8 @@ func (in *Installer) users() error {
 			return err
 		}
 	}
-	if _, err := user.Lookup(engineUser); err != nil {
-		id, err := freeID()
-		if err != nil {
-			return err
-		}
-		// Its own group, with the same number, as macOS's own service accounts have.
-		if err := dscl("/Groups/"+engineUser, [][2]string{{"PrimaryGroupID", id},
-			{"RealName", "Policy engine"}, {"Password", "*"}}); err != nil {
-			return err
-		}
-		if err := dscl("/Users/"+engineUser, [][2]string{{"UniqueID", id}, {"PrimaryGroupID", id},
-			{"UserShell", "/usr/bin/false"}, {"NFSHomeDirectory", engineHome}, {"RealName", "Policy engine"},
-			{"Password", "*"}, {"IsHidden", "1"}}); err != nil {
-			return err
-		}
+	if err := serviceAccount(engineUser, "Policy engine", engineHome); err != nil {
+		return err
 	}
 	uid, gid, err := userIDs(engineUser)
 	if err != nil {
@@ -105,6 +109,25 @@ func (in *Installer) users() error {
 	}
 	pg, _ := strconv.Atoi(g.Gid)
 	return ensureDir(sockDir, 0o750, uid, pg)
+}
+
+// serviceAccount makes a hidden account that can't log in, unless it exists: its own group, with
+// the same number, as macOS's own service accounts have.
+func serviceAccount(name, realName, home string) error {
+	if _, err := user.Lookup(name); err == nil {
+		return nil
+	}
+	id, err := freeID()
+	if err != nil {
+		return err
+	}
+	if err := dscl("/Groups/"+name, [][2]string{{"PrimaryGroupID", id},
+		{"RealName", realName}, {"Password", "*"}}); err != nil {
+		return err
+	}
+	return dscl("/Users/"+name, [][2]string{{"UniqueID", id}, {"PrimaryGroupID", id},
+		{"UserShell", "/usr/bin/false"}, {"NFSHomeDirectory", home}, {"RealName", realName},
+		{"Password", "*"}, {"IsHidden", "1"}})
 }
 
 // dscl creates a record in the local directory and sets its attributes.
@@ -245,6 +268,87 @@ func launchdPlist(net string) string {
 	<key>ProcessType</key><string>Background</string>
 	<key>StandardErrorPath</key><string>` + engineHome + `/daemon.log</string>
 	<key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer><key>NumberOfFiles</key><integer>256</integer></dict>
+	<key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+</dict>
+</plist>
+`
+}
+
+// tor sets up Tor at every level, as on Linux (D203), so changing the level later only needs a
+// re-run: its account, its data folder, the torrc and the LaunchDaemon. finish starts it for
+// Enhanced and Maximum.
+func (in *Installer) tor() error {
+	if err := serviceAccount(torUser, "Tor for Garuda", torHome); err != nil {
+		return err
+	}
+	uid, gid, err := userIDs(torUser)
+	if err != nil {
+		return err
+	}
+	// Tor refuses a DataDirectory that anyone but its own user can read.
+	if err := ensureDir(torHome, 0o700, uid, gid); err != nil {
+		return err
+	}
+	if err := readableByAll(torDir); err != nil {
+		return err
+	}
+	if err := writeRootFile(torrc, []byte(torConfig()), 0o644); err != nil {
+		return err
+	}
+	return writeRootFile(torPlist, []byte(torLaunchdPlist()), 0o644)
+}
+
+// readableByAll opens a root-owned tree to reading by everyone, without write. The Tor expert
+// bundle's archive holds every entry as 0700 or 0600, so _garudator could neither run tor nor read
+// geoip as unpacked. Programs keep their execute bit; symlinks are left alone.
+func readableByAll(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.IsDir(), info.Mode().IsRegular() && info.Mode()&0o100 != 0:
+			return os.Chmod(p, 0o755)
+		case info.Mode().IsRegular():
+			return os.Chmod(p, 0o644)
+		}
+		return nil
+	})
+}
+
+// torConfig: a SOCKS port on loopback only, and nothing else (no relay, no exit, no control port).
+func torConfig() string {
+	return "SocksPort " + torAddr + "\n" +
+		"DataDirectory " + torHome + "\n" +
+		"GeoIPFile " + torDir + "/data/geoip\n" +
+		"GeoIPv6File " + torDir + "/data/geoip6\n" +
+		"Log notice stderr\n"
+}
+
+func torLaunchdPlist() string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>` + torLabel + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + torBin + `</string>
+		<string>-f</string><string>` + torrc + `</string>
+	</array>
+	<key>UserName</key><string>` + torUser + `</string>
+	<key>GroupName</key><string>` + torUser + `</string>
+	<key>WorkingDirectory</key><string>` + torHome + `</string>
+	<key>Umask</key><integer>63</integer>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>ProcessType</key><string>Background</string>
+	<key>StandardErrorPath</key><string>` + torHome + `/tor.log</string>
+	<key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
 	<key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
 </dict>
 </plist>
@@ -398,13 +502,14 @@ func hostBrowsers(dirs []string) []string {
 	return names
 }
 
-// privacy saves the privacy mode where the wallet reads it: ~/.config/wallet/zkapi-mode.json.
+// privacy saves whether zkAPI is on (Maximum) where the wallet reads it:
+// ~/.config/wallet/zkapi-mode.json. Tor is the engine's setting, saved by finish (D203).
 func (in *Installer) privacy() error {
 	home, uid, gid, err := ownerHome(in.Owner)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "enhanced"})
+	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "maximum"})
 	return ownerWrite(home, filepath.Join(home, ".config", "wallet", "zkapi-mode.json"), b, 0o600, uid, gid)
 }
 
@@ -449,14 +554,15 @@ func modelSettings(p Plan) []byte {
 	} else if p.PLLM == "local" {
 		extractor = role(false, "") // a remote extractor beside a local planner
 	}
-	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": false}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor, "tor": p.Privacy != "regular"}, "", "  ")
 	return b
 }
 
 // finish runs after the UI, in the terminal: the policy password (only the engine sets it, never
-// over its socket: BUG-12), then the launch daemon.
-func finish(stdin io.Reader, stdout io.Writer) error {
-	store, _ := os.ReadFile(engineHome + "/.config/policy-engine/store.json")
+// over its socket: BUG-12), the level's Tor setting, then Tor and the engine's launch daemon
+// (D203 on Linux, D209 here).
+func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
+	store, _ := os.ReadFile(storePath)
 	if !strings.Contains(string(store), `"passwordHash"`) {
 		fmt.Fprintln(stdout, "Choose the policy password. It guards your caps and settings; at least 4 characters.")
 		cmd := asEngine("password", "set")
@@ -465,12 +571,139 @@ func finish(stdin io.Reader, stdout io.Writer) error {
 			return fmt.Errorf("setting the policy password: %w", err)
 		}
 	}
-	// A daemon from an earlier install is replaced, not doubled.
+	// A daemon from an earlier install is replaced, not doubled. Stopped first: a running engine
+	// holds the store's lock, and its Tor setting.
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)
+	tor := privacy != "regular"
+	if err := setTor(tor); err != nil {
+		return err
+	}
+	_ = run("launchctl", "bootout", "system/"+torLabel)
+	if tor {
+		if torListening(torAddr) {
+			// The owner's own Tor (Homebrew, Tor Browser on 9050) already serves the port; a
+			// second one couldn't bind it and launchd would restart it forever.
+			fmt.Fprintln(stdout, "A Tor is already listening on "+torAddr+": the wallet uses it, and Garuda's Tor stays off.")
+		} else {
+			if err := run("launchctl", "bootstrap", "system", torPlist); err != nil {
+				return err
+			}
+			if err := run("launchctl", "enable", "system/"+torLabel); err != nil {
+				return err
+			}
+		}
+	} else {
+		_ = run("launchctl", "disable", "system/"+torLabel) // Regular: nothing uses it
+	}
 	if err := run("launchctl", "bootstrap", "system", plistPath); err != nil {
 		return err
 	}
 	return run("launchctl", "enable", "system/"+daemonLabel)
+}
+
+// torListening: something accepts connections on addr.
+func torListening(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, time.Second)
+	if err == nil {
+		c.Close()
+	}
+	return err == nil
+}
+
+// waitTor waits until Tor can open a circuit, up to max. Tor answers a SOCKS5 CONNECT with a
+// failure until it has bootstrapped, so a successful one means Tor works from this network.
+func waitTor(addr string, max time.Duration, out io.Writer) bool {
+	end := time.Now().Add(max)
+	for said := false; ; said = true {
+		if torWorks(addr) {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		if !said {
+			fmt.Fprintf(out, "\nWaiting for Tor to connect, for up to %d minutes...\n", int(max.Minutes()))
+		}
+		time.Sleep(3 * time.Second)
+	}
+}
+
+// torWorks makes one SOCKS5 CONNECT through Tor, to a public host's port 443.
+func torWorks(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(30 * time.Second))
+	host := "check.torproject.org"
+	reply := make([]byte, 2)
+	connect := append(append([]byte{5, 1, 0, 3, byte(len(host))}, host...), 443>>8, 443&0xff)
+	_, err = c.Write([]byte{5, 1, 0}) // version 5, one method: no authentication
+	if err == nil {
+		_, err = io.ReadFull(c, reply)
+	}
+	if err != nil || reply[0] != 5 || reply[1] != 0 {
+		return false
+	}
+	if _, err := c.Write(connect); err != nil {
+		return false
+	}
+	_, err = io.ReadFull(c, reply)
+	return err == nil && reply[0] == 5 && reply[1] == 0 // 0: succeeded
+}
+
+// storePath is the engine's store; `torOff` in it is the engine's one Tor switch (policy-engine
+// D185: absent is on).
+var storePath = engineHome + "/.config/policy-engine/store.json"
+
+// setTor saves the level's Tor setting in the engine's store, under the store's own lock (the
+// engine flocks store.lock). The owner chose it here, as root, so turning Tor off takes no policy
+// password, unlike in Preferences. Owner and mode stay the file's. The same as Linux (D203).
+func setTor(on bool) error {
+	info, err := os.Stat(storePath)
+	if err != nil {
+		return fmt.Errorf("the policy engine's store: %w", err)
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	lock, err := os.OpenFile(strings.TrimSuffix(storePath, ".json")+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := lock.Chown(int(st.Uid), int(st.Gid)); err != nil { // the engine's, if made here
+		return err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("the policy engine's store is in use: stop the policy engine, then run garuda again")
+	}
+	b, err := os.ReadFile(storePath)
+	if err != nil {
+		return err
+	}
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal(b, &data); err != nil {
+		return fmt.Errorf("reading %s: %w", storePath, err)
+	}
+	if on {
+		delete(data, "torOff")
+	} else {
+		data["torOff"] = json.RawMessage("true")
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(storePath), ".store-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	b, _ = json.MarshalIndent(data, "", "  ")
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := errors.Join(tmp.Chmod(info.Mode().Perm()), tmp.Chown(int(st.Uid), int(st.Gid)), tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), storePath)
 }
 
 // asEngine runs the policy engine as its own user, with its home.
@@ -496,14 +729,15 @@ func engineCmd(args ...string) error {
 func Uninstall() error {
 	rec, _ := loadRecord()
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)
-	paths := []string{plistPath, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/cast"}
+	_ = run("launchctl", "bootout", "system/"+torLabel)
+	paths := []string{plistPath, torPlist, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/cast"}
 	paths = append(paths, rec.NativeHosts...)
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
-	for _, d := range []string{pipelineRoot, InstallRoot, sockDir} {
+	for _, d := range []string{pipelineRoot, InstallRoot, sockDir, torHome} {
 		if err := os.RemoveAll(d); err != nil {
 			return err
 		}

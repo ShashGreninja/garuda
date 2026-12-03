@@ -20,7 +20,7 @@ Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, m
 | B2 | `nativeHost` → `ownerWrite` treated only `EEXIST` as "already there"; macOS privacy protection answers `EPERM` inside `~/Library/Application Support/Google/Chrome` unless the terminal has Full Disk Access | The install stopped at "Register the extension's native host" | `ownerWrite` looks a folder up before making it; `registerHosts` skips a browser on `EPERM`; the final screen names it and says to grant Full Disk Access and re-run. Replaces the local patch | policy-engine I61 |
 | B3 | `put` (install.go) wrote over an existing file in place (`O_TRUNC`) on a re-run | macOS kept the old code signature for the vnode and killed the program on start (`python3.14 -m venv: signal: killed`) | Written to `<name>.garuda` and renamed over the old file, as `copyFile` does | policy-engine I62 |
 
-Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go`). Not run yet: Go isn't installed on the test Mac. Still to do: `go vet ./... && go test ./...` in `installer-mac`, then a re-run of the install on a Mac without the workarounds (`/usr/local/var` absent, no Full Disk Access, an existing `/opt/ef-pipeline`).
+Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go`). `go vet ./...` and `go test ./...` pass in `installer-mac` (Go 1.27.4). Still to do: a re-run of the install on a Mac without the workarounds (`/usr/local/var` absent, no Full Disk Access, an existing `/opt/ef-pipeline`).
 
 ## 2. The installer is not releasable yet
 
@@ -34,7 +34,7 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 ## 3. Missing compared with the Linux installer (`MVP-garuda-installer`)
 
 - Picking, making or importing the owner's `cast` keystore during the install and registering it with `wallet add-wallet` (f61be45d, D200). On the Mac the owner does it by hand on the wallet's first run.
-- zkAPI private mode (the Mac offers regular mode only; the zkAPI client ships for Linux x86_64).
+- zkAPI (Maximum privacy): the Mac offers Regular and Enhanced only; the zkAPI client ships for Linux x86_64.
 - Starting Ollama from the wallet and writing first model settings (3fb20baf).
 - The download name taken from the manifest URL instead of a redirect (1c030cfc), needed once components are hosted on GitHub releases.
 
@@ -42,7 +42,7 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 
 | Problem | What happened | Possible fix |
 |---|---|---|
-| "Tor · chain traffic" on without Tor | Every payment failed at preflight: `Tor isn't reachable at 127.0.0.1:9050` | Default it off when Tor isn't installed, or install and start Tor in Garuda; check whether the default comes from Garuda's privacy step or the wallet |
+| "Tor · chain traffic" on without Tor | Every payment failed at preflight: `Tor isn't reachable at 127.0.0.1:9050` | Addressed in Garuda (policy-engine D209, as Linux D203): Regular, Enhanced (Tor) and Maximum levels; Garuda ships Tor and runs it as `_garudator`, and writes `torOff` for Regular. Compiles and passes `go test`; the bundle's layout was checked (16.0.3); not yet tried in a real install, and a release manifest needs the Tor entries |
 | Agent requests need models picked | `submit_script` answered "the wallet's pipeline isn't running: pick models in the wallet's Preferences first", although an agent's script never calls the P-LLM or the Q-LLM | Let `pipe_ready` start the pipeline child for agent plans without models, after checking the child starts with no model settings (`wallet/src/main.rs` `agent_run`, D136) |
 | A preflight failure reaches the agent as `denied` | The engine answered `preflight_failed`; the agent was told `denied` | Map engine and preflight failures to `error`, keep `denied` for the user's or the policy's no |
 | Re-adding a wallet after an engine data reset | `writing /var/db/policy-engine/.foundry/keystores/savings: File exists` | The reset steps in SETUP.md should also remove the engine's keystore copies, or `add wallet` should say the name is taken by an old copy |

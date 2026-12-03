@@ -41,14 +41,14 @@ type Plan struct {
 	Torches []string
 	Office  string // "install", "skip" or "present"
 	Browser string // "install" or "present"
-	Privacy string // "enhanced" or "regular"
-	ZKAPI   bool   // enhanced privacy is available on this machine
+	Privacy string // "regular", "enhanced" (Tor) or "maximum" (Tor and zkAPI), as on Linux (D203)
+	ZKAPI   bool   // maximum privacy is available on this machine
 	Notes   []string
 }
 
 func Recommend(s System) Plan {
 	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu", Torch: "cpu", Torches: []string{"cpu"},
-		Office: "install", Browser: "install", Privacy: "regular"}
+		Office: "install", Browser: "install", Privacy: "enhanced"}
 	if s.Has["soffice"] {
 		p.Office = "present"
 	}
@@ -83,8 +83,8 @@ func Recommend(s System) Plan {
 		}
 		p.QReason = "this machine is below the baseline for reliable local extraction"
 	}
-	// zkAPI's client ships for Linux x86_64 only (D192), so macOS gets regular privacy for now.
-	p.Notes = append(p.Notes, "Enhanced privacy (zkAPI) has no macOS build yet, so only regular privacy is offered.")
+	// zkAPI's client ships for Linux x86_64 only (D192), so Maximum isn't offered on macOS yet.
+	p.Notes = append(p.Notes, "Maximum privacy (zkAPI) has no macOS build yet, so it isn't offered.")
 	if s.Major > 0 && s.Major < MinMacOS {
 		p.Notes = append(p.Notes, fmt.Sprintf("macOS %d is older than %d: Python 3.14 and Ollama may not run.", s.Major, MinMacOS))
 	}

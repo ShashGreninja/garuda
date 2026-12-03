@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -208,25 +209,22 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		case "r":
 			m.plan = m.rec
 		case "enter":
-			m.screen, m.cursor = scPrivacy, 0
-			if !m.plan.ZKAPI {
-				m.cursor = 1
-			}
+			m.screen, m.cursor = scPrivacy, max(slices.Index(levels, m.plan.Privacy), 0)
 		}
 	case scModel:
 		m.screen = scMap
 	case scPrivacy:
 		switch k {
 		case "left", "h", "up", "k":
-			if m.plan.ZKAPI {
-				m.cursor = 0
-			}
+			m.cursor = max(m.cursor-1, 0)
 		case "right", "l", "down", "j":
-			m.cursor = 1
+			if m.cursor < 1 || m.plan.ZKAPI { // maximum needs zkAPI
+				m.cursor = min(m.cursor+1, len(levels)-1)
+			}
 		case "esc", "backspace":
 			m.screen, m.cursor = scMap, 0
 		case "enter":
-			m.plan.Privacy = []string{"enhanced", "regular"}[m.cursor]
+			m.plan.Privacy = levels[m.cursor]
 			m.screen = scInstall
 			m.steps = m.installSteps()
 			for _, s := range m.steps {
@@ -455,30 +453,40 @@ func (m model) viewModel() string {
 	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("any key back")
 }
 
+// levels are the privacy levels, in the order of their cards (policy-engine D203, D209).
+var levels = []string{"regular", "enhanced", "maximum"}
+
 func (m model) viewPrivacy() string {
-	enh := sAccent.Render("Enhanced privacy") + "\n\n" +
-		sText.Render("Model requests go through zkAPI, paid from a prepaid deposit with zero-knowledge proofs, so they aren't tied to an account.") +
-		"\n\n" + sMuted.Render("Linux x86_64 only for now")
-	reg := sAccent.Render("Regular privacy") + "\n\n" +
-		sText.Render("Model requests go straight to the provider you set up on the wallet's first run.")
-	ec, rc := sCard, sCard
-	if m.cursor == 0 {
-		ec = sCardOn
-	} else {
-		rc = sCardOn
+	texts := []string{
+		sAccent.Render("Regular") + "\n\n" +
+			sText.Render("Model requests and chain traffic go straight to their servers, which see your IP address."),
+		sAccent.Render("Enhanced") + "\n\n" +
+			sText.Render("Model requests and chain traffic go through Tor, so the servers don't see your IP address."),
+		sAccent.Render("Maximum") + "\n\n" +
+			sText.Render("Tor, and model requests go through zkAPI, paid from a prepaid deposit with zero-knowledge proofs, so they aren't tied to an account."),
 	}
 	if !m.plan.ZKAPI {
-		enh = sMuted.Render("Enhanced privacy\n\nzkAPI has no macOS build yet.")
+		texts[2] = sMuted.Render("Maximum\n\nzkAPI has no macOS build yet.")
 	}
-	// Same height for both cards, so the pair reads as one choice.
-	h := max(lipgloss.Height(ec.Render(enh)), lipgloss.Height(rc.Render(reg))) - 2
-	ec, rc = ec.Height(h), rc.Height(h)
-	cards := lipgloss.JoinHorizontal(lipgloss.Top, ec.Render(enh), "  ", rc.Render(reg))
-	if m.width > 0 && m.width < 76 {
-		cards = lipgloss.JoinVertical(lipgloss.Left, ec.Render(enh), rc.Render(reg))
+	h := 0
+	for _, t := range texts {
+		h = max(h, lipgloss.Height(sCard.Render(t))-2)
 	}
-	return sTitle.Render("Choose your privacy mode") + "\n" + cards + "\n" +
-		sMuted.Render("When zkAPI ships for macOS, a later Garuda adds it and you can switch in Preferences.") + "\n\n" +
+	// Same height for every card, so they read as one choice.
+	var cards []string
+	for i, t := range texts {
+		st := sCard
+		if i == m.cursor {
+			st = sCardOn
+		}
+		cards = append(cards, st.Height(h).Render(t))
+	}
+	row := lipgloss.JoinHorizontal(lipgloss.Top, cards[0], "  ", cards[1], "  ", cards[2])
+	if m.width > 0 && m.width < lipgloss.Width(row)+2 {
+		row = lipgloss.JoinVertical(lipgloss.Left, cards...)
+	}
+	return sTitle.Render("Choose your privacy level") + "\n" + row + "\n" +
+		sMuted.Render("Tor is installed at every level. To change the level later, run garuda again.") + "\n\n" +
 		keys("←/→ choose", "enter install", "esc back to the map", "q quit")
 }
 
@@ -650,8 +658,9 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 	return m, tick()
 }
 
-// runUI runs the flow; installed is true once a real install has done every step.
-func runUI(man Manifest, demo bool) (installed bool, err error) {
+// runUI runs the flow. privacy is the level a real install picked once it has done every step,
+// and empty otherwise.
+func runUI(man Manifest, demo bool) (privacy string, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 	m := newModel(man, demo, owner)
 	if !demo {
@@ -659,11 +668,14 @@ func runUI(man Manifest, demo bool) (installed bool, err error) {
 	}
 	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	fm := final.(model)
 	if fm.err != nil {
-		return false, fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
+		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
 	}
-	return !demo && fm.screen == scDone && fm.stepAt == len(fm.steps), nil
+	if demo || fm.screen != scDone || fm.stepAt != len(fm.steps) {
+		return "", nil
+	}
+	return fm.plan.Privacy, nil
 }
