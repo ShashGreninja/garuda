@@ -74,18 +74,23 @@ def test_without_a_terminal_nobody_is_asked(monkeypatch):
 
 def test_the_document_model_download_asks_for_a_token_when_refused(tmp_path, monkeypatch):
     monkeypatch.delenv("HF_TOKEN_DOCS", raising=False)
+    import hashlib
+    from pathlib import Path
     import huggingface_hub
     tokens = []
 
-    def snapshot_download(repo, revision, local_dir, allow_patterns, token=None):
+    def hf_hub_download(repo, filename, revision, local_dir, token=None):
         tokens.append(token)
         if token != "secret":
             raise _http(RepositoryNotFoundError, 401)
-        for name in download.NEEDED:
-            (local_dir / name).write_text("x")
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
-    assert download.ensure_model(tmp_path, token=lambda: "secret") == tmp_path
-    assert tokens == [None, "secret"] and download.model_present(tmp_path)
+        out = Path(local_dir) / filename
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("x")
+        return str(out)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hf_hub_download)
+    pins = {n: hashlib.sha256(b"x").hexdigest() for n in download.NEEDED}
+    assert download.ensure_model(tmp_path, repo="o/r", revision="abc", sha256=pins, token=lambda: "secret") == tmp_path
+    assert tokens[:2] == [None, "secret"] and set(tokens[2:]) == {"secret"}   # asked once, then reused
 
 
 def test_each_repo_uses_its_own_variable_first(monkeypatch):
