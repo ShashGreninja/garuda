@@ -53,15 +53,15 @@
                             width="18" height="18" aria-hidden="true">
                             <use href="#plus" />
                         </svg></button>
-                    <button id="walletBtn" class="icon-btn" type="button" aria-label="Wallet" aria-expanded="false"
+                    <button id="walletBtn" class="icon-btn" type="button" aria-label="Wallet" aria-expanded="false" aria-controls="menuNav"
                         data-tip="Wallet"><svg width="18" height="18" aria-hidden="true">
                             <use href="#wallet" />
                         </svg></button>
-                    <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch theme"
-                        data-tip="Switch theme"><svg width="18" height="18" aria-hidden="true">
-                            <use href="#moon" />
-                        </svg></button>
-                    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings"
+                    <button id="themeBtn" class="icon-btn" type="button" aria-label="Theme: System. Switch to Dark." disabled
+                        data-tip="Theme: System. Switch to Dark."><svg width="18" height="18" aria-hidden="true">
+                            <use id="themeIcon" href="#sun" />
+                        </svg><span id="themeAuto" aria-hidden="true">A</span></button>
+                    <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" aria-expanded="false" aria-controls="menuNav"
                         data-tip="Settings"><svg width="18" height="18" aria-hidden="true">
                             <use href="#sliders" />
                         </svg></button>
@@ -114,13 +114,13 @@
 
             <nav id="menuNav" class="menu" hidden>
                 <div class="menu-top">
-                    <div class="tabs" id="tabs" role="tablist"></div>
+                    <div class="tabs" id="tabs" role="tablist" aria-label="Wallet panels"></div>
                     <button id="menuClose" class="icon-btn" type="button" aria-label="Back to chat"
                         data-tip="Back to chat"><svg width="16" height="16" aria-hidden="true">
                             <use href="#close" />
                         </svg></button>
                 </div>
-                <div id="menuBody" class="menu-body"></div>
+                <div id="menuBody" class="menu-body" role="tabpanel" tabindex="0"></div>
             </nav>
         </div>
 

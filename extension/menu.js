@@ -32,26 +32,46 @@ function onReadDone(m) {
     if (f) f(m.m);
 }
 
-const PAGES = [
-    ["Wallets", { intent: "status", sections: ["wallets", "settings"] }],
-    ["Payees", { intent: "status", sections: ["payees", "caps", "tags"] }],
-    ["Activity", { intent: "history", limit: 20 }],
-    ["Requests", { intent: "status", sections: ["requests"] }],
+const PAGES = ["Payments", "Wallet", "Analytics", "Privacy", "Settings"];
+const PAYMENT_PAGES = new Map([
     ["Recurring", { intent: "status", sections: ["wallets", "mandates", "deposits"] }],
-    ["zkAPI", null],
-    ["Settings", null],
-    ["Help", null],
-];
+    ["Payees", { intent: "status", sections: ["payees", "caps", "tags"] }],
+    ["Requests", { intent: "status", sections: ["requests"] }],
+]);
 const NETS = ["sepolia", "ephemery", "hoodi", "anvil"];
 let page = null;
+let menuOpener;
 
-function buildTabs() {
-    for (const [name, req] of PAGES) {
+function buildTabs(list, names, panel, select) {
+    const tabs = names.map(name => {
         const t = el("button", "tab", name);
+        t.id = panel.id + "-" + name.toLowerCase();
         t.type = "button";
         t.setAttribute("role", "tab");
-        t.onclick = () => openPage(name, req);
-        $("tabs").append(t);
+        t.setAttribute("aria-controls", panel.id);
+        t.onclick = () => select(name);
+        list.append(t);
+        return t;
+    });
+    list.onkeydown = event => {
+        const index = tabs.indexOf(event.target);
+        if (index < 0) return;
+        const last = tabs.length - 1;
+        const next = { ArrowLeft: index ? index - 1 : last,
+            ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last }[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        tabs.forEach((tab, i) => { tab.tabIndex = i === next ? 0 : -1; });
+        tabs[next].focus();
+    };
+}
+
+function selectTab(list, panel, name) {
+    for (const tab of list.children) {
+        const selected = tab.textContent === name;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        if (selected) panel.setAttribute("aria-labelledby", tab.id);
     }
 }
 
@@ -60,18 +80,27 @@ function overlayOpen() {
 }
 
 function closeOverlay() {
+    if (!overlayOpen()) return;
     $("menuNav").hidden = true;
+    $("menuBody").replaceChildren();
+    page = null;
     $("walletBtn").setAttribute("aria-expanded", "false");
     $("settingsBtn").setAttribute("aria-expanded", "false");
+    menuOpener?.focus();
 }
 
-function openOverlay(name) {
-    const entry = PAGES.find((p) => p[0] === name) || PAGES[0];
-    if (overlayOpen() && page === entry[0]) return closeOverlay();
+function openOverlay(name, opener = document.activeElement) {
+    const help = name === "Help";
+    const target = help ? "Settings" : name;
+    if (!help && overlayOpen() && page === target && menuOpener === opener) return closeOverlay();
+    menuOpener = opener;
     $("menuNav").hidden = false;
-    $("walletBtn").setAttribute("aria-expanded", String(entry[0] !== "Settings"));
-    $("settingsBtn").setAttribute("aria-expanded", String(entry[0] === "Settings"));
-    openPage(entry[0], entry[1]);
+    for (const id of ["walletBtn", "settingsBtn"]) {
+        $(id).setAttribute("aria-expanded", String($(id) === opener));
+    }
+    const loaded = openPage(target, help);
+    if (!help) Array.from($("tabs").children).find(tab => tab.textContent === target)?.focus();
+    return loaded;
 }
 
 function skeletonCard() {
@@ -80,24 +109,56 @@ function skeletonCard() {
     return w;
 }
 
-async function openPage(name, req) {
+function openPage(name, help = false) {
     page = name;
-    for (const t of $("tabs").children) t.setAttribute("aria-selected", String(t.textContent === name));
     const body = $("menuBody");
-    if (!req) {
-        body.replaceChildren(name === "zkAPI" ? zkapiPage() : name === "Help" ? helpPage() : settingsPage());
-        return;
+    selectTab($("tabs"), body, name);
+    body.replaceChildren();
+    body.scrollTop = 0;
+    switch (name) {
+        case "Payments": return openPayments(body);
+        case "Wallet": return loadMenuRead(body, "Wallets", { intent: "status", sections: ["wallets", "settings"] });
+        case "Analytics": {
+            const recent = el("div");
+            body.append(recent, ...activityTools());
+            return loadMenuRead(recent, "Analytics", { intent: "history", limit: 20 });
+        }
+        case "Privacy": return openPrivacy(body);
+        case "Settings": return openSettings(body, help);
     }
-    body.replaceChildren(skeletonCard());
+}
+
+function openPayments(body) {
+    const tabs = el("div", "tabs payment-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Payment sections");
+    const panel = el("div", "payment-content");
+    panel.id = "paymentContent";
+    panel.setAttribute("role", "tabpanel");
+    panel.tabIndex = 0;
+    const select = name => {
+        selectTab(tabs, panel, name);
+        panel.replaceChildren();
+        body.scrollTop = 0;
+        return loadMenuRead(panel, name, PAYMENT_PAGES.get(name));
+    };
+    buildTabs(tabs, [...PAYMENT_PAGES.keys()], panel, select);
+    body.append(tabs, panel);
+    return select("Recurring");
+}
+
+async function loadMenuRead(body, name, req) {
+    const loading = skeletonCard();
+    body.replaceChildren(loading);
     const m = await read(req);
-    if (page !== name) return;
+    if (!$("menuBody").contains(loading)) return;
     body.replaceChildren();
     if (!m) { body.append(el("div", "note", "Not connected to the wallet. Reload the extension.")); return; }
     if (!m.ok) {
         body.append(m.type === "notice" ? el("div", "banner bad", m.text) : errorCard(m).wrap);
         return;
     }
-    const c = name === "Activity" ? historyCard(m.data, "Recent payments") : statusCard(m.data, name);
+    const c = name === "Analytics" ? historyCard(m.data, "Recent payments") : statusCard(m.data, name);
     body.append(c.wrap);
     const extras = pageExtras(name, m.data);
     if (extras) body.append(extras);
@@ -128,8 +189,14 @@ function actionBox(title) {
     return box;
 }
 
+function disclosure(title, ...content) {
+    const section = el("details", "menu-section");
+    section.append(el("summary", "", title), el("div", "menu-section-content"));
+    section.children[1].append(...content);
+    return section;
+}
+
 function pageExtras(name, data) {
-    if (name === "Activity") return activityTools();
     if (!data || typeof data !== "object") return null;
     if (name === "Requests" && Array.isArray(data.requests)) {
         const open = data.requests.filter((r) => r.status === "pending");
@@ -156,7 +223,7 @@ function pageExtras(name, data) {
 }
 
 function activityTools() {
-    const box = actionBox("Inspect wallet activity");
+    const box = el("div");
     const hash = textInput("Transaction hash", 66);
     const result = el("div");
     let generation = 0;
@@ -200,8 +267,7 @@ function activityTools() {
         } catch (error) { status.textContent = error.message; }
         finally { download.disabled = false; }
     });
-    box.append(el("div", "sub", "Export history to browser downloads"), since, payee, tag, format.wrap, download, status);
-    return box;
+    return [disclosure("Inspect activity", box), disclosure("Export history", since, payee, tag, format.wrap, download, status)];
 }
 
 function textInput(placeholder, max) {
@@ -470,25 +536,37 @@ function amountInput(placeholder) {
 
 /* ---------- settings ---------- */
 
+const THEME_NEXT = { dark: "light", light: "auto", auto: "dark" };
+const THEME_LABEL = { dark: "Dark", light: "Light", auto: "System" };
+
 function getTheme() {
-    return extensionPrefs.theme || "auto";
+    const saved = extensionPrefs.theme;
+    return saved === "dark" || saved === "light" ? saved : "auto";
 }
 
-function effectiveTheme() {
-    const t = getTheme();
-    return t === "auto" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : t;
+function renderTheme() {
+    const theme = getTheme();
+    const system = theme === "auto";
+    const dark = system ? themeMedia.matches : theme === "dark";
+    if (system) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    $("themeIcon").setAttribute("href", dark ? "#moon" : "#sun");
+    $("themeAuto").hidden = !system;
+    const label = `Theme: ${THEME_LABEL[theme]}. Switch to ${THEME_LABEL[THEME_NEXT[theme]]}.`;
+    $("themeBtn").setAttribute("aria-label", label);
+    $("themeBtn").dataset.tip = label;
 }
 
-function applyTheme(t) {
-    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-    else delete document.documentElement.dataset.theme;
-    extensionPrefs.theme = t;
-    chrome.storage.local.set({ extension_prefs: extensionPrefs }).catch(console.error);
-    const useEl = $("themeBtn").querySelector("use");
-    if (useEl) useEl.setAttribute("href", effectiveTheme() === "dark" ? "#sun" : "#moon");
+function cycleTheme() {
+    extensionPrefs.theme = THEME_NEXT[getTheme()];
+    renderTheme();
+    savePrefs().catch(console.error);
 }
 
-function zkapiPage() {
+function openPrivacy(body) {
+    const tor = actionBox("Tor");
+    const chainTor = el("div"), modelTor = el("div");
+    tor.append(chainTor, modelTor);
     const zk = actionBox("zkAPI");
     const mode = setupSelect("Inference route",[["normal","Configured provider"],["zkapi","zkAPI"]],extensionPrefs.zkapi ? "zkapi":"normal");
     mode.select.onchange = async () => {
@@ -496,22 +574,23 @@ function zkapiPage() {
         extensionPrefs.zkapi = mode.select.value === "zkapi";
         try { await savePrefs(); } catch { extensionPrefs.zkapi = old; mode.select.value = old ? "zkapi":"normal"; toastMsg("Could not save inference route."); }
     };
+    zk.append(mode.wrap);
+    const client = el("div");
     const info = el("div","note");
     const check = async type => {
         info.textContent = type === "zk_start" ? "Starting client…" : "Checking components…";
         const reply = await settingsRequest(type);
         info.textContent = reply.message;
     };
-    zk.append(mode.wrap,smallBtn("Check components",()=>check("zk_status")),smallBtn("Start configured client",()=>check("zk_start")),info);
-    zk.append(smallBtn("Stop managed client",()=>check("zk_stop")),smallBtn("Open setup in terminal",()=>{
+    client.append(smallBtn("Check components",()=>check("zk_status")),smallBtn("Start configured client",()=>check("zk_start")),info);
+    client.append(smallBtn("Stop managed client",()=>check("zk_stop")),smallBtn("Open setup in terminal",()=>{
         if (!link || chatBusy()) return toastMsg("Connect and finish any open request first.");
         link.postMessage({t:"zk_setup"}); closeOverlay();
     }),smallBtn("Open recovery menu in terminal",()=>{
         if (!link || chatBusy()) return toastMsg("Connect and finish any open request first.");
         link.postMessage({t:"zk_manage"}); closeOverlay();
     }));
-    zk.append(el("div", "note", "Setup and recovery need a supported Linux desktop terminal. If it cannot open from Chrome, open the terminal wallet from Ubuntu to finish setup or recovery, then return here and check components."),
-        el("div", "note", "For first funding, open setup and keep its terminal open while reviewing the deposit here. Complete a funding operation in one place at a time."));
+    client.append(el("div", "note", "Setup and recovery need a supported Linux desktop terminal. If it cannot open from Chrome, open the terminal wallet from Ubuntu to finish setup or recovery, then return here and check components."));
     const operation = setupSelect("Funding operation",[["deposit","Deposit"],["topup","Top up (withdraw, then deposit)"],["withdrawal","Withdraw entire private note"],["resume_withdrawal","Resume reserved withdrawal"],["return","Return public ETH"],["return_all","Return all public ETH after fees"]],"deposit");
     const amount = textInput("Amount in ETH",48), destination = textInput("Destination address",42);
     const savedBox = el("div", "act-row"), savedResult = el("div", "note");
@@ -530,50 +609,38 @@ function zkapiPage() {
     }), savedResult);
     const fields = () => {amount.hidden = ["withdrawal","resume_withdrawal","return_all"].includes(operation.select.value); amount.placeholder = operation.select.value === "topup" ? "Extra ETH to add" : "Amount in ETH"; destination.hidden = ["deposit","topup","resume_withdrawal"].includes(operation.select.value); savedBox.hidden = destination.hidden;};
     fields(); operation.select.onchange = fields;
-    zk.append(operation.wrap,amount,destination,savedBox,el("div","note","zkAPI funds are outside wallet payment caps. Review the quote and authorize it with the policy password."),
+    const funding = disclosure("zkAPI funding", operation.wrap,amount,destination,savedBox,
+        el("div", "note", "For first funding, open setup and keep its terminal open while reviewing the deposit here. Complete a funding operation in one place at a time."),
+        el("div","note","zkAPI funds are outside wallet payment caps. Review the quote and authorize it with the policy password."),
         el("div", "note", "After a top-up withdrawal completes, fund the displayed address with the extra ETH, then review a separate Deposit for the total shown in chat."),
         smallBtn("Review funding operation",()=>{ if (!link || chatBusy()) return toastMsg("Connect and finish any open request first."); link.postMessage({t:"zk_fund",operation:operation.select.value,amount:amount.value,destination:destination.value}); closeOverlay(); }));
-    return zk;
+    body.append(tor, zk, disclosure("zkAPI client and recovery", client), funding);
+    renderEnginePreferences(chainTor, "tor");
+    renderModelTor(modelTor);
 }
 
 function helpPage() {
-    const box = actionBox("Using your wallet");
+    const box = el("div");
     for (const line of [
         "Ask in chat to pay someone, request a payment, create a recurring schedule, or manage payees and tags.",
-        "Wallets has network, read-permission, pending-payment and transaction controls. Payees has contacts and caps.",
-        "Activity inspects transactions and downloads history. Requests manages open payment requests. Recurring manages schedules and deposits.",
-        "zkAPI has inference, setup and funding controls. Settings has model preferences and the session flag.",
+        "Wallet has network, read-permission, pending-payment and transaction controls.",
+        "Payments has recurring schedules, deposits, payees, caps and open requests.",
+        "Analytics shows recent payments, inspects activity and exports history. Privacy has Tor and zkAPI.",
         "Use the attachment button to add documents. Review and answer wallet approvals in the separate approval window.",
     ]) box.append(el("p", "note", line));
     return box;
 }
 
-function settingsPage() {
-    const wrap = el("div");
-    wrap.style.display = "contents";
-    const flag = actionBox("Session flag");
+function openSettings(body, showHelp) {
+    const flag = el("div");
     flag.append(el("div", "note", "Clear a security flag after reviewing the activity. The wallet asks for the policy password when a flag is present."),
         smallBtn("Clear session flag", () => doAction("clear_session_flag", {})),
         smallBtn("Change policy password", () => doAction("change_policy_password", {})));
-    wrap.append(flag);
-    const theme = actionBox("Appearance");
-    const seg = el("div", "seg");
-    for (const [v, label] of [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]) {
-        const b = el("button", "", label);
-        b.type = "button";
-        b.setAttribute("aria-pressed", String(getTheme() === v));
-        b.onclick = () => { applyTheme(v); for (const x of seg.children) x.setAttribute("aria-pressed", String(x === b)); };
-        seg.append(b);
-    }
-    theme.append(seg);
-    const setup = settingsControls();
-    const preferences = actionBox("Chain and payments");
-    const enginePrefs = el("div");
-    preferences.append(enginePrefs);
-    renderEnginePreferences(enginePrefs);
+    const modelSettings = el("div", "setup-models");
+    const paymentDefaults = el("div");
     const fallback = textInput("Local Ollama fallback model (optional)", 200);
     fallback.value = extensionPrefs.fallbackModel || "";
-    setup.append(el("div","sub","Ask before using a fallback model"), fallback, smallBtn("Save fallback", async () => {
+    const localFallback = disclosure("Local fallback", el("div","note","Ask before using a fallback model."), fallback, smallBtn("Save fallback", async () => {
         const previous = extensionPrefs.fallbackModel;
         extensionPrefs.fallbackModel = fallback.value.trim();
         try { await savePrefs(); toastMsg("Fallback saved for the next pipeline session."); }
@@ -586,9 +653,9 @@ function settingsPage() {
         try { await savePrefs(); }
         catch { extensionPrefs.safety = safety.select.value = previous; toastMsg("Could not save document safety."); }
     };
-    setup.append(safety.wrap, el("div", "note", "Changing level starts a new pipeline session on your next message. Reattach documents you want to use."));
+    const safetySection = disclosure("Safety", safety.wrap, el("div", "note", "Changing level starts a new pipeline session on your next message. Reattach documents you want to use."), flag);
 
-    const data = actionBox("Your conversations");
+    const data = el("div");
     data.append(el("div", "line", "Conversations are saved in this browser profile only. They hold what you saw in the chat, never passwords or file contents."));
     const clear = el("button", "btn danger", "Delete all conversations");
     clear.type = "button";
@@ -600,11 +667,19 @@ function settingsPage() {
     act.append(clear);
     data.append(act);
 
-    wrap.append(preferences, setup, theme, data);
-    return wrap;
+    const help = disclosure("Help", helpPage());
+    body.append(modelSettings, localFallback, disclosure("Wallet and network", walletSettingsControls()),
+        disclosure("Payment defaults", paymentDefaults), safetySection, disclosure("Conversations", data), help);
+    if (showHelp) {
+        help.open = true;
+        help.firstChild.focus();
+        help.scrollIntoView({ block: "nearest" });
+    }
+    renderModels(modelSettings);
+    renderEnginePreferences(paymentDefaults, "payments");
 }
 
-buildTabs();
+buildTabs($("tabs"), PAGES, $("menuBody"), openPage);
 
 /** The Wallet and Settings buttons open dropdown panels: show a down arrow, turned up while open. */
 for (const id of ["walletBtn", "settingsBtn"]) {

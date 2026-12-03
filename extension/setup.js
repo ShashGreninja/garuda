@@ -38,7 +38,8 @@ async function loadExtensionPrefs() {
         const r = await chrome.storage.local.get("extension_prefs");
         extensionPrefs = r.extension_prefs && typeof r.extension_prefs === "object" ? r.extension_prefs : {};
         routingPrefsLoaded = true;
-        applyTheme(getTheme());
+        renderTheme();
+        $("themeBtn").disabled = false;
         renderState();
         if (extensionPrefs.setup !== "done") showSetup();
     } catch { toastMsg("Could not load extension settings."); }
@@ -102,7 +103,7 @@ function renderSetup() {
         const names = walletNames();
         const choices = setupSelect("Default wallet", names.map(n => [n, n]), currentWallet());
         if (names.length) body.append(choices.wrap);
-        else body.append(el("p", "note", state.ready ? "No wallets found. Add one from Wallets after setup." : "Connect to the wallet to choose a wallet."));
+        else body.append(el("p", "note", state.ready ? "No wallets found. Add one from Wallet after setup." : "Connect to the wallet to choose a wallet."));
         actions.append(skip, setupButton("Continue", async () => {
             if (names.length && walletNames().includes(choices.select.value)) chooseWallet(choices.select.value);
             await nextSetup();
@@ -144,8 +145,8 @@ function refreshSetupWallets() {
         setupWallets !== JSON.stringify([!!state.ready, walletNames()])) renderSetup();
 }
 
-function settingsControls() {
-    const box = actionBox("Wallet and model");
+function walletSettingsControls() {
+    const box = el("div");
     const names = walletNames();
     const wallets = setupSelect("Default wallet", names.map(n => [n, n]), currentWallet());
     if (!names.length) wallets.wrap.append(el("div", "note", "No connected wallets."));
@@ -166,9 +167,6 @@ function settingsControls() {
         network.select.disabled = !state.ready;
     };
     box.append(wallets.wrap, network.wrap, result, review);
-    const modelBox = el("div", "setup-models");
-    box.append(modelBox);
-    renderModels(modelBox);
     box.append(setupButton("Run setup again", async () => {
         extensionPrefs.setup = 0;
         try { await savePrefs(); closeOverlay(); showSetup(); } catch { toastMsg("Could not save setup progress."); }
@@ -176,19 +174,22 @@ function settingsControls() {
     return box;
 }
 
-async function renderEnginePreferences(container) {
-    container.replaceChildren(el("div", "note", "Loading chain and payment preferences…"));
+async function renderEnginePreferences(container, group) {
+    const tor = group === "tor";
+    const label = tor ? "Chain Tor" : "Payment defaults";
+    container.replaceChildren(el("div", "note", "Loading " + label.toLowerCase() + "…"));
     const reply = await read({ intent: "status", sections: ["settings"] });
     if (!container.isConnected) return;
     container.replaceChildren();
     const saved = reply?.ok && reply.data?.settings;
     if (!saved) {
-        container.append(el("div", "note", reply?.message || reply?.text || "Connect to the wallet to load chain and payment preferences."),
-            setupButton("Retry preferences", () => renderEnginePreferences(container)));
+        container.append(el("div", "note", reply?.message || reply?.text || "Connect to the wallet to load " + label.toLowerCase() + "."),
+            setupButton("Retry " + label.toLowerCase(), () => renderEnginePreferences(container, group)));
         return;
     }
-    const prefs = [
+    const prefs = tor ? [
         ["Chain Tor", [["true", "On"], ["false", "Off"]], String(saved.tor), "chain_tor", v => ({ on: v === "true" })],
+    ] : [
         ["Batching mode", [["ask", "Ask every time"], ...["A", "B", "B.1", "B.2"].map(v => [v, v])], saved.batch_mode, "batch_mode", mode => ({ mode })],
         ["Recurring method", [["ask", "Ask every time"], ["7702", "EIP-7702"], ["batch_payer", "Batch payer"]], saved.recurring_method, "recurring_method", method => ({ method })],
     ];
@@ -201,7 +202,31 @@ async function renderEnginePreferences(container) {
         select.onchange = () => { save.disabled = select.value === current; };
         container.append(wrap, save);
     }
-    container.append(el("p", "note", "Chain Tor routes remote RPC and indexer traffic. Turning it off requires the policy password."));
+    if (tor) container.append(el("p", "note", "Chain Tor routes remote RPC and indexer traffic. Turning it off requires the policy password."));
+}
+
+async function renderModelTor(container) {
+    container.replaceChildren(el("div", "note", "Loading Model Tor…"));
+    const result = await settingsRequest("model_get");
+    if (!container.isConnected) return;
+    container.replaceChildren();
+    if (!result.ok || typeof result.settings?.tor !== "boolean") {
+        container.append(el("div", "note", result.message || "Model Tor unavailable."), setupButton("Retry Model Tor", () => renderModelTor(container)));
+        return;
+    }
+    const { wrap, select } = setupSelect("Model Tor", [["true", "On"], ["false", "Off"]], String(result.settings.tor));
+    const status = el("div", "note");
+    status.setAttribute("role", "status");
+    let saved = select.value;
+    select.onchange = async () => {
+        select.disabled = true;
+        const r = await settingsRequest("model_tor", { on: select.value === "true" });
+        if (r.ok) saved = String(r.settings.tor);
+        select.value = saved;
+        status.textContent = r.ok ? "Model Tor saved." : (r.message || "Could not save Model Tor.");
+        select.disabled = false;
+    };
+    container.append(wrap, el("p", "note", "Applies to remote model calls. Local models and zkAPI keep their own connections."), status);
 }
 
 async function renderModels(container) {
@@ -212,22 +237,6 @@ async function renderModels(container) {
     if (!result.ok) {
         container.append(el("div", "note", result.message || "Model settings unavailable."), setupButton("Retry models", () => renderModels(container)));
         return;
-    }
-    const tor = result.settings.tor;
-    if (typeof tor === "boolean") {
-        const { wrap, select } = setupSelect("Model Tor", [["true", "On"], ["false", "Off"]], String(tor));
-        const status = el("div", "note");
-        status.setAttribute("role", "status");
-        let saved = String(tor);
-        select.onchange = async () => {
-            select.disabled = true;
-            const r = await settingsRequest("model_tor", { on: select.value === "true" });
-            if (r.ok) saved = String(r.settings.tor);
-            select.value = saved;
-            status.textContent = r.ok ? "Model Tor saved." : (r.message || "Could not save Model Tor.");
-            select.disabled = false;
-        };
-        container.append(wrap, el("p", "note", "Applies to remote model calls. Local models and zkAPI keep their own connections."), status);
     }
     for (const role of ["planner", "extractor"]) {
         const saved = result.settings[role];

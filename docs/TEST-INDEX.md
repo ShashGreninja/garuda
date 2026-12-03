@@ -11,8 +11,8 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | python | 340 | 159 | — | — | 23 | 12 | 499 |
 | rust | 456 | 14 | 2 | — | 42 | 7 | 472 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 37 | — | — | — | 1 | — | 37 |
-| **all** | 907 | 173 | 2 | — | 69 | 19 | 1082 |
+| js | 40 | — | — | — | 1 | — | 40 |
+| **all** | 910 | 173 | 2 | — | 69 | 19 | 1085 |
 
 ## Blocks × tiers
 
@@ -45,7 +45,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 2 | — |
 | [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
-| [FE-EXT](#fe-ext) | 37 | — | — | — | 1 | — |
+| [FE-EXT](#fe-ext) | 40 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
@@ -1221,9 +1221,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:111` | unit | D184 | node |  |
 | insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:133` | unit |  | node |  |
 | meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:143` | unit |  | node |  |
-| chain and payment preferences show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
-| model Tor uses host settings and restores the saved value on failure | `extension/tests/menu.test.js:32` | unit |  | node |  |
-| zkAPI controls have their own tab | `extension/tests/menu.test.js:61` | unit |  | node |  |
+| chain Tor and payment defaults render separately and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
+| model Tor uses host settings and restores the saved value on failure | `extension/tests/menu.test.js:40` | unit |  | node |  |
+| gear opens Settings and Privacy groups Tor and zkAPI controls | `extension/tests/menu.test.js:84` | unit |  | node |  |
+| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:108` | unit |  | node |  |
+| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:139` | unit |  | node |  |
+| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:148` | unit |  | node |  |
 
 ### FE-AGENT
 

@@ -1349,3 +1349,11 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merge
 Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+
+### D197. Group extension controls in five panels (`extension`) (2026-12-04)
+
+The gear opens Settings with five tabs visible. Payments shows one of Recurring, Payees, or Requests at a time. Wallet keeps its shortcut and controls. Analytics opens on recent payments, and Privacy collects both Tor controls and the zkAPI inference route. Expandable sections give access to inspection, export, zkAPI management and funding, and the remaining settings without showing all controls at once. The navigation reuses the existing host requests and approval flows.
+
+### D198. Put theme switching in the chat header (`extension`) (2026-12-04)
+
+The header button cycles through Dark, Light, and System. System follows the OS preference and keeps the existing saved value `auto`. Settings opens with the Planner and Extractor forms visible, with local fallback in its own expandable section.
