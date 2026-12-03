@@ -206,6 +206,40 @@ fn secret_key(k: &str) -> bool {
     .iter()
     .any(|p| k.contains(p))
         || k.ends_with("_token") && k != "token"
+        // A bare `key` (a remote model's in `config`, an agent's), or any `*_key` (D201).
+        || k == "key"
+        || k.ends_with("_key")
+}
+
+/// Every URL in `s` cut to its scheme and host (D201): an RPC provider's key often sits in the
+/// path (`/v2/<key>`), the query or the userinfo, where no key name gives it away.
+fn scrub_urls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some((start, scheme)) = ["https://", "http://", "wss://", "ws://"]
+        .iter()
+        .filter_map(|p| rest.to_ascii_lowercase().find(p).map(|i| (i, p.len())))
+        .min()
+    {
+        out.push_str(&rest[..start + scheme]);
+        let tail = &rest[start + scheme..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+            .unwrap_or(tail.len());
+        let url = &tail[..end];
+        let authority_end = url.find(['/', '?', '#']).unwrap_or(url.len());
+        let authority = &url[..authority_end];
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        out.push_str(host);
+        if url.len() > authority_end + 1 {
+            out.push_str("/…");
+        } else {
+            out.push_str(&url[authority_end..]);
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn redact(v: &mut Value) {
@@ -221,6 +255,9 @@ fn redact(v: &mut Value) {
         }
         Value::Array(a) => a.iter_mut().for_each(redact),
         Value::String(s) => {
+            if s.contains("://") {
+                *s = scrub_urls(s);
+            }
             let b64 = s.len() >= 400
                 && s.bytes()
                     .all(|c| c.is_ascii_alphanumeric() || b"+/=_-".contains(&c));
@@ -251,6 +288,33 @@ mod tests {
         assert_eq!(v["answer"]["password"], MASK);
         assert_eq!(v["token"], "<ADDR_1>");
         assert!(v["file"].as_str().unwrap().contains("base64"));
+    }
+
+    // regression: D201
+    #[test]
+    fn keys_and_urls_with_keys_never_reach_the_trace() {
+        let mut v = json!({
+            "config": {"remote": {"openrouter": {"base_url": "https://openrouter.ai/api/v1", "key": "sk-or-v1-abc"}}},
+            "agent": {"name": "claude-code", "key": "9f8e7d"}, "hf_key": "hf_x",
+            "request": {"intent": "network", "url": "https://eth-sepolia.g.alchemy.com/v2/AbCdEf123456"},
+            "note": "rpc add mynode https://user:pw@node.example:8545/rpc?apikey=zz now",
+            "plain": "https://rpc.sepolia.org/"});
+        redact(&mut v);
+        assert_eq!(v["config"]["remote"]["openrouter"]["key"], MASK);
+        assert_eq!(v["agent"]["key"], MASK);
+        assert_eq!(v["hf_key"], MASK);
+        assert_eq!(v["agent"]["name"], "claude-code");
+        assert_eq!(v["request"]["url"], "https://eth-sepolia.g.alchemy.com/…");
+        assert_eq!(v["note"], "rpc add mynode https://node.example:8545/… now");
+        assert_eq!(v["plain"], "https://rpc.sepolia.org/");
+        assert_eq!(
+            v["config"]["remote"]["openrouter"]["base_url"],
+            "https://openrouter.ai/…"
+        );
+        let s = v.to_string();
+        for leak in ["AbCdEf123456", "sk-or-v1-abc", "pw@", "apikey=zz", "9f8e7d"] {
+            assert!(!s.contains(leak), "{leak} in {s}");
+        }
     }
 
     #[test]

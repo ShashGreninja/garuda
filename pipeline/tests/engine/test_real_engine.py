@@ -70,10 +70,11 @@ def test_every_intent_passes_the_real_parser(engine, path):
     data["requested_at"] = int(time.time())
     req = dump(parse_output(data))
     done = submit(engine, req)
-    # bad_request after parsing: the store is empty, so a change naming a saved payee or tag
+    # bad_request after parsing: the store is empty, so a change naming a saved payee, wallet or tag
     # can't apply, and the test engine runs on anvil, so calibrating another network is refused.
     if done.code == "bad_request":
-        assert done.message.startswith(("no payee called", "there is no tag", "calibrate measures the active network")), done.message
+        assert done.message.startswith(("no payee called", "no wallet called", "there is no tag",
+                                         "calibrate measures the active network")), done.message
     else:
         # not_found: a `network` naming a provider the empty store doesn't have.
         # no_password: a `settings` change with no policy password set. ok: an empty clear_pending.

@@ -27,7 +27,7 @@ You need the engine set up as for the terminal wallet. See `SETUP.md`. On Window
 ```bash
 cd policy-engine && cargo build --release
 cd bridge && cargo build --release --bin wallet-host
-cd ../.. && uv sync --extra cpu
+cd ../.. && uv sync
 uv run python -m pipeline.injection.download      # the injection classifier, needed for attached files
 ```
 

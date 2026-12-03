@@ -120,6 +120,23 @@ def hint(text: str) -> str:
     return RPC_HINT if _URL.search(text) else ""
 
 
+_LOG_URL = re.compile(r"\b((?:https?|wss?)://)(?:[^\s/@'\"<>]*@)?([^\s/?#'\"<>]+)([/?#][^\s'\"<>]*)?", re.IGNORECASE)
+
+
+def scrub_urls(text: str) -> str:
+    """URLs keep only their scheme and host for logs (D124): an RPC key often sits in the path
+    (Alchemy, Infura), the query or the userinfo, where no token pattern can recognise it."""
+    def one(m: re.Match) -> str:
+        rest = m.group(3) or ""
+        return f"{m.group(1)}{m.group(2)}{'/…' if len(rest) > 1 else rest}"
+    return _LOG_URL.sub(one, text)
+
+
+def redact_for_log(text: str) -> str:
+    """`redact` plus `scrub_urls`: what any line written to a log goes through (D124)."""
+    return scrub_urls(redact(text))
+
+
 def redact(text: str) -> str:
     """Replace secret-shaped spans for logs. Coarser than scan(): it errs towards hiding."""
     text = _HEX64.sub("<redacted-hex64>", text)

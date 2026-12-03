@@ -30,7 +30,7 @@ from ..core.errors import PipelineError
 from ..core.progress import Phase
 from ..engine.context import load_context
 from ..gate.release import Gate, GateInput
-from ..pllm.planner import memory_reply
+from ..pllm.planner import memory_reply, payment_support
 from ..readers.document.prepare import for_job
 from .session import Session
 
@@ -99,10 +99,10 @@ def build(session: Session):
                 if "difference" in text or "differ" in text or "compare" in text:
                     reply = ("USDC and USDT are different stablecoins, issued by Circle and Tether respectively. "
                              "The wallet can check Sepolia pool quotes for either token and may refuse a quote if the pools disagree. "
-                             "Payments currently support ETH only, not USDC or USDT.")
+                             f"{payment_support(ctx.assets)}")
                 elif any(word in text for word in ("asked", "wanted", "meant", "instead", "gave")):
                     reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
-                             "Payments currently support ETH only.")
+                             f"{payment_support(ctx.assets)}")
                 upd["reply"] = reply
             upd["messages"] = [memory_reply("chat", reply)]
         return upd

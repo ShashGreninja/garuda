@@ -418,6 +418,25 @@ function walletsExtras(data) {
         limitRow.append(b);
     }
     box.append(limitRow, el("div", "note", "The wallet confirms changes; raising the limit requires the policy password."));
+    // Who may be paid without a step (policy engine D206) and how long a new payee waits (D207).
+    box.append(el("div", "sub", "Unsaved addresses"));
+    const ruleRow = el("div", "chips wrap");
+    const currentRule = data.settings && data.settings.unsaved_payees;
+    for (const [rule, label] of [["allow", "allow"], ["password", "need password"], ["block", "block"]]) {
+        const b = smallBtn(label, () => doAction("unsaved_payees", { rule }));
+        if (rule === currentRule) { b.disabled = true; b.textContent += " (current)"; }
+        ruleRow.append(b);
+    }
+    box.append(ruleRow, el("div", "note", "Block pays saved payees only. Moving towards allow requires the policy password."));
+    box.append(el("div", "sub", "New-payee cool-off"));
+    const coolRow = el("div", "chips wrap");
+    const currentCool = data.settings && data.settings.payee_cooloff_hours;
+    for (const hours of [0, 1, 24, 168]) {
+        const b = smallBtn(hours ? `${hours} h` : "off", () => doAction("payee_cooloff", { hours }));
+        if (hours === currentCool) { b.disabled = true; b.textContent += " (current)"; }
+        coolRow.append(b);
+    }
+    box.append(coolRow, el("div", "note", "Paying a payee saved more recently needs the policy password. Shortening it requires the policy password."));
     if (state.ready && typeof state.ready.pipeline_reads === "boolean") {
         const enabled = state.ready.pipeline_reads;
         box.append(el("div", "sub", "Pipeline read permissions"));

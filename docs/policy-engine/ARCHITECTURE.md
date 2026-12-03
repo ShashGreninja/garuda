@@ -43,7 +43,7 @@ The `policy-engine` binary has three commands (D131): `daemon`, `password set` (
 | `src/daemon/`, `tests/daemon.rs` | f03_engine_refactor | `policy-engine daemon`: the `activity` read from the Ephemery chain indexer (`daemon/activity.rs`, `daemon/indexer.rs`, D145; its GraphQL backend `daemon/graphql.rs`, D153), the socket server and connections (`daemon/conn.rs`), prompts, the pay flow (`daemon/pay.rs`), the watchdog (`daemon/watch.rs`), the password back-off (`daemon/tries.rs`), `directory` approval, `settings` and `preferences` (`daemon/settings.rs`, D135), in-process signing from a keystore (`daemon/sign.rs`), several payees and batching (`daemon/batch.rs`), recurring mandates (`daemon/recurring.rs`), tags on the card (`daemon/tags.rs`, D91), deposit-paid recurring and the executor key (`daemon/autopay.rs`), networks and RPC providers (`daemon/net.rs`, `tests/networks.rs`), payment requests, marked paid or cancelled by the user (`daemon/request.rs`, D102), adding or creating a wallet from a prompt (`daemon/wallet.rs`, D105), D72-D74, D81, D85, D87, D88, D91, D92, D102, D105 |
 | `policy-engine/proto/` (`engine-proto`) | f03_engine_refactor | The `engine.sock` message types, shared by the daemon and its clients ([../ENGINE-SOCKET.md](../ENGINE-SOCKET.md)); `sql.rs`: the two SQL mistakes the engine refuses (D148) |
 | `policy-engine/wallet/` | f03_engine_refactor | `wallet`: the terminal UI (`main.rs`), the side panel (`panel.rs`), Home (`home.rs`), the Preferences card (`prefs.rs`, D127, D130), the parser of `/` commands (`pipeline.rs`, the old mock pipeline; plain words never reach it, D137), the pipeline child's launcher and sandbox (`helper.rs`, D110), the parser of its replies (`reply.rs`), the model settings (`models.rs`, `setup.rs`, D136), guided onboarding (`onboard.rs`, D112), zkAPI mode persistence, component discovery and the wallet-owned inference UDS proxy (`zkapi.rs`, `server_manager.rs`, `zkapi_proxy.rs`, D156-D157), and the zkAPI panel over the client's management API (`zkpanel.rs`, `zkapi_admin.rs`, D158), with the note's expiry reminders and automatic withdrawal (`zkexpiry.rs`, D159) |
-| `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` (`--mode dev\|setgid`, D93; prompts for CPU or CUDA PyTorch for the injection classifier, D144) + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user), `seed.py` (seeds the demo engine over the socket; `demo.sh` runs it) |
+| `policy-engine/scripts/` | f03_engine_refactor | `setup-engine-user.sh` (`--mode dev\|setgid`, D93; no PyTorch prompt since pipeline D120, which removed D144's CPU or CUDA choice) + `policy-engine.service` (the hardened systemd service), `demo.sh` (everything on anvil as your own user), `seed.py` (seeds the demo engine over the socket; `demo.sh` runs it) |
 | `policy-engine/bridge/` (its own Cargo workspace) | extension-wallet, MVP | The browser extension's native host `wallet-host` (`src/bin/wallet-host.rs`): native messaging with Chrome, the allow-listed browser messages, menu actions as fixed-template `submit` intents, approval prompts to the approval window; `src/camel.rs` runs the CaMeL `pipeline.serve` child through the wallet's `helper.rs`, `models.rs` and `trace.rs` (compiled in with `#[path]`) and evaluates plan conditions itself (Extension D150, D162; [EXTENSION-CAMEL.md](EXTENSION-CAMEL.md)). `tests/native_camel.rs` |
 | `policy-engine/telemetry/` | MVP_ObservabilityTracing | Observability (D191, [../OBSERVABILITY.md](../OBSERVABILITY.md)): the allow-list, spans with a thread-local current span, cumulative metrics, the OTLP/HTTP JSON exporter thread to a loopback collector, and `relay` for the pipeline's `OT` lines. Used by the daemon, the `wallet` and `wallet-host`; off unless `EF_OTEL=1` |
 | `tests/bytecode.rs`, `policy-engine/README.md` | f010202 | Embedded bytecode against `forge inspect`, setup guide |
@@ -177,16 +177,29 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
 
 Files: `policy-engine/policy/schema.cedarschema`, `policy-engine/policy/policy.cedar`.
 
+One `permit` and one named `forbid` per rule (D204): a payment is allowed unless a forbid matches, and the `@id`s of those that match are the reasons the password prompt lists and the decision record keeps.
+
 ```cedar
-permit (principal, action == Action::"send", resource)
-when {
-  context.passwordVerified ||
-  ((if resource has txCapGwei then context.amountGwei <= resource.txCapGwei else true) &&
-   (if resource has weeklyCapGwei then context.weekTotalGwei <= resource.weeklyCapGwei else true))
-};
+@id("send") permit (principal, action == Action::"send", resource);
+@id("payee-weekly-cap-eth") forbid (principal, action == Action::"send", resource)
+when { !context.passwordVerified && context.asset == "ETH" && resource has weeklyCapGwei && context.weekTotal > resource.weeklyCapGwei };
+// ... and payee-tx-cap-*, wallet-tx-cap-*, wallet-weekly-cap-* per asset, unknown-asset,
+// unsaved-blocked, unsaved-needs-password, payee-cooling-off
 ```
 
-- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. Caps are optional `Payee` attributes; a one-off payee has none (D52).
+| Rule | Stops | Password overrides |
+| --- | --- | --- |
+| `unknown-asset` | an asset other than ETH, USDC, USDT | Never |
+| `payee-tx-cap-*`, `payee-weekly-cap-*` | a payment over the payee's cap, per asset (D187) | Yes |
+| `wallet-tx-cap-*`, `wallet-weekly-cap-*` | a payment over the wallet's own limit, counting everything the wallet sent this week to anyone, the request's earlier payments and what its live mandates can still collect (D205) | Yes |
+| `unsaved-blocked` | an address that isn't a saved payee, when the user's rule is `block` (D206) | Never |
+| `unsaved-needs-password` | the same, when the rule is `password` | Yes |
+| `payee-cooling-off` | a payee saved less than the user's cool-off ago (D207) | Yes |
+
+- **Entities:** `Wallet` (payer) and `Payee` (recipient), both keyed by lowercase address. A payee's caps and a wallet's limits are optional attributes; `Payee.saved` is false for a one-off address. The engine computes totals and the payee's age in Rust and passes them as context (`walletWeekTotal`, `payeeAgeSecs`, `cooloffSecs`, `unsavedRule`), so the policy does no arithmetic.
+- **Why forbids are safe here:** Cedar skips a forbid that errors, which would turn it into an allow; `policy.rs` treats any evaluation error as a denial before reading the decision, and `policy-engine/verify` proves no schema-valid request makes any rule error (D208).
+- **Decisions are recorded (D204):** every evaluation, denials included, goes to the history's `policy_decisions` table (schema v12) with the policy's SHA-256 (`policy::sha256`, over the policy and schema), the rules, the amount and both totals. `query tx` shows them; the card ends with "Checked by policy <hash>"; `query policy` (`/policy` in the wallet) shows the text the hash is of.
+- **Proven (D208):** `policy-engine/verify`, its own workspace, proves with Cedar's symbolic compiler and cvc5, over every request the schema admits: no rule errors; nothing over a payee cap or a wallet limit is allowed without the password, per asset; only the pinned assets; `block` is final; the password and cool-off rules hold; the policy is never looser than the one before D204 (`policy/legacy-D187.cedar`). Run with `CVC5=<cvc5 1.3.1> cargo test --manifest-path policy-engine/verify/Cargo.toml`.
 - **Numbers:** exact arithmetic happens in Rust as `U256`. Cedar gets gwei as `Long`, with amounts rounded **up** and caps rounded **down** (caps above `i64::MAX` gwei clamp down). An amount too large for `Long` stops the run.
 - **Fail-closed:** the policy is a conditional `permit` only, so default-deny catches anything else. Any Cedar evaluation error stops the run with an error, so it can never become an allow.
 - **`if ... then ... else true`:** strict validation rejects `!(resource has x) || resource.x ...` because it can't prove the access safe.

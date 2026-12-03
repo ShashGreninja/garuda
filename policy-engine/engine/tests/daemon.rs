@@ -344,6 +344,7 @@ fn stuck_payment(home: &Path) {
     let mut s = store::Store::open(&home.join("state/store.json")).unwrap();
     let id = s.data.ledger.iter().map(|e| e.id).max().unwrap() + 1;
     s.data.ledger.push(store::LedgerEntry {
+        payer: None,
         id,
         chain_id: 31337,
         payee: vinay,
@@ -1271,6 +1272,8 @@ fn daemon_end_to_end() {
     usdc(&mut c, &url, &home.0, payer);
     retired_payees(&mut c);
     guard_flag(&mut c);
+    agent_origin(&mut c);
+    policy_rules(&mut c, &home.0);
     payment_requests(&mut c, &home.0, payer);
     batching_edges(&mut c, &url, payer);
     watchdog(&mut c, &url, &home.0, payer);
@@ -1418,6 +1421,174 @@ fn guard_flag(c: &mut Client) {
     // Not flagged: nothing to clear, and no password asked.
     let (ok, _, _) = done(c.submit(json!({"intent": "settings", "action": "unflag"})));
     assert!(ok);
+}
+
+/// D201: a request whose meta says an external agent sent it is labelled on every prompt, and
+/// one that pays an address that isn't a saved payee needs the policy password first. The same
+/// payment typed in the wallet goes straight to its card.
+// regression: D201 H1
+fn agent_origin(c: &mut Client) {
+    const STRANGER: &str = "0x1111111111111111111111111111111111111111";
+    let agent = |mut r: Value| {
+        r["meta"] = json!({"101": "mcp:claude-code:1a2b3c4d", "102": "agent"});
+        r
+    };
+    let to_stranger =
+        json!({"intent": "pay", "payer": "savings", "payees": [STRANGER], "amounts": ["0.001"]});
+    let origin = |m: &FromEngine| match m {
+        FromEngine::Prompt { origin, .. } => origin.clone(),
+        other => panic!("expected a prompt, got {other:?}"),
+    };
+
+    let p = c.submit(agent(to_stranger.clone()));
+    assert_eq!(
+        origin(&p).as_deref(),
+        Some("your agent claude-code (key 1a2b3c4d)")
+    );
+    match prompt(&p) {
+        Prompt::Password {
+            reason, details, ..
+        } => {
+            assert!(reason.contains("isn't a saved payee"), "{reason}");
+            assert!(details.iter().any(|d| d.contains(STRANGER)), "{details:?}");
+        }
+        other => panic!("an agent's unsaved payee needs the policy password first: {other:?}"),
+    }
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // Typed in the wallet: no origin, and the card comes first.
+    let p = c.submit(to_stranger);
+    assert_eq!(origin(&p), None);
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+
+    // An agent paying a saved payee: labelled, straight to the card.
+    let p = c.submit(agent(pay("0.001")));
+    assert_eq!(
+        origin(&p).as_deref(),
+        Some("your agent claude-code (key 1a2b3c4d)")
+    );
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+}
+
+/// D204-D207 on the daemon: a wallet's limit holds over one-off addresses and the password
+/// overrides it; "block" refuses an unsaved address even with the password; a payee inside the
+/// cool-off needs the password; each decision is recorded with the policy's hash, which
+/// `query policy` serves; loosening each setting asks for the password, tightening doesn't.
+// regression: D204 D205 D206 D207
+fn policy_rules(c: &mut Client, home: &Path) {
+    const STRANGER: &str = "0x2222222222222222222222222222222222222222";
+    let to_stranger = |amount: &str| json!({"intent": "pay", "payer": "savings", "payees": [STRANGER], "amounts": [amount]});
+    let limit = |v: &str| {
+        json!({"intent": "directory", "changes": [{"change": "wallet_set_cap", "name": "savings",
+            "weekly_cap": v, "usdc_weekly_cap": v, "usdt_weekly_cap": v}]})
+    };
+    let pref = |k: &str, v: Value| {
+        let mut r = json!({"intent": "preferences"});
+        r[k] = v;
+        r
+    };
+    // Confirm, then the password only when the change loosens.
+    let change = |c: &mut Client, r: Value, loosens: bool| {
+        let p = c.submit(r);
+        assert!(
+            matches!(prompt(&p), Prompt::Confirm { lines } if lines[0].needs_password == loosens),
+            "{p:?}"
+        );
+        let p = c.answer(&p, Answer::Yes);
+        let p = if loosens {
+            assert!(matches!(prompt(&p), Prompt::Password { .. }), "{p:?}");
+            c.answer(&p, secret(POLICY_PASSWORD))
+        } else {
+            p
+        };
+        let (ok, code, data) = done(p);
+        assert!(ok, "{code} {data}");
+    };
+
+    // A: a wallet-wide weekly limit, tighter than what this payment would make the week.
+    change(c, limit("0.000001"), false);
+    let caps = done(c.query(Query::Caps)).2;
+    assert_eq!(caps["wallets"][0]["name"], "savings", "{caps}");
+    let p = c.submit(to_stranger("0.001"));
+    match prompt(&p) {
+        Prompt::Password {
+            reason, details, ..
+        } => {
+            assert_eq!(reason, "a payment needs the policy password");
+            assert!(
+                details
+                    .iter()
+                    .any(|d| d.starts_with("wallet savings:") && d.contains("weekly limit")),
+                "{details:?}"
+            );
+        }
+        other => panic!("a one-off address over the wallet's limit needs the password: {other:?}"),
+    }
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    assert!(
+        count(
+            home,
+            "SELECT COUNT(*) FROM policy_decisions WHERE allowed = 0 AND rules LIKE '%wallet-weekly-cap-eth%'"
+        ) >= 1,
+        "the denial is recorded"
+    );
+    change(c, limit("none"), true);
+
+    // B: block refuses an unsaved address outright, with no password asked.
+    change(c, pref("unsaved_payees", json!("block")), false);
+    let (ok, code, data) = done(c.submit(to_stranger("0.001")));
+    assert!(!ok && code == "policy_denied", "{code} {data}");
+    // A saved payee is still paid as before: its card comes.
+    let p = c.submit(pay("0.0001"));
+    assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    let settings = done(c.query(Query::Caps)).2;
+    assert!(settings.is_object());
+    change(c, pref("unsaved_payees", json!("password")), true);
+    let p = c.submit(to_stranger("0.001"));
+    assert!(
+        matches!(prompt(&p), Prompt::Password { details, .. } if details.iter().any(|d| d.contains("not a saved payee"))),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    change(c, pref("unsaved_payees", json!("allow")), true);
+
+    // E: a payee saved now is inside a one-hour cool-off.
+    change(c, pref("payee_cooloff_hours", json!(1)), false);
+    let add = json!({"intent": "directory", "changes": [{"change": "payee_add", "name": "zed",
+        "address": "0x3333333333333333333333333333333333333333"}]});
+    change(c, add, true);
+    let p = c.submit(
+        json!({"intent": "pay", "payer": "savings", "payees": ["zed"], "amounts": ["0.0001"]}),
+    );
+    assert!(
+        matches!(prompt(&p), Prompt::Password { details, .. } if details.iter().any(|d| d.contains("cool-off"))),
+        "{p:?}"
+    );
+    assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
+    change(c, pref("payee_cooloff_hours", json!(0)), true);
+
+    // C: the policy the decisions name is the one the engine serves.
+    let (ok, _, policy) = done(c.query(Query::Policy));
+    assert!(ok);
+    let sha = policy["sha256"].as_str().unwrap();
+    assert_eq!(sha.len(), 64);
+    assert!(
+        policy["policy"]
+            .as_str()
+            .unwrap()
+            .contains("@id(\"wallet-weekly-cap-eth\")")
+    );
+    let recorded: String = history_db(home)
+        .query_row(
+            "SELECT policy_sha256 FROM policy_decisions ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, sha);
 }
 
 /// D140: removing a payee retires it. Its name is no longer paid, a payment to its address

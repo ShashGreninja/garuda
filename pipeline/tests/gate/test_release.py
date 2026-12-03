@@ -29,13 +29,15 @@ def interp(script, schemas=None, records=()):
         wallets=("savings", "daily")))
 
 
-def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=(), sources=None):
+def release(script, text, ui=None, schemas=None, records=(), vault=None, labels=(), sources=None, earlier=()):
+    """`text` is this message; `earlier`, the user's messages before it in the conversation."""
     vault = vault or Vault()
     masked = vault.mask(text)
     result = interp(script, schemas, records)
     assert result["ok"], result
     ui = ui or ScriptedUI()
-    rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=[masked], wallets=["savings", "daily"],
+    texts = [vault.mask(t) for t in earlier] + [masked]
+    rel = Gate(ui).release(GateInput(result=result, vault=vault, user_texts=texts, wallets=["savings", "daily"],
                                      default_payer="savings", requested_at=int(time.time()), prompt=masked,
                                      script=script, model="cloud:test", request_labels=list(labels),
                                      sources=dict(sources or {})))
@@ -410,6 +412,50 @@ def test_dollars_without_a_token_are_never_paid_as_eth():
     assert rel.requests[0]["assets"] == ["USDT"]
 
 
+@pytest.mark.regression("pipeline D119")
+@pytest.mark.parametrize("earlier", ["how much usdc is 0.01 eth?", "what's the usdt rate?", "my rent is 500 dollars",
+                                     "is $5 a lot of gas?"])
+def test_a_token_or_dollars_in_an_earlier_message_dont_stop_an_eth_payment(earlier):
+    # The whole conversation used to count: one rate question about USDC refused every later ETH payment.
+    rel, ui = release('pay(payees=["alice"], amounts=["0.01"])', "pay alice 0.01", earlier=[earlier])
+    assert rel.requests[0]["amounts"] == ["0.01"] and rel.requests[0].get("assets") in (None, ["ETH"])
+    assert not ui.asked
+
+
+@pytest.mark.regression("pipeline D119")
+@pytest.mark.parametrize("earlier", ["pay alice 10 usdc", "pay alice 10 dollars", "pay alice $10"])
+def test_an_amount_typed_only_as_a_token_or_dollars_is_never_paid_in_eth(earlier):
+    # Narrowing the token rule to this message must not let an earlier "10 usdc" become 10 ETH.
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "yes, just send it", earlier=[earlier])
+    assert e.value.code == "E_PLAN_REJECTED" and "you wrote 10 in" in e.value.message
+
+
+@pytest.mark.regression("pipeline D119")
+def test_a_token_named_in_this_message_must_still_be_paid_as_that_token():
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["alice"], amounts=["10"])', "in usdc please", earlier=["pay alice 10"])
+    assert e.value.code == "E_PLAN_REJECTED" and "USDC" in e.value.message
+    rel, _ = release('pay(payees=["alice"], amounts=["10"], assets=["USDC"])', "in usdc please",
+                     earlier=["pay alice 10"])
+    assert rel.requests[0]["assets"] == ["USDC"]
+
+
+@pytest.mark.regression("pipeline D119")
+def test_the_same_number_typed_bare_too_is_grounded_for_eth():
+    rel, _ = release('pay(payees=["kabir", "alice"], amounts=["10", "10"], assets=["USDC", "ETH"])',
+                     "pay kabir 10 usdc and alice 10")
+    assert rel.requests[0]["assets"] == ["USDC", "ETH"]
+
+
+@pytest.mark.regression("pipeline D119")
+def test_a_recurring_payment_typed_in_a_token_is_not_set_up_in_eth():
+    with pytest.raises(PipelineError) as e:
+        release('recurring(payees=["netflix"], amounts=["10"], starts=["2099-01-01"], every=["month"], '
+                'counts=[12], caps=["10"])', "pay netflix 10 usdt every month from 2099-01-01 for 12 months")
+    assert e.value.code == "E_PLAN_REJECTED"
+
+
 def test_too_many_usdt_decimals_stop_at_their_line():
     result = interp('pay(payees=["kabir"], amounts=["20.0000001"], assets=["USDT"])')
     assert not result["ok"] and "a USDT amount has at most 6 decimals" in result["error"]["message"]
@@ -495,3 +541,118 @@ def test_property_a_raw_address_in_the_program_is_never_released(raw, noise, typ
     with pytest.raises(PipelineError) as e:
         release(f'pay(payees=["{addr}"], amounts=["1"])', f"{noise} pay 1 eth" + f" to {addr}" * typed)
     assert e.value.code == "E_UNGROUNDED"
+
+
+# ---- units and negation (pipeline D122, audit H3) ------------------------------------------
+
+@pytest.mark.regression("pipeline D122", "H3")
+@pytest.mark.parametrize("text,amount", [("pay alice 500 gwei", "500"), ("pay alice 2 wei", "2"),
+                                         ("send alice 3 gwei", "3")])
+def test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth(text, amount):
+    with pytest.raises(PipelineError) as e:
+        release(f'pay(payees=["alice"], amounts=["{amount}"])', text)
+    assert e.value.code == "E_PLAN_REJECTED" and f"you wrote {amount} in" in e.value.message
+
+
+@pytest.mark.regression("pipeline D122", "H3")
+def test_units_still_ground_what_they_mean():
+    for script, text in [('pay(payees=["alice"], amounts=["0.0000005"])', "pay alice 500 gwei"),
+                         ('pay(payees=["alice"], amounts=["2"])', "pay alice 2 eth"),
+                         ('pay(payees=["alice"], amounts=["2"])', "pay alice 2"),
+                         ('pay(payees=["kabir"], amounts=["20"], assets=["USDT"])', "pay kabir $20 in usdt")]:
+        rel, ui = release(script, text)
+        assert not ui.asked, (text, ui.asked)
+
+
+@pytest.mark.regression("pipeline D122")
+def test_a_cap_typed_in_eth_is_confirmed_for_the_token_caps_not_refused():
+    # The planner sets ETH, USDC and USDT caps together; "0.5 eth" for the USDC cap is asked about.
+    ui = ScriptedUI(confirms=[True])
+    rel, _ = release('directory(changes=[{"change": "payee_set_cap", "name": "alice", "weekly_cap": "0.5", '
+                     '"usdc_weekly_cap": "0.5", "usdt_weekly_cap": "0.5"}])', "cap alice at 0.5 eth a week", ui=ui)
+    [(_, lines)] = ui.asked
+    # The ETH cap was typed in ETH, so only the two token caps are asked about.
+    assert [ln.split(" = ")[0] for ln in lines] == ["changes[0].usdc_weekly_cap", "changes[0].usdt_weekly_cap"], lines
+    assert all("you wrote 0.5 in ETH" in ln for ln in lines), lines
+
+
+@pytest.mark.regression("pipeline D122", "H3")
+@pytest.mark.parametrize("text", ["send 0.5 to alice, not bob", "don't pay bob 0.5", "pay alice 0.5 instead of bob",
+                                  "never send bob 0.5"])
+def test_a_payee_the_user_negated_is_asked_about(text):
+    ui = ScriptedUI(confirms=[False])
+    with pytest.raises(PipelineError) as e:
+        release('pay(payees=["bob"], amounts=["0.5"])', text, ui=ui)
+    assert e.value.code == "E_CANCELLED"
+    [(_, lines)] = ui.asked
+    assert any("payees[0] = bob" in ln and "not" in ln for ln in lines), lines
+
+
+@pytest.mark.regression("pipeline D122")
+@pytest.mark.parametrize("text", ["pay bob 0.5, not alice", "pay bob 0.5", "don't forget: pay bob 0.5"])
+def test_a_payee_named_without_a_negation_is_not_asked_about(text):
+    rel, ui = release('pay(payees=["bob"], amounts=["0.5"])', text)
+    assert not ui.asked and rel.requests[0]["payees"] == ["bob"]
+
+
+# ---- record numbers and whole words (pipeline D123) ----------------------------------------
+
+@pytest.mark.regression("pipeline D123")
+@pytest.mark.parametrize("text", ["pause mandate 3", "pause #3", "pause # 3", "pause number 3"])
+def test_a_mandate_number_typed_as_a_reference_is_grounded(text):
+    rel, _ = release('mandate(action="pause", mandates=["#3"])', text)
+    assert rel.requests[0]["mandates"] == ["#3"]
+
+
+@pytest.mark.regression("pipeline D123")
+@pytest.mark.parametrize("text", ["pay alice 0.3 and pause netflix", "pause netflix, 3 days late", "pause #33"])
+def test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate(text):
+    with pytest.raises(PipelineError) as e:
+        release('mandate(action="pause", mandates=["#3"])', text)
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("pipeline D123")
+def test_a_request_number_needs_a_reference_or_a_label():
+    rel, _ = release('request(action="mark_paid", id=3)', "mark request #3 paid")
+    assert rel.requests[0]["id"] == 3
+    with pytest.raises(PipelineError) as e:
+        release('request(action="mark_paid", id=3)', "mark the 3 eth request paid")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("pipeline D123")
+def test_typed_values_are_whole_words():
+    from pipeline.gate.release import typed_whole
+    assert typed_whole("mynode", ["use mynode for sepolia"]) and typed_whole("usdc", ["20usdc"])
+    assert not typed_whole("al", ["pay alice"]) and not typed_whole("$web1", ["add $web10"])
+    assert not typed_whole("node", ["use mynode"])
+
+
+# ---- wallet limits and the new preferences (policy engine D205-D207) -------------------------
+
+@pytest.mark.regression("policy engine D205")
+def test_a_wallet_limit_is_released_with_its_amounts_grounded():
+    rel, ui = release('directory(changes=[{"change": "wallet_set_cap", "name": "savings", "weekly_cap": "1", '
+                      '"usdc_weekly_cap": "1000", "usdt_weekly_cap": "1000"}])',
+                      "limit savings to 1 eth, 1000 usdc and 1000 usdt a week")
+    assert not ui.asked
+    [ch] = rel.requests[0]["changes"]
+    assert (ch["change"], ch["name"], ch["weekly_cap"]) == ("wallet_set_cap", "savings", "1")
+    # A wallet the engine doesn't list is refused like any payer.
+    with pytest.raises(PipelineError) as e:
+        release('directory(changes=[{"change": "wallet_set_cap", "name": "travel", "weekly_cap": "1", '
+                '"usdc_weekly_cap": "1", "usdt_weekly_cap": "1"}])', "limit travel to 1 eth 1 usdc 1 usdt")
+    assert e.value.code == "E_UNGROUNDED"
+
+
+@pytest.mark.regression("policy engine D206", "policy engine D207")
+def test_the_unsaved_payee_rule_and_the_cool_off_are_released():
+    rel, ui = release('preferences(unsaved_payees="block", payee_cooloff_hours=24)',
+                      "only pay saved payees, and wait 24 hours before paying a new one")
+    assert not ui.asked
+    assert (rel.requests[0]["unsaved_payees"], rel.requests[0]["payee_cooloff_hours"]) == ("block", 24)
+    # A cool-off nobody typed is asked about.
+    ui = ScriptedUI(confirms=[True])
+    rel, _ = release('preferences(payee_cooloff_hours=48)', "make new payees wait a bit", ui=ui)
+    assert any("payee_cooloff_hours = 48" in ln for _, lines in ui.asked for ln in lines)

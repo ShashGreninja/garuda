@@ -36,6 +36,7 @@ BLOCKS = {
     **{f"policy-engine/engine/src/{f}.rs": "PE-RESOLVE" for f in ("resolve", "ens", "store")},
     **{f"policy-engine/engine/src/{f}.rs": "PE-POLICY" for f in ("policy", "caps", "password", "admin", "config")},
     "policy-engine/policy/": "PE-POLICY",
+    "policy-engine/verify/": "PE-POLICY",
     **{f"policy-engine/engine/src/daemon/{f}.rs": "PE-SIGN" for f in ("sign", "tries")},
     **{f"policy-engine/engine/src/{f}.rs": "PE-SEND" for f in ("cast", "daemon/watch", "daemon/net")},
     "policy-engine/engine/tests/networks.rs": "PE-SEND",

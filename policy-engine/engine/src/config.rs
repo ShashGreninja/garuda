@@ -187,6 +187,76 @@ pub fn preview(data: &Data, req: &DirectoryRequest) -> Result<Preview> {
                 check_pairs(p)?;
                 (text, loosened)
             }
+            // A wallet's own limits (D205): loosening one takes the policy password.
+            DirectoryChange::WalletSetCap {
+                name,
+                tx_cap_wei,
+                weekly_cap_wei,
+                usdc_tx_cap,
+                usdc_weekly_cap,
+                usdt_tx_cap,
+                usdt_weekly_cap,
+            } => {
+                let address = (new.payers.iter())
+                    .find(|p| &p.name == name)
+                    .map(|p| p.address)
+                    .ok_or_else(|| anyhow!("no wallet called \"{name}\""))?;
+                let key = crate::store::key(address);
+                let mut w = new.wallet_caps.get(&key).cloned().unwrap_or_default();
+                let (old_tx, old_weekly) = (w.tx_cap_wei, w.weekly_cap_wei);
+                w.tx_cap_wei = tx_cap_wei.unwrap_or(old_tx);
+                w.weekly_cap_wei = weekly_cap_wei.unwrap_or(old_weekly);
+                let mut text = format!(
+                    "wallet \"{name}\": per-payment limit {} -> {}, weekly limit {} -> {}",
+                    cap(old_tx),
+                    cap(w.tx_cap_wei),
+                    cap(old_weekly),
+                    cap(w.weekly_cap_wei)
+                );
+                let mut loosened =
+                    loosens(old_tx, w.tx_cap_wei) || loosens(old_weekly, w.weekly_cap_wei);
+                for (t, tx, weekly) in [
+                    (&USDC, usdc_tx_cap, usdc_weekly_cap),
+                    (&USDT, usdt_tx_cap, usdt_weekly_cap),
+                ] {
+                    let (old_ttx, old_tweekly) = w.caps(Asset::Token(t));
+                    let (ttx, tweekly) = (tx.unwrap_or(old_ttx), weekly.unwrap_or(old_tweekly));
+                    if ttx.is_none() && tweekly.is_none() {
+                        w.token_caps.remove(t.symbol);
+                    } else {
+                        w.token_caps.insert(
+                            t.symbol.into(),
+                            crate::store::TokenCaps { tx: ttx, weekly: tweekly },
+                        );
+                    }
+                    if (old_ttx, old_tweekly) != (ttx, tweekly) {
+                        text += &format!(
+                            "; {} per-payment limit {} -> {}, weekly limit {} -> {}",
+                            t.symbol,
+                            token_cap(t, old_ttx),
+                            token_cap(t, ttx),
+                            token_cap(t, old_tweekly),
+                            token_cap(t, tweekly)
+                        );
+                    }
+                    loosened |= loosens(old_ttx, ttx) || loosens(old_tweekly, tweekly);
+                    // Set together, as a payee's caps are: a limit in ETH only would leave the
+                    // wallet unlimited in that token.
+                    let (lower, sym) = (t.symbol.to_ascii_lowercase(), t.symbol);
+                    if w.tx_cap_wei.is_some() != ttx.is_some() {
+                        bail!("wallet \"{name}\" would have a per-payment limit in ETH or {sym} but not both; set or remove them together (tx_cap and {lower}_tx_cap)");
+                    }
+                    if w.weekly_cap_wei.is_some() != tweekly.is_some() {
+                        bail!("wallet \"{name}\" would have a weekly limit in ETH or {sym} but not both; set or remove them together (weekly_cap and {lower}_weekly_cap)");
+                    }
+                }
+                if w.is_empty() {
+                    new.wallet_caps.remove(&key);
+                } else {
+                    new.wallet_caps.insert(key, w);
+                }
+                (text, loosened)
+            }
             // A removed payee is retired, never deleted (D140). The daemon turns this into
             // "retiring" when a live mandate still pays it.
             DirectoryChange::PayeeRemove { name } => {
@@ -328,6 +398,75 @@ mod tests {
             let (_, lines, _, _, _) = preview(&d, &req(vec![c.clone()])).unwrap();
             assert_eq!(lines[0].1, pw, "{c:?}");
         }
+    }
+
+    // regression: D205
+    #[test]
+    fn a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password() {
+        let mut d = data();
+        d.payers.push(crate::store::Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(9),
+            account: "savings".into(),
+        });
+        let set = |v: Option<U256>| DirectoryChange::WalletSetCap {
+            name: "savings".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: Some(v),
+            usdc_tx_cap: None,
+            usdc_weekly_cap: Some(v),
+            usdt_tx_cap: None,
+            usdt_weekly_cap: Some(v),
+        };
+        // A first limit tightens: no password; the store keeps it by address.
+        let (new, lines, _, _, _) = preview(&d, &req(vec![set(Some(U256::from(100u64)))])).unwrap();
+        assert!(!lines[0].1, "{lines:?}");
+        assert!(lines[0].0.starts_with(
+            "wallet \"savings\": per-payment limit none -> none, weekly limit none -> "
+        ));
+        let w = new.wallet_caps_of(Address::repeat_byte(9));
+        assert_eq!(w.weekly_cap_wei, Some(U256::from(100u64)));
+        assert_eq!(w.caps(Asset::Token(&USDC)).1, Some(U256::from(100u64)));
+        // Raising or removing it loosens: password. Lowering doesn't.
+        for (v, pw) in [
+            (Some(U256::from(200u64)), true),
+            (None, true),
+            (Some(U256::from(50u64)), false),
+        ] {
+            let (_, lines, _, _, _) = preview(&new, &req(vec![set(v)])).unwrap();
+            assert_eq!(lines[0].1, pw, "{v:?}");
+        }
+        let (gone, _, _, _, _) = preview(&new, &req(vec![set(None)])).unwrap();
+        assert!(
+            gone.wallet_caps.is_empty(),
+            "removing every limit forgets the wallet"
+        );
+        // ETH only would leave the wallet unlimited in tokens; an unknown wallet is refused.
+        let eth_only = DirectoryChange::WalletSetCap {
+            name: "savings".into(),
+            tx_cap_wei: Some(Some(U256::from(1u64))),
+            weekly_cap_wei: None,
+            usdc_tx_cap: None,
+            usdc_weekly_cap: None,
+            usdt_tx_cap: None,
+            usdt_weekly_cap: None,
+        };
+        assert!(
+            preview(&d, &req(vec![eth_only]))
+                .unwrap_err()
+                .to_string()
+                .contains("set or remove them together")
+        );
+        let unknown = DirectoryChange::WalletSetCap {
+            name: "nope".into(),
+            tx_cap_wei: None,
+            weekly_cap_wei: Some(None),
+            usdc_tx_cap: None,
+            usdc_weekly_cap: Some(None),
+            usdt_tx_cap: None,
+            usdt_weekly_cap: Some(None),
+        };
+        assert!(preview(&d, &req(vec![unknown])).is_err());
     }
 
     #[test]

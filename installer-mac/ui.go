@@ -286,9 +286,7 @@ func (m model) rows() []mapRow {
 	}
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
-			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }},
-		mapRow{label: "PyTorch build", opts: p.Torches,
-			get: func(p Plan) string { return p.Torch }, set: func(p *Plan, v string) { p.Torch = v }})
+			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
 	office := []string{"present"}
 	if p.Office != "present" {
 		office = []string{"install", "skip"}

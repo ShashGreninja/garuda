@@ -24,12 +24,12 @@ test("pipeline choice can be cancelled", () => {
 });
 
 /** The approval window with one open prompt; `posted` collects what it sends to the service worker. */
-function approval(prompt, document = makeDocument()) {
+function approval(prompt, document = makeDocument(), origin = undefined) {
     const posted = [];
     let onMsg;
     const chrome = { runtime: { connect: () => ({ postMessage: (m) => posted.push(m), onMessage: { addListener: (f) => { onMsg = f; } }, onDisconnect: { addListener() { } } }) } };
     const c = load(["common.js", "approve.js"], { chrome, document });
-    onMsg({ k: "state", state: { prompt: { id: "p1", at: Date.now(), prompt } } });
+    onMsg({ k: "state", state: { prompt: { id: "p1", at: Date.now(), prompt, origin } } });
     c.main = c.document.getElementById("main");
     c.posted = posted;
     return c;
@@ -103,4 +103,12 @@ test("a new policy password needs 4 characters and a matching repeat", () => {
     b.value = "abcd";
     send.onclick();
     assert.equal(c.posted[0].answer.secret, "abcd");
+});
+
+// regression: policy engine D201
+test("a prompt an external agent asked for says so above the card", () => {
+    const c = approval({ kind: "approve", card: CARD }, makeDocument(), "your agent claude-code (key 1a2b3c4d)");
+    assert.match(c.main.textContent, /Requested by your agent claude-code \(key 1a2b3c4d\), not typed in this wallet/);
+    const plain = approval({ kind: "approve", card: CARD });
+    assert.doesNotMatch(plain.main.textContent, /Requested by/);
 });
