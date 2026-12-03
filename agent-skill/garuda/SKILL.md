@@ -1,14 +1,14 @@
 ---
-name: ef-wallet
-description: Do a wallet request (pay someone, check a balance, set up a recurring payment) on a test network through the user's EthereumFoundation wallet, using the ef-wallet MCP server. Use when the user types /ef-wallet followed by a request, e.g. "/ef-wallet pay 0.01 eth to rahul".
+name: garuda
+description: Do a wallet request (pay someone, check a balance, set up a recurring payment) on a test network through the user's EthereumFoundation wallet, using the ef-wallet MCP server. Use when the user types /garuda followed by a request, e.g. "/garuda pay 0.01 eth to rahul".
 argument-hint: <your request, e.g. pay 0.01 eth to rahul>
 ---
 
-# ef-wallet: run a request in the user's wallet
+# garuda: run a request in the user's wallet
 
-The user's request is the text they typed after `/ef-wallet`: $ARGUMENTS
+The user's request is the text they typed after `/garuda`: $ARGUMENTS
 
-(If your agent does not fill that in, the request is the rest of the user's message after `/ef-wallet`.) If there is no request, ask the user what they want the wallet to do, and stop.
+(If your agent does not fill that in, the request is the rest of the user's message after `/garuda`.) If there is no request, ask the user what they want the wallet to do, and stop.
 
 You write a script for the request and hand it to the user's running wallet through the `ef-wallet` MCP server. The wallet checks the script against the user's words, and the user approves every payment in the wallet with their own password. You never see balances, passwords or keys.
 

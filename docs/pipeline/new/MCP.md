@@ -30,18 +30,18 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
-## `/ef-wallet` (the agent skill, D116)
+## `/garuda` (the agent skill, D116)
 
-`agent-skill/ef-wallet/SKILL.md` is a skill the user installs into their agent, so `/ef-wallet pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/ef-wallet`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
+`agent-skill/garuda/SKILL.md` is a skill the user installs into their agent, so `/garuda pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/garuda`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
 
 Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 
 | Agent | Folder |
 |---|---|
-| Claude Code | `~/.claude/skills/ef-wallet/` (all projects) or `<project>/.claude/skills/ef-wallet/` |
-| Antigravity | `~/.gemini/config/skills/ef-wallet/` (all workspaces) or `<workspace>/.agents/skills/ef-wallet/` |
+| Claude Code | `~/.claude/skills/garuda/` (all projects) or `<project>/.claude/skills/garuda/` |
+| Antigravity | `~/.gemini/config/skills/garuda/` (all workspaces) or `<workspace>/.agents/skills/garuda/` |
 
-Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/ef-wallet` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
+Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/garuda` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
 
 The server itself has no MCP prompts: they show in Claude Code only as `/mcp__<server>__<name>`, with each argument a separate field, which is not the one-line command wanted here.
 

@@ -704,8 +704,8 @@ Supersedes D108's repository names and its "different accounts, so one token may
 - **The planner is unchanged:** it keeps the model's default. It runs remote today; a local planner's thinking is a separate decision.
 - **Traced:** `ollama_thinks` is watched in flowtrace (`qllm` stage), without its arguments.
 
-### D116. `/ef-wallet` is an agent skill, not MCP prompts (2026-12-03)
-- **Choice:** `agent-skill/ef-wallet/SKILL.md`, a skill the user copies into Claude Code or Antigravity. `/ef-wallet <request>` makes the agent run `wallet_context`, `check_script`, `submit_script` (with the request as `user_text`, word for word) and `get_result`, then report the outcome.
+### D116. `/garuda` is an agent skill, not MCP prompts (2026-12-03)
+- **Choice:** `agent-skill/garuda/SKILL.md`, a skill the user copies into Claude Code or Antigravity. `/garuda <request>` makes the agent run `wallet_context`, `check_script`, `submit_script` (with the request as `user_text`, word for word) and `get_result`, then report the outcome.
 - **Why not MCP prompts:** both agents run a skill as `/<name> <free text>`. An MCP prompt shows in Claude Code as `/mcp__<server>__<name>` with one field per argument, and Antigravity failed to pass a prompt's arguments in a test, so prompts were tried and removed (`pipeline/mcp/server.py` stays tools-only).
 - **Safety unchanged:** the skill is advice to the agent. The wallet still checks the script against `user_text`, and the user approves each payment with their password; the skill tells the agent never to ask for a password or key and never to retry a `denied` or `cancelled` outcome.
-- Docs: `docs/pipeline/new/MCP.md`, section "`/ef-wallet`".
+- Docs: `docs/pipeline/new/MCP.md`, section "`/garuda`".
