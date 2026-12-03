@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 330 | 158 | — | — | 22 | 12 | 488 |
-| rust | 452 | 14 | 2 | — | 40 | 7 | 468 |
+| rust | 452 | 14 | 2 | — | 41 | 7 | 468 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 34 | — | — | — | 1 | — | 34 |
-| **all** | 890 | 172 | 2 | — | 66 | 19 | 1064 |
+| **all** | 890 | 172 | 2 | — | 67 | 19 | 1064 |
 
 ## Blocks × tiers
 
@@ -43,7 +43,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 10 | 3 | 2 | — | 2 | 1 |
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
-| [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 1 | — |
+| [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 2 | — |
 | [FE-BRIDGE](#fe-bridge) | 26 | 3 | — | — | 6 | — |
 | [FE-EXT](#fe-ext) | 34 | — | — | — | 1 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
@@ -1129,7 +1129,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1064` | unit | pipeline I63 | injection model, python3 |  |
 | the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1103` | unit |  | injection model, python3 |  |
 | the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1141` | unit |  | injection model, python3 |  |
-| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1151` | unit |  | injection model, python3 |  |
+| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1152` | unit | PR #112 | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:84` | integration |  |  |  |
 | a_sandboxed_child_writes_only_where_it_may | `policy-engine/wallet/tests/sandbox.rs:101` | integration |  |  |  |
 | a_sandboxed_child_connects_only_to_its_ports | `policy-engine/wallet/tests/sandbox.rs:124` | integration |  |  |  |
@@ -1379,6 +1379,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D90 BUG-11 | a_non_ascii_date_is_refused_not_a_panic (`policy-engine/engine/src/log.rs:519`) |
 | D90 BUG-12 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:368`) |
+| PR #112 | sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1152`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1519`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline D115 | test_local_qllm_runs_with_thinking_off (`pipeline/tests/core/test_models_config.py:378`) |

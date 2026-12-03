@@ -1147,6 +1147,7 @@ mod tests {
         assert!(!p.exists());
     }
 
+    // regression: PR #112
     #[test]
     fn sessions_started_together_get_their_own_dirs() {
         let a = Session::new().unwrap();
