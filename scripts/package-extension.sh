@@ -68,7 +68,7 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
   if ! $draft || { $unpacked && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
     if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then
       mkdir "$companion/classifier"
-      for asset in config.json model.safetensors tokenizer.json tokenizer_config.json LICENSE NOTICE README.md training_meta.json; do
+      for asset in model_int8.onnx tokenizer.json calibration.json; do   # the document model (pipeline D117)
         if [[ -f $EF_RELEASE_CLASSIFIER_DIR/$asset ]]; then
           cp -L -- "$EF_RELEASE_CLASSIFIER_DIR/$asset" "$companion/classifier/"
         fi

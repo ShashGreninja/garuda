@@ -190,8 +190,9 @@ def reply_of(released) -> tuple[dict, dict[str, list[str]]]:
 def documents_installed() -> bool:
     try:
         from .injection.model_dir import MODEL_DIR
-        return (find_spec("torch") is not None and find_spec("transformers") is not None
-                and (MODEL_DIR / "config.json").is_file())
+        from .injection.web_model import MODEL_FILE
+        return (find_spec("onnxruntime") is not None and find_spec("tokenizers") is not None
+                and all((MODEL_DIR / n).is_file() for n in (MODEL_FILE, "tokenizer.json", "calibration.json")))
     except (OSError, ImportError, ValueError):
         return False
 
