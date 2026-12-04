@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 465 | 14 | 2 | — | 50 | 7 | 481 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 37 | — | — | — | 2 | — | 37 |
-| **all** | 925 | 175 | 2 | — | 85 | 19 | 1102 |
+| **all** | 947 | 175 | 2 | — | 89 | 19 | 1124 |
 
 ## Blocks × tiers
 
@@ -48,8 +48,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 37 | — | — | — | 2 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 30 | 1 | — | — | 10 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | — | — | — | — | — | — |
+| [IN-GARUDA](#in-garuda) | 30 | 1 | — | — | 11 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1347,7 +1347,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| TestContainerInstall | `installer/container_test.go:27` | integration |  | go |  |
+| TestContainerInstall | `installer/container_test.go:28` | integration | policy-engine D211 | go |  |
 | TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
 | TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
@@ -1381,7 +1381,30 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 ### IN-GARUDA-MAC
 
-No tests.
+| Test | Where | Tier | Regression | Needs | Notes |
+|---|---|---|---|---|---|
+| TestParseSwVers | `installer-mac/detect_test.go:10` | unit |  | go |  |
+| TestParseSysctl | `installer-mac/detect_test.go:20` | unit |  | go |  |
+| TestDsclIDsAndFreeID | `installer-mac/detect_test.go:27` | unit |  | go |  |
+| TestHostDirsUseApplicationSupport | `installer-mac/detect_test.go:45` | unit |  | go |  |
+| TestLaunchdPlist | `installer-mac/detect_test.go:57` | unit |  | go |  |
+| TestUnpackTarGz | `installer-mac/install_test.go:58` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer-mac/install_test.go:86` | unit | policy-engine D192 | go |  |
+| TestUnpackZipAndPlainFile | `installer-mac/install_test.go:109` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer-mac/install_test.go:133` | unit | policy-engine D192 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:172` | unit |  | go |  |
+| TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:196` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer-mac/install_test.go:202` | unit |  | go |  |
+| TestDemoManifestLoads | `installer-mac/manifest_test.go:17` | unit |  | go |  |
+| TestManifestRejects | `installer-mac/manifest_test.go:24` | unit |  | go |  |
+| TestSelect | `installer-mac/manifest_test.go:49` | unit |  | go |  |
+| TestRecommendTiers | `installer-mac/plan_test.go:21` | unit |  | go |  |
+| TestRecommendSystemPieces | `installer-mac/plan_test.go:54` | unit |  | go |  |
+| TestFacts | `installer-mac/plan_test.go:75` | unit |  | go |  |
+| TestModelSettings | `installer-mac/plan_test.go:92` | unit | policy-engine D194 | go |  |
+| TestFlowToDone | `installer-mac/ui_test.go:45` | unit |  | go |  |
+| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:98` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:115` | unit |  | go |  |
 
 ### (none)
 
@@ -1442,8 +1465,8 @@ No tests.
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1252`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
-| policy-engine D194 | TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1080`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:481`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
+| policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:92`)<br>TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1080`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:481`) |
 | policy-engine D199 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
 | policy-engine D200 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1197`) |
 | policy-engine D201 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
@@ -1452,6 +1475,7 @@ No tests.
 | policy-engine D205 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D208 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D209 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
+| policy-engine D211 | TestContainerInstall (`installer/container_test.go:28`) |
 | policy-engine I57 | every_slash_shortcut_runs (`policy-engine/wallet/src/pipeline.rs:1515`) |
 | policy-engine I58 | an_unfunded_zkapi_still_gives_the_pipeline_a_proxy (`policy-engine/wallet/src/zkapi.rs:441`) |
 | set under chain preferences. | model settings show no Tor switch of their own (`extension/tests/menu.test.js:33`) |

@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decision: pipeline D88. Status: prototype on `MVP_harness_ingiration`.
+Decisions: pipeline D88, policy engine D211. Garuda for Linux installs the `wallet-mcp` launcher.
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 
@@ -45,6 +45,10 @@ The server sends the wallet two things with every plan: its agent's name, from M
 7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back) and an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89).
 8. The gate in its normal mode: names and amounts must be in the user's words; anything else is the one usual check.
 9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D90), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
+
+## Installed by Garuda (policy engine D211)
+
+Garuda installs `/usr/local/bin/wallet-mcp`, which runs `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp` (source: `policy-engine/scripts/wallet-mcp`). Start the wallet with `wallet --agent`, then register `wallet-mcp` as a stdio MCP server, for example `claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp`. Both find the socket at `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`.
 
 ## Trying it (Docker on macOS or Windows; Linux runs it natively)
 

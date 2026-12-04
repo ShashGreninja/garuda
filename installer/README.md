@@ -30,17 +30,27 @@ uv run python -m pipeline.injection.web_download    # the web and paste model (t
 installer/build-bundle.sh                           # makes installer/dist/garuda-RELEASE/ and its .tar
 ```
 
-The bundle holds `garuda`, `manifest.json` and our files: the policy engine, the wallet and its native host, cast, zkAPI, the pipeline and its package list, both injection models, and the headless browser. It is about 820 MB. On the other machine:
+The 1.1 GB bundle includes `garuda`, `manifest.json`, the policy engine, the wallet and its native host, `wallet-mcp`, cast and zkAPI. It also includes Python, the pipeline and its wheels, both injection models, and the headless browser. Unpack and run it on the target machine:
 
 ```sh
 tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 ```
 
-Garuda checks every bundled file against the manifest's SHA-256, the same way it checks a download. Python, the pipeline's packages, Ollama and its models, and the distribution's packages still come from the internet during the install.
+Garuda checks each bundled file against the manifest's SHA-256, as it does for a download. During the install, only Ollama, its models and the distribution's packages come from the internet.
 
-To build it you need podman (or `ENGINE=docker`), Go, uv, git and Foundry's cast. The build compiles the Rust binaries in an Ubuntu 22.04 container, so the bundle runs on glibc 2.35 and newer: Ubuntu 22.04, Debian 12, Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
+To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's stock cast against the publishers' checksums and checks the wheels against `uv.lock`. It compiles the Rust binaries in Ubuntu 22.04 and selects wheels for glibc 2.35. The bundle runs on glibc 2.35 and newer, including Ubuntu 22.04, Debian 12, and Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
 
 To host the same files later, run `build-bundle.sh --base-url https://...`. The manifest then downloads each of our files from that URL, so upload the bundle's files there.
+
+## Your own agent (MCP)
+
+Garuda installs `wallet-mcp`, the wallet's MCP server, for agents such as Claude Code, Codex or Antigravity. Start the wallet with `wallet --agent`, then register the server with your agent. With Claude Code:
+
+```sh
+claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp
+```
+
+`PIPELINE_MCP_WALLETS` tells the agent your wallets' names. The agent writes a script, and the wallet runs it as if you had typed the request. It goes through the same checks and the same approval card, which asks for your password. The first plan from an agent asks you in the wallet whether to allow it. See [MCP.md](../docs/pipeline/new/MCP.md) and [AGENT-INBOX.md](../docs/AGENT-INBOX.md).
 
 ## What it reads
 
@@ -118,4 +128,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D210. Its known limits are in INADEQUACIES 94, 95 and 98.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D211. Its known limits are in INADEQUACIES 94, 95 and 98.

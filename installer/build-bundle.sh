@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Builds Garuda's offline bundle (policy-engine D208): garuda, its manifest.json and our files in
 # one folder, plus a .tar of it to hand over. The person who gets it runs `sudo ./garuda` in the
-# unpacked folder; only Python, its packages, Ollama, its models and the distribution's packages
-# are downloaded during the install.
+# unpacked folder; only Ollama, its models and the distribution's packages are downloaded during
+# the install. Python, the pipeline's packages and Foundry's cast come from their official
+# releases here, checked against the SHA-256 each publishes, and go into the bundle.
 #
 #   installer/build-bundle.sh [--base-url URL]
 #
 # --base-url writes a manifest that downloads our files from URL instead (for when they're
 # hosted); the files to upload are the same.
 #
-# Needs: podman (or docker: ENGINE=docker), Go, uv, git, Foundry's cast, network. The Rust
+# Needs: podman (or docker: ENGINE=docker), Go, uv, git, network. The Rust
 # binaries are built in an Ubuntu 22.04 container, so they run on glibc 2.35 and newer (Ubuntu
 # 22.04+, Debian 12+, Fedora 36+). Both injection models must be downloaded first (they're
 # private; see SETUP.md):
@@ -20,8 +21,28 @@ set -euo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
 ENGINE=${ENGINE:-podman}
 CACHE=${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle}
-export PATH=$HOME/.local/go/bin:$HOME/.foundry/bin:$PATH
+export PATH=$HOME/.local/go/bin:$PATH
 step() { echo "== $(date +%T) $*"; }
+# Third-party releases, each checked against the SHA-256 its publisher lists.
+PY_BUILD=20261201 PY_VERSION=3.14.10
+PY=cpython-$PY_VERSION+$PY_BUILD-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$PY_BUILD
+FOUNDRY_VERSION=1.9.0
+FOUNDRY=foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz
+FOUNDRY_URL=https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION
+export PY_VERSION FOUNDRY_VERSION   # for bundle-manifest.py
+# fetch URL FILE SUMS_FILE: FILE into the cache, kept only if SUMS_FILE (from the same release)
+# lists its SHA-256.
+fetch() {
+  local want
+  want=$(curl -sSfL "$1/$3" | awk -v f="$2" '{n=$2; sub(/^[*.\/]+/, "", n)} n == f {print $1}')
+  [[ -n $want ]] || { echo "$2 is not in $1/$3" >&2; exit 1; }
+  if [[ ! -f $CACHE/$2 ]] || ! echo "$want  $CACHE/$2" | sha256sum -c --quiet 2>/dev/null; then
+    curl -sSfL -o "$CACHE/$2.part" "$1/$2"
+    echo "$want  $CACHE/$2.part" | sha256sum -c --quiet || { echo "$2: SHA-256 mismatch" >&2; exit 1; }
+    mv "$CACHE/$2.part" "$CACHE/$2"
+  fi
+}
 
 RELEASE=$(date +%Y%m%d)-$(git -C "$R" rev-parse --short HEAD)
 if [[ -n $(git -C "$R" status --porcelain -- policy-engine pipeline schemas installer pyproject.toml uv.lock) ]]; then
@@ -66,11 +87,12 @@ newest_glibc() { objdump -T "$1" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
 step core
 mkdir -p "$W/core"
 cp "$CACHE/rust/target/release/"{policy-engine,wallet} "$CACHE/rust/target-bridge/release/wallet-host" \
-   "$R/policy-engine/scripts/policy-engine.service" "$W/core/"
+   "$R/policy-engine/scripts/"{policy-engine.service,wallet-mcp} "$W/core/"
 tar czf "$OUT/core.tar.gz" -C "$W/core" .
 
-step cast
-mkdir -p "$W/cast" && cp "$(command -v cast)" "$W/cast/" && tar czf "$OUT/cast.tar.gz" -C "$W/cast" .
+step "cast, from Foundry $FOUNDRY_VERSION"
+fetch "$FOUNDRY_URL" "$FOUNDRY" "foundry_v${FOUNDRY_VERSION}_linux_amd64.sha256"
+mkdir -p "$W/cast" && tar xzf "$CACHE/$FOUNDRY" -C "$W/cast" cast && tar czf "$OUT/cast.tar.gz" -C "$W/cast" cast
 
 step zkapi
 z=$W/zkapi && mkdir -p "$z/bin" "$z/share/zkapi-clientd/proof-setup"
@@ -84,10 +106,22 @@ for b in "$W/core/"{policy-engine,wallet,wallet-host} "$z/bin/zkapi-walletd" "$W
   echo "   $(basename "$b") needs $(newest_glibc "$b")"
 done
 
-step "pipeline, from HEAD, and its locked packages (no PyTorch, D209)"
+step "Python $PY_VERSION"
+fetch "$PY_URL" "$PY" SHA256SUMS
+cp "$CACHE/$PY" "$OUT/python.tar.gz"
+
+step "pipeline, from HEAD, and its locked packages as wheels (no PyTorch, D209)"
 mkdir -p "$W/app" && git -C "$R" archive HEAD pipeline schemas pipeline-outputs pyproject.toml README.md | tar -x -C "$W/app"
 rm -rf "$W/app/pipeline/injection/models" && tar czf "$OUT/pipeline.tar.gz" -C "$W/app" .
-(cd "$R" && uv export -q --frozen --no-dev --no-emit-project --emit-index-url) > "$OUT/requirements.lock"
+mkdir -p "$W/wheels/wheels" "$W/py" && tar xzf "$CACHE/$PY" -C "$W/py"
+(cd "$R" && uv export -q --frozen --no-dev --no-emit-project --emit-index-url) > "$W/wheels/requirements.lock"
+# Wheels for glibc 2.35 (Ubuntu 22.04) and older, whatever the build machine has; each is checked
+# against the lock's hashes. pip takes each platform tag literally, so every level is listed.
+plats=(--platform manylinux2014_x86_64 --platform manylinux2010_x86_64 --platform manylinux1_x86_64)
+for v in $(seq 5 35); do plats+=(--platform "manylinux_2_${v}_x86_64"); done
+"$W/py/python/bin/python3" -m pip download -q --disable-pip-version-check --require-hashes --no-deps \
+  --only-binary=:all: "${plats[@]}" -d "$W/wheels/wheels" -r "$W/wheels/requirements.lock"
+tar czf "$OUT/wheels.tar.gz" -C "$W/wheels" .
 
 step "headless browser"
 (cd "$R" && PLAYWRIGHT_BROWSERS_PATH=$W/browsers uv run -q --no-sync python -m playwright install --only-shell chromium >/dev/null)

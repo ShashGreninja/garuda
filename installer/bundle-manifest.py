@@ -2,21 +2,20 @@
 
     python -I bundle-manifest.py BUNDLE_DIR RELEASE [--base-url URL]
 
-Our files (core, cast, zkAPI, the pipeline, its lock file, both injection models, the headless
-browser) must already be in BUNDLE_DIR. In the manifest each is its file name, read from beside
-the manifest at install time; with --base-url, each becomes BASE_URL/NAME instead, for when the
-same files are hosted. Third-party files (Python, Ollama) stay upstream's URLs, pinned to the
-SHA-256 their own release publishes. Every file is checked against its SHA-256 before use.
+The bundled files (core, cast, zkAPI, Python, the pipeline's wheels, the pipeline, both injection
+models, the headless browser) must already be in BUNDLE_DIR, and PY_VERSION and FOUNDRY_VERSION
+set (build-bundle.sh does both). In the manifest each is its file name, read from beside the
+manifest at install time; with --base-url, each becomes BASE_URL/NAME instead, for when the same
+files are hosted. Ollama stays upstream's URL, pinned to the SHA-256 its release publishes. Every
+file is checked against its SHA-256 before use.
 """
 import hashlib
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
 
-PY_BUILD = "20261201"
-PY = f"cpython-3.14.10+{PY_BUILD}-x86_64-unknown-linux-gnu-install_only.tar.gz"
-PY_BASE = f"https://github.com/astral-sh/python-build-standalone/releases/download/{PY_BUILD}/"
 OLLAMA_VERSION = "0.40.19"
 OLLAMA_BASE = f"https://github.com/ollama/ollama/releases/download/v{OLLAMA_VERSION}/"
 EXTENSION_ID = "efbnkdiacejkfegcmcagkbiaeofljflh"  # pinned by the key in extension/manifest.json
@@ -58,14 +57,15 @@ def main() -> None:
                      "{ echo \"the headless browser is missing system libraries:\"; echo \"$m\"; exit 1; }; done")
     comps = [
         c("core", "Garuda wallet: policy engine, wallet, native host", release, dest="/opt/garuda/core", **ours("core.tar.gz")),
-        c("cast", "Foundry cast", "1.9.0", dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
+        c("cast", "Foundry cast", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
         c("zkapi", "zkAPI client", "0.1.6", dest="/opt/garuda/zkapi", **ours("zkapi.tar.gz")),
-        c("python", "Python", "3.14.10", dest=P, size_mb=33,  # the archive holds python/
-          run=[f"{P}/python/bin/python3.14", "-m", "venv", f"{P}/venv"],
-          **upstream(PY_BASE + "SHA256SUMS", PY, PY_BASE)),
-        c("pydeps", "Pipeline packages", release,
-          run=[VPY, "-m", "pip", "install", "-q", "--require-hashes", "--no-deps", "-r", "{file}"],
-          **ours("requirements.lock")),
+        c("python", "Python", os.environ["PY_VERSION"], dest=P,  # the archive holds python/
+          run=[f"{P}/python/bin/python3.14", "-m", "venv", f"{P}/venv"], **ours("python.tar.gz")),
+        # The wheels and their lock; installed with no index, then removed.
+        c("pydeps", "Pipeline packages", release, dest=f"{P}/wheels",
+          run=["/bin/sh", "-c", f"{VPY} -m pip install -q --disable-pip-version-check --no-index "
+               "--find-links {dest}/wheels --require-hashes --no-deps -r {dest}/requirements.lock && rm -rf {dest}"],
+          **ours("wheels.tar.gz")),
         c("pipeline", "Pipeline", release, dest=f"{P}/app",
           run=["/bin/sh", "-c", f"echo {{dest}} > {P}/venv/lib/python3.14/site-packages/ef_pipeline.pth"],
           **ours("pipeline.tar.gz")),

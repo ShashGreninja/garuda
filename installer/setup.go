@@ -99,6 +99,7 @@ func (in *Installer) engine() error {
 	for _, c := range [][3]string{
 		{castDir + "/cast", binDir + "/cast", "755"},
 		{coreDir + "/policy-engine", binDir + "/policy-engine", "755"},
+		{coreDir + "/wallet-mcp", binDir + "/wallet-mcp", "755"},
 		{coreDir + "/policy-engine.service", unitPath, "644"},
 	} {
 		mode, _ := strconv.ParseUint(c[2], 8, 32)
@@ -469,7 +470,7 @@ func Uninstall() error {
 	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		_ = run("systemctl", "disable", "--now", "policy-engine.service")
 	}
-	paths := []string{unitPath, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/cast"}
+	paths := []string{unitPath, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/wallet-mcp", binDir + "/cast"}
 	for _, b := range zkapiLinks {
 		paths = append(paths, binDir+"/"+b)
 	}

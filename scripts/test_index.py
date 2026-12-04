@@ -197,7 +197,8 @@ def solidity_tests() -> list[dict]:
 
 def go_tests() -> list[dict]:
     out = []
-    for f in sorted(ROOT.glob("installer-mac/**/*_test.go")):
+    files = [p for directory in ("installer", "installer-mac") for p in (ROOT / directory).rglob("*_test.go")]
+    for f in sorted(files):
         rel, text = f.relative_to(ROOT).as_posix(), f.read_text(errors="replace")
         lines = text.splitlines()
         for i, ln in enumerate(lines):
@@ -218,19 +219,6 @@ def js_tests() -> list[dict]:
             if m:
                 out.append(test("js", rel, i + 1, m.group(2), header(text, "tier"), regs_in(comment_block(lines, i)),
                                 header(text, "blocks"), needs=["node"]))
-    return out
-
-
-def go_tests() -> list[dict]:
-    out = []
-    for f in sorted(ROOT.glob("installer/**/*_test.go")):
-        rel, text = f.relative_to(ROOT).as_posix(), f.read_text(errors="replace")
-        lines = text.splitlines()
-        for i, ln in enumerate(lines):
-            m = re.match(r"func\s+(Test\w*)\s*\(\s*\w+\s+\*testing\.T\s*\)", ln)
-            if m:
-                out.append(test("go", rel, i + 1, m.group(1), header(text, "tier"), regs_in(comment_block(lines, i)),
-                                header(text, "blocks"), needs=["go"]))
     return out
 
 

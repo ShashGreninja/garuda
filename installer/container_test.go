@@ -24,6 +24,7 @@ import (
 // only inside a throwaway container: installer/container-test.sh runs it on Debian and Fedora.
 // The distro's package manager installs acl for real (getfacl checks the ACL with it).
 // Not covered: systemd (containers have none) and a real Ollama pull.
+// regression: policy-engine D211
 func TestContainerInstall(t *testing.T) {
 	if os.Getenv("GARUDA_CONTAINER") != "1" || os.Geteuid() != 0 {
 		t.Skip("changes the system: run installer/container-test.sh")
@@ -55,6 +56,7 @@ esac
 		entry{name: "policy-engine", body: engineFake, mode: 0o755},
 		entry{name: "wallet", body: "#!/bin/sh\n[ \"$1\" = add-wallet ] && echo \"$(id -u) $*\" >> /tmp/add-wallet.calls\necho wallet ran\n", mode: 0o755},
 		entry{name: "wallet-host", body: "#!/bin/sh\n", mode: 0o755},
+		entry{name: "wallet-mcp", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "policy-engine.service", body: "[Service]\n", mode: 0o644})
 	// cast as the wallet step calls it: `wallet new DIR NAME -p`, `wallet import NAME -i -k DIR`.
 	castFake := `#!/bin/sh
@@ -242,6 +244,11 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Errorf("%s: mode %o", envPath, st.Mode&0o777)
 	}
 
+	// wallet-mcp: a plain launcher any agent of alice's can start.
+	if st := stat(t, binDir+"/wallet-mcp"); st.Mode&0o7777 != 0o755 || st.Uid != 0 {
+		t.Errorf("wallet-mcp: mode %o uid %d", st.Mode&0o7777, st.Uid)
+	}
+
 	// wallet: setgid pe-clients, and only alice may run it.
 	g, _ := user.LookupGroup(clientsGroup)
 	for _, b := range []string{"wallet", "wallet-host"} {
@@ -317,7 +324,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	if err := Uninstall(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{binDir + "/wallet", binDir + "/policy-engine", binDir + "/cast", binDir + "/zkapi-clientd", binDir + "/zkapi-walletd", unitPath, host, InstallRoot, pipelineRoot} {
+	for _, p := range []string{binDir + "/wallet", binDir + "/policy-engine", binDir + "/wallet-mcp", binDir + "/cast", binDir + "/zkapi-clientd", binDir + "/zkapi-walletd", unitPath, host, InstallRoot, pipelineRoot} {
 		if _, err := os.Lstat(p); err == nil {
 			t.Errorf("%s is still there", p)
 		}
