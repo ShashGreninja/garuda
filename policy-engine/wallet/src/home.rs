@@ -247,7 +247,10 @@ pub fn getting_started(
         });
     }
     let net = r["network"].as_str().unwrap_or("?");
-    out.push((true, format!("Network: {net} (`use <network>` to switch)")));
+    out.push((
+        true,
+        format!("Network: {net} (use /network <name> to switch)"),
+    ));
     out
 }
 
@@ -346,7 +349,7 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
     let [recent, mandates] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(lists);
     let [t1, t2, t3] = Layout::horizontal([Constraint::Fill(1); 3]).areas(tiles);
-    let no_reads = || vec![dim("Type `allow reads` to see this.")];
+    let no_reads = || vec![dim("Use /allow reads to see this.")];
 
     let balance = match (h.payer, h.balance) {
         (None, _) => vec![dim("No wallet yet: add wallet <name>")],

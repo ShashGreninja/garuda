@@ -159,7 +159,7 @@ Test ETH: see the faucets in the [eth-clients/sepolia README](https://github.com
 
 | Mode | Who can reach the engine | Where the pipeline runs from | Use it when |
 |---|---|---|---|
-| `dev` | You and anything you run (your login joins `pe-clients`). Reads wait for `allow reads`. | This checkout's `.venv` | You work on the code |
+| `dev` | You and anything you run (your login joins `pe-clients`). Reads wait for `/allow reads`. | This checkout's `.venv` | You work on the code |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline` | You want the stronger separation |
 
 ### Install
@@ -210,7 +210,7 @@ EOF
 sudo systemctl restart policy-engine
 ```
 
-`POLICY_NETWORK` is one of `sepolia`, `ephemery`, `hoodi` or `anvil`. A network you pick later in the wallet (`network hoodi`) wins over this file, including after a restart. Never commit an RPC URL that holds an API key.
+`POLICY_NETWORK` is one of `sepolia`, `ephemery`, `hoodi` or `anvil`. A network you pick later in the wallet (`/network hoodi`) wins over this file, including after a restart. Never commit an RPC URL that holds an API key.
 
 ### Add a wallet
 
@@ -247,7 +247,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Open Preferences with F6. The planner (P-LLM) defaults to OpenRouter with `meta-llama/llama-3.3-70b-instruct`, and the extractor (Q-LLM) defaults to Ollama with `qwen2.5:7b-instruct` for reading files and pages locally. Enter your OpenRouter key in the planner's API key row to save and use these choices. If `OPENROUTER_API_KEY` is already set, press Enter on the Planner Provider row to save the choices. You can change either provider. The wallet saves model choices in `~/.config/wallet/models.json` and a key entered in Preferences in `~/.config/wallet/openrouter.key` (both mode `0600`).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type `allow reads` once so questions like "how much did I spend" work. `help` lists everything.
+Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type `/allow reads` once so questions like "how much did I spend" work. `/help` lists everything.
 
 ## 7. Where things live
 
@@ -279,7 +279,7 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 | `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
 | Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
-| `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `allow reads` in the wallet |
+| `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `/allow reads` in the wallet |
 | `this kernel has no Landlock` | `setgid` mode needs Landlock | Use a newer kernel, or `--mode dev` |
 | The wallet refuses to start the pipeline in `setgid` mode (ownership) | Something under `/opt/ef-pipeline` isn't root-owned | `sudo policy-engine/scripts/setup-engine-user.sh` |
 | `missing .../target/release/...` from the setup script | Not built | `(cd policy-engine && cargo build --release)` |

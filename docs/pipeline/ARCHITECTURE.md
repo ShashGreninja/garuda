@@ -17,6 +17,8 @@ Rate asset symbols are grounded in user messages. The gate also checks named USD
 
 The planner receives a code-written summary of rate and payment asset support. When wallet result notes match the released requests in order, the pipeline pairs rate symbols with coarse outcome codes for follow-ups; quote values and engine messages stay out of model context (D76).
 
+The terminal wallet sends `clear` to drop the graph's conversation memory, earlier grounding text, result notes, and inline sources. Explicit attachments survive that command. `detach` removes their handles, and new attachments get fresh handles (D118).
+
 ## Docs in this folder
 
 | File | What |

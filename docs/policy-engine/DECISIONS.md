@@ -1349,3 +1349,10 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer`, which isn't merge
 Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; it was D186 on its branch, which MVP's USDT entry also used.
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
+
+### D197. Validate and document the terminal wallet commands (`MVP-tux-commands`) (2026-12-04)
+
+- **Routing:** `/balance` submits the wallet-only status read directly. D138 still rejects explicit `/status <sections>`, the old weekly-cap command, and the other retired forms. Help topics, autocomplete and usage errors draw from the same list of command examples.
+- **Validation:** the wallet checks each funding and withdrawal argument before sending an intent. The documented bare `/withdraw` still selects all and requires approval. Invalid or ambiguous history, export and activity filters return usage guidance. The export grammar keeps format words separate from filter values.
+- **Display:** payment requests use the daemon's amount and asset, with the legacy ETH amount as a fallback. Bare `/panel` toggles the side panel. Debug changes only for the documented forms. Command hints include the leading slash.
+- **Session controls:** `/clear` clears the visible chat and the pipeline's conversation memory, as specified in D125. `/detach` and Ctrl+D remove attachment handles from the wallet and the pipeline. Engine records remain available. Both operations use the local messages in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md) and pipeline D118.

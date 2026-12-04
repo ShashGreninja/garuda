@@ -555,7 +555,7 @@ pub fn on_ephemery(net: &Network) -> Result<(), Stop> {
     Err(Stop {
         code: "unsupported",
         message: format!(
-            "chain activity comes from the Ephemery indexer; the active network is {}. Switch with `network ephemery`",
+            "Chain activity uses the Ephemery indexer. The active network is {}. Use /network ephemery to switch.",
             net.name
         ),
         data: json!({"intent": "activity"}),

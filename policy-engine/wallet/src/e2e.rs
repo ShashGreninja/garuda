@@ -679,6 +679,44 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
     let model = FakeModel::start();
     let mut w = start_wallet(&chain, Some(&model));
 
+    // D197: fixed commands still go straight to the daemon with a model configured.
+    crate::tests::type_in(&mut w.app, "/balance");
+    w.settled("the slash balance");
+    assert!(crate::tests::logged(&w.app, Who::Table, "Wallets"));
+    assert_eq!(model.calls(), 0);
+
+    for typed in [
+        "/withdraw banana",
+        "/history tomorrow",
+        "/export nonsense",
+        "/activity last banana",
+    ] {
+        crate::tests::type_in(&mut w.app, typed);
+        assert!(w.app.log.last().unwrap().1.starts_with("Use "), "{typed}");
+        assert!(
+            w.app.pending.is_empty() && w.engine_prompt().is_none(),
+            "{typed}"
+        );
+    }
+    assert_eq!(model.calls(), 0);
+
+    let mut seed = Seeder::connect(&chain.socket, Value::Null);
+    for (amount, asset) in [("0.5", "ETH"), ("20", "USDT"), ("1.000001", "USDC")] {
+        seed.submit(
+            json!({"intent": "request", "wallet": "savings", "counterparty": "alice",
+                          "amount": amount, "asset": asset}),
+        );
+    }
+    crate::tests::type_in(&mut w.app, "/requests");
+    w.settled("the payment request list");
+    for amount in ["0.5 ETH", "20 USDT", "1.000001 USDC"] {
+        assert!(crate::tests::logged(
+            &w.app,
+            Who::Wallet,
+            &format!("{amount} into savings")
+        ));
+    }
+
     // 1. "send 0.01 eth to alice": the Planner's plan becomes one card; the user approves it
     //    with the keystore password and the payment is mined.
     let alice = wei(&chain.url, ALICE);
@@ -742,6 +780,15 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
         "{:#?}",
         w.app.log
     );
+
+    crate::tests::type_in(&mut w.app, "/clear");
+    assert!(w.app.log.is_empty());
+    model.plan(r#"status(sections=["wallets"])"#);
+    w.say("which wallets are saved after clearing the conversation?");
+    w.settled("the first answer after /clear");
+    let latest = model.seen.lock().unwrap().last().unwrap().to_lowercase();
+    assert!(latest.contains("which wallets are saved after clearing"));
+    assert!(!latest.contains("what's in my wallets"));
 
     // The model never saw the address the user typed.
     let seen = model.seen.lock().unwrap().join("\n").to_lowercase();

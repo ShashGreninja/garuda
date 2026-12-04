@@ -206,203 +206,322 @@ pub type Topic = (
 pub const TOPICS: &[Topic] = &[
     (
         "pay",
-        "send, request, several at once",
+        "send or request payments",
         &[
-            ("pay vinay 0.01 [tag rent]", "one payment"),
+            ("/pay vinay 0.01 [tag rent]", "send ETH"),
+            ("/pay vinay 0.01 and rahul 0.02", "send to several payees"),
+            ("/pay alice.eth 0.01", "send to an ENS name on Sepolia"),
             (
-                "pay vinay 0.01 and rahul 0.02",
-                "several (you pick the batching mode)",
-            ),
-            ("pay alice.eth 0.01", "to an ENS name (Sepolia)"),
-            (
-                "pay kabir 20 usdt [tag food]",
-                "in USDC or USDT (Sepolia, anvil); gas is ETH",
+                "/pay kabir 20 usdt [tag food]",
+                "send USDC or USDT on Sepolia or Anvil",
             ),
             (
-                "request 0.5 from alice [into savings]",
-                "ask someone to pay you, into which wallet",
+                "/request 0.5 from alice [into savings]",
+                "create a payment request",
             ),
-            ("request 20 usdt from alice", "in USDC or USDT"),
+            ("/request 20 usdt from alice", "request USDC or USDT"),
+            ("/requests", "list payment requests"),
+            ("/mark request 3 paid", "mark an open request as paid"),
+            ("/cancel request 3", "cancel an open request"),
             (
-                "requests",
-                "your requests; mark request 3 paid, cancel request 3",
-            ),
-            (
-                "add payee rahul 0x… tx cap 5 eth 500 usdc 500 usdt; pay rahul 2",
-                "several steps, in order (; or then)",
+                "/add payee rahul 0x… tx cap 5 eth 500 usdc 500 usdt; pay rahul 2",
+                "run dependent steps with ; or then",
             ),
         ],
     ),
     (
         "recurring",
-        "repeating payments and mandates",
+        "schedules, mandates and deposits",
         &[
             (
-                "recurring every week pay vinay 0.01 4 times",
-                "a schedule (you pick how it is paid)",
+                "/recurring every week pay vinay 0.01 4 times",
+                "create a schedule",
             ),
             (
-                "… [start 2026-12-01] [from savings]",
-                "when it starts, which wallet",
+                "/recurring every 3 days pay vinay 0.01 4 times [start 2026-12-01] [from savings]",
+                "set the start date and paying wallet",
             ),
             (
-                "… by deposit [deposit 4] [align 3] [skip missed]",
-                "the engine pays from a deposit: runs it holds, days to align, skip missed runs",
+                "/recurring every week pay vinay 0.01 4 times by deposit [deposit 4] [align 3] [skip missed]",
+                "pay from a deposit, with optional reserve and timing settings",
             ),
-            ("mandates", "your schedules"),
-            ("pause | resume | cancel mandate 3", "change one"),
+            ("/mandates", "list schedules and their IDs"),
+            ("/pause mandate 3", "pause a schedule"),
+            ("/resume mandate 3", "resume a schedule"),
+            ("/cancel mandate 3", "cancel a schedule"),
             (
-                "fund deposit 0.1 [gas 0.01] / fund gas 0.01",
-                "top up a deposit, its gas, or both",
+                "/fund deposit 0.1 [gas 0.01] [from savings]",
+                "top up a deposit and optionally its gas",
             ),
-            ("withdraw [0.1|all] [and gas]", "take a deposit back"),
+            ("/fund gas 0.01 [from savings]", "top up the executor's gas"),
+            (
+                "/withdraw [0.1|all] [and gas] [from savings]",
+                "withdraw from a deposit; the default amount is all",
+            ),
         ],
     ),
     (
         "contacts",
-        "payees, caps and tags",
+        "contacts, spending caps and tags",
         &[
             (
-                "add payee vinay 0x… [weekly cap 0.5 eth 500 usdc 500 usdt]",
-                "save a payee (a cap is set in ETH, USDC and USDT together)",
+                "/contacts [--all|-a|--a]",
+                "list contacts, with an option to include retired ones",
             ),
-            ("set vinay tx cap 0.1", "change a cap (none removes it)"),
-            ("remove payee vinay", "forget a payee"),
-            ("add tag rent / remove tag rent", "manage tags"),
-            ("link rahul to rent / unlink rahul", "a payee's usual tag"),
+            ("/caps", "show spending caps and the amount left this week"),
+            ("/tags", "list tags and their usage"),
+            (
+                "/add payee vinay 0x… [weekly cap 0.5 eth 500 usdc 500 usdt]",
+                "save a payee with optional caps",
+            ),
+            (
+                "/set vinay tx cap 0.1 eth 100 usdc 100 usdt",
+                "set per-payment caps in all three assets",
+            ),
+            (
+                "/set vinay tx cap none",
+                "remove the per-payment caps in all three assets",
+            ),
+            ("/remove payee vinay", "retire a payee"),
+            ("/add tag rent", "create a tag"),
+            ("/remove tag rent", "remove a tag"),
+            ("/link rahul to rent", "set a payee's default tag"),
+            ("/unlink rahul", "remove a payee's default tag"),
         ],
     ),
     (
         "history",
-        "payments, spending, stuck transactions",
+        "payments, spending and transaction controls",
         &[
             (
-                "history [7d|2026-06] [tag rent] [to vinay]",
-                "past payments",
+                "/history [5] [7d|2026-06|2026-06-01] [tag rent] [to vinay]",
+                "show past payments",
             ),
-            ("how much did I spend this week", "a total"),
-            ("tx 0x…", "one payment in full"),
+            ("/how much did I spend this week", "show total ETH spending"),
+            ("/tx 0x…", "show one payment and its receipt"),
             (
-                "export history [7d] [tag rent] [csv|json]",
-                "save payments to a file in ~/wallet-exports",
+                "/export [history] [5] [7d] [tag rent] [to vinay] [csv|json]",
+                "save history to ~/wallet-exports",
             ),
             (
-                "activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]",
-                "transfers the chain indexer saw (Ephemery), received ones too",
+                "/activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]",
+                "show transfers seen by the Ephemery indexer",
             ),
-            ("pending / clear pending", "payments not mined yet"),
-            ("speed up 0x… / cancel 0x…", "a stuck payment"),
+            ("/incoming [last 20]", "show incoming activity on Ephemery"),
+            ("/inbound [last 20]", "alias for /incoming"),
+            ("/pending", "show payments still pending"),
+            ("/clear pending", "reconcile pending records with the chain"),
+            ("/speed up 0x…", "speed up a stuck payment"),
+            ("/cancel 0x…", "cancel a stuck payment"),
+        ],
+    ),
+    (
+        "status",
+        "balances and wallet status",
+        &[
+            ("/balance", "show balances for the saved wallets"),
+            (
+                "/status",
+                "show wallet, contacts, settings and payment status",
+            ),
+            (
+                "/chart",
+                "show spending charts when pipeline reads are enabled",
+            ),
+            ("/charts", "alias for /chart"),
         ],
     ),
     (
         "settings",
-        "wallets, network, passwords",
+        "wallets, network and preferences",
         &[
             (
-                "add wallet savings [~/.foundry/keystores/savings]",
-                "add a wallet",
+                "/add wallet savings [~/.foundry/keystores/savings]",
+                "add a Foundry keystore wallet",
             ),
-            ("network sepolia|ephemery|hoodi|anvil", "switch network"),
-            ("use wallet travel", "default wallet, this session"),
-            ("prefs or F6", "every preference in one card"),
-            ("rpcs / rpc add <network> <name> <url>", "RPC providers"),
+            ("/wallet", "pick the default wallet for this session"),
             (
-                "rpc use <name> / rpc remove <name>",
-                "route the network through a provider, or delete one",
-            ),
-            ("calibrate", "measure this network's gas again"),
-            ("batch mode B|ask", "saved batching mode (policy password)"),
-            (
-                "recurring method 7702|batch_payer|ask",
-                "saved recurring method (policy password)",
-            ),
-            ("set password", "change the policy password"),
-            ("allow reads / deny reads", "let the pipeline read balances"),
-            (
-                "watchdog on|off",
-                "ask about stuck payments (off still reports them)",
+                "/use wallet [travel]",
+                "pick the default wallet or select it by name",
             ),
             (
-                "tor chain on|off",
-                "chain traffic (RPC, indexer) through Tor (off: policy password)",
+                "/network sepolia|ephemery|hoodi|anvil",
+                "switch between pinned networks",
+            ),
+            ("/rpcs", "list RPC providers"),
+            ("/rpc add <network> <name> <url>", "add an RPC provider"),
+            (
+                "/rpc use <name>",
+                "use an RPC provider on the active network",
             ),
             (
-                "speedup limit economy|normal|express",
-                "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
+                "/rpc remove <name>",
+                "remove an RPC provider on the active network",
+            ),
+            (
+                "/calibrate",
+                "measure gas on a local fork of the active network",
+            ),
+            (
+                "/batch mode A|B|B.1|B.2|ask",
+                "set the default batching mode",
+            ),
+            (
+                "/recurring method 7702|batch_payer|ask",
+                "set the default recurring method",
+            ),
+            ("/set password", "change the policy password"),
+            (
+                "/allow reads",
+                "enable pipeline reads with the policy password",
+            ),
+            ("/deny reads", "disable pipeline reads"),
+            ("/watchdog on|off", "turn stuck-payment prompts on or off"),
+            (
+                "/tor chain on|off",
+                "route RPC and indexer traffic through Tor",
+            ),
+            (
+                "/speedup limit economy|normal|express",
+                "cap fee increases at 2x, 4x or 8x",
+            ),
+            (
+                "/unflag",
+                "clear a flagged session with the policy password",
             ),
         ],
     ),
     (
         "files",
-        "attachments",
+        "attachments and document checks",
         &[
             (
-                "Ctrl+O or attach ~/invoice.pdf",
-                "the pipeline checks and reads it; a payment it names stores it",
+                "/attach ~/invoice.pdf",
+                "check and attach a file once the document classifier is installed (Ctrl+O)",
             ),
-            ("Ctrl+D or detach", "forget the attached files"),
+            ("/detach", "drop all attachments (Ctrl+D)"),
             (
-                "safety easy|medium|hard",
-                "how strict the document checks are",
+                "/safety easy|medium|hard",
+                "set the checks for files attached next",
             ),
         ],
     ),
     (
         "models",
-        "the pipeline's models, guided setup",
+        "model preferences and guided setup",
         &[
             (
-                "prefs or F6",
-                "Planner and Extractor: provider, model, API key, URL",
+                "/prefs",
+                "open Preferences, including Planner and Extractor settings (F6)",
             ),
-            ("onboard", "guided setup"),
+            ("/preferences", "alias for /prefs"),
+            ("/settings", "alias for /prefs"),
+            ("/onboard", "start guided setup"),
+            ("/onboard stop", "leave guided setup"),
+        ],
+    ),
+    (
+        "agent",
+        "agent access and session logs",
+        &[
+            ("/agent", "show which agents are allowed (requires --agent)"),
+            ("/agent log", "show agent requests from this session"),
+            ("/agent revoke <name|key|all>", "revoke agent access"),
+            ("/agent off", "pause incoming agent requests"),
+            ("/agent on", "resume incoming agent requests"),
+        ],
+    ),
+    (
+        "interface",
+        "screens, panel and keyboard shortcuts",
+        &[
+            ("/home", "open the Home screen (F1)"),
+            ("/chat", "open the conversation"),
+            (
+                "/panel [on|off|card|history]",
+                "toggle the side panel or select a view",
+            ),
+            (
+                "/clear",
+                "clear the chat and the model's conversation memory",
+            ),
+            (
+                "/mouse on|off",
+                "enable wallet mouse controls or use terminal selection",
+            ),
+            ("/debug [on|off]", "toggle or set JSON and SQL diagnostics"),
+            ("/help [topic]", "list command topics or show one topic"),
+            ("/?", "alias for /help"),
+            ("/quit", "exit the wallet"),
         ],
     ),
 ];
 
-/// The `help` text: the topics, or one topic's commands, as a table.
+/// The same usage rows drive /help, completion and invalid-command feedback.
+pub fn complete(typed: &str) -> Vec<(&'static str, &'static str)> {
+    let typed = typed.to_ascii_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    TOPICS
+        .iter()
+        .flat_map(|(_, _, rows)| rows.iter().copied())
+        .filter_map(|(usage, _)| {
+            let name = usage.split_ascii_whitespace().next()?;
+            (name.starts_with(&typed) && seen.insert(name)).then_some((name, usage))
+        })
+        .collect()
+}
+
+pub fn command_error(text: &str) -> String {
+    let name = text.split_whitespace().next().unwrap_or(text);
+    let usages: Vec<&str> = TOPICS
+        .iter()
+        .flat_map(|(_, _, rows)| rows.iter().map(|(usage, _)| *usage))
+        .filter(|usage| {
+            usage
+                .split_ascii_whitespace()
+                .next()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+        .collect();
+    if usages.is_empty() {
+        format!("Unknown command {name}. Use /help to see the available commands.")
+    } else {
+        format!("Use {}.", usages.join(" or "))
+    }
+}
+
 pub fn help(topic: Option<&str>) -> String {
     let table = |title: &str, header: &[&str], rows: Vec<Vec<String>>| {
         crate::table::table(title, header, rows).unwrap_or_default()
     };
-    match topic.and_then(|t| TOPICS.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(t))) {
-        Some((name, _, cmds)) => table(
+    if let Some((name, _, cmds)) = topic.and_then(|t| {
+        TOPICS
+            .iter()
+            .find(|(name, _, _)| name.eq_ignore_ascii_case(t))
+    }) {
+        return table(
             &format!("Help: {name}"),
             &["Type", "To"],
             cmds.iter()
-                .map(|(c, w)| {
-                    let command = if c.starts_with("Ctrl+O") {
-                        c.replace("attach ", "/attach ")
-                    } else if c.starts_with("Ctrl+D") {
-                        c.replace("detach", "/detach")
-                    } else if c.starts_with('…') {
-                        c.to_string()
-                    } else {
-                        format!("/{}", c.replace(" / ", " /"))
-                    };
-                    vec![command, w.to_string()]
-                })
+                .map(|(command, meaning)| vec![command.to_string(), meaning.to_string()])
                 .collect(),
-        ),
-        None => {
-            let mut t = table(
-                "Help",
-                &["Topic", "Covers", "For example"],
-                (TOPICS.iter())
-                    .map(|(n, what, cmds)| {
-                        let example = if *n == "files" {
-                            cmds[0].0.replace("attach ", "/attach ")
-                        } else {
-                            format!("/{}", cmds[0].0)
-                        };
-                        vec![n.to_string(), what.to_string(), example]
-                    })
-                    .collect(),
-            );
-            t += "\n\n/help <topic> lists its commands · / lists the quick ones · ? lists the keys";
-            t
-        }
+        );
     }
+    let mut text = table(
+        "Help",
+        &["Topic", "Covers", "Open with"],
+        TOPICS
+            .iter()
+            .map(|(name, what, _)| {
+                vec![name.to_string(), what.to_string(), format!("/help {name}")]
+            })
+            .collect(),
+    );
+    if let Some(topic) = topic {
+        text = format!("Unknown help topic {topic:?}.\n\n{text}");
+    }
+    text += "\n\nType / for command suggestions or ? for keyboard shortcuts.";
+    text
 }
 
 /// Commands handled here even when a model is set, so no model output can turn on reads,
@@ -446,23 +565,8 @@ pub fn is_command(text: &str) -> bool {
             | ["recent" | "context"]
             | ["responses", ..]
             | ["onboard", ..]
-    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if activity_words(rest))
+    ) || matches!(w.as_slice(), ["activity" | "incoming" | "inbound", rest @ ..] if matches!(activity(rest, None), Reply::Submit(_)))
         || lower.starts_with('{')
-}
-
-/// Every word is one [`activity`] reads. Anything else ("incoming payments this week") is a
-/// question for the model, which would otherwise lose the words the mock drops.
-fn activity_words(w: &[&str]) -> bool {
-    let mut i = 0;
-    while i < w.len() {
-        i += match (w[i], w.get(i + 1)) {
-            ("in" | "out" | "new" | "unsynced" | "missing", _) => 1,
-            ("wallet" | "with" | "from" | "since", Some(_)) => 2,
-            ("last", Some(n)) if n.parse::<u32>().is_ok() => 2,
-            _ => return false,
-        };
-    }
-    true
 }
 
 pub fn interpret(text: &str, default_payer: Option<&str>) -> Reply {
@@ -529,14 +633,13 @@ fn alone(p: &str) -> Reply {
 /// A leading slash asks the local parser to handle an explicit command.
 pub fn slash(text: &str, default_payer: Option<&str>) -> Option<Reply> {
     let command = text.strip_prefix('/')?;
-    let reply = interpret(command, default_payer);
-    if is_command(command) {
-        return Some(reply);
+    if command.trim().is_empty() {
+        return Some(Reply::Table(help(None)));
     }
-    match &reply {
+    let reply = interpret(command, default_payer);
+    match reply {
         Reply::Unknown => None,
-        Reply::Chat(message) if message == "I didn't get that. Try /help." => None,
-        _ => Some(reply),
+        reply => Some(reply),
     }
 }
 
@@ -557,6 +660,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
     match w.as_slice() {
         [] => Reply::Chat(String::new()),
         ["status"] => Reply::Submit(json!({"intent": "status"})),
+        ["balance"] => Reply::Submit(json!({"intent": "status", "sections": ["wallets"]})),
         ["status", sections @ ..] => {
             Reply::Submit(json!({"intent": "status", "sections": sections}))
         }
@@ -695,10 +799,10 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ] => recurring(every, rest, default_payer),
         [verb @ ("pause" | "resume" | "cancel"), "mandate", id, ..] => {
             let Some(payer) = after(&w, &["from"]).or(default_payer) else {
-                return Reply::Chat("From which wallet? Say: pause mandate 3 from savings".into());
+                return Reply::Chat("Which wallet? Try /pause mandate 3 from savings.".into());
             };
             let Ok(id) = id.trim_start_matches('#').parse::<u64>() else {
-                return Reply::Chat("Which mandate? Its number, from `mandates`.".into());
+                return Reply::Chat("Which mandate? Use /mandates to find its number.".into());
             };
             let mut r = json!({"intent": "mandate", "payer": payer, "action": verb,
                                "mandates": [format!("#{id}")]});
@@ -707,35 +811,14 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             }
             Reply::Submit(r)
         }
-        ["fund", ..] | ["withdraw", ..] | ["rotate", "executor", ..] => {
-            let Some(payer) = after(&w, &["from"]).or(default_payer) else {
-                return Reply::Chat("From which wallet? Say: fund deposit 0.1 from savings".into());
-            };
-            let amount = |k: &str| after(&w, &[k]).filter(|t| is_amount(t));
-            let mut r = json!({"intent": "deposit", "payer": payer});
-            match w[0] {
-                "fund" => {
-                    let (deposit, gas) = (amount("deposit"), amount("gas"));
-                    if deposit.is_none() && gas.is_none() {
-                        return Reply::Chat("How much? Say: fund deposit 0.1 gas 0.01".into());
-                    }
-                    r["action"] = json!("fund");
-                    if let Some(d) = deposit {
-                        r["deposit"] = json!(d);
-                    }
-                    if let Some(g) = gas {
-                        r["gas"] = json!(g);
-                    }
-                }
-                "withdraw" => {
-                    r["action"] = json!("withdraw");
-                    r["amount"] = json!(w.get(1).filter(|t| is_amount(t)).unwrap_or(&"all"));
-                    r["sweep_gas"] = json!(w.contains(&"gas"));
-                }
-                _ => r["action"] = json!("rotate"),
+        ["fund", rest @ ..] => fund(rest, default_payer),
+        ["withdraw", rest @ ..] => withdraw(rest, default_payer),
+        ["rotate", "executor", ..] => match after(&w, &["from"]).or(default_payer) {
+            Some(payer) => {
+                Reply::Submit(json!({"intent": "deposit", "action": "rotate", "payer": payer}))
             }
-            Reply::Submit(r)
-        }
+            None => Reply::Chat("From which wallet? Say: /rotate executor from savings".into()),
+        },
         // The active network is filled in when it is sent (`stamp`): only it can be calibrated.
         ["calibrate"] => Reply::Submit(json!({"intent": "network", "action": "calibrate"})),
         ["network", n] => {
@@ -747,13 +830,15 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             json!({"intent": "network", "action": "add_rpc", "network": network,
                                  "rpc": name.join(" "), "url": orig[orig.len() - 1]}),
         ),
-        ["rpc", "add", ..] => Reply::Chat("Say: rpc add <network> <name> <url>".into()),
+        ["rpc", "add", ..] => Reply::Chat("Use /rpc add <network> <name> <url>.".into()),
         ["rpc", verb @ ("use" | "remove"), name @ ..] if !name.is_empty() => {
             // On the active network, filled in when it is sent (`stamp`).
             let action = if *verb == "use" { "use" } else { "remove_rpc" };
             Reply::Submit(json!({"intent": "network", "action": action, "rpc": name.join(" ")}))
         }
-        ["rpc", ..] => Reply::Chat("Say: rpc use <name> (see rpcs)".into()),
+        ["rpc", ..] => Reply::Chat(
+            "Use /rpc use <name> or /rpc remove <name>. Run /rpcs to see the providers.".into(),
+        ),
         ["revoke", "mandates", ..] => match after(&w, &["from"]).or(default_payer) {
             Some(p) => Reply::Submit(json!({"intent": "mandate", "payer": p, "action": "revoke"})),
             None => Reply::Chat("From which wallet? Say: revoke mandates from savings".into()),
@@ -771,12 +856,9 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["tx", _] => Reply::Query(Query::Tx {
             hash: orig[1].to_string(),
         }),
-        ["history", rest @ ..] => history(rest),
+        ["history", rest @ ..] => log_query(rest, false),
         // Saved to a file by the wallet (`export.rs`), never by a model: the engine writes the CSV.
-        ["export", "history", rest @ ..] => export(rest),
-        ["export", ..] => {
-            Reply::Chat("Say: export history [7d|2026-06] [tag rent] [to vinay] [csv|json]".into())
-        }
+        ["export", "history", rest @ ..] | ["export", rest @ ..] => log_query(rest, true),
         ["activity", rest @ ..] => activity(rest, None),
         ["incoming" | "inbound", rest @ ..] => activity(rest, Some("in")),
         ["add", "wallet", name, _path] => Reply::AddWallet {
@@ -800,9 +882,77 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["deny", "reads"] => settings("deny_reads"),
         // Clears the prompt guard's flag early (D141).
         ["unflag"] => settings("unflag"),
-        _ if lower.contains("spen") || lower.starts_with("how much") => spent(&w),
+        ["how", "much", "did", "i", "spend", rest @ ..] => spent(rest),
         _ => Reply::Unknown,
     }
+}
+
+fn fund(mut args: &[&str], default_payer: Option<&str>) -> Reply {
+    let usage = || {
+        Reply::Chat("Use /fund deposit 0.1 [gas 0.01] or /fund gas 0.01. Add `from <wallet>` to choose a wallet.".into())
+    };
+    let (mut payer, mut deposit, mut gas) = (None, None, None);
+    while !args.is_empty() {
+        args = match args {
+            ["deposit", amount, rest @ ..] if deposit.is_none() && is_positive_amount(amount) => {
+                deposit = Some(*amount);
+                rest
+            }
+            ["gas", amount, rest @ ..] if gas.is_none() && is_positive_amount(amount) => {
+                gas = Some(*amount);
+                rest
+            }
+            ["from", wallet, rest @ ..] if payer.is_none() => {
+                payer = Some(*wallet);
+                rest
+            }
+            _ => return usage(),
+        };
+    }
+    if deposit.is_none() && gas.is_none() {
+        return usage();
+    }
+    let Some(payer) = payer.or(default_payer) else {
+        return Reply::Chat("Which wallet? Try /fund deposit 0.1 from savings.".into());
+    };
+    let mut request = json!({"intent": "deposit", "action": "fund", "payer": payer});
+    if let Some(amount) = deposit {
+        request["deposit"] = json!(amount);
+    }
+    if let Some(amount) = gas {
+        request["gas"] = json!(amount);
+    }
+    Reply::Submit(request)
+}
+
+fn withdraw(args: &[&str], default_payer: Option<&str>) -> Reply {
+    let (amount, rest) = match args {
+        [amount, rest @ ..] if *amount == "all" || is_positive_amount(amount) => (*amount, rest),
+        _ => ("all", args),
+    };
+    let (sweep_gas, rest) = match rest {
+        ["and", "gas", rest @ ..] | ["gas", rest @ ..] => (true, rest),
+        _ => (false, rest),
+    };
+    let (payer, sweep_gas) =
+        match rest {
+            [] => (default_payer, sweep_gas),
+            ["from", wallet] => (Some(*wallet), sweep_gas),
+            ["from", wallet, "and", "gas"] | ["from", wallet, "gas"] if !sweep_gas => {
+                (Some(*wallet), true)
+            }
+            _ => return Reply::Chat(
+                "Use /withdraw <amount|all> [and gas] [from <wallet>], for example /withdraw 0.1."
+                    .into(),
+            ),
+        };
+    let Some(payer) = payer else {
+        return Reply::Chat("Which wallet? Try /withdraw 0.1 from savings.".into());
+    };
+    Reply::Submit(
+        json!({"intent": "deposit", "action": "withdraw", "payer": payer,
+                         "amount": amount, "sweep_gas": sweep_gas}),
+    )
 }
 
 fn directory(change: Value) -> Reply {
@@ -839,235 +989,140 @@ fn tags(w: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// `history [5] [7d|2026-06|2026-06-01] [tag rent] [to vinay]`: a bare number of up to three
-/// digits is how many of the latest payments to show.
-fn history(w: &[&str]) -> Reply {
-    log_query(w, LogFormat::Rows)
-}
-
-/// `export history [the history filters] [csv|json]`: CSV unless `json` is named, and up to
-/// `MAX_LOG_ROWS` payments unless a count is given.
-fn export(w: &[&str]) -> Reply {
-    let format = if w.contains(&"json") {
-        LogFormat::Json
-    } else {
-        LogFormat::Csv
-    };
-    let rest: Vec<&str> = w
-        .iter()
-        .copied()
-        .filter(|t| !matches!(*t, "csv" | "json"))
-        .collect();
-    let Reply::Query(Query::Log {
-        since,
-        until,
-        month,
-        tags,
-        payee,
-        status,
-        limit,
-        ..
-    }) = log_query(&rest, format)
-    else {
-        unreachable!("log_query answers a log query")
-    };
-    Reply::Query(Query::Log {
-        since,
-        until,
-        month,
-        tags,
-        payee,
-        status,
-        limit: if limit == 0 { MAX_LOG_ROWS } else { limit },
-        format,
-        direction: None,
-    })
-}
-
-fn log_query(w: &[&str], format: LogFormat) -> Reply {
-    let count = |t: &&&str| t.len() <= 3 && t.bytes().all(|b| b.is_ascii_digit());
-    let limit = w
-        .iter()
-        .find(count)
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(0);
-    let when = w
-        .iter()
-        .find(|t| t.starts_with(|c: char| c.is_ascii_digit()) && !count(t));
+/// Parse filters in order so a tag or payee named "json" or "123" stays a name.
+fn log_query(mut words: &[&str], export: bool) -> Reply {
+    let mut format = None;
+    let mut limit = None;
+    let mut when = None;
+    let mut tags = Vec::new();
+    let mut payee = None;
+    while !words.is_empty() {
+        words = match words {
+            ["tag", name, rest @ ..] if filter_name(name) => {
+                tags.push((*name).to_owned());
+                rest
+            }
+            ["to", name, rest @ ..] if payee.is_none() && filter_name(name) => {
+                payee = Some((*name).to_owned());
+                rest
+            }
+            [kind @ ("csv" | "json"), rest @ ..] if export && format.is_none() => {
+                format = Some(if *kind == "csv" {
+                    LogFormat::Csv
+                } else {
+                    LogFormat::Json
+                });
+                rest
+            }
+            [n, rest @ ..] if limit.is_none() && n.len() <= 3 && positive_count(n) => {
+                limit = n.parse().ok();
+                rest
+            }
+            [date, rest @ ..] if when.is_none() && time_filter(date) => {
+                when = Some(*date);
+                rest
+            }
+            _ => {
+                let (command, suffix) = if export {
+                    ("/export history", " [csv|json]")
+                } else {
+                    ("/history", "")
+                };
+                return Reply::Chat(format!(
+                    "Use {command} [1-999] [7d|2026-06|2026-06-01] [tag <name>] [to <payee>]{suffix}."
+                ));
+            }
+        };
+    }
     let month = when.filter(|t| t.len() == 7 && t.as_bytes()[4] == b'-');
     Reply::Query(Query::Log {
-        since: when.filter(|_| month.is_none()).map(|t| t.to_string()),
+        since: when.filter(|_| month.is_none()).map(str::to_owned),
         until: None,
-        month: month.map(|t| t.to_string()),
-        tags: tags(w),
-        payee: after(w, &["to"]).map(str::to_string),
+        month: month.map(str::to_owned),
+        tags,
+        payee,
         status: None,
-        limit,
-        format,
+        limit: limit.unwrap_or(if export { MAX_LOG_ROWS } else { 0 }),
+        format: format.unwrap_or(if export {
+            LogFormat::Csv
+        } else {
+            LogFormat::Rows
+        }),
         direction: None,
     })
 }
 
-/// The slash commands: the name, what it stands for, and what it shows. They are answered
-/// by the engine at once and never reach a model. An empty second field is the wallet's own.
-pub const SLASH: &[(&str, &str, &str)] = &[
-    (
-        "/pay",
-        "",
-        "send a payment: /pay vinay 0.01, /pay kabir 20 usdt",
-    ),
-    ("/request", "", "ask for payment: /request 0.5 from alice"),
-    (
-        "/recurring",
-        "",
-        "create a schedule: /recurring every 3 days pay vinay 0.01 10 times",
-    ),
-    ("/add", "", "add a payee, tag or wallet"),
-    ("/set", "", "set a cap or password"),
-    ("/remove", "", "remove a payee or tag"),
-    ("/attach", "", "attach a file to the next payment"),
-    ("/detach", "", "drop attached files"),
-    ("/panel", "", "show or hide the side panel"),
-    ("/use", "", "choose the paying wallet: /use wallet travel"),
-    (
-        "/balance",
-        "status wallets",
-        "your wallets and their balances",
-    ),
-    ("/caps", "caps", "spending caps and what is left this week"),
-    (
-        "/contacts",
-        "contacts",
-        "saved contacts with their tags and caps (--a adds retired ones)",
-    ),
-    (
-        "/history",
-        "history",
-        "latest payments (/history 5 for the last five)",
-    ),
-    (
-        "/export",
-        "export history",
-        "save your payments to a CSV file (/export json for JSON)",
-    ),
-    (
-        "/activity",
-        "activity",
-        "transfers the Ephemery indexer saw (/activity in new: received, not in history)",
-    ),
-    ("/tags", "tags", "your tags and how often each is used"),
-    ("/pending", "pending", "payments not mined yet"),
-    ("/requests", "requests", "payment requests you sent"),
-    ("/status", "status", "everything at once"),
-    ("/home", "", "balance, today and this week, charts (F1)"),
-    ("/chat", "", "back to the conversation"),
-    ("/chart", "", "spending per day and per tag, in the chat"),
-    ("/clear", "", "clear the chat (the model forgets it too)"),
-    ("/wallet", "", "pick the default wallet for this session"),
-    ("/prefs", "", "your preferences in one card (F6)"),
-    (
-        "/mouse",
-        "",
-        "/mouse off to select text, /mouse on for hover and wheel",
-    ),
-    (
-        "/unflag",
-        "unflag",
-        "clear the session flag (needs the policy password)",
-    ),
-    (
-        "/agent",
-        "",
-        "agents you allowed (--agent): /agent, /agent log, /agent revoke all, /agent off or on",
-    ),
-    (
-        "/debug",
-        "",
-        "show the pipeline's JSON and SQL (/debug on or off)",
-    ),
-    ("/help", "help", "every command"),
-    ("/quit", "", "leave the wallet"),
-];
-
-/// The slash commands starting with what was typed (`/` lists them all).
-pub fn complete(typed: &str) -> Vec<&'static (&'static str, &'static str, &'static str)> {
-    let typed = typed.to_lowercase();
-    SLASH
-        .iter()
-        .filter(|(n, _, _)| n.starts_with(&typed))
-        .collect()
+fn positive_count(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok_and(|n| n > 0)
 }
 
-/// What the wallet answers without the model: a slash command, or a plain phrase such as
-/// "balance", "my contacts" or "last 5 transactions". The command to interpret, or None.
-pub fn quick(text: &str) -> Option<String> {
-    let lower = text.trim().to_lowercase();
-    let lower = lower.trim_end_matches(['?', '.', '!']);
-    if let Some(rest) = lower.strip_prefix('/') {
-        let mut w = rest.split_whitespace();
-        let name = format!("/{}", w.next()?);
-        let args: Vec<&str> = w.collect();
-        let (_, typed, _) = SLASH.iter().find(|(n, t, _)| *n == name && !t.is_empty())?;
-        return Some(if args.is_empty() {
-            typed.to_string()
-        } else {
-            format!("{typed} {}", args.join(" "))
-        });
-    }
-    let filler = [
-        "show", "me", "my", "what's", "whats", "what", "is", "are", "list", "the", "all", "check",
-        "see", "view", "get",
-    ];
-    let w: Vec<&str> = (lower.split_whitespace())
-        .filter(|w| !filler.contains(w))
-        .collect();
-    let nouns = [
-        "transactions",
-        "transaction",
-        "payments",
-        "payment",
-        "txs",
-        "tx",
-    ];
-    match w.as_slice() {
-        ["balance" | "balances"] => Some("status wallets".into()),
-        ["contacts" | "contact"] => Some("contacts".into()),
-        ["caps" | "limits"] => Some("caps".into()),
-        ["last" | "latest", n, rest @ ..]
-            if n.len() <= 3
-                && n.parse::<u32>().is_ok()
-                && rest.iter().all(|r| nouns.contains(r)) =>
-        {
-            Some(format!("history {n}"))
+/// Check the spelling here. The daemon resolves the time range and validates the calendar date.
+fn time_filter(s: &str) -> bool {
+    let digits = |value: &str, len| value.len() == len && value.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = s.split('-').collect();
+    match parts.as_slice() {
+        [year, month, day] => digits(year, 4) && digits(month, 2) && digits(day, 2),
+        [year, month] => digits(year, 4) && digits(month, 2),
+        [word] => {
+            digits(word, 4)
+                || word
+                    .strip_suffix(['s', 'm', 'h', 'd', 'w'])
+                    .is_some_and(|n| {
+                        n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u64>().is_ok()
+                    })
         }
-        _ => None,
+        _ => false,
     }
 }
 
-/// `activity [in|out] [new] [wallet savings] [with rahul] [since 7d] [last 20]`: the `activity` intent.
-fn activity(w: &[&str], direction: Option<&str>) -> Reply {
+/// An unquoted name, address or ENS name in a read filter.
+fn filter_name(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// Build an activity request only when every option is understood.
+fn activity(mut words: &[&str], direction: Option<&str>) -> Reply {
     let mut r = json!({"intent": "activity"});
-    if let Some(d) = direction.or_else(|| w.iter().copied().find(|t| matches!(*t, "in" | "out"))) {
-        r["direction"] = json!(d);
+    while !words.is_empty() {
+        let (key, value, rest) = match words {
+            [d @ ("in" | "out"), rest @ ..] if direction.is_none_or(|fixed| fixed == *d) => {
+                ("direction", json!(d), rest)
+            }
+            ["new" | "unsynced" | "missing", rest @ ..] => ("unsynced", json!(true), rest),
+            ["wallet", name, rest @ ..] if filter_name(name) => ("wallets", json!([name]), rest),
+            ["with" | "from", name, rest @ ..] if filter_name(name) => {
+                ("counterparty", json!(name), rest)
+            }
+            ["since", date, rest @ ..] if time_filter(date) => ("since", json!(date), rest),
+            ["last", count, rest @ ..] if positive_count(count) => (
+                "limit",
+                json!(count.parse::<u32>().expect("validated count")),
+                rest,
+            ),
+            _ => return activity_usage(direction),
+        };
+        if r.get(key).is_some() {
+            return activity_usage(direction);
+        }
+        r[key] = value;
+        words = rest;
     }
-    if w.iter()
-        .any(|t| matches!(*t, "new" | "unsynced" | "missing"))
-    {
-        r["unsynced"] = json!(true);
-    }
-    if let Some(wallet) = after(w, &["wallet"]) {
-        r["wallets"] = json!([wallet]);
-    }
-    if let Some(c) = after(w, &["with"]).or_else(|| after(w, &["from"])) {
-        r["counterparty"] = json!(c);
-    }
-    if let Some(s) = after(w, &["since"]) {
-        r["since"] = json!(s);
-    }
-    if let Some(n) = after(w, &["last"]).and_then(|n| n.parse::<u32>().ok()) {
-        r["limit"] = json!(n);
+    if let Some(direction) = direction {
+        r["direction"] = json!(direction);
     }
     Reply::Submit(r)
+}
+
+fn activity_usage(direction: Option<&str>) -> Reply {
+    let command = if direction.is_some() {
+        "/incoming"
+    } else {
+        "/activity [in|out]"
+    };
+    Reply::Chat(format!(
+        "Use {command} [new] [wallet <name>] [with <payee>] [since 7d] [last <count>]."
+    ))
 }
 
 /// The word after the sequence `seq`, if any.
@@ -1078,9 +1133,16 @@ fn after<'a>(w: &[&'a str], seq: &[&str]) -> Option<&'a str> {
 }
 
 fn is_amount(t: &str) -> bool {
-    !t.is_empty()
-        && t.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && t.contains(|c: char| c.is_ascii_digit())
+    let (whole, frac) = t.split_once('.').unwrap_or((t, ""));
+    !(whole.is_empty() && frac.is_empty())
+        && whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|b| b.is_ascii_digit())
+}
+
+fn is_positive_amount(t: &str) -> bool {
+    is_amount(t) && t.bytes().any(|b| matches!(b, b'1'..=b'9'))
 }
 
 /// The tokens a typed command can name (D187, D188): the word typed and the engine's symbol.
@@ -1207,9 +1269,7 @@ fn pay(w: &[&str], default_payer: Option<&str>) -> Reply {
     });
     match (payee, payer) {
         (None, _) => Reply::Chat("Pay whom?".into()),
-        (_, None) => Reply::Chat(
-            "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
-        ),
+        (_, None) => Reply::Chat("Which wallet? Use /add wallet <name> to add one.".into()),
         (Some(payee), Some(payer)) => Reply::Submit(with_asset(
             with_tags(
                 json!({"intent": "pay", "payer": payer, "payees": [payee], "amounts": [amount]}),
@@ -1234,7 +1294,7 @@ fn with_asset(mut v: Value, asset: Option<&str>) -> Value {
 fn request(w: &[&str], default_wallet: Option<&str>) -> Reply {
     match after(w, &["from"]) {
         Some(who) => request_from(who, w, default_wallet),
-        None => Reply::Chat("From whom? Say: request 0.5 eth from alice".into()),
+        None => Reply::Chat("From whom? Try /request 0.5 ETH from alice.".into()),
     }
 }
 
@@ -1249,7 +1309,7 @@ fn request_from(who: &str, w: &[&str], default_wallet: Option<&str>) -> Reply {
     };
     let Some(wallet) = after(w, &["into"]).or(default_wallet) else {
         return Reply::Chat(
-            "Into which wallet? Add one first: add wallet <name> <keystore file>".into(),
+            "Which wallet should receive the payment? Use /add wallet <name> to add one.".into(),
         );
     };
     let mut v = json!({
@@ -1302,9 +1362,7 @@ fn recurring(every: &str, w: &[&str], default_payer: Option<&str>) -> Reply {
         );
     };
     let Some(payer) = after(w, &["from"]).or(default_payer) else {
-        return Reply::Chat(
-            "From which wallet? Add one first: add wallet <name> <keystore file>".into(),
-        );
+        return Reply::Chat("Which wallet? Use /add wallet <name> to add one.".into());
     };
     let start = after(w, &["start"])
         .map(str::to_string)
@@ -1451,60 +1509,76 @@ mod tests {
         interpret_with(text, default_payer, false)
     }
 
-    /// Every example `/help` shows runs as a `/` command: the help and the parser can't drift
-    /// apart (D138). Options in `[…]` are left out, `a|b` takes `a`, `x / y` is two examples;
-    /// rows the wallet itself handles (screens, files, keys) are skipped.
+    /// Every help example backed by the parser reaches an action or renders its help.
+    // regression: policy engine D197
     #[test]
     fn every_help_example_runs() {
         let mut checked = 0;
-        for (_, _, cmds) in TOPICS {
-            for (c, _) in cmds.iter() {
-                if c.starts_with(['…', 'C'])
-                    || ["use ", "prefs", "safety", "onboard"]
-                        .iter()
-                        .any(|p| c.starts_with(p))
+        for (_, _, rows) in TOPICS {
+            for (example, _) in *rows {
+                let name = example.split_whitespace().next().unwrap();
+                if matches!(
+                    name,
+                    "/wallet"
+                        | "/use"
+                        | "/attach"
+                        | "/detach"
+                        | "/safety"
+                        | "/prefs"
+                        | "/preferences"
+                        | "/settings"
+                        | "/onboard"
+                        | "/home"
+                        | "/chat"
+                        | "/chart"
+                        | "/charts"
+                        | "/panel"
+                        | "/mouse"
+                        | "/debug"
+                        | "/agent"
+                        | "/quit"
+                ) || *example == "/clear"
                 {
                     continue;
                 }
-                for example in c.replace(" | ", "|").split(" / ") {
-                    let mut words = Vec::new();
-                    let mut optional = false;
-                    for w in example.split_whitespace() {
-                        if w.starts_with('[') {
-                            optional = true;
-                        }
-                        if !optional {
-                            words.push(w.split('|').next().unwrap_or(w));
-                        }
-                        if w.ends_with(']') {
-                            optional = false;
-                        }
+                let mut optional = false;
+                let mut words = Vec::new();
+                for word in example.split_whitespace() {
+                    if word.starts_with('[') {
+                        optional = true;
                     }
-                    let typed = format!("/{}", words.join(" "));
-                    let reply = slash(&typed, Some("savings"));
-                    assert!(
-                        matches!(
-                            reply,
-                            Some(
-                                Reply::Submit(_)
-                                    | Reply::Query(_)
-                                    | Reply::Sequence(_)
-                                    | Reply::Networks
-                                    | Reply::AddWallet { .. }
-                            )
-                        ),
-                        "{typed}: {reply:?}"
-                    );
-                    checked += 1;
+                    if !optional {
+                        words.push(match word {
+                            "<network>" => "anvil",
+                            "<name>" => "local",
+                            "<url>" => "http://127.0.0.1:8545",
+                            word => word.split('|').next().unwrap(),
+                        });
+                    }
+                    if word.ends_with(']') {
+                        optional = false;
+                    }
                 }
+                let typed = words.join(" ");
+                let reply = slash(&typed, Some("savings"));
+                assert!(
+                    matches!(
+                        reply,
+                        Some(
+                            Reply::Submit(_)
+                                | Reply::Query(_)
+                                | Reply::Sequence(_)
+                                | Reply::Networks
+                                | Reply::AddWallet { .. }
+                                | Reply::Table(_)
+                        )
+                    ),
+                    "{typed}: {reply:?}"
+                );
+                checked += 1;
             }
         }
         assert!(checked > 30, "{checked}");
-        for (name, typed, _) in SLASH {
-            if !typed.is_empty() {
-                assert!(quick(name).is_some(), "{name}");
-            }
-        }
     }
 
     #[test]
@@ -1568,7 +1642,9 @@ mod tests {
         };
         assert!(pay.starts_with("Help: pay\n") && pay.contains("request 0.5 from alice"));
         // An unknown topic shows the topics; nonsense no longer dumps the help.
-        assert!(matches!(interpret("help xyz", None), Reply::Table(t) if t.starts_with("Help\n")));
+        assert!(
+            matches!(interpret("help xyz", None), Reply::Table(t) if t.starts_with("Unknown help topic") && t.contains("/help settings"))
+        );
         // Nonsense is the pipeline's to try.
         assert_eq!(interpret("blah blah", None), Reply::Unknown);
     }
@@ -1823,6 +1899,75 @@ mod tests {
             interpret("activity", None),
             Reply::Submit(json!({"intent": "activity"}))
         );
+    }
+
+    // regression: policy engine D197
+    #[test]
+    fn filters_keep_names_separate_from_dates_counts_and_formats() {
+        use LogFormat::{Csv, Json, Rows};
+        let log = |txt,
+                   expected_format,
+                   expected_limit,
+                   expected_tags: &[&str],
+                   expected_payee: Option<&str>| {
+            let Some(Reply::Query(Query::Log {
+                since,
+                month,
+                limit,
+                format,
+                tags,
+                payee,
+                ..
+            })) = slash(txt, None)
+            else {
+                panic!("expected a log query for {txt}");
+            };
+            assert_eq!(since, None);
+            assert_eq!(month.as_deref(), expected_payee.map(|_| "2026-06"));
+            assert_eq!(format, expected_format);
+            assert_eq!(limit, expected_limit);
+            assert_eq!(tags, expected_tags);
+            assert_eq!(payee.as_deref(), expected_payee);
+        };
+        log(
+            "/history 2026-06 tag 123 to 5",
+            Rows,
+            0,
+            &["123"],
+            Some("5"),
+        );
+        log(
+            "/export history tag json csv",
+            Csv,
+            MAX_LOG_ROWS,
+            &["json"],
+            None,
+        );
+        log(
+            "/export json 5 tag rent tag food",
+            Json,
+            5,
+            &["rent", "food"],
+            None,
+        );
+
+        for typed in [
+            "/history tag",
+            "/history 7d 2026-06",
+            "/history 0",
+            "/export csv json",
+            "/export to",
+            "/activity in out",
+            "/incoming out",
+            "/activity last 0",
+            "/activity since banana",
+            "/activity with bob from alice",
+        ] {
+            assert!(
+                matches!(slash(typed, None), Some(Reply::Chat(_))),
+                "{typed}"
+            );
+        }
     }
 
     #[test]
