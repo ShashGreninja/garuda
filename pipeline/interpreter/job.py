@@ -108,8 +108,19 @@ def real_deps(job: dict) -> Deps:
         raise PipelineError("E_MODEL_ASK", role=role, detail=error)
 
     extractor = Extractor(ModelGateway(settings, ask_fallback=ask))
-    return deps_for(job, lambda doc, spec: extractor.extract(doc.text, doc.name, spec, doc.suspect_addresses,
-                                                             doc.lines))
+    local = settings.local_reader()
+    local_extractor = Extractor(ModelGateway(local)) if local is not None else None
+
+    def extract(doc, spec):
+        # A file the user keeps on this machine is read by a local model or not at all (D131).
+        reader = extractor
+        if doc.local_only and settings.reader_may_go_remote():
+            if local_extractor is None:
+                raise PipelineError("E_DOCUMENT_LOCAL", name=doc.name)
+            reader = local_extractor
+        return reader.extract(doc.text, doc.name, spec, doc.suspect_addresses, doc.lines)
+
+    return deps_for(job, extract)
 
 
 def deps_for(job: dict, extract) -> Deps:

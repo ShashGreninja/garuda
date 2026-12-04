@@ -93,6 +93,7 @@ class DocRef:
     risk: float = 0.0                 # risk score S (meta 605)
     kind: str = "document"            # "document" | "web" | "paste"
     host: str = ""                    # web pages: the site (meta 603)
+    local_only: bool = False          # read only by a local Q-LLM, never sent off this machine (D131)
 
 
 class ScriptError(Exception):

@@ -615,6 +615,23 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     c.decided_at = None;
     c.runs.push(run.clone());
     c.origin = origin_of(&meta);
+    // An agent pays, asks, schedules and reads; what changes the rules or the wallet is asked for
+    // in the wallet itself (D209). Refused here whatever the pipeline let through.
+    if c.origin.is_some() && !AGENT_INTENTS.contains(&intent) {
+        c.origin = None;
+        let refused = Err(stop(
+            "refused",
+            format!(
+                "{intent} isn't available to an external agent; change it in the wallet instead"
+            ),
+        ));
+        if let Err(e) = storage::Writer::open(&ctx.db_path)
+            .and_then(|mut h| h.finish_request(&run, "refused", None, &[]))
+        {
+            eprintln!("request {re}: could not record its outcome: {e:#}");
+        }
+        return refused;
+    }
     c.decisions.clear();
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
     c.origin = None;
@@ -1290,6 +1307,18 @@ pub fn origin_of(meta: &[(u16, String)]) -> Option<String> {
         _ => "an external agent".to_string(),
     })
 }
+
+/// What a request marked as an external agent's may be (D209); pipeline D129's `AGENT_INTENTS`.
+pub const AGENT_INTENTS: [&str; 8] = [
+    "pay",
+    "request",
+    "recurring",
+    "mandate",
+    "status",
+    "history",
+    "activity",
+    "rate",
+];
 
 /// An agent's request that pays an unsaved address or sets up, changes or funds an ongoing
 /// payment needs the policy password, not only the keystore password on the card (D201): the

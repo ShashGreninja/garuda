@@ -70,7 +70,7 @@ function say(text, files, segments) {
     if (segments) m.segments = segments;
     const w = currentWallet();
     if (w) m.wallet = w;
-    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
+    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content, private: f.private === true }));
     link.postMessage(m);
 }
 
@@ -654,6 +654,15 @@ function renderFiles() {
     attached.forEach((f, i) => {
         const c = el("span", "file-chip");
         c.append(icon("doc", 14), el("span", "file-name", f.filename), el("span", "file-size", `${Math.max(1, Math.round(f.size / 1024))} KB`));
+        // Keep on this device: only a local model reads it, never a remote one (pipeline D131).
+        const p = el("button", f.private ? "file-private on" : "file-private");
+        p.type = "button";
+        p.setAttribute("aria-pressed", f.private ? "true" : "false");
+        p.setAttribute("aria-label", `Keep ${f.filename} on this device`);
+        p.title = f.private ? "Kept on this device: only a local model reads it" : "Keep on this device";
+        p.append(icon("lock", 12));
+        p.onclick = () => { f.private = !f.private; renderFiles(); };
+        c.append(p);
         const x = el("button", "file-x");
         x.type = "button";
         x.setAttribute("aria-label", `Remove ${f.filename}`);
@@ -670,7 +679,7 @@ async function addFiles(list) {
         if (attached.length >= MAX_FILES) { fileNote("You can attach up to 8 documents."); break; }
         if (!file.size) { fileNote(`${file.name} is empty, so I left it out.`); continue; }
         if (total + file.size > MAX_TOTAL) { fileNote(`${file.name} would take the documents over 600 KB, so I left it out.`); continue; }
-        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size });
+        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size, private: false });
     }
     renderFiles();
 }

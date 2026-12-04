@@ -1462,6 +1462,16 @@ fn agent_origin(c: &mut Client) {
     assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
+    // D209: what changes the rules or the wallet is refused for an agent, by the engine itself.
+    for barred in [
+        json!({"intent": "preferences", "unsaved_payees": "allow"}),
+        json!({"intent": "settings", "action": "deny_reads"}),
+        json!({"intent": "directory", "changes": [{"change": "tag_add", "name": "agentstag"}]}),
+    ] {
+        let (ok, code, data) = done(c.submit(agent(barred.clone())));
+        assert!(!ok && code == "refused", "{barred}: {code} {data}");
+    }
+
     // An agent paying a saved payee: labelled, straight to the card.
     let p = c.submit(agent(pay("0.001")));
     assert_eq!(

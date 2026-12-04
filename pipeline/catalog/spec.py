@@ -267,11 +267,22 @@ SCHEMA_TYPES = {
 }
 
 
-def render(available_only: bool = True, *, compact: bool = False) -> str:
+# What an external agent's plan may ask for (pipeline D129, policy engine D209): payments,
+# payment requests, recurring payments and their mandates, and reads. Never what changes the
+# rules or the wallet: `settings`, `preferences`, `directory`, `network`, `wallet`, `deposit`,
+# `tx_control`, `swap`; nor `insight`, whose SQL can be written to fail on the user's data (D89).
+# The engine refuses the rest for a request marked as an agent's, whatever the pipeline did.
+AGENT_INTENTS = ("pay", "request", "recurring", "mandate", "status", "history", "activity", "rate")
+
+
+def render(available_only: bool = True, *, compact: bool = False, only: tuple[str, ...] | None = None) -> str:
     """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
-    field docs carry values and units (rate's amount is in the base asset) the planner needs."""
+    field docs carry values and units (rate's amount is in the base asset) the planner needs.
+    `only`: list just these intents (an agent's catalog, D129)."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
+        if only is not None and s.name not in only:
+            continue
         note = "" if s.status == "live" else " [the engine validates it but answers 'not built yet']"
         out.append(f"- {s.name} ({s.kind}){note}: {s.summary}")
         for f in s.fields:
@@ -280,6 +291,8 @@ def render(available_only: bool = True, *, compact: bool = False) -> str:
             out.append(f"    {f.name}{lst}{opt}: {f.doc}")
         if not compact:
             out.append(f"    e.g. {s.example}")
+    if only is not None and "directory" not in only:
+        return _render_tools(out, available_only)
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
@@ -288,6 +301,10 @@ def render(available_only: bool = True, *, compact: bool = False) -> str:
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
     out.append("  (a cap is set in ETH, USDC and USDT together: tx_cap with usdc_tx_cap and usdt_tx_cap, "
                "weekly_cap with usdc_weekly_cap and usdt_weekly_cap)")
+    return _render_tools(out, available_only)
+
+
+def _render_tools(out: list[str], available_only: bool) -> str:
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():
@@ -311,4 +328,4 @@ def render(available_only: bool = True, *, compact: bool = False) -> str:
     return "\n".join(out)
 
 
-__all__ = ["CONDITION_ARGS", "DIRECTORY_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]
+__all__ = ["AGENT_INTENTS", "CONDITION_ARGS", "DIRECTORY_CHANGE_FIELDS", "FieldSpec", "INTENTS", "IntentSpec", "SCHEMA_TYPES", "TOOLS", "ToolSpec", "render"]

@@ -1409,3 +1409,13 @@ Numbered after D197-D199, which other branches use.
 - **Why (AWS's Cedar papers and Cedar Analysis):** the policy was tested by example only. Cedar is built so policies reduce to SMT; SymCC (Lean-verified) proves properties over every request a schema admits and returns a counterexample when one fails.
 - **Choice:** `policy-engine/verify`, its own workspace (SymCC's async runtime stays out of the engine), with the engine's Cedar raised from 4.14.1 to 4.15.0 so the proofs are about the evaluator that runs. Properties are Cedar policies checked with `implies` ("whatever ours allows, this allows"): no rule ever errors; nothing over a payee cap or wallet limit without the password, per asset and kind; only ETH, USDC, USDT; `block` is final; the password and cool-off rules; never looser than `legacy-D187.cedar`. A weakened policy is shown to be caught. Needs cvc5 1.3.1 (`$CVC5`); the tests skip without it unless `TEST_REQUIRE_TOOLS=1`, and CI's `policy-proofs` job downloads it.
 - **Not a runtime dependency:** nothing in the engine, the wallet or the extension uses SymCC or cvc5; it is an offline check for developers and reviewers.
+
+### D209. The engine refuses an agent's request outside its allowlist (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** pipeline D129 is in the pipeline, which runs LLM output and is untrusted. The engine must hold the same line on its own.
+- **Choice:** `daemon/mod.rs` `AGENT_INTENTS` (the same eight). In `submit`, a request whose origin is an external agent and whose intent is not on the list is recorded as `refused` and answered "<intent> isn't available to an external agent; change it in the wallet instead". Typed requests are unchanged.
+- **Tests:** `engine/tests/daemon.rs` `agent_origin`: agent `preferences`, `settings` and `directory` are refused.
+
+### D210. An allowed agent may send at most ten plans in ten minutes (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** D180 asks the user once per agent per session, and pipeline D130 asks once per plan. An agent that was talked into a loop could still bury the user in questions until one is answered yes by habit.
+- **Choice:** `wallet/src/agent.rs` keeps each paired agent's run times; `verdict` returns `Limited` once it has run `RATE_PLANS` (10) plans within `RATE_WINDOW` (10 minutes). The wallet turns the plan away unasked with "this agent sent too many requests in the last ten minutes; try again later" and logs it in `/agent log`. Each agent has its own budget; the window slides.
+- **Tests:** `agent.rs` `an_allowed_agent_cant_flood_the_user_with_plans`.

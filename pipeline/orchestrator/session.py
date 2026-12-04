@@ -43,6 +43,9 @@ WEB_TIMEOUT = 180.0
 PASTE_TIMEOUT = 300.0
 ASK = ("This {what} shows signs of prompt injection or hidden text. The lines above will not be read. "
        "Still proceed with the payment using the rest of it?")
+# Asked once per file when the document model could be off this machine (D131).
+REMOTE_ASK = ("Your document model runs off this machine. Send this file's readable lines to it when a "
+              "request uses them? No keeps the file here: only a local model will read it.")
 
 
 def read_web_subprocess(url: str) -> dict:
@@ -206,11 +209,12 @@ class Session:
             raise PipelineError("E_CANCELLED")
         self.documents[handle] = prepared
 
-    def attach(self, path: str | Path, name: str | None = None) -> str:
+    def attach(self, path: str | Path, name: str | None = None, private: bool = False) -> str:
         """Prepare a file now (extract, injection check, safety decision), show the report,
         ask when the decision says so, and keep only what may be read. Raises when the
         document is blocked or the user says no; then nothing from it is ever used.
-        `name`: the file's original name for messages (the wallet copies it into TMPDIR first)."""
+        `name`: the file's original name for messages (the wallet copies it into TMPDIR first).
+        `private`: the file is read only by a local model, and the user isn't asked (D131)."""
         p = Path(path).expanduser()
         name = name or p.name
         if not p.is_file():
@@ -222,6 +226,13 @@ class Session:
             raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail=_detail(prepared))
         handle = f"$doc{sum(1 for h in self.documents if h.startswith('$doc')) + 1}"
         self._admit(handle, prepared, "document", "Document safety report", name)
+        if not private and self.settings.reader_may_go_remote():
+            where = ("zkAPI inference" if self.settings.inference_mode == "zkapi"
+                     else ", ".join(str(r) for r in (self.settings.qllm.primary, self.settings.qllm.fallback)
+                                    if r is not None and r.backend == "remote"))
+            self.documents[handle]["remote_ok"] = self.ui.confirm(REMOTE_ASK, [f"document model: {where}"])
+        remote = "remote" if self.documents[handle].get("remote_ok") else "local"
+        telemetry.count("ef_pipeline_documents_attached_total", backend=remote)
         return handle
 
     def set_level(self, level: str) -> str:

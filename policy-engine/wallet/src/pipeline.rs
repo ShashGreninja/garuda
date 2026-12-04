@@ -345,7 +345,7 @@ pub const TOPICS: &[Topic] = &[
         "attachments",
         &[
             (
-                "Ctrl+O or attach ~/invoice.pdf",
+                "Ctrl+O or attach [--private] ~/invoice.pdf",
                 "the pipeline checks and reads it; a payment it names stores it",
             ),
             ("Ctrl+D or detach", "forget the attached files"),
@@ -996,7 +996,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "set a cap, a wallet limit (set wallet savings weekly limit 1 eth 1000 usdc 1000 usdt) or password",
     ),
     ("/remove", "", "remove a payee or tag"),
-    ("/attach", "", "attach a file to the next payment"),
+    (
+        "/attach",
+        "",
+        "attach a file to the next payment (--private: only a local model reads it)",
+    ),
     ("/detach", "", "drop attached files"),
     ("/panel", "", "show or hide the side panel"),
     ("/use", "", "choose the paying wallet: /use wallet travel"),
