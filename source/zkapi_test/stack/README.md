@@ -16,20 +16,19 @@ run/anvil-deployment.json        the deployment file for ZKAPI_ANVIL_MANIFEST (0
 
 ## Run
 
-With the wallet (engine and vault share one chain):
+Complete the [test harness setup](../README.md#quick-start) first. Run commands from the submission’s `source/` directory.
 
-1. Start the wallet demo first: `~/final_product/policy-engine/scripts/demo.sh`
-   (anvil mode). It starts anvil on 8545 and waits at "Press Enter to open the wallet".
-2. In another terminal: `~/final_product/zkapi_test/stack/start.sh`. It sees the anvil
+1. Run `bash zkapi_test/zkapi-test.sh wallet`. It starts Anvil on port 8545 with the zkAPI test client and waits at "Press Enter to open the wallet".
+2. In another terminal, run `bash zkapi_test/zkapi-test.sh start`. It sees the Anvil
    on 8545, checks it is chain 31337, reuses it and turns on 1 s interval mining
    (`evm_setIntervalMining 1`) so blocks keep coming. Finality then trails the
    head by about 64 blocks (about 64 s).
 3. Press Enter in the demo terminal.
 
-Alone: `stack/start.sh` starts its own anvil with `--block-time 1
+Without the wallet, `bash zkapi_test/stack/start.sh` starts its own Anvil with `--block-time 1
 --slots-in-an-epoch 1` (finality 2 blocks behind the head).
 
-Stop: `stack/stop.sh`. It stops serverd, the indexer, the provider and an anvil
+Stop the stack with `bash zkapi_test/stack/stop.sh`. It stops serverd, the indexer, the provider and an anvil
 it started itself. A reused anvil (recorded in `run/anvil.reused`) is left running.
 Each start deploys a fresh vault and writes a new deployment file with a new
 `deployment_id`, so the client keeps a separate wallet state per run.
@@ -40,11 +39,11 @@ answers with a chain other than 31337.
 ## Use the test client
 
 ```sh
-export ZKAPI_ANVIL_MANIFEST=~/final_product/zkapi_test/run/anvil-deployment.json
-~/final_product/zkapi_test/bin/zkapi-clientd-anvil --config-dir ~/.config/zkapi-clientd-anvil \
+export ZKAPI_ANVIL_MANIFEST="$PWD/zkapi_test/run/anvil-deployment.json"
+./zkapi_test/bin/zkapi-clientd-anvil --config-dir ~/.config/zkapi-clientd-anvil \
   config --network anvil \
-  --zkapi-binary ~/final_product/zkapi_test/bin/zkapi-walletd-anvil \
-  --proof-setup-dir ~/final_product/zkapi_test/source/zkapi-walletd/protocol/setup/v2
+  --zkapi-binary "$PWD/zkapi_test/bin/zkapi-walletd-anvil" \
+  --proof-setup-dir "$PWD/zkapi_test/source/zkapi-walletd/protocol/setup/v2"
 ```
 
 Fund the client's payment address from an unlocked dev account:

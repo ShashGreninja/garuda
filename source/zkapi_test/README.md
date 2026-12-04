@@ -1,15 +1,12 @@
 # zkAPI anvil test build
 
-A test-only copy of our zkAPI client for running against a local zkAPI stack on
-anvil (chain 31337) with fake ETH. Nothing here is part of the product: not in
-`~/final_product`, not on the `zkapi-source` branch, never installed to
-`~/.local/bin`.
+This test harness runs a local zkAPI stack on Anvil (chain 31337) with fake ETH. It builds the test client and server in `zkapi_test/bin/` and uses a separate configuration profile.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `source/` | Separate git clone of `~/zkapi-source`, local branch `anvil-test`, based on the pinned commit `ae9e8653`. No remote, so it can't be pushed by mistake. `git diff ae9e8653` shows every test change. |
+| `source/` | An Anvil-capable zkAPI test checkout. `setup` uses it if present, or fetches it into this directory. |
 | `bin/zkapi-clientd-anvil` | Test Go client (built from `source/zkapi-clientd`) |
 | `bin/zkapi-walletd-anvil` | Test companion: the `zkapi` binary from `source/zkapi-walletd` (it also runs the local server, `zkapi serverd`) |
 | `bin/zkapi-indexerd` | Indexer that watches the vault on anvil |
@@ -39,19 +36,19 @@ behave exactly as in the product client.
 
 ## Quick start
 
-On a new machine you need Git, Go 1.25+, Rust, Foundry (`anvil`, `cast`, `forge`), Python 3, and Ollama with a model pulled (for example `ollama pull qwen3:8b`). From this folder:
+On a new machine you need Git, Go 1.25+, Rust, Foundry (`anvil`, `cast`, `forge`), Python 3, and Ollama with a model pulled (for example `ollama pull qwen3:8b`). Run the following from the submission’s `source/` directory.
 
 ```sh
-./zkapi-test.sh setup      # fetch the test client source into source/ and build bin/
-./zkapi-test.sh wallet     # terminal 1: anvil and the wallet; wait at "Press Enter"
-./zkapi-test.sh start      # terminal 2: provider, vault, indexer and server on that anvil
+bash zkapi_test/zkapi-test.sh setup
+bash zkapi_test/zkapi-test.sh wallet  # terminal 1: wait at "Press Enter"
+bash zkapi_test/zkapi-test.sh start   # terminal 2: start the local stack
 ```
 
-Then press Enter in terminal 1, turn on zkAPI with F7, and fund the client's payment address with `./zkapi-test.sh fund <address>`. `./zkapi-test.sh status` shows what is running; `./zkapi-test.sh stop` stops the stack.
+Press Enter in terminal 1, turn on zkAPI with F7, and fund the test client with `bash zkapi_test/zkapi-test.sh fund <address>`. The same script accepts `status` and `stop`.
 
 Before you send a request, set the planner to a remote provider in Preferences (F6), for example OpenRouter with `qwen2.5:7b-instruct`. The stack's provider serves the Preferences presets and every installed Ollama model by forwarding them to Ollama. zkAPI carries only remote models (policy-engine D200). A role set to Ollama goes straight to Ollama and never reaches zkAPI, even though the answer looks the same.
 
-`setup` fetches the `zkapi-source` branch from this repo's origin; set `ZKAPI_TEST_SOURCE_REF` for another commit. `bin/`, `source/`, `target/` and `run/` are built locally and never committed.
+The test checkout must contain `zkapi-clientd/internal/zkapi/anvil.go`. The bundled production source in `vendor/zkapi/` lacks this test-only support. On a fresh checkout, supply an Anvil-capable source URL and ref through `ZKAPI_TEST_SOURCE_URL` and `ZKAPI_TEST_SOURCE_REF` before running `setup`. The script otherwise tries `zkapi-source` on the repository’s `origin`. The fetched source, binaries, build output, and run state stay under `zkapi_test/`.
 
 ## Config
 

@@ -1,6 +1,6 @@
 # Open work: Garuda for macOS and the `/garuda` agent flow
 
-Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, macOS 27.2) from branch `MVP_harness_integration_mac`. The install ran from a local manifest built from the checkout; `/garuda pay …` from Claude Code then went through the MCP server, the wallet's auto-opened window, the approval card and the engine, and was sent on Sepolia.
+Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, macOS 27.2). The install ran from a local manifest built from the checkout; `/garuda pay …` from Claude Code then went through the MCP server, the wallet's auto-opened window, the approval card and the engine, and was sent on Sepolia.
 
 ## What was proven on a real Mac
 
@@ -31,7 +31,7 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 - **Components never installed on a Mac:** injection and web models, Tesseract, LibreOffice (disk image path), the headless browser, Ollama and its models.
 - **Never tested:** `garuda uninstall`, Intel Macs, a Mac without Homebrew, a managed Mac where Seatbelt is blocked.
 
-## 3. Missing compared with the Linux installer (`MVP-garuda-installer`)
+## 3. Missing compared with the Linux installer
 
 - Picking, making or importing the owner's `cast` keystore during the install and registering it with `wallet add-wallet` (f61be45d, D200). On the Mac the owner does it by hand on the wallet's first run.
 - zkAPI (Maximum privacy): the Mac offers Regular and Enhanced only; the zkAPI client ships for Linux x86_64.
@@ -46,24 +46,19 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 | Re-adding a wallet after an engine data reset | `writing /var/db/policy-engine/.foundry/keystores/savings: File exists` | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
 | No macOS steps for resetting the engine's data | SETUP.md level 3 has Linux paths only | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
 
-## 5. Agent setup is manual
+## 5. Agent setup used in the test
 
-- The MCP server was added with `claude mcp add --scope user ef-wallet -- /opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp`, and the skill copied to `~/.claude/skills/garuda/`. Garuda should offer both (`docs/pipeline/new/AGENT-CONNECT.md`, untracked draft).
+- The MCP server was added with `claude mcp add --scope user ef-wallet -- /opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp`, and the skill copied to `~/.claude/skills/garuda/`. See the [current agent setup guide](pipeline/new/AGENT-CONNECT.md).
 - `PIPELINE_MCP_WALLETS` isn't set, so the agent doesn't know the wallet names; the installer or the wallet could write it.
-- Config for each agent: `agent-config/` (untracked) has Claude Code and Antigravity JSON; Codex needs TOML (`~/.codex/config.toml`), and its support for skills needs checking.
+- Config for each agent: `agent-config/` has Claude Code and Antigravity JSON; Codex needs TOML (`~/.codex/config.toml`), and its support for skills needs checking.
 
 ## 6. The window launcher (pipeline D118)
 
 - Linux terminals are untested on a real desktop: each terminal's arguments come from its documentation, and the tests fake the launch.
 - `$TERMINAL` is assumed to take `-e`.
 - No window without a display (SSH, headless, WSL) or from a Snap or Flatpak agent; the error gives the manual command.
-- `docs/FEATURES.md` has no rows for the MCP server, the agent flow or the launcher yet.
 - "Allow this agent?" is still a plain `y`. An agent that can type into the wallet's terminal could answer it; the launched window is outside the agent's reach, but a stronger confirmation (a code shown on screen) would not depend on that.
 
-## 7. Git and process
+## 7. Pipeline test failures on macOS
 
-- `MVP_harness_integration_mac` (pushed) holds the rename, the launcher and the MVP merge. `MVP_harness_integration` on GitHub doesn't have the launcher commit yet and is 26 commits behind MVP.
-- Commit messages on these branches did not go through the humanizer (the skill wasn't loaded in the session).
-- Before a PR into MVP: run every offline tier, write the PR's Tests section, and do the testnet transaction the `create-pr` skill asks for.
-- Pipeline tests that fail on this Mac on plain MVP as well: four in `test_zkapi_routing.py` and `test_refused_socks_connection_never_resolves_the_remote_provider_locally`.
-- Not committed: the stashed `setup-engine-user.sh` change (`uv sync` instead of `uv export`).
+The macOS test machine also reproduced five failures on the MVP baseline: four in `test_zkapi_routing.py` and one in `test_refused_socks_connection_never_resolves_the_remote_provider_locally`.

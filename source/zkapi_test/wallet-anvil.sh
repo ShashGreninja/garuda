@@ -3,8 +3,8 @@
 # client instead of the installed one. Test-only; nothing here is installed.
 #
 # Order (three terminals):
-#   1. ~/final_product/zkapi_test/wallet-anvil.sh        # demo.sh starts anvil, waits at "Press Enter"
-#   2. ~/final_product/zkapi_test/stack/start.sh         # provider, vault, indexer, server on that anvil
+#   1. zkapi_test/wallet-anvil.sh        # demo.sh starts anvil, waits at "Press Enter"
+#   2. zkapi_test/stack/start.sh         # provider, vault, indexer, server on that anvil
 #   3. press Enter in terminal 1, then F7 in the wallet
 #
 # The real client (~/.local/bin/zkapi-clientd) and its mainnet profile

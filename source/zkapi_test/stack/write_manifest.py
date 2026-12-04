@@ -91,7 +91,7 @@ def main():
         },
         "models": [],
         "limitations": [
-            "Local anvil test deployment from ~/final_product/zkapi_test: fake ETH, mock provider and price feed.",
+            "Local anvil test deployment from zkapi_test: fake ETH, mock provider and price feed.",
         ],
     }
     directory = os.path.dirname(os.path.abspath(output))

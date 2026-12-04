@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Concurrent load test for a running zkapi-clientd.
 #
-# Unlike scripts/e2e-demo.sh (functional) and .demo/hammer.sh (sequential), this
-# fires many requests CONCURRENTLY against an already-running clientd and reports
-# throughput, latency percentiles, and failure rate — the Week 9 concurrency
-# check.
+# Sends concurrent requests to a running clientd and reports throughput,
+# latency percentiles, and failure rate.
 #
-# Prereqs: a clientd with an active, funded note (e.g. run scripts/e2e-demo.sh
-# first, or point CLIENTD_URL at your own stack). The wallet serializes mutating
+# Point CLIENTD_URL at a running test clientd with an active, funded test note.
+# The wallet serializes mutating
 # requests behind a lock, so this also exercises that the lock holds under load
 # (no corruption / no double-spend) rather than measuring parallel throughput.
 #

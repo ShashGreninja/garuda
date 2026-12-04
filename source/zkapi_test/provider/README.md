@@ -1,17 +1,17 @@
 # Anvil-test provider: Ollama with fake billing, and a mock ETH/USD feed
 
 ANVIL TEST ONLY. Python 3 standard library, no installs. Both servers bind to
-127.0.0.1 only.
+127.0.0.1 only. Run these commands from the submission’s `source/` directory.
 
 ```sh
-~/final_product/zkapi_test/provider/run.sh start    # background; waits until both answer
-~/final_product/zkapi_test/provider/run.sh status
-~/final_product/zkapi_test/provider/run.sh stop
-~/final_product/zkapi_test/provider/run.sh fg       # foreground, Ctrl-C stops both
+bash zkapi_test/provider/run.sh start    # background; waits until both answer
+bash zkapi_test/provider/run.sh status
+bash zkapi_test/provider/run.sh stop
+bash zkapi_test/provider/run.sh fg       # foreground, Ctrl-C stops both
 ```
 
 Pids, logs (`provider.log`, `feed.log`) and the key store (`keys.json`, 0600) are
-in `~/final_product/zkapi_test/run/provider/`. Delete `keys.json` while stopped to start
+in `zkapi_test/run/provider/`. Delete `keys.json` while stopped to start
 with no keys.
 
 ## 1. Provider, `http://127.0.0.1:43180` (`provider.py`)

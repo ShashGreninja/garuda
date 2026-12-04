@@ -114,7 +114,7 @@ pub fn run(
     // deploys the payer's BatchPayer on its own card before the payments' card.
     let mut plan = None;
     // Batching moves ETH only: a request with a token payment goes out one transaction per
-    // payment, as mode A would (D187; batching tokens is in docs/TOBEADDED.md).
+    // payment, as mode A would (D187; see I55 in docs/policy-engine/ISSUES.md).
     let tokens = txs.iter().any(|t| t.token.is_some());
     // A Ledger signs one plain transaction per payment, each read on its screen (D227).
     if txs.len() > 1 && !tokens && payer.ledger.is_none() {

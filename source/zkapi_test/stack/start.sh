@@ -4,7 +4,7 @@
 #   anvil (8545) -> vault contracts -> provider + price feed (43180/43181, provider/run.sh)
 #   -> zkapi-indexerd (43001) -> zkapi serverd (43000) -> run/anvil-deployment.json
 #
-# Everything binds to 127.0.0.1 and writes only under ~/final_product/zkapi_test/run/.
+# Everything binds to 127.0.0.1 and writes only under zkapi_test/run/.
 # Uses anvil's unlocked dev accounts; no private key is read or passed.
 # Stop with stack/stop.sh. Follows upstream's scripts/run-v2-acceptance.sh setup.
 set +x

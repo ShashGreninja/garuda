@@ -2,7 +2,7 @@
 # Start/stop the anvil-test provider (Ollama, fake billing) and the mock ETH/USD feed.
 # ANVIL TEST ONLY.
 #
-#   run.sh start   # both in the background; pids and logs in ~/final_product/zkapi_test/run/provider/
+#   run.sh start   # both in the background; pids and logs in zkapi_test/run/provider/
 #   run.sh stop
 #   run.sh status
 #   run.sh fg      # both in the foreground (Ctrl-C stops both)
