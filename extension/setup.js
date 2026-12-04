@@ -7,6 +7,7 @@ let setupBox = null;
 let setupConnectionKey = "";
 let setupDraft = {};
 let setupSubmitting = false;
+let refreshSetupControls = () => {};
 
 function settingsRequest(type, fields = {}, onProgress = null) {
     return new Promise((resolve) => {
@@ -48,6 +49,76 @@ async function loadExtensionPrefs() {
 }
 
 async function savePrefs() { await chrome.storage.local.set({ extension_prefs: extensionPrefs }); }
+
+const LEVEL_LABELS = ["Regular", "Enhanced", "Maximum"];
+const FILTER_LEVELS = ["easy", "medium", "hard"];
+
+function levelSlider(label, describedBy, initial, defaultIndex = -1) {
+    const slider = el("input", "level-slider");
+    slider.type = "range";
+    slider.min = 0;
+    slider.max = 2;
+    slider.step = 1;
+    slider.value = initial;
+    slider.setAttribute("aria-label", label);
+    slider.setAttribute("aria-describedby", describedBy);
+    const labels = el("div", "level-labels");
+    labels.setAttribute("aria-hidden", "true");
+    labels.append(...LEVEL_LABELS.map((name, i) => el("span", "", i === defaultIndex ? name + " (default)" : name)));
+    return { slider, labels };
+}
+
+function filteringLevel() {
+    return FILTER_LEVELS.includes(extensionPrefs.safety) ? extensionPrefs.safety : "medium";
+}
+
+function filteringControls(id, onSaving = () => {}) {
+    const box = el("fieldset", "setup-model");
+    const description = el("p", "note");
+    description.id = id + "-description";
+    const { slider, labels } = levelSlider("Filtering level", description.id, FILTER_LEVELS.indexOf(filteringLevel()), 1);
+    const status = el("p", "note");
+    status.setAttribute("role", "status");
+    const descriptions = [
+        "Flags suspicious instructions and usually continues with usable content. The AI can read hidden text that passes the scan.",
+        "Withholds hidden text and can ask before continuing with usable content.",
+        "Blocks content after one line is flagged as suspicious or tagged as hidden text. An uncertain result can require confirmation.",
+    ];
+    const preview = () => {
+        const index = Number(slider.value);
+        slider.setAttribute("aria-valuetext", LEVEL_LABELS[index] + (index === 1 ? " (default)" : ""));
+        description.textContent = descriptions[index];
+    };
+    slider.oninput = preview;
+    slider.onchange = async () => {
+        const previous = extensionPrefs.safety;
+        const level = FILTER_LEVELS[Number(slider.value)];
+        if (level === filteringLevel()) return;
+        slider.disabled = true;
+        onSaving(true);
+        status.textContent = "";
+        extensionPrefs.safety = level;
+        try {
+            await savePrefs();
+            status.textContent = "Filtering saved.";
+        } catch {
+            if (previous === undefined) delete extensionPrefs.safety;
+            else extensionPrefs.safety = previous;
+            slider.value = FILTER_LEVELS.indexOf(filteringLevel());
+            preview();
+            status.textContent = "Could not save Filtering. Try again.";
+        } finally {
+            slider.disabled = false;
+            onSaving(false);
+        }
+    };
+    preview();
+    box.append(el("legend", "", "Filtering"),
+        el("p", "note", "Checks attachments, web pages, and pasted text for suspicious instructions."),
+        slider, labels, description, status,
+        el("p", "note", "Changing Filtering starts a new pipeline session on your next message. Reattach any documents you want to use."));
+    return box;
+}
 function option(select, value, label) {
     const o = el("option", "", label); o.value = value; select.append(o);
 }
@@ -70,6 +141,7 @@ async function networkChange(network, onProgress) {
 }
 
 function setupStep() {
+    if (extensionPrefs.setup === "privacy") return "privacy";
     return extensionPrefs.setup === "review" || extensionPrefs.setup === 2 ? "review" : "wallet";
 }
 
@@ -138,27 +210,42 @@ function setupConnection() {
 
 function renderSetup(focus = false) {
     if (!setupBox || setupBox.hidden) return;
-    const review = setupStep() === "review";
+    const step = setupStep();
+    const titles = { wallet: "Wallet and network", review: "Models and filtering", privacy: "Privacy" };
+    const numbers = { wallet: 1, review: 2, privacy: 3 };
+    refreshSetupControls = () => {};
     setupConnectionKey = setupConnection();
     const card = el("div", "setup-card");
-    const title = el("h2", "", review ? "Models and privacy" : "Wallet and network");
+    const title = el("h2", "", titles[step]);
     title.id = "setup-title";
     title.tabIndex = -1;
-    card.append(el("div", "setup-kicker", review ? "Step 2 of 2" : "Step 1 of 2"), title);
+    card.append(el("div", "setup-kicker", `Step ${numbers[step]} of 3`), title);
     const body = el("div", "setup-content");
     const actions = el("div", "actions setup-actions");
-    actions.append(setupButton("Skip setup", () => finishSetup()));
+    const skip = setupButton("Skip setup", () => finishSetup());
+    actions.append(skip);
     const status = el("p", "note");
     status.setAttribute("role", "status");
-    if (review) {
-        renderSetupReview(body);
-        actions.append(setupButton("Back", () => goToSetupStep("wallet")), setupButton("Start chatting", () => finishSetup(true), true));
+    if (step === "review") {
+        renderSetupReview(body, actions, skip, status);
+    } else if (step === "privacy") {
+        const back = setupButton("Back", () => goToSetupStep("review"));
+        const finish = setupButton("Start chatting", () => finishSetup(true), true);
+        actions.append(back, finish);
+        const refresh = renderPrivacyControls(body, { onboarding: true, onState: previewing => {
+            const privacy = state.privacy;
+            skip.disabled = back.disabled = !!privacy?.changing;
+            finish.disabled = !!privacy?.blocked || !!privacy?.changing;
+            finish.textContent = previewing ? "Keep current routing" : "Start chatting";
+        } });
+        refreshSetupControls = refresh;
     } else {
         renderSetupWallet(body, actions, status);
         body.append(status);
     }
     card.append(body, actions);
     setupBox.replaceChildren(card);
+    refreshSetupControls();
     if (focus) title.focus();
 }
 
@@ -210,42 +297,34 @@ function renderSetupWallet(body, actions, status) {
     actions.append(next);
 }
 
-function renderSetupReview(body) {
-    const models = el("p", "note", "Loading model settings…");
-    const configure = setupButton("Configure models", () => openSetupPanel("Settings", configure));
-    const privacy = el("p", "note");
-    privacy.dataset.setupPrivacy = "";
-    const change = setupButton("Change privacy", () => openSetupPanel("Privacy", change));
-    body.append(el("div", "sub", "Models"), models, configure, el("div", "sub", "Privacy"), privacy, change);
-    renderSetupPrivacy(privacy);
-    settingsRequest("model_get").then(reply => {
-        if (!models.isConnected) return;
-        const { planner, extractor } = reply.settings || {};
-        if (!reply.ok || !planner) {
-            models.textContent = reply.message || "Model settings unavailable.";
-            return;
-        }
-        const label = role => [role.provider, role.model].filter(Boolean).join(" · ");
-        models.replaceChildren(el("span", "", `Planner: ${label(planner)}`), el("br"),
-            el("span", "", `Extractor: ${extractor ? label(extractor) : "Same as Planner"}`));
+function renderSetupReview(body, actions, skip, status) {
+    const models = el("div", "setup-models");
+    const back = setupButton("Back", () => goToSetupStep("wallet"));
+    const next = setupButton("Continue", () => goToSetupStep("privacy"), true);
+    let filterSaving = false;
+    let modelSaving = false;
+    let modelDirty = false;
+    const update = () => {
+        skip.disabled = back.disabled = next.disabled = filterSaving || modelSaving || modelDirty;
+        status.textContent = modelDirty ? "Save or discard your model edits before leaving this step." : "";
+    };
+    body.append(models, filteringControls("setup-filtering", saving => {
+        filterSaving = saving;
+        update();
+    }), status);
+    actions.append(back, next);
+    renderModels(models, (dirty, saving) => {
+        modelDirty = dirty;
+        modelSaving = saving;
+        update();
     });
-    if (state.ready && panelProtocol >= 3) link?.postMessage({ t: "privacy_get" });
-}
-
-function renderSetupPrivacy(node) {
-    const privacy = state.privacy;
-    const labels = { regular: "Regular", enhanced: "Enhanced", maximum: "Maximum" };
-    node.textContent = privacy?.blocked ? "Finish applying a mode in Privacy."
-        : labels[privacy?.mode] || "Your current routing is still active.";
 }
 
 function refreshSetup() {
     if (!setupBox || setupBox.hidden || setupSubmitting) return;
-    if (setupConnectionKey !== setupConnection()) renderSetup(setupBox.contains(document.activeElement));
-    else {
-        const status = setupBox.querySelector("[data-setup-privacy]");
-        if (status) renderSetupPrivacy(status);
-    }
+    if (setupStep() === "wallet" && setupConnectionKey !== setupConnection()) {
+        renderSetup(setupBox.contains(document.activeElement));
+    } else refreshSetupControls();
 }
 
 async function restartSetup() {
@@ -282,19 +361,28 @@ async function renderPaymentDefaults(container) {
     }
 }
 
-async function renderModels(container) {
+async function renderModels(container, onEdits) {
     container.replaceChildren(el("div", "note", "Loading model settings…"));
     const result = await settingsRequest("model_get");
     if (!container.isConnected) return;
     container.replaceChildren();
     if (!result.ok) {
-        container.append(el("div", "note", result.message || "Model settings unavailable."), setupButton("Retry models", () => renderModels(container)));
+        container.append(el("div", "note", result.message || "Model settings unavailable."), setupButton("Retry models", () => renderModels(container, onEdits)));
         return;
     }
+    const changes = new Map();
+    const publish = () => onEdits?.(
+        [...changes.values()].some(change => change.dirty),
+        [...changes.values()].some(change => change.saving),
+    );
     for (const role of ["planner", "extractor"]) {
         const saved = result.settings[role];
         const fieldset = el("fieldset", "setup-model");
-        fieldset.append(el("legend", "", role === "planner" ? "Planner" : "Extractor"));
+        const title = role === "planner" ? "Planner" : "Extractor";
+        fieldset.append(el("legend", "", title));
+        if (onEdits) fieldset.append(el("p", "note", role === "planner"
+            ? "Turns your request into a plan."
+            : "Reads source material when the plan needs it."));
         const choices = role === "extractor" ? [["same", "Same as planner"]] : [];
         choices.push(...["ollama", "groq", "openai", "openrouter", "custom"].map(p => [p, p]));
         const provider = setupSelect("Provider", choices, saved?.provider || "same");
@@ -302,22 +390,48 @@ async function renderModels(container) {
         const url = setupText("Custom provider URL", saved?.url || "");
         const key = setupText("API key (leave blank to keep existing)", "", "password");
         const status = el("div", "note"); status.setAttribute("role", "status");
+        const controls = [provider.select, model.input, url.input, key.input];
+        const values = () => controls.slice(0, 3).map(input => input.value);
+        const change = { dirty: false, saving: false };
+        changes.set(role, change);
+        let savedValues = values();
+        let failedSave = false;
+        const discard = setupButton(`Discard ${title} edits`, () => {
+            controls.forEach((input, index) => { input.value = savedValues[index] ?? ""; });
+            failedSave = false;
+            status.textContent = "";
+            refresh();
+        });
         const refresh = () => {
             model.wrap.hidden = provider.select.value === "same";
             url.wrap.hidden = provider.select.value !== "custom";
             key.wrap.hidden = ["same", "ollama"].includes(provider.select.value);
+            change.dirty = failedSave || (!key.wrap.hidden && !!key.input.value)
+                || values().some((value, i) => value !== savedValues[i]);
+            discard.hidden = !change.dirty;
+            publish();
         };
-        provider.select.onchange = refresh; refresh();
-        const save = setupButton("Save " + role, async () => {
-            save.disabled = true;
+        provider.select.onchange = refresh;
+        for (const input of controls.slice(1)) input.oninput = refresh;
+        refresh();
+        const save = setupButton("Save " + title, async () => {
+            change.saving = true;
+            for (const input of [...controls, save, discard]) input.disabled = true;
+            publish();
             const request = { role, provider: provider.select.value, model: model.input.value, url: url.input.value, key: key.input.value };
             const promise = settingsRequest("model_set", request);
             key.input.value = ""; request.key = "";
             const r = await promise;
+            if (r.ok) savedValues = values();
+            failedSave = !r.ok;
             status.textContent = r.ok ? "Model settings saved." : (r.message || "Could not save settings.");
-            save.disabled = false;
+            change.saving = false;
+            for (const input of [...controls, save, discard]) input.disabled = false;
+            refresh();
         });
-        fieldset.append(provider.wrap, model.wrap, url.wrap, key.wrap, save, status);
+        fieldset.append(provider.wrap, model.wrap, url.wrap, key.wrap, save);
+        if (onEdits) fieldset.append(discard);
+        fieldset.append(status);
         container.append(fieldset);
     }
 }

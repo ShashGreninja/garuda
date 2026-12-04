@@ -1369,3 +1369,7 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 ### D202. Ship Anvil with the Ubuntu extension companion (`extension`) (2026-12-04)
 
 The companion bundles Foundry 1.9.0 and starts a persistent Anvil node through systemd. The node listens only at the pinned loopback URL and starts without unlocked accounts. Keeping its lifecycle in the installer lets the existing network picker and engine chain-ID checks work without adding any browser or pipeline controls for launching processes. Anvil startup failure does not prevent the companion from starting the engine for public testnets.
+
+### D203. Configure Filtering and preview Privacy during browser setup (`extension`) (2026-12-04)
+
+Setup puts the model forms and Filtering on the second screen and Privacy on the third, superseding the setup flow in D200. Settings shows Filtering below the forms and keeps password and session flag operations under Wallet security. Filtering labels map to the existing safety levels and thresholds. Privacy previews routing before an explicit Apply, so reading about a mode cannot trigger a routing change or approval.

@@ -85,6 +85,8 @@ In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” 
 
 **Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
+Browser setup includes wallet and network, model forms and Filtering, and a dedicated Privacy step. Filtering is also visible in Settings. Privacy applies routing changes after the user previews a mode and selects Apply.
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |

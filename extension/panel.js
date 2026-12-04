@@ -83,7 +83,7 @@ function say(text, files, segments) {
     if (!routingPrefsLoaded) return toastMsg("Waiting for saved inference settings. Reopen the panel if settings failed to load.");
     if (state.privacy?.blocked) return toastMsg("Finish applying a privacy mode before sending a message.");
     const m = { t: "user_text", text, n: ++sayN };
-    m.safety = extensionPrefs.safety || "medium";
+    m.safety = filteringLevel();
     if (extensionPrefs.zkapi === true) m.t = "zk_turn";
     if (extensionPrefs.fallbackModel) m.fallback_model = extensionPrefs.fallbackModel;
     if (segments) m.segments = segments;

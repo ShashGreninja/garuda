@@ -11,8 +11,8 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | python | 340 | 160 | — | — | 23 | 12 | 500 |
 | rust | 456 | 14 | 2 | — | 42 | 7 | 472 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 49 | — | — | — | 2 | — | 49 |
-| **all** | 919 | 174 | 2 | — | 70 | 19 | 1095 |
+| js | 51 | — | — | — | 2 | — | 51 |
+| **all** | 921 | 174 | 2 | — | 70 | 19 | 1097 |
 
 ## Blocks × tiers
 
@@ -45,7 +45,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-WALLET](#fe-wallet) | 145 | — | 2 | — | 4 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 6 | 3 | 2 | — | 2 | — |
 | [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
-| [FE-EXT](#fe-ext) | 49 | — | — | — | 2 | — |
+| [FE-EXT](#fe-ext) | 51 | — | — | — | 2 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 22 | — | — | — | 3 | — |
@@ -1231,12 +1231,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:151` | unit |  | node |  |
 | payment defaults show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
 | settings show model preferences and fallback, with onboarding in its own disclosure | `extension/tests/menu.test.js:48` | unit |  | node |  |
-| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:64` | unit |  | node |  |
-| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:93` | unit |  | node |  |
-| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:102` | unit |  | node |  |
-| onboarding resumes on the review step and preserves an existing composer draft | `extension/tests/menu.test.js:143` | unit |  | node |  |
-| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:168` | unit |  | node |  |
-| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:177` | unit |  | node |  |
+| Filtering saves wire values and restores the previous level after a storage error | `extension/tests/menu.test.js:66` | unit |  | node |  |
+| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:95` | unit |  | node |  |
+| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:137` | unit |  | node |  |
+| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:146` | unit |  | node |  |
+| onboarding resumes legacy review and Privacy while preserving a composer draft | `extension/tests/menu.test.js:187` | unit |  | node |  |
+| onboarding model edits require a save or discard before continuing | `extension/tests/menu.test.js:219` | unit |  | node |  |
+| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:249` | unit |  | node |  |
+| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:258` | unit |  | node |  |
 
 ### FE-AGENT
 
