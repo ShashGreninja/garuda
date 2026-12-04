@@ -92,7 +92,11 @@ func (m harnessModel) View() string {
 		if m.checked[i] {
 			box = "[x] "
 		}
-		items = append(items, box+agent.name)
+		label := agent.name
+		if agent.id == "codex" {
+			label += " (installs CLI if missing)"
+		}
+		items = append(items, box+label)
 	}
 	body := sTitle.Render("Select coding agents") + "\n" +
 		sText.Render("Garuda adds its skill and MCP server to\nthe default settings for each selection.") + "\n\n" +
@@ -129,10 +133,16 @@ func connectAgents(owner, wallet string, agents []harness, out io.Writer) (bool,
 	var connected []harness
 	for _, agent := range agents {
 		fmt.Fprintf(out, "\nConnecting %s\n", agent.name)
-		if err := as(agentPython, "-I", agentSetup, agent.id, "--wallet="+wallet, "--no-instructions").Run(); err != nil {
+		args := []string{"-I", agentSetup, agent.id, "--wallet=" + wallet, "--no-instructions"}
+		retryFlag := ""
+		if agent.id == "codex" {
+			args = append(args, "--install-codex")
+			retryFlag = " --install-codex"
+		}
+		if err := as(agentPython, args...).Run(); err != nil {
 			quotedWallet := "'" + strings.ReplaceAll(wallet, "'", "'\"'\"'") + "'"
-			fmt.Fprintf(out, "%s setup failed (%v). To retry after fixing it, run as %s:\n  %s -I %s %s --wallet=%s\n",
-				agent.name, err, owner, agentPython, agentSetup, agent.id, quotedWallet)
+			fmt.Fprintf(out, "%s setup failed (%v). To retry after fixing it, run as %s:\n  %s -I %s %s --wallet=%s%s\n",
+				agent.name, err, owner, agentPython, agentSetup, agent.id, quotedWallet, retryFlag)
 			continue
 		}
 		connected = append(connected, agent)
@@ -152,7 +162,13 @@ func printAgentInstructions(out io.Writer, agents []harness) {
 	fmt.Fprintln(out, "3. Check that ef-wallet is listed and connected.")
 	for _, agent := range agents {
 		fmt.Fprintf(out, "   %s: %s. Install if needed: %s\n", agent.name, agent.verify, agent.install)
+		if agent.id == "codex" {
+			fmt.Fprintln(out, "   Codex: type $ and select garuda, then enter check my wallet balance.")
+			if kernel, _ := os.ReadFile("/proc/sys/kernel/osrelease"); strings.Contains(strings.ToLower(string(kernel)), "microsoft") {
+				fmt.Fprintln(out, "   Windows Codex Desktop: run Connect-CodexDesktop.ps1 from Windows PowerShell.")
+			}
+		}
 	}
-	fmt.Fprintln(out, "4. Try: Use the garuda skill for this request: /garuda check my wallet balance")
+	fmt.Fprintln(out, "4. You can also ask: Use Garuda to check my wallet balance.")
 	fmt.Fprintln(out, "   Allow the agent in the wallet when asked. The balance appears there.")
 }

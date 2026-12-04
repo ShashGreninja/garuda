@@ -51,15 +51,16 @@ The wallet is the terminal's child, not this server's: closing the agent leaves 
 | `PIPELINE_WALLET_BIN` | `/usr/local/bin/wallet`, where `setup-engine-user.sh` installs it; must be an absolute path to an executable |
 | `PIPELINE_WALLET_TERMINAL` | the system's terminal; a command the script's path is appended to, e.g. `open -a iTerm` or `kitty -e` |
 
-## `/garuda` (the agent skill, D116)
+## Garuda skill (D116)
 
-`agent-skill/garuda/SKILL.md` is a skill the user installs into their agent, so `/garuda pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/garuda`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
+`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. In Claude Code, use `/garuda`. The agent calls `wallet_context`, writes the script, calls `check_script` and sends `submit_script` with the user's wallet request verbatim. It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
 
 Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 
 | Agent | Folder |
 |---|---|
 | Claude Code | `~/.claude/skills/garuda/` (all projects) or `<project>/.claude/skills/garuda/` |
+| Codex | `~/.agents/skills/garuda/` |
 | Antigravity | `~/.gemini/config/skills/garuda/` (all workspaces) or `<workspace>/.agents/skills/garuda/` |
 
 Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/garuda` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).

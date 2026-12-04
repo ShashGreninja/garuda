@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds Garuda's offline bundle (policy-engine D235): garuda, its manifest.json and our files in
 # one folder, plus a .tar of it to hand over. The person who gets it runs `sudo ./garuda` in the
-# unpacked folder; only Ollama, its models and the distribution's packages are downloaded during
-# the install. Python, the pipeline's packages and Foundry's cast come from their official
+# unpacked folder. The install can download Ollama, its models, distribution packages and the
+# optional Codex CLI. Python, the pipeline's packages and Foundry's cast come from their official
 # releases here, checked against the SHA-256 each publishes, and go into the bundle.
 #
 #   installer/build-bundle.sh [--base-url URL]
@@ -130,6 +130,7 @@ tar czf "$OUT/browsers.tar.gz" -C "$W/browsers" .
 
 step garuda
 (cd "$R/installer" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/garuda" .)
+install -m 0644 "$R/installer/Connect-CodexDesktop.ps1" "$OUT/Connect-CodexDesktop.ps1"
 uv run -q --no-project python -I "$R/installer/bundle-manifest.py" "$OUT" "$RELEASE" "$@"
 
 step "the bundle"

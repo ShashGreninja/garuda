@@ -36,7 +36,7 @@ The 1.1 GB bundle includes `garuda`, `manifest.json`, the policy engine, the wal
 tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 ```
 
-Garuda checks each bundled file against the manifest's SHA-256, as it does for a download. During the install, only Ollama, its models and the distribution's packages come from the internet.
+Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models and distribution packages as needed. If you choose Codex and the CLI is missing, Garuda also downloads the official Codex installer.
 
 To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's stock cast against the publishers' checksums and checks the wheels against `uv.lock`. It compiles the Rust binaries in Ubuntu 22.04 and selects wheels for glibc 2.35. The bundle runs on glibc 2.35 and newer, including Ubuntu 22.04, Debian 12, and Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
 
@@ -44,7 +44,7 @@ To host the same files later, run `build-bundle.sh --base-url https://...`. The 
 
 ## Your own agent (MCP)
 
-After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda installs the `garuda` skill and registers `wallet-mcp` with your wallet name in each selected agent's default settings. The installer shows how to verify each connection, start the wallet, and make a first request. On WSL, run the agent in the same distro as the wallet. See the [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) to connect later or disconnect.
+After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda adds its skill and MCP server to each selected client's settings. Selecting Codex also installs the Linux CLI if needed. In Codex, type `$` and select **garuda** to start a wallet request. The [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) covers the Windows desktop app, connection checks and how to disconnect.
 
 
 ## What it reads

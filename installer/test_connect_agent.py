@@ -1,3 +1,4 @@
+import hashlib
 import json
 import runpy
 import tomllib
@@ -63,3 +64,50 @@ def test_existing_invalid_or_custom_config_is_preserved(tmp_path, agent, content
     assert config.read_bytes() == contents
     assert not (tmp_path / skill_dir / "garuda/SKILL.md").exists()
     assert not list(config.parent.glob("*.bak"))
+
+
+def test_existing_codex_binary_skips_the_download(tmp_path, monkeypatch):
+    binary = tmp_path / ".local/bin/codex"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(setup["subprocess"], "run", lambda *a, **kw: pytest.fail("unexpected download"))
+    assert setup["ensure_codex"](tmp_path) == binary
+
+
+def test_missing_codex_is_installed_in_the_wallet_owner_home(tmp_path, monkeypatch):
+    binary = tmp_path / ".local/bin/codex"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    actual_run = setup["subprocess"].run
+
+    def fake_download(command, **kwargs):
+        if command[0] == "/bin/sh":
+            return actual_run(command, **kwargs)
+        assert command[-1] == "https://chatgpt.com/codex/install.sh"
+        Path(command[-2]).write_text(
+            'mkdir -p "$HOME/.local/bin"\n'
+            'printf "#!/bin/sh\\n" > "$HOME/.local/bin/codex"\n'
+            'chmod 755 "$HOME/.local/bin/codex"\n'
+        )
+
+    monkeypatch.setattr(setup["subprocess"], "run", fake_download)
+    assert setup["ensure_codex"](tmp_path) == binary
+    assert binary.is_file()
+
+
+def test_installer_updates_only_recognized_older_bundled_skills(tmp_path, monkeypatch):
+    configure = setup["configure"]
+    skill = tmp_path / ".agents/skills/garuda/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    old = b"A prior installer skill"
+    monkeypatch.setitem(configure.__globals__, "LEGACY_SKILL_HASHES", {hashlib.sha256(old).hexdigest()})
+    skill.write_bytes(old)
+    configure(tmp_path, "codex", "savings", False)
+    assert skill.read_bytes() != old
+    skill.write_bytes(b"User edits")
+    with pytest.raises(ValueError, match="local edits"):
+        configure(tmp_path, "codex", "savings", False)
+    assert skill.read_bytes() == b"User edits"

@@ -2,10 +2,13 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import shlex
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -23,6 +26,36 @@ TARGETS = {
 }
 BEGIN = "# Garuda ef-wallet begin\n"
 END = "# Garuda ef-wallet end\n"
+LEGACY_SKILL_HASHES = {
+    "9be90849323e0f6e484e741257aac4b8986468c1c9e2dfeba82a22bc1b47ee4a",
+}
+
+
+def ensure_codex(home):
+    path = f"{home / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}"
+    binary = shutil.which("codex", path=path)
+    if binary:
+        return Path(binary)
+
+    print("Installing Codex CLI for the wallet owner.", flush=True)
+    with tempfile.TemporaryDirectory(prefix="garuda-codex-") as directory:
+        installer = Path(directory) / "install.sh"
+        url = "https://chatgpt.com/codex/install.sh"
+        if curl := shutil.which("curl"):
+            download = [curl, "-fsSL", "--max-time", "30", "-o", str(installer), url]
+        elif wget := shutil.which("wget"):
+            download = [wget, "-q", "-T", "30", "-t", "1", "-O", str(installer), url]
+        else:
+            raise ValueError("install curl or wget before installing the Codex CLI")
+        subprocess.run(download, stdin=subprocess.DEVNULL, check=True)
+        subprocess.run(
+            ["/bin/sh", str(installer)], stdin=subprocess.DEVNULL,
+            start_new_session=True, check=True,
+        )
+    binary = shutil.which("codex", path=path)
+    if not binary:
+        raise ValueError("the Codex installer did not put codex on the path")
+    return Path(binary)
 
 
 def read(path):
@@ -169,7 +202,8 @@ def configure(home, agent, wallet, remove):
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = read(config)
         old_skill = read(skill)
-        if old_skill is not None and old_skill != bundled:
+        if (old_skill is not None and old_skill != bundled
+                and hashlib.sha256(old_skill).hexdigest() not in LEGACY_SKILL_HASHES):
             raise ValueError(f"{skill} has local edits")
         if agent == "codex":
             after = codex_settings(before, wallet, remove)
@@ -195,20 +229,28 @@ def main():
     parser.add_argument("--wallet")
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--no-instructions", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--install-codex", action="store_true",
+                        help="install the Codex CLI for this user if missing")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("run this command as the wallet owner")
     if not args.remove and not args.wallet:
         parser.error("--wallet is required when connecting an agent")
+    if args.install_codex and (args.agent != "codex" or args.remove):
+        parser.error("--install-codex is for connecting Codex")
     try:
         configure(Path.home(), args.agent, args.wallet, args.remove)
-    except (ValueError, OSError) as exc:
+        if args.install_codex:
+            ensure_codex(Path.home())
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         # JSON and TOML error objects may echo the user's settings. Report only the file type.
         if isinstance(exc, (json.JSONDecodeError, tomllib.TOMLDecodeError, UnicodeError)):
             parser.exit(1, "Agent settings are invalid. Fix the config file and try again.\n")
         parser.exit(1, f"{exc}\n")
     if not args.remove and not args.no_instructions:
         print("Restart your agent and use the garuda skill. Use wallet --agent to start the wallet manually.")
+        if args.agent == "codex":
+            print("In Codex, type $ and select garuda, then enter your wallet request.")
         command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), args.agent, "--remove"])
         print(f"To disconnect: {command}")
 

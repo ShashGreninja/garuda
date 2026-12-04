@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 404 | 166 | — | — | 79 | 12 | 570 |
+| python | 407 | 166 | — | — | 79 | 12 | 573 |
 | rust | 516 | 24 | 2 | — | 100 | 7 | 542 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 55 | — | — | — | 6 | — | 55 |
-| **all** | 1092 | 191 | 2 | — | 205 | 19 | 1285 |
+| **all** | 1095 | 191 | 2 | — | 205 | 19 | 1288 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 55 | — | — | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 2 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 35 | 1 | — | — | 11 | — |
+| [IN-GARUDA](#in-garuda) | 38 | 1 | — | — | 11 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1526,8 +1526,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestRecommendSystemPieces | `installer/plan_test.go:50` | unit |  | go |  |
 | TestFacts | `installer/plan_test.go:63` | unit |  | go |  |
 | TestModelSettings | `installer/plan_test.go:80` | unit | policy-engine D194 | go |  |
-| test_connect_reconnect_and_remove_preserve_settings | `installer/test_connect_agent.py:13` | unit |  |  | 4 cases |
-| test_existing_invalid_or_custom_config_is_preserved | `installer/test_connect_agent.py:47` | unit |  |  | 4 cases |
+| test_connect_reconnect_and_remove_preserve_settings | `installer/test_connect_agent.py:14` | unit |  |  | 4 cases |
+| test_existing_invalid_or_custom_config_is_preserved | `installer/test_connect_agent.py:48` | unit |  |  | 4 cases |
+| test_existing_codex_binary_skips_the_download | `installer/test_connect_agent.py:69` | unit |  |  |  |
+| test_missing_codex_is_installed_in_the_wallet_owner_home | `installer/test_connect_agent.py:79` | unit |  |  |  |
+| test_installer_updates_only_recognized_older_bundled_skills | `installer/test_connect_agent.py:101` | unit |  |  |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
 | TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D236 | go |  |

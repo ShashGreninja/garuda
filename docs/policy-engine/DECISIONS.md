@@ -1673,3 +1673,7 @@ Setup puts the model forms and Filtering on the second screen and Privacy on the
 ### D243. Connect multiple coding agents in Garuda (`MVP-garuda-installer-harness`) (2026-12-04)
 
 After the wallet and any zkAPI setup, Garuda opens an optional coding agent panel. No finishes the standard setup. Yes opens a checklist for Claude Code, Codex, Antigravity and Gemini CLI. Garuda configures each selected client as the wallet owner. A conflict in one client gets a retry command while the other clients are configured. The finish instructions show the client-specific MCP check, how to run `wallet --agent`, and a balance request to verify the connection. The demo previews both paths without writing config.
+
+### D244. Show users how to start Garuda in Codex (`MVP-garuda-installer-harness`) (2026-12-04)
+
+Selecting Codex installs its CLI if missing and registers the skill and MCP server as the wallet owner. Codex uses the `$` skill picker. The skill submits the request through MCP and tells the user where to review it. The Windows desktop app has its own configuration, so the bundle includes a PowerShell connector that registers the WSL launcher and skill in Windows Codex. Existing custom skills and conflicting MCP entries are preserved.

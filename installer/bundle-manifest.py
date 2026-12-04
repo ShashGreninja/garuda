@@ -76,6 +76,8 @@ def main() -> None:
         c("tesseract", "Tesseract", "distro", packages={"deb": "tesseract-ocr tesseract-ocr-eng",
                                                          "rpm": "tesseract tesseract-langpack-eng"}, size_mb=30),
         c("tor", "Tor, for chain traffic and remote models", "distro", packages={"deb": "tor", "rpm": "tor"}, size_mb=10),
+        c("curl", "HTTPS downloads for Codex setup", "distro",
+          packages={"deb": "curl ca-certificates", "rpm": "wget ca-certificates"}, size_mb=2),
         c("browser-libs", "Libraries for the headless browser", "distro", when={"browser": "install"}, size_mb=40, packages={
             "deb": "libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libatk1.0-0t64|libatk1.0-0 "
                    "libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libx11-6 libxcomposite1 "
