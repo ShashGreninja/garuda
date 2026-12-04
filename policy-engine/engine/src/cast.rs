@@ -598,6 +598,16 @@ pub fn call(net: &Network, to: &str, sig: &str, args: &[&str]) -> Result<String>
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// `cast rpc <method> <params>...`: one raw JSON-RPC call to the network's node, through Tor
+/// like every other call, with the keyed URL kept out of argv and scrubbed from errors.
+/// `params` are JSON the engine built. Returns the result's JSON text.
+pub fn rpc(net: &Network, method: &str, params: &[String]) -> Result<String> {
+    let mut argv = vec!["rpc", method];
+    argv.extend(params.iter().map(String::as_str));
+    let out = cast(net, &argv).with_context(|| format!("calling {method}"))?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// Whether a failed `call` was the contract reverting, not the RPC or `cast` failing.
 pub fn is_revert(e: &anyhow::Error) -> bool {
     format!("{e:#}").to_ascii_lowercase().contains("revert")

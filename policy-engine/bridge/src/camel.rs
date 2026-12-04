@@ -442,7 +442,8 @@ fn queue_turn(
         let peer = s.camel.peer.as_mut().unwrap();
         let name = attachment["filename"]
             .as_str()
-            .context("missing filename")?;
+            .context("missing filename")?
+            .to_owned();
         // Only the original name goes in the protocol. The disk path is host-generated.
         let path = peer.session.0.join(format!("{id}-{name}"));
         let content = STANDARD.decode(
@@ -456,8 +457,9 @@ fn queue_turn(
             .mode(0o600)
             .open(&path)?
             .write_all(&content)?;
+        let (private, attachment) = split_private(attachment);
         peer.helper
-            .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
+            .send(json!({"type":"attach","id":id,"path":path,"name":name,"private":private}))?;
         peer.attaching.insert(id, attachment);
     }
     // Only a local primary waits for a cold start before the turn.
@@ -831,6 +833,16 @@ fn decimal(value: &str) -> Option<i128> {
     format!("{sign}{whole}{fraction:0<18}").parse().ok()
 }
 
+/// A browser file's "keep on this device" flag (pipeline D132), and the file as the engine
+/// takes it: the name and the bytes only (`deny_unknown_fields`).
+fn split_private(mut attachment: Value) -> (bool, Value) {
+    let private = attachment
+        .as_object_mut()
+        .and_then(|o| o.remove("private"))
+        .is_some_and(|v| v == Value::Bool(true));
+    (private, attachment)
+}
+
 fn attachments(s: &Shared, handles: &[String]) -> Vec<Value> {
     let peer = s.camel.peer.as_ref().unwrap();
     handles.iter().map(|h| peer.files[h].clone()).collect()
@@ -980,6 +992,19 @@ mod model_settings_tests {
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "Ollama is unavailable");
+    // regression: pipeline D132
+    #[test]
+    fn a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine() {
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":true}));
+        assert!(private);
+        assert_eq!(file, json!({"filename":"a.pdf","content":"eA=="}));
+        let (private, _) = split_private(json!({"filename":"a.pdf","content":"eA=="}));
+        assert!(!private);
+        // Only true keeps a file here; anything else is an ordinary file, and is dropped.
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":"yes"}));
+        assert!(!private && file.get("private").is_none());
     }
 
     // regression: policy engine D182

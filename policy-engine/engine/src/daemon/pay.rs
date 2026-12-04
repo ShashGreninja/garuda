@@ -21,7 +21,7 @@ use crate::types::{Asset, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password_with, sign, tags, tries, watch};
+use super::{Ctx, batch, policy_password_with, sign, simulate, tags, tries, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -170,7 +170,21 @@ pub fn run(
         ));
     }
     let (unsigned, nonces) = build_unsigned(&outs, fee, &ctx.net, &payer)?;
+    // What these exact transactions would do, on the node they go to, before the card (D223).
+    let calls: Vec<simulate::Call> = outs
+        .iter()
+        .map(|o| simulate::Call {
+            from: payer.address,
+            to: o.to,
+            data: o.data.clone(),
+            value: o.value,
+            gas: o.gas,
+        })
+        .collect();
+    let names = namer(&payer, &txs);
+    let simulated = simulated(c, ctx, &txs, &calls, &names)?;
     let mut card = card(&ctx.net, &payer, &txs, &pres, &picks);
+    card.simulation = simulate::lines(&simulated, &ctx.net, &names);
     card.tags = tags::existing(&ctx.db_path)?;
     card.max_fee_eth = fmt_eth(max_fee);
     card.files = files.iter().map(File::line).collect();
@@ -195,6 +209,9 @@ pub fn run(
     }
     card.notes.push(crate::policy::card_line());
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
+        // Again after the password, just before signing: a chain that changed since the
+        // card was drawn stops it here (D223).
+        resimulate(&ctx.net, &calls, &simulated)?;
         sign_all(key, &unsigned)
     })?;
     tags::edit(&mut picks, &edits, &history)?;
@@ -632,6 +649,119 @@ fn build_unsigned(
     Ok((raws, nonces))
 }
 
+/// Simulates `calls` and applies the policy to what they would do (D223): a failing call or
+/// one that moves anything the request didn't ask for stops here, before the card.
+fn simulated(
+    c: &mut Conn,
+    ctx: &Ctx,
+    txs: &[ResolvedTx],
+    calls: &[simulate::Call],
+    names: &dyn Fn(alloy_primitives::Address) -> String,
+) -> Result<simulate::Outcome, Stop> {
+    let outcome = simulate::run(&ctx.net, calls).map_err(|e| {
+        stop(
+            "simulation_failed",
+            format!("simulating on the node: {e:#}"),
+        )
+    })?;
+    let (state, problems) = match &outcome {
+        simulate::Outcome::Reverted { call, reason } => {
+            return Err(stop(
+                "simulation_failed",
+                format!(
+                    "simulated on the node, transaction {} of {} would fail ({reason}); nothing was signed",
+                    call + 1,
+                    calls.len()
+                ),
+            ));
+        }
+        simulate::Outcome::Unavailable => (policy::Simulation::Unavailable, Vec::new()),
+        simulate::Outcome::Ran(e) => {
+            let d = simulate::differences(&simulate::expected(txs, &ctx.net), e, &ctx.net, names);
+            let state = if d.is_empty() {
+                policy::Simulation::Matched
+            } else {
+                policy::Simulation::Mismatch
+            };
+            (state, d)
+        }
+    };
+    for tx in txs {
+        let password = tx.overridden();
+        let v = policy::evaluate_simulated(tx, password, state)
+            .map_err(|e| stop("policy_denied", format!("{e:#}")))?;
+        if !v.allowed {
+            super::decisions::record(c, tx, &v, password);
+            return Err(stop(
+                "policy_denied",
+                format!(
+                    "simulated on the node, these transactions don't do only what was asked: {}. Nothing was signed",
+                    problems.join("; ")
+                ),
+            ));
+        }
+    }
+    Ok(outcome)
+}
+
+/// The same calls once more, after the password and before signing: anything but the
+/// effects the card showed stops it (D223). A node that can't simulate is not asked again.
+fn resimulate(
+    net: &Network,
+    calls: &[simulate::Call],
+    first: &simulate::Outcome,
+) -> Result<(), Stop> {
+    let simulate::Outcome::Ran(before) = first else {
+        return Ok(());
+    };
+    let changed = |why: String| {
+        stop(
+            "simulation_changed",
+            format!(
+                "{why} since the card was shown; nothing was signed. Try again to see the new card"
+            ),
+        )
+    };
+    match simulate::run(net, calls) {
+        Ok(simulate::Outcome::Ran(now))
+            if now.movements == before.movements && now.approvals == before.approvals =>
+        {
+            Ok(())
+        }
+        Ok(simulate::Outcome::Ran(_)) => {
+            Err(changed("what these transactions would move changed".into()))
+        }
+        Ok(simulate::Outcome::Reverted { call, reason }) => Err(changed(format!(
+            "transaction {} would now fail ({reason})",
+            call + 1
+        ))),
+        Ok(simulate::Outcome::Unavailable) => Err(changed("the node stopped simulating".into())),
+        Err(e) => Err(stop(
+            "simulation_failed",
+            format!("simulating again before signing: {e:#}; nothing was signed"),
+        )),
+    }
+}
+
+/// How the simulation's lines name an address: the payer and payees as the card does.
+fn namer(payer: &Payer, txs: &[ResolvedTx]) -> impl Fn(alloy_primitives::Address) -> String {
+    let mut known: Vec<(alloy_primitives::Address, String)> =
+        vec![(payer.address, format!("{} (this wallet)", payer.name))];
+    for t in txs {
+        let label = match &t.payee_name {
+            Some(n) => format!("{n} ({:#x})", t.payee_address),
+            None => format!("{:#x}", t.payee_address),
+        };
+        known.push((t.payee_address, label));
+    }
+    move |a| {
+        known
+            .iter()
+            .find(|(k, _)| *k == a)
+            .map_or_else(|| format!("{a:#x}"), |(_, n)| n.clone())
+    }
+}
+
 /// The approval card, from resolved data only.
 fn card(
     net: &Network,
@@ -689,6 +819,7 @@ fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        simulation: Vec::new(),
         speed: None,
     }
 }

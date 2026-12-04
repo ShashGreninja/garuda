@@ -33,6 +33,7 @@ from ..gate.release import Gate, GateInput
 from ..pllm.planner import memory_reply, payment_support
 from ..readers.document.prepare import for_job
 from .session import Session
+from .taint import safe_memory, untrusted_texts
 
 log = logging.getLogger("pipeline.graph")
 
@@ -59,9 +60,13 @@ def labels(ctx) -> dict:
 def build(session: Session):
     gate = Gate(session.ui)
 
-    def fail(exc: PipelineError, memory: str | None = None) -> dict:
+    def remember(kind: str, text: str, code: str = "", result: dict | None = None, fallback: str | None = None):
+        """Every memory line the graph keeps, checked for untrusted text first (D128)."""
+        return memory_reply(kind, safe_memory(text, untrusted_texts(session.documents, result), code, fallback))
+
+    def fail(exc: PipelineError, memory: str | None = None, result: dict | None = None) -> dict:
         return {"error": {"code": exc.code, "message": exc.message},
-                "messages": [memory_reply("error", memory or exc.memory)]}
+                "messages": [remember("error", memory or exc.memory, exc.code, result)]}
 
     def plan(state: TurnState) -> dict:
         with telemetry.span("pipeline.plan", session.otel_parent) as sp:
@@ -104,7 +109,7 @@ def build(session: Session):
                     reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
                              f"{payment_support(ctx.assets)}")
                 upd["reply"] = reply
-            upd["messages"] = [memory_reply("chat", reply)]
+            upd["messages"] = [remember("chat", reply, fallback="(a chat reply)")]
         return upd
 
     def route(state: TurnState) -> str:
@@ -147,7 +152,8 @@ def build(session: Session):
         if not result.get("ok"):
             err = result.get("error") or {}
             return {"error": {"code": err.get("code", "E_INTERPRETER"), "message": err.get("message", "failed")},
-                    "messages": [memory_reply("error", err.get("memory", "The program failed."))]}
+                    "messages": [remember("error", err.get("memory", "The program failed."),
+                                          err.get("code", "E_INTERPRETER"), result)]}
         return {"result": result}
 
     def release(state: TurnState) -> dict:
@@ -173,7 +179,7 @@ def build(session: Session):
                 sources=dict(session.sources), **labels(ctx),
             ))
         except PipelineError as exc:
-            return fail(exc)
+            return fail(exc, result=state.get("result"))
         session.released = rel
         intents = ", ".join(str(r.get("intent", "if")) for r in rel.requests)
         rate_notes = []
@@ -183,7 +189,8 @@ def build(session: Session):
                 rate_notes.append(f"{req['base']} to {req['quote']}{amount}")
         rate_context = f" Rate requests: {'; '.join(rate_notes)}." if rate_notes else ""
         return {"released": {"requests": rel.requests, "mode": rel.mode},
-                "messages": [memory_reply("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]{rate_context}")]}
+                "messages": [remember("program", f"{state.get('reply', '')} [handed to the wallet: {intents}]{rate_context}",
+                                      "", state.get("result"), fallback=f"[handed to the wallet: {intents}]")]}
 
     def after(state: TurnState) -> str:
         return END if state.get("error") else "next"

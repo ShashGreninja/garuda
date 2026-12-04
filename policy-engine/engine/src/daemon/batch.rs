@@ -396,6 +396,7 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
             "Only this wallet can call it. No payment is sent with this card; the payments' card comes next.".into(),
         ],
         tokens: Vec::new(),
+        simulation: Vec::new(),
         speed: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
