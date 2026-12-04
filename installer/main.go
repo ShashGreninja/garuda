@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -81,7 +82,9 @@ func main() {
 		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
 			fail(err)
 		}
-		if err := ownerWallet(owner, os.Stdin, os.Stdout); err != nil {
+		input := bufio.NewReader(os.Stdin)
+		wallet, err := ownerWallet(owner, input, os.Stdout)
+		if err != nil {
 			fail(err)
 		}
 		// Tor started in finish and bootstraps while the wallet step runs. A network that blocks
@@ -96,9 +99,12 @@ func main() {
 			fmt.Println("zkAPI isn't set up: its traffic goes through Tor. Once Tor connects, run:\n" +
 				"  zkapi-clientd config --network sepolia --relay-url " + torRelay)
 		} else if privacy == "maximum" {
-			if err := zkapiSetup(owner, os.Stdin, os.Stdout); err != nil {
+			if err := zkapiSetup(owner, input, os.Stdout); err != nil {
 				fail(err)
 			}
+		}
+		if err := connectAgent(owner, wallet, input, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
 		}
 		fmt.Println("Done. Open a new terminal and run: wallet")
 	}

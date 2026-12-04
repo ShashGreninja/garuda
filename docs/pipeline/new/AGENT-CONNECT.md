@@ -1,45 +1,24 @@
-# Connecting an AI agent to the wallet on a real install (plan, not built yet)
+# Connect a coding agent to the wallet
 
-Status: **planned**. Only the config templates in `agent-config/` exist. Nothing below is wired into the installer or the wallet yet, and none of it has been tested on a production install.
+Garuda for Linux offers agent setup after it registers the wallet. Press Enter to skip. Selecting an agent installs the bundled `garuda` skill and registers the `ef-wallet` MCP server. The server uses `/usr/local/bin/wallet-mcp` and receives the wallet name chosen during installation through `PIPELINE_MCP_WALLETS`.
 
-Related: `docs/pipeline/new/MCP.md` (the MCP server and the `/garuda` skill), pipeline D116 (the skill), `policy-engine/scripts/setup-engine-user.sh` (the installer).
-
-## Why
-
-Today an agent (Claude Code, Antigravity) is connected by hand, and the only written-up config is the Docker demo (`docker exec … ef-wallet …`). A real install needs a config that points at the installed pipeline, put in place for the user without surprising them.
-
-## The decision
-
-1. **Ship the configs as templates in the repo** (`agent-config/`), one per agent. Never write them into a user's machine without asking.
-2. **The installer offers it, and asks first.** At the end of `setup-engine-user.sh`: "Connect an AI agent? [none/claude/antigravity/both]". The default is **none**.
-3. **On demand later**, with a command (proposed: `wallet connect claude|antigravity` and `wallet disconnect …`), for users who skipped it at install time or add an agent later.
-
-## The templates (`agent-config/`)
-
-| File | Agent | Goes into |
+| Agent | User MCP settings | User skill directory |
 |---|---|---|
-| `antigravity.json` | Antigravity | `~/.gemini/config/mcp_config.json` (all workspaces) or `<workspace>/.agents/mcp_config.json` |
-| `claude-code.json` | Claude Code | user scope, through `claude mcp add-json --scope user ef-wallet '<entry>'` (it writes `~/.claude.json`), or a project's `.mcp.json` |
+| Claude Code | `~/.claude.json` | `~/.claude/skills/garuda/` |
+| Codex | `~/.codex/config.toml` | `~/.agents/skills/garuda/` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/garuda/` |
+| Gemini CLI | `~/.gemini/settings.json` | `~/.gemini/skills/garuda/` |
 
-Both start the MCP server from the installed pipeline: `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp`. That interpreter and the code under `/opt/ef-pipeline/app` are put there by `setup-engine-user.sh` in `setgid` mode (`install_pipeline`); the MCP server ships inside the pipeline, it is not installed separately. In `dev` mode there is no `/opt/ef-pipeline`: the command is `uv run --directory <repo> python -I -m pipeline.mcp`.
+Garuda runs the config helper as the wallet owner. It keeps other MCP servers and settings, backs up an existing config before changing it, and stops if the settings are invalid or an existing `ef-wallet` entry or skill conflicts. Repeating setup for the same wallet leaves the files alone. Claude Code and the Google agents use JSON. Codex uses a marked TOML block so its other settings and comments stay intact.
 
-No socket path is set: the wallet (`wallet --agent`) and the MCP server both default to `$XDG_RUNTIME_DIR/ef-wallet/agent.sock` (else `/tmp/ef-wallet-<uid>/agent.sock`). Set `PIPELINE_AGENT_SOCKET` in the entry's `env` only if the wallet is started with `--agent-socket`.
+Restart the agent and invoke the `garuda` skill. It can open the wallet in a separate terminal where supported. To start it manually, run `wallet --agent`. The wallet still asks to allow the agent and shows approvals in its own terminal. See [MCP](MCP.md) and the [agent socket protocol](../../AGENT-INBOX.md).
 
-## Rules for whatever writes the config (installer or `wallet connect`)
+To connect later or add another agent, run the installed helper as the wallet owner. Substitute `claude`, `codex`, `antigravity` or `gemini` and the wallet name.
 
-- **Ask first.** Default no. Nothing touches an agent's config without the user's yes.
-- **Merge, never overwrite.** Add or update only the `ef-wallet` entry; keep every other MCP server the user has.
-- **Back up first** (`mcp_config.json.bak`) before changing a file, and refuse to touch a file that isn't valid JSON.
-- **Idempotent.** Running it twice updates the entry; it never adds a duplicate.
-- **As the user, never root.** The configs live in the user's home; the installer runs it with `sudo -u "$SUDO_USER"`.
-- **Install the `/garuda` skill in the same step** (`agent-skill/garuda/` into `~/.claude/skills/` or `~/.gemini/config/skills/`), so one step sets up everything. The installer must then also copy `agent-skill/` and `agent-config/` into `/opt/ef-pipeline/app`.
-- **Print what changed and how to undo it.** `disconnect` removes the entry and the skill, and keeps the backup.
-- **Remind the user** that the wallet must be started with `wallet --agent` for agents to reach it.
+```sh
+/opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py codex --wallet savings
+```
 
-## To do
+The helper prints the files it changed, any backup location, and the disconnect command. Run it with `--remove` in place of `--wallet savings` to remove Garuda’s entry and skill while keeping other settings. Disconnect before uninstalling Garuda to use the packaged helper.
 
-- [ ] Installer: copy `agent-skill/` and `agent-config/` into `/opt/ef-pipeline/app`; add the "Connect an AI agent?" question (default none).
-- [ ] `wallet connect|disconnect claude|antigravity` (or a `connect-agent.sh` script first), following the rules above.
-- [ ] Tests: merge into an existing config, a second run changes nothing, invalid JSON is refused, disconnect restores the rest.
-- [ ] Try the templates once on a real Linux `setgid` install with both agents, then update this note and `MCP.md`.
-- [ ] Later: `/agent on|off` as a real switch, so `--agent` isn't needed to start (session-only, off by default, visible marker while on).
+The installer uses the default config locations. If you moved your agent config elsewhere or use project scope, register `/usr/local/bin/wallet-mcp` manually and copy `/opt/ef-pipeline/app/agent-skill/garuda/` to the agent’s skill directory.

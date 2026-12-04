@@ -84,6 +84,8 @@ The server sends the wallet two things with every plan: its agent's name, from M
 
 ## Installed by Garuda (policy engine D238)
 
+The Linux installer can register the server and install the skill for you. See [agent setup](AGENT-CONNECT.md).
+
 Garuda installs `/usr/local/bin/wallet-mcp`, which runs `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp` (source: `policy-engine/scripts/wallet-mcp`). Start the wallet with `wallet --agent`, then register `wallet-mcp` as a stdio MCP server, for example `claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp`. Both find the socket at `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`.
 
 ## Trying it (Docker on macOS or Windows; Linux runs it natively)

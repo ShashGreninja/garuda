@@ -108,7 +108,7 @@ def python_tests() -> list[dict]:
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests", "training/web_injection/tests"],
+        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider"],
                          plugins=[Collector()])
     if rc not in (0, 5):
         sys.exit(f"pytest collection failed ({rc}):\n{buf.getvalue()[-3000:]}")

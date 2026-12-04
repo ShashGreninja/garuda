@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -142,13 +143,13 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	// try makes savings.
 	os.WriteFile("/tmp/cast-mistyped", nil, 0o600)
 	os.Chown("/tmp/cast-mistyped", auid, agid) // cast runs as alice, in sticky /tmp
-	if err := ownerWallet("alice", strings.NewReader("1\nsavings\n1\nsavings\n"), &out); err != nil {
+	if _, err := ownerWallet("alice", strings.NewReader("1\nsavings\n1\nsavings\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat("/tmp/cast-mistyped"); err == nil || !strings.Contains(out.String(), "didn't match") {
 		t.Error("the mistyped password wasn't caught")
 	}
-	if err := ownerWallet("alice", strings.NewReader("savings\n"), &out); err != nil {
+	if _, err := ownerWallet("alice", strings.NewReader("savings\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile("/home/alice/bad.json", []byte(`{"not":"a keystore"}`), 0o600)
@@ -158,16 +159,43 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		os.Chown(f, auid, agid)
 	}
 	answers := "\n3\ntravel\n/home/alice/bad.json\n3\ntravel\n/root-only.json\n3\ntravel\n~/old.json\n"
-	if err := ownerWallet("alice", strings.NewReader(answers), &out); err != nil {
+	if _, err := ownerWallet("alice", strings.NewReader(answers), &out); err != nil {
 		t.Fatal(err)
 	}
-	if err := ownerWallet("alice", strings.NewReader(""), &out); err == nil {
+	if _, err := ownerWallet("alice", strings.NewReader(""), &out); err == nil {
 		t.Error("an ended input must stop the wallet step, not loop")
 	}
 	calls, _ := os.ReadFile("/tmp/add-wallet.calls")
 	want := fmt.Sprintf("%d add-wallet savings %[2]s/savings\n%[1]d add-wallet savings %[2]s/savings\n%[1]d add-wallet travel %[2]s/travel\n", auid, ks)
 	if string(calls) != want {
 		t.Errorf("wallet add-wallet calls:\n%s\nwant:\n%s", calls, want)
+	}
+	// The optional agent step runs the bundled helper as the wallet owner.
+	for _, path := range []string{agentPython, agentSetup} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(agentSetup, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentPython, []byte("#!/bin/sh\nprintf '%s %s %s\\n' \"$(id -u)\" \"$HOME\" \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var agentOutput bytes.Buffer
+	if err := connectAgent("alice", "savings", bufio.NewReader(strings.NewReader("\n")), &agentOutput); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(agentOutput.String(), agentSetup) {
+		t.Fatal("skipping agent setup ran the helper")
+	}
+	agentOutput.Reset()
+	if err := connectAgent("alice", "savings", bufio.NewReader(strings.NewReader("4\n")), &agentOutput); err != nil {
+		t.Fatal(err)
+	}
+	wantAgent := fmt.Sprintf("%d /home/alice -I %s gemini --wallet savings", auid, agentSetup)
+	if !strings.Contains(agentOutput.String(), wantAgent) {
+		t.Errorf("agent setup output:\n%s\nwant %s", agentOutput.String(), wantAgent)
 	}
 	for _, f := range []string{ks, ks + "/savings", ks + "/travel"} {
 		st := stat(t, f)

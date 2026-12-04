@@ -1648,3 +1648,9 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 - **`wallet-mcp`:** `policy-engine/scripts/wallet-mcp` (in `core.tar.gz`) runs `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp`; Garuda copies it to `/usr/local/bin` (root, 0755) at every install, and uninstall removes it. Registering it with an agent, and the `/garuda` skill, come with the agent step after PR #124.
 - **Checked:** a fresh Fedora 44 install from the rebuilt bundle (1.1 GB) ran end to end with Maximum privacy. The install used the bundled wheels for 97 packages, had no `torch`, and installed a `cast` that matches Foundry's hash. With `wallet --agent` running, the installed `wallet-mcp` answered `initialize`, `tools/list` and `check_script`, and `submit_script` reached the wallet's "An agent asks" question (`pending` while the user decides).
 - **Tests:** `installer/container_test.go::TestContainerInstall` checks `wallet-mcp`'s owner and mode and its removal on Debian and Fedora.
+
+### D239. Garuda offers to connect a coding agent during Linux installation (`MVP-garuda-installer`) (2026-12-04)
+
+- The installer offers Claude Code, Codex, Antigravity and Gemini CLI after wallet registration. Enter skips setup. A selection runs the bundled helper as the wallet owner and registers `wallet-mcp` with the selected wallet name.
+- The helper adds the `garuda` skill and one `ef-wallet` entry. It backs up existing config before a change and refuses malformed settings or conflicting local entries. A disconnect removes its entry and skill while preserving the other settings. See [AGENT-CONNECT.md](../pipeline/new/AGENT-CONNECT.md).
+- Tests cover connecting, changing the configured wallet, disconnecting, preserving unrelated settings and rejecting malformed or conflicting config. The Linux container install test checks that the prompt can be skipped and that a selection runs as the wallet owner.

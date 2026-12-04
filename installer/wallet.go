@@ -38,16 +38,16 @@ func keystores(dir string) []string {
 	return names
 }
 
-// ownerWallet runs after finish, as the last step of a real install.
-func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
+// ownerWallet registers the wallet after the engine starts.
+func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 	home, uid, gid, err := ownerHome(owner)
 	if err != nil {
-		return err
+		return "", err
 	}
 	as := asOwner(home, uid, gid, out)
 	dir := filepath.Join(home, ".foundry", "keystores")
 	if err := as("/bin/sh", "-c", `umask 077 && mkdir -p "$0"`, dir).Run(); err != nil {
-		return fmt.Errorf("creating %s: %w", dir, err)
+		return "", fmt.Errorf("creating %s: %w", dir, err)
 	}
 	in := bufio.NewReader(stdin)
 	closed := false // the input ended: stop instead of asking forever
@@ -64,7 +64,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
 		for {
 			name = ask("Type the one the wallet should use, or press Enter to make or import another: ")
 			if closed {
-				return stopped
+				return "", stopped
 			}
 			if name == "" || slices.Contains(have, name) {
 				break
@@ -79,7 +79,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
 			"  3. Import a keystore file (geth, MyEtherWallet, another machine)\n")
 		choice := ask("Choose 1, 2 or 3: ")
 		if closed {
-			return stopped
+			return "", stopped
 		}
 		if choice != "1" && choice != "2" && choice != "3" {
 			continue
@@ -123,7 +123,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) error {
 		}
 		name = n
 	}
-	return register(as, name, filepath.Join(dir, name), out)
+	return name, register(as, name, filepath.Join(dir, name), out)
 }
 
 // asOwner makes commands that run as the owner, in their home, on the terminal (cast and

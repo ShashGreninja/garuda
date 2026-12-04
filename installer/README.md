@@ -44,13 +44,8 @@ To host the same files later, run `build-bundle.sh --base-url https://...`. The 
 
 ## Your own agent (MCP)
 
-Garuda installs `wallet-mcp`, the wallet's MCP server, for agents such as Claude Code, Codex or Antigravity. Start the wallet with `wallet --agent`, then register the server with your agent. With Claude Code:
+Garuda offers to connect Claude Code, Codex, Antigravity or Gemini CLI after wallet setup. Press Enter to skip. If you choose an agent, Garuda installs the `garuda` skill and registers `wallet-mcp` with the name of the wallet you selected. Restart the agent to use the skill. See the [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) to connect another agent, start the wallet manually, or disconnect.
 
-```sh
-claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp
-```
-
-`PIPELINE_MCP_WALLETS` tells the agent your wallets' names. The agent writes a script, and the wallet runs it as if you had typed the request. It goes through the same checks and the same approval card, which asks for your password. The first plan from an agent asks you in the wallet whether to allow it. See [MCP.md](../docs/pipeline/new/MCP.md) and [AGENT-INBOX.md](../docs/AGENT-INBOX.md).
 
 ## What it reads
 

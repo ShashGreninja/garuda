@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 412 | 165 | — | — | 77 | 12 | 577 |
+| python | 414 | 165 | — | — | 77 | 12 | 579 |
 | rust | 513 | 24 | 2 | — | 95 | 7 | 539 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 53 | — | — | — | 5 | — | 53 |
-| **all** | 1092 | 190 | 2 | — | 197 | 19 | 1284 |
+| **all** | 1094 | 190 | 2 | — | 197 | 19 | 1286 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 53 | — | — | — | 5 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 2 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 30 | 1 | — | — | 11 | — |
+| [IN-GARUDA](#in-garuda) | 32 | 1 | — | — | 11 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1501,7 +1501,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| TestContainerInstall | `installer/container_test.go:28` | integration | policy-engine D238 | go |  |
+| TestContainerInstall | `installer/container_test.go:29` | integration | policy-engine D238 | go |  |
 | TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
 | TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
@@ -1527,6 +1527,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestRecommendSystemPieces | `installer/plan_test.go:50` | unit |  | go |  |
 | TestFacts | `installer/plan_test.go:63` | unit |  | go |  |
 | TestModelSettings | `installer/plan_test.go:80` | unit | policy-engine D194 | go |  |
+| test_connect_reconnect_and_remove_preserve_settings | `installer/test_connect_agent.py:13` | unit |  |  | 4 cases |
+| test_existing_invalid_or_custom_config_is_preserved | `installer/test_connect_agent.py:47` | unit |  |  | 4 cases |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
 | TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D236 | go |  |
@@ -1683,7 +1685,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
-| policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
+| policy-engine D238 | TestContainerInstall (`installer/container_test.go:29`) |
 
 ## Live and manual tests
 
