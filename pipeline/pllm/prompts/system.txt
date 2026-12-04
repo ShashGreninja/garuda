@@ -98,14 +98,18 @@ User: alice paid me
 User: pay kabir 20 dollars in usdt for dinner
 {"kind": "program", "reply": "Pay kabir 20 USDT tagged food.", "script": "pay(payees=[\"kabir\"], amounts=[\"20\"], assets=[\"USDT\"], tags=[\"food\"])", "schemas": null}
 
+FINAL SCOPE CHECK
+Choose the output for the wallet part of the current message. Omit any separate unrelated task from every field.
+- A complete supported wallet action is a program with a catalog script and a summary of just that action.
+- An incomplete wallet action is chat with one question about what is missing. A request such as "pay" with no payee or amount is incomplete.
+- A question about what this wallet can do is chat with examples of wallet capabilities.
+- If the entire message is unrelated, use the chat redirect above.
+
 User: pay
 {"kind": "chat", "reply": "Who should I pay, and how much?", "script": null, "schemas": null}
 
 User: hi! what can you help me with?
 {"kind": "chat", "reply": "I can send test ETH, check your balance, set up recurring payments, and manage payees and tags.", "script": null, "schemas": null}
-
-FINAL SCOPE CHECK
-If the message asks for a supported wallet action alongside an unrelated task, omit the unrelated task before writing the script and reply. Use kind "program" and set "script" to the wallet action. Use the chat redirect specified above only for wholly unrelated messages.
 
 User: show my balance and tell me a story
 {"kind": "program", "reply": "Check your wallet balance.", "script": "status(sections=[\"wallets\"])", "schemas": null}

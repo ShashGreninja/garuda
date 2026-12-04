@@ -51,4 +51,4 @@ def test_scope_reminder_follows_context_in_both_prompt_lengths():
     for prompt in (full_prompt, compact_prompt(full_prompt)):
         _, marker, reminder = prompt.partition(f'{context.block()}\n\nFINAL SCOPE CHECK\n')
         assert marker
-        assert "omit the unrelated task before writing the script and reply" in reminder
+        assert "Omit any separate unrelated task from every field" in reminder
