@@ -17,11 +17,11 @@ use zeroize::Zeroizing;
 
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Store};
-use crate::types::{Asset, CapKind, Network, PayRequest, Preflight, ResolvedTx};
+use crate::types::{Asset, Network, PayRequest, Preflight, ResolvedTx};
 use crate::{caps, cast, policy, resolve, storage};
 
 use super::conn::{Conn, Outcome, Stop, stop};
-use super::{Ctx, batch, policy_password_with, sign, tags, tries, watch};
+use super::{Ctx, batch, policy_password_with, sign, simulate, tags, tries, watch};
 
 /// Three wrong keystore passwords and the request is declined, like cast's prompt.
 const KEYSTORE_TRIES: u32 = 3;
@@ -56,6 +56,8 @@ pub fn run(
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
         tx.week_total_wei = tx.week_total_wei.saturating_add(reserved);
     }
+    let mandates = history.reserved_by_payer(ctx.net.chain_id, payer.address, store::now())?;
+    add_wallet_week(&mut txs, mandates);
     let mut picks = tags::defaults(&history, &txs, &req.tags)?;
 
     let pres: Vec<Preflight> = txs
@@ -75,6 +77,22 @@ pub fn run(
             &mut store,
             RETIRING_REASON,
             retiring,
+            Some(Box::new(summary.clone())),
+        )?;
+    }
+    // An agent's payment to an address that isn't a saved payee has no cap to stop it (D201).
+    let unsaved: Vec<String> = txs
+        .iter()
+        .filter(|t| !t.payee_known)
+        .map(|t| format!("{} (not a saved payee)", t.payee_address))
+        .collect();
+    if !unsaved.is_empty() {
+        super::agent_password(
+            c,
+            re,
+            &mut store,
+            "pay an address that isn't a saved payee",
+            unsaved,
             Some(Box::new(summary.clone())),
         )?;
     }
@@ -152,7 +170,21 @@ pub fn run(
         ));
     }
     let (unsigned, nonces) = build_unsigned(&outs, fee, &ctx.net, &payer)?;
+    // What these exact transactions would do, on the node they go to, before the card (D223).
+    let calls: Vec<simulate::Call> = outs
+        .iter()
+        .map(|o| simulate::Call {
+            from: payer.address,
+            to: o.to,
+            data: o.data.clone(),
+            value: o.value,
+            gas: o.gas,
+        })
+        .collect();
+    let names = namer(&payer, &txs);
+    let simulated = simulated(c, ctx, &txs, &calls, &names)?;
     let mut card = card(&ctx.net, &payer, &txs, &pres, &picks);
+    card.simulation = simulate::lines(&simulated, &ctx.net, &names);
     card.tags = tags::existing(&ctx.db_path)?;
     card.max_fee_eth = fmt_eth(max_fee);
     card.files = files.iter().map(File::line).collect();
@@ -175,7 +207,11 @@ pub fn run(
     if let Some(line) = queued_behind(&history, ctx.net.chain_id, &payer)? {
         card.notes.insert(0, line);
     }
+    card.notes.push(crate::policy::card_line());
     let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
+        // Again after the password, just before signing: a chain that changed since the
+        // card was drawn stops it here (D223).
+        resimulate(&ctx.net, &calls, &simulated)?;
         sign_all(key, &unsigned)
     })?;
     tags::edit(&mut picks, &edits, &history)?;
@@ -424,8 +460,33 @@ pub(super) fn day(t: u64) -> String {
     crate::batch::mandate::fmt_day((t / 86_400) as i64)
 }
 
-/// Cedar per payment. Payments over a cap need the policy password (never created here).
-/// `summary`: the payments' card, shown with the password prompt, the over-cap ones marked.
+/// The rest of each payment's wallet week (D205): the request's earlier payments in the same
+/// asset, so ten small payments can't each pass a limit the ten together are over, and for ETH
+/// what the wallet's live mandates can still collect this week.
+pub(super) fn add_wallet_week(txs: &mut [ResolvedTx], mandates_eth: U256) {
+    for i in 0..txs.len() {
+        let sym = txs[i].asset.symbol();
+        let earlier = txs[..i]
+            .iter()
+            .filter(|t| t.asset.symbol() == sym)
+            .fold(U256::ZERO, |sum, t| sum.saturating_add(t.amount_wei));
+        let mandates = if txs[i].asset.is_eth() {
+            mandates_eth
+        } else {
+            U256::ZERO
+        };
+        let p = &mut txs[i].policy;
+        p.wallet_week_total_wei = p
+            .wallet_week_total_wei
+            .saturating_add(earlier)
+            .saturating_add(mandates);
+    }
+}
+
+/// Cedar per payment (D204). A payment a rule stops needs the policy password (never created
+/// here), unless the rule is one no password overrides (an unknown asset, an unsaved payee the
+/// user blocks). `summary`: the payments' card, shown with the password prompt, those the
+/// password is for marked. Every decision is recorded with the policy's hash.
 pub(super) fn override_caps(
     c: &mut Conn,
     re: &str,
@@ -434,53 +495,57 @@ pub(super) fn override_caps(
     summary: Option<Card>,
 ) -> Result<(), Stop> {
     let mut over = Vec::new();
+    let mut details = Vec::new();
     for (i, tx) in txs.iter().enumerate() {
         // A Cedar evaluation error is a denial.
-        if !policy::allows(tx, false).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
-            if caps::breaches(tx).is_empty() {
-                return Err(stop(
-                    "policy_denied",
-                    format!("the policy denied the payment to {}", tx.payee_address),
-                ));
-            }
-            over.push(i);
+        let v = policy::evaluate(tx, false).map_err(|e| stop("policy_denied", format!("{e:#}")))?;
+        super::decisions::record(c, tx, &v, false);
+        if v.allowed {
+            continue;
         }
+        if let Some(rule) = v.final_denial() {
+            return Err(stop("policy_denied", rule_line(tx, rule)));
+        }
+        details.extend(v.rules.iter().map(|r| rule_line(tx, r)));
+        over.push((i, v.rules));
     }
     if over.is_empty() {
         return Ok(());
     }
-    let details: Vec<String> = over
-        .iter()
-        .flat_map(|&i| {
-            let tx = &txs[i];
-            let who = tx
-                .payee_name
-                .clone()
-                .unwrap_or_else(|| tx.payee_address.to_string());
-            caps::breaches(tx).into_iter().map(move |b| {
-                let cap = match b.kind {
-                    CapKind::PerTx => "per-payment",
-                    CapKind::Weekly => "weekly",
-                };
-                format!(
-                    "{who}: {} against a {cap} cap of {}",
-                    tx.asset.show(b.attempted_wei),
-                    tx.asset.show(b.cap_wei)
-                )
-            })
-        })
-        .collect();
     let summary = summary.map(|mut s| {
-        for &i in &over {
-            if let Some(p) = s.payments.get_mut(i) {
+        for (i, _) in &over {
+            if let Some(p) = s.payments.get_mut(*i) {
                 p.over_cap = true;
             }
         }
         Box::new(s)
     });
-    policy_password_with(c, re, store, "a payment is over its cap", details, summary)?;
-    for &i in &over {
-        if !policy::allows(&txs[i], true).map_err(|e| stop("policy_denied", format!("{e:#}")))? {
+    // The reason before D204 when only caps are in the way, so clients that know it still do.
+    let caps_only = over.iter().all(|(_, rules)| {
+        rules
+            .iter()
+            .all(|r| r.starts_with("payee-") && r.contains("-cap-"))
+    });
+    let reason = if caps_only {
+        "a payment is over its cap"
+    } else {
+        "a payment needs the policy password"
+    };
+    policy_password_with(c, re, store, reason, details, summary)?;
+    for (i, rules) in over {
+        let v =
+            policy::evaluate(&txs[i], true).map_err(|e| stop("policy_denied", format!("{e:#}")))?;
+        // Recorded with the rules the password got it past, not the permit that then allowed it.
+        let past = policy::Verdict {
+            allowed: v.allowed,
+            rules: if v.allowed {
+                rules.clone()
+            } else {
+                v.rules.clone()
+            },
+        };
+        super::decisions::record(c, &txs[i], &past, true);
+        if !v.allowed {
             return Err(stop(
                 "policy_denied",
                 format!(
@@ -490,8 +555,67 @@ pub(super) fn override_caps(
             ));
         }
         txs[i].cap_breaches = caps::breaches(&txs[i]);
+        txs[i].overrides = rules;
     }
     Ok(())
+}
+
+/// One line saying why a rule stopped this payment (D204), from the payment's own numbers.
+pub(super) fn rule_line(tx: &ResolvedTx, rule: &str) -> String {
+    let who = tx
+        .payee_name
+        .clone()
+        .unwrap_or_else(|| tx.payee_address.to_string());
+    let show = |v: Option<U256>| v.map_or_else(|| "none".to_string(), |v| tx.asset.show(v));
+    let p = &tx.policy;
+    match rule {
+        r if r.starts_with("payee-tx-cap-") => format!(
+            "{who}: {} against a per-payment cap of {}",
+            tx.asset.show(tx.amount_wei),
+            show(tx.tx_cap_wei)
+        ),
+        r if r.starts_with("payee-weekly-cap-") => format!(
+            "{who}: {} against a weekly cap of {}",
+            tx.asset.show(tx.week_total_wei),
+            show(tx.weekly_cap_wei)
+        ),
+        r if r.starts_with("wallet-tx-cap-") => format!(
+            "wallet {}: {} against its per-payment limit of {}",
+            tx.payer_name,
+            tx.asset.show(tx.amount_wei),
+            show(p.wallet_tx_cap_wei)
+        ),
+        r if r.starts_with("wallet-weekly-cap-") => format!(
+            "wallet {}: {} this week against its weekly limit of {}",
+            tx.payer_name,
+            tx.asset.show(p.wallet_week_total_wei.max(tx.amount_wei)),
+            show(p.wallet_weekly_cap_wei)
+        ),
+        "unsaved-needs-password" => format!(
+            "{}: not a saved payee, and your rule for unsaved payees asks for the policy password",
+            tx.payee_address
+        ),
+        "unsaved-blocked" => format!(
+            "{} is not a saved payee, and your rule pays saved payees only; save it first, or change the rule",
+            tx.payee_address
+        ),
+        "payee-cooling-off" => format!(
+            "{who}: saved {} ago, inside your {} cool-off for new payees",
+            span(p.now.saturating_sub(p.payee_added_at.unwrap_or(p.now))),
+            span(p.cooloff_secs)
+        ),
+        "unknown-asset" => format!("{} is not an asset this wallet pays in", tx.asset.symbol()),
+        other => format!("{who}: the policy rule {other}"),
+    }
+}
+
+/// A duration as the user reads it: "40 min", "3 h", "2 days".
+fn span(secs: u64) -> String {
+    match secs {
+        s if s < 3_600 => format!("{} min", s.div_ceil(60).max(1)),
+        s if s < 2 * 86_400 => format!("{} h", s / 3_600),
+        s => format!("{} days", s / 86_400),
+    }
 }
 
 /// One unsigned transaction per `Out`, with consecutive nonces (returned beside them).
@@ -525,6 +649,119 @@ fn build_unsigned(
     Ok((raws, nonces))
 }
 
+/// Simulates `calls` and applies the policy to what they would do (D223): a failing call or
+/// one that moves anything the request didn't ask for stops here, before the card.
+fn simulated(
+    c: &mut Conn,
+    ctx: &Ctx,
+    txs: &[ResolvedTx],
+    calls: &[simulate::Call],
+    names: &dyn Fn(alloy_primitives::Address) -> String,
+) -> Result<simulate::Outcome, Stop> {
+    let outcome = simulate::run(&ctx.net, calls).map_err(|e| {
+        stop(
+            "simulation_failed",
+            format!("simulating on the node: {e:#}"),
+        )
+    })?;
+    let (state, problems) = match &outcome {
+        simulate::Outcome::Reverted { call, reason } => {
+            return Err(stop(
+                "simulation_failed",
+                format!(
+                    "simulated on the node, transaction {} of {} would fail ({reason}); nothing was signed",
+                    call + 1,
+                    calls.len()
+                ),
+            ));
+        }
+        simulate::Outcome::Unavailable => (policy::Simulation::Unavailable, Vec::new()),
+        simulate::Outcome::Ran(e) => {
+            let d = simulate::differences(&simulate::expected(txs, &ctx.net), e, &ctx.net, names);
+            let state = if d.is_empty() {
+                policy::Simulation::Matched
+            } else {
+                policy::Simulation::Mismatch
+            };
+            (state, d)
+        }
+    };
+    for tx in txs {
+        let password = tx.overridden();
+        let v = policy::evaluate_simulated(tx, password, state)
+            .map_err(|e| stop("policy_denied", format!("{e:#}")))?;
+        if !v.allowed {
+            super::decisions::record(c, tx, &v, password);
+            return Err(stop(
+                "policy_denied",
+                format!(
+                    "simulated on the node, these transactions don't do only what was asked: {}. Nothing was signed",
+                    problems.join("; ")
+                ),
+            ));
+        }
+    }
+    Ok(outcome)
+}
+
+/// The same calls once more, after the password and before signing: anything but the
+/// effects the card showed stops it (D223). A node that can't simulate is not asked again.
+fn resimulate(
+    net: &Network,
+    calls: &[simulate::Call],
+    first: &simulate::Outcome,
+) -> Result<(), Stop> {
+    let simulate::Outcome::Ran(before) = first else {
+        return Ok(());
+    };
+    let changed = |why: String| {
+        stop(
+            "simulation_changed",
+            format!(
+                "{why} since the card was shown; nothing was signed. Try again to see the new card"
+            ),
+        )
+    };
+    match simulate::run(net, calls) {
+        Ok(simulate::Outcome::Ran(now))
+            if now.movements == before.movements && now.approvals == before.approvals =>
+        {
+            Ok(())
+        }
+        Ok(simulate::Outcome::Ran(_)) => {
+            Err(changed("what these transactions would move changed".into()))
+        }
+        Ok(simulate::Outcome::Reverted { call, reason }) => Err(changed(format!(
+            "transaction {} would now fail ({reason})",
+            call + 1
+        ))),
+        Ok(simulate::Outcome::Unavailable) => Err(changed("the node stopped simulating".into())),
+        Err(e) => Err(stop(
+            "simulation_failed",
+            format!("simulating again before signing: {e:#}; nothing was signed"),
+        )),
+    }
+}
+
+/// How the simulation's lines name an address: the payer and payees as the card does.
+fn namer(payer: &Payer, txs: &[ResolvedTx]) -> impl Fn(alloy_primitives::Address) -> String {
+    let mut known: Vec<(alloy_primitives::Address, String)> =
+        vec![(payer.address, format!("{} (this wallet)", payer.name))];
+    for t in txs {
+        let label = match &t.payee_name {
+            Some(n) => format!("{n} ({:#x})", t.payee_address),
+            None => format!("{:#x}", t.payee_address),
+        };
+        known.push((t.payee_address, label));
+    }
+    move |a| {
+        known
+            .iter()
+            .find(|(k, _)| *k == a)
+            .map_or_else(|| format!("{a:#x}"), |(_, n)| n.clone())
+    }
+}
+
 /// The approval card, from resolved data only.
 fn card(
     net: &Network,
@@ -554,7 +791,7 @@ fn card(
                 tx_cap_eth: t.tx_cap_wei.map(|w| t.asset.plain(w)),
                 weekly_cap_eth: t.weekly_cap_wei.map(|w| t.asset.plain(w)),
                 week_total_eth: t.asset.plain(t.week_total_wei),
-                over_cap: !t.cap_breaches.is_empty(),
+                over_cap: t.overridden(),
                 tag: p.tag.clone(),
                 tag_source: p.source.into(),
                 suggested_tag: p.suggested.clone(),
@@ -582,6 +819,7 @@ fn card(
         tags: Vec::new(),
         files: Vec::new(),
         notes: Vec::new(),
+        simulation: Vec::new(),
         speed: None,
     }
 }
@@ -796,7 +1034,7 @@ fn publish(
                     .then(|| caps::amount_gwei(tx.amount_wei).ok())
                     .flatten(),
                 occurred_at: store::now(),
-                overridden: !tx.cap_breaches.is_empty(),
+                overridden: tx.overridden(),
                 breaches: &tx.cap_breaches,
                 tx_cap_wei: tx.tx_cap_wei,
                 weekly_cap_wei: tx.weekly_cap_wei,
@@ -1077,6 +1315,31 @@ fn record_hash(
 
 #[cfg(test)]
 mod tests {
+
+    // regression: D205
+    #[test]
+    fn a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset() {
+        let base = crate::policy::tests::tx(1, 1, None, None);
+        let mut usdc = base.clone();
+        usdc.asset = crate::types::Asset::Token(&crate::types::USDC);
+        let mut txs = vec![base.clone(), usdc, base.clone(), base];
+        for t in &mut txs {
+            t.policy.wallet_week_total_wei = t.amount_wei;
+        }
+        super::add_wallet_week(&mut txs, U256::from(7u64));
+        let gwei = U256::from(1_000_000_000u64);
+        let got: Vec<U256> = txs.iter().map(|t| t.policy.wallet_week_total_wei).collect();
+        // ETH: itself, the ETH before it, and the mandates; USDC: itself only.
+        assert_eq!(
+            got,
+            vec![
+                gwei + U256::from(7u64),
+                gwei,
+                gwei * U256::from(2u64) + U256::from(7u64),
+                gwei * U256::from(3u64) + U256::from(7u64)
+            ]
+        );
+    }
     use super::*;
 
     #[test]

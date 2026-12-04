@@ -436,6 +436,22 @@ fn admin_action(m: &Value) -> Result<Option<Value>, &'static str> {
                 .ok_or("choose economy, normal or express")?;
             json!({"op":"speedup_limit","limit":limit})
         }
+        // The rule for unsaved payees (policy engine D206); the engine asks for the password.
+        "unsaved_payees" => {
+            let rule = a["rule"]
+                .as_str()
+                .filter(|v| matches!(*v, "allow" | "password" | "block"))
+                .ok_or("choose allow, password or block")?;
+            json!({"op":"unsaved_payees","rule":rule})
+        }
+        // The cool-off for new payees in hours (policy engine D207).
+        "payee_cooloff" => {
+            let hours = a["hours"]
+                .as_u64()
+                .filter(|h| *h <= 168)
+                .ok_or("a cool-off is 0 to 168 hours")?;
+            json!({"op":"payee_cooloff","hours":hours})
+        }
         action @ ("speed_up" | "cancel") => {
             let hash = a["hash"]
                 .as_str()
@@ -806,6 +822,8 @@ fn admin_request(op: &Value, active: Option<&str>) -> Result<Value, &'static str
             json!({"intent":"preferences", "watchdog":op["on"].as_bool().ok_or("say on or off")?})
         }
         "speedup_limit" => json!({"intent":"preferences", "speedup_limit":op["limit"]}),
+        "unsaved_payees" => json!({"intent":"preferences", "unsaved_payees":op["rule"]}),
+        "payee_cooloff" => json!({"intent":"preferences", "payee_cooloff_hours":op["hours"]}),
         "batch_mode" => {
             json!({"intent":"preferences", "batch_mode":op["mode"].as_str().ok_or("a mode is required")?})
         }
@@ -1494,6 +1512,20 @@ mod tests {
             .unwrap();
         assert_eq!(op["limit"], "express");
         assert!(a(json!({"action":"speedup_limit","args":{"limit":"turbo"}})).is_err());
+        // regression: policy engine D206 D207
+        let op = a(json!({"action":"unsaved_payees","args":{"rule":"block"}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (op["op"].as_str(), op["rule"].as_str()),
+            (Some("unsaved_payees"), Some("block"))
+        );
+        assert!(a(json!({"action":"unsaved_payees","args":{"rule":"maybe"}})).is_err());
+        let op = a(json!({"action":"payee_cooloff","args":{"hours":24}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(op["hours"], 24);
+        assert!(a(json!({"action":"payee_cooloff","args":{"hours":500}})).is_err());
         let hash = format!("0x{}", "ab".repeat(32));
         assert_eq!(
             a(json!({"action":"speed_up","args":{"hash":hash}}))

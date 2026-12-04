@@ -158,9 +158,11 @@ pub trait AccountSetup {
     fn launch_interactive(&mut self, binary: &Path, config_dir: &Path) -> io::Result<SetupExit>;
 }
 
-pub struct UpstreamAccountSetup;
+pub struct UpstreamAccountSetup<'a> {
+    pub relay: &'a str,
+}
 
-impl AccountSetup for UpstreamAccountSetup {
+impl AccountSetup for UpstreamAccountSetup<'_> {
     fn status(&mut self, binary: &Path, config_dir: &Path) -> io::Result<AccountStatus> {
         let output = Command::new(binary)
             .arg("--config-dir")
@@ -193,7 +195,11 @@ impl AccountSetup for UpstreamAccountSetup {
     }
 
     fn launch_interactive(&mut self, binary: &Path, config_dir: &Path) -> io::Result<SetupExit> {
-        open_config_terminal(binary, config_dir, &["config", "--edit"])
+        open_config_terminal(
+            binary,
+            config_dir,
+            &["config", "--network", "sepolia", "--relay-url", self.relay],
+        )
     }
 }
 
@@ -443,7 +449,7 @@ pub fn ensure_account(
 ) -> io::Result<()> {
     match setup.status(binary, config_dir)? {
         AccountStatus::Configured => Ok(()),
-        // At launch the wallet doesn't set zkAPI up: Garuda does, at install (D203).
+        // At launch the wallet doesn't set zkAPI up: Garuda does, at install (D230).
         AccountStatus::NotConfigured if !open_setup => Err(io::Error::other(
             "zkAPI isn't set up: run garuda again and choose enhanced privacy, or zkapi-clientd config",
         )),
@@ -741,6 +747,7 @@ pub(crate) fn request(
 pub struct ServerManager {
     child: Child,
     config_dir: PathBuf,
+    parent_thread: Option<std::sync::mpsc::Sender<()>>,
 }
 
 /// The last non-empty line of the client's log (its newest error), without the Go logger's
@@ -883,7 +890,14 @@ impl ServerManager {
         Ok(Self {
             child,
             config_dir: paths.config_dir.clone(),
+            parent_thread: None,
         })
+    }
+
+    /// On Linux the parent's death signal is tied to the thread that spawned the process.
+    /// Keep a background starter alive until this manager has stopped its child.
+    pub fn keep_parent_thread(&mut self, parent: std::sync::mpsc::Sender<()>) {
+        self.parent_thread = Some(parent);
     }
 
     pub fn check_child(&mut self) -> io::Result<()> {
@@ -903,6 +917,7 @@ impl ServerManager {
 impl Drop for ServerManager {
     fn drop(&mut self) {
         stop_child(&mut self.child);
+        self.parent_thread.take();
     }
 }
 
@@ -1274,7 +1289,7 @@ mod tests {
 
     // tier: unit
     // At launch a missing profile is an error, not a setup terminal: Garuda sets zkAPI up.
-    // regression: policy-engine D203
+    // regression: policy-engine D230
     #[test]
     fn launch_never_opens_zkapi_setup() {
         let mut missing = fake(vec![Ok(AccountStatus::NotConfigured)], true);
@@ -1708,15 +1723,26 @@ mod tests {
             config_dir: root.join("config"),
         };
         let mut probe = ReadyAfter(3);
-        let manager = ServerManager::start_with(paths, Duration::from_secs(2), &mut probe, || {
-            let mut command = Command::new("sh");
-            command.args(["-c", "sleep 30"]).process_group(0);
-            command.spawn()
-        })
-        .unwrap();
+        let mut manager =
+            ServerManager::start_with(paths, Duration::from_secs(2), &mut probe, || {
+                let mut command = Command::new("sh");
+                command.args(["-c", "sleep 30"]).process_group(0);
+                command.spawn()
+            })
+            .unwrap();
         assert_eq!(probe.0, 0);
         let pid = manager.child.id() as i32;
+        let (parent, stopped) = std::sync::mpsc::channel();
+        manager.keep_parent_thread(parent);
+        assert_eq!(
+            stopped.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        );
         drop(manager);
+        assert_eq!(
+            stopped.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        );
         // `stop_child` waits for and reaps the Go-process analogue.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         let _ = fs::remove_dir_all(root);

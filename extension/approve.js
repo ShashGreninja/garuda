@@ -44,6 +44,10 @@ function show(p) {
     if (shownId === p.id) return;
     shownId = p.id;
     main.replaceChildren();
+    // Written by the engine, never the assistant: an external agent asked for this (policy engine D201).
+    if (typeof p.origin === "string" && p.origin) {
+        main.append(el("div", "banner bad", `⚠ Requested by ${p.origin}, not typed in this wallet. Check every line.`));
+    }
     render(p.prompt);
     startTimer(p.at);
 }
@@ -150,6 +154,12 @@ function renderApprove(p) {
         for (const n of c.notes || []) how.body.append(el("div", "line", n));
         for (const f of c.files || []) how.body.append(el("div", "line mono", `File: ${f}`));
         main.append(how.wrap);
+    }
+    // What the transactions did when the engine simulated them on the node (D223): engine lines only.
+    if ((c.simulation || []).length) {
+        const sim = engineCard("Simulated before signing");
+        for (const s of c.simulation) sim.body.append(el("div", "line", s));
+        main.append(sim.wrap);
     }
     main.append(row("Total", `${c.total_eth} ETH + gas up to ${c.max_fee_eth} ETH`));
 

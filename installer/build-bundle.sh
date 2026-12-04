@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Garuda's offline bundle (policy-engine D208): garuda, its manifest.json and our files in
+# Builds Garuda's offline bundle (policy-engine D235): garuda, its manifest.json and our files in
 # one folder, plus a .tar of it to hand over. The person who gets it runs `sudo ./garuda` in the
 # unpacked folder; only Ollama, its models and the distribution's packages are downloaded during
 # the install. Python, the pipeline's packages and Foundry's cast come from their official
@@ -110,7 +110,7 @@ step "Python $PY_VERSION"
 fetch "$PY_URL" "$PY" SHA256SUMS
 cp "$CACHE/$PY" "$OUT/python.tar.gz"
 
-step "pipeline, from HEAD, and its locked packages as wheels (no PyTorch, D209)"
+step "pipeline, from HEAD, and its locked packages as wheels (no PyTorch, D236)"
 mkdir -p "$W/app" && git -C "$R" archive HEAD pipeline schemas pipeline-outputs pyproject.toml README.md | tar -x -C "$W/app"
 rm -rf "$W/app/pipeline/injection/models" && tar czf "$OUT/pipeline.tar.gz" -C "$W/app" .
 mkdir -p "$W/wheels/wheels" "$W/py" && tar xzf "$CACHE/$PY" -C "$W/py"

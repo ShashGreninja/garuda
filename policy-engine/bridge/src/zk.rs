@@ -514,7 +514,7 @@ mod tests {
         );
         assert_eq!(config["remote"], json!({}));
         assert!(config.get("proxy").is_none());
-        // Each role keeps its backend: only the remote planner goes through zkAPI (D200).
+        // Each role keeps its backend: only the remote planner goes through zkAPI (D227).
         assert_eq!(
             config["pllm"],
             json!({"primary":{"backend":"remote","model":"p","endpoint":"custom"},"fallback":null,"on_fail":"off"})

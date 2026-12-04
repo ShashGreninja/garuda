@@ -219,132 +219,72 @@ impl App {
         if let Some(error) = self.zkapi_mode.load_error() {
             self.say(
                 Who::Error,
-                format!("{error}; zkAPI mode is off until repaired."),
+                format!("Repair the wallet's privacy settings: {error}"),
             );
-        }
-        if self.zkapi_mode.enabled()
-            && let Err(error) = self.activate_zkapi(false)
-        {
-            self.zkapi_start_failed(&error);
         }
         self.refresh_inference_config();
+        self.start_zk_in_background();
     }
 
-    /// Unfunded (Garuda's "fund later", D203), zkAPI stays on and its proxy still starts: the
-    /// pipeline needs the socket to run at all, and remote calls get "backend unavailable"
-    /// until the account is funded. Any other failure turns the mode off.
-    fn zkapi_start_failed(&mut self, error: &std::io::Error) {
-        if needs_funding(error) && self.start_zkapi_proxy().is_ok() {
-            self.say(
-                Who::Note,
-                "zkAPI has no private balance yet: fund it in the zkAPI panel (F7). \
-                 Remote models wait until then.",
-            );
-        } else {
-            let _ = self.zkapi_mode.set_enabled(false);
-            self.say(
-                Who::Error,
-                format!("zkAPI could not start; mode was turned off: {error}"),
-            );
+    pub(crate) fn start_zk_in_background(&mut self) {
+        if !self.zkapi_mode.enabled() || self.zk_starting || self.zkapi_server.is_some() {
+            return;
         }
+        self.zk_starting = true;
+        let tx = self.tx.clone();
+        let generation = self.zk_start_generation;
+        std::thread::spawn(move || match start_protected_zkapi() {
+            Ok(mut manager) => {
+                let (alive, stopped) = std::sync::mpsc::channel();
+                manager.keep_parent_thread(alive);
+                if tx.send(crate::Ev::ZkStart(generation, Ok(manager))).is_ok() {
+                    let _ = stopped.recv();
+                }
+            }
+            Err(error) => {
+                let _ = tx.send(crate::Ev::ZkStart(generation, Err(error.to_string())));
+            }
+        });
     }
 
-    pub(crate) fn set_zkapi_enabled(&mut self, enabled: bool) -> Result<(), String> {
-        self.zkapi_mode.set_enabled(enabled)?;
-        if enabled {
-            self.zkapi_setup_pending = true;
-            self.flash("Starting zkAPI setup and local services…");
-            return Ok(());
+    pub(crate) fn zk_start_result(
+        &mut self,
+        generation: u64,
+        result: Result<crate::server_manager::ServerManager, String>,
+    ) {
+        self.zk_starting = false;
+        if generation != self.zk_start_generation || !self.zkapi_mode.enabled() {
+            drop(result);
+            self.start_zk_in_background();
+            return;
         }
-        self.zkapi_setup_pending = false;
+        let result = result.and_then(|manager| {
+            self.zkapi_server = Some(manager);
+            self.start_zkapi_proxy().map_err(|e| e.to_string())
+        });
+        match result {
+            Ok(()) => self.say(Who::Note, "zkAPI over Tor is ready."),
+            Err(error) => {
+                self.zkapi_server = None;
+                self.say(
+                    Who::Note,
+                    format!("Maximum privacy is pending: {error}. Open F7 for setup or retry."),
+                );
+            }
+        }
         self.refresh_inference_config();
-        self.flash("zkAPI mode disabled.");
-        Ok(())
     }
 
     pub(crate) fn finish_zkapi_setup(&mut self) {
         self.zkapi_setup_pending = false;
         if let Some(args) = self.zkapi_terminal.take() {
-            // Upstream's config must not change the wallet state under a running client.
             self.zkapi_proxy = None;
             self.zkapi_server = None;
-            if let Err(error) = run_config_terminal(&args) {
+            if let Err(error) = run_config_terminal(&args, self.zkapi_mode.enabled()) {
                 self.say(Who::Error, format!("zkAPI setup: {error}"));
             }
-            if !self.zkapi_mode.enabled() {
-                self.refresh_inference_config();
-                return;
-            }
         }
-        if !self.zkapi_mode.enabled() {
-            return;
-        }
-        match self.activate_zkapi(true) {
-            Ok(()) => {
-                self.refresh_inference_config();
-                self.say(
-                    Who::Note,
-                    "zkAPI is ready. The Go client and its companion are running.",
-                );
-            }
-            Err(error) => {
-                let _ = self.zkapi_mode.set_enabled(false);
-                self.refresh_inference_config();
-                self.say(
-                    Who::Error,
-                    format!("zkAPI setup or startup failed; mode was turned off: {error}"),
-                );
-            }
-        }
-    }
-
-    /// Starts the client. With `fund_if_needed` (the user just asked for zkAPI), an account
-    /// with no private balance opens upstream's guided funding in a terminal, then the start
-    /// is tried once more.
-    fn activate_zkapi(&mut self, fund_if_needed: bool) -> std::io::Result<()> {
-        if self.zkapi_server.is_none() {
-            let paths = crate::server_manager::RuntimePaths::resolve()?;
-            paths.prepare()?;
-            let (client, walletd) = crate::server_manager::components_ready(&paths)?;
-            crate::server_manager::ensure_account(
-                &client,
-                &paths.config_dir,
-                &mut crate::server_manager::UpstreamAccountSetup,
-                fund_if_needed,
-            )?;
-            let start = || {
-                crate::server_manager::ServerManager::start(
-                    &client,
-                    &walletd,
-                    paths.clone(),
-                    std::time::Duration::from_secs(105),
-                    &mut crate::server_manager::UdsReadiness,
-                )
-            };
-            let manager = match start() {
-                Err(error) if fund_if_needed && needs_funding(&error) => {
-                    let exit = crate::server_manager::open_config_terminal(
-                        &client,
-                        &paths.config_dir,
-                        &["config"],
-                    )?;
-                    if !exit.status.success() {
-                        return Err(std::io::Error::other(format!(
-                            "zkAPI funding did not finish ({}); fund it later with F7",
-                            exit.status
-                        )));
-                    }
-                    start()?
-                }
-                other => other?,
-            };
-            self.zkapi_server = Some(manager);
-        }
-        if let Err(error) = self.start_zkapi_proxy() {
-            self.zkapi_server = None;
-            return Err(error);
-        }
-        Ok(())
+        self.start_zk_in_background();
     }
 
     fn start_zkapi_proxy(&mut self) -> std::io::Result<()> {
@@ -406,78 +346,99 @@ impl App {
     }
 }
 
-/// The client refused to start for want of a private balance (its log or readiness says so).
-fn needs_funding(error: &std::io::Error) -> bool {
-    let text = error.to_string();
-    text.contains("no private balance") || text.contains("private balance is empty")
+fn loopback_relay(value: &str) -> bool {
+    value
+        .strip_prefix("socks5://")
+        .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+        .is_some_and(|address| address.ip().is_loopback() && address.port() != 0)
 }
 
-/// `zkapi-clientd --config-dir <dir> <args>` in a new terminal, waited for.
-fn run_config_terminal(args: &[&str]) -> std::io::Result<()> {
+fn tor_relay() -> std::io::Result<String> {
+    let proxy = crate::models::tor_proxy();
+    let address = proxy.trim_start_matches("socks5h://");
+    let address = address
+        .strip_prefix("localhost:")
+        .map_or_else(|| address.to_string(), |port| format!("127.0.0.1:{port}"));
+    let relay = format!("socks5://{address}");
+    if !loopback_relay(&relay) {
+        return Err(std::io::Error::other(
+            "Configure a numeric loopback address for the Tor proxy",
+        ));
+    }
+    Ok(relay)
+}
+
+fn profile_uses_tor(dir: &Path) -> bool {
+    fs::read(dir.join("config.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .is_some_and(|value| value["relay_url"].as_str().is_some_and(loopback_relay))
+}
+
+fn start_protected_zkapi() -> std::io::Result<crate::server_manager::ServerManager> {
+    use crate::server_manager::{RuntimePaths, ServerManager, UdsReadiness, components_ready};
+    let paths = RuntimePaths::resolve()?;
+    paths.prepare()?;
+    let (client, walletd) = components_ready(&paths)?;
+    if !profile_uses_tor(&paths.config_dir) {
+        return Err(std::io::Error::other(
+            "zkAPI needs a Tor relay in its setup",
+        ));
+    }
+    ServerManager::start(
+        &client,
+        &walletd,
+        paths,
+        std::time::Duration::from_secs(105),
+        &mut UdsReadiness,
+    )
+}
+
+fn run_config_terminal(args: &[&str], maximum: bool) -> std::io::Result<()> {
     let paths = crate::server_manager::RuntimePaths::resolve()?;
     paths.prepare()?;
     let client = crate::server_manager::client_binary()?;
-    let exit = crate::server_manager::open_config_terminal(&client, &paths.config_dir, args)?;
-    if exit.status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "zkapi-clientd {} ended with {}",
-            args.join(" "),
-            exit.status
-        )))
+    let relay = tor_relay()?;
+    if maximum && !paths.config_dir.join("config.json").exists() {
+        return crate::server_manager::ensure_account(
+            &client,
+            &paths.config_dir,
+            &mut crate::server_manager::UpstreamAccountSetup { relay: &relay },
+            true,
+        );
     }
+    let protected = ["config", "--relay-url", relay.as_str()];
+    let args = if maximum && !profile_uses_tor(&paths.config_dir) {
+        &protected[..]
+    } else {
+        args
+    };
+    let exit = crate::server_manager::open_config_terminal(&client, &paths.config_dir, args)?;
+    if !exit.status.success() {
+        return Err(std::io::Error::other(format!(
+            "zkapi-clientd setup ended with {}",
+            exit.status
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // tier: unit
-    // Garuda's "fund later" leaves zkAPI on with no balance: the pipeline still gets a proxy
-    // socket (it refuses to start without one); any other failure turns the mode off.
-    // regression: policy-engine I58
     #[test]
-    fn an_unfunded_zkapi_still_gives_the_pipeline_a_proxy() {
-        let (w, _engine) = std::os::unix::net::UnixStream::pair().unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(w, tx, None);
-        let dir = std::env::temp_dir().join(format!("wallet-unfunded-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        app.models.dir = Some(dir.clone());
-        app.zkapi_start();
-        app.zkapi_mode.set_enabled(true).unwrap();
-
-        app.zkapi_start_failed(&std::io::Error::other("zkapi-clientd: no private balance"));
-        assert!(app.zkapi_mode.enabled());
-        assert!(app.pipeline_config()["inference"]["proxy_socket"].is_string());
-
-        app.zkapi_start_failed(&std::io::Error::other("companion did not start"));
-        assert!(!app.zkapi_mode.enabled());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn only_an_empty_balance_opens_guided_funding() {
-        for (text, yes) in [
-            (
-                "zkapi-clientd exited during startup (exit status: 1): zkapi-clientd: the zkAPI wallet has no private balance; configure funding.",
-                true,
-            ),
-            (
-                "zkAPI services did not become ready: zkAPI account private balance is empty",
-                true,
-            ),
-            (
-                "zkAPI account has a pending withdrawal and needs recovery",
-                false,
-            ),
-            (
-                "incompatible zkapi-clientd: expected zkapi-clientd 0.1.6, got 0.1.5",
-                false,
-            ),
+    fn maximum_requires_a_loopback_socks_relay() {
+        assert!(loopback_relay("socks5://127.0.0.1:9050"));
+        assert!(loopback_relay("socks5://[::1]:9150"));
+        for route in [
+            "",
+            "https://example.com",
+            "socks5://192.0.2.1:9050",
+            "socks5://127.0.0.1:0",
+            "socks5://127.0.0.1:9050/path",
         ] {
-            assert_eq!(needs_funding(&std::io::Error::other(text)), yes, "{text}");
+            assert!(!loopback_relay(route), "{route}");
         }
     }
     use std::os::unix::fs::PermissionsExt;

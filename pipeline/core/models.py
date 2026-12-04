@@ -171,7 +171,10 @@ KINDS: dict[str, Callable[[Settings, ModelRef, str, dict, float], ChatLike]] = {
 
 
 def via_zkapi(settings: Settings, ref: ModelRef) -> bool:
-    """zkAPI carries only remote inference: in zkapi mode a local model still runs on Ollama."""
+    """In Maximum privacy, only remote models go through the wallet's zkAPI socket.
+
+    A local model still runs on Ollama (policy-engine D227).
+    """
     return settings.inference_mode == "zkapi" and ref.backend == "remote"
 
 

@@ -1,5 +1,5 @@
 //! `wallet add-wallet NAME KEYSTORE`: the `wallet` intent's add (D105) without the TUI, so
-//! Garuda can register the owner's keystore during the install (D202). The engine asks exactly
+//! Garuda can register the owner's keystore during the install (D229). The engine asks exactly
 //! as it does for `add wallet NAME PATH` in the TUI: a confirm, the policy password, the keystore
 //! file (sent still encrypted) and its password. Passwords are read hidden from the terminal,
 //! go only to the engine and are wiped after sending.
@@ -36,7 +36,7 @@ pub fn drive(
     })?;
     for (n, line) in BufReader::new(stream).lines().enumerate() {
         match serde_json::from_str::<FromEngine>(&line?) {
-            Ok(FromEngine::Prompt { id, re, prompt }) if re == SUBMIT => {
+            Ok(FromEngine::Prompt { id, re, prompt, .. }) if re == SUBMIT => {
                 let mut answer = match &prompt {
                     // The file comes from the client, never from the request (D105).
                     Prompt::KeystoreFile { .. } => Answer::Keystore {
@@ -166,6 +166,7 @@ mod tests {
                     id: format!("p{i}"),
                     re: SUBMIT.into(),
                     prompt,
+                    origin: None,
                 };
                 out.write_all(&engine_proto::line(&msg)).unwrap();
                 let a = next();

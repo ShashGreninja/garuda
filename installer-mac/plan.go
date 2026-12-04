@@ -37,18 +37,16 @@ type Plan struct {
 	PLLM    string // "remote" or "local"
 	PLocal  bool   // the machine can run the P-LLM locally (64 GB of unified memory)
 	Accel   string // Ollama runner: "metal" or "cpu"
-	Torch   string // "mps" or "cpu"
-	Torches []string
 	Office  string // "install", "skip" or "present"
 	Browser string // "install" or "present"
-	Privacy string // "enhanced" or "regular"
-	ZKAPI   bool   // enhanced privacy is available on this machine
+	Privacy string // "regular", "enhanced" (Tor) or "maximum" (Tor and zkAPI), as on Linux (D221)
+	ZKAPI   bool   // maximum privacy is available on this machine
 	Notes   []string
 }
 
 func Recommend(s System) Plan {
-	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu", Torch: "cpu", Torches: []string{"cpu"},
-		Office: "install", Browser: "install", Privacy: "regular"}
+	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu",
+		Office: "install", Browser: "install", Privacy: "enhanced"}
 	if s.Has["soffice"] {
 		p.Office = "present"
 	}
@@ -57,7 +55,7 @@ func Recommend(s System) Plan {
 	}
 
 	if s.AppleSilicon {
-		p.Accel, p.Torch, p.Torches = "metal", "mps", []string{"mps", "cpu"}
+		p.Accel = "metal"
 		for _, t := range qTiers {
 			if s.RAMMB >= t.minRAM {
 				p.QLLM, p.QModel, p.QWhere = "local", t.model, "gpu"
@@ -67,9 +65,9 @@ func Recommend(s System) Plan {
 		}
 		p.PLocal = s.RAMMB >= ram64GB
 	} else {
-		// Intel Macs: Ollama has no GPU runner there, and PyTorch stopped publishing x86_64 macOS
-		// wheels after 2.2, so the classifier runs on the CPU with the last one.
-		p.Notes = append(p.Notes, "Intel Mac: models run on the processor, and PyTorch is the last Intel build (2.2).")
+		// Intel Macs: Ollama has no GPU runner there. The injection classifiers run on onnxruntime
+		// (pipeline D120), which has Intel wheels, so nothing else differs.
+		p.Notes = append(p.Notes, "Intel Mac: models run on the processor.")
 		if s.RAMMB >= ram16GB && s.AVX2 {
 			p.QLLM, p.QModel, p.QWhere = "local", qCPUModel, "cpu"
 			p.QReason = fmt.Sprintf("no usable GPU, but %.0f GB of memory and an AVX2 processor", gb(s.RAMMB))
@@ -83,8 +81,8 @@ func Recommend(s System) Plan {
 		}
 		p.QReason = "this machine is below the baseline for reliable local extraction"
 	}
-	// zkAPI's client ships for Linux x86_64 only (D192), so macOS gets regular privacy for now.
-	p.Notes = append(p.Notes, "Enhanced privacy (zkAPI) has no macOS build yet, so only regular privacy is offered.")
+	// zkAPI's client ships for Linux x86_64 only (D192), so Maximum isn't offered on macOS yet.
+	p.Notes = append(p.Notes, "Maximum privacy (zkAPI) has no macOS build yet, so it isn't offered.")
 	if s.Major > 0 && s.Major < MinMacOS {
 		p.Notes = append(p.Notes, fmt.Sprintf("macOS %d is older than %d: Python 3.14 and Ollama may not run.", s.Major, MinMacOS))
 	}
@@ -97,7 +95,7 @@ func (p Plan) UseOllama() bool { return p.QLLM == "local" || p.PLLM == "local" }
 // Facts are what manifest components select on with `when`.
 func (p Plan) Facts(arch string) map[string]string {
 	f := map[string]string{
-		"torch": p.Torch, "accel": p.Accel, "office": p.Office, "browser": p.Browser, "arch": arch,
+		"accel": p.Accel, "office": p.Office, "browser": p.Browser, "arch": arch,
 		"ollama": "no", "qllm": p.QLLM, "pllm": p.PLLM,
 	}
 	if p.UseOllama() {

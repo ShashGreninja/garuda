@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -162,7 +162,7 @@ class Settings:
                     continue
                 if ref.backend not in BACKENDS:
                     raise _bad(f"{role}: backend must be local or remote")
-                # In zkapi mode a remote model goes through the wallet's proxy (D200), and the
+                # In zkapi mode a remote model goes through the wallet's proxy (D227), and the
                 # wallet leaves the providers' URLs and keys out of the config.
                 if ref.backend == "remote" and ref.endpoint not in self.remote and self.inference_mode != "zkapi":
                     raise _bad(f"{role}: remote endpoint {ref.endpoint!r} is not in remote")
@@ -171,6 +171,22 @@ class Settings:
         if name not in ROLES:
             raise _bad(f"unknown model role {name!r}")
         return getattr(self, name)
+
+    def reader_may_go_remote(self) -> bool:
+        """Whether a document's lines could leave this machine: a remote Q-LLM, or a remote fallback
+        it may use (pipeline D132). In Maximum privacy only remote models go through zkAPI and a
+        local one stays on Ollama (D127), so the rule is the same in both modes."""
+        rm = self.qllm
+        return rm.primary.backend == "remote" or (
+            rm.fallback is not None and rm.fallback.backend == "remote" and rm.on_fail != "off")
+
+    def local_reader(self) -> "Settings | None":
+        """These settings with only a local Q-LLM and no fallback, for a document that stays on
+        this machine; None when no local model is set to read documents (pipeline D132)."""
+        for ref in (self.qllm.primary, self.qllm.fallback):
+            if ref is not None and ref.backend == "local":
+                return replace(self, qllm=RoleModels(ref, None, "off"))
+        return None
 
     def timeout_for(self, ref: ModelRef) -> float:
         if ref.backend == "local":

@@ -50,25 +50,25 @@ func TestSelect(t *testing.T) {
 	m, _ := LoadManifest(demoManifest)
 
 	arm := ids(m.Select(Recommend(mac(24, false, false)).Facts("arm64")))
-	for _, want := range []string{"core-arm64", "torch-mps", "ollama", "qllm-9b", "libreoffice-arm64", "browser", "tesseract"} {
+	for _, want := range []string{"core-arm64", "ollama", "qllm-9b", "libreoffice-arm64", "browser", "tesseract", "tor-arm64"} {
 		if !arm[want] {
 			t.Errorf("24 GB Apple Silicon plan is missing %s", want)
 		}
 	}
-	for _, not := range []string{"core-amd64", "torch-intel", "libreoffice-amd64", "qllm-4b", "pllm-27b"} {
+	for _, not := range []string{"core-amd64", "libreoffice-amd64", "qllm-4b", "pllm-27b"} {
 		if arm[not] {
 			t.Errorf("24 GB Apple Silicon plan should not have %s", not)
 		}
 	}
 
 	intel := ids(m.Select(Recommend(mac(8, true, true)).Facts("amd64")))
-	for _, not := range []string{"ollama", "qllm-4b", "qllm-9b", "core-arm64", "torch-mps"} {
+	for _, not := range []string{"ollama", "qllm-4b", "qllm-9b", "core-arm64"} {
 		if intel[not] {
 			t.Errorf("a remote Q-LLM on Intel should not have %s", not)
 		}
 	}
-	if !intel["core-amd64"] || !intel["torch-intel"] {
-		t.Error("an Intel Mac gets the Intel core and the last Intel PyTorch")
+	if !intel["core-amd64"] || !intel["tor-amd64"] || intel["tor-arm64"] {
+		t.Error("an Intel Mac gets the Intel core and Intel Tor")
 	}
 	for _, c := range m.Components {
 		if c.ID == "libreoffice-arm64" && c.Dest != "/Applications" {

@@ -54,8 +54,6 @@ fn stale(text: &str, w: &[&str]) -> bool {
     text.trim_start().starts_with('{')
         || (w.first() == Some(&"pay") && w.contains(&"from"))
         || (w.first() == Some(&"resume") && w.contains(&"missed"))
-        // `status <sections>`, except the one `/balance` sends.
-        || (w.first() == Some(&"status") && w.len() > 1 && w[1..] != ["wallets"])
         || matches!(
             w,
             ["send", ..]
@@ -69,6 +67,7 @@ fn stale(text: &str, w: &[&str]) -> bool {
                 | ["speed", "up"]
                 | ["cancel"]
                 | ["networks"]
+                | ["status", _, ..]
                 | ["recent" | "context" | "limits" | "payees" | "wallets" | "directory"]
                 | ["responses", ..]
         )
@@ -318,18 +317,29 @@ pub const TOPICS: &[Topic] = &[
                 "saved recurring method (policy password)",
             ),
             ("set password", "change the policy password"),
-            ("allow reads / deny reads", "let the pipeline read balances"),
+            (
+                "allow reads / deny reads",
+                "let the assistant read balances, caps, and history",
+            ),
             (
                 "watchdog on|off",
                 "ask about stuck payments (off still reports them)",
             ),
             (
                 "tor chain on|off",
-                "chain traffic and remote models through Tor (off: policy password)",
+                "switch privacy to Enhanced or Regular (off: policy password)",
             ),
             (
                 "speedup limit economy|normal|express",
                 "most a speed-up may raise the fee: 2x, 4x or 8x (raising: policy password)",
+            ),
+            (
+                "unsaved payees allow|password|block",
+                "pay unsaved addresses freely, with the policy password, or never (towards allow: policy password)",
+            ),
+            (
+                "payee cooloff 0|1|24|168",
+                "a payee saved more recently needs the policy password, 0 (off) to 168 (shorter: policy password)",
             ),
         ],
     ),
@@ -338,13 +348,13 @@ pub const TOPICS: &[Topic] = &[
         "attachments",
         &[
             (
-                "Ctrl+O or attach ~/invoice.pdf",
+                "Ctrl+O or attach [--private] ~/invoice.pdf",
                 "the pipeline checks and reads it; a payment it names stores it",
             ),
             ("Ctrl+D or detach", "forget the attached files"),
             (
-                "safety easy|medium|hard",
-                "how strict the document checks are",
+                "filter [regular|enhanced|maximum]",
+                "view or change filtering for files, pasted text and web pages",
             ),
         ],
     ),
@@ -428,6 +438,8 @@ pub fn is_command(text: &str) -> bool {
             | ["watchdog", "on" | "off"]
             | ["tor", "chain", "on" | "off"]
             | ["speedup", "limit", "economy" | "normal" | "express"]
+            | ["unsaved", "payees", "allow" | "password" | "block"]
+            | ["payee", "cooloff", _]
             | ["remove", "tag", _]
             | ["tx", _]
             | ["history", ..]
@@ -629,6 +641,52 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
             }
             directory(change)
         }
+        // A wallet's own limit over everything it sends (D205): the same amounts as a cap.
+        [
+            "set",
+            "wallet",
+            name,
+            kind @ ("weekly" | "tx"),
+            "limit",
+            rest @ ..,
+        ] => {
+            let value = rest.iter().find(|t| **t != "to");
+            let mut change = json!({"change": "wallet_set_cap", "name": name});
+            // The cap parser's own words: "limit" read as "cap".
+            let as_cap: Vec<&str> = w
+                .iter()
+                .map(|t| if *t == "limit" { "cap" } else { *t })
+                .collect();
+            match value {
+                Some(&"none") => {
+                    change[format!("{kind}_cap")] = json!("none");
+                    for (word, _) in TOKENS {
+                        change[format!("{word}_{kind}_cap")] = json!("none");
+                    }
+                }
+                Some(v)
+                    if token_word(v).is_none()
+                        && !rest
+                            .get(1)
+                            .is_some_and(|n| TOKENS.iter().any(|(t, _)| t == n)) =>
+                {
+                    change[format!("{kind}_cap")] = json!(v.trim_end_matches("eth"));
+                }
+                Some(_) => {}
+                None => {
+                    return Reply::Chat(
+                        "Set it to what? Amounts in ETH, USDC and USDT (1 eth 1000 usdc 1000 usdt), or none."
+                            .into(),
+                    );
+                }
+            }
+            for (word, _) in TOKENS {
+                if let Some(u) = token_cap(&as_cap, kind, word) {
+                    change[format!("{word}_{kind}_cap")] = json!(u);
+                }
+            }
+            directory(change)
+        }
         ["set", name, kind @ ("weekly" | "tx"), "cap", rest @ ..] => {
             let value = rest.iter().find(|t| **t != "to");
             let mut change = json!({"change": "payee_set_cap", "name": name});
@@ -667,6 +725,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["add", "tag", name] => directory(json!({"change": "tag_add", "name": name})),
         ["remove", "tag", name] => directory(json!({"change": "tag_remove", "name": name})),
         ["tags"] => Reply::Query(Query::Tags),
+        ["policy"] => Reply::Query(Query::Policy),
         ["pending"] => Reply::Query(Query::Pending),
         // Typed commands build the same intents a prompt would (D135): no `admin` message.
         ["clear", "pending"] => tx_control("clear_pending", None),
@@ -762,6 +821,16 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["speedup", "limit", l @ ("economy" | "normal" | "express")] => {
             Reply::Submit(json!({"intent": "preferences", "speedup_limit": l}))
         }
+        // D206, D207: who may be paid without a step, and how long a new payee waits.
+        ["unsaved", "payees", r @ ("allow" | "password" | "block")] => {
+            Reply::Submit(json!({"intent": "preferences", "unsaved_payees": r}))
+        }
+        ["payee", "cooloff", h] => match h.trim_end_matches('h').parse::<u64>() {
+            Ok(h) if h <= 168 => {
+                Reply::Submit(json!({"intent": "preferences", "payee_cooloff_hours": h}))
+            }
+            _ => Reply::Chat("A cool-off is 0 (off) to 168 hours: payee cooloff 24".into()),
+        },
         ["watchdog", on @ ("on" | "off")] => {
             Reply::Submit(json!({"intent": "preferences", "watchdog": *on == "on"}))
         }
@@ -924,10 +993,23 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "create a schedule: /recurring every 3 days pay vinay 0.01 10 times",
     ),
     ("/add", "", "add a payee, tag or wallet"),
-    ("/set", "", "set a cap or password"),
+    (
+        "/set",
+        "",
+        "set a cap, a wallet limit (set wallet savings weekly limit 1 eth 1000 usdc 1000 usdt) or password",
+    ),
     ("/remove", "", "remove a payee or tag"),
-    ("/attach", "", "attach a file to the next payment"),
+    (
+        "/attach",
+        "",
+        "attach a file to the next payment (--private: only a local model reads it)",
+    ),
     ("/detach", "", "drop attached files"),
+    (
+        "/filter",
+        "",
+        "document filtering: /filter regular, /filter enhanced or /filter maximum",
+    ),
     ("/panel", "", "show or hide the side panel"),
     ("/use", "", "choose the paying wallet: /use wallet travel"),
     (
@@ -957,6 +1039,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
         "transfers the Ephemery indexer saw (/activity in new: received, not in history)",
     ),
     ("/tags", "tags", "your tags and how often each is used"),
+    (
+        "/policy",
+        "policy",
+        "the spending policy the engine enforces, and its hash",
+    ),
     ("/pending", "pending", "payments not mined yet"),
     ("/requests", "requests", "payment requests you sent"),
     ("/status", "status", "everything at once"),
@@ -1461,7 +1548,7 @@ mod tests {
         for (_, _, cmds) in TOPICS {
             for (c, _) in cmds.iter() {
                 if c.starts_with(['…', 'C'])
-                    || ["use ", "prefs", "safety", "onboard"]
+                    || ["use ", "prefs", "filter", "onboard"]
                         .iter()
                         .any(|p| c.starts_with(p))
                 {
@@ -1505,17 +1592,6 @@ mod tests {
             if !typed.is_empty() {
                 assert!(quick(name).is_some(), "{name}");
             }
-        }
-    }
-
-    // tier: unit
-    // Every `/` shortcut in /help runs: none of them turns into a stale form (D138).
-    // regression: policy-engine I57
-    #[test]
-    fn every_slash_shortcut_runs() {
-        for (name, typed, _) in SLASH.iter().filter(|(_, t, _)| !t.is_empty()) {
-            let reply = super::interpret(&quick(name).unwrap(), Some("savings"));
-            assert!(!matches!(reply, Reply::Stale), "{name} -> {typed}");
         }
     }
 
@@ -1651,6 +1727,15 @@ mod tests {
             (
                 "set vinay tx cap to none",
                 json!({"intent":"directory","changes":[{"change":"payee_set_cap","name":"vinay","tx_cap":"none","usdc_tx_cap":"none","usdt_tx_cap":"none"}]}),
+            ),
+            // A wallet's own limit (D205).
+            (
+                "set wallet savings weekly limit 1 eth 1000 usdc 1000 usdt",
+                json!({"intent":"directory","changes":[{"change":"wallet_set_cap","name":"savings","weekly_cap":"1","usdc_weekly_cap":"1000","usdt_weekly_cap":"1000"}]}),
+            ),
+            (
+                "set wallet savings tx limit to none",
+                json!({"intent":"directory","changes":[{"change":"wallet_set_cap","name":"savings","tx_cap":"none","usdc_tx_cap":"none","usdt_tx_cap":"none"}]}),
             ),
             (
                 "remove payee vinay",

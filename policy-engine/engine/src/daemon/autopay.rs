@@ -845,6 +845,7 @@ pub fn manage(
     payer_name: &str,
     op: Op,
 ) -> Outcome {
+    super::agent_password(c, re, store, "move a recurring deposit", Vec::new(), None)?;
     let net = &ctx.net;
     let ch = chain(net);
     let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {

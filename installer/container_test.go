@@ -24,7 +24,7 @@ import (
 // only inside a throwaway container: installer/container-test.sh runs it on Debian and Fedora.
 // The distro's package manager installs acl for real (getfacl checks the ACL with it).
 // Not covered: systemd (containers have none) and a real Ollama pull.
-// regression: policy-engine D211
+// regression: policy-engine D238
 func TestContainerInstall(t *testing.T) {
 	if os.Getenv("GARUDA_CONTAINER") != "1" || os.Geteuid() != 0 {
 		t.Skip("changes the system: run installer/container-test.sh")
@@ -85,7 +85,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		{ID: "core", URL: srv.URL + "/core.tar.gz", SHA256: sum(core), Dest: coreDir},
 		{ID: "cast", URL: srv.URL + "/cast.tar.gz", SHA256: sum(cast), Dest: castDir},
 		{ID: "zkapi", URL: srv.URL + "/zkapi.tar.gz", SHA256: sum(zk), Dest: zkapiDir},
-		// The real package manager picks the alternative it has (D201).
+		// The real package manager picks the alternative it has (D228).
 		{ID: "acl", Packages: map[string]string{"deb": "garuda-no-such-package|acl", "rpm": "garuda-no-such-package|acl"}},
 	}}
 	in := &Installer{Manifest: man, Plan: Plan{Privacy: "maximum", QLLM: "local", QModel: "qwen3.5:4b", PLLM: "remote"}, Family: Detect().Family, Owner: "alice"}
@@ -107,7 +107,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	if err := finish(strings.NewReader("hunter22\n"), &out, "maximum"); err != nil {
 		t.Fatal(err)
 	}
-	// The level's Tor setting in the engine's store (D205): absent is on; regular turns it off,
+	// The level's Tor setting in the engine's store (D232): absent is on; regular turns it off,
 	// keeping the rest of the store and its owner and mode.
 	if b, _ := os.ReadFile(storePath); strings.Contains(string(b), "torOff") || !strings.Contains(string(b), "hunter22") {
 		t.Errorf("maximum: store %s", b)
@@ -132,7 +132,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Errorf("enhanced again: store %s", b)
 	}
 
-	// The owner's cast wallet (D202): made, then picked again, then another imported; each one
+	// The owner's cast wallet (D229): made, then picked again, then another imported; each one
 	// registered through `wallet add-wallet` as alice. The engine's socket only has to exist.
 	os.MkdirAll("/run/policy-engine", 0o750)
 	os.WriteFile(engineSocket, nil, 0o600)
@@ -179,7 +179,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Errorf("imported keystore %q: not the owner's file, or not copied whole", b)
 	}
 
-	// zkAPI's setup (D203): Garuda's answers become zkapi-clientd's flags, run as alice on the
+	// zkAPI's setup (D230): Garuda's answers become zkapi-clientd's flags, run as alice on the
 	// profile the wallet reads; a profile already there is left alone; bad answers are asked
 	// again, and ended input or a failed setup never fails the install.
 	zdir := "/home/alice/.config/zkapi-clientd"

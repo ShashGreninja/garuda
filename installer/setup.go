@@ -255,7 +255,8 @@ func (in *Installer) nativeHost() error {
 }
 
 // privacy saves whether zkAPI is on (maximum privacy) where the wallet reads it:
-// ~/.config/wallet/zkapi-mode.json. Tor is the engine's setting, saved by finish.
+// ~/.config/wallet/zkapi-mode.json. Chain Tor is the engine's setting, saved by finish;
+// model Tor is in models.json (D232).
 func (in *Installer) privacy() error {
 	home, uid, gid, err := ownerHome(in.Owner)
 	if err != nil {
@@ -293,6 +294,8 @@ func (in *Installer) models() error {
 }
 
 // modelSettings is models.json for a plan, in the wallet's format (wallet/src/models.rs).
+// `tor` is the level's model Tor: the wallet and the native host read it for remote model
+// calls, and the engine's own `torOff` covers chain traffic (policy-engine D232).
 func modelSettings(p Plan) []byte {
 	role := func(local bool, model string) map[string]string {
 		if local {
@@ -306,7 +309,10 @@ func modelSettings(p Plan) []byte {
 	} else if p.PLLM == "local" {
 		extractor = role(false, "") // a remote extractor beside a local planner
 	}
-	b, _ := json.MarshalIndent(map[string]any{"planner": role(p.PLLM == "local", plannerLocal), "extractor": extractor}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{
+		"planner":   role(p.PLLM == "local", plannerLocal),
+		"extractor": extractor,
+	}, "", "  ")
 	return b
 }
 
@@ -393,7 +399,7 @@ func torWorks(addr string) bool {
 }
 
 // storePath is the engine's store; `torOff` in it is the engine's one Tor switch (policy-engine
-// D185, D204: absent is on).
+// D185, D231: absent is on).
 var storePath = engineHome + "/.config/policy-engine/store.json"
 
 // setTor saves the level's Tor setting in the engine's store, under the store's own lock (the

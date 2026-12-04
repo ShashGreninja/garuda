@@ -167,6 +167,26 @@ def test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket(tmp_p
         settings_from({**cfg, "inference": {"mode": "zkapi", "proxy_socket": None}})
 
 
+@pytest.mark.regression("pipeline D127")
+def test_maximum_leaves_a_local_role_on_ollama(tmp_path, monkeypatch):
+    from pipeline.core import models
+    from pipeline.serve import settings_from
+
+    cfg = {
+        "pllm": {"primary": {"backend": "remote", "endpoint": "selected", "model": "planner"}},
+        "qllm": {"primary": {"backend": "local", "model": "extractor"}},
+        "remote": {},
+        "inference": {"mode": "zkapi", "proxy_socket": str(tmp_path / "wallet.sock")},
+    }
+    settings = settings_from(cfg)
+    local, zkapi = object(), object()
+    monkeypatch.setitem(models.KINDS, "local", lambda *_: local)
+    monkeypatch.setattr(models, "_zkapi", lambda *_: zkapi)
+    make = models.default_factory(settings)
+    assert make(settings.qllm.primary, "qllm", {}, 1) is local
+    assert make(settings.pllm.primary, "pllm", {}, 1) is zkapi
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("role", ["pllm", "qllm"])
 def test_normal_mode_uses_direct_provider_api_without_wallet_socket(role, tmp_path):
@@ -215,7 +235,7 @@ def test_zkapi_proxy_failure_does_not_fall_back_to_provider_api(tmp_path):
     assert not _ProviderHandler.seen
 
 
-# regression: policy-engine D200
+# regression: policy-engine D227
 @pytest.mark.integration
 def test_zkapi_mode_keeps_a_local_extractor_on_ollama(tmp_path, monkeypatch):
     """zkAPI carries only remote inference: with a local extractor, only the planner goes
@@ -255,7 +275,7 @@ def test_the_wallets_zkapi_config_keeps_each_roles_backend():
     """The config the wallet sends in zkapi mode: a remote planner named only by its provider
     (no URL or key anywhere) and a local extractor. It parses, the planner goes through zkAPI
     and the extractor stays on Ollama.
-    regression: policy-engine D203"""
+    regression: policy-engine D230"""
     from pipeline.core.config import REMOTE_TIMEOUT
     from pipeline.core.models import via_zkapi
 

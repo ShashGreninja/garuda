@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decisions: pipeline D88, policy engine D211. Garuda for Linux installs the `wallet-mcp` launcher.
+Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222, D238. Garuda for Linux installs the `wallet-mcp` launcher. Status: live (merged into `MVP`).
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 
@@ -23,12 +23,48 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 | Tool | Does |
 |---|---|
-| `wallet_context` | How to use the server, the program language and rules (from the P-LLM's prompt), the catalog, the wallet names (`PIPELINE_MCP_WALLETS`) |
+| `wallet_context` | How to use the server, the program language and rules (from the P-LLM's prompt), the catalog of the intents an agent may ask for (D130), the wallet names (`PIPELINE_MCP_WALLETS`) |
 | `check_script(script)` | Secret scan and the interpreter's language check; nothing runs |
 | `submit_script(script, user_text, new_request?)` | The same checks, then the agent socket on a background thread. Waits up to `PIPELINE_AGENT_WAIT` seconds (45, under the 60 s many MCP clients allow a tool call) for the outcome, then answers `pending` with a `ticket`. The same script and words while that plan is pending answer its ticket; the same again within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answer that result with `repeat: true` and send nothing, unless `new_request` is true (D78) |
 | `get_result(ticket)` | Waits up to `PIPELINE_AGENT_WAIT` seconds again for a pending plan's outcome; `E_UNKNOWN_TICKET` once a plan is forgotten (ten minutes after it ended, or beyond the newest 50). The socket itself gives up after `PIPELINE_AGENT_TIMEOUT` seconds (600) |
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
+
+## Opening the wallet window (`launch.py`, D128)
+
+When no wallet answers on the agent socket, the server opens one in its own terminal window, so the user never has to start `wallet --agent` first. `wallet_context` starts this in the background (the window opens while the agent writes the script); `submit_script` waits for it on the plan's thread before handing the plan over.
+
+| Step | What happens |
+|---|---|
+| Check | Connect to the socket (`inbox.socket_path()`). Something answers: nothing to do. A file left by a crashed wallet doesn't count |
+| Lock | `flock` on `<tempdir>/garuda-launch-<uid>/launch.lock` (0700 directory), then check again: one window, however many calls or MCP servers ask at once |
+| Script | `open-wallet.command` (macOS) or `open-wallet.sh` (Linux) in that directory, 0700: `exec <wallet> --agent --agent-socket <the socket this server uses>`. Nothing in it comes from the agent |
+| Window | macOS: `open -a Terminal <script>` (no Automation permission needed, unlike `osascript`). Linux: `$TERMINAL`, else the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `kitty`, `alacritty`, `foot`, `wezterm`, `xterm`; refused with no `DISPLAY` or `WAYLAND_DISPLAY`. The terminal starts in a new session with stdin, stdout and stderr on `/dev/null`, so it never touches the MCP stream |
+| Wait | Up to 15 s for the socket to answer |
+| Failure | `E_WALLET_UNAVAILABLE` with the reason and the command to run by hand (`wallet --agent`, plus `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set) |
+
+The wallet is the terminal's child, not this server's: closing the agent leaves it running, and the agent has no way to type into it. The user answers every prompt there (allowing the agent, the usual check, the approval card).
+
+| Setting (the MCP server's environment, never from the agent) | Default |
+|---|---|
+| `PIPELINE_AGENT_AUTOSTART` | on; `0` turns it off (the Docker demo, or starting the wallet by hand) |
+| `PIPELINE_WALLET_BIN` | `/usr/local/bin/wallet`, where `setup-engine-user.sh` installs it; must be an absolute path to an executable |
+| `PIPELINE_WALLET_TERMINAL` | the system's terminal; a command the script's path is appended to, e.g. `open -a iTerm` or `kitty -e` |
+
+## `/garuda` (the agent skill, D116)
+
+`agent-skill/garuda/SKILL.md` is a skill the user installs into their agent, so `/garuda pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/garuda`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
+
+Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
+
+| Agent | Folder |
+|---|---|
+| Claude Code | `~/.claude/skills/garuda/` (all projects) or `<project>/.claude/skills/garuda/` |
+| Antigravity | `~/.gemini/config/skills/garuda/` (all workspaces) or `<workspace>/.agents/skills/garuda/` |
+
+Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/garuda` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
+
+The server itself has no MCP prompts: they show in Claude Code only as `/mcp__<server>__<name>`, with each argument a separate field, which is not the one-line command wanted here.
 
 ## The server's identity (policy engine D180)
 
@@ -42,11 +78,11 @@ The server sends the wallet two things with every plan: its agent's name, from M
 4. `ingest(user_text)` on that copy: the same as a typed message (secret scan, address masking into the copy's vault, `user_texts` for grounding).
 5. Addresses in the script that the user typed (in `user_text`) become their `<ADDR_n>`. An address only the agent wrote stays raw and is never added to the vault, so the gate refuses it (`E_UNGROUNDED`).
 6. The engine context (`load_context`), the interpreter child with no documents.
-7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back) and an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89).
-8. The gate in its normal mode: names and amounts must be in the user's words; anything else is the one usual check.
+7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back), an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89), and any intent outside `AGENT_INTENTS` (`pay`, `request`, `recurring`, `mandate`, `status`, `history`, `activity`, `rate`): an agent never changes the rules, the payees or the wallet (D130). The engine refuses those again (policy engine D221).
+8. The gate: names and amounts must be in the user's words, and then one question for the whole plan, "Your agent <name> asks for this…", with every field of every request (D131). A no releases nothing.
 9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D90), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
 
-## Installed by Garuda (policy engine D211)
+## Installed by Garuda (policy engine D238)
 
 Garuda installs `/usr/local/bin/wallet-mcp`, which runs `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp` (source: `policy-engine/scripts/wallet-mcp`). Start the wallet with `wallet --agent`, then register `wallet-mcp` as a stdio MCP server, for example `claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp`. Both find the socket at `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`.
 
@@ -80,9 +116,9 @@ The agent's MCP server is a `docker exec` into that container:
 claude mcp add ef-wallet -- docker exec -i -u wallet ef-wallet /repo/policy-engine/scripts/agent-demo/mcp.sh
 ```
 
-Then ask the agent, for example, "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request asks in the wallet whether to allow this agent (its name, the connecting process and its key's fingerprint; `y` allows it until the wallet closes). The wallet then shows `[from your agent <name> · <fingerprint>] …`, asks its usual check if a value isn't in your words, and the engine's approval card asks for the keystore password. The agent hears `sent`, `denied`, `cancelled`, `busy` or `error`. `/agent` in the wallet lists, revokes or pauses agents.
+Then ask the agent, for example, "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request asks in the wallet whether to allow this agent (its name, the connecting process and its key's fingerprint; `y` allows it until the wallet closes). The wallet then shows `[from your agent <name> · <fingerprint>] …`, asks one question showing every value of the plan, and the engine's approval card asks for the keystore password. An agent may send at most ten plans in ten minutes (policy engine D222). The agent hears `sent`, `denied`, `cancelled`, `busy` or `error`. `/agent` in the wallet lists, revokes or pauses agents.
 
-**The demo's trust boundary is the container, not the wallet.** The agent's MCP server is started with `docker exec -u wallet`, so the agent's host side can run anything in the container as the user that also runs the engine and holds the demo keystore. That is fine for a demo with synthetic keys and test ETH on anvil, and it is not how a real install runs: there the engine is its own OS user (policy engine D72) and the MCP server runs as the user, outside the engine's reach. The image includes PyTorch (`--extra cpu`) so typed messages with documents, pages or pastes get their injection check.
+**The demo's trust boundary is the container, not the wallet.** The agent's MCP server is started with `docker exec -u wallet`, so the agent's host side can run anything in the container as the user that also runs the engine and holds the demo keystore. That is fine for a demo with synthetic keys and test ETH on anvil, and it is not how a real install runs: there the engine is its own OS user (policy engine D72) and the MCP server runs as the user, outside the engine's reach. The image includes onnxruntime and the classifiers' code so typed messages with documents, pages or pastes get their injection check (no PyTorch, D120).
 
 On Linux without Docker: `PIPELINE_AGENT_SOCKET=... policy-engine/scripts/demo.sh`, and the MCP command `uv run --directory <repo> python -I -m pipeline.mcp` with the same `PIPELINE_AGENT_SOCKET`.
 

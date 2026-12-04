@@ -339,8 +339,60 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
     Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
 }
 
+/// The first Landlock ABI with network rules (Linux 6.7): setgid mode needs it, since without it
+/// the pipeline could connect anywhere (D203).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const MIN_REQUIRED_ABI: i64 = 4;
+
+/// How much of the ruleset the kernel enforced (Landlock's `RulesetStatus`, without the crate,
+/// so this decision is built and tested on every platform).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enforced {
+    Fully,
+    Partially,
+    Not,
+}
+
+/// Whether the sandbox is good enough to run the pipeline (D203): `Ok(None)` to go on, `Ok(Some)`
+/// to go on with a warning, `Err` to refuse. `require` (setgid mode) refuses a kernel without
+/// network rules or without Landlock; dev mode warns about both.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn sandbox_verdict(abi: i64, enforced: Enforced, require: bool) -> Result<Option<String>> {
+    if enforced == Enforced::Not {
+        if require {
+            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
+        }
+        return Ok(Some(
+            "warning: no Landlock on this kernel; the pipeline runs without its sandbox".into(),
+        ));
+    }
+    if abi < MIN_REQUIRED_ABI {
+        if require {
+            bail!(
+                "Landlock ABI {abi} has no network rules (ABI {MIN_REQUIRED_ABI}, Linux 6.7, is the first); \
+                 setgid mode refuses to run with a partial sandbox"
+            );
+        }
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} has no network rules; the pipeline may connect to any port"
+        )));
+    }
+    if enforced == Enforced::Partially && !require {
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} enforces only part of the sandbox's rules"
+        )));
+    }
+    Ok(None)
+}
+
 #[cfg(target_os = "linux")]
 fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
+    let kernel = landlock_abi();
+    // Refused before anything is restricted, so the error reaches the pipeline log as is.
+    if require && kernel < MIN_REQUIRED_ABI {
+        sandbox_verdict(kernel, Enforced::Partially, true)?;
+    }
     let abi = ABI::V9;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
@@ -355,11 +407,13 @@ fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Res
                 .map(|p| Ok::<_, landlock::RulesetError>(NetPort::new(*p, AccessNet::ConnectTcp))),
         )?
         .restrict_self()?;
-    if status.ruleset == RulesetStatus::NotEnforced {
-        if require {
-            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
-        }
-        eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
+    let enforced = match status.ruleset {
+        RulesetStatus::FullyEnforced => Enforced::Fully,
+        RulesetStatus::PartiallyEnforced => Enforced::Partially,
+        RulesetStatus::NotEnforced => Enforced::Not,
+    };
+    if let Some(warning) = sandbox_verdict(kernel, enforced, require)? {
+        eprintln!("{warning}");
     }
     Ok(())
 }
@@ -513,7 +567,12 @@ pub(crate) fn host_of(url: &str) -> &str {
     host.split(':').next().unwrap_or(host)
 }
 
-/// Whether some role's primary or fallback model runs on Ollama.
+/// Whether a URL points at this machine (`127.0.0.1`, `localhost`, `[::1]`).
+pub fn loopback(url: &str) -> bool {
+    matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Whether either role's primary or fallback runs on Ollama.
 fn any_local(config: &Value) -> bool {
     ["pllm", "qllm"].iter().any(|r| {
         ["primary", "fallback"]
@@ -522,16 +581,10 @@ fn any_local(config: &Value) -> bool {
     })
 }
 
-/// Whether a URL points at this machine (`127.0.0.1`, `localhost`, `[::1]`).
-pub fn loopback(url: &str) -> bool {
-    matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
-}
-
 /// The TCP ports the child may connect to under `config`: 443, the local model's port, the
 /// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
-/// Tor proxy's while model calls go through Tor (D185). zkAPI carries only remote inference,
-/// through its Unix socket: it keeps HTTPS for web reading, and Ollama's port when a role is
-/// local (D200).
+/// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
+/// for inference, but a local role still runs on Ollama, so its port stays (D227).
 pub fn ports(config: &Value) -> Vec<u16> {
     if config["inference"]["mode"] == "zkapi" {
         let mut ports = vec![443];
@@ -1073,9 +1126,44 @@ impl Drop for Ollama {
 
 #[cfg(test)]
 mod tests {
+
+    // regression: D203 DR-SBX-2
+    #[test]
+    fn setgid_mode_refuses_a_landlock_without_network_rules() {
+        use super::{Enforced, sandbox_verdict};
+        // setgid: ABI 1-3 enforce files but not connections, so they are refused.
+        for abi in 1..4 {
+            let e = sandbox_verdict(abi, Enforced::Partially, true).unwrap_err();
+            assert!(e.to_string().contains("no network rules"), "{e}");
+        }
+        assert!(sandbox_verdict(0, Enforced::Not, true).is_err());
+        // ABI 4 and later run; a partial ruleset there misses only newer rights.
+        assert_eq!(sandbox_verdict(4, Enforced::Partially, true).unwrap(), None);
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, true).unwrap(), None);
+        // Dev mode runs on every kernel, and says what is missing.
+        assert!(
+            sandbox_verdict(3, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("no network rules")
+        );
+        assert!(
+            sandbox_verdict(0, Enforced::Not, false)
+                .unwrap()
+                .unwrap()
+                .contains("no Landlock")
+        );
+        assert!(
+            sandbox_verdict(6, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("only part")
+        );
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, false).unwrap(), None);
+    }
     use super::*;
 
-    // regression: policy-engine D194
+    // regression: policy-engine D194, D227, PR #124
     #[test]
     fn garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner() {
         if Command::new("python3").arg("-V").output().is_err() {
@@ -1086,17 +1174,28 @@ mod tests {
             eprintln!("skipped: no python3 for the fake Ollama");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("wallet-ollama-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("www/api")).unwrap();
-        std::fs::write(dir.join("www/api/version"), "{}").unwrap();
+        let session = Session::new().unwrap();
+        let dir = &session.0;
         let fake = dir.join("ollama");
+        // Readiness probes only connect. Leave them in the listen queue so the fake
+        // can release the port as soon as the owning process exits.
         std::fs::write(
             &fake,
-            format!(
-                "#!/bin/sh\necho \"$1 $OLLAMA_MODELS $OLLAMA_NOPRUNE\" > {d}/ran\n\
-                 exec python3 -m http.server --bind 127.0.0.1 --directory {d}/www \"${{OLLAMA_HOST##*:}}\" >/dev/null 2>&1\n",
-                d = dir.display()
-            ),
+            r#"#!/bin/sh
+set -e
+printf '%s\n' "$1 $OLLAMA_MODELS $OLLAMA_NOPRUNE" > "${0%/*}/ran"
+exec python3 - "${OLLAMA_HOST##*:}" 2>"${0%/*}/stderr" <<'PY'
+import signal
+import socket
+import sys
+
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", int(sys.argv[1])))
+    listener.listen()
+    signal.pause()
+PY
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -1117,11 +1216,13 @@ mod tests {
 
         let mut owner = Ollama::new(&fake, dir.join("models"), &host);
         owner.ensure(&config("remote", "normal"), true).unwrap();
+        owner.ensure(&config("remote", "zkapi"), true).unwrap();
         assert!(
             !owner.up() && owner.child.is_none(),
             "nothing local: not started"
         );
-        // zkAPI carries only remote inference: a local extractor still needs Ollama (D200).
+        // regression: policy-engine D227
+        // zkAPI carries only remote inference, so a local role still needs Ollama.
         assert!(owner.wanted(&config("local", "zkapi")));
         let mut other = Ollama::new(&fake, dir.join("models"), "http://127.0.0.1:11434");
         assert!(
@@ -1129,7 +1230,15 @@ mod tests {
             "another host is not ours"
         );
 
-        owner.ensure(&config("local", "normal"), true).unwrap();
+        let start = |ollama: &mut Ollama| {
+            ollama
+                .ensure(&config("local", "normal"), true)
+                .unwrap_or_else(|err| {
+                    let stderr = std::fs::read_to_string(dir.join("stderr")).unwrap_or_default();
+                    panic!("{err:#}\nFake Ollama stderr: {stderr}");
+                });
+        };
+        start(&mut owner);
         assert!(owner.up());
         let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
         assert_eq!(
@@ -1138,7 +1247,7 @@ mod tests {
         );
         // A second front end finds it running and uses it without owning it.
         other = Ollama::new(&fake, dir.join("models"), &host);
-        other.ensure(&config("local", "normal"), true).unwrap();
+        start(&mut other);
         assert!(other.child.is_none());
         drop(owner);
         let until = Instant::now() + Duration::from_secs(5);
@@ -1147,10 +1256,9 @@ mod tests {
         }
         assert!(!other.up(), "stopped with its owner");
         // ...and starts its own when it next needs one.
-        other.ensure(&config("local", "normal"), true).unwrap();
+        start(&mut other);
         assert!(other.up() && other.child.is_some());
         drop(other);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1191,7 +1299,7 @@ mod tests {
         }
     }
 
-    // regression: policy-engine D200
+    // regression: policy-engine D227
     // zkAPI carries only remote inference, so a local extractor still reaches Ollama.
     #[test]
     fn zkapi_mode_keeps_a_local_roles_ollama_port() {

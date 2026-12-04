@@ -1,333 +1,529 @@
-//! The Preferences card (F6, `/prefs`, the ⚙ tab): every saved choice in one place (D127).
-//! ←/→ stage a value and Enter applies it. Engine settings go through their typed commands, so
-//! the engine still asks for the policy password; the default wallet holds for this session;
-//! the models go to `models.json` and keys to `<provider>.key`, both `0600`, and on to the
-//! pipeline child (D136). Picking a remote provider is the user's consent to send it prompts,
-//! names and addresses masked. The model never changes anything here: a `preference` intent
-//! only opens the card with a value staged (D129). The Tor row uses the engine's saved
-//! setting for chain traffic and normal remote model calls (D204).
+//! The F6 overview and its payment and model cards. Only an explicit user action applies
+//! a preference, and the daemon still owns confirmation and password checks for its settings.
+
+use std::borrow::Cow;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::models::{self, Role};
-use crate::server_manager;
-use crate::{App, Click};
+use crate::{App, Click, Ev, look};
 
-#[derive(Default)]
-pub struct Prefs {
-    pub row: usize,
-    /// A value picked with ←/→ for `row`, not applied yet.
-    pub staged: Option<String>,
-    /// A model name, URL or key being typed for `row`; a key is masked and wiped.
-    pub typing: Option<Zeroizing<String>>,
-    /// `status settings`: the saved batching mode and recurring method.
-    pub settings: Value,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Privacy {
+    Regular,
+    Enhanced,
+    Maximum,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Row {
-    Wallet,
-    Batch,
-    Recurring,
-    Watchdog,
-    /// How far a speed-up or cancel may raise the fee (D142).
-    SpeedupLimit,
-    Reads,
-    /// Tor for chain traffic and remote model calls (D204).
-    Tor,
-    ZkApiMode,
-    ZkApiComponents,
-    /// Of the Planner (0, P-LLM) or the Extractor (1, Q-LLM).
-    Provider(usize),
-    Model(usize),
-    Key(usize),
-    Url(usize),
-}
+impl Privacy {
+    const ALL: [Self; 3] = [Self::Regular, Self::Enhanced, Self::Maximum];
 
-pub const ROWS: [Row; 17] = [
-    Row::Wallet,
-    Row::Batch,
-    Row::Recurring,
-    Row::Watchdog,
-    Row::SpeedupLimit,
-    Row::Reads,
-    Row::Tor,
-    Row::ZkApiMode,
-    Row::ZkApiComponents,
-    Row::Provider(0),
-    Row::Model(0),
-    Row::Key(0),
-    Row::Url(0),
-    Row::Provider(1),
-    Row::Model(1),
-    Row::Key(1),
-    Row::Url(1),
-];
-
-const SAME: &str = "same as Planner";
-
-impl Row {
     fn label(self) -> &'static str {
         match self {
-            Row::Wallet => "Default wallet",
-            Row::Batch => "Batching mode",
-            Row::Recurring => "Recurring method",
-            Row::Watchdog => "Watchdog",
-            Row::SpeedupLimit => "Speed-up limit",
-            Row::Reads => "Pipeline reads",
-            Row::Tor => "Tor · chain and models",
-            Row::ZkApiMode => "zkAPI mode",
-            Row::ZkApiComponents => "zkAPI components",
-            Row::Provider(_) => "Provider",
-            Row::Model(_) => "Model",
-            Row::Key(_) => "API key",
-            Row::Url(_) => "URL",
+            Self::Regular => "Regular",
+            Self::Enhanced => "Enhanced",
+            Self::Maximum => "Maximum",
+        }
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Regular => "Connect directly to providers and the network.",
+            Self::Enhanced => "Use Tor for chain traffic and remote model calls.",
+            Self::Maximum => "Use Tor for chain traffic and zkAPI over Tor for remote models.",
+        }
+    }
+
+    pub fn from_settings(zkapi: bool, chain_tor: bool, model_tor: bool) -> Self {
+        if zkapi {
+            Self::Maximum
+        } else if chain_tor || model_tor {
+            Self::Enhanced
+        } else {
+            Self::Regular
+        }
+    }
+
+    pub fn max_with_tor(self) -> Self {
+        if self == Self::Maximum {
+            self
+        } else {
+            Self::Enhanced
+        }
+    }
+
+    pub fn tor(self) -> bool {
+        self != Self::Regular
+    }
+}
+
+pub(crate) const DOCUMENT_FILTERING_FILE: &str = "document-filtering.json";
+pub(crate) const DOCUMENT_FILTERING_ROW: usize = 1;
+const ASSISTANT_READS_ROW: usize = 2;
+const PLANNER_ROW: usize = 3;
+const EXTRACTOR_ROW: usize = 4;
+const PAYMENT_PREFERENCES_ROW: usize = 5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DocumentFiltering {
+    Regular,
+    #[default]
+    Enhanced,
+    Maximum,
+}
+
+impl DocumentFiltering {
+    const ALL: [Self; 3] = [Self::Regular, Self::Enhanced, Self::Maximum];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Regular => "Regular",
+            Self::Enhanced => "Enhanced",
+            Self::Maximum => "Maximum",
+        }
+    }
+
+    pub(crate) fn level(self) -> &'static str {
+        match self {
+            Self::Regular => "easy",
+            Self::Enhanced => "medium",
+            Self::Maximum => "hard",
+        }
+    }
+
+    pub(crate) fn from_level(level: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.level() == level)
+    }
+
+    pub(crate) fn from_label(label: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.label().eq_ignore_ascii_case(label))
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Regular => {
+                "Reports suspicious content without asking. Blocks on strong warning signs."
+            }
+            Self::Enhanced => "May ask before using the remaining content.",
+            Self::Maximum => "Blocks suspicious content at a lower threshold.",
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Overview,
+    Payments,
+}
+
+#[derive(Default)]
+pub struct Prefs {
+    page: Page,
+    row: usize,
+    staged: Option<String>,
+    pub settings: Value,
+    model: Option<ModelDraft>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Provider,
+    Local,
+    Url,
+    Model,
+    Key,
+    Review,
+}
+
+struct ModelDraft {
+    role: usize,
+    value: Role,
+    step: Step,
+    pick: usize,
+    text: Zeroizing<String>,
+    key: Zeroizing<String>,
+    local_id: Option<String>,
+    installed: Vec<String>,
+    manual: bool,
+    private: bool,
+    note: Option<String>,
+}
+
+const PAYMENT: [&str; 6] = [
+    "Batching",
+    "Recurring payments",
+    "Stuck-payment alerts",
+    "Speed-up fee limit",
+    "Unsaved payees",
+    "Waiting period for new payees",
+];
+const PAYMENT_OPTIONS: [&[(&str, &str)]; PAYMENT.len()] = [
+    &[
+        ("ask", "Ask each time"),
+        ("A", "Send payments separately"),
+        ("B", "One batch · all succeed or all fail"),
+        (
+            "B.1",
+            "Batch in groups · each group succeeds or fails together",
+        ),
+        (
+            "B.2",
+            "Batch in groups · failed payments are refunded individually",
+        ),
+    ],
+    &[
+        ("ask", "Ask each time"),
+        ("7702", "Smart-account schedule (EIP-7702)"),
+        (
+            "batch_payer",
+            "Fund a contract for scheduled payments (BatchPayer)",
+        ),
+    ],
+    &[
+        ("on", "On · ask when a payment gets stuck"),
+        ("off", "Off · skip prompts for stuck payments"),
+    ],
+    &[
+        ("economy", "2× the original maximum fee"),
+        ("normal", "4× the original maximum fee"),
+        ("express", "8× the original maximum fee"),
+    ],
+    &[
+        ("allow", "Allow payments to unsaved payees"),
+        ("password", "Require the policy password"),
+        ("block", "Pay saved payees only"),
+    ],
+    &[
+        ("0", "Off"),
+        ("1", "1 hour"),
+        ("6", "6 hours"),
+        ("24", "24 hours"),
+        ("48", "48 hours"),
+        ("168", "7 days"),
+    ],
+];
+
 impl App {
     pub fn open_prefs(&mut self, row: usize) {
+        self.popup_scroll.set(None);
         self.prefs = Some(Prefs {
-            row: row.min(ROWS.len() - 1),
+            row: row.min(PAYMENT_PREFERENCES_ROW),
             ..Prefs::default()
         });
         self.refresh();
     }
 
-    fn role(&self, r: usize) -> Option<&Role> {
-        self.models.models.role(r)
+    pub(crate) fn document_filtering(&self) -> DocumentFiltering {
+        self.config["safety"]
+            .as_str()
+            .and_then(DocumentFiltering::from_level)
+            .unwrap_or_default()
     }
 
-    /// The values ←/→ cycle through; empty for a typed row.
-    pub fn choices(&self, row: Row) -> Vec<String> {
-        let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
-        match row {
-            Row::Wallet => self.payers.clone(),
-            Row::Batch => list(&["ask", "A", "B", "B.1", "B.2"]),
-            Row::Recurring => list(&["ask", "7702", "batch_payer"]),
-            Row::Watchdog | Row::Reads | Row::Tor | Row::ZkApiMode => list(&["on", "off"]),
-            Row::SpeedupLimit => list(&["economy", "normal", "express"]),
-            Row::Provider(r) => {
-                let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
-                if r == 0 {
-                    names.collect()
-                } else {
-                    std::iter::once(SAME.to_string()).chain(names).collect()
-                }
-            }
-            Row::Model(_) | Row::Key(_) | Row::Url(_) | Row::ZkApiComponents => vec![],
+    pub(crate) fn change_document_filtering(&mut self, mode: DocumentFiltering) {
+        if self.thinking {
+            return self.flash("Finish the current request before changing filtering.");
         }
-    }
-
-    /// What a row is set to now, as its choices spell it.
-    pub fn current(&self, row: Row) -> String {
-        let reads = self.ready.as_ref().is_some_and(|r| r.pipeline_reads);
-        let s = |k: &str| {
-            let p = self.prefs.as_ref().map(|p| &p.settings[k]);
-            match p.and_then(Value::as_str) {
-                Some(v) => v.to_string(),
-                None if reads => "…".into(),
-                None => "? (shown once reads are on)".into(),
-            }
-        };
-        // The Extractor's rows show the Planner's while it is the same.
-        let role = |r: usize| self.role(r).or(self.role(0));
-        let on = |b: bool| if b { "on" } else { "off" }.to_string();
-        match row {
-            Row::Wallet => self.payer.clone().unwrap_or_else(|| "none yet".into()),
-            Row::Batch => s("batch_mode"),
-            Row::Recurring => s("recurring_method"),
-            Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
-            Row::SpeedupLimit => s("speedup_limit"),
-            Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
-            Row::Tor => self.ready.as_ref().map_or("…".into(), |r| on(r.tor)),
-            Row::ZkApiMode => on(self.zkapi_mode.enabled()),
-            Row::ZkApiComponents => server_manager::component_status().display(),
-            Row::Provider(r) => self.role(r).map_or(SAME.into(), |x| x.provider.clone()),
-            Row::Model(r) => role(r).map_or(String::new(), |x| x.model.clone()),
-            Row::Url(_) if self.zkapi_mode.enabled() => "not used in zkAPI mode".into(),
-            Row::Url(r) => role(r).map_or(String::new(), |x| match models::provider(&x.provider) {
-                Some(p) if !p.url.is_empty() => p.url.to_string(),
-                _ if x.url.is_empty() => "none · Enter to type it".into(),
-                _ => crate::hide_urls(&x.url),
-            }),
-            Row::Key(r) => {
-                if self.zkapi_mode.enabled() {
-                    return "not sent in zkAPI mode".into();
-                }
-                let Some(p) = role(r).and_then(|x| models::provider(&x.provider)) else {
-                    return String::new();
-                };
-                let dir = self.models.dir.as_deref();
-                match (p.env, dir.and_then(|d| models::key(d, p.name))) {
-                    (None, _) => "not needed (local)".into(),
-                    (Some(env), Some(_)) if std::env::var(env).is_ok() => format!("✓ from ${env}"),
-                    (Some(_), Some(_)) => "✓ saved".into(),
-                    (Some(_), None) if p.name == "custom" => "none (optional)".into(),
-                    (Some(_), None) => "missing · Enter to type it".into(),
-                }
-            }
+        let level = serde_json::json!(mode.level());
+        if let Some(dir) = self.models.dir.as_deref()
+            && let Err(error) =
+                crate::zkapi::write_private_json(dir, DOCUMENT_FILTERING_FILE, &level)
+        {
+            return self.flash(format!("Could not save filtering. {error}"));
         }
-    }
-
-    /// Why a typed row can't be edited now.
-    fn locked(&self, row: Row) -> Option<&'static str> {
-        match row {
-            Row::Model(1) | Row::Key(1) | Row::Url(1) if self.role(1).is_none() => {
-                Some("The Extractor uses the Planner's model. Pick a provider for it first.")
-            }
-            Row::Url(r) if self.role(r).is_some_and(|x| x.provider != "custom") => {
-                Some("Only the custom provider takes a URL.")
-            }
-            Row::ZkApiComponents => Some("Component status is read-only in this phase."),
-            Row::Key(r) if self.role(r).is_some_and(|x| !x.is_remote()) => {
-                Some("Ollama runs on this machine and needs no key.")
-            }
-            _ => None,
+        self.config["safety"] = level;
+        if self.pipe.is_some() {
+            let id = self.id();
+            self.pipe_send(serde_json::json!({"type": "safety", "id": id, "level": mode.level()}));
         }
-    }
-
-    /// A `preference` from the model (D129): opens the card on that row with the value picked
-    /// (or typed, for a model name), so the user applies it with Enter or leaves it with Esc.
-    pub fn stage_pref(&mut self, name: &str, value: &str) {
-        let row = match name {
-            "default_wallet" => Row::Wallet,
-            "batch_mode" => Row::Batch,
-            "recurring_method" => Row::Recurring,
-            "watchdog" => Row::Watchdog,
-            "speedup_limit" => Row::SpeedupLimit,
-            "reads" => Row::Reads,
-            "zkapi_mode" => Row::ZkApiMode,
-            "planner_provider" => Row::Provider(0),
-            "extractor_provider" => Row::Provider(1),
-            "planner_model" => Row::Model(0),
-            "extractor_model" => Row::Model(1),
-            _ => return,
-        };
-        let i = ROWS.iter().position(|r| *r == row).unwrap_or(0);
-        self.open_prefs(i);
-        let list = self.choices(row);
-        let what = row.label().to_lowercase();
-        let say = if list.is_empty() {
-            match self.locked(row) {
-                Some(why) => why.to_string(),
-                None => {
-                    if let Some(p) = self.prefs.as_mut() {
-                        p.typing = Some(Zeroizing::new(value.into()));
-                    }
-                    format!(
-                        "Preferences: the model is typed in as {value}. Enter saves it, Esc leaves it."
-                    )
-                }
-            }
+        self.flash(if self.models.dir.is_some() {
+            format!("Filtering set to {}.", mode.label())
         } else {
-            let same = |c: &String| c.eq_ignore_ascii_case(value) || (value == "same" && c == SAME);
-
-            match list.iter().find(|c| same(c)) {
-                Some(c) if c.eq_ignore_ascii_case(&self.current(row)) => {
-                    format!("Your {what} is already {c}.")
-                }
-                Some(c) => {
-                    if let Some(p) = self.prefs.as_mut() {
-                        p.staged = Some(c.clone());
-                    }
-                    format!("Preferences: {what} → {c}. Press Enter to apply it, Esc to leave it.")
-                }
-                None => format!(
-                    "{value:?} isn't a {what}. The choices: {}.",
-                    list.join(", ")
-                ),
-            }
-        };
-        self.say(crate::Who::Wallet, say);
+            format!("Filtering set to {} for this session.", mode.label())
+        });
     }
 
-    /// A key while the card is open. False to quit.
-    pub fn prefs_key(&mut self, k: KeyEvent) -> bool {
+    pub(crate) fn privacy(&self) -> Privacy {
+        Privacy::from_settings(
+            self.zkapi_mode.enabled(),
+            self.ready.as_ref().is_some_and(|ready| ready.tor),
+            self.models.models.tor,
+        )
+    }
+
+    pub(crate) fn chain_privacy_pending(&self) -> bool {
+        self.privacy().tor() && self.ready.as_ref().is_some_and(|ready| !ready.tor)
+    }
+
+    fn payment_value(&self, row: usize) -> Cow<'_, str> {
+        let settings = self.prefs.as_ref().map(|p| &p.settings);
+        let text = |key: &str, default| settings.and_then(|s| s[key].as_str()).unwrap_or(default);
+        match row {
+            0 => text("batch_mode", "ask"),
+            1 => text("recurring_method", "ask"),
+            2 if self.ready.as_ref().is_some_and(|r| !r.watchdog) => "off",
+            2 => "on",
+            3 => text("speedup_limit", "normal"),
+            4 => text("unsaved_payees", ""),
+            5 => {
+                return settings
+                    .and_then(|s| s["payee_cooloff_hours"].as_u64())
+                    .map_or(Cow::Borrowed(""), |hours| Cow::Owned(hours.to_string()));
+            }
+            _ => "",
+        }
+        .into()
+    }
+
+    fn overview_len(&self) -> usize {
+        PAYMENT_PREFERENCES_ROW + 1 + usize::from(self.privacy() == Privacy::Maximum)
+    }
+
+    fn pref_choices(&self, page: Page, row: usize) -> Vec<&'static str> {
+        match (page, row) {
+            (Page::Payments, row) => PAYMENT_OPTIONS[row]
+                .iter()
+                .map(|(value, _)| *value)
+                .collect(),
+            (Page::Overview, 0) => Privacy::ALL.iter().map(|p| p.label()).collect(),
+            (Page::Overview, DOCUMENT_FILTERING_ROW) => {
+                DocumentFiltering::ALL.iter().map(|m| m.label()).collect()
+            }
+            (Page::Overview, ASSISTANT_READS_ROW) => vec!["On", "Off"],
+            (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW) => vec!["Local", "Remote"],
+            _ => Vec::new(),
+        }
+    }
+
+    fn overview_value(&self, row: usize) -> &str {
+        match row {
+            0 => self.privacy().label(),
+            DOCUMENT_FILTERING_ROW => self.document_filtering().label(),
+            ASSISTANT_READS_ROW if self.assistant_reads => "On",
+            ASSISTANT_READS_ROW => "Off",
+            PLANNER_ROW | EXTRACTOR_ROW if self.model_role(row - PLANNER_ROW).is_remote() => {
+                "Remote"
+            }
+            PLANNER_ROW | EXTRACTOR_ROW => "Local",
+            _ => "",
+        }
+    }
+
+    fn model_role(&self, role: usize) -> &Role {
+        self.models
+            .models
+            .role(role)
+            .unwrap_or(&self.models.models.planner)
+    }
+
+    pub fn stage_pref(&mut self, name: &str, value: &str) {
+        if let Some(row) = [
+            "batch_mode",
+            "recurring_method",
+            "watchdog",
+            "speedup_limit",
+            "unsaved_payees",
+            "payee_cooloff_hours",
+        ]
+        .iter()
+        .position(|key| *key == name)
+            && let Some((code, _)) = PAYMENT_OPTIONS[row]
+                .iter()
+                .find(|(code, _)| code.eq_ignore_ascii_case(value))
+        {
+            self.open_prefs(0);
+            if let Some(p) = &mut self.prefs {
+                p.page = Page::Payments;
+                p.row = row;
+                p.staged = Some((*code).into());
+            }
+            return;
+        }
+        match name {
+            "default_wallet" => {
+                if let Some(index) = self
+                    .payers
+                    .iter()
+                    .position(|payer| payer.eq_ignore_ascii_case(value))
+                {
+                    self.menu = Some((crate::Menu::Wallet, index));
+                }
+            }
+            "planner_provider" | "extractor_provider" | "planner_model" | "extractor_model" => {
+                let role = usize::from(name.starts_with("extractor"));
+                let provider = models::provider(value).filter(|_| name.ends_with("provider"));
+                let remote = provider
+                    .map_or_else(|| self.model_role(role).is_remote(), |p| p.name != "ollama");
+                self.open_prefs(PLANNER_ROW + role);
+                self.open_model(role, remote);
+                if let Some(model) = self.prefs.as_mut().and_then(|p| p.model.as_mut()) {
+                    if let Some(provider) = provider
+                        && model.step == Step::Provider
+                        && let Some(i) = remote_providers().position(|p| p.name == provider.name)
+                    {
+                        model.pick = i;
+                    } else if name.ends_with("model") && value.chars().count() <= 200 {
+                        model.step = if remote { Step::Model } else { Step::Local };
+                        model.manual = !remote;
+                        model.text = Zeroizing::new(value.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn prefs_pick(&mut self, row: usize, index: usize) {
+        let Some(page) = self.prefs.as_ref().map(|p| p.page) else {
+            return;
+        };
+        let choices = self.pref_choices(page, row);
+        if let Some(value) = choices.get(index)
+            && let Some(p) = &mut self.prefs
+        {
+            p.row = row;
+            p.staged = Some((*value).into());
+        }
+    }
+
+    pub fn prefs_click(&mut self, row: Option<usize>) {
+        let Some(p) = self.prefs.as_mut() else { return };
+        if let Some(model) = p.model.as_mut() {
+            if let Some(row) = row {
+                model.pick = row;
+                self.model_key(KeyCode::Enter);
+            }
+            return;
+        }
+        if let Some(row) = row {
+            if p.row != row {
+                p.row = row;
+                p.staged = None;
+            }
+            self.prefs_key(KeyEvent::from(KeyCode::Enter));
+        } else {
+            self.prefs = None;
+        }
+    }
+
+    pub fn prefs_paste(&mut self, text: &str) {
+        if let Some(m) = self.prefs.as_mut().and_then(|p| p.model.as_mut())
+            && (matches!(m.step, Step::Url | Step::Model | Step::Key)
+                || m.step == Step::Local && m.manual)
+        {
+            let left = 1024usize.saturating_sub(m.text.len());
+            m.text.extend(text.trim().chars().take(left));
+        }
+    }
+
+    pub fn prefs_key(&mut self, key: KeyEvent) -> bool {
+        if matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Esc) {
+            self.popup_scroll.set(None);
+        }
+        let Some(p) = self.prefs.as_ref() else {
+            return true;
+        };
+        if p.model.is_some() {
+            self.model_key(key.code);
+            return true;
+        }
+        let (page, row) = (p.page, p.row);
+        let current = if page == Page::Payments {
+            self.payment_value(row).into_owned()
+        } else {
+            self.overview_value(row).to_owned()
+        };
+        let limit = if page == Page::Payments {
+            PAYMENT.len()
+        } else {
+            self.overview_len()
+        };
+        let choices = self.pref_choices(page, row);
         let Some(p) = self.prefs.as_mut() else {
             return true;
         };
-        let row = ROWS[p.row];
-        if let Some(t) = p.typing.as_mut() {
-            match k.code {
-                KeyCode::Char(c) => t.push(c),
-                KeyCode::Backspace => {
-                    t.pop();
-                }
-                KeyCode::Esc => p.typing = None,
-                KeyCode::Enter => {
-                    let text = p.typing.take().unwrap_or_default();
-                    self.apply_text(row, text.trim());
-                }
-                _ => {}
+        match key.code {
+            KeyCode::F(6) => self.prefs = None,
+            KeyCode::F(7) => {
+                self.prefs = None;
+                self.zk_open();
             }
-            return true;
-        }
-        match k.code {
-            KeyCode::Esc | KeyCode::F(6) => self.prefs = None,
+            KeyCode::Esc if page == Page::Payments => {
+                p.page = Page::Overview;
+                p.row = PAYMENT_PREFERENCES_ROW;
+                p.staged = None;
+            }
+            KeyCode::Esc => self.prefs = None,
             KeyCode::Up | KeyCode::Down => {
-                p.row = if k.code == KeyCode::Up {
-                    p.row.saturating_sub(1)
+                p.row = if key.code == KeyCode::Up {
+                    row.saturating_sub(1)
                 } else {
-                    (p.row + 1).min(ROWS.len() - 1)
+                    (row + 1).min(limit - 1)
                 };
                 p.staged = None;
             }
-            KeyCode::Left | KeyCode::Right => {
-                let list = self.choices(row);
-                if list.is_empty() {
-                    return true;
-                }
-                let p = self.prefs.as_ref().map(|p| p.staged.clone());
-                let from = p.flatten().unwrap_or_else(|| self.current(row));
-                let at = list.iter().position(|c| c.eq_ignore_ascii_case(&from));
-                let n = list.len();
-                let next = match (at, k.code) {
-                    (Some(i), KeyCode::Left) => (i + n - 1) % n,
-                    (Some(i), _) => (i + 1) % n,
-                    (None, _) => 0,
+            KeyCode::Left | KeyCode::Right if !choices.is_empty() => {
+                let picked = p.staged.as_deref().unwrap_or(&current);
+                let index = choices.iter().position(|v| *v == picked).unwrap_or(0);
+                let next = if key.code == KeyCode::Left {
+                    index + choices.len() - 1
+                } else {
+                    index + 1
                 };
-                let pick = list[next].clone();
-                let same = pick.eq_ignore_ascii_case(&self.current(row));
-                if let Some(p) = self.prefs.as_mut() {
-                    p.staged = (!same).then_some(pick);
-                }
+                p.staged = Some(choices[next % choices.len()].into());
             }
             KeyCode::Enter => {
-                if !self.choices(row).is_empty() {
-                    let staged = self.prefs.as_mut().and_then(|p| p.staged.take());
-                    return match staged {
-                        Some(v) => self.apply(row, &v),
-                        None if row == Row::Provider(0) && !self.models.saved => {
-                            self.models_changed();
-                            true
+                let value = p.staged.take();
+                match (page, row, value) {
+                    (Page::Payments, row, Some(v)) => {
+                        let command = [
+                            "batch mode",
+                            "recurring method",
+                            "watchdog",
+                            "speedup limit",
+                            "unsaved payees",
+                            "payee cooloff",
+                        ][row];
+                        return self.run_command(&format!("{command} {v}"));
+                    }
+                    (Page::Overview, 0, Some(v)) => {
+                        if let Some(mode) = Privacy::ALL.into_iter().find(|p| p.label() == v) {
+                            self.request_privacy(mode);
                         }
-                        None => {
-                            self.flash("Pick a new value with ← →, then Enter.");
-                            true
+                    }
+                    (Page::Overview, DOCUMENT_FILTERING_ROW, Some(v)) => {
+                        if let Some(mode) = DocumentFiltering::from_label(&v) {
+                            self.change_document_filtering(mode);
                         }
-                    };
-                }
-                if let Some(why) = self.locked(row) {
-                    self.flash(why);
-                    return true;
-                }
-                // A key starts empty; a model name or URL starts from what it is.
-                let start = match row {
-                    Row::Key(_) => String::new(),
-                    Row::Url(r) => self.role(r).map_or(String::new(), |x| x.url.clone()),
-                    _ => self.current(row),
-                };
-                if let Some(p) = self.prefs.as_mut() {
-                    p.typing = Some(Zeroizing::new(start));
+                    }
+                    (Page::Overview, ASSISTANT_READS_ROW, v) => {
+                        self.change_assistant_reads(v.map_or(!self.assistant_reads, |v| v == "On"))
+                    }
+                    (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW, v) => {
+                        let role = row - PLANNER_ROW;
+                        let remote =
+                            v.map_or_else(|| self.model_role(role).is_remote(), |v| v == "Remote");
+                        self.open_model(role, remote);
+                    }
+                    (Page::Overview, PAYMENT_PREFERENCES_ROW, _) => {
+                        p.page = Page::Payments;
+                        p.row = 0;
+                        self.refresh();
+                    }
+                    (Page::Overview, _, _) if row > PAYMENT_PREFERENCES_ROW => {
+                        self.prefs = None;
+                        self.zk_open();
+                    }
+                    _ => self.flash("Choose a value with Left or Right, then press Enter."),
                 }
             }
             _ => {}
@@ -335,533 +531,924 @@ impl App {
         true
     }
 
-    /// Applies a picked value. False to quit.
-    pub fn apply(&mut self, row: Row, v: &str) -> bool {
-        let on = v == "on";
-        match row {
-            Row::Wallet => self.set_payer(v),
-            Row::Batch => return self.run_command(&format!("batch mode {v}")),
-            Row::Recurring => return self.run_command(&format!("recurring method {v}")),
-            Row::Watchdog => return self.run_command(&format!("watchdog {v}")),
-            Row::SpeedupLimit => return self.run_command(&format!("speedup limit {v}")),
-            Row::Reads => {
-                return self.run_command(if on { "allow reads" } else { "deny reads" });
-            }
-            Row::Tor => return self.run_command(&format!("tor chain {v}")),
-            Row::ZkApiMode => {
-                if let Err(error) = self.set_zkapi_enabled(on) {
-                    self.flash(format!("zkAPI mode was not saved: {error}"));
-                }
-            }
-            Row::ZkApiComponents => {}
-            Row::Provider(r) => {
-                let role = models::provider(v).map(Role::of);
-                match (r, role) {
-                    (0, Some(role)) => self.models.models.planner = role,
-                    (0, None) => return true,
-                    (_, role) => self.models.models.extractor = role,
-                }
-                self.models_changed();
-            }
-            Row::Model(_) | Row::Key(_) | Row::Url(_) => self.apply_text(row, v),
-        }
-        true
-    }
-
-    fn apply_text(&mut self, row: Row, text: &str) {
-        let r = match row {
-            Row::Model(r) | Row::Key(r) | Row::Url(r) => r,
-            _ => return,
-        };
-        let Some(role) = self.role(r).cloned() else {
-            return;
-        };
-        if let Row::Key(_) = row {
-            let saved = (self.models.dir.as_deref())
-                .ok_or_else(|| anyhow::anyhow!("no HOME"))
-                .and_then(|d| models::save_key(d, &role.provider, text));
-            match saved {
-                Ok(()) => {
-                    if self.models.saved {
-                        self.send_models();
-                    } else if let Err(e) = self.save_models() {
-                        return self
-                            .flash(format!("Key saved, but model settings were not saved: {e}"));
-                    }
-                    self.flash(format!("{} key saved.", role.provider));
-                }
-                Err(e) => self.flash(format!("Not saved: {e:#}")),
-            }
-            return;
-        }
-        let value = match row {
-            Row::Url(_) => {
-                match models::url(text.trim_end_matches("/chat/completions"), "the URL", false) {
-                    Ok(u) => u,
-                    Err(e) => return self.flash(format!("Not saved: {e}.")),
-                }
-            }
-            _ if text.is_empty() || text.chars().count() > 200 => {
-                return self.flash("Not saved: a model name is 1-200 characters.");
-            }
-            _ => text.to_string(),
-        };
-        let m = &mut self.models.models;
-        let target = if r == 0 {
-            Some(&mut m.planner)
+    fn open_model(&mut self, role: usize, remote: bool) {
+        let current = self.model_role(role);
+        let value = if current.is_remote() == remote {
+            current.clone()
         } else {
-            m.extractor.as_mut()
+            Role::of(models::provider(if remote { "openrouter" } else { "ollama" }).unwrap())
         };
-        if let Some(t) = target {
-            match row {
-                Row::Url(_) => t.url = value,
-                _ => t.model = value,
-            }
+        let private = remote && self.privacy() == Privacy::Maximum;
+        let step = if !remote {
+            Step::Local
+        } else if private {
+            Step::Model
+        } else {
+            Step::Provider
+        };
+        let pick = remote_providers()
+            .position(|p| p.name == value.provider)
+            .unwrap_or(0);
+        let local_id = (!remote).then(|| self.id());
+        let draft = ModelDraft {
+            role,
+            step,
+            pick,
+            private,
+            local_id: local_id.clone(),
+            value,
+            text: Zeroizing::new(String::new()),
+            key: Zeroizing::new(String::new()),
+            installed: Vec::new(),
+            manual: false,
+            note: None,
+        };
+        if let Some(p) = &mut self.prefs {
+            p.model = Some(draft);
         }
-        self.models_changed();
+        if let Some(id) = local_id {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let names = discover_local_models();
+                let _ = tx.send(Ev::Ollama(id, names));
+            });
+        } else if private && let Some(m) = self.prefs.as_mut().and_then(|p| p.model.as_mut()) {
+            m.text = Zeroizing::new(m.value.model.clone());
+        }
     }
 
-    /// Saves the models, tells the pipeline, and says whether they can run.
-    fn models_changed(&mut self) {
-        let saved = self.save_models();
-        let dir = self.models.dir.clone();
-        let why = |r| self.models.models.runnable(r, dir.as_deref()).err();
-        if self.zkapi_mode.enabled() {
-            match (saved, self.models.ready_for_mode(true).err()) {
-                (Err(e), _) => self.flash(format!("Not saved: {e}")),
-                (Ok(()), Some(e)) => self.flash(format!("Saved, but zkAPI can't run: {e}.")),
-                (Ok(()), None) => self.flash("Saved."),
+    pub fn prefs_local_models(&mut self, id: &str, mut names: Vec<String>) {
+        if let Some(m) = self.prefs.as_mut().and_then(|p| p.model.as_mut())
+            && m.local_id.as_deref() == Some(id)
+        {
+            m.local_id = None;
+            names.sort();
+            names.dedup();
+            m.pick = names.iter().position(|n| *n == m.value.model).unwrap_or(0);
+            m.installed = names;
+            if m.installed.is_empty() && m.step == Step::Local && !m.manual {
+                m.manual = true;
+                m.text = Zeroizing::new(m.value.model.clone());
+                m.note = Some("No installed models found. Enter an Ollama model name.".into());
             }
+        }
+    }
+
+    fn model_key(&mut self, key: KeyCode) {
+        let Some(mut draft) = self.prefs.as_mut().and_then(|p| p.model.take()) else {
+            return;
+        };
+        if matches!(key, KeyCode::Esc | KeyCode::F(6)) {
             return;
         }
-        match (saved, why(0), why(1)) {
-            (Err(e), _, _) => self.flash(format!("Not saved: {e}")),
-            (Ok(()), Some(e), _) => self.flash(format!("Saved, but the Planner can't run: {e}.")),
-            (Ok(()), _, Some(e)) => self.flash(format!("Saved, but the Extractor can't run: {e}.")),
-            (Ok(()), _, _) => self.flash("Saved."),
+        let finished = match draft.step {
+            Step::Provider => {
+                let count = remote_providers().count();
+                if let KeyCode::Up | KeyCode::Down = key {
+                    move_pick(&mut draft.pick, key, count);
+                } else if key == KeyCode::Enter
+                    && let Some(provider) = remote_providers().nth(draft.pick)
+                {
+                    if draft.value.provider != provider.name {
+                        draft.value = Role::of(provider);
+                    }
+                    if provider.name == "custom" {
+                        draft.step = Step::Url;
+                        draft.text = Zeroizing::new(draft.value.url.clone());
+                    } else {
+                        draft.step = Step::Model;
+                        draft.text = Zeroizing::new(draft.value.model.clone());
+                    }
+                }
+                false
+            }
+            Step::Local if !draft.manual => {
+                if let KeyCode::Up | KeyCode::Down = key {
+                    move_pick(&mut draft.pick, key, draft.installed.len() + 1);
+                } else if key == KeyCode::Enter {
+                    if let Some(name) = draft.installed.get(draft.pick) {
+                        draft.value.model = name.clone();
+                        draft.step = Step::Review;
+                    } else {
+                        draft.manual = true;
+                        draft.text = Zeroizing::new(draft.value.model.clone());
+                    }
+                }
+                false
+            }
+            Step::Review if key == KeyCode::Enter => match self.save_model_draft(&draft) {
+                Ok(()) => true,
+                Err(error) => {
+                    draft.note = Some(format!("Could not save: {error}"));
+                    false
+                }
+            },
+            Step::Review => false,
+            _ if key == KeyCode::Enter => {
+                let text = std::mem::take(&mut draft.text);
+                let value = text.trim();
+                draft.note = None;
+                match draft.step {
+                    Step::Url => match models::url(
+                        value.trim_end_matches("/chat/completions"),
+                        "the URL",
+                        false,
+                    ) {
+                        Ok(url) => {
+                            draft.value.url = url;
+                            draft.step = Step::Model;
+                            draft.text = Zeroizing::new(draft.value.model.clone());
+                        }
+                        Err(error) => draft.note = Some(error),
+                    },
+                    Step::Local | Step::Model
+                        if value.is_empty() || value.chars().count() > 200 =>
+                    {
+                        draft.note =
+                            Some("Enter a model name between 1 and 200 characters.".into());
+                    }
+                    Step::Local | Step::Model => {
+                        draft.value.model = value.into();
+                        draft.step = if draft.value.is_remote() && !draft.private {
+                            Step::Key
+                        } else {
+                            Step::Review
+                        };
+                    }
+                    Step::Key => {
+                        let saved = self
+                            .models
+                            .dir
+                            .as_deref()
+                            .and_then(|dir| models::key(dir, &draft.value.provider))
+                            .is_some();
+                        if value.is_empty() && !saved && draft.value.provider != "custom" {
+                            draft.note = Some("This provider requires an API key.".into());
+                        } else if !value.is_empty() && !models::key_ok(value) {
+                            draft.note = Some("Enter a valid API key.".into());
+                        } else {
+                            draft.key = Zeroizing::new(value.to_string());
+                            draft.step = Step::Review;
+                        }
+                    }
+                    _ => {}
+                }
+                if draft.note.is_some() {
+                    draft.text = text;
+                }
+                false
+            }
+            _ => {
+                match key {
+                    KeyCode::Char(c) if draft.text.len() < 1024 => draft.text.push(c),
+                    KeyCode::Backspace => {
+                        draft.text.pop();
+                    }
+                    _ => {}
+                }
+                false
+            }
+        };
+        if !finished && let Some(p) = &mut self.prefs {
+            p.model = Some(draft);
         }
     }
 
-    /// The card, centred, with its rows clickable.
+    fn save_model_draft(&mut self, m: &ModelDraft) -> anyhow::Result<()> {
+        let dir = self
+            .models
+            .dir
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("Wallet config directory is unavailable"))?;
+        let mut next = self.models.models.clone();
+        if next.extractor.is_none() {
+            next.extractor = Some(next.planner.clone());
+        }
+        if m.role == 0 {
+            next.planner = m.value.clone();
+        } else {
+            next.extractor = Some(m.value.clone());
+        }
+        let key_path = dir.join(format!("{}.key", m.value.provider));
+        let original_key = if m.key.is_empty() {
+            None
+        } else {
+            let original = match std::fs::read(&key_path) {
+                Ok(bytes) => Some(Zeroizing::new(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            models::save_key(dir, &m.value.provider, &m.key)?;
+            Some(original)
+        };
+        let old = std::mem::replace(&mut self.models.models, next);
+        if let Err(error) = self.save_models() {
+            self.models.models = old;
+            let restore = match original_key {
+                Some(Some(bytes)) => models::write_private(&key_path, &bytes),
+                Some(None) => std::fs::remove_file(key_path).map_err(Into::into),
+                None => Ok(()),
+            };
+            restore.map_err(|restore| {
+                anyhow::anyhow!("{error}. Could not restore the saved API key: {restore}")
+            })?;
+            return Err(anyhow::anyhow!(error));
+        }
+        self.flash("Model settings saved.");
+        Ok(())
+    }
+
     pub fn draw_prefs(&self, f: &mut Frame, p: &Prefs) {
-        let dim = Style::new().fg(Color::DarkGray);
-        let head = |t: &str, err: Option<String>| {
-            let mut spans = vec![Span::styled(
-                t.to_string(),
-                Style::new().add_modifier(Modifier::BOLD),
-            )];
-            if let Some(e) = err {
-                spans.push(Span::styled(
-                    format!("  ⚠ {e}"),
-                    Style::new().fg(Color::Red),
+        if let Some(m) = &p.model {
+            return self.draw_model(f, m);
+        }
+        let components = (p.page == Page::Overview
+            && self.privacy() == Privacy::Maximum
+            && self.zkapi_server.is_none())
+        .then(|| crate::server_manager::component_status().display());
+        let title = match p.page {
+            Page::Overview => " Preferences ",
+            Page::Payments => " Payment preferences ",
+        };
+        let width = crate::centered(f.area(), 0).width.min(78);
+        let inner = width.saturating_sub(4);
+        let mut lines = Vec::new();
+        let mut actions = Vec::new();
+        let mut selected = 0;
+        let count = if p.page == Page::Overview {
+            self.overview_len()
+        } else {
+            PAYMENT.len()
+        };
+        for row in 0..count {
+            let staged = (row == p.row).then_some(p.staged.as_deref()).flatten();
+            let saved_payment;
+            let payment_help;
+            let (label, value, help) = match p.page {
+                Page::Overview => {
+                    let value = staged.unwrap_or_else(|| self.overview_value(row));
+                    let privacy = Privacy::ALL
+                        .into_iter()
+                        .find(|p| p.label() == value)
+                        .unwrap_or(self.privacy());
+                    match row {
+                        0 => ("Privacy mode", value, privacy.help()),
+                        DOCUMENT_FILTERING_ROW => (
+                            "Document filtering",
+                            value,
+                            DocumentFiltering::from_label(value)
+                                .unwrap_or_default()
+                                .help(),
+                        ),
+                        ASSISTANT_READS_ROW => (
+                            "Let the assistant read wallet data",
+                            value,
+                            "Allows balances, spending caps, and payment history.",
+                        ),
+                        PLANNER_ROW => ("Planner", value, "Interprets your requests."),
+                        EXTRACTOR_ROW => ("Extractor", value, "Reads attached files and data."),
+                        PAYMENT_PREFERENCES_ROW => ("Payment preferences", "Open ›", ""),
+                        _ => (
+                            "zkAPI setup and status",
+                            if self.zkapi_server.is_some() {
+                                "Ready ›"
+                            } else {
+                                "Setup or retry ›"
+                            },
+                            components.as_deref().unwrap_or(""),
+                        ),
+                    }
+                }
+                Page::Payments => {
+                    saved_payment = self.payment_value(row);
+                    let v = staged.unwrap_or(&saved_payment);
+                    let option = PAYMENT_OPTIONS[row].iter().find(|(code, _)| *code == v);
+                    payment_help = match (row, option, v) {
+                        (5, None, "") | (4, None, "") => "Waiting for the saved setting.".into(),
+                        (5, None, hours) => format!("Currently set to {hours} hours."),
+                        (5, Some(_), _) => {
+                            "Payments during this period require the policy password.".into()
+                        }
+                        _ => String::new(),
+                    };
+                    (
+                        PAYMENT[row],
+                        option.map_or(v, |(_, name)| *name),
+                        payment_help.as_str(),
+                    )
+                }
+            };
+            let label_style = Style::new()
+                .fg(if row == p.row { look::SKY } else { look::PAPER })
+                .add_modifier(Modifier::BOLD);
+            let choices = self.pref_choices(p.page, row);
+            if choices.is_empty() {
+                let action = look::button(label, row == p.row, inner);
+                actions.push((
+                    Rect::new(0, lines.len() as u16, action.width() as u16, 1),
+                    Click::Pref(row),
+                ));
+                lines.push(Line::from(action));
+            } else {
+                lines.extend(look::wrap_line(&Line::styled(label, label_style), inner, 0));
+                let options = choices.iter().enumerate().map(|(i, code)| {
+                    let name = if p.page == Page::Payments {
+                        PAYMENT_OPTIONS[row][i].1
+                    } else {
+                        code
+                    };
+                    (Click::PrefChoice(row, i), name, value == name)
+                });
+                if p.page == Page::Payments {
+                    for (click, name, on) in options {
+                        for part in look::choice(name, on, inner) {
+                            actions.push((
+                                Rect::new(0, lines.len() as u16, part.width() as u16, 1),
+                                click,
+                            ));
+                            lines.push(part);
+                        }
+                    }
+                } else {
+                    let (buttons, targets) = look::buttons(inner, options);
+                    actions.extend(targets.into_iter().map(|(mut area, click)| {
+                        area.y += lines.len() as u16;
+                        (area, click)
+                    }));
+                    lines.extend(buttons);
+                }
+            }
+            if !help.is_empty() {
+                lines.extend(look::wrap_line(
+                    &Line::styled(format!("  {help}"), Style::new().fg(look::MUTED)),
+                    inner,
+                    2,
                 ));
             }
-            Line::from(spans)
+            if row == p.row {
+                selected = lines.len();
+            }
+            lines.push(Line::raw(""));
+        }
+        lines.pop();
+        let action = match (p.page, p.row, &p.staged) {
+            (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW, _) => Some("Configure model"),
+            (_, _, Some(_)) => Some("Apply selection"),
+            _ => None,
         };
-        let mut lines = Vec::new();
-        let mut at = Vec::new();
-        for (i, row) in ROWS.into_iter().enumerate() {
-            match row {
-                Row::Wallet => lines.push(head(" Wallet and payments", None)),
-                Row::Tor => lines.push(head(" Privacy · Tor", None)),
-                Row::ZkApiMode => {
-                    lines.push(head(" zkAPI · optional inference provider", None));
-                }
-                Row::Provider(0) => lines.push(head(
-                    " Planner · reads your words, writes requests",
-                    (!self.zkapi_mode.enabled())
-                        .then(|| {
-                            self.models
-                                .models
-                                .runnable(0, self.models.dir.as_deref())
-                                .err()
-                        })
-                        .flatten(),
-                )),
-                Row::Provider(1) => lines.push(head(
-                    " Extractor · reads attached files and data",
-                    (!self.zkapi_mode.enabled() && self.role(1).is_some())
-                        .then(|| {
-                            self.models
-                                .models
-                                .runnable(1, self.models.dir.as_deref())
-                                .err()
-                        })
-                        .flatten(),
-                )),
-                _ => {}
-            }
-            let here = i == p.row;
-            let mut value = vec![];
-            match (&p.typing, &p.staged) {
-                (Some(t), _) if here => {
-                    let shown = match row {
-                        Row::Key(_) => "•".repeat(t.chars().count()),
-                        _ => t.to_string(),
-                    };
-                    value.push(Span::styled(
-                        format!("{shown}▏"),
-                        Style::new().fg(Color::Yellow),
-                    ));
-                    value.push(Span::styled("  Enter save · Esc cancel", dim));
-                }
-                (_, Some(s)) if here => {
-                    value.push(Span::styled(
-                        format!("‹ {s} ›"),
-                        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-                    ));
-                    value.push(Span::styled("  Enter apply", dim));
-                }
-                _ => {
-                    let v = self.current(row);
-                    let style = if self.locked(row).is_some() {
-                        dim
-                    } else {
-                        Style::new()
-                    };
-                    let arrows = !self.choices(row).is_empty() && here;
-                    value.push(Span::styled(
-                        if arrows { format!("‹ {v} ›") } else { v },
-                        style,
-                    ));
-                }
-            }
-            let label = Span::styled(
-                format!("   {:<17}", row.label()),
-                if here {
-                    Style::new().add_modifier(Modifier::REVERSED)
-                } else {
-                    Style::new()
-                },
-            );
-            at.push(lines.len());
-            lines.push(Line::from([vec![label, Span::raw(" ")], value].concat()));
-        }
-        lines.push(Line::raw(""));
-        lines.push(Line::styled(
-            " A remote provider gets your prompts with names and addresses masked.",
-            dim,
-        ));
-        lines.push(Line::styled(
-            " zkAPI mode is saved separately; inference still uses selected providers in this phase.",
-            dim,
-        ));
-        lines.push(Line::styled(
-            if self.models.saved {
-                " ↑↓ move · ←→ change · Enter apply or type · Esc close"
-            } else {
-                " Enter on Planner Provider saves these choices · ←→ change · Esc close"
-            },
-            dim,
-        ));
-        let area = f.area();
-        let (w, h) = (
-            68.min(area.width),
-            (lines.len() as u16 + 2).min(area.height),
-        );
-        let area = Rect::new(
-            area.x + (area.width - w) / 2,
-            area.y + (area.height - h) / 2,
-            w,
-            h,
-        );
-        {
-            let mut hits = self.hits.borrow_mut();
-            for (i, y) in at.into_iter().enumerate() {
-                let r = Rect::new(area.x + 1, area.y + 1 + y as u16, w.saturating_sub(2), 1);
-                hits.targets.push((r.intersection(area), Click::Pref(i)));
-            }
-        }
-        f.render_widget(Clear, area);
-        f.render_widget(
-            Paragraph::new(lines).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(" Preferences · F6 "),
-            ),
-            area,
+        let back = if p.page == Page::Payments {
+            "Back"
+        } else {
+            "Close"
+        };
+        let keys = action
+            .into_iter()
+            .map(|label| (label, KeyCode::Enter))
+            .chain([(back, KeyCode::Esc)])
+            .collect::<Vec<_>>();
+        draw_choices(
+            f,
+            self,
+            title,
+            &lines,
+            &actions,
+            &keys,
+            ("preferences", width, selected),
         );
     }
+
+    fn draw_model(&self, f: &mut Frame, m: &ModelDraft) {
+        let title = format!(" {} setup ", models::ROLE_NAMES[m.role]);
+        let width = crate::centered(f.area(), 0).width.min(78);
+        let inner = width.saturating_sub(4);
+        let mut lines = Vec::new();
+        let mut actions = Vec::new();
+        let mut selected = 0;
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let dim = Style::new().fg(look::MUTED);
+        let mut add_choice = |i, label: &str| {
+            for line in look::choice(label, i == m.pick, inner) {
+                actions.push((
+                    Rect::new(0, lines.len() as u16, line.width() as u16, 1),
+                    Click::Pref(i),
+                ));
+                lines.push(line);
+            }
+            if i == m.pick {
+                selected = lines.len();
+            }
+        };
+        let next = match m.step {
+            Step::Provider => {
+                for (i, provider) in remote_providers().enumerate() {
+                    add_choice(i, provider.name);
+                }
+                None
+            }
+            Step::Local if !m.manual => {
+                for (i, model) in m.installed.iter().enumerate() {
+                    add_choice(i, model);
+                }
+                add_choice(m.installed.len(), "Enter a model name");
+                if m.local_id.is_some() {
+                    lines.push(Line::styled("Looking for installed Ollama models…", dim));
+                }
+                None
+            }
+            Step::Review => {
+                let provider = models::provider(&m.value.provider);
+                let values = if m.private {
+                    vec![
+                        ("Provider", "zkAPI over Tor".to_string()),
+                        ("Model", m.value.model.clone()),
+                    ]
+                } else if m.value.is_remote() {
+                    let saved = self
+                        .models
+                        .dir
+                        .as_deref()
+                        .and_then(|dir| models::key(dir, &m.value.provider))
+                        .is_some();
+                    let url = provider
+                        .filter(|p| !p.url.is_empty())
+                        .map_or(m.value.url.as_str(), |p| p.url);
+                    vec![
+                        ("Provider", m.value.provider.clone()),
+                        ("Model", m.value.model.clone()),
+                        ("URL", crate::hide_urls(url)),
+                        (
+                            "API key",
+                            if !m.key.is_empty() || saved {
+                                "••••••••"
+                            } else {
+                                "Optional · empty"
+                            }
+                            .into(),
+                        ),
+                    ]
+                } else {
+                    vec![("Model", format!("{} (Ollama)", m.value.model))]
+                };
+                for (label, value) in values {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{label:<10}"), bold),
+                        Span::raw(value),
+                    ]));
+                }
+                Some("Save model settings")
+            }
+            step => {
+                let label = match step {
+                    Step::Url => "Provider URL",
+                    Step::Key => "API key",
+                    _ => "Model name",
+                };
+                let input = if step == Step::Key {
+                    "•".repeat(m.text.chars().count().min(inner as usize))
+                } else {
+                    m.text.to_string()
+                };
+                lines.push(Line::styled(label, bold));
+                lines.push(Line::styled(
+                    format!(" {}▌ ", crate::input_tail(&input, inner.saturating_sub(3))),
+                    Style::new().bg(look::FOCUS),
+                ));
+                if step == Step::Key {
+                    lines.push(Line::styled("Leave empty to keep a saved key.", dim));
+                }
+                Some("Continue")
+            }
+        };
+        if let Some(note) = &m.note {
+            lines.push(Line::styled(
+                note.clone(),
+                Style::new().fg(COLOR_FOR_WARNING),
+            ));
+        }
+        let keys = next
+            .into_iter()
+            .map(|label| (label, KeyCode::Enter))
+            .chain([("Cancel", KeyCode::Esc)])
+            .collect::<Vec<_>>();
+        let lines = if actions.is_empty() {
+            look::wrap_lines(&lines, inner)
+        } else {
+            lines
+        };
+        let body = draw_choices(
+            f,
+            self,
+            &title,
+            &lines,
+            &actions,
+            &keys,
+            ("model", width, selected),
+        );
+        if next == Some("Continue")
+            && let Some(caret) = crate::find_text(f.buffer_mut(), body, "▌")
+        {
+            f.set_cursor_position((caret.x, caret.y));
+        }
+    }
+}
+
+const COLOR_FOR_WARNING: ratatui::style::Color = ratatui::style::Color::Yellow;
+
+fn remote_providers() -> impl Iterator<Item = &'static models::Provider> {
+    models::PROVIDERS.iter().filter(|p| p.name != "ollama")
+}
+
+fn move_pick(pick: &mut usize, key: KeyCode, count: usize) {
+    *pick = if key == KeyCode::Up {
+        pick.saturating_sub(1)
+    } else {
+        (*pick + 1).min(count.saturating_sub(1))
+    };
+}
+
+fn draw_choices(
+    f: &mut Frame,
+    app: &App,
+    title: &str,
+    lines: &[Line<'_>],
+    actions: &[(Rect, Click)],
+    keys: &[(&str, KeyCode)],
+    (kind, width, selected): (&'static str, u16, usize),
+) -> Rect {
+    let mut controls = crate::key_buttons(width.saturating_sub(4), keys);
+    let screen_height = f.area().height as usize;
+    if !controls.0.is_empty() && screen_height > controls.0.len() + 3 {
+        // Keep the gap with the footer so it stays visible while the settings scroll.
+        controls.0.insert(0, Line::default());
+        for (area, _) in &mut controls.1 {
+            area.y += 1;
+        }
+        if screen_height > lines.len() + controls.0.len() + 2 {
+            controls.0.push(Line::default());
+        }
+    }
+    let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize;
+    let offset = app.popup_offset(kind, selected.saturating_sub(visible));
+    let mut hits = app.hits.borrow_mut();
+    let (body, scroll) =
+        crate::draw_popup(f, &mut hits, title, lines, &controls, (kind, width, offset));
+    hits.buttons(
+        body,
+        actions.iter().filter_map(|&(mut r, click)| {
+            r.y = (r.y as usize).checked_sub(scroll)? as u16;
+            Some((r, click))
+        }),
+    );
+    body
+}
+
+fn discover_local_models() -> Vec<String> {
+    let Ok(output) = std::process::Command::new("curl")
+        .args([
+            "--disable",
+            "--noproxy",
+            "*",
+            "--max-time",
+            "2",
+            "--max-filesize",
+            "1048576",
+            "--fail",
+            "--silent",
+        ])
+        .arg(format!("{}/api/tags", models::local_host()))
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    data["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model["name"].as_str())
+        .filter(|name| {
+            !name.is_empty() && name.chars().count() <= 200 && !name.chars().any(char::is_control)
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FromEngine, Ready, Screen};
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
 
-    fn press(app: &mut App, code: KeyCode) {
-        app.key(KeyEvent::from(code)).unwrap();
+    fn app(tag: &str) -> (App, UnixStream, PathBuf) {
+        let (wallet, engine) = UnixStream::pair().unwrap();
+        engine
+            .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+            .unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let mut app = App::new(wallet, tx, None);
+        let dir =
+            std::env::temp_dir().join(format!("wallet-preferences-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.models.dir = Some(dir.clone());
+        app.models.saved = false;
+        (app, engine, dir)
     }
 
-    // regression: policy engine D182
+    fn press(app: &mut App, key: KeyCode) {
+        assert!(app.prefs_key(KeyEvent::from(key)));
+    }
+
     #[test]
-    fn entering_a_key_saves_the_first_run_model_choices() {
-        let (w, _engine) = UnixStream::pair().unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(w, tx, None);
-        let dir = std::env::temp_dir().join(format!("wallet-first-models-{}", std::process::id()));
-        app.models_start(Some(dir.clone()));
-        assert!(!app.models.saved);
+    fn document_filtering_button_commands_and_saved_preference_agree() {
+        use ratatui::{Terminal, backend::TestBackend};
 
-        app.apply_text(Row::Key(0), "test-key");
+        let (mut app, _, dir) = app("document-filtering");
+        let mut terminal = Terminal::new(TestBackend::new(48, 26)).unwrap();
+        let check_footer = |app: &App, terminal: &mut Terminal<TestBackend>, label, shortcuts| {
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let hits = app.hits.borrow();
+            let target = |click| hits.targets.iter().find(|(_, c)| *c == click).unwrap().0;
+            let filtering = target(Click::DocumentFiltering);
+            let help = target(Click::Help);
+            assert_eq!(filtering.y, hits.input.bottom());
+            assert_eq!(filtering.y, help.y);
+            assert!(filtering.right() < help.x);
+            let buf = terminal.backend().buffer();
+            assert!(crate::find_text(buf, filtering, label).is_some());
+            assert!(crate::find_text(buf, help, shortcuts).is_some());
+            filtering
+        };
+        let mut narrow = Terminal::new(TestBackend::new(36, 26)).unwrap();
+        check_footer(&app, &mut narrow, "Filtering · Enhanced", "Keys");
+        let status = check_footer(
+            &app,
+            &mut terminal,
+            "Filtering · Enhanced",
+            "Keyboard shortcuts",
+        );
+        app.click(status.x, status.y);
+        assert_eq!(app.prefs.as_ref().unwrap().row, DOCUMENT_FILTERING_ROW);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let y = |label| crate::find_text(buf, buf.area, label).unwrap().y;
+        assert!(y("Privacy mode") < y("Document filtering"));
+        assert!(y("Document filtering") < y("Let the assistant read wallet data"));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.document_filtering(), DocumentFiltering::Enhanced);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.pipeline_config()["safety"], "hard");
+        press(&mut app, KeyCode::Esc);
 
-        assert!(app.models.saved);
+        for (command, level) in [
+            ("/filter regular", "easy"),
+            ("/filter ENHANCED", "medium"),
+            ("/filter maximum", "hard"),
+            ("/filter high", "hard"),
+        ] {
+            for c in command.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+            app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+            assert_eq!(app.pipeline_config()["safety"], level);
+        }
+        check_footer(
+            &app,
+            &mut terminal,
+            "Filtering · Maximum",
+            "Keyboard shortcuts",
+        );
+        for c in "/filter".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.prefs.as_ref().unwrap().row, DOCUMENT_FILTERING_ROW);
+
+        let (wallet, _engine) = UnixStream::pair().unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let mut reopened = App::new(wallet, tx, None);
+        reopened.models_start(Some(dir.clone()));
+        assert_eq!(reopened.document_filtering(), DocumentFiltering::Maximum);
+        assert_eq!(reopened.pipeline_config()["safety"], "hard");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // regression: policy-engine D217
+    #[test]
+    fn preferences_actions_keep_a_margin_even_when_the_body_scrolls() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, _, _) = app("footer-margin");
+        app.open_prefs(0);
+        app.models.models.tor = false;
+        app.prefs_pick(0, 1);
+        app.popup_scroll.set(Some(("preferences", usize::MAX)));
+        for height in [19, 30] {
+            let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let hits = app.hits.borrow();
+            let target = |click| hits.targets.iter().find(|(_, c)| *c == click).unwrap().0;
+            let payments = target(Click::Pref(PAYMENT_PREFERENCES_ROW));
+            let apply = target(Click::Key(KeyCode::Enter));
+            assert_eq!(payments.x, apply.x);
+            assert_eq!(payments.y + 2, apply.y);
+            let buf = terminal.backend().buffer();
+            assert!((apply.x..apply.right()).all(|x| buf[(x, apply.y - 1)].symbol() == " "));
+            assert!(crate::find_text(buf, apply, "Apply selection").is_some());
+        }
+    }
+
+    // regression: policy-engine D214
+    #[test]
+    fn zkapi_button_is_visible_only_in_maximum_privacy() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, _, dir) = app("zkapi-button");
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let button = |app: &App, terminal: &mut Terminal<TestBackend>| {
+            terminal.draw(|f| app.draw(f)).unwrap();
+            app.hits.borrow().targets.iter().any(|(area, click)| {
+                *click == Click::Key(KeyCode::F(7))
+                    && crate::find_text(terminal.backend().buffer(), *area, "zkAPI").is_some()
+            })
+        };
+
+        app.models.models.tor = false;
+        assert_eq!(app.privacy(), Privacy::Regular);
+        assert!(!button(&app, &mut terminal));
+
+        app.models.models.tor = true;
+        assert_eq!(app.privacy(), Privacy::Enhanced);
+        assert!(!button(&app, &mut terminal));
+
+        app.zkapi_mode = crate::zkapi::ModeState::load(Some(dir.clone()));
+        app.zkapi_mode.set_enabled(true).unwrap();
+        assert_eq!(app.privacy(), Privacy::Maximum);
+        assert!(app.zkapi_server.is_none());
+        assert!(button(&app, &mut terminal));
+
+        app.zkapi_mode.set_enabled(false).unwrap();
+        assert!(!button(&app, &mut terminal));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // regression: policy engine D210
+    #[test]
+    fn remote_wizard_masks_and_saves_only_on_confirmation() {
+        let (mut app, _, dir) = app("remote");
+        app.open_prefs(PLANNER_ROW);
+        assert!(app.prefs.as_ref().unwrap().model.is_none());
+        for key in [KeyCode::Enter, KeyCode::Enter, KeyCode::Enter] {
+            press(&mut app, key);
+        }
         assert_eq!(
-            models::Models::load(&dir).unwrap(),
-            Some(models::Models::default())
+            app.prefs.as_ref().unwrap().model.as_ref().unwrap().step,
+            Step::Key
+        );
+        app.prefs_paste("test-model-key");
+        press(&mut app, KeyCode::Enter);
+        assert!(!dir.join("openrouter.key").exists());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(78, 20)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            text.contains("API key") && !text.contains("test-model-key"),
+            "{text}"
+        );
+        press(&mut app, KeyCode::Esc);
+        assert!(!dir.join("openrouter.key").exists());
+        for key in [KeyCode::Enter, KeyCode::Enter, KeyCode::Enter] {
+            press(&mut app, key);
+        }
+        app.prefs_paste("test-model-key");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("openrouter.key")).unwrap(),
+            "test-model-key"
+        );
+        assert!(
+            !std::fs::read_to_string(dir.join("models.json"))
+                .unwrap()
+                .contains("test-model-key")
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn the_card_changes_each_preference() {
-        let (w, engine) = UnixStream::pair().unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(w, tx, Some("savings".into()));
-        let dir = std::env::temp_dir().join(format!("wallet-prefs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        app.models.dir = Some(dir.clone());
-        app.models.models = models::Models {
-            planner: Role::of(models::provider("openrouter").unwrap()),
-            extractor: None,
-        };
-        app.payers = vec!["savings".into(), "travel".into()];
-        app.nav.go(Screen::Chat);
-        app.ready = Some(Ready {
-            network: "anvil".into(),
-            chain_id: 31337,
-            rpc: "local".into(),
-            pipeline_reads: false,
-            watchdog: true,
-            tor: true,
-        });
-        let draw = |app: &App| {
-            let mut t =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
-            t.draw(|f| app.draw(f)).unwrap();
-            (t.backend().buffer().content().iter())
-                .map(|c| c.symbol())
-                .collect::<String>()
-        };
-
-        press(&mut app, KeyCode::F(6));
-        let s = draw(&app);
-        assert!(s.contains("Preferences") && s.contains("Extractor"), "{s}");
-        assert!(s.contains("same as Planner"), "{s}");
-
-        // The default wallet: → stages the next one, Enter applies it.
-        press(&mut app, KeyCode::Right);
-        assert_eq!(
-            app.prefs.as_ref().unwrap().staged.as_deref(),
-            Some("travel")
-        );
+    fn local_setup_can_select_a_discovered_model_independently() {
+        let (mut app, _, dir) = app("local");
+        let planner = app.models.models.planner.clone();
+        app.open_prefs(EXTRACTOR_ROW);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(app.payer.as_deref(), Some("travel"));
-
-        // An engine setting runs its typed command: the engine asks for the password.
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Right);
+        let id = app
+            .prefs
+            .as_ref()
+            .unwrap()
+            .model
+            .as_ref()
+            .unwrap()
+            .local_id
+            .clone()
+            .unwrap();
+        app.prefs_local_models(&id, vec!["different:latest".into()]);
         press(&mut app, KeyCode::Enter);
-        let mut line = String::new();
-        BufReader::new(&engine).read_line(&mut line).unwrap();
-        let crate::ToEngine::Submit { request, .. } = serde_json::from_str(&line).unwrap() else {
-            panic!("{line}")
-        };
-        assert_eq!(
-            (&request["intent"], &request["batch_mode"]),
-            (&serde_json::json!("preferences"), &serde_json::json!("ask"))
-        );
-        assert!(app.prefs.is_some(), "the card stays open");
-
-        // The Planner's key is typed masked and saved 0600; a URL is only for `custom`.
-        let planner_key_row = ROWS.iter().position(|row| *row == Row::Key(0)).unwrap();
-        let current_row = app.prefs.as_ref().unwrap().row;
-        for _ in current_row..planner_key_row {
-            press(&mut app, KeyCode::Down);
-        }
-        assert_eq!(ROWS[app.prefs.as_ref().unwrap().row], Row::Key(0));
-
-        press(&mut app, KeyCode::Enter);
-        for c in "sk-or-1".chars() {
-            press(&mut app, KeyCode::Char(c));
-        }
-        let s = draw(&app);
-        assert!(s.contains("•••••••") && !s.contains("sk-or-1"), "{s}");
         press(&mut app, KeyCode::Enter);
         assert_eq!(
-            std::fs::read_to_string(dir.join("openrouter.key")).unwrap(),
-            "sk-or-1"
+            app.models.models.extractor.as_ref().unwrap().model,
+            "different:latest"
         );
-        assert!(app.models.ready().is_ok(), "{:?}", app.models.ready());
-        press(&mut app, KeyCode::Down);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.prefs.as_ref().unwrap().typing.is_none(), "URL locked");
-
-        // The Extractor gets its own provider; both are saved in models.json.
-        press(&mut app, KeyCode::Down);
-        for _ in 0..4 {
-            press(&mut app, KeyCode::Right);
-        }
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(
-            app.models.models.extractor.as_ref().unwrap().provider,
-            "ollama"
-        );
-        let saved = models::Models::load(&dir).unwrap().unwrap();
-        assert_eq!(saved, app.models.models);
-        press(&mut app, KeyCode::Esc);
-        assert!(app.prefs.is_none());
-
-        // The model's `preference` opens the card with the value picked; nothing changes
-        // until Enter.
-        app.stage_pref("recurring_method", "batch_payer");
-        let p = app.prefs.as_ref().unwrap();
-        assert_eq!(
-            (ROWS[p.row], p.staged.as_deref()),
-            (Row::Recurring, Some("batch_payer"))
-        );
-        press(&mut app, KeyCode::Esc);
-        app.stage_pref("extractor_provider", "same");
-        assert_eq!(app.prefs.as_ref().unwrap().staged.as_deref(), Some(SAME));
-        assert!(app.models.models.extractor.is_some());
-        press(&mut app, KeyCode::Enter);
-        assert!(app.models.models.extractor.is_none());
-        app.stage_pref("default_wallet", "nope");
-        assert!(app.log.last().unwrap().1.contains("isn't a default wallet"));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(app.models.models.planner, planner);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn tor_preference_updates_model_routing_from_the_engine() {
-        let (wallet, engine) = UnixStream::pair().unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(wallet, tx, None);
-        let ready = |tor| FromEngine::Ready {
-            re: "ready".into(),
-            version: 2,
-            network: "anvil".into(),
-            chain_id: 31337,
-            rpc: "local".into(),
-            networks: vec![],
-            payers: vec![],
-            pipeline_reads: false,
-            password_set: true,
-            watchdog: true,
-            tor,
-            flagged: false,
-            cancel_due: vec![],
-        };
-        app.engine(ready(false));
-        assert!(app.config.get("proxy").is_none());
-
-        app.nav.go(Screen::Chat);
-        app.open_prefs(ROWS.iter().position(|row| *row == Row::Tor).unwrap());
-        press(&mut app, KeyCode::Right);
+    fn payment_card_uses_existing_engine_preferences() {
+        let (mut app, engine, _) = app("payments");
+        app.stage_pref("batch_mode", "B");
+        assert_eq!(app.prefs.as_ref().unwrap().page, Page::Payments);
         press(&mut app, KeyCode::Enter);
-        let mut line = String::new();
-        BufReader::new(&engine).read_line(&mut line).unwrap();
-        let crate::ToEngine::Submit { request, .. } = serde_json::from_str(&line).unwrap() else {
-            panic!("{line}")
-        };
-        assert_eq!(request["intent"], "preferences");
-        assert_eq!(request["tor"], true);
-        assert_eq!(app.current(Row::Tor), "off");
-        assert!(app.config.get("proxy").is_none());
-
-        app.engine(ready(true));
-        assert_eq!(app.current(Row::Tor), "on");
-        assert!(
-            app.config["proxy"]
-                .as_str()
-                .unwrap()
-                .starts_with("socks5h://")
-        );
-        app.engine(ready(false));
-        assert_eq!(app.current(Row::Tor), "off");
-        assert!(app.config.get("proxy").is_none());
+        let line = BufReader::new(engine).lines().next().unwrap().unwrap();
+        let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["request"]["intent"], "preferences");
+        assert_eq!(request["request"]["batch_mode"], "B");
     }
 
+    // regression: policy engine D206, D207
     #[test]
-    fn zkapi_preference_persists_mode_without_changing_pipeline_model_config() {
-        let (w, _engine) = UnixStream::pair().unwrap();
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let mut app = App::new(w, tx, None);
-        let dir = std::env::temp_dir().join(format!("wallet-zkapi-prefs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        app.models.dir = Some(dir.clone());
-        app.models.models = models::Models {
-            planner: Role::of(models::provider("openrouter").unwrap()),
-            extractor: Some(Role::of(models::provider("groq").unwrap())),
-        };
-        models::save_key(&dir, "openrouter", "normal-openrouter-secret").unwrap();
-        models::save_key(&dir, "groq", "normal-groq-secret").unwrap();
-        app.ready = Some(Ready {
-            network: "anvil".into(),
-            chain_id: 31337,
-            rpc: "local".into(),
-            pipeline_reads: false,
-            watchdog: true,
-            tor: true,
-        });
-        app.config = app.pipeline_config();
-        app.zkapi_start();
-        let pipeline_config = app.config.clone();
-        assert!(pipeline_config["proxy"].is_string());
-        std::fs::remove_file(dir.join("openrouter.key")).unwrap();
-        std::fs::remove_file(dir.join("groq.key")).unwrap();
-
-        app.open_prefs(ROWS.iter().position(|row| *row == Row::ZkApiMode).unwrap());
-        assert_eq!(app.current(Row::ZkApiMode), "off");
-        press(&mut app, KeyCode::Right);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.zkapi_mode.enabled());
-        assert!(app.zkapi_setup_pending);
-        assert_eq!(app.current(Row::ZkApiMode), "on");
-        // Until account setup and both daemons pass readiness, inference remains on its
-        // previous normal configuration. The candidate zkAPI config contains no credentials.
-        assert_eq!(app.config, pipeline_config);
-        let zkapi_config = app.pipeline_config();
-        assert_eq!(zkapi_config["inference"]["mode"], "zkapi");
-        assert_eq!(zkapi_config["remote"], serde_json::json!({}));
-        assert!(zkapi_config.get("proxy").is_none());
-        assert_eq!(
-            zkapi_config["pllm"]["primary"]["model"],
-            pipeline_config["pllm"]["primary"]["model"]
-        );
-        assert_eq!(
-            zkapi_config["qllm"]["primary"]["model"],
-            pipeline_config["qllm"]["primary"]["model"]
-        );
-        // Each role keeps its backend, so only the remote ones go through zkAPI (D200).
-        for role in ["pllm", "qllm"] {
+    fn payment_card_preserves_payee_policy_settings() {
+        for (key, choice, expected) in [
+            ("unsaved_payees", "password", serde_json::json!("password")),
+            ("payee_cooloff_hours", "24", serde_json::json!(24)),
+        ] {
+            let (mut app, engine, _) = app(key);
+            app.stage_pref(key, choice);
+            let prefs = app.prefs.as_mut().unwrap();
+            prefs.settings =
+                serde_json::json!({"unsaved_payees": "block", "payee_cooloff_hours": 12});
+            let row = prefs.row;
             assert_eq!(
-                zkapi_config[role]["primary"]["backend"],
-                pipeline_config[role]["primary"]["backend"]
+                app.payment_value(row),
+                if row == 4 { "block" } else { "12" }
             );
+            press(&mut app, KeyCode::Enter);
+            let line = BufReader::new(engine).lines().next().unwrap().unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["request"]["intent"], "preferences");
+            assert_eq!(request["request"][key], expected);
         }
-        assert!(
-            !zkapi_config
-                .to_string()
-                .contains("normal-openrouter-secret")
-        );
-        assert!(!zkapi_config.to_string().contains("normal-groq-secret"));
-        assert!(app.models_ready().is_ok());
-        assert!(
-            std::fs::read_to_string(dir.join("zkapi-mode.json"))
-                .unwrap()
-                .contains("\"enabled\":true")
-        );
+    }
 
-        press(&mut app, KeyCode::Right);
-        press(&mut app, KeyCode::Enter);
-        assert!(!app.zkapi_mode.enabled());
-        models::save_key(&dir, "openrouter", "normal-openrouter-secret").unwrap();
-        models::save_key(&dir, "groq", "normal-groq-secret").unwrap();
-        app.send_models();
-        assert_eq!(app.config, pipeline_config);
-        let _ = std::fs::remove_dir_all(dir);
+    // regression: policy engine D210
+    #[test]
+    fn assistant_reads_switch_persists_without_changing_engine_access() {
+        let (mut app, _, dir) = app("reads");
+        app.last_ready =
+            Some(serde_json::json!({"payers":["savings"],"network":"anvil","pipeline_reads":true}));
+        app.payer = Some("savings".into());
+        assert_eq!(app.assistant_ready().unwrap()["payers"][0], "savings");
+        app.change_assistant_reads(false);
+        assert_eq!(
+            app.assistant_ready().unwrap()["payers"],
+            serde_json::json!([])
+        );
+        assert_eq!(app.last_ready.as_ref().unwrap()["pipeline_reads"], true);
+        assert_eq!(
+            app.pipeline_config()["default_payer"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("assistant-reads.json")).unwrap(),
+            "false"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_and_installer_privacy_precedence() {
+        assert_eq!(
+            Privacy::from_settings(false, false, false),
+            Privacy::Regular
+        );
+        assert_eq!(
+            Privacy::from_settings(false, true, false),
+            Privacy::Enhanced
+        );
+        assert_eq!(
+            Privacy::from_settings(false, false, true),
+            Privacy::Enhanced
+        );
+        assert_eq!(Privacy::from_settings(true, false, false), Privacy::Maximum);
+        assert_eq!(Privacy::from_settings(true, true, true), Privacy::Maximum);
     }
 }

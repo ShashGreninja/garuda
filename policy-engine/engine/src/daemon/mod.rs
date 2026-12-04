@@ -11,6 +11,7 @@ pub mod activity;
 pub mod autopay;
 pub mod batch;
 pub mod conn;
+pub mod decisions;
 pub mod graphql;
 pub mod indexer;
 pub mod net;
@@ -19,6 +20,7 @@ pub mod recurring;
 pub mod request;
 pub mod settings;
 pub mod sign;
+pub mod simulate;
 pub mod tags;
 pub mod tor;
 pub mod tries;
@@ -26,7 +28,7 @@ pub mod wallet;
 pub mod watch;
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -609,11 +611,38 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
         sha256: &sha256,
         approver: c.peer.as_deref(),
     })?;
-    // Nothing in a run reads the metadata; it is stored once the request has run.
+    // Nothing in a run reads the metadata but who asked (D201); it is stored once the request has run.
     let meta = std::mem::take(&mut parsed.meta);
     c.decided_at = None;
     c.runs.push(run.clone());
+    c.origin = origin_of(&meta);
+    // An agent pays, asks, schedules and reads; what changes the rules or the wallet is asked for
+    // in the wallet itself (D221). Refused here whatever the pipeline let through.
+    if c.origin.is_some() && !AGENT_INTENTS.contains(&intent) {
+        c.origin = None;
+        let refused = Err(stop(
+            "refused",
+            format!(
+                "{intent} isn't available to an external agent; change it in the wallet instead"
+            ),
+        ));
+        if let Err(e) = storage::Writer::open(&ctx.db_path)
+            .and_then(|mut h| h.finish_request(&run, "refused", None, &[]))
+        {
+            eprintln!("request {re}: could not record its outcome: {e:#}");
+        }
+        return refused;
+    }
+    c.decisions.clear();
     let out = run_parsed(c, ctx, re, step, parsed, sha256, &run);
+    c.origin = None;
+    let decisions = std::mem::take(&mut c.decisions);
+    if !decisions.is_empty()
+        && let Err(e) =
+            storage::Writer::open(&ctx.db_path).and_then(|mut h| h.add_decisions(&run, &decisions))
+    {
+        eprintln!("request {re}: could not record its policy decisions: {e:#}");
+    }
     let code = out.as_ref().map_or_else(|e| e.code, |_| "ok");
     let kept: &[(u16, String)] = if out.is_ok() { &meta } else { &[] };
     if let Err(e) = (storage::Writer::open(&ctx.db_path))
@@ -679,12 +708,15 @@ fn run_parsed(
             watchdog,
             speedup_limit,
             tor,
+            unsaved_payees,
+            payee_cooloff_hours,
         }) => settings::preferences(
             c,
             ctx,
             re,
             (batch_mode.as_deref(), recurring_method.as_deref(), watchdog),
             (speedup_limit.as_deref(), tor),
+            (unsaved_payees.as_deref(), payee_cooloff_hours),
         ),
         Request::Declared(Declared::Mandate {
             payer,
@@ -1249,6 +1281,72 @@ const SET_IT_FIRST: &str = "no policy password is set. It is set outside the wal
 /// Asks for the policy password, up to three tries, and fewer once wrong guesses have
 /// piled up (`tries`). A right password whose hash is from before the pepper gets a
 /// peppered hash in `store.data`, saved with the caller's next `store.save()` (D104).
+/// Who asked, when the request is an external agent's (D201): meta 102 `agent`, named by meta 101
+/// `mcp:<name>[:<key fingerprint>]`. The wallet writes both itself for a plan from its agent socket
+/// (it is the engine's client, as trusted as the prompts it answers), so the pipeline can't hide
+/// an agent's plan as typed. Anything malformed still marks the request as an agent's.
+pub fn origin_of(meta: &[(u16, String)]) -> Option<String> {
+    let get = |id: u16| meta.iter().find(|(k, _)| *k == id).map(|(_, v)| v.as_str());
+    if get(102) != Some("agent") {
+        return None;
+    }
+    let mut parts = get(101)
+        .and_then(|v| v.strip_prefix("mcp:"))
+        .unwrap_or("")
+        .split(':');
+    let name = parts.next().filter(|n| {
+        (1..=32).contains(&n.len())
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    });
+    let key = parts
+        .next()
+        .filter(|k| (4..=16).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_hexdigit()));
+    Some(match (name, key) {
+        (Some(n), Some(k)) => format!("your agent {n} (key {k})"),
+        (Some(n), None) => format!("your agent {n}"),
+        _ => "an external agent".to_string(),
+    })
+}
+
+/// What a request marked as an external agent's may be (D221); pipeline D130's `AGENT_INTENTS`.
+pub const AGENT_INTENTS: [&str; 8] = [
+    "pay",
+    "request",
+    "recurring",
+    "mandate",
+    "status",
+    "history",
+    "activity",
+    "rate",
+];
+
+/// An agent's request that pays an unsaved address or sets up, changes or funds an ongoing
+/// payment needs the policy password, not only the keystore password on the card (D201): the
+/// agent wrote both the plan and the words it was checked against.
+pub fn agent_password(
+    c: &mut Conn,
+    re: &str,
+    store: &mut Store,
+    what: &str,
+    details: Vec<String>,
+    summary: Option<Box<engine_proto::Card>>,
+) -> Result<(), Stop> {
+    let Some(origin) = c.origin.clone() else {
+        return Ok(());
+    };
+    policy_password_with(
+        c,
+        re,
+        store,
+        &format!(
+            "{origin} asks to {what}; a request from an agent needs the policy password for this"
+        ),
+        details,
+        summary,
+    )
+}
+
 pub fn policy_password(
     c: &mut Conn,
     re: &str,
@@ -1652,6 +1750,7 @@ pub(crate) fn add_payer(
         .create(&dir)
         .map_err(anyhow::Error::from)?;
     let path = dir.join(&name);
+    set_aside_orphan(store, &path, &name)?;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1669,11 +1768,102 @@ pub(crate) fn add_payer(
     Ok(payer)
 }
 
+/// A keystore copy no saved wallet uses (left by a reset of the engine's data) is renamed to
+/// `<name>.orphan-<unix time>`, so the name can be added again; nothing is deleted. A copy a
+/// saved wallet uses is never touched (D211).
+fn set_aside_orphan(store: &Store, path: &std::path::Path, name: &str) -> Result<(), Stop> {
+    let existing = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(anyhow::Error::from(err).into()),
+    };
+    for payer in &store.data.payers {
+        let saved = path.with_file_name(&payer.account);
+        match std::fs::metadata(&saved) {
+            Ok(metadata)
+                if (metadata.dev(), metadata.ino()) == (existing.dev(), existing.ino()) =>
+            {
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(anyhow::Error::from(err).into()),
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let aside = path.with_file_name(format!("{name}.orphan-{secs}"));
+    std::fs::rename(path, &aside)
+        .with_context(|| format!("moving the old {} aside", path.display()))?;
+    eprintln!(
+        "keystore {} belonged to no wallet; kept as {}",
+        path.display(),
+        aside.display()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod duplicate_tests {
     use super::*;
     use crate::store::{Data, Payee};
     use crate::types::DirectoryChange;
+
+    // regression: policy-engine D211
+    #[test]
+    fn an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept() {
+        let dir = std::env::temp_dir().join(format!("pe-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("store.json")).unwrap();
+        let path = dir.join("savings");
+        std::fs::write(&path, b"old").unwrap();
+        store.data.payers.push(Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(9),
+            account: "savings".into(),
+        });
+        set_aside_orphan(&store, &path, "savings").unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"old",
+            "a saved wallet's keystore stays"
+        );
+        store.data.payers.clear();
+        set_aside_orphan(&store, &path, "savings").unwrap();
+        assert!(!path.exists(), "the name is free again");
+        let kept: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with("savings.orphan-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "the old copy is kept, not deleted");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // regression: PR #124
+    #[test]
+    fn orphan_recovery_keeps_a_saved_keystore_reached_under_another_name() {
+        let dir = std::env::temp_dir().join(format!("pe-orphan-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::open(&dir.join("store.json")).unwrap();
+        let original = dir.join("savings");
+        let alias = dir.join("other-name");
+        std::fs::write(&original, b"wallet data").unwrap();
+        // Hard links exercise device/inode matching on case-sensitive filesystems too.
+        std::fs::hard_link(&original, &alias).unwrap();
+        store.data.payers.push(Payer {
+            name: "savings".into(),
+            address: Address::repeat_byte(9),
+            account: "savings".into(),
+        });
+        set_aside_orphan(&store, &alias, "other-name").unwrap();
+        assert_eq!(std::fs::read(&alias).unwrap(), b"wallet data");
+        assert_eq!(std::fs::read(&original).unwrap(), b"wallet data");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn add(name: &str, byte: u8) -> DirectoryChange {
         DirectoryChange::PayeeAdd {
@@ -1741,5 +1931,37 @@ mod duplicate_tests {
         ];
         let e = duplicate_payees(&d, &DirectoryRequest { changes }).unwrap_err();
         assert_eq!(e.data["name"], "carol");
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::origin_of;
+
+    fn m(v: &[(u16, &str)]) -> Vec<(u16, String)> {
+        v.iter().map(|(k, s)| (*k, s.to_string())).collect()
+    }
+
+    // regression: D201 H1
+    #[test]
+    fn an_agents_request_is_named_from_its_meta() {
+        assert_eq!(origin_of(&m(&[(102, "typed"), (101, "mcp:x")])), None);
+        assert_eq!(origin_of(&m(&[])), None);
+        assert_eq!(
+            origin_of(&m(&[(102, "agent"), (101, "mcp:claude-code:1a2b3c4d")])).as_deref(),
+            Some("your agent claude-code (key 1a2b3c4d)")
+        );
+        assert_eq!(
+            origin_of(&m(&[(102, "agent"), (101, "mcp:codex")])).as_deref(),
+            Some("your agent codex")
+        );
+        // A name the wallet would never write still marks it as an agent's, never as typed.
+        for bad in ["mcp:Evil Name", "openrouter:model", "mcp:a:not-hex!"] {
+            let got = origin_of(&m(&[(102, "agent"), (101, bad)])).unwrap();
+            assert!(
+                got == "an external agent" || got == "your agent a",
+                "{bad}: {got}"
+            );
+        }
     }
 }

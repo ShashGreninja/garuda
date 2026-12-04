@@ -24,12 +24,12 @@ test("pipeline choice can be cancelled", () => {
 });
 
 /** The approval window with one open prompt; `posted` collects what it sends to the service worker. */
-function approval(prompt, document = makeDocument()) {
+function approval(prompt, document = makeDocument(), origin = undefined) {
     const posted = [];
     let onMsg;
     const chrome = { runtime: { connect: () => ({ postMessage: (m) => posted.push(m), onMessage: { addListener: (f) => { onMsg = f; } }, onDisconnect: { addListener() { } } }) } };
     const c = load(["common.js", "approve.js"], { chrome, document });
-    onMsg({ k: "state", state: { prompt: { id: "p1", at: Date.now(), prompt } } });
+    onMsg({ k: "state", state: { prompt: { id: "p1", at: Date.now(), prompt, origin } } });
     c.main = c.document.getElementById("main");
     c.posted = posted;
     return c;
@@ -59,6 +59,14 @@ test("the card shows the resolved payee, amount and warnings", () => {
     assert.match(text, /NOT SAVED: this is a new address/);
     assert.match(text, /OVER CAP: allowed only with the policy password/);
     assert.match(text, /The assistant suggested: food/, "assistant text is labelled as such");
+});
+
+test("the engine's simulation is shown on its own, and only when there is one (D223)", () => {
+    const lines = ["Simulated just now on sepolia (block 42); gas aside, only this moves:", "main (this wallet): −0.5 ETH", "bob: +0.5 ETH"];
+    const shown = approval({ kind: "approve", card: { ...CARD, simulation: lines } }).main.textContent;
+    assert.match(shown, /Simulated before signing/);
+    for (const l of lines) assert.ok(shown.includes(l), l);
+    assert.doesNotMatch(approval({ kind: "approve", card: CARD }).main.textContent, /Simulated before signing/);
 });
 
 test("approve without a password sends nothing", () => {
@@ -103,4 +111,12 @@ test("a new policy password needs 4 characters and a matching repeat", () => {
     b.value = "abcd";
     send.onclick();
     assert.equal(c.posted[0].answer.secret, "abcd");
+});
+
+// regression: policy engine D201
+test("a prompt an external agent asked for says so above the card", () => {
+    const c = approval({ kind: "approve", card: CARD }, makeDocument(), "your agent claude-code (key 1a2b3c4d)");
+    assert.match(c.main.textContent, /Requested by your agent claude-code \(key 1a2b3c4d\), not typed in this wallet/);
+    const plain = approval({ kind: "approve", card: CARD });
+    assert.doesNotMatch(plain.main.textContent, /Requested by/);
 });

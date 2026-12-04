@@ -280,9 +280,7 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
             "has_key": camel_models::key(dir, &role.provider).is_some()
         })
     };
-    Ok(
-        json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}),
-    )
+    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
 }
 
 fn configure_fallback(config: &mut Value, model: &str) {
@@ -292,6 +290,20 @@ fn configure_fallback(config: &mut Value, model: &str) {
             config[role]["on_fail"] = json!("ask");
         }
     }
+}
+
+// A managed Ollama used only as fallback can warm up without holding the remote primary.
+// The pipeline reports an unavailable local backend if it actually tries the fallback.
+fn prepare_ollama(
+    config: &Value,
+    wait: bool,
+    start: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let primary_is_local = ["pllm", "qllm"]
+        .iter()
+        .any(|role| config[role]["primary"]["backend"] == "local");
+    let result = start(wait && primary_is_local);
+    if primary_is_local { result } else { Ok(()) }
 }
 
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
@@ -321,7 +333,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         None
     };
     // Starting now, without waiting: it is usually up by the first turn.
-    s.camel.ollama.ensure(&config, false)?;
+    prepare_ollama(&config, false, |wait| s.camel.ollama.ensure(&config, wait))?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -470,7 +482,8 @@ fn queue_turn(
         let peer = s.camel.peer.as_mut().unwrap();
         let name = attachment["filename"]
             .as_str()
-            .context("missing filename")?;
+            .context("missing filename")?
+            .to_owned();
         // Only the original name goes in the protocol. The disk path is host-generated.
         let path = peer.session.0.join(format!("{id}-{name}"));
         let content = STANDARD.decode(
@@ -484,18 +497,19 @@ fn queue_turn(
             .mode(0o600)
             .open(&path)?
             .write_all(&content)?;
+        let (private, attachment) = split_private(attachment);
         peer.helper
-            .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
+            .send(json!({"type":"attach","id":id,"path":path,"name":name,"private":private}))?;
         peer.attaching.insert(id, attachment);
     }
-    // Up before the turn, so the first model call finds it (a cold start waits here).
-    let config = s
+    // Only a local primary waits for a cold start before the turn.
+    let config = &s
         .camel
         .peer
         .as_ref()
-        .map(|p| p.config.clone())
-        .unwrap_or_default();
-    s.camel.ollama.ensure(&config, true)?;
+        .context("missing pipeline peer")?
+        .config;
+    prepare_ollama(config, true, |wait| s.camel.ollama.ensure(config, wait))?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -883,6 +897,16 @@ fn decimal(value: &str) -> Option<i128> {
     format!("{sign}{whole}{fraction:0<18}").parse().ok()
 }
 
+/// A browser file's "keep on this device" flag (pipeline D132), and the file as the engine
+/// takes it: the name and the bytes only (`deny_unknown_fields`).
+fn split_private(mut attachment: Value) -> (bool, Value) {
+    let private = attachment
+        .as_object_mut()
+        .and_then(|o| o.remove("private"))
+        .is_some_and(|v| v == Value::Bool(true));
+    (private, attachment)
+}
+
 fn attachments(s: &Shared, handles: &[String]) -> Vec<Value> {
     let peer = s.camel.peer.as_ref().unwrap();
     handles.iter().map(|h| peer.files[h].clone()).collect()
@@ -1023,6 +1047,44 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
 mod model_settings_tests {
     use super::*;
 
+    // regression: PR #124
+    #[test]
+    fn failed_ollama_start_does_not_block_a_remote_primary() {
+        let mut config = json!({
+            "pllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+            "qllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+        });
+        for wait in [false, true] {
+            prepare_ollama(&config, wait, |wait| {
+                assert!(!wait);
+                bail!("Ollama is unavailable");
+            })
+            .unwrap();
+        }
+        config["qllm"]["primary"]["backend"] = json!("local");
+        let err = prepare_ollama(&config, true, |wait| {
+            assert!(wait);
+            bail!("Ollama is unavailable");
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Ollama is unavailable");
+    }
+
+    // regression: pipeline D132
+    #[test]
+    fn a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine() {
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":true}));
+        assert!(private);
+        assert_eq!(file, json!({"filename":"a.pdf","content":"eA=="}));
+        let (private, _) = split_private(json!({"filename":"a.pdf","content":"eA=="}));
+        assert!(!private);
+        // Only true keeps a file here; anything else is an ordinary file, and is dropped.
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":"yes"}));
+        assert!(!private && file.get("private").is_none());
+    }
+
     // regression: policy engine D182
     #[test]
     fn fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor() {
@@ -1053,8 +1115,8 @@ mod model_settings_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    // regression: policy-engine D231
     #[test]
-    // regression: policy-engine D204: Tor is the engine's one preference, not a model setting.
     fn model_settings_have_no_tor_switch() {
         let session = Session::new().unwrap();
         let dir = &session.0;
@@ -1062,7 +1124,10 @@ mod model_settings_tests {
         let before = model_settings_in(dir, &get).unwrap();
         assert!(before.get("tor").is_none());
         // An old panel's `model_tor` changes nothing.
-        assert_eq!(model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(), before);
+        assert_eq!(
+            model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(),
+            before
+        );
     }
 
     #[test]

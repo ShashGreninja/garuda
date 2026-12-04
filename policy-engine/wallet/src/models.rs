@@ -56,11 +56,15 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
-const OLLAMA: &str = "http://127.0.0.1:11434";
+pub const OLLAMA: &str = "http://127.0.0.1:11434";
 
 /// Garuda's Ollama (policy-engine D194): its own binary and models, on its own port, so it
 /// never meets an Ollama the user runs on 11434. The front ends start it while they run.
+#[cfg(not(target_os = "macos"))]
 pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/bin/ollama";
+/// Garuda for macOS installs Ollama.app; its command-line binary is inside the bundle (D222).
+#[cfg(target_os = "macos")]
+pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/Ollama.app/Contents/Resources/ollama";
 pub const GARUDA_OLLAMA_MODELS: &str = "/opt/garuda/ollama/models";
 const GARUDA_OLLAMA: &str = "http://127.0.0.1:11435";
 
@@ -127,13 +131,16 @@ impl Role {
 pub struct Models {
     pub planner: Role,
     pub extractor: Option<Role>,
+    /// Remote model calls through the local Tor proxy (D185). Off by default; a local model
+    /// never goes through it.
+    pub tor: bool,
 }
 
 /// The Tor SOCKS proxy the pipeline's remote model calls use: `WALLET_TOR_SOCKS`
 /// (`host:port`), else the system `tor` service's `127.0.0.1:9050` (Tor Browser: 9150). The
 /// pipeline refuses anything but a loopback address, so a bad value fails the calls instead
 /// of sending them direct.
-fn tor_proxy() -> String {
+pub fn tor_proxy() -> String {
     let addr = std::env::var("WALLET_TOR_SOCKS")
         .ok()
         .map(|v| v.trim().to_string())
@@ -144,7 +151,27 @@ fn tor_proxy() -> String {
 
 const TOR_DEFAULT: &str = "127.0.0.1:9050";
 
-/// Applies the engine's Tor preference to remote models in normal inference mode.
+/// Turns a config into zkAPI's (D230): each role keeps its backend, a remote role only the
+/// provider's name as `endpoint` (no URL or key), and inference goes through the wallet's
+/// socket. A local role still runs on Ollama (D227).
+pub fn zkapi_config(config: &mut Value, proxy_socket: Option<String>) {
+    config["remote"] = json!({});
+    if let Some(object) = config.as_object_mut() {
+        object.remove("proxy");
+    }
+    for role in ["pllm", "qllm"] {
+        let primary = &config[role]["primary"];
+        let mut p = json!({"backend": primary["backend"], "model": primary["model"]});
+        if primary["backend"] == "remote" {
+            p["endpoint"] = primary["endpoint"].clone();
+        }
+        config[role] = json!({"primary": p, "fallback": null, "on_fail": "off"});
+    }
+    config["inference"] = json!({"mode": "zkapi", "proxy_socket": proxy_socket});
+}
+
+/// Puts the engine's one Tor preference into a pipeline config (D231): a `proxy` while it
+/// is on, some remote endpoint exists and inference isn't zkAPI's, and none otherwise.
 pub fn configure_tor(config: &mut Value, enabled: bool) {
     let has_remote = config["remote"].as_object().is_some_and(|endpoints| {
         endpoints
@@ -167,6 +194,7 @@ impl Default for Models {
         Models {
             planner: Role::of(provider("openrouter").expect("openrouter")),
             extractor: Some(Role::of(provider("ollama").expect("ollama"))),
+            tor: false,
         }
     }
 }
@@ -193,24 +221,34 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 /// Written atomically: a `0600` temp file in a `0700` dir, renamed over.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().context("no directory")?;
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
         .with_context(|| format!("creating {}", dir.display()))?;
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .with_context(|| format!("writing {}", tmp.display()))?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base = path.file_name().context("no file name")?.to_string_lossy();
+    let tmp = dir.join(format!(".{base}.{}.{stamp}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .with_context(|| format!("writing {}", tmp.display()))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 impl Models {
@@ -238,6 +276,7 @@ impl Models {
             return Ok(Some(Models {
                 planner,
                 extractor: Role::from_json(&v["extractor"]),
+                tor: v["tor"].as_bool().unwrap_or(false),
             }));
         }
         let m = from_mvp(&v, dir).ok_or_else(|| anyhow!("{} is not valid", path.display()))?;
@@ -249,6 +288,7 @@ impl Models {
         let v = json!({
             "planner": self.planner.json(),
             "extractor": self.extractor.as_ref().map(Role::json),
+            "tor": self.tor,
         });
         write_private(&dir.join("models.json"), &serde_json::to_vec_pretty(&v)?)
     }
@@ -292,24 +332,20 @@ impl Models {
         let role = |primary: Value| json!({"primary": primary, "fallback": null, "on_fail": "off"});
         let p = role(side(0, &self.planner));
         let q = role(side(1, self.extractor.as_ref().unwrap_or(&self.planner)));
-        json!({
+        let any_remote = !remote.is_empty();
+        let mut c = json!({
             "pllm": p,
             "qllm": q,
             "local": {"host": local_host(), "timeout": 60},
             "remote": remote,
             "safety": safety,
             "default_payer": default_payer,
-        })
-    }
-
-    /// The status line: each role's provider and model, and whether it goes remote.
-    pub fn badge(&self) -> Vec<(String, bool)> {
-        let show = |n: &str, r: &Role| (format!("{n}: {} {}", r.provider, r.model), r.is_remote());
-        let mut out = vec![show(ROLE_NAMES[0], &self.planner)];
-        if let Some(e) = &self.extractor {
-            out.push(show(ROLE_NAMES[1], e));
+        });
+        // Only when something goes remote: a local model never needs it (D154).
+        if self.tor && any_remote {
+            c["proxy"] = json!(tor_proxy());
         }
-        out
+        c
     }
 }
 
@@ -351,34 +387,15 @@ fn from_mvp(v: &Value, dir: &Path) -> Option<Models> {
     Some(Models {
         extractor: (q != planner).then_some(q),
         planner,
+        tor: false,
     })
 }
 
 /// Letters, digits, `_`, `-` and `.`: what API keys are made of.
-fn key_ok(key: &str) -> bool {
+pub fn key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 512
         && (key.chars()).all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
-}
-
-/// The `config` for zkAPI mode, from a normal one (the wallet and wallet-host): no provider
-/// URLs, keys, Tor proxy or fallbacks. Each role keeps its backend, since zkAPI carries only
-/// remote models and a local one stays on Ollama (D200); a remote role's endpoint is only the
-/// provider's name.
-pub fn zkapi_config(config: &mut Value, proxy_socket: Option<String>) {
-    config["remote"] = json!({});
-    if let Some(object) = config.as_object_mut() {
-        object.remove("proxy");
-    }
-    for role in ["pllm", "qllm"] {
-        let primary = &config[role]["primary"];
-        let mut p = json!({"backend": primary["backend"], "model": primary["model"]});
-        if primary["backend"] == "remote" {
-            p["endpoint"] = primary["endpoint"].clone();
-        }
-        config[role] = json!({"primary": p, "fallback": null, "on_fail": "off"});
-    }
-    config["inference"] = json!({"mode": "zkapi", "proxy_socket": proxy_socket});
 }
 
 /// A provider's key: its env var, else `<dir>/<provider>.key`.
@@ -454,6 +471,7 @@ mod tests {
         let m = Models {
             planner: Role::of(provider("openrouter").unwrap()),
             extractor: Some(Role::of(provider("ollama").unwrap())),
+            tor: true,
         };
         m.save(&dir).unwrap();
         assert_eq!(mode(&dir.join("models.json")), 0o600);
@@ -495,7 +513,29 @@ mod tests {
         let mut m = Models {
             planner: Role::of(provider("openrouter").unwrap()),
             extractor: None,
+            tor: false,
         };
+        let c = m.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(
+            c["proxy"],
+            Value::Null,
+            "Tor for model calls is off by default"
+        );
+        m.tor = true;
+        let c = m.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(c["proxy"], "socks5h://127.0.0.1:9050");
+        let local = Models {
+            planner: Role::of(provider("ollama").unwrap()),
+            extractor: None,
+            tor: true,
+        };
+        let lc = local.to_config(Some(&dir), "medium", &json!("savings"));
+        assert_eq!(
+            lc["proxy"],
+            Value::Null,
+            "a local model never goes through Tor"
+        );
+        m.tor = false;
         let c = m.to_config(Some(&dir), "medium", &json!("savings"));
         assert_eq!(c["pllm"], c["qllm"], "the Extractor is the Planner");
         assert_eq!(c["pllm"]["primary"]["backend"], "remote");

@@ -17,6 +17,8 @@ pub enum Step {
     Payees,
     Caps,
     Network,
+    /// zkAPI's network and first funding, when zkAPI is installed (setup-engine-user.sh).
+    Zkapi,
     /// Waiting for `query context`, to write the examples.
     Finish,
 }
@@ -28,15 +30,15 @@ impl Step {
             Step::Wallets => Step::Payees,
             Step::Payees => Step::Caps,
             Step::Caps => Step::Network,
-            // zkAPI isn't a step: Garuda sets it up at install (D203).
-            Step::Network | Step::Finish => Step::Finish,
+            Step::Network => Step::Zkapi,
+            Step::Zkapi | Step::Finish => Step::Finish,
         }
     }
 
     /// The question, sent as the `turn`'s hint. None: the step sends nothing to a model.
     pub fn question(self) -> Option<&'static str> {
         match self {
-            Step::Password | Step::Finish => None,
+            Step::Password | Step::Zkapi | Step::Finish => None,
             Step::Wallets => Some(
                 "Which Foundry keystore wallets should I add? Give each a name, e.g. `savings`.",
             ),
@@ -65,6 +67,16 @@ pub struct Onboarding {
 
 const OPTIONS: &str =
     "Answer in your own words, or: `more` (ask again) · `next` · `skip` · `onboard stop` (Esc)";
+
+/// The client, its companion and the proof setup are installed. Never in tests, so they
+/// don't depend on the machine running them.
+fn zkapi_installed() -> bool {
+    #[cfg(test)]
+    return tests::ZK_INSTALLED.with(|z| z.get());
+    #[allow(unreachable_code)]
+    let s = crate::server_manager::component_status();
+    s.client.is_some() && s.walletd.is_some() && s.proof_setup
+}
 
 /// The engine's `ready` says this is a fresh install: no wallet or no policy password.
 pub fn fresh(ready: &Value) -> bool {
@@ -192,6 +204,15 @@ impl App {
                     step.question().unwrap_or_default()
                 )
             }
+            Step::Zkapi if !zkapi_installed() || self.zkapi_mode.enabled() => {
+                return self.onboard_enter(step.next());
+            }
+            Step::Zkapi => "6. zkAPI (optional): pay for the AI with ETH you deposit, instead \
+                 of provider API keys, and without your requests being linked to you. `set up` \
+                 opens zkAPI's setup in a new terminal: choose mainnet (real ETH) or Sepolia (test \
+                 ETH, needs its access password), then fund it with the address or QR it shows. \
+                 zkAPI turns on once the deposit is active. Or `skip`: F7 does it any time."
+                .to_string(),
             Step::Finish => {
                 self.send(Kind::Examples, |id| ToEngine::Query {
                     id,
@@ -215,7 +236,7 @@ impl App {
             .collect();
         let mut text = format!("All set. Try, with your own names:\n{}", lines.join("\n"));
         if !ok {
-            text += "\nThe pipeline can't read your names yet: type `allow reads` to let it.";
+            text += "\nThe wallet could not load your names from the engine.";
         }
         self.say(Who::Wallet, text);
         self.onboard.step = None;
@@ -241,6 +262,12 @@ impl App {
                 self.onboard.waiting = true;
                 self.hello();
             }
+            "set up" | "setup" | "yes" if step == Step::Zkapi => {
+                self.request_privacy(crate::prefs::Privacy::Maximum);
+                self.say(Who::Note, "Open F7 to finish Maximum privacy setup.");
+                self.onboard_enter(step.next());
+            }
+            _ if step == Step::Zkapi => self.say(Who::Note, "Type `set up` or `skip`."),
             "done" => self.onboard_enter(step.next()),
             "more" | "add more" | "another" | "add another" => self.onboard_enter(step),
             _ if step == Step::Password && !crate::pipeline::is_command(text) => {
@@ -314,6 +341,10 @@ impl App {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// Whether zkAPI counts as installed, per test thread.
+        pub(super) static ZK_INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
     use crate::tests::{done_ok, logged, pump, sent, type_in, with_fake};
     use engine_proto::FromEngine;
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -325,7 +356,7 @@ mod tests {
     fn ready(re: &str, password_set: bool, payers: &[&str]) -> FromEngine {
         serde_json::from_value(json!({"type": "ready", "re": re, "version": 1,
             "network": "anvil", "chain_id": 31337, "payers": payers,
-            "password_set": password_set, "pipeline_reads": false, "rpc": "local", "tor": false}))
+            "password_set": password_set, "pipeline_reads": false, "tor": false, "rpc": "local"}))
         .unwrap()
     }
 
@@ -334,6 +365,52 @@ mod tests {
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = mpsc::channel();
         (App::new(w, tx, None), BufReader::new(engine))
+    }
+
+    #[test]
+    fn zkapi_is_step_six_when_installed_and_set_up_turns_it_on() {
+        let dir = std::env::temp_dir().join(format!("onboard-zk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut app, _engine) = bare();
+        app.models.dir = Some(dir.clone());
+        app.zkapi_start(); // as at launch: the saved mode (off)
+        ZK_INSTALLED.with(|z| z.set(true));
+        let mut installed = ready("x", true, &["savings"]);
+        if let FromEngine::Ready { tor, .. } = &mut installed {
+            *tor = true;
+        }
+        app.engine(installed);
+        type_in(&mut app, "onboard");
+        for _ in 0..4 {
+            type_in(&mut app, "skip");
+        }
+        assert_eq!(app.onboard.step, Some(Step::Zkapi));
+        assert!(logged(&app, Who::Wallet, "6. zkAPI (optional)"));
+        assert!(logged(&app, Who::Wallet, "mainnet (real ETH)"));
+        // Words go to no model here.
+        type_in(&mut app, "what is this");
+        assert_eq!(app.onboard.step, Some(Step::Zkapi));
+        assert!(logged(&app, Who::Note, "Type `set up` or `skip`."));
+        type_in(&mut app, "set up");
+        assert!(app.zkapi_mode.enabled(), "saved as on");
+        assert!(
+            app.zk_starting,
+            "the protected route is checked in the background"
+        );
+        assert!(logged(
+            &app,
+            Who::Note,
+            "Open F7 to finish Maximum privacy setup."
+        ));
+        assert_eq!(app.onboard.step, Some(Step::Finish));
+        // Already on, or not installed: no step 6.
+        type_in(&mut app, "onboard");
+        for _ in 0..4 {
+            type_in(&mut app, "skip");
+        }
+        assert_eq!(app.onboard.step, Some(Step::Finish));
+        ZK_INSTALLED.with(|z| z.set(false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

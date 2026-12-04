@@ -150,7 +150,7 @@ pub fn lines(v: &View) -> Vec<String> {
                 fmt_eth(p.amount_wei)
             ));
             l.push(format!("  {:<22} {}", "", cap_line(p)));
-            if !p.cap_breaches.is_empty() {
+            if p.overridden() {
                 l.push(format!(
                     "  {:<22} !!! a cap was overridden with the policy password !!!",
                     ""
@@ -355,6 +355,8 @@ mod tests {
             weekly_cap_wei: None,
             week_total_wei: U256::ZERO,
             cap_breaches: vec![],
+        policy: Default::default(),
+        overrides: vec![],
         }
     }
 

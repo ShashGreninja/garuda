@@ -88,6 +88,11 @@ pub struct Conn {
     pub trace: Option<String>,
     /// The id and code of the last `done` sent, so the message's span can say how it ended.
     pub last_done: Option<(String, String)>,
+    /// Who asked for the request being run, when it is an external agent's (D201): every prompt
+    /// carries it, and risky agent requests need the policy password (`daemon::agent_password`).
+    pub origin: Option<String>,
+    /// The Cedar decisions of the request being run (D204), written with its outcome.
+    pub decisions: Vec<crate::storage::NewDecision>,
 }
 
 impl Conn {
@@ -107,6 +112,8 @@ impl Conn {
             runs: Vec::new(),
             trace: None,
             last_done: None,
+            origin: None,
+            decisions: Vec::new(),
         })
     }
 
@@ -217,6 +224,7 @@ impl Conn {
             id: id.clone(),
             re: re.into(),
             prompt,
+            origin: self.origin.clone(),
         })
         .map_err(|e| stop("disconnected", e))?;
         let deadline = Instant::now() + timeout;

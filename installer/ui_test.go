@@ -112,7 +112,7 @@ func TestLandlockMissingAsksFirst(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D209
+// regression: policy-engine D236
 // Nothing installed uses PyTorch, so an old NVIDIA driver no longer stops at a question.
 func TestOldDriverGoesStraightToTheMap(t *testing.T) {
 	m := started(t, sys(16, true, nv(12282, "535.1")))
@@ -127,7 +127,7 @@ func TestOldDriverGoesStraightToTheMap(t *testing.T) {
 }
 
 // A real install runs each step once, in order, and stops at the first error with it on screen.
-// regression: policy-engine D199
+// regression: policy-engine D226
 func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	m := started(t, sys(16, true))
 	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
@@ -167,7 +167,7 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 
 // Highlighting maximum privacy shows what zkAPI's setup will involve, before anything is
 // chosen; the other levels, or a machine without zkAPI, show none of it.
-// regression: policy-engine D203
+// regression: policy-engine D230
 func TestMaximumPrivacyPreviewsTheZkapiSetup(t *testing.T) {
 	m := press(started(t, sys(16, true)), "enter") // the map, then the privacy screen
 	if strings.Contains(ansi.Strip(m.View()), "What zkAPI setup involves") {

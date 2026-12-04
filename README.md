@@ -62,7 +62,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 ```sh
 (cd policy-engine && cargo build --release)
-uv sync --extra cpu
+uv sync
 sudo policy-engine/scripts/setup-engine-user.sh --mode dev      # or --mode setgid
 ```
 
@@ -73,7 +73,7 @@ The script creates the `policy-engine` user, installs `policy-engine`, `wallet` 
 | `dev` | You and anything you run (your login joins `pe-clients`) | This checkout's `.venv` |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline`; run the script again after pulling pipeline changes |
 
-With the default CPU build of PyTorch, the pipeline's Python environment takes about 1.4 GB. Only the model-training code in `training/` and its tests use PyTorch. Both prompt-injection models run on onnxruntime, so the wallet doesn't need it. The CUDA build (`--extra cuda`) takes about 6 GB.
+The pipeline's Python environment takes about 420 MB. The prompt-injection classifiers run on onnxruntime, so it doesn't need PyTorch. Only the model training code in `training/` does: `uv sync --extra cpu --extra webdata`.
 
 ## Tests
 

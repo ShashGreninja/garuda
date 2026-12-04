@@ -64,6 +64,8 @@ if $PACKAGED_BROWSERS; then
     { echo "The companion is missing its packaged Chromium Headless Shell." >&2; exit 1; }
 fi
 
+# Both injection classifiers run on onnxruntime: the pipeline needs no PyTorch (pipeline D120).
+
 # zkAPI: builds the client, its companion and the proof setup from the repo's zkapi-source
 # branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
 read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
@@ -79,7 +81,7 @@ fi
 
 if [[ $MODE != setgid ]]; then
   sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
-    "$UV" sync --project "$REPO" --inexact   # no PyTorch: both injection models run on onnxruntime (D209)
+    "$UV" sync --project "$REPO" --inexact   # no PyTorch here; --inexact keeps a dev checkout's training torch (D209)
 fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this

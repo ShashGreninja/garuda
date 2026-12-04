@@ -1,4 +1,4 @@
-"""Writes an offline bundle's manifest.json (policy-engine D208), run by build-bundle.sh:
+"""Writes an offline bundle's manifest.json (policy-engine D235), run by build-bundle.sh:
 
     python -I bundle-manifest.py BUNDLE_DIR RELEASE [--base-url URL]
 

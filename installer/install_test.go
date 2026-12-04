@@ -111,7 +111,7 @@ func TestUnpackRefusesToLeaveDest(t *testing.T) {
 	}
 }
 
-// Ollama ships only .tar.zst (policy-engine D197).
+// Ollama ships only .tar.zst (policy-engine D224).
 func TestUnpackTarZst(t *testing.T) {
 	gz, _ := gzip.NewReader(bytes.NewReader(tarGz(t, entry{name: "bin/ollama", body: "elf", mode: 0o755})))
 	var buf bytes.Buffer
@@ -190,7 +190,7 @@ func TestComponentChecksTheHash(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D208
+// regression: policy-engine D235
 // An offline bundle: the url is a file beside the manifest, checked like a download, and the
 // bundle's own file stays.
 func TestComponentFromTheBundle(t *testing.T) {
@@ -221,7 +221,7 @@ func TestComponentFromTheBundle(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D199
+// regression: policy-engine D226
 // GitHub sends a release file through a redirect to storage named by a random ID.
 func TestComponentKeepsTheManifestsFileName(t *testing.T) {
 	body := tarGz(t, entry{name: "python/bin/python3.14", body: "elf", mode: 0o755})
@@ -268,7 +268,7 @@ esac
 	}
 }
 
-// regression: policy-engine D201
+// regression: policy-engine D228
 // Ubuntu 24.04 has only libasound2t64; Debian 12 only libasound2.
 func TestPackagesPickTheFirstAvailableAlternative(t *testing.T) {
 	has := map[string]bool{"libasound2t64": true, "acl": true}
@@ -343,7 +343,7 @@ func TestOwnerWriteStaysInHome(t *testing.T) {
 
 // Tor works only once a SOCKS5 CONNECT through it succeeds: a Tor that hasn't bootstrapped
 // (it answers with a failure), or none at all, doesn't count.
-// regression: policy-engine D205
+// regression: policy-engine D232
 func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
 	fake := func(status byte) string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")

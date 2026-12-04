@@ -89,6 +89,16 @@ func TestModelSettings(t *testing.T) {
 		}
 		return v.Planner, v.Extractor
 	}
+	// The engine stores the Tor preference for every level (D231).
+	for _, level := range []string{"regular", "enhanced", "maximum"} {
+		var v map[string]json.RawMessage
+		if err := json.Unmarshal(modelSettings(Plan{Privacy: level}), &v); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := v["tor"]; exists {
+			t.Errorf("%s: models.json carries a separate Tor preference", level)
+		}
+	}
 	pl, ex := read(Plan{QLLM: "local", QModel: "qwen3.5:9b", PLLM: "remote"})
 	if pl.Provider != "openrouter" || ex == nil || *ex != (role{"ollama", "qwen3.5:9b"}) {
 		t.Errorf("local extractor: %+v %+v", pl, ex)

@@ -4,6 +4,7 @@
 const thread = $("thread");
 const scroller = $("scroller");
 const ta = $("ask");
+const themeMedia = matchMedia("(prefers-color-scheme: dark)");
 let link = null;
 let state = { conn: "connecting", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let eventCount = 0;
@@ -29,6 +30,7 @@ function connectWorker() {
             state = m.state;
             sess = m.sessions;
             renderAll(m.events);
+            reportPanelBounds();
         } else if (m.k === "state") {
             state = m.state;
             renderState();
@@ -60,9 +62,26 @@ function connectWorker() {
     });
 }
 
+async function reportPanelBounds() {
+    const connection = link;
+    if (!connection) return;
+    try {
+        const { id } = await chrome.windows.getCurrent();
+        if (link !== connection) return;
+        connection.postMessage({
+            t: "panel_bounds", windowId: id, panelWidth: innerWidth,
+            work: { left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight },
+        });
+    } catch { /* The worker can position the popup from the browser window alone. */ }
+}
+
+window.addEventListener("resize", reportPanelBounds);
+window.addEventListener("focus", reportPanelBounds);
+
 function say(text, files, segments) {
     if (!link) return;
     if (!routingPrefsLoaded) return toastMsg("Waiting for saved inference settings. Reopen the panel if settings failed to load.");
+    if (state.privacy?.blocked) return toastMsg("Finish applying a privacy mode before sending a message.");
     const m = { t: "user_text", text, n: ++sayN };
     m.safety = extensionPrefs.safety || "medium";
     if (extensionPrefs.zkapi === true) m.t = "zk_turn";
@@ -70,7 +89,7 @@ function say(text, files, segments) {
     if (segments) m.segments = segments;
     const w = currentWallet();
     if (w) m.wallet = w;
-    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content }));
+    if (files && files.length) m.files = files.map((f) => ({ filename: f.filename, content: f.content, private: f.private === true }));
     link.postMessage(m);
 }
 
@@ -138,15 +157,16 @@ function renderState() {
     if (state.prompt) $("needsText").textContent = "Something is waiting for you";
 
     const blocked = !up || !r || chatBusy() || pendingText !== null;
-    $("send").disabled = blocked;
-    $("attachBtn").disabled = blocked;
+    $("send").disabled = blocked || !!state.privacy?.blocked;
+    $("attachBtn").disabled = blocked || !!state.privacy?.blocked;
     for (const c of $("chips").children) c.disabled = blocked;
-    ta.placeholder = state.prompt ? "Answer the open approval first" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
+    ta.placeholder = state.prompt ? "Answer the open approval first" : state.privacy?.blocked ? "Finish applying a mode in Privacy" : state.thinking || state.open ? "Working on it…" : "Pay parth 0.01 for rent";
     $("send").dataset.tip = blocked ? "Wait for the current request" : "Send";
     $("chips").hidden = !eventCount;
     renderWorking();
     if (r && !state.prompt) loadBalance();
-    refreshSetupWallets();
+    refreshSetup();
+    refreshPrivacyPanel();
 }
 
 /* ---------- network and provider switcher ---------- */
@@ -310,15 +330,15 @@ function showWelcome() {
         b.type = "button";
         b.append(icon(ico, 15), el("span", "", label));
         b.title = sub;
-        b.onclick = () => runAction(act);
+        b.onclick = event => runAction(act, event.currentTarget);
         grid.append(b);
     }
     w.append(grid);
     thread.prepend(w);
 }
 
-function runAction(act) {
-    if (act.open) { openOverlay(act.open); return; }
+function runAction(act, opener) {
+    if (act.open) { openOverlay(act.open, opener); return; }
     if (act.send) {
         if (chatBusy()) return toastMsg("Wait for the current request to finish.");
         say(act.send);
@@ -553,13 +573,19 @@ new ResizeObserver(() => {
 }).observe(ta);
 /* up/down arrows walk through earlier prompts, like a shell */
 let promptHist = [];
-try { promptHist = JSON.parse(localStorage.getItem("promptHistory") || "[]").filter((x) => typeof x === "string").slice(-50); } catch { /* none */ }
+try {
+    const saved = JSON.parse(localStorage.getItem("promptHistory") || "[]");
+    promptHist = (Array.isArray(saved) ? saved : []).filter((x) => typeof x === "string").filter(keepInHistory).slice(-50);
+    // An entry saved before this check that looks like a secret is dropped from storage too.
+    if (Array.isArray(saved) && promptHist.length !== saved.length) localStorage.setItem("promptHistory", JSON.stringify(promptHist));
+} catch { /* none */ }
 let histPos = -1;
 let histDraft = "";
 function remember(text) {
+    histPos = -1;
+    if (!keepInHistory(text)) return;
     if (promptHist[promptHist.length - 1] !== text) promptHist.push(text);
     promptHist = promptHist.slice(-50);
-    histPos = -1;
     try { localStorage.setItem("promptHistory", JSON.stringify(promptHist)); } catch { /* private window */ }
 }
 function recall(i) {
@@ -648,6 +674,15 @@ function renderFiles() {
     attached.forEach((f, i) => {
         const c = el("span", "file-chip");
         c.append(icon("doc", 14), el("span", "file-name", f.filename), el("span", "file-size", `${Math.max(1, Math.round(f.size / 1024))} KB`));
+        // Keep on this device: only a local model reads it, never a remote one (pipeline D132).
+        const p = el("button", f.private ? "file-private on" : "file-private");
+        p.type = "button";
+        p.setAttribute("aria-pressed", f.private ? "true" : "false");
+        p.setAttribute("aria-label", `Keep ${f.filename} on this device`);
+        p.title = f.private ? "Kept on this device: only a local model reads it" : "Keep on this device";
+        p.append(icon("lock", 12));
+        p.onclick = () => { f.private = !f.private; renderFiles(); };
+        c.append(p);
         const x = el("button", "file-x");
         x.type = "button";
         x.setAttribute("aria-label", `Remove ${f.filename}`);
@@ -664,7 +699,7 @@ async function addFiles(list) {
         if (attached.length >= MAX_FILES) { fileNote("You can attach up to 8 documents."); break; }
         if (!file.size) { fileNote(`${file.name} is empty, so I left it out.`); continue; }
         if (total + file.size > MAX_TOTAL) { fileNote(`${file.name} would take the documents over 600 KB, so I left it out.`); continue; }
-        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size });
+        attached.push({ filename: cleanName(file.name), content: await toBase64(file), size: file.size, private: false });
     }
     renderFiles();
 }
@@ -686,7 +721,7 @@ const CHIPS = [
 for (const [label, act] of CHIPS) {
     const b = el("button", "chip", label);
     b.type = "button";
-    b.onclick = () => runAction(act);
+    b.onclick = event => runAction(act, event.currentTarget);
     $("chips").append(b);
 }
 
@@ -785,7 +820,7 @@ function openWalletPop(trigger) {
     const manage = el("button", "wp-manage");
     manage.type = "button";
     manage.append(icon("plus", 14), document.createTextNode("Add or manage wallets"));
-    manage.onclick = () => { closeWalletPop(); openOverlay("Wallets"); };
+    manage.onclick = () => { closeWalletPop(); openOverlay("Wallet", $("walletBtn")); };
     pop.append(manage);
     document.body.append(pop);
     const r = trigger.getBoundingClientRect();
@@ -802,15 +837,15 @@ function openWalletPop(trigger) {
 /* ---------- header and global keys ---------- */
 
 $("newBtn").onclick = newChat;
-$("walletBtn").onclick = () => openOverlay("Wallets");
-$("settingsBtn").onclick = () => openOverlay("Settings");
+$("walletBtn").onclick = event => openOverlay("Wallet", event.currentTarget);
+$("settingsBtn").onclick = event => openOverlay("Settings", event.currentTarget);
 $("menuClose").onclick = closeOverlay;
-$("themeBtn").onclick = () => applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
+$("themeBtn").onclick = cycleTheme;
 $("review").onclick = () => link && link.postMessage({ t: "review" });
 document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && overlayOpen() && !$("dialog").childElementCount && appEl.dataset.sidebar !== "open") closeOverlay();
 });
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
+themeMedia.addEventListener("change", renderTheme);
 
 autosize();
 connectWorker();

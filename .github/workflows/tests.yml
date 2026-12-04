@@ -34,7 +34,7 @@ jobs:
           workspaces: policy-engine
       - uses: foundry-rs/foundry-toolchain@v1
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
-      - run: uv sync --extra cpu --extra webdata          # webdata: onnx and duckdb for training/web_injection/tests
+      - run: uv sync --extra cpu --extra webdata          # the training extras (PyTorch, transformers, onnx, duckdb) for training/web_injection/tests
       - run: uv run playwright install --with-deps chromium
       - name: Cache the injection classifiers (documents, and web pages and pastes)
         uses: actions/cache@v4
@@ -72,7 +72,7 @@ jobs:
         with:
           enable-cache: true
       - name: The pipeline's .venv (for the wallet's e2e test, wallet/src/e2e.rs)
-        run: uv sync --extra cpu
+        run: uv sync
       - name: Workspace (engine, proto, wallet)
         working-directory: policy-engine
         run: |
@@ -85,6 +85,32 @@ jobs:
           cargo fmt --all --check --manifest-path bridge/Cargo.toml
           cargo clippy --manifest-path bridge/Cargo.toml --all-targets -- -D warnings
           cargo test --manifest-path bridge/Cargo.toml
+
+  # Proofs about the Cedar policy with Cedar's symbolic compiler and cvc5 (policy-engine D208).
+  # Its own workspace, so SymCC's async runtime never enters the engine's build.
+  policy-proofs:
+    runs-on: ubuntu-latest
+    env:
+      TEST_REQUIRE_TOOLS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: policy-engine/verify
+      - name: cvc5 1.3.1, the solver SymCC is verified against
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cvc5.zip" https://github.com/cvc5/cvc5/releases/download/cvc5-1.3.1/cvc5-Linux-x86_64-static.zip
+          unzip -q "$RUNNER_TEMP/cvc5.zip" -d "$RUNNER_TEMP/cvc5"
+          echo "CVC5=$(find "$RUNNER_TEMP/cvc5" -type f -name cvc5 | head -1)" >> "$GITHUB_ENV"
+      - name: Prove the policy
+        working-directory: policy-engine/verify
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
   forge:
     runs-on: ubuntu-latest
@@ -138,7 +164,7 @@ jobs:
         with:
           enable-cache: true
       - name: The pipeline's .venv (for the wallet's e2e test)
-        run: uv sync --extra cpu
+        run: uv sync
       - name: Workspace (engine, proto, wallet)
         working-directory: policy-engine
         run: |

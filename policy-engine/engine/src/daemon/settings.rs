@@ -87,6 +87,7 @@ pub fn preferences(
     re: &str,
     (batch_mode, recurring_method, watchdog): (Option<&str>, Option<&str>, Option<bool>),
     (speedup_limit, tor): (Option<&str>, Option<bool>),
+    (unsaved_payees, cooloff_hours): (Option<&str>, Option<u64>),
 ) -> Outcome {
     let mut store = Store::open(&ctx.store_path)?;
     let path = saved::path_for(&ctx.store_path);
@@ -110,6 +111,14 @@ pub fn preferences(
     let limit = speedup_limit
         .map(super::autopay::Speed::parse)
         .filter(|l| *l != old_limit);
+    let old_rule = store.data.unsaved_rule();
+    let rule = unsaved_payees
+        .and_then(crate::types::UnsavedRule::parse)
+        .filter(|r| *r != old_rule);
+    let old_cooloff = store.data.payee_cooloff_secs.unwrap_or(0);
+    let cooloff = cooloff_hours
+        .map(|h| h * 3_600)
+        .filter(|s| *s != old_cooloff);
     let mut lines = Vec::new();
     if let Some(m) = mode {
         lines.push(ConfigLine {
@@ -173,6 +182,37 @@ pub fn preferences(
             needs_password: l > old_limit,
         });
     }
+    if let Some(r) = rule {
+        // Towards allow lets more addresses be paid without a step, so it takes the password;
+        // towards block doesn't (D206).
+        let says = |r: crate::types::UnsavedRule| match r {
+            crate::types::UnsavedRule::Allow => "allow (paid with the card's warning)",
+            crate::types::UnsavedRule::Password => "password (each needs the policy password)",
+            crate::types::UnsavedRule::Block => "block (saved payees only)",
+        };
+        lines.push(ConfigLine {
+            text: format!("unsaved payees: {} -> {}", says(old_rule), says(r)),
+            needs_password: r < old_rule,
+        });
+    }
+    if let Some(secs) = cooloff {
+        // A shorter cool-off lets a new payee be paid sooner, so it takes the password (D207).
+        let hours = |s: u64| {
+            if s == 0 {
+                "off".to_string()
+            } else {
+                format!("{} h", s / 3_600)
+            }
+        };
+        lines.push(ConfigLine {
+            text: format!(
+                "cool-off for new payees: {} -> {} (paying a payee saved more recently asks the policy password)",
+                hours(old_cooloff),
+                hours(secs)
+            ),
+            needs_password: secs < old_cooloff,
+        });
+    }
     if lines.is_empty() {
         return Ok((
             "preferences unchanged: they are already set that way".into(),
@@ -209,6 +249,13 @@ pub fn preferences(
     }
     if let Some(l) = limit {
         store.data.speedup_limit = Some(l.name().into());
+    }
+    if let Some(r) = rule {
+        store.data.unsaved_payees =
+            (r != crate::types::UnsavedRule::Allow).then(|| r.name().to_string());
+    }
+    if let Some(secs) = cooloff {
+        store.data.payee_cooloff_secs = (secs > 0).then_some(secs);
     }
     if let Some(on) = tor {
         eprintln!(
