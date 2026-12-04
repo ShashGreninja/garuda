@@ -182,7 +182,7 @@ fn main() -> Result<()> {
     app.say(
         Who::Note,
         format!(
-            "Connected to {}. Type `help` for examples, ↑ for earlier prompts.",
+            "Connected to {}. Type /help for commands or ↑ for earlier prompts.",
             socket.display()
         ),
     );
@@ -1273,7 +1273,7 @@ impl App {
             KeyCode::F(2) => self.panel = !self.panel,
             KeyCode::Tab if slash_prefix(&e.text()).is_some() => {
                 let typed = e.text();
-                if let Some((name, _, _)) = pipeline::complete(typed.trim()).first() {
+                if let Some((name, _)) = pipeline::complete(typed.trim()).first() {
                     e.set(&format!("{name} "));
                     edited = true;
                 }
@@ -1404,10 +1404,11 @@ impl App {
             return Err("Attached files are read by the pipeline, which isn't running.".into());
         }
         if self.caps().is_some_and(|(documents, _)| !documents) {
-            return Err(format!(
-                "The pipeline's document checks aren't installed ({}).",
-                self.mode().install_hint()
-            ));
+            let mode = self.mode();
+            return Err(match mode {
+                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
+                helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
+            });
         }
         let id = self.id();
         let Some(dir) = self.session.as_ref().map(|s| s.0.clone()) else {
@@ -1439,6 +1440,13 @@ impl App {
 
     /// Ctrl+D or `detach`: every attached file is dropped.
     fn detach(&mut self) {
+        if self.thinking {
+            return self.flash("Wait for the current request to finish before detaching.");
+        }
+        if self.pipe.is_some() {
+            let id = self.id();
+            self.pipe_send(json!({"type": "detach", "id": id}));
+        }
         if self.docs.is_empty() {
             return self.flash("No files are attached.");
         }
@@ -1974,7 +1982,7 @@ impl App {
         let Some(p) = (self.payers.iter()).find(|p| p.eq_ignore_ascii_case(name.trim())) else {
             let names = self.payers.join(", ");
             self.flash(if names.is_empty() {
-                "No wallet yet. Add one: add wallet <name> <keystore file>".to_string()
+                "No wallet yet. Use /add wallet <name> to add one.".to_string()
             } else {
                 format!("No wallet called {:?}. Yours: {names}.", name.trim())
             });
@@ -2029,7 +2037,7 @@ impl App {
                 "" => self.open_prefs(prefs::DOCUMENT_FILTERING_ROW),
                 label => match prefs::DocumentFiltering::from_label(label) {
                     Some(mode) => self.change_document_filtering(mode),
-                    None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
+                    None => self.flash(pipeline::command_error("/filter")),
                 },
             }
             return true;
@@ -2070,10 +2078,18 @@ impl App {
             }
             // The chat and the turns the model is sent; the engine keeps its own records.
             "/clear" => {
+                if self.activity().is_some() {
+                    self.flash("Wait for the current request to finish before clearing the chat.");
+                    return true;
+                }
                 self.log.clear();
                 self.history_log.clear();
                 (self.chat_back, self.sel) = (0, None);
                 self.nav.go(Screen::Chat);
+                if self.pipe.is_some() {
+                    let id = self.id();
+                    self.pipe_send(json!({"type": "clear", "id": id}));
+                }
                 self.flash("Chat cleared.");
                 return true;
             }
@@ -2089,33 +2105,43 @@ impl App {
             self.onboard_tick();
             return true;
         }
-        if let Some(path) = text.strip_prefix("/attach ") {
-            if let Err(e) = self.attach_file(path) {
+        let (command, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let args = args.trim();
+        if command.eq_ignore_ascii_case("/attach") && !args.is_empty() {
+            if let Err(e) = self.attach_file(args) {
                 self.say(Who::Error, e);
             }
             return true;
         }
-        if let Some(what) = text.strip_prefix("/panel ") {
-            match what.trim() {
+        if command.eq_ignore_ascii_case("/panel") {
+            match args.to_ascii_lowercase().as_str() {
+                "" => self.panel = !self.panel,
                 "on" => self.panel = true,
                 "off" => self.panel = false,
                 "card" => (self.panel, self.view) = (true, panel::View::Card),
                 "history" => (self.panel, self.view) = (true, panel::View::History),
-                _ => self.say(Who::Error, "panel on, off, card or history"),
+                _ => {
+                    self.say(Who::Error, pipeline::command_error(text));
+                    return true;
+                }
             }
+            self.flash(if self.panel {
+                "Side panel shown."
+            } else {
+                "Side panel hidden."
+            });
             return true;
         }
-        if text == "/detach" {
+        if command.eq_ignore_ascii_case("/detach") && args.is_empty() {
             self.detach();
             return true;
         }
-        if let Some(level) = lower
-            .strip_prefix("safety ")
-            .or(lower.strip_prefix("/safety "))
+        if command.eq_ignore_ascii_case("/safety")
+            || (command.eq_ignore_ascii_case("safety") && !args.is_empty())
         {
-            match prefs::DocumentFiltering::from_level(level.trim()) {
+            match prefs::DocumentFiltering::from_level(&args.to_ascii_lowercase()) {
                 Some(mode) => self.change_document_filtering(mode),
-                None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
+                None => self.say(Who::Error, pipeline::command_error("/safety")),
             }
             return true;
         }
@@ -2128,7 +2154,14 @@ impl App {
                 } else {
                     ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture)
                 };
-                self.mouse_on = on && done.is_ok();
+                if let Err(error) = done {
+                    self.say(
+                        Who::Error,
+                        format!("Could not change terminal mouse capture: {error}"),
+                    );
+                    return true;
+                }
+                self.mouse_on = on;
                 self.mouse = None;
                 self.say(
                     Who::Note,
@@ -2157,7 +2190,7 @@ impl App {
                 self.agent_command(rest);
                 return true;
             }
-            ["/debug", rest @ ..] => {
+            ["/debug", rest @ ..] if matches!(rest, [] | ["on" | "off"]) => {
                 self.debug = match rest {
                     ["on"] => true,
                     ["off"] => false,
@@ -2175,29 +2208,12 @@ impl App {
             }
             _ => {}
         }
-        // Simple reads go straight to the engine, without waiting for a model.
-        if let Some(command) = text
-            .starts_with('/')
-            .then(|| pipeline::quick(text))
-            .flatten()
-        {
-            self.act(pipeline::interpret(&command, self.payer.as_deref()));
-            return true;
-        }
         if text.starts_with('/') {
             if let Some(reply) = pipeline::slash(text, self.payer.as_deref()) {
                 self.act(reply);
                 return true;
             }
-            let names: Vec<&str> = pipeline::SLASH.iter().map(|(n, _, _)| *n).collect();
-            self.say(
-                Who::Error,
-                format!(
-                    "There's no {} command. Try {}.",
-                    text.split_whitespace().next().unwrap_or(text),
-                    names.join(" ")
-                ),
-            );
+            self.say(Who::Error, pipeline::command_error(text));
             return true;
         }
         if let Some(why) = guard::check(text) {
@@ -4663,19 +4679,19 @@ impl App {
         let typed = self.editor.text();
         let prefix = slash_prefix(&typed)?;
         let found = pipeline::complete(prefix);
-        let [(name, _, what), rest @ ..] = found.as_slice() else {
+        let [(name, usage), rest @ ..] = found.as_slice() else {
             return Some(Line::styled(
                 " No such command · /help lists them",
                 Style::new().fg(Color::Yellow),
             ));
         };
-        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
+        let more: Vec<&str> = rest.iter().map(|(n, _)| *n).collect();
         Some(Line::from(vec![
             Span::styled(
                 format!(" {name}"),
                 Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ),
-            Span::raw(format!(" {what}")),
+            Span::raw(usage.strip_prefix(name).unwrap_or_default()),
             Span::styled(
                 if more.is_empty() {
                     "  · Tab completes".to_string()
@@ -5594,13 +5610,18 @@ fn show_export(saved: Result<export::Saved>) -> Vec<(Who, String)> {
         Ok(s) => {
             let mut out = vec![(
                 Who::Wallet,
-                format!("Saved {} payments to {}", s.rows, s.path.display()),
+                format!(
+                    "Saved {} {} to {}",
+                    s.rows,
+                    if s.rows == 1 { "payment" } else { "payments" },
+                    s.path.display()
+                ),
             )];
             if s.truncated {
                 out.push((
                     Who::Warn,
                     format!(
-                        "Only the latest {} fit one answer; narrow the dates (export history 2026-06) for the rest.",
+                        "Only the latest {} fit one answer. Try /export history 2026-06 for a narrower range.",
                         s.rows
                     ),
                 ));
@@ -7207,10 +7228,19 @@ fn show_requests(data: &Value) -> String {
                 Some("pending") => format!("waiting  {}", s(r, "uri")),
                 other => other.unwrap_or("?").to_string(),
             };
+            let asset = r["asset"].as_str().unwrap_or("ETH");
+            let amount = r["amount"]
+                .as_str()
+                .or_else(|| r["amount_eth"].as_str())
+                .unwrap_or("?");
+            let amount = if asset == "ETH" {
+                fmt::eth(amount)
+            } else {
+                amount.to_string()
+            };
             format!(
-                "#{}  {who}  {} ETH into {}  {tail}",
+                "#{}  {who}  {amount} {asset} into {}  {tail}",
                 r["id"],
-                fmt::eth(&s(r, "amount_eth")),
                 s(r, "wallet")
             )
         })
@@ -8664,7 +8694,7 @@ code: rpc_failed",
         );
     }
 
-    // regression: policy engine D210
+    // regression: policy-engine D224
     #[test]
     fn chat_centers_the_wordmark_with_clearance_above_the_conversation() {
         let (wallet, _engine) = UnixStream::pair().unwrap();
@@ -9076,43 +9106,97 @@ code: rpc_failed",
         assert!(!assistant_read(&Reply::Submit(json!({"intent": "pay"}))));
     }
 
+    // regression: policy-engine D224
     #[test]
     fn simple_reads_skip_the_model() {
-        for (typed, command) in [
-            ("/balance", "status wallets"),
-            ("/history 5", "history 5"),
-            ("/CONTACTS", "contacts"),
-            ("what's my balance?", "status wallets"),
-            ("show my contacts", "contacts"),
-            ("show me the last 5 transactions", "history 5"),
-            ("last 3 payments", "history 3"),
-        ] {
-            assert_eq!(pipeline::quick(typed).as_deref(), Some(command), "{typed}");
-        }
-        for typed in [
-            "/nope",
-            "pay vinay 0.01",
-            "last year",
-            "what did I spend on rent",
-        ] {
-            assert_eq!(pipeline::quick(typed), None, "{typed}");
-        }
-        assert!(matches!(
-            pipeline::interpret("history 5", None),
-            Reply::Query(Query::Log {
-                limit: 5,
-                since: None,
-                ..
-            })
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        let mut engine = BufReader::new(engine);
+        type_in(&mut app, "/BALANCE");
+        let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
+            panic!("expected the balance status request");
+        };
+        assert_eq!(request["intent"], "status");
+        assert_eq!(request["sections"], json!(["wallets"]));
+        app.engine(done_ok(
+            id,
+            json!({"wallets": [{"name": "savings", "balance_eth": "1"}]}),
         ));
-        assert!(matches!(
-            pipeline::interpret("history 7d 5", None),
-            Reply::Query(Query::Log { limit: 5, since: Some(s), .. }) if s == "7d"
-        ));
+        assert!(logged(&app, Who::Table, "Wallets"));
+
+        type_in(&mut app, "/history 7d 5");
+        assert!(matches!(sent(&mut engine), ToEngine::Query {
+            query: Query::Log { limit: 5, since: Some(s), .. }, ..
+        } if s == "7d"));
         let names: Vec<&str> = pipeline::complete("/h").iter().map(|c| c.0).collect();
-        assert_eq!(names, ["/history", "/home", "/help"]);
+        assert_eq!(names, ["/history", "/how", "/home", "/help"]);
         assert_eq!(slash_prefix("/ba"), Some("/ba"));
         assert_eq!(slash_prefix("/history 5"), None);
+    }
+
+    // regression: policy-engine D224
+    #[test]
+    fn invalid_slash_commands_change_no_state_and_show_usage() {
+        use std::io::Read;
+
+        let (w, engine) = UnixStream::pair().unwrap();
+        engine.set_nonblocking(true).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        let debug = app.debug;
+        for (typed, usage) in [
+            ("/withdraw banana", "/withdraw <amount|all>"),
+            ("/fund deposit 0.1 gas banana", "/fund deposit 0.1"),
+            ("/activity last banana", "/activity [in|out]"),
+            ("/history nonsense", "/history [1-999]"),
+            ("/export nonsense", "/export history"),
+            ("/balance savings", "/balance"),
+            ("/debug maybe", "/debug [on|off]"),
+            ("/contacts --bogus", "/contacts [--"),
+            ("/attach", "/attach [--private] ~/invoice.pdf"),
+        ] {
+            type_in(&mut app, typed);
+            assert!(
+                app.log.last().unwrap().1.contains(usage),
+                "{typed}: {:?}",
+                app.log.last()
+            );
+        }
+        assert_eq!(app.debug, debug);
+        assert!(app.pending.is_empty());
+        let error = (&engine).read(&mut [0]).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+
+        let panel = app.panel;
+        type_in(&mut app, "/PANEL");
+        assert_ne!(app.panel, panel);
+        type_in(&mut app, "/PANEL HISTORY");
+        assert!(app.panel && app.view == panel::View::History);
+        type_in(&mut app, "/chart");
+        assert!(logged(
+            &app,
+            Who::Wallet,
+            "The engine has not provided data for the charts."
+        ));
+    }
+
+    // regression: policy-engine D224
+    #[test]
+    fn requests_display_each_asset_and_existing_eth_rows() {
+        let data = json!([
+            {"id":1,"counterparty_name":"alice","wallet":"savings","amount_eth":"0.5","status":"pending","uri":"ethereum:eth"},
+            {"id":2,"counterparty_name":"alice","wallet":"savings","amount":"20","asset":"USDT","status":"pending","uri":"ethereum:usdt"},
+            {"id":3,"counterparty_name":"alice","wallet":"savings","amount":"1.000001","asset":"USDC","status":"paid"},
+        ]);
+        assert_eq!(
+            show_requests(&data),
+            concat!(
+                "#1  alice  0.5 ETH into savings  waiting  ethereum:eth\n",
+                "#2  alice  20 USDT into savings  waiting  ethereum:usdt\n",
+                "#3  alice  1.000001 USDC into savings  paid",
+            )
+        );
     }
 
     /// D142: a payment pending for minutes reads as stuck in `/pending`.
@@ -9466,15 +9550,19 @@ code: rpc_failed",
             .as_ref()
             .unwrap()
             .0
-            .join("../wallet-test-invoice.csv");
+            .join("Wallet Test Invoice.csv");
         std::fs::write(&file, "payee,amount\nvinay,0.01\n").unwrap();
-        type_in(&mut app, &format!("/attach {}", file.display()));
+        type_in(&mut app, &format!("/ATTACH \"{}\"", file.display()));
         pump(&mut app, &rx, |a| a.docs.len() == 1);
         assert!(logged(
             &app,
             Who::Note,
-            "read 24 bytes of wallet-test-invoice.csv"
+            "read 24 bytes of Wallet Test Invoice.csv"
         ));
+        type_in(&mut app, "/DETACH");
+        assert!(app.docs.is_empty());
+        type_in(&mut app, &format!("/attach {}", file.display()));
+        pump(&mut app, &rx, |a| a.docs.len() == 1);
         std::fs::remove_file(&file).unwrap();
         type_in(&mut app, "pay the invoice");
         pump(&mut app, &rx, |a| !a.thinking);
@@ -9784,9 +9872,7 @@ code: rpc_failed",
     #[test]
     fn retired_contacts_and_a_retiring_payee() {
         // `/contacts --a` asks for the retired ones too, and they get their own table.
-        let Reply::Submit(req) =
-            pipeline::interpret(&pipeline::quick("/contacts --a").unwrap(), None)
-        else {
+        let Some(Reply::Submit(req)) = pipeline::slash("/contacts --a", None) else {
             panic!()
         };
         assert_eq!(req["sections"], json!(["payees", "caps", "retired"]));

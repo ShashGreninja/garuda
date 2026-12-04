@@ -111,7 +111,7 @@ func TestUnpackRefusesToLeaveDest(t *testing.T) {
 	}
 }
 
-// Ollama ships only .tar.zst (policy-engine D224).
+// Ollama ships only .tar.zst (policy-engine D240).
 func TestUnpackTarZst(t *testing.T) {
 	gz, _ := gzip.NewReader(bytes.NewReader(tarGz(t, entry{name: "bin/ollama", body: "elf", mode: 0o755})))
 	var buf bytes.Buffer

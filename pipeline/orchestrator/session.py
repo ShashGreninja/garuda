@@ -94,6 +94,25 @@ class Session:
     config: dict | None = None                                # the wallet's model settings (PIPELINE-STDIO section 5)
     _browser_ready: bool = False
     _pastes: int = 0
+    _attached: int = 0
+
+    def clear_conversation(self) -> None:
+        """Forget earlier turns and their inline sources. Keep explicitly attached documents."""
+        self.user_texts.clear()
+        self.notes.clear()
+        self.vault.entries.clear()
+        self.requested_at = 0
+        self.context = None
+        self.released = None
+        self.otel_parent = None
+        self.urls.clear()
+        self.sources.clear()
+        self.unusable.clear()
+        self.documents = {handle: doc for handle, doc in self.documents.items() if handle.startswith("$doc")}
+
+    def remove_documents(self) -> None:
+        """Detach explicitly attached files while retaining sources in conversation turns."""
+        self.documents = {handle: doc for handle, doc in self.documents.items() if not handle.startswith("$doc")}
 
     def ingest(self, raw: str | list[Segment]) -> str | None:
         """Raw user input -> masked text, or raise. The raw text goes no further than this.
@@ -224,8 +243,9 @@ class Session:
         prepared = self.prepare(p.resolve(), self.level)
         if not prepared.get("ok"):
             raise PipelineError("E_DOCUMENT_BLOCKED", name=name, detail=_detail(prepared))
-        handle = f"$doc{sum(1 for h in self.documents if h.startswith('$doc')) + 1}"
+        handle = f"$doc{self._attached + 1}"
         self._admit(handle, prepared, "document", "Document safety report", name)
+        self._attached += 1
         if not private and self.settings.reader_may_go_remote():
             zk = "zkAPI " if self.settings.inference_mode == "zkapi" else ""   # Maximum privacy (D127)
             where = ", ".join(f"{zk}{r}" for r in (self.settings.qllm.primary, self.settings.qllm.fallback)

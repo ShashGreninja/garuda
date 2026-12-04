@@ -242,7 +242,10 @@ pub fn getting_started(
         });
     }
     let net = r["network"].as_str().unwrap_or("?");
-    out.push((true, format!("Network: {net} (`use <network>` to switch)")));
+    out.push((
+        true,
+        format!("Network: {net} (use /network <name> to switch)"),
+    ));
     out
 }
 

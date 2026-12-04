@@ -48,6 +48,10 @@ for b in policy-engine wallet; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b: run cargo build --release in policy-engine/" >&2; exit 1; }
 done
 [[ -x $CAST_BIN ]] || { echo "cast not found at $CAST_BIN: pass its path as the first argument" >&2; exit 1; }
+if $PACKAGED_BROWSERS && [[ ! -x $REPO/foundry/anvil ]]; then
+  echo "The companion is missing its packaged Anvil executable." >&2
+  exit 1
+fi
 if [[ $MODE == setgid ]] && ! command -v setfacl >/dev/null; then
   echo "setfacl not found: install the acl package (setgid mode limits wallet to $HUMAN with an ACL)" >&2
   exit 1
@@ -187,7 +191,17 @@ else
   usermod -aG "$GROUP" "$HUMAN"
 fi
 
+if $PACKAGED_BROWSERS; then
+  install -D -o root -g root -m 0755 "$REPO/foundry/anvil" /usr/local/lib/ef-wallet/anvil
+  install -o root -g root -m 0644 "$HERE/ef-wallet-anvil.service" /etc/systemd/system/ef-wallet-anvil.service
+fi
 systemctl daemon-reload
+if $PACKAGED_BROWSERS; then
+  systemctl enable ef-wallet-anvil.service
+  if ! systemctl restart ef-wallet-anvil.service; then
+    echo "Local Anvil could not start. Check whether another app is using port 8545. Public testnets remain available." >&2
+  fi
+fi
 systemctl enable policy-engine.service
 # Only a packaged upgrade restarts a running engine; other reruns leave open approvals alone.
 if $PACKAGED_BROWSERS; then systemctl restart policy-engine.service; else systemctl start policy-engine.service; fi

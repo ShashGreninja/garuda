@@ -46,7 +46,7 @@ while True:
         sys.stderr.flush()
         say(f"hello mode {m['mode']} safety {m['config']['safety']} ready {m['ready'].get('type')}")
         out({"type": "hello", "re": m["id"], "version": 1, "documents": True, "web": False})
-    elif t in ("safety", "config"):
+    elif t in ("safety", "config", "clear", "detach"):
         out({"type": "ok", "re": m["id"]})
     elif t == "ping":
         ref = cfg[m["role"]][m["which"]]
