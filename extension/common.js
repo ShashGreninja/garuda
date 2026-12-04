@@ -208,4 +208,3 @@ const SECRET_HINTS = [
 function keepInHistory(text) {
     return typeof text === "string" && !SECRET_HINTS.some((re) => re.test(text));
 }
-

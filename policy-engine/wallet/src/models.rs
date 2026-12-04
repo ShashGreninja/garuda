@@ -151,6 +151,43 @@ pub fn tor_proxy() -> String {
 
 const TOR_DEFAULT: &str = "127.0.0.1:9050";
 
+/// Turns a config into zkAPI's (D230): each role keeps its backend, a remote role only the
+/// provider's name as `endpoint` (no URL or key), and inference goes through the wallet's
+/// socket. A local role still runs on Ollama (D227).
+pub fn zkapi_config(config: &mut Value, proxy_socket: Option<String>) {
+    config["remote"] = json!({});
+    if let Some(object) = config.as_object_mut() {
+        object.remove("proxy");
+    }
+    for role in ["pllm", "qllm"] {
+        let primary = &config[role]["primary"];
+        let mut p = json!({"backend": primary["backend"], "model": primary["model"]});
+        if primary["backend"] == "remote" {
+            p["endpoint"] = primary["endpoint"].clone();
+        }
+        config[role] = json!({"primary": p, "fallback": null, "on_fail": "off"});
+    }
+    config["inference"] = json!({"mode": "zkapi", "proxy_socket": proxy_socket});
+}
+
+/// Puts the engine's one Tor preference into a pipeline config (D231): a `proxy` while it
+/// is on, some remote endpoint exists and inference isn't zkAPI's, and none otherwise.
+pub fn configure_tor(config: &mut Value, enabled: bool) {
+    let has_remote = config["remote"].as_object().is_some_and(|endpoints| {
+        endpoints
+            .values()
+            .filter_map(|ep| ep["base_url"].as_str())
+            .any(|url| !engine_proto::loopback(url))
+    });
+    if let Some(config) = config.as_object_mut() {
+        if enabled && has_remote && config.get("inference").is_none_or(|v| v["mode"] != "zkapi") {
+            config.insert("proxy".into(), json!(tor_proxy()));
+        } else {
+            config.remove("proxy");
+        }
+    }
+}
+
 impl Default for Models {
     /// Before anything is saved: OpenRouter plans and Ollama reads untrusted content.
     fn default() -> Models {

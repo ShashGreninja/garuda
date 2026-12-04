@@ -76,13 +76,6 @@ impl App {
         let mut models = self.models.models.clone();
         models.tor = self.privacy().tor();
         let mut config = models.to_config(self.models.dir.as_deref(), safety, &payer);
-        if self.zkapi_mode.enabled() {
-            // Keep role backends, but leave the direct-provider credentials out of the child.
-            config["remote"] = json!({});
-            if let Some(object) = config.as_object_mut() {
-                object.remove("proxy");
-            }
-        }
         let proxy_socket = self
             .zkapi_proxy
             .as_ref()
@@ -96,10 +89,13 @@ impl App {
                         .into_owned()
                 })
             });
-        config["inference"] = json!({
-            "mode": if self.zkapi_mode.enabled() { "zkapi" } else { "normal" },
-            "proxy_socket": if self.zkapi_mode.enabled() { proxy_socket } else { None },
-        });
+        if self.zkapi_mode.enabled() {
+            // Keep role backends, but leave the direct-provider credentials out of the child.
+            crate::models::zkapi_config(&mut config, proxy_socket);
+        } else {
+            config["inference"] = json!({"mode": "normal", "proxy_socket": null});
+            crate::models::configure_tor(&mut config, self.privacy().tor());
+        }
         config
     }
 

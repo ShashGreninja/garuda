@@ -49,6 +49,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | FE-AGENT | External agents: the MCP server, the pipeline's `agent` message, the wallet's `--agent` socket | `pipeline/mcp/`, `pipeline/orchestrator/agent.py`, `wallet/src/agent.rs` |
 | IN-GARUDA-MAC | Garuda for macOS, the Go installer: detection, the installation map, the manifest, the install engine, the macOS setup, the terminal UI | `installer-mac/` |
 | OBS | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay), the pipeline's `OT` lines, and the allow-list shared with the collector and dashboards | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`, `observability/` |
+| IN-GARUDA | Garuda, the Go installer: detection, the installation map, the manifest, the terminal UI | `installer/` |
 
 Not tested, and not runtime: `frontend/ownrail/` (the website).
 
@@ -74,11 +75,13 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 | Tier | Command | Needs |
 |---|---|---|
-| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
+| Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js`; `(cd installer && go test ./...)` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
 | Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
 | Policy proofs | `cd policy-engine/verify && CVC5=<cvc5 1.3.1> cargo test` (its own workspace, D208) | `cvc5` 1.3.1 (`$CVC5` or on PATH); without it the proofs say so and pass, unless `TEST_REQUIRE_TOOLS=1`. CI's `policy-proofs` job downloads it |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
+| Go | `cd installer && go vet ./... && go test ./...` | Go (the version in `installer/go.mod`) |
+| Go, Garuda's real install | `installer/container-test.sh`: `TestContainerInstall` installs and uninstalls as root in Debian 13 and Fedora 44 containers (skipped by plain `go test`, which must not change the machine) | podman (or `ENGINE=docker`), network for apt and dnf |
 | Go (Garuda for macOS) | `cd installer-mac && go vet ./... && go test ./...` | Go (the version in `installer-mac/go.mod`) |
 | E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |

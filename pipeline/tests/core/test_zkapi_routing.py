@@ -1,6 +1,7 @@
 """End-to-end ModelGateway transport selection for the wallet-owned UDS proxy."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import socket
 import threading
@@ -234,9 +235,62 @@ def test_zkapi_proxy_failure_does_not_fall_back_to_provider_api(tmp_path):
     assert not _ProviderHandler.seen
 
 
+# regression: policy-engine D227
+@pytest.mark.integration
+def test_zkapi_mode_keeps_a_local_extractor_on_ollama(tmp_path, monkeypatch):
+    """zkAPI carries only remote inference: with a local extractor, only the planner goes
+    through the wallet's proxy, and the extractor's call never touches it."""
+    from langchain_core.messages import AIMessage
+    from pipeline.core import models
+
+    local_calls = []
+
+    class _Ollama:
+        def invoke(self, convo):
+            local_calls.append(convo)
+            return AIMessage('{"n":7}')
+
+    monkeypatch.setitem(models.KINDS, "local", lambda *_: _Ollama())
+    path = tmp_path / "zk.sock"
+    with _Provider() as provider, _UnixProvider(path) as proxy:
+        settings = dataclasses.replace(_zkapi_settings(path, provider.url),
+                                       qllm=RoleModels(ModelRef("local", "qwen3.5:4b")))
+        extractor = _invoke(settings, "qllm")
+        assert extractor.backend == "local" and len(local_calls) == 1 and not proxy.seen
+        planner = _invoke(settings, "pllm")
+    assert planner.backend == "zkapi" and len(proxy.seen) == 1
+    assert proxy.seen[0][1]["x-wallet-model-role"] == "pllm"
+    assert not _ProviderHandler.seen
+
+
 def test_wallet_uds_clients_are_closed_after_each_test():
     # A small hygiene guard: tests remove their entries so later tests don't retain socket clients.
     for key, client in list(_UDS_CLIENTS.items()):
         if key[0].startswith("/tmp/pytest-"):
             client.close()
             del _UDS_CLIENTS[key]
+
+
+def test_the_wallets_zkapi_config_keeps_each_roles_backend():
+    """The config the wallet sends in zkapi mode: a remote planner named only by its provider
+    (no URL or key anywhere) and a local extractor. It parses, the planner goes through zkAPI
+    and the extractor stays on Ollama.
+    regression: policy-engine D230"""
+    from pipeline.core.config import REMOTE_TIMEOUT
+    from pipeline.core.models import via_zkapi
+
+    settings = Settings.from_config({
+        "pllm": {"primary": {"backend": "remote", "model": "some/planner", "endpoint": "openrouter"},
+                 "fallback": None, "on_fail": "off"},
+        "qllm": {"primary": {"backend": "local", "model": "qwen3.5:4b"}, "fallback": None, "on_fail": "off"},
+        "remote": {},
+        "inference": {"mode": "zkapi", "proxy_socket": "/run/user/1000/wallet/zkapi-proxy.sock"},
+    })
+    assert via_zkapi(settings, settings.pllm.primary)
+    assert not via_zkapi(settings, settings.qllm.primary)
+    assert settings.timeout_for(settings.pllm.primary) == REMOTE_TIMEOUT
+    with pytest.raises(PipelineError):  # normal mode still needs the provider's entry
+        Settings.from_config({
+            "pllm": {"primary": {"backend": "remote", "model": "m", "endpoint": "openrouter"}},
+            "qllm": {"primary": {"backend": "local", "model": "qwen3.5:4b"}},
+        })

@@ -135,21 +135,13 @@ test("a connected engine without Chain Tor support gets no privacy writes", asyn
     assert.equal(c.sent.length, before);
 });
 
-async function hostPrivacy(c, requestType, reply) {
-    const request = c.sent.at(-1);
-    assert.equal(request.type, requestType);
-    c.onHost({ re: request.id, ...reply });
-    await nextTask();
-    return request;
-}
-
 test("privacy changes preserve routing when Chain Tor approval is declined", async () => {
     const saved = {};
     const c = worker(saved);
     await c.get("loaded");
     c.get('setState({ ready: {tor: true} })');
     const change = c.onView("panel", { t: "privacy_set", mode: "regular" });
-    await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: true } });
+    await nextTask();
     const request = c.sent.at(-1);
     assert.equal(request.action, "chain_tor");
     assert.equal(request.args.on, false);
@@ -163,32 +155,19 @@ test("privacy changes preserve routing when Chain Tor approval is declined", asy
     assert.equal(c.sent.some(m => m.type === "model_tor"), false);
 });
 
-test("a partial privacy change is saved for retry and Maximum routes chat to zkAPI", async () => {
-    const saved = {};
-    const c = worker(saved);
-    await c.get("loaded");
-    c.get('setState({ ready: {tor: false} })');
-    const change = c.onView("panel", { t: "privacy_set", mode: "maximum" });
-    await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
-    assert.equal(c.sent.at(-1).args.on, true);
-    await hostPrivacy(c, "action", { type: "done", ok: true });
-    assert.equal(c.sent.at(-1).on, true);
-    await hostPrivacy(c, "model_tor", { type: "model_settings", ok: false });
-    await change;
-    assert.equal(saved.extension_privacy.pending, "maximum");
-    assert.equal(c.get("state.privacy.blocked"), true);
+// regression: policy-engine D231
+test("an interrupted privacy change resumes with the engine's Tor preference", async () => {
+    const saved = { extension_privacy: { pending: "maximum" } };
     const reopened = worker(saved);
     await reopened.get("loaded");
     reopened.onHost({type: "ready", tor: true});
     await nextTask();
-    await hostPrivacy(reopened, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
     assert.equal(reopened.get("state.privacy.blocked"), true);
     reopened.onView("panel", { t: "user_text", text: "Hello" });
     assert.equal(reopened.sent.some(m => m.type === "user_text"), false);
     const retry = reopened.onView("panel", { t: "privacy_set", mode: "maximum" });
-    await hostPrivacy(reopened, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
-    await hostPrivacy(reopened, "model_tor", { type: "model_settings", ok: true, settings: { tor: true } });
     await retry;
+    assert.equal(reopened.sent.some(m => m.type === "model_get" || m.type === "model_tor"), false);
     assert.equal(saved.extension_privacy.mode, "maximum");
     assert.equal(saved.extension_privacy.pending, undefined);
     reopened.onView("panel", { t: "user_text", text: "Hello" });
@@ -201,11 +180,8 @@ test("applied Enhanced and Regular use the configured models even with a legacy 
         const c = worker(saved);
         await c.get("loaded");
         c.get(`setState({ ready: {tor: ${tor}} })`);
-        const change = c.onView("panel", { t: "privacy_set", mode });
-        await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: !tor } });
-        assert.equal(c.sent.at(-1).on, tor);
-        await hostPrivacy(c, "model_tor", { type: "model_settings", ok: true, settings: { tor } });
-        await change;
+        await c.onView("panel", { t: "privacy_set", mode });
+        assert.equal(c.sent.some(m => m.type === "model_tor"), false);
         assert.equal(saved.extension_privacy.mode, mode);
         c.onView("panel", { t: "zk_turn", text: "Hello" });
         assert.equal(c.sent.at(-1).type, "user_text");
