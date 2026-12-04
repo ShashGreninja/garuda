@@ -1472,3 +1472,8 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 
 - Edits to the Ask field start a sky-blue trace around its border. The trace continues as the user types and fades after a pause. Dialog fields and password prompts use their own focus styles.
 - Neutral card outlines fade from sky blue over 320 ms. Buttons ease to a blue hover fill over 180 ms and retain their text colour.
+
+### D220. Show document filtering beside the composer (`MVP-TUI-TUX`) (2026-12-04)
+
+- The TUI puts Document filtering directly below Privacy mode in Preferences. The Filtering button below Ask sits beside Keyboard shortcuts and shows the active mode. Clicking it or typing `/filter` opens the setting. Adding `regular`, `enhanced` or `maximum` applies a mode and saves it in the wallet's private config.
+- Both front ends label the existing `easy`, `medium` and `hard` levels Regular, Enhanced and Maximum. Enhanced is the default. The TUI sends the existing `safety` message to a running child, and passes the saved value when it starts a new child.

@@ -63,6 +63,61 @@ impl Privacy {
     }
 }
 
+pub(crate) const DOCUMENT_FILTERING_FILE: &str = "document-filtering.json";
+pub(crate) const DOCUMENT_FILTERING_ROW: usize = 1;
+const ASSISTANT_READS_ROW: usize = 2;
+const PLANNER_ROW: usize = 3;
+const EXTRACTOR_ROW: usize = 4;
+const PAYMENT_PREFERENCES_ROW: usize = 5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DocumentFiltering {
+    Regular,
+    #[default]
+    Enhanced,
+    Maximum,
+}
+
+impl DocumentFiltering {
+    const ALL: [Self; 3] = [Self::Regular, Self::Enhanced, Self::Maximum];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Regular => "Regular",
+            Self::Enhanced => "Enhanced",
+            Self::Maximum => "Maximum",
+        }
+    }
+
+    pub(crate) fn level(self) -> &'static str {
+        match self {
+            Self::Regular => "easy",
+            Self::Enhanced => "medium",
+            Self::Maximum => "hard",
+        }
+    }
+
+    pub(crate) fn from_level(level: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.level() == level)
+    }
+
+    pub(crate) fn from_label(label: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.label().eq_ignore_ascii_case(label))
+    }
+
+    fn help(self) -> &'static str {
+        match self {
+            Self::Regular => {
+                "Reports suspicious content without asking. Blocks on strong warning signs."
+            }
+            Self::Enhanced => "May ask before using the remaining content.",
+            Self::Maximum => "Blocks suspicious content at a lower threshold.",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
@@ -159,11 +214,42 @@ const PAYMENT_OPTIONS: [&[(&str, &str)]; PAYMENT.len()] = [
 
 impl App {
     pub fn open_prefs(&mut self, row: usize) {
+        self.popup_scroll.set(None);
         self.prefs = Some(Prefs {
-            row: row.min(4),
+            row: row.min(PAYMENT_PREFERENCES_ROW),
             ..Prefs::default()
         });
         self.refresh();
+    }
+
+    pub(crate) fn document_filtering(&self) -> DocumentFiltering {
+        self.config["safety"]
+            .as_str()
+            .and_then(DocumentFiltering::from_level)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn change_document_filtering(&mut self, mode: DocumentFiltering) {
+        if self.thinking {
+            return self.flash("Finish the current request before changing filtering.");
+        }
+        let level = serde_json::json!(mode.level());
+        if let Some(dir) = self.models.dir.as_deref()
+            && let Err(error) =
+                crate::zkapi::write_private_json(dir, DOCUMENT_FILTERING_FILE, &level)
+        {
+            return self.flash(format!("Could not save filtering. {error}"));
+        }
+        self.config["safety"] = level;
+        if self.pipe.is_some() {
+            let id = self.id();
+            self.pipe_send(serde_json::json!({"type": "safety", "id": id, "level": mode.level()}));
+        }
+        self.flash(if self.models.dir.is_some() {
+            format!("Filtering set to {}.", mode.label())
+        } else {
+            format!("Filtering set to {} for this session.", mode.label())
+        });
     }
 
     pub(crate) fn privacy(&self) -> Privacy {
@@ -199,11 +285,7 @@ impl App {
     }
 
     fn overview_len(&self) -> usize {
-        if self.privacy() == Privacy::Maximum {
-            6
-        } else {
-            5
-        }
+        PAYMENT_PREFERENCES_ROW + 1 + usize::from(self.privacy() == Privacy::Maximum)
     }
 
     fn pref_choices(&self, page: Page, row: usize) -> Vec<&'static str> {
@@ -213,8 +295,11 @@ impl App {
                 .map(|(value, _)| *value)
                 .collect(),
             (Page::Overview, 0) => Privacy::ALL.iter().map(|p| p.label()).collect(),
-            (Page::Overview, 1) => vec!["On", "Off"],
-            (Page::Overview, 2 | 3) => vec!["Local", "Remote"],
+            (Page::Overview, DOCUMENT_FILTERING_ROW) => {
+                DocumentFiltering::ALL.iter().map(|m| m.label()).collect()
+            }
+            (Page::Overview, ASSISTANT_READS_ROW) => vec!["On", "Off"],
+            (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW) => vec!["Local", "Remote"],
             _ => Vec::new(),
         }
     }
@@ -222,10 +307,13 @@ impl App {
     fn overview_value(&self, row: usize) -> &str {
         match row {
             0 => self.privacy().label(),
-            1 if self.assistant_reads => "On",
-            1 => "Off",
-            2 | 3 if self.model_role(row - 2).is_remote() => "Remote",
-            2 | 3 => "Local",
+            DOCUMENT_FILTERING_ROW => self.document_filtering().label(),
+            ASSISTANT_READS_ROW if self.assistant_reads => "On",
+            ASSISTANT_READS_ROW => "Off",
+            PLANNER_ROW | EXTRACTOR_ROW if self.model_role(row - PLANNER_ROW).is_remote() => {
+                "Remote"
+            }
+            PLANNER_ROW | EXTRACTOR_ROW => "Local",
             _ => "",
         }
     }
@@ -275,7 +363,7 @@ impl App {
                 let provider = models::provider(value).filter(|_| name.ends_with("provider"));
                 let remote = provider
                     .map_or_else(|| self.model_role(role).is_remote(), |p| p.name != "ollama");
-                self.open_prefs(role + 2);
+                self.open_prefs(PLANNER_ROW + role);
                 self.open_model(role, remote);
                 if let Some(model) = self.prefs.as_mut().and_then(|p| p.model.as_mut()) {
                     if let Some(provider) = provider
@@ -371,7 +459,7 @@ impl App {
             }
             KeyCode::Esc if page == Page::Payments => {
                 p.page = Page::Overview;
-                p.row = 4;
+                p.row = PAYMENT_PREFERENCES_ROW;
                 p.staged = None;
             }
             KeyCode::Esc => self.prefs = None,
@@ -412,22 +500,26 @@ impl App {
                             self.request_privacy(mode);
                         }
                     }
-                    (Page::Overview, 1, v) => {
+                    (Page::Overview, DOCUMENT_FILTERING_ROW, Some(v)) => {
+                        if let Some(mode) = DocumentFiltering::from_label(&v) {
+                            self.change_document_filtering(mode);
+                        }
+                    }
+                    (Page::Overview, ASSISTANT_READS_ROW, v) => {
                         self.change_assistant_reads(v.map_or(!self.assistant_reads, |v| v == "On"))
                     }
-                    (Page::Overview, 2 | 3, v) => {
-                        let remote = v.map_or_else(
-                            || self.model_role(row - 2).is_remote(),
-                            |v| v == "Remote",
-                        );
-                        self.open_model(row - 2, remote);
+                    (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW, v) => {
+                        let role = row - PLANNER_ROW;
+                        let remote =
+                            v.map_or_else(|| self.model_role(role).is_remote(), |v| v == "Remote");
+                        self.open_model(role, remote);
                     }
-                    (Page::Overview, 4, _) => {
+                    (Page::Overview, PAYMENT_PREFERENCES_ROW, _) => {
                         p.page = Page::Payments;
                         p.row = 0;
                         self.refresh();
                     }
-                    (Page::Overview, 5, _) => {
+                    (Page::Overview, _, _) if row > PAYMENT_PREFERENCES_ROW => {
                         self.prefs = None;
                         self.zk_open();
                     }
@@ -701,14 +793,21 @@ impl App {
                         .unwrap_or(self.privacy());
                     match row {
                         0 => ("Privacy mode", value, privacy.help()),
-                        1 => (
+                        DOCUMENT_FILTERING_ROW => (
+                            "Document filtering",
+                            value,
+                            DocumentFiltering::from_label(value)
+                                .unwrap_or_default()
+                                .help(),
+                        ),
+                        ASSISTANT_READS_ROW => (
                             "Let the assistant read wallet data",
                             value,
                             "Allows balances, spending caps, and payment history.",
                         ),
-                        2 => ("Planner", value, "Interprets your requests."),
-                        3 => ("Extractor", value, "Reads attached files and data."),
-                        4 => ("Payment preferences", "Open ›", ""),
+                        PLANNER_ROW => ("Planner", value, "Interprets your requests."),
+                        EXTRACTOR_ROW => ("Extractor", value, "Reads attached files and data."),
+                        PAYMENT_PREFERENCES_ROW => ("Payment preferences", "Open ›", ""),
                         _ => (
                             "zkAPI setup and status",
                             if self.zkapi_server.is_some() {
@@ -793,7 +892,7 @@ impl App {
         }
         lines.pop();
         let action = match (p.page, p.row, &p.staged) {
-            (Page::Overview, 2 | 3, _) => Some("Configure model"),
+            (Page::Overview, PLANNER_ROW | EXTRACTOR_ROW, _) => Some("Configure model"),
             (_, _, Some(_)) => Some("Apply selection"),
             _ => None,
         };
@@ -1063,6 +1162,80 @@ mod tests {
         assert!(app.prefs_key(KeyEvent::from(key)));
     }
 
+    #[test]
+    fn document_filtering_button_commands_and_saved_preference_agree() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, _, dir) = app("document-filtering");
+        let mut terminal = Terminal::new(TestBackend::new(48, 26)).unwrap();
+        let check_footer = |app: &App, terminal: &mut Terminal<TestBackend>, label, shortcuts| {
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let hits = app.hits.borrow();
+            let target = |click| hits.targets.iter().find(|(_, c)| *c == click).unwrap().0;
+            let filtering = target(Click::DocumentFiltering);
+            let help = target(Click::Help);
+            assert_eq!(filtering.y, hits.input.bottom());
+            assert_eq!(filtering.y, help.y);
+            assert!(filtering.right() < help.x);
+            let buf = terminal.backend().buffer();
+            assert!(crate::find_text(buf, filtering, label).is_some());
+            assert!(crate::find_text(buf, help, shortcuts).is_some());
+            filtering
+        };
+        let mut narrow = Terminal::new(TestBackend::new(36, 26)).unwrap();
+        check_footer(&app, &mut narrow, "Filtering · Enhanced", "Keys");
+        let status = check_footer(
+            &app,
+            &mut terminal,
+            "Filtering · Enhanced",
+            "Keyboard shortcuts",
+        );
+        app.click(status.x, status.y);
+        assert_eq!(app.prefs.as_ref().unwrap().row, DOCUMENT_FILTERING_ROW);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let y = |label| crate::find_text(buf, buf.area, label).unwrap().y;
+        assert!(y("Privacy mode") < y("Document filtering"));
+        assert!(y("Document filtering") < y("Let the assistant read wallet data"));
+        press(&mut app, KeyCode::Right);
+        assert_eq!(app.document_filtering(), DocumentFiltering::Enhanced);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.pipeline_config()["safety"], "hard");
+        press(&mut app, KeyCode::Esc);
+
+        for (command, level) in [
+            ("/filter regular", "easy"),
+            ("/filter ENHANCED", "medium"),
+            ("/filter maximum", "hard"),
+            ("/filter high", "hard"),
+        ] {
+            for c in command.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+            app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+            assert_eq!(app.pipeline_config()["safety"], level);
+        }
+        check_footer(
+            &app,
+            &mut terminal,
+            "Filtering · Maximum",
+            "Keyboard shortcuts",
+        );
+        for c in "/filter".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+        }
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(app.prefs.as_ref().unwrap().row, DOCUMENT_FILTERING_ROW);
+
+        let (wallet, _engine) = UnixStream::pair().unwrap();
+        let (tx, _) = std::sync::mpsc::channel();
+        let mut reopened = App::new(wallet, tx, None);
+        reopened.models_start(Some(dir.clone()));
+        assert_eq!(reopened.document_filtering(), DocumentFiltering::Maximum);
+        assert_eq!(reopened.pipeline_config()["safety"], "hard");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     // regression: policy-engine D217
     #[test]
     fn preferences_actions_keep_a_margin_even_when_the_body_scrolls() {
@@ -1078,7 +1251,7 @@ mod tests {
             terminal.draw(|f| app.draw(f)).unwrap();
             let hits = app.hits.borrow();
             let target = |click| hits.targets.iter().find(|(_, c)| *c == click).unwrap().0;
-            let payments = target(Click::Pref(4));
+            let payments = target(Click::Pref(PAYMENT_PREFERENCES_ROW));
             let apply = target(Click::Key(KeyCode::Enter));
             assert_eq!(payments.x, apply.x);
             assert_eq!(payments.y + 2, apply.y);
@@ -1126,7 +1299,7 @@ mod tests {
     #[test]
     fn remote_wizard_masks_and_saves_only_on_confirmation() {
         let (mut app, _, dir) = app("remote");
-        app.open_prefs(2);
+        app.open_prefs(PLANNER_ROW);
         assert!(app.prefs.as_ref().unwrap().model.is_none());
         for key in [KeyCode::Enter, KeyCode::Enter, KeyCode::Enter] {
             press(&mut app, key);
@@ -1176,7 +1349,7 @@ mod tests {
     fn local_setup_can_select_a_discovered_model_independently() {
         let (mut app, _, dir) = app("local");
         let planner = app.models.models.planner.clone();
-        app.open_prefs(3);
+        app.open_prefs(EXTRACTOR_ROW);
         press(&mut app, KeyCode::Enter);
         let id = app
             .prefs

@@ -716,12 +716,14 @@ function openSettings(body, showHelp) {
         try { await savePrefs(); toastMsg("Fallback saved for the next pipeline session."); }
         catch { extensionPrefs.fallbackModel = previous; toastMsg("Could not save fallback model."); }
     }));
-    const safety = setupSelect("Document safety", [["easy","Easy"],["medium","Medium"],["hard","Hard"]], extensionPrefs.safety || "medium");
+    const safety = setupSelect("Document filtering", [
+        ["easy", "Regular"], ["medium", "Enhanced"], ["hard", "Maximum"],
+    ], extensionPrefs.safety || "medium");
     safety.select.onchange = async () => {
         const previous = extensionPrefs.safety || "medium";
         extensionPrefs.safety = safety.select.value;
         try { await savePrefs(); }
-        catch { extensionPrefs.safety = safety.select.value = previous; toastMsg("Could not save document safety."); }
+        catch { extensionPrefs.safety = safety.select.value = previous; toastMsg("Could not save document filtering."); }
     };
     const safetySection = disclosure("Safety", safety.wrap, el("div", "note", "Changing level starts a new pipeline session on your next message. Reattach documents you want to use."), flag);
 

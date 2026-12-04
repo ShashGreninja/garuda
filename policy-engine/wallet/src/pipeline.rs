@@ -353,8 +353,8 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("Ctrl+D or detach", "forget the attached files"),
             (
-                "safety easy|medium|hard",
-                "how strict the document checks are",
+                "filter [regular|enhanced|maximum]",
+                "view or change filtering for files, pasted text and web pages",
             ),
         ],
     ),
@@ -1001,6 +1001,11 @@ pub const SLASH: &[(&str, &str, &str)] = &[
     ("/remove", "", "remove a payee or tag"),
     ("/attach", "", "attach a file to the next payment"),
     ("/detach", "", "drop attached files"),
+    (
+        "/filter",
+        "",
+        "document filtering: /filter regular, /filter enhanced or /filter maximum",
+    ),
     ("/panel", "", "show or hide the side panel"),
     ("/use", "", "choose the paying wallet: /use wallet travel"),
     (
@@ -1539,7 +1544,7 @@ mod tests {
         for (_, _, cmds) in TOPICS {
             for (c, _) in cmds.iter() {
                 if c.starts_with(['…', 'C'])
-                    || ["use ", "prefs", "safety", "onboard"]
+                    || ["use ", "prefs", "filter", "onboard"]
                         .iter()
                         .any(|p| c.starts_with(p))
                 {
