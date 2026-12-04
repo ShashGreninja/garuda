@@ -23,7 +23,7 @@
      "packages": {"deb": "tesseract-ocr tesseract-ocr-eng", "rpm": "tesseract tesseract-langpack-eng"}, "size_mb": 40},
     {"id": "tor", "name": "Tor, for chain traffic and remote models", "version": "distro", "source": "your distribution's packages",
      "packages": {"deb": "tor", "rpm": "tor"}, "size_mb": 10},
-    {"id": "curl", "name": "HTTPS downloads for Codex setup", "version": "distro", "source": "your distribution's packages",
+    {"id": "curl", "name": "HTTPS downloads for coding agent setup", "version": "distro", "source": "your distribution's packages",
      "packages": {"deb": "curl ca-certificates", "rpm": "wget ca-certificates"}, "size_mb": 2},
     {"id": "browser-libs", "name": "Libraries for the headless browser", "version": "distro", "source": "your distribution's packages",
      "packages": {"deb": "libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libxcb1 libxkbcommon0 libasound2t64|libasound2", "rpm": "glib2 nspr nss atk at-spi2-atk at-spi2-core libX11 libXcomposite libXdamage libXext libXfixes libXrandr mesa-libgbm libxcb libxkbcommon alsa-lib"}, "size_mb": 60, "when": {"browser": "install"}},

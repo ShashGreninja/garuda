@@ -6,7 +6,7 @@ argument-hint: <your request, e.g. pay 0.01 eth to rahul>
 
 # garuda: run a request in the user's wallet
 
-Use the request after the skill mention, such as `$garuda check my wallet balance` in Codex or `/garuda check my wallet balance` in Claude Code. If the user names Garuda in ordinary prose, use their wallet request as written. Ask what they want the wallet to do if they invoked the skill without a request.
+Use the request after the skill mention, such as `$garuda check my wallet balance` in Codex or `/garuda check my wallet balance` in Claude Code, Antigravity, and a configured Gemini CLI. If the user names Garuda in ordinary prose, use their wallet request as written. Ask what they want the wallet to do if they invoked the skill without a request.
 
 You write a script for the request and hand it to the user's running wallet through the `ef-wallet` MCP server. The wallet checks the script against the user's words, and the user approves every payment in the wallet with their own password. You never see balances, passwords or keys.
 

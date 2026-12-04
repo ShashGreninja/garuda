@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 407 | 166 | — | — | 79 | 12 | 573 |
+| python | 412 | 166 | — | — | 79 | 12 | 578 |
 | rust | 516 | 24 | 2 | — | 100 | 7 | 542 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 55 | — | — | — | 6 | — | 55 |
-| **all** | 1095 | 191 | 2 | — | 205 | 19 | 1288 |
+| **all** | 1100 | 191 | 2 | — | 205 | 19 | 1293 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 55 | — | — | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 2 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 38 | 1 | — | — | 11 | — |
+| [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1528,9 +1528,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestModelSettings | `installer/plan_test.go:80` | unit | policy-engine D194 | go |  |
 | test_connect_reconnect_and_remove_preserve_settings | `installer/test_connect_agent.py:14` | unit |  |  | 4 cases |
 | test_existing_invalid_or_custom_config_is_preserved | `installer/test_connect_agent.py:48` | unit |  |  | 4 cases |
-| test_existing_codex_binary_skips_the_download | `installer/test_connect_agent.py:69` | unit |  |  |  |
-| test_missing_codex_is_installed_in_the_wallet_owner_home | `installer/test_connect_agent.py:79` | unit |  |  |  |
-| test_installer_updates_only_recognized_older_bundled_skills | `installer/test_connect_agent.py:101` | unit |  |  |  |
+| test_existing_client_skips_the_download | `installer/test_connect_agent.py:69` | unit |  |  | 4 cases |
+| test_missing_codex_is_installed_in_the_wallet_owner_home | `installer/test_connect_agent.py:80` | unit |  |  |  |
+| test_installer_updates_only_recognized_older_bundled_skills | `installer/test_connect_agent.py:102` | unit |  |  |  |
+| test_gemini_command_is_discoverable_and_disconnect_removes_it | `installer/test_connect_agent.py:117` | unit |  |  |  |
+| test_gemini_existing_command_is_preserved | `installer/test_connect_agent.py:127` | unit |  |  |  |
+| test_higher_priority_skill_keeps_other_clients_but_rejects_custom_shadow | `installer/test_connect_agent.py:137` | unit |  |  | 2 cases |
+| test_windows_registration_targets_the_selected_wsl_distribution | `installer/test_connect_agent.py:156` | unit |  |  | 3 cases |
+| test_windows_profile_uses_inherited_permissions | `installer/test_connect_agent.py:171` | unit |  |  |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
 | TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D236 | go |  |

@@ -194,7 +194,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Fatalf("connected %t: %v", connected, err)
 	}
 	for _, agent := range harnesses {
-		want := fmt.Sprintf("%d /home/alice -I %s %s --wallet=savings", auid, agentSetup, agent.id)
+		want := fmt.Sprintf("%d /home/alice -I %s %s --wallet=savings --no-instructions --install-client", auid, agentSetup, agent.id)
 		if !strings.Contains(agentOutput.String(), want) {
 			t.Errorf("agent setup output:\n%s\nwant %s", agentOutput.String(), want)
 		}

@@ -32,7 +32,10 @@ $skill = Join-Path $env:USERPROFILE '.agents/skills/garuda/SKILL.md'
 $skillHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 if (Test-Path -LiteralPath $skill) {
     $installedHash = (Get-FileHash -LiteralPath $skill -Algorithm SHA256).Hash
-    if ($installedHash -ne $skillHash -and $installedHash -ne '9BE90849323E0F6E484E741257AAC4B8986468C1C9E2DFEBA82A22BC1B47EE4A') {
+    $knownHashes = @($skillHash,
+        '9BE90849323E0F6E484E741257AAC4B8986468C1C9E2DFEBA82A22BC1B47EE4A',
+        '237196E309E1A279960D91486A854DD2AA89311216A9813E80191BCE775CB0FC')
+    if ($installedHash -notin $knownHashes) {
         throw 'The Windows Garuda skill has local edits. Resolve the conflict before replacing it.'
     }
 }

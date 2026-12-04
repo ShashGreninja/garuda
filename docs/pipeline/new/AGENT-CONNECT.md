@@ -9,34 +9,37 @@ Garuda for Linux offers agent setup after the policy password, wallet registrati
 | Antigravity | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/garuda/` |
 | Gemini CLI | `~/.gemini/settings.json` | `~/.gemini/skills/garuda/` |
 
-Garuda runs the config helper as the wallet owner. Selecting Codex also installs the Linux Codex CLI with OpenAI's standalone installer if it is missing. Codex sign-in happens when the user opens the CLI. Garuda keeps other MCP servers and settings and backs up an existing config before changing it. If a client's settings are invalid or its `ef-wallet` entry or skill conflicts, Garuda reports a retry command and continues with the other selections. Claude Code and the Google agents use JSON. Codex uses a marked TOML block so its other settings and comments stay intact.
+Garuda installs missing Linux clients as the wallet owner. It uses the published installers for Claude Code, Codex and Antigravity. For Gemini CLI it installs the official npm package with a Node.js runtime used by its launcher. Sign in when you open the client. Garuda keeps other MCP servers and settings, backs up existing config, and reports conflicts with a retry command. The other selections continue if one setup fails.
 
 ## Verify a connection
 
 1. Run `wallet --agent` as the wallet owner in a separate terminal. Complete any wallet onboarding prompts and keep this terminal open for agent requests and approvals.
-2. Install the selected agent if needed, then open or restart it and sign in. Run the client as the wallet owner on the same Linux system. With WSL, start the client inside the same distro so it can reach the Linux launcher and socket.
+2. Open or restart the client as the wallet owner and sign in. Open a project you trust and accept its workspace trust prompt if asked. For Gemini CLI, use a supported API key or eligible organization. Individual Gemini Code Assist sign-in moved to Antigravity. [Google's account deprecation notice](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)
 3. Look for `ef-wallet` using the check for your client.
 
-   | Agent | Check | Installation guide |
+   | Agent | Check connection and discovery | First request |
    |---|---|---|
-   | Claude Code | `claude mcp list` | [Claude Code quickstart](https://code.claude.com/docs/en/quickstart) |
-   | Codex | `codex mcp list` | [Codex CLI](https://developers.openai.com/codex/cli) |
-   | Antigravity | **MCP Servers** in the app, or `/mcp` in the CLI | [Antigravity CLI setup](https://antigravity.google/docs/cli/tutorial) |
-   | Gemini CLI | `gemini mcp list`, or `/mcp` in a Gemini session | [Gemini CLI installation](https://geminicli.com/docs/get-started/installation/) |
+   | Claude Code | `claude mcp list` and the `/skills` picker | `/garuda check my wallet balance` |
+   | Codex | `codex mcp list` and the `$` skill picker | Select **garuda**, then type `check my wallet balance` |
+   | Antigravity | `agy mcp list` and `/skills` in the CLI, or **MCP Servers** and **Customizations** in the app. Run `/skills reload` in an open CLI conversation. | `/garuda check my wallet balance` |
+   | Gemini CLI | `gemini mcp list` and `gemini skills list`. In an open session, use `/commands reload` and `/skills reload`. From a project you trust, `gemini trust` can enable the command and MCP access if both are suppressed. | `/garuda check my wallet balance` |
 
-4. In Codex, type `$` to open the mention picker, select **garuda**, then add `check my wallet balance`. You can also ask the client to `Use Garuda to check my wallet balance`. Allow the agent when the wallet asks. The balance appears in the wallet.
+4. Allow the agent when the wallet asks. The agent submits the request through MCP, and the balance appears in the wallet.
 
 The MCP server can also open the wallet in its own terminal when a desktop terminal is available. See [MCP](MCP.md) and the [agent socket protocol](../../AGENT-INBOX.md).
 
-## Use the Windows desktop app with Garuda in WSL
+## Use a Windows-native client with Garuda in WSL
 
-Select Codex during the WSL install. From Windows PowerShell, run the bundle's desktop setup script with the WSL distro name:
+Select the client during the WSL install. For a native Windows client, install it on Windows, then run the bundle's connector from Windows PowerShell with the name of your WSL distro:
 
 ```powershell
 .\Connect-CodexDesktop.ps1 -Distribution Garuda-Verify
+
+# Choose claude, antigravity, or gemini for other Windows clients
+.\Connect-AgentWindows.ps1 -Agent antigravity -Distribution Garuda-Verify
 ```
 
-The script registers a Windows Codex MCP entry that launches `wallet-mcp` inside the selected distro, and copies the Garuda skill to the Windows user's skill directory. Open a new **local Codex** chat in the desktop app and select **garuda** from the `$` picker. Keep `wallet --agent` open in the WSL distro for approvals and results.
+The connectors write the Windows client settings and launch `wallet-mcp` inside the selected distro as the Linux wallet owner. Use a local client session and keep `wallet --agent` open in WSL for approvals and results. `Connect-AgentWindows.ps1 -Remove` disconnects the specified Windows client.
 
 ## Connect later or disconnect
 

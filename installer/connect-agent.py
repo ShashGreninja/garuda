@@ -5,11 +5,14 @@ import fcntl
 import hashlib
 import json
 import os
+import platform
+import pwd
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
@@ -24,37 +27,99 @@ TARGETS = {
     "antigravity": (".gemini/config/mcp_config.json", ".gemini/config/skills"),
     "gemini": (".gemini/settings.json", ".gemini/skills"),
 }
+SKILL_OVERRIDES = {
+    "antigravity": (".gemini/antigravity-cli/skills", ".gemini/skills"),
+    "gemini": (".agents/skills",),
+}
 BEGIN = "# Garuda ef-wallet begin\n"
 END = "# Garuda ef-wallet end\n"
 LEGACY_SKILL_HASHES = {
     "9be90849323e0f6e484e741257aac4b8986468c1c9e2dfeba82a22bc1b47ee4a",
+    "237196e309e1a279960d91486a854dd2aa89311216a9813e80191bce775cb0fc",
 }
+BINARIES = {"claude": "claude", "codex": "codex", "antigravity": "agy", "gemini": "gemini"}
+VENDOR_INSTALLERS = {
+    "claude": ("https://claude.ai/install.sh", "/bin/bash"),
+    "codex": ("https://chatgpt.com/codex/install.sh", "/bin/sh"),
+    "antigravity": ("https://antigravity.google/cli/install.sh", "/bin/bash"),
+}
+GEMINI_COMMAND = b"""description = "Send a request to your Garuda wallet"
+prompt = "Activate the garuda skill and use ef-wallet to handle this wallet request: {{args}}"
+"""
 
 
-def ensure_codex(home):
-    path = f"{home / '.local/bin'}{os.pathsep}{os.environ.get('PATH', '')}"
-    binary = shutil.which("codex", path=path)
+def download(url, target):
+    if curl := shutil.which("curl"):
+        command = [curl, "-fsSL", "--max-time", "120", "-o", str(target), url]
+    elif wget := shutil.which("wget"):
+        command = [wget, "-q", "-T", "120", "-t", "1", "-O", str(target), url]
+    else:
+        raise ValueError("install curl or wget before installing the coding client")
+    subprocess.run(command, stdin=subprocess.DEVNULL, check=True)
+
+
+def install_gemini(home, path):
+    # Keep Gemini's runtime local to its launcher so existing Node projects keep their runtime.
+    arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine())
+    if not arch:
+        raise ValueError("install Gemini CLI and a supported Node.js runtime for this architecture")
+    base = "https://nodejs.org/dist/latest-v24.x"
+    data = home / ".local/share/garuda/gemini"
+    data.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="node-", dir=data) as directory:
+        work = Path(directory)
+        checksums = work / "SHASUMS256.txt"
+        download(f"{base}/SHASUMS256.txt", checksums)
+        digest, filename = next(
+            (line.split() for line in checksums.read_text().splitlines()
+             if line.endswith(f"-linux-{arch}.tar.xz")), ("", "")
+        )
+        if not filename or Path(filename).name != filename:
+            raise ValueError("Node.js did not publish a checksum for this architecture")
+        runtime = data / filename.removesuffix(".tar.xz")
+        if not (runtime / "bin/npm").is_file():
+            archive = work / filename
+            download(f"{base}/{filename}", archive)
+            with archive.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise ValueError("Node.js archive does not match its published checksum")
+            with tarfile.open(archive) as tar:
+                tar.extractall(work, filter="data")
+            (work / runtime.name).rename(runtime)
+        env = dict(os.environ, PATH=f"{runtime / 'bin'}{os.pathsep}{path}")
+        subprocess.run(
+            [str(runtime / "bin/npm"), "install", "--global", "--prefix", str(data),
+             "--no-audit", "--no-fund", "@google/gemini-cli"],
+            env=env, stdin=subprocess.DEVNULL, check=True,
+        )
+    launcher = home / ".local/bin/gemini"
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    with launcher.open("x") as handle:
+        handle.write(f"#!/bin/sh\nPATH={shlex.quote(str(runtime / 'bin'))}:$PATH\n"
+                     f'export PATH\nexec {shlex.quote(str(data / "bin/gemini"))} "$@"\n')
+        os.fchmod(handle.fileno(), 0o755)
+
+
+def ensure_client(home, agent):
+    path = os.pathsep.join([str(home / ".local/bin"), os.environ.get("PATH", "")])
+    name = BINARIES[agent]
+    binary = shutil.which(name, path=path)
     if binary:
         return Path(binary)
 
-    print("Installing Codex CLI for the wallet owner.", flush=True)
-    with tempfile.TemporaryDirectory(prefix="garuda-codex-") as directory:
-        installer = Path(directory) / "install.sh"
-        url = "https://chatgpt.com/codex/install.sh"
-        if curl := shutil.which("curl"):
-            download = [curl, "-fsSL", "--max-time", "30", "-o", str(installer), url]
-        elif wget := shutil.which("wget"):
-            download = [wget, "-q", "-T", "30", "-t", "1", "-O", str(installer), url]
-        else:
-            raise ValueError("install curl or wget before installing the Codex CLI")
-        subprocess.run(download, stdin=subprocess.DEVNULL, check=True)
-        subprocess.run(
-            ["/bin/sh", str(installer)], stdin=subprocess.DEVNULL,
-            start_new_session=True, check=True,
-        )
-    binary = shutil.which("codex", path=path)
+    print(f"Installing {name} for the wallet owner.", flush=True)
+    if agent == "gemini":
+        install_gemini(home, path)
+    else:
+        url, shell = VENDOR_INSTALLERS[agent]
+        with tempfile.TemporaryDirectory(prefix="garuda-agent-") as directory:
+            installer = Path(directory) / "install.sh"
+            download(url, installer)
+            subprocess.run([shell, str(installer)], stdin=subprocess.DEVNULL,
+                           start_new_session=True, check=True)
+    binary = shutil.which(name, path=path)
     if not binary:
-        raise ValueError("the Codex installer did not put codex on the path")
+        raise ValueError(f"the installer did not put {name} on the path")
     return Path(binary)
 
 
@@ -64,7 +129,7 @@ def read(path):
     return path.read_bytes() if path.exists() else None
 
 
-def save(path, before, after, *, backup=False):
+def save(path, before, after, *, backup=False, windows=False):
     if before == after:
         return False
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -85,7 +150,9 @@ def save(path, before, after, *, backup=False):
             try:
                 dest.write(after)
                 dest.flush()
-                os.fchmod(dest.fileno(), mode)
+                # Windows profile files inherit NTFS permissions from their directory.
+                if not windows:
+                    os.fchmod(dest.fileno(), mode)
                 staged.replace(path)
             finally:
                 staged.unlink(missing_ok=True)
@@ -101,23 +168,32 @@ def unique_object(pairs):
     return result
 
 
-def json_settings(raw, agent, wallet, remove):
+def json_settings(raw, agent, wallet, remove, distro=None):
     config = json.loads(raw, object_pairs_hook=unique_object) if raw is not None else {}
     if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
         raise ValueError("expected an object for settings and for mcpServers")
     servers = config.get("mcpServers", {})
-    entry = {"command": LAUNCHER, "env": {WALLETS: wallet}}
-    if agent == "claude":
-        entry["type"] = "stdio"
+    def entry_for(wallet_name):
+        result = {"command": LAUNCHER, "env": {WALLETS: wallet_name}}
+        if distro:
+            owner = pwd.getpwuid(os.getuid())
+            result = {
+                "command": "wsl.exe",
+                "args": ["-d", distro, "-u", owner.pw_name, "--cd", owner.pw_dir, "--exec", LAUNCHER],
+                "env": {WALLETS: wallet_name, "WSLENV": WALLETS},
+            }
+        if agent == "claude":
+            result["type"] = "stdio"
+        return result
+
+    entry = entry_for(wallet)
 
     if SERVER in servers:
         previous = servers[SERVER]
         old_wallet = previous.get("env", {}).get(WALLETS) if (
             isinstance(previous, dict) and isinstance(previous.get("env"), dict)
         ) else None
-        if not isinstance(old_wallet, str) or previous != {
-            **entry, "env": {WALLETS: old_wallet}
-        }:
+        if not isinstance(old_wallet, str) or previous != entry_for(old_wallet):
             raise ValueError("ef-wallet already has a different configuration")
         if remove:
             del servers[SERVER]
@@ -189,14 +265,14 @@ def codex_block(wallet):
     )
 
 
-def configure(home, agent, wallet, remove):
+def configure(home, agent, wallet, remove, distro=None):
     config_name, skill_dir = TARGETS[agent]
     config = home / config_name
     skill = home / skill_dir / "garuda" / "SKILL.md"
     bundled = (APP / "agent-skill/garuda/SKILL.md").read_bytes()
 
     # Serialize installer invocations for this account. The agent can still edit its own files.
-    lock_dir = home / ".cache/garuda"
+    lock_dir = (Path.home() if distro else home) / ".cache/garuda"
     lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (lock_dir / "agent-config.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -208,19 +284,39 @@ def configure(home, agent, wallet, remove):
         if agent == "codex":
             after = codex_settings(before, wallet, remove)
         else:
-            after = json_settings(before, agent, wallet, remove)
+            after = json_settings(before, agent, wallet, remove, distro)
 
-        new_skill = None if remove else bundled
-        skill_changed = save(skill, old_skill, new_skill)
+        files = [(skill, old_skill, None if remove else bundled)]
+        if not remove:
+            for folder in SKILL_OVERRIDES.get(agent, ()):
+                shadow = home / folder / "garuda/SKILL.md"
+                current = read(shadow)
+                if current is None or current == bundled:
+                    continue
+                if hashlib.sha256(current).hexdigest() not in LEGACY_SKILL_HASHES:
+                    raise ValueError(f"{shadow} would shadow the Garuda skill in {agent}")
+                files.append((shadow, current, bundled))
+        if agent == "gemini":
+            command = home / ".gemini/commands/garuda.toml"
+            old_command = read(command)
+            if old_command not in (None, GEMINI_COMMAND):
+                if not remove:
+                    raise ValueError(f"{command} already defines a custom /garuda command")
+            else:
+                files.append((command, old_command, None if remove else GEMINI_COMMAND))
+        changes = []
         try:
-            if save(config, before, after, backup=True):
+            for path, old, new in files:
+                if save(path, old, new, windows=bool(distro)):
+                    changes.append((path, old, new))
+            if save(config, before, after, backup=True, windows=bool(distro)):
                 print(f"Updated {config}")
         except (ValueError, OSError):
-            if skill_changed:
-                save(skill, new_skill, old_skill)
+            for path, old, new in reversed(changes):
+                save(path, new, old, windows=bool(distro))
             raise
-        if skill_changed:
-            print(f"{'Removed' if remove else 'Installed'} {skill}")
+        for path, _, _ in changes:
+            print(f"{'Removed' if remove else 'Installed'} {path}")
 
 
 def main():
@@ -231,17 +327,36 @@ def main():
     parser.add_argument("--no-instructions", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--install-codex", action="store_true",
                         help="install the Codex CLI for this user if missing")
+    parser.add_argument("--install-client", action="store_true",
+                        help="install the selected Linux client for this user if missing")
+    parser.add_argument("--windows-profile", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--wsl-distro", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("run this command as the wallet owner")
-    if not args.remove and not args.wallet:
+    if bool(args.windows_profile) != bool(args.wsl_distro):
+        parser.error("use --windows-profile and --wsl-distro together")
+    if args.windows_profile and (args.agent == "codex" or args.install_client or args.install_codex):
+        parser.error("Windows configuration expects an existing Windows client")
+    if not args.remove and not args.wallet and not args.windows_profile:
         parser.error("--wallet is required when connecting an agent")
     if args.install_codex and (args.agent != "codex" or args.remove):
         parser.error("--install-codex is for connecting Codex")
     try:
-        configure(Path.home(), args.agent, args.wallet, args.remove)
-        if args.install_codex:
-            ensure_codex(Path.home())
+        home = Path.home()
+        wallet = args.wallet
+        if args.windows_profile and not args.remove and not wallet:
+            try:
+                local = json.loads(read(home / TARGETS[args.agent][0]) or b"{}")
+                wallet = local["mcpServers"][SERVER]["env"][WALLETS]
+            except (KeyError, TypeError):
+                raise ValueError("select this client in Garuda on WSL before connecting Windows") from None
+        configure(args.windows_profile or home, args.agent, wallet, args.remove, args.wsl_distro)
+        if not args.remove and (args.install_client or args.install_codex):
+            with (home / ".cache/garuda/client-install.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                binary = ensure_client(home, args.agent)
+            print(f"Start {args.agent} with: {shlex.quote(str(binary))}")
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         # JSON and TOML error objects may echo the user's settings. Report only the file type.
         if isinstance(exc, (json.JSONDecodeError, tomllib.TOMLDecodeError, UnicodeError)):
@@ -251,8 +366,10 @@ def main():
         print("Restart your agent and use the garuda skill. Use wallet --agent to start the wallet manually.")
         if args.agent == "codex":
             print("In Codex, type $ and select garuda, then enter your wallet request.")
-        command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), args.agent, "--remove"])
-        print(f"To disconnect: {command}")
+        command = [sys.executable, "-I", str(Path(__file__).resolve()), args.agent, "--remove"]
+        if args.windows_profile:
+            command.extend(["--windows-profile", str(args.windows_profile), "--wsl-distro", args.wsl_distro])
+        print(f"To disconnect: {shlex.join(command)}")
 
 
 if __name__ == "__main__":

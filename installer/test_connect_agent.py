@@ -66,14 +66,15 @@ def test_existing_invalid_or_custom_config_is_preserved(tmp_path, agent, content
     assert not list(config.parent.glob("*.bak"))
 
 
-def test_existing_codex_binary_skips_the_download(tmp_path, monkeypatch):
-    binary = tmp_path / ".local/bin/codex"
+@pytest.mark.parametrize(("agent", "executable"), setup["BINARIES"].items())
+def test_existing_client_skips_the_download(tmp_path, monkeypatch, agent, executable):
+    binary = tmp_path / ".local/bin" / executable
     binary.parent.mkdir(parents=True)
     binary.write_text("#!/bin/sh\n")
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(setup["subprocess"], "run", lambda *a, **kw: pytest.fail("unexpected download"))
-    assert setup["ensure_codex"](tmp_path) == binary
+    assert setup["ensure_client"](tmp_path, agent) == binary
 
 
 def test_missing_codex_is_installed_in_the_wallet_owner_home(tmp_path, monkeypatch):
@@ -94,7 +95,7 @@ def test_missing_codex_is_installed_in_the_wallet_owner_home(tmp_path, monkeypat
         )
 
     monkeypatch.setattr(setup["subprocess"], "run", fake_download)
-    assert setup["ensure_codex"](tmp_path) == binary
+    assert setup["ensure_client"](tmp_path, "codex") == binary
     assert binary.is_file()
 
 
@@ -111,3 +112,70 @@ def test_installer_updates_only_recognized_older_bundled_skills(tmp_path, monkey
     with pytest.raises(ValueError, match="local edits"):
         configure(tmp_path, "codex", "savings", False)
     assert skill.read_bytes() == b"User edits"
+
+
+def test_gemini_command_is_discoverable_and_disconnect_removes_it(tmp_path):
+    configure = setup["configure"]
+    command = tmp_path / ".gemini/commands/garuda.toml"
+    configure(tmp_path, "gemini", "savings", False)
+    prompt = tomllib.loads(command.read_text())["prompt"]
+    assert "{{args}}" in prompt and "ef-wallet" in prompt
+    configure(tmp_path, "gemini", None, True)
+    assert not command.exists()
+
+
+def test_gemini_existing_command_is_preserved(tmp_path):
+    command = tmp_path / ".gemini/commands/garuda.toml"
+    command.parent.mkdir(parents=True)
+    command.write_text('prompt = "My existing workflow"')
+    with pytest.raises(ValueError, match="custom /garuda"):
+        setup["configure"](tmp_path, "gemini", "savings", False)
+    assert command.read_text() == 'prompt = "My existing workflow"'
+    assert not (tmp_path / ".gemini/settings.json").exists()
+
+
+@pytest.mark.parametrize("agent", ("antigravity", "gemini"))
+def test_higher_priority_skill_keeps_other_clients_but_rejects_custom_shadow(tmp_path, monkeypatch, agent):
+    configure = setup["configure"]
+    directory = setup["SKILL_OVERRIDES"][agent][0]
+    skill = tmp_path / directory / "garuda/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    old = b"Known Garuda release"
+    monkeypatch.setitem(configure.__globals__, "LEGACY_SKILL_HASHES", {hashlib.sha256(old).hexdigest()})
+    skill.write_bytes(old)
+    configure(tmp_path, agent, "savings", False)
+    assert skill.read_bytes() != old
+    configure(tmp_path, agent, None, True)
+    assert skill.exists()
+    skill.write_bytes(b"Another skill")
+    with pytest.raises(ValueError, match="would shadow"):
+        configure(tmp_path, agent, "savings", False)
+    assert skill.read_bytes() == b"Another skill"
+
+
+@pytest.mark.parametrize("agent", ("claude", "antigravity", "gemini"))
+def test_windows_registration_targets_the_selected_wsl_distribution(tmp_path, agent):
+    settings = setup["json_settings"]
+    first = settings(None, agent, "savings", False, "Garuda-Verify")
+    updated = settings(first, agent, "travel", False, "Garuda-Verify")
+    server = json.loads(updated)["mcpServers"]["ef-wallet"]
+    assert server["command"] == "wsl.exe"
+    assert server["args"][:2] == ["-d", "Garuda-Verify"]
+    assert server["args"][-1] == "/usr/local/bin/wallet-mcp"
+    assert server["env"] == {"PIPELINE_MCP_WALLETS": "travel", "WSLENV": "PIPELINE_MCP_WALLETS"}
+    with pytest.raises(ValueError, match="different configuration"):
+        settings(updated, agent, "travel", False, "Other-Distro")
+    assert json.loads(settings(updated, agent, None, True, "Garuda-Verify"))["mcpServers"] == {}
+
+
+def test_windows_profile_uses_inherited_permissions(tmp_path, monkeypatch):
+    configure = setup["configure"]
+
+    def unsupported(*args):
+        raise PermissionError("DrvFS does not support chmod for this account")
+
+    monkeypatch.setattr(setup["os"], "fchmod", unsupported)
+    monkeypatch.setattr(setup["Path"], "home", lambda: tmp_path)
+    configure(tmp_path, "gemini", "savings", False, "Garuda-Verify")
+    assert (tmp_path / ".gemini/settings.json").exists()
+    assert (tmp_path / ".gemini/commands/garuda.toml").exists()

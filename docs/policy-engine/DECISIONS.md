@@ -1677,3 +1677,7 @@ After the wallet and any zkAPI setup, Garuda opens an optional coding agent pane
 ### D244. Show users how to start Garuda in Codex (`MVP-garuda-installer-harness`) (2026-12-04)
 
 Selecting Codex installs its CLI if missing and registers the skill and MCP server as the wallet owner. Codex uses the `$` skill picker. The skill submits the request through MCP and tells the user where to review it. The Windows desktop app has its own configuration, so the bundle includes a PowerShell connector that registers the WSL launcher and skill in Windows Codex. Existing custom skills and conflicting MCP entries are preserved.
+
+### D245. Install and verify each Garuda coding client (`MVP-garuda-installer-harness`) (2026-12-04)
+
+Garuda installs missing Claude Code and Antigravity CLIs with the vendor installers and installs Gemini CLI with a private Node.js runtime and the official npm package. Claude Code and Antigravity expose the skill as a slash command. Gemini CLI receives a separate user command and a prompt to trust its workspace. The Windows connector writes host-side MCP settings that launch the existing WSL wallet server. Garuda reports conflicts with higher-priority user skills and keeps custom commands intact.

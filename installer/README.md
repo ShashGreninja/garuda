@@ -36,7 +36,7 @@ The 1.1 GB bundle includes `garuda`, `manifest.json`, the policy engine, the wal
 tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 ```
 
-Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models and distribution packages as needed. If you choose Codex and the CLI is missing, Garuda also downloads the official Codex installer.
+Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models, distribution packages and any selected coding clients that are missing.
 
 To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's stock cast against the publishers' checksums and checks the wheels against `uv.lock`. It compiles the Rust binaries in Ubuntu 22.04 and selects wheels for glibc 2.35. The bundle runs on glibc 2.35 and newer, including Ubuntu 22.04, Debian 12, and Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
 
@@ -44,7 +44,7 @@ To host the same files later, run `build-bundle.sh --base-url https://...`. The 
 
 ## Your own agent (MCP)
 
-After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda adds its skill and MCP server to each selected client's settings. Selecting Codex also installs the Linux CLI if needed. In Codex, type `$` and select **garuda** to start a wallet request. The [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) covers the Windows desktop app, connection checks and how to disconnect.
+After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda installs missing Linux clients and adds its skill and MCP server to their settings. In Codex, type `$` and select **garuda**. In the other clients, use `/garuda`. Gemini CLI requires a supported API key or eligible organization. The [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) covers Windows clients, connection checks and how to disconnect.
 
 
 ## What it reads
