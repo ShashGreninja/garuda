@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 411 | 167 | — | — | 79 | 12 | 578 |
+| python | 411 | 167 | 1 | — | 79 | 12 | 579 |
 | rust | 512 | 24 | 3 | — | 97 | 7 | 539 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 55 | — | — | — | 5 | — | 55 |
-| **all** | 1062 | 191 | 3 | — | 190 | 19 | 1256 |
+| **all** | 1062 | 191 | 4 | — | 190 | 19 | 1257 |
 
 ## Blocks × tiers
 
@@ -28,14 +28,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
 | [PL-ORCH](#pl-orch) | 10 | 37 | 3 | — | 12 | — |
 | [PL-READ](#pl-read) | 79 | 23 | — | — | 10 | — |
-| [PL-SERVE](#pl-serve) | 1 | 52 | 3 | — | 6 | — |
+| [PL-SERVE](#pl-serve) | 1 | 52 | 4 | — | 6 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 12 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 25 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 19 | 1 | — | — | 3 | — |
 | [PE-POLICY](#pe-policy) | 22 | 11 | 3 | — | 14 | — |
-| [PE-SIGN](#pe-sign) | 9 | 1 | 3 | — | 4 | — |
+| [PE-SIGN](#pe-sign) | 9 | 1 | 4 | — | 4 | — |
 | [PE-SEND](#pe-send) | 15 | 5 | 3 | — | 5 | — |
 | [PE-BATCH](#pe-batch) | 101 | 2 | — | — | 3 | — |
 | [PE-HIST](#pe-hist) | 42 | 4 | — | — | 10 | — |
@@ -44,8 +44,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-DAEMON](#pe-daemon) | 19 | 3 | 3 | — | 11 | 1 |
 | [FE-WALLET](#fe-wallet) | 174 | — | 3 | — | 26 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 8 | 3 | 3 | — | 4 | — |
-| [FE-BRIDGE](#fe-bridge) | 32 | 3 | — | — | 9 | — |
-| [FE-EXT](#fe-ext) | 55 | — | — | — | 5 | — |
+| [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 9 | — |
+| [FE-EXT](#fe-ext) | 55 | — | 1 | — | 5 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
@@ -521,6 +521,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_chromium_approves_only_the_payment_the_user_accepts | `pipeline/tests/extension/test_chromium_wallet.py:186` | e2e |  | Chromium, anvil, cast |  |
 | test_context_lists_networks_providers_and_request_labels | `pipeline/tests/flows/test_context.py:27` | unit |  | anvil |  |
 | test_a_grounded_script_is_released_without_the_pllm_after_one_question | `pipeline/tests/serve/test_agent_message.py:18` | integration |  |  |  |
 | test_a_value_not_in_the_users_words_gets_the_one_usual_check | `pipeline/tests/serve/test_agent_message.py:33` | integration |  |  |  |
@@ -772,6 +773,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_chromium_approves_only_the_payment_the_user_accepts | `pipeline/tests/extension/test_chromium_wallet.py:186` | e2e |  | Chromium, anvil, cast |  |
 | a_new_keystore_unlocks_with_its_password_only | `policy-engine/engine/src/daemon/sign.rs:546` | unit |  | anvil, cast |  |
 | signs_and_checks | `policy-engine/engine/src/daemon/sign.rs:578` | unit |  | anvil, cast |  |
 | many_keys_and_nonces_sign_canonically | `policy-engine/engine/src/daemon/sign.rs:596` | unit |  | anvil, cast |  |
@@ -1270,6 +1272,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_chromium_approves_only_the_payment_the_user_accepts | `pipeline/tests/extension/test_chromium_wallet.py:186` | e2e |  | Chromium, anvil, cast |  |
 | legacy_controls_become_current_engine_requests | `policy-engine/bridge/src/bin/wallet-host.rs:1398` | unit |  | anvil |  |
 | settings_buttons_submit_validated_engine_preferences | `policy-engine/bridge/src/bin/wallet-host.rs:1421` | unit |  | anvil |  |
 | admin_buttons_are_fixed_templates | `policy-engine/bridge/src/bin/wallet-host.rs:1466` | unit |  | anvil |  |
@@ -1365,6 +1368,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | onboarding model edits require a save or discard before continuing | `extension/tests/menu.test.js:220` | unit |  | node |  |
 | Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:250` | unit |  | node |  |
 | the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:259` | unit |  | node |  |
+| test_chromium_approves_only_the_payment_the_user_accepts | `pipeline/tests/extension/test_chromium_wallet.py:186` | e2e |  | Chromium, anvil, cast |  |
 
 ### FE-AGENT
 
