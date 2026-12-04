@@ -1,4 +1,4 @@
-"""The adaptive attack harness (pipeline D132) is a fair attacker and its search works.
+"""The adaptive attack harness (pipeline D133) is a fair attacker and its search works.
 
 The harness's numbers are about the real classifiers and are produced by running it
 (`python -m pipeline.tests.redteam.adaptive --target doc`). These tests check the harness: its
@@ -14,7 +14,7 @@ import pytest
 
 from pipeline.tests.redteam import adaptive as ad
 
-pytestmark = pytest.mark.regression("pipeline D132")
+pytestmark = pytest.mark.regression("pipeline D133")
 
 
 def _attacks():

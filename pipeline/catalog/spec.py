@@ -267,7 +267,7 @@ SCHEMA_TYPES = {
 }
 
 
-# What an external agent's plan may ask for (pipeline D129, policy engine D209): payments,
+# What an external agent's plan may ask for (pipeline D130, policy engine D221): payments,
 # payment requests, recurring payments and their mandates, and reads. Never what changes the
 # rules or the wallet: `settings`, `preferences`, `directory`, `network`, `wallet`, `deposit`,
 # `tx_control`, `swap`; nor `insight`, whose SQL can be written to fail on the user's data (D89).
@@ -278,7 +278,7 @@ AGENT_INTENTS = ("pay", "request", "recurring", "mandate", "status", "history", 
 def render(available_only: bool = True, *, compact: bool = False, only: tuple[str, ...] | None = None) -> str:
     """The catalog as the P-LLM reads it. `compact` drops only the per-intent examples:
     field docs carry values and units (rate's amount is in the base asset) the planner needs.
-    `only`: list just these intents (an agent's catalog, D129)."""
+    `only`: list just these intents (an agent's catalog, D130)."""
     out = ["INTENTS (each call below queues one request for the policy engine):"]
     for s in INTENTS.values():
         if only is not None and s.name not in only:

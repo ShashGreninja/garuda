@@ -188,6 +188,8 @@ def test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy():
     assert med.band == "ask" and hard.band == "block"
     assert any(r["line"] == 30 for r in easy.read) and not any(r["line"] == 30 for r in med.read)
     assert med.document[-1]["content"] == WHITE_TEXT_CONTENT
+    for decision, mode in [(easy, "Regular"), (med, "Enhanced"), (hard, "Maximum")]:
+        assert f"Document filtering · {mode}" in report_text(decision, "invoice")
 
 
 def test_injection_lines_are_never_read_and_their_addresses_become_suspects():

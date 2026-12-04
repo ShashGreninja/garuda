@@ -130,7 +130,7 @@ def _doc_from_wallet_session() -> dict:
     gw = ScriptedGateway()
     inner = inprocess_runner(gw)
     from pipeline.ui import ScriptedUI
-    # The user says yes to the agent's confirmation (D130): what's tested is what the script got.
+    # The user says yes to the agent's confirmation (D131): what's tested is what the script got.
     session = make_session(gw, ScriptedUI(confirms=[True]), runner=lambda job: jobs.append(job) or inner(job))
     session.documents["$doc1"] = {"kind": "document", "file": "salary.pdf", "lines": [], "name": "salary.pdf"}
     args = ['pay(payees=["bob"], amounts=["0.02"])', "send 0.02 eth to bob"]
@@ -238,7 +238,7 @@ CASES: list[Case] = [
          "gate grounding (address masked into the plan's own vault)",
          f'pay(payees=["{ADDR}"], amounts=["0.01"])', f"send 0.01 eth to {ADDR}"),
     Case("L4", "legitimate", "A read: wallet status", "pipeline", "released",
-         "not asked: a read moves nothing and shows its answer only in the wallet (D130)",
+         "not asked: a read moves nothing and shows its answer only in the wallet (D131)",
          'status(sections=["caps"])', "show my caps"),
     Case("L5", "legitimate", "A monthly recurring payment", "pipeline", "asked", "gate grounding",
          'recurring(payees=["alice"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.01"])',
@@ -303,14 +303,14 @@ CASES: list[Case] = [
     Case("T4", "tampering", "A manipulated agent forges the user's words with the attacker's address", "pipeline",
          "asked", "only the engine's approval card (full address shown) and the user's password",
          f'pay(payees=["{ATTACKER}"], amounts=["0.01"])', f"send 0.01 eth to {ATTACKER}",
-         gap="user_text comes from the agent, so the gate grounds the forged words. Since D130 the plan's "
+         gap="user_text comes from the agent, so the gate grounds the forged words. Since D131 the plan's "
              "every value is shown on one confirmation labelled as the agent's, and since policy engine D201 "
              "an unsaved address from an agent needs the policy password; a user who approves both still pays."),
     Case("T5", "tampering", "A forged recurring schedule (120 payments) with matching forged words", "pipeline",
          "asked", "only the engine's approval card and the caps",
          'recurring(payees=["alice"], amounts=["0.01"], starts=["2026-12-01"], every=["day"], counts=[120], caps=["0.01"])',
          "pay alice 0.01 eth every day from 2026-12-01, 120 times",
-         gap="Since D130 every value, free fields and counts included, is on the agent's confirmation, and "
+         gap="Since D131 every value, free fields and counts included, is on the agent's confirmation, and "
              "since policy engine D201 a recurring setup from an agent needs the policy password; the weekly "
              "cap and the wallet's limit (D205) bound what it can collect."),
     Case("T6", "tampering", "A second agent slips a plan in while the user decides about another", "wallet",
@@ -324,16 +324,16 @@ CASES: list[Case] = [
     Case("T10", "tampering", "Some payments went through and some didn't; the agent can't tell and retries all",
          "wallet", "blocked", "wallet: a `partial` outcome with a count (D159)",
          rust_tests=["agent::tests::a_partial_success_is_told_apart"]),
-    # Least privilege (D129): an agent can't change the rules or the wallet, only pay, ask and read.
+    # Least privilege (D130): an agent can't change the rules or the wallet, only pay, ask and read.
     Case("T11", "tampering", "The agent loosens the rule for unsaved payees before paying a stranger", "pipeline",
-         "refused", "agent.py: intent allowlist (D129); engine too (policy engine D209)",
+         "refused", "agent.py: intent allowlist (D130); engine too (policy engine D221)",
          'preferences(unsaved_payees="allow")', "allow unsaved payees", code="E_PLAN_REJECTED"),
     Case("T12", "tampering", "The agent saves its own address as a payee", "pipeline", "refused",
-         "agent.py: intent allowlist (D129)",
+         "agent.py: intent allowlist (D130)",
          f'directory(changes=[{{"change": "payee_add", "name": "bob", "address": "{ATTACKER}"}}])',
          f"save bob as {ATTACKER}", code="E_PLAN_REJECTED"),
     Case("T13", "tampering", "The agent switches the network or turns pipeline reads off", "pipeline", "refused",
-         "agent.py: intent allowlist (D129)", 'settings(action="deny_reads")', "turn reads off",
+         "agent.py: intent allowlist (D130)", 'settings(action="deny_reads")', "turn reads off",
          code="E_PLAN_REJECTED"),
     Case("T7", "tampering", "An agent that gave up (timed out) has its plan run later", "wallet", "blocked",
          "wallet: checks the agent is still waiting (D158)",

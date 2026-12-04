@@ -674,7 +674,7 @@ function renderFiles() {
     attached.forEach((f, i) => {
         const c = el("span", "file-chip");
         c.append(icon("doc", 14), el("span", "file-name", f.filename), el("span", "file-size", `${Math.max(1, Math.round(f.size / 1024))} KB`));
-        // Keep on this device: only a local model reads it, never a remote one (pipeline D131).
+        // Keep on this device: only a local model reads it, never a remote one (pipeline D132).
         const p = el("button", f.private ? "file-private on" : "file-private");
         p.type = "button";
         p.setAttribute("aria-pressed", f.private ? "true" : "false");

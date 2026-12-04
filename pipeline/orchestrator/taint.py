@@ -1,4 +1,4 @@
-"""Nothing untrusted reaches the P-LLM's memory (pipeline D127).
+"""Nothing untrusted reaches the P-LLM's memory (pipeline D128).
 
 The P-LLM's conversation memory is replayed into its prompt, so it must never hold text from
 a document, web page, paste or the Q-LLM. Error messages are code-written templates

@@ -81,7 +81,7 @@ class GateInput:
     model: str
     sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
     request_labels: list[str] = field(default_factory=list)  # `query context` requests ("alice #3: ...")
-    # Set for an external agent's plan (D130): one confirmation, headed by this, listing every
+    # Set for an external agent's plan (D131): one confirmation, headed by this, listing every
     # value of every request, free fields included, with the gate's own lines. A plan of reads
     # only moves nothing and shows its answer only in the wallet, so it isn't asked.
     confirm_all: str | None = None
@@ -606,7 +606,7 @@ def _cap_denomination(field: str):
 
 
 def plan_lines(plain: dict) -> list[str]:
-    """One request as the lines an agent's confirmation shows (D130): the intent, then every field
+    """One request as the lines an agent's confirmation shows (D131): the intent, then every field
     and value, lists by item; code-written apart from the values themselves."""
     def show(v) -> str:
         if isinstance(v, list):

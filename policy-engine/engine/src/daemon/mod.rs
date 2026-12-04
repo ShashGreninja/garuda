@@ -616,7 +616,7 @@ fn submit(c: &mut Conn, ctx: &Ctx, re: &str, step: &Step) -> Outcome {
     c.runs.push(run.clone());
     c.origin = origin_of(&meta);
     // An agent pays, asks, schedules and reads; what changes the rules or the wallet is asked for
-    // in the wallet itself (D209). Refused here whatever the pipeline let through.
+    // in the wallet itself (D221). Refused here whatever the pipeline let through.
     if c.origin.is_some() && !AGENT_INTENTS.contains(&intent) {
         c.origin = None;
         let refused = Err(stop(
@@ -1308,7 +1308,7 @@ pub fn origin_of(meta: &[(u16, String)]) -> Option<String> {
     })
 }
 
-/// What a request marked as an external agent's may be (D209); pipeline D129's `AGENT_INTENTS`.
+/// What a request marked as an external agent's may be (D221); pipeline D130's `AGENT_INTENTS`.
 pub const AGENT_INTENTS: [&str; 8] = [
     "pay",
     "request",

@@ -10,6 +10,7 @@ engine-proto = { path = "../proto" }
 libc = "0.2.191"
 ratatui = { version = "=0.30.2", features = ["unstable-rendered-line-info"] }
 serde_json = "1.0.154"
+tachyonfx = { version = "=0.25.2", default-features = false, features = ["std-duration"] }
 telemetry = { path = "../telemetry" }
 zeroize = "1.9.1"
 

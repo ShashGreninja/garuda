@@ -112,7 +112,7 @@ def real_deps(job: dict) -> Deps:
     local_extractor = Extractor(ModelGateway(local)) if local is not None else None
 
     def extract(doc, spec):
-        # A file the user keeps on this machine is read by a local model or not at all (D131).
+        # A file the user keeps on this machine is read by a local model or not at all (D132).
         reader = extractor
         if doc.local_only and settings.reader_may_go_remote():
             if local_extractor is None:

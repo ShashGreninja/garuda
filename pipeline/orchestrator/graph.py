@@ -61,7 +61,7 @@ def build(session: Session):
     gate = Gate(session.ui)
 
     def remember(kind: str, text: str, code: str = "", result: dict | None = None, fallback: str | None = None):
-        """Every memory line the graph keeps, checked for untrusted text first (D127)."""
+        """Every memory line the graph keeps, checked for untrusted text first (D128)."""
         return memory_reply(kind, safe_memory(text, untrusted_texts(session.documents, result), code, fallback))
 
     def fail(exc: PipelineError, memory: str | None = None, result: dict | None = None) -> dict:

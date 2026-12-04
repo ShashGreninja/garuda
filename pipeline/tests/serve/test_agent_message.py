@@ -23,7 +23,7 @@ def test_a_grounded_script_is_released_without_the_pllm_after_one_question():
     assert r["intent"] == "pay" and r["payees"] == ["alice"] and r["amounts"] == ["0.01"]
     assert r["meta"]["102"] == "agent" and r["meta"]["101"] == "mcp:claude-code"
     assert r["meta"]["105"] == "send 0.01 eth to alice"
-    # One question for the whole plan, every value on it, labelled as the agent's (D130).
+    # One question for the whole plan, every value on it, labelled as the agent's (D131).
     [ask] = w.of("ui", kind="confirm")
     assert ask["question"].startswith("Your agent claude-code asks for this"), ask
     assert "  payees = alice" in ask["lines"] and "  amounts = 0.01" in ask["lines"], ask
@@ -185,7 +185,7 @@ def test_conditions_and_sql_questions_are_refused_before_any_question(script):
     assert not w.of("ui", kind="confirm")
 
 
-@pytest.mark.regression("pipeline D129")
+@pytest.mark.regression("pipeline D130")
 @pytest.mark.parametrize("script", [
     'preferences(unsaved_payees="allow")',
     'settings(action="deny_reads")',
@@ -201,7 +201,7 @@ def test_an_agent_cant_change_the_rules_or_the_wallet(script):
     assert not w.of("reply") and not w.of("ui", kind="confirm")
 
 
-@pytest.mark.regression("pipeline D129")
+@pytest.mark.regression("pipeline D130")
 def test_an_agents_catalog_lists_only_what_it_may_ask_for():
     from pipeline.catalog.spec import AGENT_INTENTS, render
     text = render(only=AGENT_INTENTS)
@@ -213,7 +213,7 @@ def test_an_agents_catalog_lists_only_what_it_may_ask_for():
     assert "- directory (" in render(), "the wallet's own planner still sees everything"
 
 
-@pytest.mark.regression("pipeline D129", "policy engine D209")
+@pytest.mark.regression("pipeline D130", "policy engine D221")
 def test_the_pipeline_and_the_engine_allow_agents_the_same_intents():
     import re
 
@@ -225,7 +225,7 @@ def test_the_pipeline_and_the_engine_allow_agents_the_same_intents():
     assert names == list(AGENT_INTENTS) and int(block.group(1)) == len(names)
 
 
-@pytest.mark.regression("pipeline D130")
+@pytest.mark.regression("pipeline D131")
 def test_a_plain_read_still_runs_without_a_question():
     w = FakeWallet().send(hello()).send(agent('status(sections=["caps"])', "show my caps"))
     run(w)
