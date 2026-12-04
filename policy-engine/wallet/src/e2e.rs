@@ -92,6 +92,7 @@ fn wei(url: &str, who: &str) -> u128 {
 /// reads allowed and the payee alice (0.05 per payment, 0.1 a week).
 struct Chain {
     url: String,
+    payer: String,
     socket: PathBuf,
     home: PathBuf,
     _anvil: Kill,
@@ -196,6 +197,7 @@ fn start_chain(home: &Path) -> Chain {
     ]}));
     Chain {
         url,
+        payer,
         socket,
         home: home.to_path_buf(),
         _anvil: anvil,
@@ -884,5 +886,98 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
     assert!(
         seen.contains("addr_1"),
         "the typed address was masked as <ADDR_1>"
+    );
+}
+
+#[test]
+fn missing_amount_asks_then_mines_only_the_approved_payment() {
+    let _one = ONE_CHAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if !ready_to_run() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("wallet-e2e-clarify-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let chain = start_chain(&home);
+    let model = FakeModel::start();
+    let mut wallet = start_wallet(&chain, Some(&model));
+    let nonce = || {
+        cast(&["nonce", &chain.payer, "--rpc-url", &chain.url])
+            .parse::<u64>()
+            .unwrap()
+    };
+    let before_nonce = nonce();
+    let before_balance = wei(&chain.url, ALICE);
+    const QUESTION: &str = "How much ETH should I send to alice?";
+    const MASKED_QUESTION: &str = "How much ETH should I send to <PAYEE_1>?";
+    model.replies.lock().unwrap().push_back(
+        json!({"kind": "chat", "reply": MASKED_QUESTION, "script": null, "schemas": null})
+            .to_string(),
+    );
+
+    wallet.say("Send ETH to alice");
+    wallet.settled("the question about the missing amount");
+    assert!(crate::tests::logged(&wallet.app, Who::Model, QUESTION));
+    assert!(wallet.engine_prompt().is_none());
+    assert_eq!(nonce(), before_nonce);
+    assert_eq!(wei(&chain.url, ALICE), before_balance);
+
+    model.plan(PAY_ALICE);
+    wallet.say("0.01 ETH");
+    wallet.pump_until("the clarified payment's approval card", |app| {
+        matches!(
+            app.modal.as_ref().map(|modal| &modal.prompt),
+            Some(Prompt::Approve { .. })
+        )
+    });
+    assert_eq!(
+        nonce(),
+        before_nonce,
+        "clarification alone cannot submit a payment"
+    );
+    assert_eq!(wei(&chain.url, ALICE), before_balance);
+    wallet.type_secret(KEYSTORE_PASSWORD);
+    wallet.settled("the clarified and approved payment");
+
+    const AMOUNT: u128 = 10_000_000_000_000_000;
+    assert_eq!(nonce(), before_nonce + 1);
+    assert_eq!(wei(&chain.url, ALICE) - before_balance, AMOUNT);
+    let block: Value = serde_json::from_str(&cast(&[
+        "rpc",
+        "eth_getBlockByNumber",
+        "latest",
+        "true",
+        "--rpc-url",
+        &chain.url,
+    ]))
+    .unwrap();
+    let transactions = block["transactions"]
+        .as_array()
+        .expect("block transactions");
+    assert_eq!(transactions.len(), 1);
+    let tx = &transactions[0];
+    assert_eq!(
+        tx["from"].as_str().unwrap().to_lowercase(),
+        chain.payer.to_lowercase()
+    );
+    assert_eq!(
+        tx["to"].as_str().unwrap().to_lowercase(),
+        ALICE.to_lowercase()
+    );
+    assert_eq!(tx["value"], json!(format!("{AMOUNT:#x}")));
+
+    let requests = model.seen.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0].contains("Send ETH to <PAYEE_1>"),
+        "the Planner did not receive the initial request"
+    );
+    assert!(
+        requests[1].contains(MASKED_QUESTION),
+        "follow-up lost the clarification"
+    );
+    assert!(
+        requests[1].contains("0.01 ETH"),
+        "follow-up lost the clarified amount"
     );
 }
