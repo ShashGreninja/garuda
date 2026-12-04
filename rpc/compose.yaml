@@ -1,25 +1,100 @@
-# Run with RPC_URL set to the existing Geth HTTP endpoint.
+# Local testnet node (Geth + Lighthouse) and indexer stack (JSON-RPC + GraphQL + Postgres).
+# Defaults to Sepolia; set NETWORK=hoodi and CHECKPOINT_SYNC_URL for Hoodi, or layer
+# compose.ephemery.yaml (`docker compose -f compose.yaml -f compose.ephemery.yaml up -d`) for Ephemery.
+
+x-node: &node
+  RPC_URL: ${RPC_URL:-http://geth:8545}              # Geth JSON-RPC (eth, net, web3, txpool)
+  WS_URL: ${WS_URL:-ws://geth:8546}                  # Geth WebSocket (eth_subscribe)
+  BEACON_URL: ${BEACON_URL:-http://lighthouse:3500}  # Lighthouse beacon API
+
 services:
+  jwt-init:
+    image: alpine:3.20
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - '[ -s /jwt/jwtsecret ] || { printf "0x" && head -c 32 /dev/urandom | hexdump -v -e ''/1 "%02x"''; } > /jwt/jwtsecret'
+    volumes:
+      - jwt:/jwt
+
+  geth:
+    image: ethereum/client-go:stable
+    restart: unless-stopped
+    depends_on:
+      jwt-init: { condition: service_completed_successfully }
+    volumes:
+      - geth-data:/data
+      - jwt:/jwt:ro
+    command:
+      - --${NETWORK:-sepolia}
+      - --syncmode=snap
+      - --datadir=/data
+      - --http
+      - --http.addr=0.0.0.0
+      - --http.port=8545
+      - --http.vhosts=*
+      - --http.api=eth,net,web3,txpool
+      - --ws
+      - --ws.addr=0.0.0.0
+      - --ws.port=8546
+      - --ws.origins=*
+      - --ws.api=eth,net,web3,txpool
+      - --authrpc.addr=0.0.0.0
+      - --authrpc.port=8551
+      - --authrpc.vhosts=*
+      - --authrpc.jwtsecret=/jwt/jwtsecret
+    ports:
+      - "127.0.0.1:8545:8545"
+      - "127.0.0.1:8546:8546"
+      - "30303:30303/tcp"
+      - "30303:30303/udp"
+
+  lighthouse:
+    image: sigp/lighthouse:latest
+    restart: unless-stopped
+    depends_on:
+      jwt-init: { condition: service_completed_successfully }
+      geth: { condition: service_started }
+    volumes:
+      - lighthouse-data:/data
+      - jwt:/jwt:ro
+    command:
+      - lighthouse
+      - bn
+      - --network=${NETWORK:-sepolia}
+      - --datadir=/data
+      - --http
+      - --http-address=0.0.0.0
+      - --http-port=3500
+      - --execution-endpoint=http://geth:8551
+      - --execution-jwt=/jwt/jwtsecret
+      - --checkpoint-sync-url=${CHECKPOINT_SYNC_URL:-https://checkpoint-sync.sepolia.ethpandaops.io}
+    ports:
+      - "127.0.0.1:3500:3500"
+      - "9000:9000/tcp"
+      - "9000:9000/udp"
+
   indexer:
     build: ./apps/indexer
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     depends_on:
       indexer-db: { condition: service_healthy }
+      geth: { condition: service_started }
     environment:
-      RPC_URL: "${RPC_URL:?Set RPC_URL to the Geth HTTP endpoint reachable from Docker}"
-      # One Postgres schema per Ephemery chain (chain_<id>); a reset drops the old one.
+      <<: *node
+      # One Postgres schema per chain (chain_<id>); a reset drops the old one.
       DATABASE_URL: postgres://indexer@indexer-db:5432/indexer               # ingest writer, owns the schemas
       DATABASE_READ_URL: postgres://indexer_reader@indexer-db:5432/indexer   # API reads: SELECT only
       DB_READER_ROLE: indexer_reader  # created and granted by the writer
       LISTEN_ADDR: 0.0.0.0:3000
-      CHUNK_BLOCKS: "25"            # blocks per batched RPC request
-      FETCH_CONCURRENCY: "4"        # batch requests in flight during backfill
-      POLL_MS: "2000"               # head poll interval
-      CONFIRMATIONS: "0"            # index at head; reorgs are detected and rolled back
-      CACHE_MAX_BYTES: "67108864"   # 64 MB response cache for mined tx/block lookups
-      CACHE_FINALITY: finalized     # cache Geth replies only for finalized blocks
+      START_BLOCK: "${START_BLOCK:-0}"  # set a recent block on Sepolia/Hoodi to avoid syncing from genesis
+      CHUNK_BLOCKS: "25"                # blocks per batched RPC request
+      FETCH_CONCURRENCY: "4"            # batch requests in flight during backfill
+      POLL_MS: "2000"                   # head poll interval
+      CONFIRMATIONS: "0"                # index at head; reorgs are detected and rolled back
+      CACHE_MAX_BYTES: "67108864"       # 64 MB response cache for mined tx/block lookups
+      CACHE_FINALITY: finalized         # cache Geth replies only for finalized blocks
       RUST_LOG: info
     networks: [default, indexer-db]
     ports:
@@ -75,4 +150,7 @@ networks:
     internal: true   # no internet, no other apps
 
 volumes:
+  geth-data:
+  lighthouse-data:
+  jwt:
   indexer-pg:

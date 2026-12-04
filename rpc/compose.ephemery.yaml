@@ -1,0 +1,36 @@
+# Compose override for the Ephemery resetting testnet:
+#   docker compose -f compose.yaml -f compose.ephemery.yaml up -d --build
+
+services:
+  geth:
+    image: pk910/ephemery-geth:latest
+    command:
+      - --datadir=/data
+      - --http
+      - --http.addr=0.0.0.0
+      - --http.port=8545
+      - --http.vhosts=*
+      - --http.api=eth,net,web3,txpool
+      - --ws
+      - --ws.addr=0.0.0.0
+      - --ws.port=8546
+      - --ws.origins=*
+      - --ws.api=eth,net,web3,txpool
+      - --authrpc.addr=0.0.0.0
+      - --authrpc.port=8551
+      - --authrpc.vhosts=*
+      - --authrpc.jwtsecret=/jwt/jwtsecret
+
+  lighthouse:
+    image: pk910/ephemery-lighthouse:latest
+    command:
+      - lighthouse
+      - bn
+      - --datadir=/data
+      - --http
+      - --http-address=0.0.0.0
+      - --http-port=3500
+      - --execution-endpoint=http://geth:8551
+      - --execution-jwt=/jwt/jwtsecret
+      - --allow-insecure-genesis-sync
+      - --ignore-ws-check
