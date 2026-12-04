@@ -582,6 +582,7 @@ mod tests {
             files: vec![],
             notes: vec![],
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         let shown = || Shown {
@@ -689,6 +690,7 @@ mod tests {
             notes: Vec::new(),
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         let waiting = Shown {

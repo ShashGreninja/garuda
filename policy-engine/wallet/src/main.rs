@@ -4934,7 +4934,13 @@ impl App {
                         Style::new().fg(look::MUTED),
                     ));
                 }
-                (" Approve payment ", l, "Keystore password ".into())
+                // A Ledger signs it (D227): no password here; the device asks.
+                let ask = if card.signer.as_deref() == Some("ledger") {
+                    "Enter, then confirm on your Ledger ".into()
+                } else {
+                    "Keystore password ".into()
+                };
+                (" Approve payment ", l, ask)
             }
             Prompt::Password {
                 reason,
@@ -5389,6 +5395,10 @@ fn modal_keys(m: &Modal) -> &'static str {
     match &m.prompt {
         Prompt::Approve { .. } if m.tag_input.is_some() => {
             "Type to filter or name a new tag · ↑/↓ choose · Enter pick · Esc leave it as it was"
+        }
+        Prompt::Approve { card, .. } if card.signer.as_deref() == Some("ledger") => {
+            "Enter approve, then check and confirm each transaction on your Ledger · Esc decline · \
+             ↑/↓ payment · F4 pick a tag"
         }
         Prompt::Approve { .. } if m.speed_focus => {
             "←/→ or click pick the speed · Tab back to the password · Enter approve and sign · \
@@ -7528,6 +7538,7 @@ mod tests {
             notes: Vec::new(),
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         app.view = panel::View::History;
@@ -7953,6 +7964,7 @@ mod tests {
                 "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
                 "kabir (0x7099…): +20 USDT".into(),
             ],
+            signer: None,
             speed: None,
         };
         let text: Vec<String> = card_lines(&card, &[], None)
@@ -8010,6 +8022,7 @@ mod tests {
             notes: vec![],
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         app.engine(FromEngine::Prompt {
@@ -8226,6 +8239,7 @@ mod tests {
             notes: vec![],
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
@@ -8536,6 +8550,7 @@ code: rpc_failed",
                     notes: vec![],
                     tokens: Vec::new(),
                     simulation: Vec::new(),
+                    signer: None,
                     speed: None,
                 },
                 wrong_tries: 0,
@@ -9706,6 +9721,7 @@ code: rpc_failed",
             files: vec![],
             notes: vec![],
             simulation: Vec::new(),
+            signer: None,
             speed: Some("normal".into()),
             tokens: Vec::new(),
         };
