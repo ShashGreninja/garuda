@@ -107,7 +107,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 
 In zkAPI mode the wallet removes provider endpoints and keys while retaining each role's backend and model name. Remote calls use `POST /v1/chat/completions` over the wallet's Unix socket with `X-Wallet-Model-Role: pllm` or `qllm`. A missing or unavailable socket fails the Remote call. A Local role still uses Ollama.
 
-When assistant reads are off, the TUI clears the wallet context passed to the child and refuses wallet-data queries and read-bearing plans from it (policy-engine D204).
+When assistant reads are off, the TUI clears the wallet context passed to the child and refuses wallet-data queries and read-bearing plans from it (policy-engine D210).
 
 ## 6. Sandbox (wallet side)
 

@@ -134,7 +134,7 @@ Under the wallet, model settings, the default wallet and the safety level come f
 ## Run
 
 ```sh
-uv sync --extra cpu                                         # installs `pipeline` and CPU-only PyTorch into .venv (editable)
+uv sync                                                     # installs `pipeline` into .venv (editable); no PyTorch (D120)
 policy-engine/scripts/demo.sh                               # the wallet on anvil, with the pipeline as its child
 .venv/bin/python -I -m pipeline.serve                       # the child by hand (JSON lines, RUN-E2E.md)
 uv run python -m pipeline.catalog.export                    # regenerate pipeline-outputs/schema/

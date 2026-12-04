@@ -8,7 +8,7 @@ aes = "=0.9.4"
 alloy-primitives = { version = "=1.7.3", features = ["serde"] }
 anyhow = "1.0.104"
 argon2 = "0.6.0"
-cedar-policy = "=4.14.1"
+cedar-policy = "=4.15.0"
 clap = { version = "4.6.7", features = ["derive"] }
 ctr = "=0.10.1"
 dialoguer = "=0.12.0"

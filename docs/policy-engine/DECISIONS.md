@@ -1350,7 +1350,81 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; 
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
 
-### D204. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
+### D197. Group extension controls in five panels (`extension`) (2026-12-04)
+
+The gear opens Settings with five tabs visible. Payments shows one of Recurring, Payees, or Requests at a time. Wallet keeps its shortcut and controls. Analytics opens on recent payments, and Privacy collects both Tor controls and the zkAPI inference route. Expandable sections give access to inspection, export, zkAPI management and funding, and the remaining settings without showing all controls at once. The navigation reuses the existing host requests and approval flows.
+
+### D198. Put theme switching in the chat header (`extension`) (2026-12-04)
+
+The header button cycles through Dark, Light, and System. System follows the OS preference and keeps the existing saved value `auto`. Settings opens with the Planner and Extractor forms visible, with local fallback in its own expandable section.
+
+### D199. Apply extension privacy through one slider (`extension`) (2026-12-04)
+
+Regular, Enhanced, and Maximum replace the separate Tor and inference controls. Regular opens selected for users without a saved mode and leaves their current routes in use until they apply a mode. The browser worker uses the engine's existing Chain Tor authorization and the host's Model Tor setting. Maximum alone shows zkAPI controls and routes inference to the existing client. An incomplete change stays pending so the user can retry it.
+
+### D200. Shorten setup and place approvals beside the side panel (`extension`) (2026-12-04)
+
+Setup groups wallet and network before reviewing models and privacy. The existing Settings and Privacy panels handle changes and return to setup when closed. Payment defaults uses the same tab strip as Recurring, Payees, and Requests. Approval opens at 420 by 640 pixels where the display allows it. The popup sits on the browser-content side of the panel and scrolls long cards.
+
+### D201. An agent's request is labelled on every prompt, and its risky requests need the policy password (`MVP_audit_fixes`) (2026-12-03)
+- **The bug (audit H1, pipeline INADEQUACIES 41):** an agent writes both the script and the "user's words" the gate grounds it in, so an injection the agent read can release `pay 0x<attacker> 0.3`; the card didn't say an agent asked, and the keystore password was the only step.
+- **Choice:** the wallet stamps meta 102 `agent` and 101 `mcp:<name>:<key fingerprint>` itself for a plan from its agent socket, overwriting the pipeline child's. `daemon::submit` turns them into `Conn::origin` (`origin_of`: a malformed 101 still marks the request as an agent's), which every `prompt` of that request carries as `origin` (engine-proto, ENGINE-SOCKET.md). The wallet draws "⚠ Requested by your agent claude-code (key 1a2b3c4d), not typed in this wallet" on the prompt and in the chat; the extension's approval window draws it too. `daemon::agent_password` asks the policy password, with the origin in its reason, before an agent's payment to an address that isn't a saved payee (before the cap check, with the card as its summary), a recurring setup (`recurring::create`), a mandate change (`recurring::change`) and a deposit move (`autopay::manage`).
+- **Rejected:** binding pairing to the MCP server's executable: any process of the user can start the real MCP server and drive it (INADEQUACIES 80).
+- **Left:** an agent's payment to a saved payee within its caps still needs only the card; a payment to an unsaved address over a cap asks the policy password twice.
+- **Also (pipeline D124):** the wallet's trace masks `key` and `*_key` and cuts URLs to scheme and host.
+- **Tests:** `daemon/mod.rs` `an_agents_request_is_named_from_its_meta`; `tests/daemon.rs` `agent_origin` (an agent's unsaved payee asks the policy password first, labelled; the same payment typed goes to the card; an agent's saved payee goes to the card, labelled); `extension/tests/approve.test.js`.
+
+### D202. A damaged `tries.json` locks the passwords instead of counting none (`MVP_audit_fixes`) (2026-12-03)
+- **The bug (audit M9, DR-ENG-1):** `tries::load` read an unreadable or unparsable `tries.json` as no wrong guesses, so damaging the file reset the back-off.
+- **Choice:** a missing file is a clean start; one that exists but can't be read or parsed locks every kind (`policy`, `keystore`) for `MAX_WAIT` from the file's last change, with a line on stderr, and the next save rewrites it. Removing the file stays the manual reset.
+- **Rejected:** also keeping the counts in memory so deleting the file can't reset them: in demo mode the same user can restart the daemon, which clears memory anyway, and in the systemd modes only the engine user can touch the file; it also broke the documented reset the tests use.
+- **Tests:** `daemon/tries.rs` `a_damaged_file_locks_every_password_instead_of_counting_none`.
+
+### D203. setgid mode needs a Landlock with network rules (`MVP_audit_fixes`) (2026-12-03)
+- **The bug (audit M2, DR-SBX-2):** `--require` refused only a Landlock that enforced nothing, so on ABI 1-3 the setgid pipeline ran with file rules but no network rule at all.
+- **Choice:** `helper::sandbox_verdict` decides: with `--require` (setgid) a kernel below ABI 4 (Linux 6.7, the first with network rules) is refused before anything is restricted; ABI 4 and later run even when newer rights are missing. Dev mode runs on every kernel and says what is missing. Ubuntu 24.04 (Linux 6.8) has ABI 4.
+- **Tests:** `wallet/src/helper.rs` `setgid_mode_refuses_a_landlock_without_network_rules` (the decision, on every platform); the Linux glue is compiled by CI's Linux jobs.
+
+### D204. Named Cedar rules, explained denials and a decision record (`MVP_audit_fixes`) (2026-12-03)
+- **Why (Phase 1 research: OPA decision logs, Turnkey verifiable policy decisions, Oso Explain):** the policy was one `permit` with every condition inside, so a denial said nothing about which rule decided it, and nothing recorded what checked a payment.
+- **Choice:** `policy.cedar` is one `@id("send")` permit and one named `forbid` per rule (payee caps and wallet limits per asset, `unknown-asset`, `unsaved-blocked`, `unsaved-needs-password`, `payee-cooling-off`). `policy::evaluate` returns a `Verdict` with the rules Cedar's `reason()` names; `override_caps` builds the password prompt's lines from them (`rule_line`), refuses outright on a rule no password overrides (`NEVER_OVERRIDDEN`), and stores what was overridden in `ResolvedTx.overrides`. The reason stays `a payment is over its cap` when only payee caps are in the way, so clients that know it still do.
+- **Forbids and errors:** Cedar skips a forbid that errors, which could make it an allow. `policy.rs` already treats any evaluation error as a denial before reading the decision, and D208 proves no request makes any rule error. The policy does no arithmetic: the engine computes totals and the payee's age.
+- **Decision record:** every evaluation, denials included, is collected on the connection (`daemon::decisions`) and written with the request's outcome to history schema v12's `policy_decisions` (policy SHA-256, allowed, password, payer, payee, asset, amount, payee and wallet totals, rules). `query tx` shows them (`decisions[]`), the card ends with "Checked by policy <12 hex>", and the new `query policy` (`/policy`) serves the compiled-in policy, schema and hash.
+- **Kept:** the policy before this, as `policy/legacy-D187.cedar` (not compiled in), for D208's "never looser" proof.
+- **Shared file:** `types.rs` gains `PolicyInputs`, `UnsavedRule`, `ResolvedTx.policy` and `.overrides`, and two `CapKind`s; tell the other branches' owners before merging.
+- **Tests:** `policy.rs` (`a_denial_names_the_rules_that_made_it` and the per-rule tests below), `tests/daemon.rs` `policy_rules` (denials recorded, `query policy`'s hash is the recorded one).
+
+### D205. A wallet's own limits, over everything it sends (`MVP_audit_fixes`) (2026-12-03)
+- **Why (BitGo velocity rules, Fireblocks volume accumulation):** caps were per payee, so a one-off address had no limit at all (INADEQUACIES 3), and many small payments to new addresses were unbounded. `wallet_set_cap` was declared since D91 and answered `unsupported`.
+- **Choice:** `directory` `wallet_set_cap` is live, like `payee_set_cap`: per payment and weekly, ETH, USDC and USDT set together, `"none"` removes, raising or removing needs the policy password, a first limit doesn't. Stored in `Data.wallet_caps` by the wallet's lowercase address (a rename keeps them; no `Payer` literal changed).
+- **The week counted:** everything the wallet sent on this chain in that asset in the last 7 days (`Data::wallet_week_total`; `LedgerEntry.payer` is new, and an entry from before it counts toward every wallet, which can only overcount), plus the request's earlier payments in the same asset (`pay::add_wallet_week`: ten small payments can't each pass a limit the ten are over) and, for ETH, what the wallet's live mandates can still collect (`storage::reserved_by_payer`). A recurring setup adds the mandate's worst week, as payee caps do (D85).
+- **Shown:** `query caps` and `status` carry `wallets[]`; the wallet's `/caps` and the extension's caps card list each wallet's limit and what is left; typed `set wallet <name> weekly|tx limit …`.
+- **Tests:** `config.rs` `a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password`, `store.rs` `a_wallets_week_counts_its_own_payments_and_those_from_before_d205`, `pay.rs` `a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset`, `policy.rs` `a_wallet_limit_counts_every_payee_and_the_password_overrides_it`, `tests/daemon.rs` `policy_rules`, `wallet/src/pipeline.rs` (typed form).
+
+### D206. A rule for unsaved payees (`MVP_audit_fixes`) (2026-12-03)
+- **Why (Fireblocks destination rules, Anchorage trusted destinations):** an address that isn't a saved payee was always payable with one card and the keystore password.
+- **Choice:** `preferences` `unsaved_payees`: `allow` (the default, as before), `password` (each payment to one needs the policy password) or `block` (never, not even with the password). In Cedar as `unsaved-needs-password` and `unsaved-blocked` over `Payee.saved` and context `unsavedRule`. Moving towards `allow` needs the policy password; towards `block` doesn't. Shown in `status` `settings`, the Preferences card, typed `unsaved payees …`, and the extension's Settings (a fixed `wallet-host` action).
+- **Tests:** `policy.rs` `the_rule_for_unsaved_payees`, `tests/daemon.rs` `policy_rules` (block refuses with no password asked; a saved payee still gets its card), `input/declared.rs`, the bridge's action tests.
+
+### D207. A cool-off for new payees (`MVP_audit_fixes`) (2026-12-03)
+- **Why (Fireblocks whitelist cool-off, BitGo whitelist cooldown):** an injected plan can add a payee and pay it in one `sequence`.
+- **Choice:** `Data::add_payee` records `payee_added` (unix seconds, by address). `preferences` `payee_cooloff_hours` (0, off and the default, to 168): paying a payee saved less than that ago needs the policy password (`payee-cooling-off`). A payee saved before this has no time and never cools off. Shortening it needs the policy password.
+- **Tests:** `policy.rs` `a_new_payee_inside_the_cool_off_needs_the_password`, `tests/daemon.rs` `policy_rules`.
+
+### D208. Proofs about the policy with Cedar's symbolic compiler (`MVP_audit_fixes`) (2026-12-03)
+- **Why (AWS's Cedar papers and Cedar Analysis):** the policy was tested by example only. Cedar is built so policies reduce to SMT; SymCC (Lean-verified) proves properties over every request a schema admits and returns a counterexample when one fails.
+- **Choice:** `policy-engine/verify`, its own workspace (SymCC's async runtime stays out of the engine), with the engine's Cedar raised from 4.14.1 to 4.15.0 so the proofs are about the evaluator that runs. Properties are Cedar policies checked with `implies` ("whatever ours allows, this allows"): no rule ever errors; nothing over a payee cap or wallet limit without the password, per asset and kind; only ETH, USDC, USDT; `block` is final; the password and cool-off rules; never looser than `legacy-D187.cedar`. A weakened policy is shown to be caught. Needs cvc5 1.3.1 (`$CVC5`); the tests skip without it unless `TEST_REQUIRE_TOOLS=1`, and CI's `policy-proofs` job downloads it.
+- **Not a runtime dependency:** nothing in the engine, the wallet or the extension uses SymCC or cvc5; it is an offline check for developers and reviewers.
+
+### D209. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
+
+- **The bug (pentest F-SIGN-1, audit H2):** `cast::mktx_call` ran `cast mktx --raw-unsigned` and checked only that the output started with `0x02`; `sign::check` then compared the signed transaction with cast's own bytes, never with the engine's payee, amount or chain. `cast` is found on PATH, and in dev and demo mode any process the user runs can put one in `~/.foundry/bin`. The pentest's fake `cast` sent a payment to a stranger behind a card showing the right payee, and once signed a chain ID 1 (mainnet) transaction.
+- **Choice:** `sign::unsigned_1559` builds the type 2 RLP in-process (chain ID, nonce, tip, max fee, gas, `to` or empty for a creation, value, data, an empty access list), the way `unsigned_7702` already built type 4. `mktx_call` keeps its signature, so its ten callers (pay, batch, watchdog speed-up and cancel, recurring, autopay) are unchanged; the chain ID is the pinned network's (`net.chain_id`), and a tip above the max fee is refused. No transaction the daemon signs comes from `cast` any more.
+- **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
+- **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
+- **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
+
+### D210. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
 
 - Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
 - Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
@@ -1358,24 +1432,43 @@ Users load the local `extension/` folder in Chrome. The companion registers the 
 - The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
 - Payment displays use exact Sending totals, compact balances and fees, and exact values on hover. The approval card shows the network and full recipient address. Cap utilization is based on the engine's resolved amounts. A weekly breach takes precedence in the warning. The existing policy and keystore password checks still run in the engine.
 
-### D205. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
+### D211. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
 
 - Continuation lines use the original value column for labeled fields and the text column for lists. Long unbroken values can span several rows. Each visible part of a shortened value retains its exact-value hover.
 - Cards pack whole action buttons onto rows and calculate click targets from the same layout. The mouse wheel scrolls long card bodies while the action buttons stay visible. Buttons use brackets and a distinct background, with hover feedback and keyboard access.
 - The approval card puts the exact Sending amount first and keeps the password field beside Approve and Decline. Payment and tag selection have their own buttons. Pipeline questions and Preferences expose their choices as buttons, with an explicit Apply or Configure action for staged preferences.
 
-### D206. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
+### D212. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
 
 - Buttons use a filled background and horizontal padding. The fill spans every row of a wrapped button and the full mouse hit area. Hover and keyboard focus distinguish the active controls.
 
-### D207. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
+### D213. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
 
 - Home, Chat and Preferences are anchored to the right edge. The header reserves space for the history arrows at widths that show them. Wallet, network and status text use the remaining space on the left.
 
-### D208. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
+### D214. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
 
 - The footer shows the zkAPI button while Maximum privacy is selected, including when setup is pending. Regular and Enhanced omit the button.
 
-### D209. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
+### D215. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
 
 - The side panel starts one row below the navigation and keeps its lower edge next to the composer. Its body text starts one row below the tab border. The title drops its status note when the available width would cut it off.
+
+### D216. Improve the payments table in Chat (`MVP-TUI-TUX`) (2026-12-04)
+
+- The table shows complete UTC dates for both SQL and ISO timestamps, with month and day at narrower widths. Amounts and fees align to the right. The fee column puts its unit in the heading.
+- Wider layouts leave space between columns and limit the width used for names. Alternating backgrounds and status colours help track rows. Hover reveals the original timestamp, clipped text, exact amounts and fees, and full identifiers.
+
+### D217. Animate the return to Home and space Preferences actions (`MVP-TUI-TUX`) (2026-12-04)
+
+- The Garuda wordmark slides both ways between Home and Chat, including when using the navigation history. On short terminals it returns as the compact Garuda label.
+- The Preferences actions have a blank row above them, including when the settings scroll. The footer also leaves a blank row above the bottom border when there is room.
+
+### D218. Keep wallet effects on panel borders and button fills (`MVP-TUI-TUX`) (2026-12-04)
+
+- TachyonFX fades neutral card outlines in over 160 ms and eases in button hover fills over 100 ms. Warning borders appear immediately and controls respond during the fades. Monochrome mode uses an immediate hover underline.
+
+### D219. Make wallet motion easier to see (`MVP-TUI-TUX`) (2026-12-04)
+
+- Edits to the Ask field start a sky-blue trace around its border. The trace continues as the user types and fades after a pause. Dialog fields and password prompts use their own focus styles.
+- Neutral card outlines fade from sky blue over 320 ms. Buttons ease to a blue hover fill over 180 ms and retain their text colour.

@@ -107,6 +107,13 @@ test("errorCard is a refusal and shows the code", () => {
     assert.match(e.card.textContent, /policy_denied$/);
 });
 
+test("refused local Anvil connections explain how to recover", () => {
+    const c = ui();
+    const local = "checking the RPC's chain id: HTTP request to http://127.0.0.1:8545/ failed: Connection refused";
+    assert.match(c.errorCard({ code: "bad_rpc", message: local }).card.textContent, /local RPC on port 8545 is offline.*Start Anvil/);
+    assert.doesNotMatch(c.codeWords({ code: "bad_rpc", message: local.replace("127.0.0.1", "rpc.example") }), /Start Anvil/);
+});
+
 // regression: policy engine D184
 test("refused rates show a highlighted warning and all pool quotes", () => {
     const c = ui();
@@ -145,4 +152,35 @@ test("meter clamps to 0..100 and warns past 85%", () => {
     assert.equal(c.meter("1", "5").firstChild.style.width, "100%");
     assert.ok(c.meter("1", "0.9").classList.contains("warn"));
     assert.equal(c.meter("0", "1").firstChild.style.width, "0%");
+});
+
+// regression: pipeline D123
+test("a prompt that looks like it holds a secret is never kept in the history", () => {
+    const keep = ui().get("keepInHistory");
+    for (const ok of ["pay alice 0.01 eth", "send kabir 20 usdt for dinner", "rpc add https://rpc.sepolia.org",
+        "speed up my stuck payment"]) {
+        assert.equal(keep(ok), true, ok);
+    }
+    for (const secret of [
+        "rpc add mynode https://eth-sepolia.g.alchemy.com/v2/AbCdEfGh12345678IjKl",
+        "use https://user:pw@node.example/rpc", "my key is " + "ab".repeat(32),
+        "api_key=sk-or-v1-0123456789abcdef", "token: hunter2", "openai sk-ABCDEFGHIJKLMNOPQRSTUV"]) {
+        assert.equal(keep(secret), false, secret);
+    }
+});
+
+// regression: policy engine D205
+test("the caps card shows each wallet's own limit beside the payees' caps", () => {
+    const c = ui();
+    const card = c.get("statusCard")({ caps: {
+        payees: [{ name: "alice", weekly_cap_eth: "0.5", weekly_left_eth: "0.4", week_total_eth: "0.1" }],
+        wallets: [{ name: "savings", weekly_cap_eth: "1", weekly_left_eth: "0.7", week_total_eth: "0.3", tx_cap_eth: "0.2" }],
+    } });
+    const text = card.body.textContent;
+    assert.match(text, /wallet savings/);
+    assert.match(text, /0\.7 left of 1 ETH this week, to anyone/);
+    assert.match(text, /alice/);
+    // Wallet limits alone (no saved payees) still show.
+    const only = c.get("statusCard")({ caps: { payees: [], wallets: [{ name: "daily", weekly_cap_eth: "2", weekly_left_eth: "2", week_total_eth: "0" }] } });
+    assert.match(only.body.textContent, /wallet daily/);
 });

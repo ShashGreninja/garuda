@@ -44,6 +44,10 @@ function show(p) {
     if (shownId === p.id) return;
     shownId = p.id;
     main.replaceChildren();
+    // Written by the engine, never the assistant: an external agent asked for this (policy engine D201).
+    if (typeof p.origin === "string" && p.origin) {
+        main.append(el("div", "banner bad", `⚠ Requested by ${p.origin}, not typed in this wallet. Check every line.`));
+    }
     render(p.prompt);
     startTimer(p.at);
 }

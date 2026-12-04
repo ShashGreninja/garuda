@@ -66,7 +66,8 @@ pub const SAGE: Color = Color::Rgb(180, 199, 179);
 pub const PAPER: Color = Color::Rgb(255, 244, 217);
 pub const SKY: Color = Color::Rgb(131, 207, 234);
 const BUTTON: Color = Color::Rgb(63, 74, 69);
-const BUTTON_HOVER: Color = Color::Rgb(91, 109, 100);
+const BUTTON_HOVER: Color = Color::Rgb(75, 113, 132);
+const ACTIVE_BUTTON_HOVER: Color = Color::Rgb(190, 226, 241);
 const LIME: Color = Color::Rgb(186, 250, 21);
 const AMBER: Color = Color::Rgb(255, 204, 101);
 const BERRY: Color = Color::Rgb(189, 51, 98);
@@ -268,11 +269,15 @@ pub fn hover_button(buf: &mut Buffer, rect: Rect, color: bool) {
     for y in rect.top()..rect.bottom() {
         for x in rect.left()..rect.right() {
             let cell = &mut buf[(x, y)];
-            cell.set_style(if color {
-                Style::new().fg(PAPER).bg(BUTTON_HOVER)
+            if color {
+                cell.bg = if cell.bg == SAGE {
+                    ACTIVE_BUTTON_HOVER
+                } else {
+                    BUTTON_HOVER
+                };
             } else {
-                Style::new().add_modifier(Modifier::UNDERLINED)
-            });
+                cell.modifier.insert(Modifier::UNDERLINED);
+            }
         }
     }
 }
@@ -542,7 +547,7 @@ mod tests {
     use ratatui::layout::Rect;
     use ratatui::style::Style;
 
-    // regression: policy-engine D205
+    // regression: policy-engine D211
     #[test]
     fn wrapped_values_use_their_column_and_keep_exact_hover_on_each_row() {
         let line = Line::from(vec![

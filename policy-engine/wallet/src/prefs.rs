@@ -1,6 +1,8 @@
 //! The F6 overview and its payment and model cards. Only an explicit user action applies
 //! a preference, and the daemon still owns confirmation and password checks for its settings.
 
+use std::borrow::Cow;
+
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -101,13 +103,15 @@ struct ModelDraft {
     note: Option<String>,
 }
 
-const PAYMENT: [&str; 4] = [
+const PAYMENT: [&str; 6] = [
     "Batching",
     "Recurring payments",
     "Stuck-payment alerts",
     "Speed-up fee limit",
+    "Unsaved payees",
+    "Waiting period for new payees",
 ];
-const PAYMENT_OPTIONS: [&[(&str, &str)]; 4] = [
+const PAYMENT_OPTIONS: [&[(&str, &str)]; PAYMENT.len()] = [
     &[
         ("ask", "Ask each time"),
         ("A", "Send payments separately"),
@@ -138,6 +142,19 @@ const PAYMENT_OPTIONS: [&[(&str, &str)]; 4] = [
         ("normal", "4× the original maximum fee"),
         ("express", "8× the original maximum fee"),
     ],
+    &[
+        ("allow", "Allow payments to unsaved payees"),
+        ("password", "Require the policy password"),
+        ("block", "Pay saved payees only"),
+    ],
+    &[
+        ("0", "Off"),
+        ("1", "1 hour"),
+        ("6", "6 hours"),
+        ("24", "24 hours"),
+        ("48", "48 hours"),
+        ("168", "7 days"),
+    ],
 ];
 
 impl App {
@@ -161,21 +178,24 @@ impl App {
         self.privacy().tor() && self.ready.as_ref().is_some_and(|ready| !ready.tor)
     }
 
-    fn payment_value(&self, row: usize) -> &str {
+    fn payment_value(&self, row: usize) -> Cow<'_, str> {
         let settings = self.prefs.as_ref().map(|p| &p.settings);
+        let text = |key: &str, default| settings.and_then(|s| s[key].as_str()).unwrap_or(default);
         match row {
-            0 => settings
-                .and_then(|s| s["batch_mode"].as_str())
-                .unwrap_or("ask"),
-            1 => settings
-                .and_then(|s| s["recurring_method"].as_str())
-                .unwrap_or("ask"),
+            0 => text("batch_mode", "ask"),
+            1 => text("recurring_method", "ask"),
             2 if self.ready.as_ref().is_some_and(|r| !r.watchdog) => "off",
             2 => "on",
-            _ => settings
-                .and_then(|s| s["speedup_limit"].as_str())
-                .unwrap_or("normal"),
+            3 => text("speedup_limit", "normal"),
+            4 => text("unsaved_payees", ""),
+            5 => {
+                return settings
+                    .and_then(|s| s["payee_cooloff_hours"].as_u64())
+                    .map_or(Cow::Borrowed(""), |hours| Cow::Owned(hours.to_string()));
+            }
+            _ => "",
         }
+        .into()
     }
 
     fn overview_len(&self) -> usize {
@@ -223,6 +243,8 @@ impl App {
             "recurring_method",
             "watchdog",
             "speedup_limit",
+            "unsaved_payees",
+            "payee_cooloff_hours",
         ]
         .iter()
         .position(|key| *key == name)
@@ -328,11 +350,10 @@ impl App {
         }
         let (page, row) = (p.page, p.row);
         let current = if page == Page::Payments {
-            self.payment_value(row)
+            self.payment_value(row).into_owned()
         } else {
-            self.overview_value(row)
-        }
-        .to_string();
+            self.overview_value(row).to_owned()
+        };
         let limit = if page == Page::Payments {
             PAYMENT.len()
         } else {
@@ -381,6 +402,8 @@ impl App {
                             "recurring method",
                             "watchdog",
                             "speedup limit",
+                            "unsaved payees",
+                            "payee cooloff",
                         ][row];
                         return self.run_command(&format!("{command} {v}"));
                     }
@@ -667,6 +690,8 @@ impl App {
         };
         for row in 0..count {
             let staged = (row == p.row).then_some(p.staged.as_deref()).flatten();
+            let saved_payment;
+            let payment_help;
             let (label, value, help) = match p.page {
                 Page::Overview => {
                     let value = staged.unwrap_or_else(|| self.overview_value(row));
@@ -696,12 +721,22 @@ impl App {
                     }
                 }
                 Page::Payments => {
-                    let v = staged.unwrap_or_else(|| self.payment_value(row));
-                    let value = PAYMENT_OPTIONS[row]
-                        .iter()
-                        .find(|(code, _)| *code == v)
-                        .map_or(v, |(_, name)| *name);
-                    (PAYMENT[row], value, "")
+                    saved_payment = self.payment_value(row);
+                    let v = staged.unwrap_or(&saved_payment);
+                    let option = PAYMENT_OPTIONS[row].iter().find(|(code, _)| *code == v);
+                    payment_help = match (row, option, v) {
+                        (5, None, "") | (4, None, "") => "Waiting for the saved setting.".into(),
+                        (5, None, hours) => format!("Currently set to {hours} hours."),
+                        (5, Some(_), _) => {
+                            "Payments during this period require the policy password.".into()
+                        }
+                        _ => String::new(),
+                    };
+                    (
+                        PAYMENT[row],
+                        option.map_or(v, |(_, name)| *name),
+                        payment_help.as_str(),
+                    )
                 }
             };
             let label_style = Style::new()
@@ -941,7 +976,18 @@ fn draw_choices(
     keys: &[(&str, KeyCode)],
     (kind, width, selected): (&'static str, u16, usize),
 ) -> Rect {
-    let controls = crate::key_buttons(width.saturating_sub(4), keys);
+    let mut controls = crate::key_buttons(width.saturating_sub(4), keys);
+    let screen_height = f.area().height as usize;
+    if !controls.0.is_empty() && screen_height > controls.0.len() + 3 {
+        // Keep the gap with the footer so it stays visible while the settings scroll.
+        controls.0.insert(0, Line::default());
+        for (area, _) in &mut controls.1 {
+            area.y += 1;
+        }
+        if screen_height > lines.len() + controls.0.len() + 2 {
+            controls.0.push(Line::default());
+        }
+    }
     let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize;
     let offset = app.popup_offset(kind, selected.saturating_sub(visible));
     let mut hits = app.hits.borrow_mut();
@@ -1017,7 +1063,32 @@ mod tests {
         assert!(app.prefs_key(KeyEvent::from(key)));
     }
 
-    // regression: policy-engine D208
+    // regression: policy-engine D217
+    #[test]
+    fn preferences_actions_keep_a_margin_even_when_the_body_scrolls() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (mut app, _, _) = app("footer-margin");
+        app.open_prefs(0);
+        app.models.models.tor = false;
+        app.prefs_pick(0, 1);
+        app.popup_scroll.set(Some(("preferences", usize::MAX)));
+        for height in [19, 30] {
+            let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let hits = app.hits.borrow();
+            let target = |click| hits.targets.iter().find(|(_, c)| *c == click).unwrap().0;
+            let payments = target(Click::Pref(4));
+            let apply = target(Click::Key(KeyCode::Enter));
+            assert_eq!(payments.x, apply.x);
+            assert_eq!(payments.y + 2, apply.y);
+            let buf = terminal.backend().buffer();
+            assert!((apply.x..apply.right()).all(|x| buf[(x, apply.y - 1)].symbol() == " "));
+            assert!(crate::find_text(buf, apply, "Apply selection").is_some());
+        }
+    }
+
+    // regression: policy-engine D214
     #[test]
     fn zkapi_button_is_visible_only_in_maximum_privacy() {
         use ratatui::{Terminal, backend::TestBackend};
@@ -1051,7 +1122,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    // regression: policy engine D204
+    // regression: policy engine D210
     #[test]
     fn remote_wizard_masks_and_saves_only_on_confirmation() {
         let (mut app, _, dir) = app("remote");
@@ -1140,7 +1211,32 @@ mod tests {
         assert_eq!(request["request"]["batch_mode"], "B");
     }
 
-    // regression: policy engine D204
+    // regression: policy engine D206, D207
+    #[test]
+    fn payment_card_preserves_payee_policy_settings() {
+        for (key, choice, expected) in [
+            ("unsaved_payees", "password", serde_json::json!("password")),
+            ("payee_cooloff_hours", "24", serde_json::json!(24)),
+        ] {
+            let (mut app, engine, _) = app(key);
+            app.stage_pref(key, choice);
+            let prefs = app.prefs.as_mut().unwrap();
+            prefs.settings =
+                serde_json::json!({"unsaved_payees": "block", "payee_cooloff_hours": 12});
+            let row = prefs.row;
+            assert_eq!(
+                app.payment_value(row),
+                if row == 4 { "block" } else { "12" }
+            );
+            press(&mut app, KeyCode::Enter);
+            let line = BufReader::new(engine).lines().next().unwrap().unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["request"]["intent"], "preferences");
+            assert_eq!(request["request"][key], expected);
+        }
+    }
+
+    // regression: policy engine D210
     #[test]
     fn assistant_reads_switch_persists_without_changing_engine_access() {
         let (mut app, _, dir) = app("reads");

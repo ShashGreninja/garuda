@@ -40,11 +40,11 @@ On Apple Silicon the GPU shares the machine's memory, and Ollama runs models on 
 | Intel, 16 GB and AVX2 | `qwen3.5:4b` on the processor |
 | Anything less | remote |
 
-The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. PyTorch uses MPS on Apple Silicon. Intel Macs get CPU PyTorch 2.2, the last Intel build. zkAPI's client ships only for Linux x86_64, so for now a Mac gets regular privacy only. If Seatbelt doesn't work (a managed Mac can block it), Garuda warns first, and its first choice is to quit.
+The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. zkAPI's client ships only for Linux x86_64, so for now a Mac gets regular privacy only. If Seatbelt doesn't work (a managed Mac can block it), Garuda warns first, and its first choice is to quit.
 
 ## The manifest
 
-`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so LibreOffice comes as its signed disk image: Garuda mounts it read-only, copies the app into `/Applications` with `ditto` (which keeps its code signature), and unmounts it. `when` keys are `torch`, `accel`, `office`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
+`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so LibreOffice comes as its signed disk image: Garuda mounts it read-only, copies the app into `/Applications` with `ditto` (which keeps its code signature), and unmounts it. `when` keys are `accel`, `office`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
 
 ## The system setup
 

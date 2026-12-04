@@ -200,11 +200,17 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
         Query::Caps => {
             let r = storage::Reader::open(db_path).ok();
             let now = store::now();
-            caps(&data, chain_id, now, &|a| {
+            let mut v = caps(&data, chain_id, now, &|a| {
                 r.as_ref()
                     .and_then(|r| r.reserved(chain_id, a, now).ok())
                     .unwrap_or_default()
-            })
+            });
+            v["wallets"] = wallet_limits(&data, chain_id, now, &|a| {
+                r.as_ref()
+                    .and_then(|r| r.reserved_by_payer(chain_id, a, now).ok())
+                    .unwrap_or_default()
+            });
+            v
         }
         // Answered by the daemon, which can read the chain.
         Query::Mandates | Query::Context => bail!("answered by the daemon"),
@@ -307,9 +313,23 @@ pub fn answer(q: &Query, store_path: &Path, db_path: &Path, chain_id: u64) -> Re
                     v
                 })
                 .collect();
-            json!({"transaction": row, "attachments": files, "same_transaction": rows, "receipt": receipt, "node_errors": errors})
+            // The Cedar decisions that checked it (D204), with the rules and the policy's hash.
+            let decisions: Vec<Value> = reader
+                .decisions_for_tx(&row.tx_id)?
+                .into_iter()
+                .map(|d| {
+                    let mut v = json!(d);
+                    v["line"] = json!(crate::policy::decision_line(&d));
+                    v
+                })
+                .collect();
+            json!({"transaction": row, "attachments": files, "same_transaction": rows, "receipt": receipt, "node_errors": errors, "decisions": decisions})
         }
         Query::Tags => serde_json::to_value(storage::Reader::open(db_path)?.list_tags()?)?,
+        Query::Policy => {
+            let (policy, schema) = crate::policy::source();
+            json!({"sha256": crate::policy::sha256(), "policy": policy, "schema": schema})
+        }
         Query::Responses { limit } => {
             serde_json::to_value(storage::Reader::open(db_path)?.responses(*limit)?)?
         }
@@ -610,6 +630,8 @@ pub fn status(
                 "watchdog": !data.watchdog_off,
                 "tor": !data.tor_off,
                 "speedup_limit": crate::daemon::watch::limit(data).name(),
+                "unsaved_payees": data.unsaved_rule().name(),
+                "payee_cooloff_hours": data.payee_cooloff_secs.unwrap_or(0) / 3_600,
                 "pipeline_reads": data.reads_open(),
                 "access_mode": data.access_mode,
                 "password_set": data.password_hash.is_some(),
@@ -859,6 +881,59 @@ fn caps(
         })
         .collect();
     json!({ "chain_id": chain_id, "payees": payees })
+}
+
+/// Each wallet's own limits and its week so far, to anyone (D205): only wallets with a
+/// limit. `reserved`: what a wallet's live mandates can still collect this week (ETH).
+fn wallet_limits(
+    data: &Data,
+    chain_id: u64,
+    now: u64,
+    reserved: &dyn Fn(alloy_primitives::Address) -> U256,
+) -> Value {
+    let eth = |w: Option<U256>| w.map(fmt_eth);
+    let out: Vec<Value> = data
+        .payers
+        .iter()
+        .filter_map(|p| {
+            let w = data.wallet_caps_of(p.address);
+            if w.is_empty() {
+                return None;
+            }
+            let spent = data
+                .wallet_week_total(p.address, chain_id, crate::types::Asset::Eth, now)
+                .saturating_add(reserved(p.address));
+            let tokens: serde_json::Map<String, Value> = crate::types::TOKENS
+                .iter()
+                .filter_map(|t| {
+                    let a = crate::types::Asset::Token(t);
+                    let (tx, weekly) = w.caps(a);
+                    let spent = data.wallet_week_total(p.address, chain_id, a, now);
+                    (tx.is_some() || weekly.is_some()).then(|| {
+                        (
+                            t.symbol.to_string(),
+                            json!({
+                                "tx_cap": tx.map(|v| a.plain(v)),
+                                "weekly_cap": weekly.map(|v| a.plain(v)),
+                                "week_total": a.plain(spent),
+                                "weekly_left": weekly.map(|c| a.plain(c.saturating_sub(spent))),
+                            }),
+                        )
+                    })
+                })
+                .collect();
+            Some(json!({
+                "name": p.name,
+                "address": p.address,
+                "tx_cap_eth": eth(w.tx_cap_wei),
+                "weekly_cap_eth": eth(w.weekly_cap_wei),
+                "week_total_eth": fmt_eth(spent),
+                "weekly_left_eth": eth(w.weekly_cap_wei.map(|c| c.saturating_sub(spent))),
+                "tokens": tokens,
+            }))
+        })
+        .collect();
+    Value::Array(out)
 }
 
 /// A `log` answer that fits one line on the socket (`MAX_LINE`, with room for the `done`
@@ -1128,6 +1203,7 @@ mod tests {
         })
         .unwrap();
         d.ledger.push(store::LedgerEntry {
+            payer: None,
             id: 1,
             chain_id: 1,
             payee: a,

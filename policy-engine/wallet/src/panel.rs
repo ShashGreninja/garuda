@@ -243,87 +243,126 @@ pub fn history_chat(
         .filter(|n| all.len() >= *n)
         .map_or_else(|| "Payments".into(), |n| format!("Last {n} payments"));
     let mut lines = vec![Line::styled(
-        title,
+        look::clip(&title, width),
         Style::new().fg(look::SKY).add_modifier(Modifier::BOLD),
     )];
     let mut tips = Vec::new();
-    let date = if width >= 45 { 10 } else { 5 };
-    let amount = if width >= 45 {
-        14
-    } else if width >= 33 {
+    let gap = if width >= 45 { 2 } else { 1 };
+    let date = if width >= 45 {
         10
+    } else if width >= 28 {
+        5
     } else {
-        8
+        0
+    };
+    let amount = if width >= 94 {
+        16
+    } else if width >= 45 {
+        12
+    } else {
+        width.min(9)
     };
     let status = if width >= 45 {
         9
-    } else if width >= 33 {
+    } else if width >= 28 {
         7
     } else {
-        4
+        0
     };
-    let fee = if width >= 61 { 14 } else { 0 };
-    let tags = if width >= 79 { 13 } else { 0 };
+    let fee = if width >= 61 { 10 } else { 0 };
+    let tags = if width >= 100 {
+        18
+    } else if width >= 79 {
+        14
+    } else {
+        0
+    };
     let hash = if width >= 94 { 11 } else { 0 };
-    let separators = 3 + usize::from(fee > 0) + usize::from(tags > 0) + usize::from(hash > 0);
-    let who = width.saturating_sub(date + amount + status + fee + tags + hash + separators);
-    let widths = [date, who, amount, status, fee, tags, hash];
-    let padded = |value: &str, cells: usize| {
-        let value = look::clip(value, cells);
-        let pad = cells.saturating_sub(Span::raw(value.as_str()).width());
-        format!("{value}{}", " ".repeat(pad))
+    let used: usize = [date, amount, status, fee, tags, hash]
+        .into_iter()
+        .filter(|&cells| cells != 0)
+        .map(|cells| cells + gap)
+        .sum();
+    let party = width.saturating_sub(used).min(24);
+    let widths = [date, party, amount, status, fee, tags, hash];
+    let mut columns = [0; 7];
+    for i in 1..columns.len() {
+        columns[i] = columns[i - 1] + widths[i - 1] + if widths[i - 1] == 0 { 0 } else { gap };
+    }
+    let align = |i: usize, value: &str| {
+        let clipped = look::clip(value, widths[i]);
+        let padding = widths[i].saturating_sub(Span::raw(&clipped).width());
+        if matches!(i, 2 | 4) {
+            (clipped, padding, 0)
+        } else {
+            (clipped, 0, padding)
+        }
     };
-    let grid = |values: [&str; 7]| {
-        values
-            .into_iter()
-            .zip(widths)
-            .filter(|(_, cells)| *cells > 0)
-            .map(|(value, cells)| padded(value, cells))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim_end()
-            .to_string()
+    let grid = |values: [&str; 7], styles: [Style; 7], fill: Style| {
+        let mut spans = Vec::new();
+        for (i, value) in values.into_iter().enumerate() {
+            if widths[i] == 0 {
+                continue;
+            }
+            if !spans.is_empty() {
+                spans.push(Span::styled(" ".repeat(gap), fill));
+            }
+            let (shown, left, right) = align(i, value);
+            spans.push(Span::styled(
+                format!("{}{shown}{}", " ".repeat(left), " ".repeat(right)),
+                fill.patch(styles[i]),
+            ));
+        }
+        Line::from(spans)
     };
-    let style = Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    lines.push(Line::styled(
-        look::clip(
-            &grid([
-                "UTC",
-                "Counterparty",
-                "Amount",
-                "Status",
-                "Fee",
-                "Tags",
-                "Tx",
-            ]),
-            width,
-        ),
-        style,
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let muted = Style::new().fg(look::MUTED);
+    let plain = Style::new();
+    let shaded = Style::new().bg(look::SURFACE);
+    let party_label = match party {
+        12.. => "Counterparty",
+        9..=11 => "To / From",
+        4..=8 => "Name",
+        _ => "To",
+    };
+    lines.push(grid(
+        [
+            if date == 10 { "UTC date" } else { "UTC" },
+            party_label,
+            "Amount",
+            "Status",
+            "Fee (ETH)",
+            "Tags",
+            "Tx",
+        ],
+        [bold; 7],
+        shaded,
     ));
-    for r in all[..count].iter().rev() {
+    for (index, r) in all[..count].iter().rev().enumerate() {
         let field = |k: &str| r[k].as_str().unwrap_or("—");
-        let when = field("occurredUtc").split('T').next().unwrap_or("—");
-        let when = if date == 5 {
-            when.get(5..).unwrap_or(when)
+        let timestamp = field("occurredUtc");
+        let day = timestamp.split(['T', ' ']).next().unwrap_or("—");
+        let day = if date == 5 {
+            day.get(5..).unwrap_or(day)
         } else {
-            when
+            day
         };
-        let counterparty = if r["source"] == "chain" {
-            let name = r["counterpartyName"].as_str().map_or_else(
-                || fmt::short_addr(field("counterpartyAddress")),
-                str::to_string,
-            );
+        let (name, address, direction) = if r["source"] == "chain" {
             let direction = match r["direction"].as_str() {
-                Some("in") => "In",
-                Some("out") => "Out",
-                _ => "Self",
+                Some("in") => "In ",
+                Some("out") => "Out ",
+                _ => "Self ",
             };
-            format!("{direction} {name}")
+            (
+                r["counterpartyName"].as_str(),
+                field("counterpartyAddress"),
+                direction,
+            )
         } else {
-            r["payeeName"]
-                .as_str()
-                .map_or_else(|| fmt::short_addr(field("payeeAddress")), str::to_string)
+            (r["payeeName"].as_str(), field("payeeAddress"), "")
         };
+        let short_address = fmt::short_addr(address);
+        let counterparty = format!("{direction}{}", name.unwrap_or(&short_address));
         let amount_display = field("amountDisplay");
         let quantity = amount_display.rsplit_once(' ').map_or_else(
             || amount_display.to_string(),
@@ -333,14 +372,19 @@ pub fn history_chat(
             .as_str()
             .and_then(|wei| wei.parse().ok())
             .map(fmt::wei_to_eth);
-        let compact_fee = exact_fee.as_deref().map_or_else(
-            || "—".into(),
-            |n| format!("{} ETH", fmt::truncate_decimal(n, 4)),
-        );
-        let status = if r["stuck"] == true {
+        let compact_fee = exact_fee
+            .as_deref()
+            .map_or_else(|| "—".into(), |n| fmt::truncate_decimal(n, 6));
+        let state = if r["stuck"] == true {
             "Stuck"
         } else {
             field("status")
+        };
+        let state_style = match state {
+            "sent" | "confirmed" => Style::new().fg(look::SAGE),
+            "pending" | "Stuck" => Style::new().fg(Color::Yellow),
+            "—" => muted,
+            _ => Style::new().fg(Color::Red),
         };
         let tags = r["tags"]
             .as_array()
@@ -350,45 +394,45 @@ pub fn history_chat(
             .map(|tag| format!("#{tag}"))
             .collect::<Vec<_>>()
             .join(" ");
-        let tx = fmt::short_addr(field("txHash"));
-        let text = look::clip(
-            &grid([
-                when,
-                &counterparty,
-                &quantity,
-                status,
-                &compact_fee,
-                &tags,
-                &tx,
-            ]),
-            width,
-        );
-        // Prefix the tip with its column offset so equal quantities and fees on one row
-        // cannot attach an exact value to the wrong field.
-        let track = |tips: &mut Vec<look::Tip>, col: usize, shown: &str, exact: String| {
-            let cells = widths[col];
-            if cells > 0 {
-                let offset = widths[..col]
-                    .iter()
-                    .filter(|&&w| w > 0)
-                    .map(|w| w + 1)
-                    .sum::<usize>();
-                let shown = look::clip(shown, cells);
-                if offset + Span::raw(shown.as_str()).width() <= width {
-                    tips.push(look::Tip {
-                        row: lines.len(),
-                        shown,
-                        exact,
-                        column: Some(offset),
-                    });
-                }
+        let tx = field("txHash");
+        let short_tx = fmt::short_addr(tx);
+        let mut track = |i: usize, value: &str, exact: &str| {
+            let (shown, left, _) = align(i, value);
+            if !shown.is_empty() && shown != exact {
+                tips.push(look::Tip {
+                    row: lines.len(),
+                    shown,
+                    exact: exact.to_string(),
+                    column: Some(columns[i] + left),
+                });
             }
         };
-        track(&mut tips, 2, &quantity, amount_display.to_string());
+        track(0, day, timestamp);
+        track(
+            1,
+            &counterparty,
+            name.map_or(address, |_| counterparty.as_str()),
+        );
+        track(2, &quantity, amount_display);
+        track(3, state, state);
         if let Some(exact) = exact_fee {
-            track(&mut tips, 4, &compact_fee, format!("{exact} ETH"));
+            track(4, &compact_fee, &format!("{exact} ETH"));
         }
-        lines.push(Line::raw(text));
+        track(5, &tags, &tags);
+        track(6, &short_tx, tx);
+        lines.push(grid(
+            [
+                day,
+                &counterparty,
+                &quantity,
+                state,
+                &compact_fee,
+                &tags,
+                &short_tx,
+            ],
+            [muted, plain, bold, state_style, muted, muted, muted],
+            if index % 2 == 0 { plain } else { shaded },
+        ));
     }
     (lines, tips)
 }
@@ -397,7 +441,7 @@ pub fn history_chat(
 mod tests {
     use super::*;
 
-    // regression: policy engine D204
+    // regression: policy engine D210
     #[test]
     fn history_fits_the_chat_and_exposes_the_exact_fee() {
         let rows = serde_json::json!([{
@@ -417,11 +461,69 @@ mod tests {
         }
     }
 
+    // regression: policy-engine D216
+    #[test]
+    fn history_keeps_dates_whole_and_aligns_values_across_rows() {
+        let rows = serde_json::json!([
+            {
+                "occurredUtc": "2026-12-04 12:00:00",
+                "payeeName": "parth",
+                "amountDisplay": "0.03 ETH",
+                "status": "sent",
+                "tags": ["subscriptions"],
+                "gasCostWei": "12500000000000",
+                "txHash": "0xaabb1234567890abcdef1234567890abcdef1234567890abcdef12345678ccdd"
+            },
+            {
+                "occurredUtc": "2026-12-03T12:30:00Z",
+                "payeeName": "anshika",
+                "amountDisplay": "12.5 USDT",
+                "status": "pending",
+                "gasCostWei": "1000000000000"
+            }
+        ]);
+        for width in [12, 28, 36, 61, 94, 110, 160] {
+            let (lines, tips) = history_chat(&rows, None, width);
+            assert_eq!(lines.len(), 4);
+            assert!(lines.iter().all(|line| line.width() <= width));
+            if width >= 28 {
+                let date = if width >= 45 { "2026-12-04" } else { "12-04" };
+                assert!(lines[3].to_string().starts_with(date));
+                assert!(tips.iter().any(|tip| tip.exact == "2026-12-04 12:00:00"));
+            }
+        }
+        let (lines, tips) = history_chat(&rows, None, 110);
+        let first = lines[2].to_string();
+        let second = lines[3].to_string();
+        assert!(first.starts_with("2026-12-03  anshika"));
+        assert!(second.contains("#subscriptions"));
+        let end_of = |line: &str, needle: &str| line.find(needle).unwrap() + needle.len();
+        assert_eq!(end_of(&first, "12.5 USDT"), end_of(&second, "0.03 ETH"));
+        assert!(
+            lines[2]
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(Color::Yellow))
+        );
+        assert!(
+            lines[3]
+                .spans
+                .iter()
+                .all(|span| span.style.bg == Some(crate::look::SURFACE))
+        );
+        let fee = tips
+            .iter()
+            .find(|tip| tip.exact == "0.0000125 ETH")
+            .unwrap();
+        assert_eq!(fee.column, second.find("0.000012"));
+        assert!(tips.iter().any(|tip| tip.exact.starts_with("0xaabb1234")));
+    }
+
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use serde_json::json;
 
-    // regression: policy-engine D209
+    // regression: policy-engine D215
     #[test]
     fn the_tabs_and_text_are_inset_below_the_navigation() {
         let mut t = Terminal::new(TestBackend::new(MIN_WIDTH, 22)).unwrap();

@@ -166,7 +166,7 @@ def test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket(tmp_p
         settings_from({**cfg, "inference": {"mode": "zkapi", "proxy_socket": None}})
 
 
-@pytest.mark.regression("pipeline D118")
+@pytest.mark.regression("pipeline D127")
 def test_maximum_leaves_a_local_role_on_ollama(tmp_path, monkeypatch):
     from pipeline.core import models
     from pipeline.serve import settings_from

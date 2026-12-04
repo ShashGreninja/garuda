@@ -3,6 +3,7 @@
 //! Protected by running the engine as its own OS user (D29, D59, `scripts/setup-engine-user.sh`):
 //! the file is 0600 in that user's home. Run as your login user, anything you run can edit it.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -180,6 +181,10 @@ pub struct LedgerEntry {
     /// The token's symbol (D187); absent for ETH. `wei` is then in the token's smallest unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
+    /// The wallet that paid it (D205). Absent on entries from before D205, which then count
+    /// toward every wallet's limit: that can only overcount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<Address>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,6 +234,55 @@ pub struct Data {
     /// Mandates of retired payees waiting for the user's cancel (D140).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cancel_due: Vec<CancelDue>,
+    /// A wallet's own spending limits (D205), by its lowercase `0x` address, so a renamed
+    /// wallet keeps them. Absent: no limit beyond the payees' caps.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wallet_caps: BTreeMap<String, WalletCaps>,
+    /// `preferences` `unsaved_payees` (D206): `allow` (absent), `password` or `block`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved_payees: Option<String>,
+    /// `preferences` `payee_cooloff_hours` (D207), in seconds; absent or 0 is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payee_cooloff_secs: Option<u64>,
+    /// When each saved payee was saved (D207), unix seconds, by its lowercase `0x` address.
+    /// A payee saved before D207 has none and is never cooling off.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub payee_added: BTreeMap<String, u64>,
+}
+
+/// A wallet's limits (D205): per payment and over a rolling week, in ETH (wei) and per token
+/// (its smallest unit), like a payee's caps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WalletCaps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_cap_wei: Option<U256>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_cap_wei: Option<U256>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub token_caps: BTreeMap<String, TokenCaps>,
+}
+
+impl WalletCaps {
+    /// The per-payment and weekly limits for `asset`, in its smallest unit.
+    pub fn caps(&self, asset: crate::types::Asset) -> (Option<U256>, Option<U256>) {
+        match asset {
+            crate::types::Asset::Eth => (self.tx_cap_wei, self.weekly_cap_wei),
+            crate::types::Asset::Token(t) => self
+                .token_caps
+                .get(t.symbol)
+                .map_or((None, None), |c| (c.tx, c.weekly)),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tx_cap_wei.is_none() && self.weekly_cap_wei.is_none() && self.token_caps.is_empty()
+    }
+}
+
+/// The lowercase `0x` key the address-keyed maps use.
+pub fn key(a: Address) -> String {
+    format!("{a:#x}")
 }
 
 /// A provider the user added. `url` may hold an API key: it is shown only through
@@ -330,6 +384,40 @@ impl Data {
     }
 
     /// The rolling 7-day total to `payee` in `asset` (D187): each asset counts on its own.
+    /// A wallet's limits (D205), empty when it has none.
+    pub fn wallet_caps_of(&self, payer: Address) -> WalletCaps {
+        self.wallet_caps
+            .get(&key(payer))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The rule for unsaved payees (D206).
+    pub fn unsaved_rule(&self) -> crate::types::UnsavedRule {
+        (self.unsaved_payees.as_deref())
+            .and_then(crate::types::UnsavedRule::parse)
+            .unwrap_or_default()
+    }
+
+    /// Rolling 7-day total sent by `payer` on this chain in `asset`, to anyone (D205). An entry
+    /// from before D205 has no payer and counts for every wallet.
+    pub fn wallet_week_total(
+        &self,
+        payer: Address,
+        chain_id: u64,
+        asset: crate::types::Asset,
+        now: u64,
+    ) -> U256 {
+        let sym = (!asset.is_eth()).then(|| asset.symbol());
+        self.ledger
+            .iter()
+            .filter(|e| e.chain_id == chain_id && e.payer.is_none_or(|p| p == payer))
+            .filter(|e| e.asset.as_deref() == sym)
+            .filter(|e| e.status != Status::Reverted)
+            .filter(|e| e.timestamp + WEEK_SECS > now)
+            .fold(U256::ZERO, |sum, e| sum.saturating_add(e.wei))
+    }
+
     pub fn week_total_of(
         &self,
         payee: Address,
@@ -423,6 +511,7 @@ impl Data {
                 p.name
             );
         }
+        self.payee_added.insert(key(payee.address), now());
         self.payees.push(payee);
         Ok(())
     }
@@ -530,10 +619,11 @@ impl Store {
             timestamp: now(),
             status: Status::Pending,
             tx_hash: None,
-            overridden: !tx.cap_breaches.is_empty(),
+            overridden: tx.overridden(),
             request: self.request.clone(),
             history_id: None,
             asset: (!tx.asset.is_eth()).then(|| tx.asset.symbol().to_string()),
+            payer: Some(tx.payer_address),
         });
         self.save()?;
         Ok(id)
@@ -579,7 +669,7 @@ impl Store {
     pub fn add_cycle(
         &mut self,
         chain_id: u64,
-        payee: Address,
+        (payer, payee): (Option<Address>, Address),
         wei: U256,
         due_at: u64,
         tx_hash: &str,
@@ -607,6 +697,7 @@ impl Store {
             request,
             history_id: Some(history_id.into()),
             asset: None,
+            payer,
         });
         true
     }
@@ -630,6 +721,52 @@ impl Store {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    // regression: D205
+    #[test]
+    fn a_wallets_week_counts_its_own_payments_and_those_from_before_d205() {
+        let (savings, daily, alice) = (
+            Address::repeat_byte(1),
+            Address::repeat_byte(2),
+            Address::repeat_byte(9),
+        );
+        let mut d = Data::default();
+        let e = |id, payer, wei: u64, age: u64| LedgerEntry {
+            id,
+            chain_id: 1,
+            payee: alice,
+            wei: U256::from(wei),
+            timestamp: 1_000_000 - age,
+            status: Status::Sent,
+            tx_hash: None,
+            overridden: false,
+            request: None,
+            history_id: None,
+            asset: None,
+            payer,
+        };
+        d.ledger = vec![
+            e(1, Some(savings), 5, 10),
+            e(2, Some(daily), 7, 10),
+            e(3, None, 1, 10),                   // before D205: counts for both
+            e(4, Some(savings), 100, WEEK_SECS), // a week old: not this week
+        ];
+        let eth = crate::types::Asset::Eth;
+        assert_eq!(
+            d.wallet_week_total(savings, 1, eth, 1_000_000),
+            U256::from(6u64)
+        );
+        assert_eq!(
+            d.wallet_week_total(daily, 1, eth, 1_000_000),
+            U256::from(8u64)
+        );
+        assert_eq!(
+            d.wallet_week_total(savings, 2, eth, 1_000_000),
+            U256::ZERO,
+            "another chain"
+        );
+        assert!(d.wallet_caps_of(savings).is_empty());
+    }
     use super::*;
 
     /// D140: a removed payee is kept as retired; its name can be saved again for another
@@ -681,6 +818,7 @@ pub(crate) mod tests {
 
     fn entry(id: u64, payee: Address, eth: u64, age: u64, status: Status) -> LedgerEntry {
         LedgerEntry {
+            payer: None,
             id,
             chain_id: 1,
             payee,
@@ -712,7 +850,7 @@ pub(crate) mod tests {
         assert_eq!(d.week_total(a, 2, 1_000_000), U256::ZERO); // other chain
     }
 
-    // regression: policy engine D204
+    // regression: policy engine D210
     #[test]
     fn new_and_legacy_stores_default_to_reads_and_preserve_explicit_opt_out() {
         let fresh = load(&temp_store_path("fresh-privacy")).unwrap();
@@ -872,7 +1010,7 @@ pub(crate) mod tests {
             let id = format!("cycle-{n}");
             assert!(store.add_cycle(
                 31337,
-                alice,
+                (None, alice),
                 U256::from(5u64),
                 due,
                 "0xc",
@@ -881,7 +1019,7 @@ pub(crate) mod tests {
             ));
             assert!(!store.add_cycle(
                 31337,
-                alice,
+                (None, alice),
                 U256::from(5u64),
                 due,
                 "0xc",

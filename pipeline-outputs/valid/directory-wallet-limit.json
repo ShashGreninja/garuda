@@ -1,0 +1,13 @@
+{
+  "intent": "directory",
+  "requested_at": 1794571200,
+  "changes": [
+    {
+      "change": "wallet_set_cap",
+      "name": "savings",
+      "weekly_cap": "1",
+      "usdc_weekly_cap": "1000",
+      "usdt_weekly_cap": "1000"
+    }
+  ]
+}

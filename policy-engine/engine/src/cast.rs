@@ -643,11 +643,17 @@ pub fn priority_fee(net: &Network, max_fee_wei: U256) -> Result<U256> {
 }
 
 /// An unsigned EIP-1559 call with raw calldata, or a contract creation when `to` is `None`
-/// (`data` is then the init code): the daemon's batch and BatchPayer deploy transactions.
+/// (`data` is then the init code): every transaction the daemon signs that isn't a type 4.
+///
+/// Built in-process, not by `cast mktx` (D209): the daemon signs these bytes after the card, and
+/// `sign::check` compares the signed transaction with them, so a `cast` earlier on PATH (any
+/// process the user runs can put one in `~/.foundry/bin`) could otherwise change the payee, the
+/// amount or the chain behind a correct card. The chain ID is the pinned network's, never the
+/// node's. `from` is the payer: the signature, not the transaction, names it.
 #[allow(clippy::too_many_arguments)]
 pub fn mktx_call(
     net: &Network,
-    from: Address,
+    _from: Address,
     to: Option<Address>,
     data: &[u8],
     value: U256,
@@ -656,52 +662,21 @@ pub fn mktx_call(
     tip_wei: U256,
     nonce: u64,
 ) -> Result<String> {
-    let data = format!("0x{}", alloy_primitives::hex::encode(data));
-    let (from, value, nonce, chain, gas, fee, tip) = (
-        from.to_string(),
-        value.to_string(),
-        nonce.to_string(),
-        net.chain_id.to_string(),
-        gas.to_string(),
-        max_fee_wei.to_string(),
-        tip_wei.to_string(),
-    );
-    let mut args = vec!["mktx", "--raw-unsigned"];
-    let to_s = to.map(|a| a.to_string());
-    if let Some(t) = &to_s {
-        args.push(t);
-        // A plain transfer has no calldata; `cast` would read "0x" as a signature.
-        if data.len() > 2 {
-            args.push(&data);
-        }
+    if tip_wei > max_fee_wei {
+        bail!("the priority fee {tip_wei} is above the max fee {max_fee_wei}");
     }
-    args.extend([
-        "--from",
-        &from,
-        "--value",
-        &value,
-        "--nonce",
-        &nonce,
-        "--chain",
-        &chain,
-        "--gas-limit",
-        &gas,
-        "--gas-price",
-        &fee,
-        "--priority-gas-price",
-        &tip,
-    ]);
-    if to.is_none() {
-        args.extend(["--create", data.as_str()]);
-    }
-    let text = String::from_utf8_lossy(&cast(net, &args)?.stdout)
-        .trim()
-        .to_string();
-    let hex = text.strip_prefix("0x02").unwrap_or("");
-    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("cast mktx returned {text:?}, not an unsigned type 2 transaction");
-    }
-    Ok(text)
+    Ok(crate::daemon::sign::unsigned_1559(
+        &crate::daemon::sign::Eip1559 {
+            chain_id: net.chain_id,
+            nonce,
+            tip: tip_wei,
+            max_fee: max_fee_wei,
+            gas,
+            to,
+            value,
+            data,
+        },
+    ))
 }
 
 /// How many of `who`'s transactions are mined: every nonce below it is used for good.
@@ -826,6 +801,165 @@ pub fn block_time(net: &Network, n: u64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sepolia(rpc: &str) -> Network {
+        Network {
+            rpc_url: rpc.into(),
+            ..network("sepolia").unwrap()
+        }
+    }
+
+    /// D209: what the daemon signs is built in-process from the engine's own fields, with the
+    /// pinned chain ID, so no `cast` (a fake one on PATH included) chooses these bytes. A node
+    /// that can't be reached doesn't matter: nothing is asked of it.
+    // regression: F-SIGN-1
+    #[test]
+    fn the_unsigned_transaction_is_built_in_process_not_by_cast() {
+        let got = mktx_call(
+            &sepolia("http://127.0.0.1:1"),
+            Address::repeat_byte(0xbb),
+            Some(Address::with_last_byte(0xaa)),
+            &[],
+            U256::from(12_345u64),
+            21_000,
+            U256::from(2_000_000_000u64),
+            U256::from(1_000_000_000u64),
+            3,
+        )
+        .unwrap();
+        // The bytes `cast mktx --raw-unsigned` 1.9.0 prints for these fields on chain 11155111.
+        assert_eq!(
+            got,
+            "0x02ec83aa36a703843b9aca0084773594008252089400000000000000000000000000000000000000aa82303980c0"
+        );
+    }
+
+    #[test]
+    fn a_tip_above_the_max_fee_is_refused() {
+        let err = mktx_call(
+            &sepolia("http://127.0.0.1:1"),
+            Address::ZERO,
+            Some(Address::ZERO),
+            &[],
+            U256::ZERO,
+            21_000,
+            U256::from(1u64),
+            U256::from(2u64),
+            0,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("above the max fee"), "{err}");
+    }
+
+    /// D209: the in-process bytes equal real `cast mktx --raw-unsigned` for a transfer, a call
+    /// with calldata, a contract creation and zero values. Skipped without Foundry, unless
+    /// `TEST_REQUIRE_TOOLS=1` (CI).
+    #[test]
+    fn the_unsigned_bytes_match_cast_mktx() {
+        let net = sepolia("http://127.0.0.1:1");
+        let gwei = |n: u64| U256::from(n) * U256::from(1_000_000_000u64);
+        let calldata = alloy_primitives::hex::decode("a9059cbb000000000000000000000000000000000000000000000000000000000000beef0000000000000000000000000000000000000000000000000000000000000064").unwrap();
+        let init = alloy_primitives::hex::decode("6080604052348015600f57600080fd5b50").unwrap();
+        // (to, data, value, gas, max fee, tip, nonce)
+        type Case<'a> = (Option<Address>, &'a [u8], U256, u64, U256, U256, u64);
+        let cases: [Case; 4] = [
+            (
+                Some(Address::with_last_byte(0xaa)),
+                &[],
+                gwei(12_345),
+                21_000,
+                gwei(30),
+                gwei(2),
+                7,
+            ),
+            (
+                Some(Address::repeat_byte(0x1c)),
+                &calldata,
+                U256::ZERO,
+                65_000,
+                gwei(5),
+                gwei(1),
+                0,
+            ),
+            (None, &init, U256::ZERO, 1_200_000, gwei(3), gwei(3), 41),
+            (
+                Some(Address::repeat_byte(0x02)),
+                &[],
+                U256::from(1u64),
+                21_000,
+                U256::from(7u64),
+                U256::ZERO,
+                1,
+            ),
+        ];
+        for (to, data, value, gas, fee, tip, nonce) in cases {
+            let ours = mktx_call(
+                &net,
+                Address::repeat_byte(0xbb),
+                to,
+                data,
+                value,
+                gas,
+                fee,
+                tip,
+                nonce,
+            )
+            .unwrap();
+            let hex = format!("0x{}", alloy_primitives::hex::encode(data));
+            let (value, nonce, gas, fee, tip) = (
+                value.to_string(),
+                nonce.to_string(),
+                gas.to_string(),
+                fee.to_string(),
+                tip.to_string(),
+            );
+            let mut cmd = Command::new("cast");
+            cmd.args(["mktx", "--raw-unsigned"]);
+            if let Some(t) = to {
+                cmd.arg(t.to_string());
+                if !data.is_empty() {
+                    cmd.arg(&hex);
+                }
+            }
+            cmd.args([
+                "--from",
+                &Address::repeat_byte(0xbb).to_string(),
+                "--value",
+                &value,
+                "--nonce",
+                &nonce,
+                "--chain",
+                "11155111",
+                "--gas-limit",
+                &gas,
+                "--gas-price",
+                &fee,
+                "--priority-gas-price",
+                &tip,
+            ])
+            .env("ETH_RPC_URL", "http://127.0.0.1:1");
+            if to.is_none() {
+                cmd.args(["--create", &hex]);
+            }
+            let Ok(out) = cmd.output() else {
+                assert!(
+                    std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+                    "cast is missing"
+                );
+                return;
+            };
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                ours,
+                String::from_utf8_lossy(&out.stdout).trim(),
+                "to {to:?} nonce {nonce}"
+            );
+        }
+    }
 
     /// D188: USDT is pinned on Sepolia and anvil only, at different addresses.
     #[test]

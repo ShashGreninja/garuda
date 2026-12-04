@@ -286,8 +286,15 @@ function section(body, k, v) {
         }
     } else if (k === "caps") {
         const list = Array.isArray(v) ? v : v && v.payees;
-        if (!Array.isArray(list) || !list.length) return none();
-        for (const p of list) {
+        // Each wallet's own limit over everything it sends (policy engine D205).
+        const wallets = v && Array.isArray(v.wallets) ? v.wallets : [];
+        if ((!Array.isArray(list) || !list.length) && !wallets.length) return none();
+        for (const w of wallets) {
+            body.append(row(`wallet ${w.name}`, w.weekly_cap_eth ? `${orDash(w.weekly_left_eth)} left of ${w.weekly_cap_eth} ETH this week, to anyone` : "no weekly limit"));
+            if (w.weekly_cap_eth) body.append(meter(w.weekly_cap_eth, w.week_total_eth));
+            if (w.tx_cap_eth) body.append(row("per payment", `${w.tx_cap_eth} ETH`));
+        }
+        for (const p of Array.isArray(list) ? list : []) {
             body.append(row(p.name, p.weekly_cap_eth ? `${orDash(p.weekly_left_eth)} left of ${p.weekly_cap_eth} ETH` : "no weekly cap"));
             if (p.weekly_cap_eth) body.append(meter(p.weekly_cap_eth, p.week_total_eth));
             if (p.tx_cap_eth) body.append(row("per payment", `${p.tx_cap_eth} ETH`));

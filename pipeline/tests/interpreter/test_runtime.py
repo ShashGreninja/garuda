@@ -114,6 +114,58 @@ def test_filtering_on_document_content_is_refused():
     assert not r["ok"]
 
 
+TWO = [{"payee": A1, "amount": "0.5"}, {"payee": A2, "amount": "0.7"}]
+ROWS_OF = 'rows = qllm_extract(parse_document("$doc1"), "rows")\n'
+
+
+@pytest.mark.regression("pipeline D118", "DR-INT-1")
+@pytest.mark.parametrize("test", ["len(rows) > 1", "rows", "not rows", "rows and True", "len(rows) == 0"])
+def test_branching_on_how_many_records_a_document_has_is_refused(test):
+    # The document's record count chose between two requests the program wrote, with both
+    # coming out as plain literals: len() relabelled the count as trusted and `if rows:` tested it.
+    for records in (TWO, []):
+        r = run(ROWS_OF + f'if {test}:\n    pay(payees=["alice"], amounts=["5"])\n'
+                'else:\n    pay(payees=["bob"], amounts=["0.01"])', ROWS, records)
+        assert not r["ok"] and "branch" in r["error"]["message"], (test, records, r)
+
+
+@pytest.mark.regression("pipeline D118", "DR-INT-1")
+def test_a_record_count_is_a_document_value():
+    r = run(ROWS_OF + 'pay(payees=["alice"], amounts=[len(rows)])', ROWS, TWO)
+    assert r["ok"], r
+    [amount] = r["requests"][0]["args"]["amounts"]
+    assert (amount["v"], amount["p"], amount["s"], amount["t"]) == ("2", "untrusted", "inv.txt", True)
+    ok = run('xs = ["a", "b"]\npay(payees=["alice"], amounts=[len(xs)])')
+    assert ok["requests"][0]["args"]["amounts"][0]["p"] == "literal"    # the program's own list stays trusted
+
+
+@pytest.mark.regression("pipeline D118", "DR-INT-1")
+@pytest.mark.parametrize("body", ['pay(payees=["alice"], amounts=["5"])', "status()",
+                                  'pay(payees=[r.payee], amounts=[r.amount])'])
+def test_no_request_is_made_once_per_record(body):
+    r = run(ROWS_OF + f"for r in rows:\n    {body}", ROWS, TWO)
+    assert not r["ok"] and "once per record" in r["error"]["message"], r
+    assert "make one call with lists" in r["error"]["message"]
+
+
+@pytest.mark.regression("pipeline D118", "DR-INT-1")
+def test_what_a_loop_over_records_sets_is_the_documents_even_when_it_never_runs():
+    script = 'x = "bob"\n' + ROWS_OF + 'for r in rows:\n    x = "alice"\npay(payees=[x], amounts=["1"])'
+    for records, who in ((TWO, "alice"), ([], "bob")):
+        r = run(script, ROWS, records)
+        assert r["ok"], r
+        [payee] = r["requests"][0]["args"]["payees"]
+        assert (payee["v"], payee["p"], payee["s"]) == (who, "untrusted", "inv.txt"), records
+
+
+@pytest.mark.regression("pipeline D118", "DR-INT-1")
+def test_one_element_per_record_is_a_document_value():
+    r = run(ROWS_OF + 'pay(payees=[r.payee for r in rows], amounts=["1" for r in rows])', ROWS, TWO)
+    assert r["ok"], r
+    amounts = r["requests"][0]["args"]["amounts"]
+    assert [(a["v"], a["p"]) for a in amounts] == [("1", "untrusted"), ("1", "untrusted")]
+
+
 def test_document_and_record_cant_be_arguments():
     r = run('d = parse_document("$doc1")\nstatus(sections=[d])')
     assert not r["ok"] and "document" in r["error"]["message"]

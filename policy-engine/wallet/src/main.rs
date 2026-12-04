@@ -6,6 +6,7 @@
 
 mod agent;
 mod editor;
+mod effects;
 mod export;
 mod fmt;
 mod guard;
@@ -255,6 +256,8 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
+    /// `query policy` (D204): the Cedar policy the engine enforces and its hash.
+    Policy,
     /// A `hello` whose `ready` lists the networks (`rpcs`).
     Networks,
     Sql,
@@ -330,7 +333,7 @@ struct Nav {
     now: Screen,
     back: Vec<Screen>,
     fwd: Vec<Screen>,
-    chat_started: Option<Instant>,
+    transition_started: Option<Instant>,
 }
 
 impl Nav {
@@ -362,13 +365,13 @@ impl Nav {
 
     fn move_to(&mut self, to: Screen) {
         self.now = to;
-        self.chat_started = (to == Screen::Chat).then(Instant::now);
+        self.transition_started = Some(Instant::now());
     }
 
-    fn chat_transition(&self, now: Instant) -> f32 {
+    fn transition_progress(&self, now: Instant) -> f32 {
         const DURATION: Duration = Duration::from_millis(240);
         let elapsed = self
-            .chat_started
+            .transition_started
             .map_or(DURATION, |start| now.saturating_duration_since(start));
         let remaining = 1.0 - (elapsed.as_secs_f32() / DURATION.as_secs_f32()).min(1.0);
         1.0 - remaining * remaining
@@ -394,6 +397,8 @@ enum Ev {
 struct Modal {
     id: String,
     prompt: Prompt,
+    /// Who asked, when an external agent did (D201): drawn in red on the prompt.
+    origin: Option<String>,
     input: Zeroizing<String>,
     /// `NewPassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
@@ -477,6 +482,8 @@ struct Hits {
     details: Vec<(Rect, String)>,
     side_panel: Option<(Rect, u16)>,
     popup_body: Option<(&'static str, Rect, usize, usize)>,
+    popup_border: Option<(&'static str, Rect)>,
+    composer_outline: Option<Rect>,
     /// The prompt box, the width its text wraps at, and its first visible row.
     input: Rect,
     input_width: usize,
@@ -497,6 +504,8 @@ impl Hits {
         self.boxes.clear();
         self.side_panel = None;
         self.popup_body = None;
+        self.popup_border = None;
+        self.composer_outline = None;
     }
 
     fn buttons(&mut self, area: Rect, targets: impl IntoIterator<Item = (Rect, Click)>) {
@@ -610,6 +619,7 @@ struct App {
     strikes: guard::Strikes,
     /// `NO_COLOR` and `WALLET_ASCII`, applied to every frame.
     look: look::Look,
+    effects: std::cell::RefCell<effects::Effects>,
     /// The mouse is captured (hover, wheel); `/mouse off` gives selection back to the terminal.
     mouse_on: bool,
     /// Where the mouse last was, for the full-address hover.
@@ -765,7 +775,7 @@ impl App {
                 now: Screen::Home,
                 back: Vec::new(),
                 fwd: Vec::new(),
-                chat_started: None,
+                transition_started: None,
             },
             wallets: Value::Null,
             balance_at: None,
@@ -775,6 +785,7 @@ impl App {
             busy_since: None,
             strikes: guard::Strikes::default(),
             look: look::Look::from_env(),
+            effects: Default::default(),
             mouse_on: std::env::var("WALLET_MOUSE").map_or(true, |v| v != "off"),
             mouse: None,
             intro: None,
@@ -847,7 +858,14 @@ impl App {
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
-            if event::poll(Duration::from_millis(50))? {
+            let redraw_ms = if self.nav.transition_progress(Instant::now()) < 1.0
+                || self.effects.borrow().running()
+            {
+                16
+            } else {
+                50
+            };
+            if event::poll(Duration::from_millis(redraw_ms))? {
                 match event::read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => {
                         self.intro = None;
@@ -1214,6 +1232,7 @@ impl App {
             return Ok(true);
         }
         let e = &mut self.editor;
+        let mut edited = false;
         match k.code {
             KeyCode::Char('o') if ctrl => self.attach = Some(AttachBox::default()),
             KeyCode::Char('d') if ctrl => self.detach(),
@@ -1224,6 +1243,7 @@ impl App {
                 let typed = e.text();
                 if let Some((name, _, _)) = pipeline::complete(typed.trim()).first() {
                     e.set(&format!("{name} "));
+                    edited = true;
                 }
             }
             KeyCode::F(3) | KeyCode::Tab => {
@@ -1260,6 +1280,7 @@ impl App {
                 } else {
                     e.backspace()
                 };
+                edited = gone.is_some();
                 // A paste's mark: its text goes with it.
                 if let Some((PASTE, i)) = gone
                     && i < self.pastes.len()
@@ -1267,9 +1288,18 @@ impl App {
                     self.pastes.remove(i);
                 }
             }
-            KeyCode::Enter if alt || shift => e.newline(),
-            KeyCode::Char('j') if ctrl => e.newline(),
-            KeyCode::Char(c) if !ctrl => e.insert(c),
+            KeyCode::Enter if alt || shift => {
+                e.newline();
+                edited = true;
+            }
+            KeyCode::Char('j') if ctrl => {
+                e.newline();
+                edited = true;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                e.insert(c);
+                edited = true;
+            }
             KeyCode::Esc if !e.is_empty() => {
                 e.clear();
                 self.pastes.clear();
@@ -1282,6 +1312,9 @@ impl App {
             }
             KeyCode::Enter => return Ok(self.enter()),
             _ => {}
+        }
+        if edited && !self.editor.is_empty() && self.look.color {
+            self.effects.get_mut().typed(Instant::now());
         }
         Ok(true)
     }
@@ -1394,6 +1427,9 @@ impl App {
         }
         self.pastes.push(text);
         self.editor.insert(PASTE);
+        if self.look.color {
+            self.effects.get_mut().typed(Instant::now());
+        }
     }
 
     /// Empties the prompt box: the text with pastes in place, what the chat shows for it
@@ -2698,6 +2734,7 @@ impl App {
                     Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
+                    Query::Policy => Kind::Policy,
                     Query::Mandates => Kind::Mandates,
                     Query::Context | Query::Recent { .. } => Kind::Json,
                     Query::Responses { .. } => Kind::Responses,
@@ -2800,6 +2837,20 @@ impl App {
             return;
         };
         m.entry("102").or_insert(json!("typed"));
+        // A plan from the agent socket is marked by the wallet itself, with who sent it (D201): the
+        // engine shows it on every prompt and asks for the policy password for risky requests,
+        // so it can't rest on what the pipeline child wrote.
+        if let Some(job) = &self.agent {
+            m.insert("102".into(), json!("agent"));
+            m.insert(
+                "101".into(),
+                json!(format!(
+                    "mcp:{}:{}",
+                    job.agent.name,
+                    job.agent.fingerprint()
+                )),
+            );
+        }
         if !text.is_empty() {
             // The engine refuses a value over 8 KiB; a longer prompt is cut on a char boundary.
             let mut end = text.len().min(8 * 1024);
@@ -3353,7 +3404,18 @@ impl App {
                 self.refresh();
                 self.maybe_start_onboarding();
             }
-            FromEngine::Prompt { id, re, prompt } => {
+            FromEngine::Prompt {
+                id,
+                re,
+                prompt,
+                origin,
+            } => {
+                if let Some(o) = &origin {
+                    self.say(
+                        Who::Warn,
+                        format!("⚠ Requested by {o}, not typed in this wallet. Check every line."),
+                    );
+                }
                 // `add wallet <name> <file>`: the file the user typed is the answer.
                 if let Prompt::KeystoreFile { .. } = prompt
                     && let Some(keystore) = self.keystores.remove(&re)
@@ -3405,6 +3467,7 @@ impl App {
                 self.modal = Some(Modal {
                     id,
                     prompt,
+                    origin,
                     input: Zeroizing::new(String::new()),
                     first: None,
                     files,
@@ -3612,6 +3675,11 @@ impl App {
             }
             Some(Kind::Tx) => show_tx(&data),
             Some(Kind::Tags) => vec![show_tags(&data)],
+            Some(Kind::Policy) => wallet(format!(
+                "The policy the engine enforces (D204)\nSHA-256 {}\n\n{}",
+                data["sha256"].as_str().unwrap_or("?"),
+                data["policy"].as_str().unwrap_or("")
+            )),
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
@@ -3841,6 +3909,10 @@ impl App {
     }
 
     fn draw(&self, f: &mut Frame) {
+        self.draw_at(f, Instant::now());
+    }
+
+    fn draw_at(&self, f: &mut Frame, frame_time: Instant) {
         {
             let mut h = self.hits.borrow_mut();
             h.popup();
@@ -3908,7 +3980,7 @@ impl App {
             }
             f.render_widget(Paragraph::new(Line::from(spans)), strip);
         }
-        let (mut chat, side) = if self.nav.now == Screen::Chat && self.panel {
+        let (mut chat, side) = if self.panel {
             panel::columns(body)
         } else {
             (body, None)
@@ -3917,9 +3989,24 @@ impl App {
         const WORDMARK_BAND: u16 = look::WORDMARK_ROWS + 2 * WORDMARK_PADDING;
         const WORDMARK_SIDE_PADDING: u16 = 2;
         let mark_width = chat.width.saturating_sub(2 * WORDMARK_SIDE_PADDING);
-        let chat_wordmark = self.nav.now == Screen::Chat
-            && mark_width >= look::COMPACT_WORDMARK_WIDTH
-            && chat.height >= WORDMARK_BAND + 8;
+        let chat_mark_width =
+            if mark_width < look::COMPACT_WORDMARK_WIDTH || chat.height < WORDMARK_BAND + 8 {
+                None
+            } else if mark_width >= look::WORDMARK_WIDTH {
+                Some(look::WORDMARK_WIDTH)
+            } else {
+                Some(look::COMPACT_WORDMARK_WIDTH)
+            };
+        let chat_wordmark = self.nav.now == Screen::Chat && chat_mark_width.is_some();
+        let progress = self.nav.transition_progress(frame_time);
+        let slide = |from: u16, to: u16| {
+            (f32::from(from) + (f32::from(to) - f32::from(from)) * progress).round() as u16
+        };
+        let mark_style = if chat_mark_width.is_some() && progress < 0.65 {
+            Style::new().add_modifier(Modifier::DIM)
+        } else {
+            Style::new()
+        };
         let (header, targets) = self.header(chat_wordmark, head.width);
         {
             let mut hits = self.hits.borrow_mut();
@@ -3943,8 +4030,13 @@ impl App {
             ])
             .areas(body);
             body = rest;
+            let returning = chat_mark_width.is_some() && progress < 1.0;
             let brand_lines = if large {
-                look::wordmark()
+                if returning && chat_mark_width == Some(look::COMPACT_WORDMARK_WIDTH) {
+                    look::compact_wordmark()
+                } else {
+                    look::wordmark()
+                }
             } else {
                 vec![Line::styled(
                     " GARUDA ",
@@ -3953,12 +4045,18 @@ impl App {
             };
             let text_width = brand_lines.iter().map(Line::width).max().unwrap_or(0) as u16;
             let target = brand.x + brand.width.saturating_sub(text_width) / 2;
+            let x = if returning {
+                let start = chat.x + chat.width.saturating_sub(text_width) / 2;
+                slide(start, target)
+            } else {
+                target
+            };
             let travel = self.intro.map_or(0, |start| {
                 let left = 420u128.saturating_sub(start.elapsed().as_millis().saturating_sub(110));
                 ((body.height as u128 / 2) * left / 420) as u16
             });
             let top = brand.y + if large { WORDMARK_PADDING } else { 0 };
-            let mark = Rect::new(target, top + travel, text_width, brand_lines.len() as u16);
+            let mark = Rect::new(x, top + travel, text_width, brand_lines.len() as u16);
             let h = home::Home {
                 payer: self.payer.as_deref(),
                 reads: self.ready.as_ref().is_some_and(|r| r.pipeline_reads),
@@ -3980,34 +4078,32 @@ impl App {
                 f.render_widget(Clear, mark);
             }
             if self.modal.is_none() && self.prefs.is_none() {
-                f.render_widget(Paragraph::new(brand_lines), mark);
+                f.render_widget(Paragraph::new(brand_lines).style(mark_style), mark);
             }
         } else {
-            if chat_wordmark {
-                let (wordmark, width) = if mark_width >= look::WORDMARK_WIDTH {
-                    (look::wordmark(), look::WORDMARK_WIDTH)
+            if let Some(width) = chat_mark_width {
+                let wordmark = if width == look::WORDMARK_WIDTH {
+                    look::wordmark()
                 } else {
-                    (look::compact_wordmark(), look::COMPACT_WORDMARK_WIDTH)
+                    look::compact_wordmark()
                 };
-                let progress = self.nav.chat_transition(Instant::now());
                 let rightmost = chat.right() - WORDMARK_SIDE_PADDING - width;
                 let start = (body.x + (body.width - width) / 2).min(rightmost);
                 let target = chat.x + (chat.width - width) / 2;
-                let x = target
-                    + (f32::from(start.saturating_sub(target)) * (1.0 - progress)).round() as u16;
-                let mark = Rect::new(x, chat.y + WORDMARK_PADDING, width, look::WORDMARK_ROWS);
-                let style = if progress < 0.65 {
-                    Style::new().add_modifier(Modifier::DIM)
-                } else {
-                    Style::new()
-                };
-                f.render_widget(Paragraph::new(wordmark).style(style), mark);
+                let mark = Rect::new(
+                    slide(start, target),
+                    chat.y + WORDMARK_PADDING,
+                    width,
+                    look::WORDMARK_ROWS,
+                );
+                f.render_widget(Paragraph::new(wordmark).style(mark_style), mark);
                 chat.y += WORDMARK_BAND;
                 chat.height -= WORDMARK_BAND;
             }
             self.draw_chat(f, chat, side);
         }
         self.draw_input(f, input, foot, rows, row, col);
+        self.finish_frame(f, frame_time);
     }
 
     fn popup_offset(&self, kind: &str, initial: usize) -> usize {
@@ -4333,6 +4429,7 @@ impl App {
             let mut h = self.hits.borrow_mut();
             (h.input, h.input_top) = (input, top);
             h.input_width = input.width.saturating_sub(4).max(1) as usize;
+            h.composer_outline = (!locked && !self.editor.is_empty()).then_some(input);
         }
         let typed: Vec<Line> = if self.editor.is_empty() {
             vec![Line::styled(
@@ -4492,6 +4589,9 @@ impl App {
         } else if self.keys_help {
             draw_keys_help(f, self);
         }
+    }
+
+    fn finish_frame(&self, f: &mut Frame, frame_time: Instant) {
         {
             let hits = self.hits.borrow();
             if let Some((kind, _)) = self.popup_scroll.get()
@@ -4499,13 +4599,20 @@ impl App {
             {
                 self.popup_scroll.set(None);
             }
-            if let Some((rect, _)) =
-                hits.targets.iter().rev().find(|(r, click)| {
-                    *click != Click::FocusPassword && look::contains(*r, self.mouse)
-                })
-            {
-                look::hover_button(f.buffer_mut(), *rect, self.look.color);
-            }
+            let hovered = hits
+                .targets
+                .iter()
+                .rev()
+                .find(|(r, click)| *click != Click::FocusPassword && look::contains(*r, self.mouse))
+                .copied();
+            self.effects.borrow_mut().draw(
+                f.buffer_mut(),
+                frame_time,
+                self.look.color,
+                hovered,
+                hits.popup_border,
+                hits.composer_outline,
+            );
         }
         if let Some((b, from, to)) = self.sel {
             let buf = f.buffer_mut();
@@ -4541,6 +4648,7 @@ impl App {
             .border_type(BorderType::Rounded)
             .padding(Padding::horizontal(1))
             .style(Style::new().bg(look::SURFACE))
+            .border_style(Style::new().fg(look::MUTED))
             .title(title);
         let inner = block.inner(area);
         let [body, footer] = Layout::vertical([
@@ -4563,6 +4671,7 @@ impl App {
         let mut hits = self.hits.borrow_mut();
         hits.popup();
         hits.popup_body = Some(("menu", body, offset, limit));
+        hits.popup_border = Some(("menu", area));
         let mut lines = Vec::new();
         for (i, (name, current)) in rows
             .iter()
@@ -4978,13 +5087,24 @@ impl App {
             let shown = input_tail(&typed, width.saturating_sub(3));
             field.push(Line::styled(format!(" {shown}▌ "), style));
         }
-        let notes = m.note.as_ref().map_or_else(Vec::new, |note| {
-            look::wrap_line(
+        let mut notes = Vec::new();
+        if let Some(origin) = &m.origin {
+            notes.extend(look::wrap_line(
+                &Line::styled(
+                    format!("⚠ Requested by {origin}, not typed in this wallet"),
+                    Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                ),
+                width,
+                0,
+            ));
+        }
+        if let Some(note) = &m.note {
+            notes.extend(look::wrap_line(
                 &Line::styled(note.as_str(), Style::new().fg(Color::Yellow)),
                 width,
                 0,
-            )
-        });
+            ));
+        }
         let area = centered(
             f.area(),
             (body.len() + field.len() + notes.len() + buttons.len() + 3).min(u16::MAX as usize)
@@ -5055,6 +5175,7 @@ impl App {
             let mut hits = self.hits.borrow_mut();
             hits.popup();
             hits.popup_body = Some(("modal", body_area, scroll, limit));
+            hits.popup_border = (!warn).then_some(("modal", area));
             hits.details
                 .extend(look::tip_regions(f, body_area, &body, &tips, false, scroll));
             hits.buttons(controls, targets);
@@ -6204,6 +6325,7 @@ fn draw_popup(
     f.render_widget(Paragraph::new(controls.0.clone()), footer);
     hits.popup();
     hits.popup_body = Some((kind, body, scroll, limit));
+    hits.popup_border = Some((kind, area));
     hits.buttons(footer, controls.1.iter().copied());
     (body, scroll)
 }
@@ -6436,7 +6558,7 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
             ]
         })
         .collect();
-    vec![tab(
+    let mut out = vec![tab(
         "Spending caps",
         &[
             "Contact",
@@ -6447,7 +6569,34 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
         ],
         rows,
         "No saved contacts.",
-    )]
+    )];
+    // Each wallet's own limits, over everything it sends (D205).
+    let wallets: Vec<Vec<String>> = (data["wallets"].as_array().into_iter().flatten())
+        .map(|w| {
+            vec![
+                str_cell(&w["name"]),
+                eth_cell(&w["tx_cap_eth"]),
+                eth_cell(&w["weekly_cap_eth"]),
+                eth_cell(&w["week_total_eth"]),
+                eth_cell(&w["weekly_left_eth"]),
+            ]
+        })
+        .collect();
+    if !wallets.is_empty() {
+        out.push(tab(
+            "Wallet limits (every payee, saved or not)",
+            &[
+                "Wallet",
+                "Per payment",
+                "Weekly",
+                "Sent this week",
+                "Left this week",
+            ],
+            wallets,
+            "",
+        ));
+    }
+    out
 }
 
 fn show_directory(data: &Value) -> Vec<(Who, String)> {
@@ -6643,6 +6792,16 @@ fn show_tx(data: &Value) -> Vec<(Who, String)> {
     if !errors.is_empty() {
         more += "\nThe node said:";
         for l in errors {
+            more += &format!("\n  {l}");
+        }
+    }
+    // The Cedar decisions that checked it (D204).
+    let decisions: Vec<&str> = (data["decisions"].as_array().into_iter().flatten())
+        .filter_map(|d| d["line"].as_str())
+        .collect();
+    if !decisions.is_empty() {
+        more += "\nChecked by:";
+        for l in decisions {
             more += &format!("\n  {l}");
         }
     }
@@ -7219,6 +7378,7 @@ mod tests {
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id.clone(),
             prompt: Prompt::Approve {
@@ -7287,6 +7447,7 @@ mod tests {
 
         // A popup takes over the footer and locks the prompt box.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w9".into(),
             prompt: Prompt::Password {
@@ -7545,6 +7706,7 @@ mod tests {
             estimate: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Mode {
@@ -7688,6 +7850,7 @@ mod tests {
             speed: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -7744,6 +7907,7 @@ mod tests {
         // A new password below Fair is refused with what's missing; Fair goes on.
         app.modal = None;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::NewPassword,
@@ -8146,6 +8310,7 @@ code: rpc_failed",
 
         // A popup's buttons answer for their keys; Home behind it doesn't react.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::Confirm {
@@ -8189,6 +8354,7 @@ code: rpc_failed",
             asset: "ETH".into(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p3".into(),
             re: "w3".into(),
             prompt: Prompt::Approve {
@@ -8346,14 +8512,14 @@ code: rpc_failed",
         );
     }
 
-    // regression: policy engine D204
+    // regression: policy engine D210
     #[test]
     fn chat_centers_the_wordmark_with_clearance_above_the_conversation() {
         let (wallet, _engine) = UnixStream::pair().unwrap();
         let (tx, _rx) = mpsc::channel();
         let mut app = App::new(wallet, tx, None);
         app.nav.go(Screen::Chat);
-        app.nav.chat_started = None;
+        app.nav.transition_started = None;
         app.look = look::Look {
             color: true,
             ascii: false,
@@ -8422,25 +8588,195 @@ code: rpc_failed",
     }
 
     #[test]
-    fn entering_chat_starts_a_short_transition_even_via_navigation_history() {
+    fn navigation_starts_a_short_transition_in_either_direction() {
         let mut nav = Nav {
             now: Screen::Home,
             back: Vec::new(),
             fwd: Vec::new(),
-            chat_started: None,
+            transition_started: None,
         };
         nav.go(Screen::Chat);
-        let start = nav.chat_started.unwrap();
-        assert_eq!(nav.chat_transition(start), 0.0);
-        let halfway = nav.chat_transition(start + Duration::from_millis(120));
+        let start = nav.transition_started.unwrap();
+        assert_eq!(nav.transition_progress(start), 0.0);
+        let halfway = nav.transition_progress(start + Duration::from_millis(120));
         assert!(0.0 < halfway && halfway < 1.0);
-        assert_eq!(nav.chat_transition(start + Duration::from_millis(240)), 1.0);
+        assert_eq!(
+            nav.transition_progress(start + Duration::from_millis(240)),
+            1.0
+        );
         nav.go(Screen::Chat);
-        assert_eq!(nav.chat_started, Some(start));
+        assert_eq!(nav.transition_started, Some(start));
         assert!(nav.back());
-        assert!(nav.chat_started.is_none());
+        let back = nav.transition_started.unwrap();
+        assert_eq!(nav.transition_progress(back), 0.0);
+        nav.go(Screen::Home);
+        assert_eq!(nav.transition_started, Some(back));
         assert!(nav.forward());
-        assert!(nav.chat_started.is_some());
+        assert!(nav.transition_started.is_some());
+    }
+
+    #[test]
+    fn returning_home_moves_the_wordmark_from_chat_to_the_home_center() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.nav.go(Screen::Chat);
+        app.look.ascii = false;
+        app.panel = true;
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let origin = |terminal: &mut Terminal<TestBackend>, app: &App, time| {
+            terminal.draw(|f| app.draw_at(f, time)).unwrap();
+            (0..120)
+                .find(|&x| terminal.backend().buffer()[(x, 2)].symbol() == "█")
+                .unwrap()
+        };
+        let settled = app.nav.transition_started.unwrap() + Duration::from_millis(240);
+        let chat = origin(&mut terminal, &app, settled);
+        assert!(app.nav.back());
+        let start = app.nav.transition_started.unwrap();
+        assert_eq!(origin(&mut terminal, &app, start), chat);
+        let middle = origin(&mut terminal, &app, start + Duration::from_millis(120));
+        let home = origin(&mut terminal, &app, start + Duration::from_millis(240));
+        assert!(chat < middle && middle < home);
+        assert_eq!(home, (120 - look::WORDMARK_WIDTH) / 2 + 2);
+    }
+
+    #[test]
+    fn card_and_hover_effects_keep_text_and_hit_targets_in_place() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.look = look::Look {
+            color: true,
+            ascii: false,
+        };
+        app.open_prefs(0);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let now = Instant::now();
+        terminal.draw(|f| app.draw_at(f, now)).unwrap();
+        let (_, panel) = app.hits.borrow().popup_border.unwrap();
+        let (x, y) = (panel.x, panel.y);
+        let close = {
+            let hits = app.hits.borrow();
+            hits.targets
+                .iter()
+                .find(|(_, click)| *click == Click::Key(KeyCode::Esc))
+                .unwrap()
+                .0
+        };
+        let original = terminal.backend().buffer()[(close.x, close.y)].clone();
+        let original_border = terminal.backend().buffer()[(x, y)].fg;
+        assert_eq!(original_border, look::SKY);
+
+        app.mouse = Some((close.x, close.y));
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(20)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(close.x, close.y)], original);
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(70)))
+            .unwrap();
+        let mid = &terminal.backend().buffer()[(close.x, close.y)];
+        assert_eq!(mid.fg, original.fg);
+        assert_ne!(mid.bg, original.bg);
+        let middle_bg = mid.bg;
+        assert_eq!(
+            app.hits.borrow().at(close.x, close.y),
+            Some(Click::Key(KeyCode::Esc))
+        );
+
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(340)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(x, y)].fg, look::MUTED);
+        assert_eq!(buf[(x, y)].symbol(), "╭");
+        assert_eq!(buf[(close.x, close.y)].fg, original.fg);
+        assert_ne!(buf[(close.x, close.y)].bg, middle_bg);
+        assert!(!app.effects.borrow().running());
+
+        app.mouse = None;
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(350)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(close.x, close.y)], original);
+
+        app.look.color = false;
+        app.mouse = Some((close.x, close.y));
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(360)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert!(
+            buf[(close.x, close.y)]
+                .modifier
+                .contains(Modifier::UNDERLINED)
+        );
+        assert_eq!(buf[(x, y)].fg, Color::Reset);
+        assert!(!app.effects.borrow().running());
+    }
+
+    // regression: policy-engine D219
+    #[test]
+    fn typing_moves_a_highlight_around_the_ask_outline() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.look = look::Look {
+            color: true,
+            ascii: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let input = app.hits.borrow().input;
+        let edge = (input.x + 1, input.bottom() - 1);
+        let text = (input.x + 1, input.y + 1);
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::PAPER);
+
+        app.key(KeyEvent::from(KeyCode::Char('a'))).unwrap();
+        let now = Instant::now();
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(70)))
+            .unwrap();
+        let near = terminal.backend().buffer()[edge].fg;
+        assert_ne!(near, look::PAPER);
+        assert_ne!(near, look::SKY);
+        assert!(app.effects.borrow().running());
+
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(380)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[edge].fg, look::SKY);
+        assert_eq!(buf[edge].symbol(), "─");
+        assert_eq!(buf[text].symbol(), "a");
+        assert_eq!(buf[text].fg, look::PAPER);
+
+        app.key(KeyEvent::from(KeyCode::Left)).unwrap();
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(1_000)))
+            .unwrap();
+        let fading = terminal.backend().buffer()[edge].fg;
+        assert!(fading != look::PAPER && fading != look::SKY);
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(1_300)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::PAPER);
+        assert!(!app.effects.borrow().running());
+
+        app.paste("pasted text".into());
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_ne!(terminal.backend().buffer()[edge].fg, look::PAPER);
+        app.open_prefs(0);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(app.hits.borrow().composer_outline.is_none());
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::MUTED);
     }
 
     #[test]
@@ -8508,7 +8844,7 @@ code: rpc_failed",
         assert_eq!(app.activity(), None, "quiet reads show nothing");
     }
 
-    // regression: policy-engine D207
+    // regression: policy-engine D213
     #[test]
     fn header_navigation_stays_put_as_wallet_details_and_history_change() {
         let (w, _engine) = UnixStream::pair().unwrap();
@@ -8541,7 +8877,7 @@ code: rpc_failed",
                 now: Screen::Home,
                 back: Vec::new(),
                 fwd: Vec::new(),
-                chat_started: None,
+                transition_started: None,
             };
             app.payer = Some("savings".into());
             app.wallets = Value::Null;
@@ -8720,6 +9056,7 @@ code: rpc_failed",
             [json!("wallet"), json!("add"), json!("travel")]
         );
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -8739,6 +9076,7 @@ code: rpc_failed",
         // `add wallet <name>` alone: the user picks the file on the prompt.
         let (id, _) = submitted(&mut app, &mut engine, "/add wallet trips");
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -9144,6 +9482,7 @@ code: rpc_failed",
             tokens: Vec::new(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Approve {
@@ -9207,7 +9546,7 @@ code: rpc_failed",
         assert_eq!(sent["answer"]["secret"], "pw");
     }
 
-    // regression: policy-engine D205
+    // regression: policy-engine D211
     #[test]
     fn narrow_prompt_scrolls_its_details_and_keeps_all_action_buttons_clickable() {
         use ratatui::{Terminal, backend::TestBackend};
@@ -9217,6 +9556,7 @@ code: rpc_failed",
         let mut app = App::new(w, tx, None);
         app.look.color = true;
         app.engine(FromEngine::Prompt {
+            origin: Some("demo agent".into()),
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Stuck {
@@ -9239,6 +9579,9 @@ code: rpc_failed",
             find_text(buf, buf.area, label).unwrap_or_else(|| panic!("missing {label}: {buf:?}"))
         };
         let stop = find(&t, "  Stop watching  ");
+        let origin = find(&t, "Requested by demo");
+        assert_eq!(find(&t, "agent, not typed").y, origin.y + 1);
+        assert!(origin.y + 1 < stop.y);
         assert_eq!(
             app.hits.borrow().at(stop.x, stop.y),
             Some(Click::Key(KeyCode::Char('x')))
@@ -9308,6 +9651,7 @@ code: rpc_failed",
         let (tx, _rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -9397,13 +9741,14 @@ mod agent_tests {
         let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
             panic!("expected a submit")
         };
+        // The wallet writes both itself, with the agent's key fingerprint (D201).
+        assert_eq!(request["meta"]["102"], "agent", "marked as the agent's");
+        let who = request["meta"]["101"].as_str().unwrap_or_default();
+        let fp = app.agent.as_ref().map(|j| j.agent.fingerprint()).unwrap();
         assert_eq!(
-            request["meta"]["102"], "agent",
-            "the pipeline's origin is kept"
-        );
-        assert_eq!(
-            request["meta"]["101"], "mcp:claude-code",
-            "the allowed agent's name reaches the pipeline"
+            who,
+            format!("mcp:claude-code:{fp}"),
+            "the allowed agent and its key"
         );
         assert!(logged(&app, Who::You, "[from your agent claude-code · "));
         assert_eq!(request["payees"], json!(["vinay"]));
