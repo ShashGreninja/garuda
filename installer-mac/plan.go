@@ -81,8 +81,6 @@ func Recommend(s System) Plan {
 		}
 		p.QReason = "this machine is below the baseline for reliable local extraction"
 	}
-	// zkAPI's client ships for Linux x86_64 only (D192), so Maximum isn't offered on macOS yet.
-	p.Notes = append(p.Notes, "Maximum privacy (zkAPI) has no macOS build yet, so it isn't offered.")
 	if s.Major > 0 && s.Major < MinMacOS {
 		p.Notes = append(p.Notes, fmt.Sprintf("macOS %d is older than %d: Python 3.14 and Ollama may not run.", s.Major, MinMacOS))
 	}
@@ -96,7 +94,7 @@ func (p Plan) UseOllama() bool { return p.QLLM == "local" || p.PLLM == "local" }
 func (p Plan) Facts(arch string) map[string]string {
 	f := map[string]string{
 		"accel": p.Accel, "office": p.Office, "browser": p.Browser, "arch": arch,
-		"ollama": "no", "qllm": p.QLLM, "pllm": p.PLLM,
+		"ollama": "no", "qllm": p.QLLM, "pllm": p.PLLM, "privacy": p.Privacy,
 	}
 	if p.UseOllama() {
 		f["ollama"] = "yes"

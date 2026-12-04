@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -14,18 +15,29 @@ import (
 )
 
 // regression: PR #124
-func TestLaunchDaemonEnablesBeforeBootstrap(t *testing.T) {
+func TestLaunchDaemonIsEnabledBeforeBootstrap(t *testing.T) {
 	var calls [][]string
-	err := startLaunchDaemon(torLabel, torPlist, func(command string, args ...string) error {
-		calls = append(calls, append([]string{command}, args...))
+	disabled := true
+	launch := func(name string, args ...string) error {
+		calls = append(calls, append([]string{name}, args...))
+		if args[0] == "enable" {
+			disabled = false
+			return nil
+		}
+		if disabled {
+			return errors.New("launchd refuses to bootstrap a disabled job")
+		}
 		return nil
-	})
+	}
+	if err := startLaunchDaemon(torLabel, torPlist, launch); err != nil {
+		t.Fatal(err)
+	}
 	want := [][]string{
 		{"launchctl", "enable", "system/" + torLabel},
 		{"launchctl", "bootstrap", "system", torPlist},
 	}
-	if err != nil || !reflect.DeepEqual(calls, want) {
-		t.Fatalf("start Tor ran %v, want %v, err %v", calls, want, err)
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("launchctl calls = %v, want %v", calls, want)
 	}
 }
 
@@ -53,6 +65,29 @@ func TestEnsureDirMakesMissingParentsReachable(t *testing.T) {
 	}
 	if info, _ := os.Stat(filepath.Join(base, "usr/local")); info.Mode().Perm() != 0o711 {
 		t.Errorf("an existing parent became %v", info.Mode().Perm())
+	}
+}
+
+// regression: I61
+func TestChromeSystemRegistrationNeedsNoUserProfile(t *testing.T) {
+	library := t.TempDir()
+	path := filepath.Join(library, chromeHostDir, hostName+".json")
+	for _, want := range []string{"initial manifest", "updated manifest"} {
+		if err := writeChromeHost(library, []byte(want)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("Chrome manifest = %q, %v", got, err)
+		}
+	}
+	outside := t.TempDir()
+	otherLibrary := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(otherLibrary, "Google")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeChromeHost(otherLibrary, []byte("unsafe")); err == nil {
+		t.Fatal("followed a symlink in the system registration path")
 	}
 }
 

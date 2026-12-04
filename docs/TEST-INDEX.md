@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 412 | 166 | 1 | — | 79 | 12 | 579 |
-| rust | 525 | 27 | 3 | — | 109 | 7 | 555 |
+| python | 422 | 168 | 1 | — | 79 | 12 | 591 |
+| rust | 528 | 27 | 3 | — | 111 | 7 | 558 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1110 | 194 | 4 | — | 214 | 19 | 1308 |
+| **all** | 1131 | 196 | 4 | — | 219 | 19 | 1331 |
 
 ## Blocks × tiers
 
@@ -30,7 +30,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-READ](#pl-read) | 79 | 23 | — | — | 10 | — |
 | [PL-SERVE](#pl-serve) | 1 | 52 | 4 | — | 6 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
-| [PL-TRAIN](#pl-train) | 38 | 1 | — | — | — | — |
+| [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 12 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 25 | — | — | — | — | — |
 | [PE-RESOLVE](#pe-resolve) | 19 | 1 | — | — | 3 | — |
@@ -42,14 +42,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 24 | 5 | 3 | — | 15 | 1 |
-| [FE-WALLET](#fe-wallet) | 178 | — | 3 | — | 28 | 1 |
-| [FE-SANDBOX](#fe-sandbox) | 9 | 3 | 3 | — | 5 | — |
+| [FE-WALLET](#fe-wallet) | 179 | — | 3 | — | 29 | 1 |
+| [FE-SANDBOX](#fe-sandbox) | 11 | 3 | 3 | — | 6 | — |
 | [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 10 | — |
 | [FE-EXT](#fe-ext) | 56 | — | 1 | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 40 | — | — | — | 12 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -644,6 +644,18 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_fetch_all_resumes_across_part_files | `training/web_injection/tests/test_sources.py:107` | unit |  |  |  |
 | test_fetch_one_skips_a_record_that_never_answers | `training/web_injection/tests/test_sources.py:133` | unit |  |  |  |
 | test_build_pages_builds_folders_together_and_keeps_live_licence | `training/web_injection/tests/test_sources.py:142` | unit |  |  |  |
+| test_pool_lines_means_per_line | `training/web_injection/tests/test_training.py:33` | unit |  |  |  |
+| test_encoder_assigns_tokens_to_lines | `training/web_injection/tests/test_training.py:77` | unit |  |  |  |
+| test_train_score_and_probe_run_on_cpu | `training/web_injection/tests/test_training.py:86` | integration |  |  |  |
+| test_metrics_helpers | `training/web_injection/tests/test_training.py:106` | unit |  |  |  |
+| test_model_heads_state_has_only_heads | `training/web_injection/tests/test_training.py:114` | unit |  |  |  |
+| test_encoder_without_remap_uses_tokenizer_ids | `training/web_injection/tests/test_training.py:119` | unit |  |  |  |
+| test_export_onnx_matches_pytorch | `training/web_injection/tests/test_training.py:126` | integration |  |  |  |
+| test_calibration_helpers | `training/web_injection/tests/test_training.py:142` | unit |  |  |  |
+| test_page_bands_follow_decide | `training/web_injection/tests/test_training.py:154` | unit |  |  |  |
+| test_mining_candidates_take_the_highest | `training/web_injection/tests/test_training.py:165` | unit |  |  |  |
+| test_score_config_exactly_as_the_cell_builds_it | `training/web_injection/tests/test_training.py:174` | unit |  |  |  |
+| test_checkpoint_selection_uses_strict_fpr_and_keeps_the_later_tie | `training/web_injection/tests/test_training.py:190` | unit |  |  |  |
 
 ### PE-PROTO
 
@@ -1207,33 +1219,34 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | a_plan_folds_in_if_else | `policy-engine/wallet/src/reply.rs:302` | unit |  |  |  |
 | malformed_answers_become_chat | `policy-engine/wallet/src/reply.rs:337` | unit |  |  |  |
 | a_preference_is_only_staged_and_a_refusal_is_kept | `policy-engine/wallet/src/reply.rs:350` | unit |  |  |  |
-| configured_account_skips_setup_and_only_explicit_missing_launches_it | `policy-engine/wallet/src/server_manager.rs:1249` | unit |  |  |  |
-| setup_failure_cancel_and_failed_reverification_are_errors | `policy-engine/wallet/src/server_manager.rs:1266` | unit |  |  |  |
-| launch_never_opens_zkapi_setup | `policy-engine/wallet/src/server_manager.rs:1294` | unit | policy-engine D230 |  |  |
-| status_errors_do_not_trigger_setup | `policy-engine/wallet/src/server_manager.rs:1303` | unit |  |  |  |
-| the_wrapper_runs_the_client_with_the_config_dir_and_given_arguments | `policy-engine/wallet/src/server_manager.rs:1313` | unit |  |  |  |
-| the_last_log_line_is_the_newest_message_without_the_date | `policy-engine/wallet/src/server_manager.rs:1350` | unit |  |  |  |
-| first_time_setup_opens_the_upstream_editor_in_a_new_terminal | `policy-engine/wallet/src/server_manager.rs:1385` | unit |  |  |  |
-| missing_companion_and_proof_assets_have_specific_errors | `policy-engine/wallet/src/server_manager.rs:1413` | unit |  |  |  |
-| client_version_must_match_the_pinned_release | `policy-engine/wallet/src/server_manager.rs:1444` | unit |  |  |  |
-| runtime_directory_is_private_and_socket_collisions_are_preserved | `policy-engine/wallet/src/server_manager.rs:1450` | unit |  |  |  |
-| stale_socket_is_left_for_its_listener_to_validate_and_clean | `policy-engine/wallet/src/server_manager.rs:1470` | unit |  |  |  |
-| active_socket_prevents_duplicate_launch | `policy-engine/wallet/src/server_manager.rs:1491` | unit |  |  |  |
-| readiness_waits_for_both_authenticated_uds_services | `policy-engine/wallet/src/server_manager.rs:1513` | unit |  |  |  |
-| readiness_rejects_an_unfunded_account | `policy-engine/wallet/src/server_manager.rs:1604` | unit | D165 |  |  |
-| manager_waits_for_readiness_and_reaps_its_owned_process_on_drop | `policy-engine/wallet/src/server_manager.rs:1716` | unit |  |  |  |
-| manager_detects_an_unexpected_client_exit | `policy-engine/wallet/src/server_manager.rs:1752` | unit |  |  |  |
-| startup_timeout_stops_and_reaps_the_owned_child | `policy-engine/wallet/src/server_manager.rs:1786` | unit |  |  |  |
+| configured_account_skips_setup_and_only_explicit_missing_launches_it | `policy-engine/wallet/src/server_manager.rs:1275` | unit |  |  |  |
+| setup_failure_cancel_and_failed_reverification_are_errors | `policy-engine/wallet/src/server_manager.rs:1292` | unit |  |  |  |
+| launch_never_opens_zkapi_setup | `policy-engine/wallet/src/server_manager.rs:1320` | unit | policy-engine D230 |  |  |
+| status_errors_do_not_trigger_setup | `policy-engine/wallet/src/server_manager.rs:1329` | unit |  |  |  |
+| the_wrapper_runs_the_client_with_the_config_dir_and_given_arguments | `policy-engine/wallet/src/server_manager.rs:1339` | unit |  |  |  |
+| the_last_log_line_is_the_newest_message_without_the_date | `policy-engine/wallet/src/server_manager.rs:1376` | unit |  |  |  |
+| first_time_setup_opens_the_upstream_editor_in_a_new_terminal | `policy-engine/wallet/src/server_manager.rs:1411` | unit |  |  |  |
+| missing_companion_and_proof_assets_have_specific_errors | `policy-engine/wallet/src/server_manager.rs:1439` | unit |  |  |  |
+| client_version_must_match_the_pinned_release | `policy-engine/wallet/src/server_manager.rs:1470` | unit |  |  |  |
+| macos_uses_native_zkapi_profiles_and_keeps_existing_dot_config_profiles | `policy-engine/wallet/src/server_manager.rs:1478` | unit | policy-engine D212 |  |  |
+| runtime_directory_is_private_and_socket_collisions_are_preserved | `policy-engine/wallet/src/server_manager.rs:1495` | unit |  |  |  |
+| stale_socket_is_left_for_its_listener_to_validate_and_clean | `policy-engine/wallet/src/server_manager.rs:1515` | unit |  |  |  |
+| active_socket_prevents_duplicate_launch | `policy-engine/wallet/src/server_manager.rs:1536` | unit |  |  |  |
+| readiness_waits_for_both_authenticated_uds_services | `policy-engine/wallet/src/server_manager.rs:1558` | unit |  |  |  |
+| readiness_rejects_an_unfunded_account | `policy-engine/wallet/src/server_manager.rs:1649` | unit | D165 |  |  |
+| manager_waits_for_readiness_and_reaps_its_owned_process_on_drop | `policy-engine/wallet/src/server_manager.rs:1761` | unit |  |  |  |
+| manager_detects_an_unexpected_client_exit | `policy-engine/wallet/src/server_manager.rs:1797` | unit |  |  |  |
+| startup_timeout_stops_and_reaps_the_owned_child | `policy-engine/wallet/src/server_manager.rs:1831` | unit |  |  |  |
 | a_bad_file_is_set_aside_and_nothing_runs_until_models_are_saved | `policy-engine/wallet/src/setup.rs:298` | unit |  |  |  |
 | strength_follows_the_rules | `policy-engine/wallet/src/strength.rs:110` | unit |  |  |  |
 | columns_line_up | `policy-engine/wallet/src/table.rs:48` | unit |  |  |  |
 | secret_keys_are_masked_and_vault_tokens_are_not | `policy-engine/wallet/src/trace.rs:283` | unit |  |  |  |
 | keys_and_urls_with_keys_never_reach_the_trace | `policy-engine/wallet/src/trace.rs:295` | unit | D201 |  |  |
 | a_turn_keeps_its_length_not_its_text | `policy-engine/wallet/src/trace.rs:321` | unit |  |  |  |
-| maximum_requires_a_loopback_socks_relay | `policy-engine/wallet/src/zkapi.rs:431` | unit |  | anvil |  |
-| mode_defaults_off_and_persists_explicit_changes_privately | `policy-engine/wallet/src/zkapi.rs:447` | unit |  | anvil |  |
-| a_test_profile_keeps_its_own_mode_file | `policy-engine/wallet/src/zkapi.rs:467` | unit |  | anvil |  |
-| invalid_mode_state_is_not_silently_enabled | `policy-engine/wallet/src/zkapi.rs:489` | unit |  | anvil |  |
+| maximum_requires_a_loopback_socks_relay | `policy-engine/wallet/src/zkapi.rs:434` | unit |  | anvil |  |
+| mode_defaults_off_and_persists_explicit_changes_privately | `policy-engine/wallet/src/zkapi.rs:450` | unit |  | anvil |  |
+| a_test_profile_keeps_its_own_mode_file | `policy-engine/wallet/src/zkapi.rs:470` | unit |  | anvil |  |
+| invalid_mode_state_is_not_silently_enabled | `policy-engine/wallet/src/zkapi.rs:492` | unit |  | anvil |  |
 | requests_carry_both_credentials_and_read_every_reply_shape | `policy-engine/wallet/src/zkapi_admin.rs:456` | unit |  |  |  |
 | a_status_for_another_network_or_a_missing_socket_is_refused | `policy-engine/wallet/src/zkapi_admin.rs:504` | unit |  |  |  |
 | a_socket_that_is_not_private_is_never_sent_credentials | `policy-engine/wallet/src/zkapi_admin.rs:518` | unit |  |  |  |
@@ -1241,13 +1254,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | live_admin_read_only | `policy-engine/wallet/src/zkapi_admin.rs:575` | unit |  |  | live |
 | amounts_parse_and_format_exactly | `policy-engine/wallet/src/zkapi_admin.rs:620` | unit |  |  |  |
 | quotes_for_another_network_or_kind_are_refused | `policy-engine/wallet/src/zkapi_admin.rs:633` | unit |  |  |  |
-| uds_proxy_tags_role_returns_backend_stream_and_cleans_its_socket | `policy-engine/wallet/src/zkapi_proxy.rs:609` | unit |  |  |  |
-| missing_go_backend_returns_explicit_error_without_tcp_fallback | `policy-engine/wallet/src/zkapi_proxy.rs:633` | unit |  |  |  |
-| go_client_backend_uses_uds_preserves_role_and_decodes_streaming_response | `policy-engine/wallet/src/zkapi_proxy.rs:650` | unit |  |  |  |
-| reads_only_the_private_profile_api_key_when_authentication_is_required | `policy-engine/wallet/src/zkapi_proxy.rs:715` | unit |  |  |  |
-| pipeline_model_gateway_calls_the_rust_wallet_proxy_over_uds | `policy-engine/wallet/src/zkapi_proxy.rs:741` | unit |  |  |  |
-| request_keeps_role_and_original_openai_json_bytes | `policy-engine/wallet/src/zkapi_proxy.rs:804` | unit |  |  |  |
-| request_rejects_invalid_or_non_object_json | `policy-engine/wallet/src/zkapi_proxy.rs:814` | unit |  |  |  |
+| uds_proxy_tags_role_returns_backend_stream_and_cleans_its_socket | `policy-engine/wallet/src/zkapi_proxy.rs:610` | unit |  |  |  |
+| missing_go_backend_returns_explicit_error_without_tcp_fallback | `policy-engine/wallet/src/zkapi_proxy.rs:634` | unit |  |  |  |
+| go_client_backend_uses_uds_preserves_role_and_decodes_streaming_response | `policy-engine/wallet/src/zkapi_proxy.rs:651` | unit |  |  |  |
+| reads_only_the_private_profile_api_key_when_authentication_is_required | `policy-engine/wallet/src/zkapi_proxy.rs:716` | unit |  |  |  |
+| pipeline_model_gateway_calls_the_rust_wallet_proxy_over_uds | `policy-engine/wallet/src/zkapi_proxy.rs:742` | unit |  |  |  |
+| request_keeps_role_and_original_openai_json_bytes | `policy-engine/wallet/src/zkapi_proxy.rs:805` | unit |  |  |  |
+| request_rejects_invalid_or_non_object_json | `policy-engine/wallet/src/zkapi_proxy.rs:815` | unit |  |  |  |
 | the_stages_follow_the_days_before_the_expiry | `policy-engine/wallet/src/zkexpiry.rs:285` | unit |  |  |  |
 | dates_are_utc_calendar_days | `policy-engine/wallet/src/zkexpiry.rs:299` | unit |  |  |  |
 | the_notice_matches_the_stage_and_the_approval | `policy-engine/wallet/src/zkexpiry.rs:307` | unit |  |  |  |
@@ -1265,15 +1278,17 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:612` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:713` | e2e |  | anvil, cast |  |
 | missing_amount_asks_then_mines_only_the_approved_payment | `policy-engine/wallet/src/e2e.rs:893` | e2e |  | anvil, cast |  |
-| setgid_mode_refuses_a_landlock_without_network_rules | `policy-engine/wallet/src/helper.rs:1132` | unit | D203 | injection model, python3 |  |
-| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:1168` | unit | D227, PR #124, policy-engine D194 | injection model, python3 |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:1265` | unit |  | injection model, python3 |  |
-| zkapi_mode_keeps_a_local_roles_ollama_port | `policy-engine/wallet/src/helper.rs:1305` | unit | policy-engine D227 | injection model, python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:1319` | unit |  | injection model, python3 |  |
-| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1360` | unit | pipeline I63 | injection model, python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1399` | unit |  | injection model, python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1437` | unit |  | injection model, python3 |  |
-| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1448` | unit | PR #112 | injection model, python3 |  |
+| setgid_mode_refuses_a_landlock_without_network_rules | `policy-engine/wallet/src/helper.rs:1172` | unit | D203 | injection model, python3 |  |
+| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:1208` | unit | D227, PR #124, policy-engine D194 | injection model, python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:1305` | unit |  | injection model, python3 |  |
+| zkapi_mode_keeps_a_local_roles_ollama_port | `policy-engine/wallet/src/helper.rs:1345` | unit | policy-engine D227 | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:1359` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1400` | unit | pipeline I63 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1439` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1477` | unit |  | injection model, python3 |  |
+| macos_wallet_session_fits_the_proxy_socket | `policy-engine/wallet/src/helper.rs:1489` | unit | policy-engine D212 | injection model, python3 |  |
+| macos_seatbelt_allows_only_the_session_proxy_sockets | `policy-engine/wallet/src/helper.rs:1505` | unit |  | injection model, python3 |  |
+| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1541` | unit | PR #112 | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:84` | integration |  |  |  |
 | a_sandboxed_child_writes_only_where_it_may | `policy-engine/wallet/tests/sandbox.rs:101` | integration |  |  |  |
 | a_sandboxed_child_connects_only_to_its_ports | `policy-engine/wallet/tests/sandbox.rs:124` | integration |  |  |  |
@@ -1577,38 +1592,46 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| TestCodingAgentSetupCanBeSkipped | `installer-mac/agent_test.go:9` | unit |  | go |  |
+| TestCodingAgentSetupAcceptsMultipleClients | `installer-mac/agent_test.go:16` | unit |  | go |  |
 | TestParseSwVers | `installer-mac/detect_test.go:10` | unit |  | go |  |
 | TestParseSysctl | `installer-mac/detect_test.go:20` | unit |  | go |  |
 | TestDsclIDsAndFreeID | `installer-mac/detect_test.go:27` | unit |  | go |  |
 | TestHostDirsUseApplicationSupport | `installer-mac/detect_test.go:45` | unit |  | go |  |
 | TestLaunchdPlist | `installer-mac/detect_test.go:57` | unit |  | go |  |
-| TestUnpackTarGz | `installer-mac/install_test.go:58` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer-mac/install_test.go:86` | unit | policy-engine D192 | go |  |
-| TestUnpackZipAndPlainFile | `installer-mac/install_test.go:109` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer-mac/install_test.go:133` | unit | policy-engine D192 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:172` | unit |  | go |  |
-| TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:196` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer-mac/install_test.go:202` | unit |  | go |  |
-| TestPutReplacesAFileWithANewOne | `installer-mac/install_test.go:230` | unit | I62 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer-mac/install_test.go:262` | unit | D197, policy-engine D223 | go |  |
+| TestInstallBundleComponentChecksChecksumAndKeepsSource | `installer-mac/install_test.go:60` | unit | policy-engine D246 | go |  |
+| TestUnpackTarGz | `installer-mac/install_test.go:93` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer-mac/install_test.go:121` | unit | policy-engine D192 | go |  |
+| TestUnpackZipAndPlainFile | `installer-mac/install_test.go:144` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer-mac/install_test.go:168` | unit | policy-engine D192 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:207` | unit |  | go |  |
+| TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:231` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer-mac/install_test.go:237` | unit |  | go |  |
+| TestPutReplacesAFileWithANewOne | `installer-mac/install_test.go:265` | unit | I62 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer-mac/install_test.go:297` | unit | D197, policy-engine D223 | go |  |
 | TestDemoManifestLoads | `installer-mac/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer-mac/manifest_test.go:24` | unit |  | go |  |
-| TestSelect | `installer-mac/manifest_test.go:49` | unit |  | go |  |
+| TestSelect | `installer-mac/manifest_test.go:50` | unit |  | go |  |
 | TestRecommendTiers | `installer-mac/plan_test.go:21` | unit |  | go |  |
 | TestRecommendSystemPieces | `installer-mac/plan_test.go:51` | unit |  | go |  |
-| TestFacts | `installer-mac/plan_test.go:73` | unit |  | go |  |
-| TestModelSettings | `installer-mac/plan_test.go:90` | unit | policy-engine D194 | go |  |
-| TestLaunchDaemonEnablesBeforeBootstrap | `installer-mac/setup_test.go:17` | unit | PR #124 | go |  |
-| TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:33` | unit | I60 | go |  |
-| TestRegisterHostsSkipsAFolderMacOSRefuses | `installer-mac/setup_test.go:60` | unit | I61 | go |  |
-| TestTorWorksOnlyWhenACircuitOpens | `installer-mac/setup_test.go:97` | unit |  | go |  |
-| TestSetTorKeepsTheRestOfTheStore | `installer-mac/setup_test.go:142` | unit |  | go |  |
-| TestTorDaemonIsLoopbackOnlyAndUnprivileged | `installer-mac/setup_test.go:189` | unit |  | go |  |
-| TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:211` | unit |  | go |  |
+| TestFacts | `installer-mac/plan_test.go:71` | unit |  | go |  |
+| TestModelSettings | `installer-mac/plan_test.go:88` | unit | policy-engine D194 | go |  |
+| TestLaunchDaemonIsEnabledBeforeBootstrap | `installer-mac/setup_test.go:18` | unit | PR #124 | go |  |
+| TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:45` | unit | I60 | go |  |
+| TestChromeSystemRegistrationNeedsNoUserProfile | `installer-mac/setup_test.go:72` | unit | I61 | go |  |
+| TestRegisterHostsSkipsAFolderMacOSRefuses | `installer-mac/setup_test.go:95` | unit | I61 | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer-mac/setup_test.go:132` | unit |  | go |  |
+| TestSetTorKeepsTheRestOfTheStore | `installer-mac/setup_test.go:177` | unit |  | go |  |
+| TestTorDaemonIsLoopbackOnlyAndUnprivileged | `installer-mac/setup_test.go:224` | unit |  | go |  |
+| TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:246` | unit |  | go |  |
 | TestOlderManifestCanInstallInRegularMode | `installer-mac/ui_test.go:47` | unit | PR #124 | go |  |
 | TestFlowToDone | `installer-mac/ui_test.go:68` | unit |  | go |  |
-| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:127` | unit |  | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:144` | unit |  | go |  |
+| TestMaximumIncludesZKAPIOnlyOnEligibleMacs | `installer-mac/ui_test.go:127` | unit |  | go |  |
+| TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers | `installer-mac/ui_test.go:155` | unit | policy-engine D246 | go |  |
+| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:179` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:196` | unit |  | go |  |
+| TestZKAPIInstallerChecksProfileBeforeEnablingMode | `installer-mac/zkapi_test.go:10` | unit |  | go |  |
+| TestZKAPIBundleRequiresExecutableProgramsAndProofFiles | `installer-mac/zkapi_test.go:39` | unit |  | go |  |
 
 ### (none)
 
@@ -1630,7 +1653,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D150 | an_empty_page_with_a_cursor_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1087`)<br>the_fallback_page_is_more_and_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1119`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2912`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`) |
 | D151 | a_fallback_page_leaves_the_resume_point_alone (`policy-engine/engine/src/daemon/activity.rs:1153`)<br>a_token_kind_and_a_big_number_are_read (`policy-engine/engine/src/daemon/activity.rs:1188`)<br>correct_queries_are_left_alone (`policy-engine/proto/src/sql.rs:460`) |
 | D154 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1035`)<br>a_token_named_eth_is_a_token_and_an_nft_is_skipped (`policy-engine/engine/src/daemon/activity.rs:1203`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`)<br>repair_fixes_both_mistakes_and_leaves_a_good_query_alone (`policy-engine/proto/src/sql.rs:367`) |
-| D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1604`) |
+| D165 | readiness_rejects_an_unfunded_account (`policy-engine/wallet/src/server_manager.rs:1649`) |
 | D166 | resume_requires_a_valid_reserved_destination (`policy-engine/bridge/src/zk.rs:539`) |
 | D167 | recovery_menu_requires_engine_authorization_and_obeys_refusal (`policy-engine/bridge/tests/native_camel.rs:260`) |
 | D168 | setup_allows_only_a_verified_stale_socket (`policy-engine/bridge/src/zk.rs:556`) |
@@ -1640,10 +1663,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:119`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:9401`) |
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1315`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:4122`) |
-| D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`) |
+| D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:297`) |
 | D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:125`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1962`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
 | D202 | a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
-| D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1132`) |
+| D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1172`) |
 | D204 | a_denial_names_the_rules_that_made_it (`policy-engine/engine/src/policy.rs:373`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`)<br>only_eth_usdc_and_usdt (`policy-engine/verify/tests/proofs.rs:89`)<br>never_looser_than_the_policy_before_d204 (`policy-engine/verify/tests/proofs.rs:162`) |
 | D205 | the caps card shows each wallet's own limit beside the payees' caps (`extension/tests/cards.test.js:174`)<br>test_a_wallet_limit_is_released_with_its_amounts_grounded (`pipeline/tests/gate/test_release.py:634`)<br>a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password (`policy-engine/engine/src/config.rs:405`)<br>a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset (`policy-engine/engine/src/daemon/pay.rs:1436`)<br>a_wallet_limit_counts_every_payee_and_the_password_overrides_it (`policy-engine/engine/src/policy.rs:400`)<br>a_wallets_week_counts_its_own_payments_and_those_from_before_d205 (`policy-engine/engine/src/store.rs:748`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`) |
 | D206 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>the_rule_for_unsaved_payees (`policy-engine/engine/src/policy.rs:443`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`)<br>payment_card_preserves_payee_policy_settings (`policy-engine/wallet/src/prefs.rs:1389`) |
@@ -1655,7 +1678,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D223 | an_honest_payment_matches_and_is_shown_as_it_moves (`policy-engine/engine/src/daemon/simulate.rs:380`)<br>money_to_anyone_else_or_a_different_amount_is_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:395`)<br>an_approval_is_always_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:420`)<br>money_through_a_contract_nets_out (`policy-engine/engine/src/daemon/simulate.rs:437`)<br>a_failed_call_and_an_unsupported_node_are_told_apart (`policy-engine/engine/src/daemon/simulate.rs:452`)<br>a_simulation_that_doesnt_match_is_denied_even_with_the_password (`policy-engine/engine/src/policy.rs:515`)<br>hostile_contracts_are_caught_on_a_real_node (`policy-engine/engine/tests/simulate.rs:142`)<br>nothing_is_allowed_when_the_simulation_didnt_match (`policy-engine/verify/tests/proofs.rs:146`) |
 | D225 | a_light_keystore_is_strengthened_to_the_same_key (`policy-engine/engine/src/daemon/sign.rs:767`)<br>only_a_private_key_file_in_a_private_folder_is_used (`policy-engine/engine/src/daemon/sign.rs:802`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`) |
 | D226 | a_locked_wallet_pays_nothing_even_with_the_password (`policy-engine/engine/src/policy.rs:499`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`)<br>nothing_is_paid_from_a_locked_wallet (`policy-engine/verify/tests/proofs.rs:131`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2240`) |
-| D227 | hid_frames_round_trip_across_several_reports (`policy-engine/engine/src/daemon/ledger.rs:365`)<br>a_device_signature_is_attached_and_checked_against_the_wallet (`policy-engine/engine/src/daemon/ledger.rs:435`)<br>a_ledger_wallet_is_added_and_pays_with_the_device (`policy-engine/engine/tests/ledger.rs:191`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1168`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2240`) |
+| D227 | hid_frames_round_trip_across_several_reports (`policy-engine/engine/src/daemon/ledger.rs:365`)<br>a_device_signature_is_attached_and_checked_against_the_wallet (`policy-engine/engine/src/daemon/ledger.rs:435`)<br>a_ledger_wallet_is_added_and_pays_with_the_device (`policy-engine/engine/tests/ledger.rs:191`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2240`) |
 | D241 | refused local Anvil connections explain how to recover (`extension/tests/cards.test.js:111`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3504`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3534`) |
 | D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:929`) |
@@ -1671,11 +1694,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | F-SIGN-1 | the_unsigned_transaction_is_built_in_process_not_by_cast (`policy-engine/engine/src/cast.rs:827`)<br>a_fake_cast_on_path_does_not_choose_the_signed_bytes (`policy-engine/engine/tests/fake_cast.rs:20`) |
 | H3 | test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth (`pipeline/tests/gate/test_release.py:548`)<br>test_units_still_ground_what_they_mean (`pipeline/tests/gate/test_release.py:557`)<br>test_a_payee_the_user_negated_is_asked_about (`pipeline/tests/gate/test_release.py:579`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
-| I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:33`) |
-| I61 | TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:60`) |
-| I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:230`) |
-| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:483`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1448`) |
-| PR #124 | TestLaunchDaemonEnablesBeforeBootstrap (`installer-mac/setup_test.go:17`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:1052`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1168`) |
+| I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:45`) |
+| I61 | TestChromeSystemRegistrationNeedsNoUserProfile (`installer-mac/setup_test.go:72`)<br>TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:95`) |
+| I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:265`) |
+| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:483`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1541`) |
+| PR #124 | TestLaunchDaemonIsEnabledBeforeBootstrap (`installer-mac/setup_test.go:18`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:1052`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`) |
 | PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1615`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
@@ -1707,28 +1730,30 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:175`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:255`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
-| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1360`) |
+| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1400`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
-| policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:90`)<br>TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1168`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:499`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:121`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:168`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
+| policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:88`)<br>TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:499`) |
 | policy-engine D211 | an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept (`policy-engine/engine/src/daemon/mod.rs:1826`)<br>wrapped_values_use_their_column_and_keep_exact_hover_on_each_row (`policy-engine/wallet/src/look.rs:552`)<br>an_agent_plan_needs_no_picked_models_but_typed_words_do (`policy-engine/wallet/src/main.rs:7400`)<br>narrow_prompt_scrolls_its_details_and_keeps_all_action_buttons_clickable (`policy-engine/wallet/src/main.rs:9812`) |
+| policy-engine D212 | macos_wallet_session_fits_the_proxy_socket (`policy-engine/wallet/src/helper.rs:1489`)<br>macos_uses_native_zkapi_profiles_and_keeps_existing_dot_config_profiles (`policy-engine/wallet/src/server_manager.rs:1478`) |
 | policy-engine D213 | header_navigation_stays_put_as_wallet_details_and_history_change (`policy-engine/wallet/src/main.rs:9046`) |
 | policy-engine D214 | zkapi_button_is_visible_only_in_maximum_privacy (`policy-engine/wallet/src/prefs.rs:1266`) |
 | policy-engine D215 | the_tabs_and_text_are_inset_below_the_navigation (`policy-engine/wallet/src/panel.rs:528`) |
 | policy-engine D216 | history_keeps_dates_whole_and_aligns_values_across_rows (`policy-engine/wallet/src/panel.rs:466`) |
 | policy-engine D217 | preferences_actions_keep_a_margin_even_when_the_body_scrolls (`policy-engine/wallet/src/prefs.rs:1241`) |
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:8922`) |
-| policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
+| policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:297`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
 | policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8714`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9126`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9155`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9201`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1625`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2026`) |
 | policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
-| policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1305`) |
+| policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1345`) |
 | policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
-| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
+| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1320`) |
 | policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:159`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1120`) |
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
+| policy-engine D246 | TestInstallBundleComponentChecksChecksumAndKeepsSource (`installer-mac/install_test.go:60`)<br>TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers (`installer-mac/ui_test.go:155`) |
 
 ## Live and manual tests
 

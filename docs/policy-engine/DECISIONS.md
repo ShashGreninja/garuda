@@ -1706,3 +1706,9 @@ Selecting Codex installs its CLI if missing and registers the skill and MCP serv
 ### D245. Install and verify each Garuda coding client (`MVP-garuda-installer-harness`) (2026-12-04)
 
 Garuda installs missing Claude Code and Antigravity CLIs with the vendor installers and installs Gemini CLI with a private Node.js runtime and the official npm package. Claude Code and Antigravity expose the skill as a slash command. Gemini CLI receives a separate user command and a prompt to trust its workspace. The Windows connector writes host-side MCP settings that launch the existing WSL wallet server. Garuda reports conflicts with higher-priority user skills and keeps custom commands intact.
+
+### D246. Match the Garuda setup flow on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The native build packages checked release assets, locked Python wheels and the Chrome extension beside Garuda. Garuda reads the adjacent manifest and verifies every component before installation. The owner registers a Foundry keystore after launchd starts the engine and can then connect coding agents through the shared setup helper.
+
+Chrome uses a system manifest pinned to the bundled extension's ID. Garuda records that manifest for uninstall and refreshes accessible browser profiles. Maximum privacy requires Apple Silicon, Seatbelt, Tor and a verified zkAPI bundle. The installer enables zkAPI mode only after it verifies a saved Sepolia profile using SOCKS5.

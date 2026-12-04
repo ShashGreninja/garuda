@@ -27,11 +27,16 @@ type Component struct {
 }
 
 type Manifest struct {
-	Release     string      `json:"release"`
-	Demo        bool        `json:"demo"`
-	ExtensionID string      `json:"extension_id"` // the Web Store's ID, allowed by the native host
-	Components  []Component `json:"components"`
+	Dir               string      `json:"-"`
+	Arch              string      `json:"arch,omitempty"`
+	Release           string      `json:"release"`
+	Demo              bool        `json:"demo"`
+	ExtensionID       string      `json:"extension_id"` // the extension ID allowed by the native host
+	ExtensionUnpacked bool        `json:"extension_unpacked,omitempty"`
+	Components        []Component `json:"components"`
 }
+
+const zkapiComponentID = "zkapi-arm64"
 
 //go:embed manifest.mac.demo.json
 var demoManifest []byte
@@ -64,11 +69,27 @@ func LoadManifest(b []byte) (Manifest, error) {
 		if c.URL != "" && (c.Dest == "" && len(c.Run) == 0 || c.Dest != "" && !filepath.IsAbs(c.Dest)) {
 			return m, fmt.Errorf("manifest: %s needs an absolute dest, or run", c.ID)
 		}
+		if c.ID == zkapiComponentID && (c.URL == "" || c.Dest != zkapiDir || len(c.Run) != 0 ||
+			len(c.When) != 2 || c.When["arch"] != "arm64" || c.When["privacy"] != "maximum") {
+			return m, fmt.Errorf("manifest: %s needs a bundle for Apple Silicon and Maximum privacy", c.ID)
+		}
 	}
 	if !m.Demo && !extensionID.MatchString(m.ExtensionID) {
 		return m, fmt.Errorf("manifest: extension_id %q is not a Chrome extension ID", m.ExtensionID)
 	}
 	return m, nil
+}
+
+func (m Manifest) offersZKAPI(s System) bool {
+	if !s.AppleSilicon || s.Arch != "arm64" || !s.Seatbelt {
+		return false
+	}
+	for _, c := range m.Components {
+		if c.ID == zkapiComponentID {
+			return true
+		}
+	}
+	return false
 }
 
 // Select keeps the components whose `when` matches the plan's facts.

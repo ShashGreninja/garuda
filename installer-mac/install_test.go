@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,40 @@ func writeTemp(t *testing.T, name string, b []byte) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// regression: policy-engine D246
+func TestInstallBundleComponentChecksChecksumAndKeepsSource(t *testing.T) {
+	bundle := t.TempDir()
+	oldDownloads := downloads
+	downloads = filepath.Join(t.TempDir(), "downloads")
+	t.Cleanup(func() { downloads = oldDownloads })
+	data := tarGz(t, entry{name: "installed", mode: 0o644, body: "payload"})
+	archive := filepath.Join(bundle, "component.tar.gz")
+	if err := os.WriteFile(archive, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "install")
+	in := Installer{Manifest: Manifest{Dir: bundle}}
+	component := Component{ID: "component", URL: filepath.Base(archive), Dest: dest, SHA256: strings.Repeat("0", 64)}
+	if err := in.Component(component); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("bad checksum: %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("checksum failure wrote to the install destination: %v", err)
+	}
+	component.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	for range 2 {
+		if err := in.Component(component); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "installed")); string(got) != "payload" || err != nil {
+		t.Fatalf("installed payload = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(archive); !bytes.Equal(got, data) || err != nil {
+		t.Fatalf("bundle archive changed: %v", err)
+	}
 }
 
 func TestUnpackTarGz(t *testing.T) {

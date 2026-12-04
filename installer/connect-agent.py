@@ -60,8 +60,9 @@ def download(url, target):
 
 def install_gemini(home, path):
     # Keep Gemini's runtime local to its launcher so existing Node projects keep their runtime.
-    arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine())
-    if not arch:
+    arch = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine())
+    system = {"Linux": "linux", "Darwin": "darwin"}.get(platform.system())
+    if not arch or not system:
         raise ValueError("install Gemini CLI and a supported Node.js runtime for this architecture")
     base = "https://nodejs.org/dist/latest-v24.x"
     data = home / ".local/share/garuda/gemini"
@@ -72,7 +73,7 @@ def install_gemini(home, path):
         download(f"{base}/SHASUMS256.txt", checksums)
         digest, filename = next(
             (line.split() for line in checksums.read_text().splitlines()
-             if line.endswith(f"-linux-{arch}.tar.xz")), ("", "")
+             if line.endswith(f"-{system}-{arch}.tar.xz")), ("", "")
         )
         if not filename or Path(filename).name != filename:
             raise ValueError("Node.js did not publish a checksum for this architecture")
@@ -328,7 +329,7 @@ def main():
     parser.add_argument("--install-codex", action="store_true",
                         help="install the Codex CLI for this user if missing")
     parser.add_argument("--install-client", action="store_true",
-                        help="install the selected Linux client for this user if missing")
+                        help="install the selected client for this user if missing")
     parser.add_argument("--windows-profile", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--wsl-distro", help=argparse.SUPPRESS)
     args = parser.parse_args()

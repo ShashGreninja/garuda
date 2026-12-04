@@ -49,8 +49,8 @@ func TestHostDirsUseApplicationSupport(t *testing.T) {
 	if !slices.Equal(got, []string{support + "BraveSoftware/Brave-Browser/NativeMessagingHosts"}) {
 		t.Fatalf("got %v", got)
 	}
-	if got := hostDirs(home, func(string) bool { return false }); !slices.Equal(got, []string{support + "Google/Chrome/NativeMessagingHosts"}) {
-		t.Fatalf("with no browser, Chrome's folder: got %v", got)
+	if got := hostDirs(home, func(string) bool { return false }); len(got) != 0 {
+		t.Fatalf("with no user profiles, got %v", got)
 	}
 }
 

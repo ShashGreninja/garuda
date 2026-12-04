@@ -50,7 +50,7 @@ func Detect() System {
 		s.Has[name] = err == nil
 	}
 	s.Has["soffice"] = exists("/Applications/LibreOffice.app") || lookAny("soffice", "libreoffice")
-	s.Has["browser"] = len(glob(InstallRoot+"/browsers/chromium_headless_shell-*")) > 0
+	s.Has["browser"] = len(glob(pipelineRoot+"/browsers/chromium_headless_shell-*")) > 0
 	return s
 }
 

@@ -25,18 +25,20 @@ import (
 // a macOS ACL instead of a POSIX one, and the native-host folders under ~/Library. The core
 // component unpacks policy-engine, wallet and wallet-host into coreDir; cast lands in castDir.
 const (
-	engineUser   = "_policyengine" // macOS service accounts start with "_" and are hidden
-	clientsGroup = "pe-clients"
-	engineHome   = "/var/db/policy-engine"
-	sockDir      = "/usr/local/var/policy-engine" // engine_proto::DEFAULT_SOCKET on macOS
-	pipelineRoot = "/opt/ef-pipeline"
-	binDir       = "/usr/local/bin"
-	daemonLabel  = "org.ethereumfoundation.policy-engine"
-	plistPath    = "/Library/LaunchDaemons/" + daemonLabel + ".plist"
-	coreDir      = InstallRoot + "/core"
-	castDir      = InstallRoot + "/foundry"
-	hostName     = "com.ef.wallet"
-	network      = "sepolia"
+	engineUser     = "_policyengine" // macOS service accounts start with "_" and are hidden
+	clientsGroup   = "pe-clients"
+	engineHome     = "/var/db/policy-engine"
+	sockDir        = "/usr/local/var/policy-engine" // engine_proto::DEFAULT_SOCKET on macOS
+	pipelineRoot   = "/opt/ef-pipeline"
+	binDir         = "/usr/local/bin"
+	daemonLabel    = "org.ethereumfoundation.policy-engine"
+	plistPath      = "/Library/LaunchDaemons/" + daemonLabel + ".plist"
+	coreDir        = InstallRoot + "/core"
+	castDir        = InstallRoot + "/foundry"
+	hostName       = "com.ef.wallet"
+	chromeHostDir  = "Google/Chrome/NativeMessagingHosts"
+	chromeHostPath = "/Library/" + chromeHostDir + "/" + hostName + ".json"
+	network        = "sepolia"
 
 	// Tor (D221): the Tor Project's expert bundle, unpacked into torDir by the tor component, run
 	// by Garuda's own LaunchDaemon as a hidden account, as the distribution's tor.service is on
@@ -403,6 +405,11 @@ func (in *Installer) wallet() error {
 			return fmt.Errorf("ACL on %s: %w", dst, err)
 		}
 	}
+	if launcher := coreDir + "/wallet-mcp"; exists(launcher) {
+		if err := copyFile(launcher, binDir+"/wallet-mcp", 0o755, 0, 0); err != nil {
+			return err
+		}
+	}
 	return engineCmd("access-mode", "setgid")
 }
 
@@ -443,9 +450,8 @@ func (in *Installer) rootOwned() error {
 	return nil
 }
 
-// nativeHost registers com.ef.wallet for every Chromium-family browser the owner has used, or for
-// Chrome if none, allowing only the Web Store's ID for the extension. On macOS the folders are
-// under ~/Library/Application Support.
+// Chrome has a system manifest even when its profile is inaccessible to the installer.
+// Refresh the owner's existing browser registrations too, since they can take precedence.
 func (in *Installer) nativeHost() error {
 	home, uid, gid, err := ownerHome(in.Owner)
 	if err != nil {
@@ -458,9 +464,47 @@ func (in *Installer) nativeHost() error {
 		"name": hostName, "description": "AI Wallet native host", "path": binDir + "/wallet-host",
 		"type": "stdio", "allowed_origins": []string{"chrome-extension://" + in.Manifest.ExtensionID + "/"},
 	}, "", "  ")
+	b = append(b, '\n')
+	if err := writeChromeHost("/Library", b); err != nil {
+		return fmt.Errorf("registering Chrome's native host: %w", err)
+	}
 	dirs := hostDirs(home, func(p string) bool { _, err := os.Stat(p); return err == nil })
-	in.hosts, in.skippedHosts, err = registerHosts(home, dirs, append(b, '\n'), uid, gid)
+	in.hosts, in.skippedHosts, err = registerHosts(home, dirs, b, uid, gid)
+	in.hosts = append(in.hosts, chromeHostPath)
 	return err
+}
+
+func writeChromeHost(library string, manifest []byte) error {
+	root, err := os.OpenRoot(library)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	rel := ""
+	for _, part := range strings.Split(chromeHostDir, "/") {
+		rel = filepath.Join(rel, part)
+		if err := root.Mkdir(rel, 0o755); err != nil && !os.IsExist(err) {
+			return err
+		}
+		info, err := root.Lstat(rel)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode().Perm()&0o022 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+			return fmt.Errorf("unsafe Chrome registration directory %s", filepath.Join(library, rel))
+		}
+	}
+	dir := filepath.Join(library, chromeHostDir)
+	tmp, err := os.CreateTemp(dir, ".garuda-host-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(manifest)
+	if err := errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, hostName+".json"))
 }
 
 // registerHosts writes the host file into each folder. macOS privacy protection (TCC) answers
@@ -482,8 +526,7 @@ func registerHosts(home string, dirs []string, b []byte, uid, gid int) (written,
 	return written, skipped, nil
 }
 
-// hostDirs: the NativeMessagingHosts folder of every browser the owner has a profile for, or
-// Chrome's when none.
+// hostDirs returns the user-level registration folders for profiles that already exist.
 func hostDirs(home string, exists func(string) bool) []string {
 	support := filepath.Join(home, "Library", "Application Support")
 	var dirs []string
@@ -491,9 +534,6 @@ func hostDirs(home string, exists func(string) bool) []string {
 		if exists(filepath.Join(support, br)) {
 			dirs = append(dirs, filepath.Join(support, br, "NativeMessagingHosts"))
 		}
-	}
-	if len(dirs) == 0 {
-		dirs = []string{filepath.Join(support, browsers[0], "NativeMessagingHosts")}
 	}
 	return dirs
 }
@@ -508,14 +548,17 @@ func hostBrowsers(dirs []string) []string {
 	return names
 }
 
-// privacy saves whether zkAPI is on (Maximum) where the wallet reads it:
-// ~/.config/wallet/zkapi-mode.json. Tor is the engine's setting, saved by finish (D203).
+// Keep zkAPI off until the post-install setup confirms a Sepolia profile over Tor.
 func (in *Installer) privacy() error {
-	home, uid, gid, err := ownerHome(in.Owner)
+	return setZKAPIMode(in.Owner, false)
+}
+
+func setZKAPIMode(owner string, enabled bool) error {
+	home, uid, gid, err := ownerHome(owner)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(map[string]bool{"enabled": in.Plan.Privacy == "maximum"})
+	b, _ := json.Marshal(map[string]bool{"enabled": enabled})
 	return ownerWrite(home, filepath.Join(home, ".config", "wallet", "zkapi-mode.json"), b, 0o600, uid, gid)
 }
 
@@ -568,6 +611,13 @@ func modelSettings(p Plan) []byte {
 // over its socket: BUG-12), the level's Tor setting, then Tor and the engine's launch daemon
 // (D221).
 func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
+	tor := privacy != "regular"
+	managedTor := tor && exec.Command("launchctl", "print", "system/"+torLabel).Run() == nil
+	if tor && (managedTor || !torListening(torAddr)) {
+		if err := run("/usr/bin/codesign", "--verify", "--strict", torBin); err != nil {
+			return fmt.Errorf("the bundled Tor executable failed macOS signature verification: %w", err)
+		}
+	}
 	store, _ := os.ReadFile(storePath)
 	if !strings.Contains(string(store), `"passwordHash"`) {
 		fmt.Fprintln(stdout, "Choose the policy password. It guards your caps and settings; at least 4 characters.")
@@ -580,12 +630,17 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 	// A daemon from an earlier install is replaced, not doubled. Stopped first: a running engine
 	// holds the store's lock, and its Tor setting.
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)
-	tor := privacy != "regular"
 	if err := setTor(tor); err != nil {
 		return err
 	}
-	_ = run("launchctl", "bootout", "system/"+torLabel)
+	stoppedTor := run("launchctl", "bootout", "system/"+torLabel) == nil
 	if tor {
+		if stoppedTor {
+			// bootout can return before the old process releases its listener.
+			for until := time.Now().Add(3 * time.Second); time.Now().Before(until) && torListening(torAddr); {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 		if torListening(torAddr) {
 			// The owner's own Tor (Homebrew, Tor Browser on 9050) already serves the port; a
 			// second one couldn't bind it and launchd would restart it forever.
@@ -602,6 +657,7 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 }
 
 func startLaunchDaemon(label, plist string, launch func(string, ...string) error) error {
+	// launchd remembers disable across installs and rejects bootstrap until the job is enabled.
 	if err := launch("launchctl", "enable", "system/"+label); err != nil {
 		return err
 	}
@@ -737,7 +793,7 @@ func Uninstall() error {
 	rec, _ := loadRecord()
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)
 	_ = run("launchctl", "bootout", "system/"+torLabel)
-	paths := []string{plistPath, torPlist, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/cast"}
+	paths := []string{plistPath, torPlist, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/wallet-mcp", binDir + "/cast"}
 	paths = append(paths, rec.NativeHosts...)
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
