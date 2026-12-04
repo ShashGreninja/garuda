@@ -31,7 +31,7 @@ from ..engine.client import EngineClient
 from ..gate.release import Released
 from ..interpreter.job import run_subprocess
 from ..pllm.planner import Planner, PlannerContext
-from ..readers.document.decide import LEVELS
+from ..readers.document.decide import FILTERING_LABELS, LEVELS
 from ..readers.document.prepare import prepare_subprocess, run_reader
 from ..readers.paste.terminal import Segment
 from ..ui import UI
@@ -43,7 +43,7 @@ WEB_TIMEOUT = 180.0
 PASTE_TIMEOUT = 300.0
 ASK = ("This {what} shows signs of prompt injection or hidden text. The lines above will not be read. "
        "Still proceed with the payment using the rest of it?")
-# Asked once per file when the document model could be off this machine (D131).
+# Asked once per file when the document model could be off this machine (D132).
 REMOTE_ASK = ("Your document model runs off this machine. Send this file's readable lines to it when a "
               "request uses them? No keeps the file here: only a local model will read it.")
 
@@ -204,7 +204,7 @@ class Session:
         if band == "block":
             raise PipelineError("E_DOCUMENT_BLOCKED", name=name,
                                 detail=f"its risk score {prepared['signals']['S']:.2f} is at the block level "
-                                       f"for safety level {self.level}")
+                                       f"in {FILTERING_LABELS[self.level]} mode")
         if band == "ask" and not self.ui.confirm(ASK.format(what=what), []):
             raise PipelineError("E_CANCELLED")
         self.documents[handle] = prepared
@@ -214,7 +214,7 @@ class Session:
         ask when the decision says so, and keep only what may be read. Raises when the
         document is blocked or the user says no; then nothing from it is ever used.
         `name`: the file's original name for messages (the wallet copies it into TMPDIR first).
-        `private`: the file is read only by a local model, and the user isn't asked (D131)."""
+        `private`: the file is read only by a local model, and the user isn't asked (D132)."""
         p = Path(path).expanduser()
         name = name or p.name
         if not p.is_file():
@@ -227,9 +227,9 @@ class Session:
         handle = f"$doc{sum(1 for h in self.documents if h.startswith('$doc')) + 1}"
         self._admit(handle, prepared, "document", "Document safety report", name)
         if not private and self.settings.reader_may_go_remote():
-            where = ("zkAPI inference" if self.settings.inference_mode == "zkapi"
-                     else ", ".join(str(r) for r in (self.settings.qllm.primary, self.settings.qllm.fallback)
-                                    if r is not None and r.backend == "remote"))
+            zk = "zkAPI " if self.settings.inference_mode == "zkapi" else ""   # Maximum privacy (D127)
+            where = ", ".join(f"{zk}{r}" for r in (self.settings.qllm.primary, self.settings.qllm.fallback)
+                              if r is not None and r.backend == "remote")
             self.documents[handle]["remote_ok"] = self.ui.confirm(REMOTE_ASK, [f"document model: {where}"])
         remote = "remote" if self.documents[handle].get("remote_ok") else "local"
         telemetry.count("ef_pipeline_documents_attached_total", backend=remote)

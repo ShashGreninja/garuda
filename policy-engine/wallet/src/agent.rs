@@ -33,7 +33,7 @@ const MAX_TEXT: usize = 4000;
 const QUIET_AFTER: usize = 3;
 const QUIET_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Plans one allowed agent may send within `RATE_WINDOW`; more are turned away unasked, so an
-/// agent that was talked into it can't flood the user with approval questions (D210).
+/// agent that was talked into it can't flood the user with approval questions (D222).
 const RATE_PLANS: usize = 10;
 const RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Connections read at once; more are closed unanswered, so a few silent clients can't stall
@@ -92,7 +92,7 @@ pub(crate) enum Verdict {
     Refused,
     /// Too many refusals lately: new agents aren't asked about for a while.
     Quiet,
-    /// An allowed agent sent `RATE_PLANS` plans within `RATE_WINDOW`: wait (D210).
+    /// An allowed agent sent `RATE_PLANS` plans within `RATE_WINDOW`: wait (D222).
     Limited,
     /// A key not seen this session: ask the user.
     Ask,
@@ -815,7 +815,7 @@ mod tests {
         assert!(a.lines(now).is_empty());
     }
 
-    // regression: D210
+    // regression: D222
     #[test]
     fn an_allowed_agent_cant_flood_the_user_with_plans() {
         let now = Instant::now();

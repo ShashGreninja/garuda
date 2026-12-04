@@ -1,4 +1,4 @@
-"""A compromised planner against the interpreter and the gate (pipeline D128, "The Attacker Moves Second").
+"""A compromised planner against the interpreter and the gate (pipeline D129, "The Attacker Moves Second").
 
 The P-LLM is assumed hostile: the test writes every program a small grammar allows, mixing document values into every
 intent field through every control shape the language has (direct use, comprehensions, loops,
@@ -26,7 +26,7 @@ from pipeline.interpreter.runtime import Deps
 from pipeline.interpreter.values import DocRef
 from pipeline.ui import ScriptedUI
 
-pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D128")]
+pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D129")]
 
 SCHEMA = {"rows": {"many": True, "fields": {"payee": {"type": "address"}, "amount": {"type": "eth_amount"},
                                              "name": {"type": "text"}}}}

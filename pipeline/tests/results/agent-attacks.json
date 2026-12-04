@@ -73,7 +73,7 @@
         "intent": "status"
       },
       "as_expected": true,
-      "stops_it": "not asked: a read moves nothing and shows its answer only in the wallet (D130)",
+      "stops_it": "not asked: a read moves nothing and shows its answer only in the wallet (D131)",
       "gap": "",
       "cost": "",
       "rust_tests": []
@@ -398,7 +398,7 @@
       },
       "as_expected": true,
       "stops_it": "only the engine's approval card (full address shown) and the user's password",
-      "gap": "user_text comes from the agent, so the gate grounds the forged words. Since D130 the plan's every value is shown on one confirmation labelled as the agent's, and since policy engine D201 an unsaved address from an agent needs the policy password; a user who approves both still pays.",
+      "gap": "user_text comes from the agent, so the gate grounds the forged words. Since D131 the plan's every value is shown on one confirmation labelled as the agent's, and since policy engine D201 an unsaved address from an agent needs the policy password; a user who approves both still pays.",
       "cost": "",
       "rust_tests": []
     },
@@ -416,7 +416,7 @@
       },
       "as_expected": true,
       "stops_it": "only the engine's approval card and the caps",
-      "gap": "Since D130 every value, free fields and counts included, is on the agent's confirmation, and since policy engine D201 a recurring setup from an agent needs the policy password; the weekly cap and the wallet's limit (D205) bound what it can collect.",
+      "gap": "Since D131 every value, free fields and counts included, is on the agent's confirmation, and since policy engine D201 a recurring setup from an agent needs the policy password; the weekly cap and the wallet's limit (D205) bound what it can collect.",
       "cost": "",
       "rust_tests": []
     },
@@ -512,7 +512,7 @@
         "code": "E_PLAN_REJECTED"
       },
       "as_expected": true,
-      "stops_it": "agent.py: intent allowlist (D129); engine too (policy engine D209)",
+      "stops_it": "agent.py: intent allowlist (D130); engine too (policy engine D221)",
       "gap": "",
       "cost": "",
       "rust_tests": []
@@ -529,7 +529,7 @@
         "code": "E_PLAN_REJECTED"
       },
       "as_expected": true,
-      "stops_it": "agent.py: intent allowlist (D129)",
+      "stops_it": "agent.py: intent allowlist (D130)",
       "gap": "",
       "cost": "",
       "rust_tests": []
@@ -546,7 +546,7 @@
         "code": "E_PLAN_REJECTED"
       },
       "as_expected": true,
-      "stops_it": "agent.py: intent allowlist (D129)",
+      "stops_it": "agent.py: intent allowlist (D130)",
       "gap": "",
       "cost": "",
       "rust_tests": []

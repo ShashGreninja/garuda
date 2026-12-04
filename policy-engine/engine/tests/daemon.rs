@@ -441,6 +441,10 @@ fn daemon_end_to_end() {
         matches!(c.recv(), FromEngine::Ready { password_set: false, ref payers, .. } if payers.is_empty())
     );
 
+    assert!(done(c.query(Query::Caps)).0);
+    let off = c.settings("deny_reads");
+    assert!(done(c.answer(&off, Answer::Yes)).0);
+
     // No client can choose the first policy password, or do what needs one before it is
     // set: the first to ask would own it (BUG-12). It is set outside the socket.
     for action in ["change_password", "allow_reads"] {
@@ -1462,7 +1466,7 @@ fn agent_origin(c: &mut Client) {
     assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
-    // D209: what changes the rules or the wallet is refused for an agent, by the engine itself.
+    // D221: what changes the rules or the wallet is refused for an agent, by the engine itself.
     for barred in [
         json!({"intent": "preferences", "unsaved_payees": "allow"}),
         json!({"intent": "settings", "action": "deny_reads"}),

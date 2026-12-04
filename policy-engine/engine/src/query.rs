@@ -1229,6 +1229,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pe-query-{}-off", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = dir.join("store.json");
+        let mut data = store::Store::open(&store).unwrap();
+        data.data.pipeline_reads = false;
+        data.save().unwrap();
+        drop(data);
         let err = answer(&Query::Directory, &store, &dir.join("h.db"), 1).unwrap_err();
         assert!(err.to_string().contains("pipeline reads are off"));
     }

@@ -1416,19 +1416,74 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 - **Choice:** `policy-engine/verify`, its own workspace (SymCC's async runtime stays out of the engine), with the engine's Cedar raised from 4.14.1 to 4.15.0 so the proofs are about the evaluator that runs. Properties are Cedar policies checked with `implies` ("whatever ours allows, this allows"): no rule ever errors; nothing over a payee cap or wallet limit without the password, per asset and kind; only ETH, USDC, USDT; `block` is final; the password and cool-off rules; never looser than `legacy-D187.cedar`. A weakened policy is shown to be caught. Needs cvc5 1.3.1 (`$CVC5`); the tests skip without it unless `TEST_REQUIRE_TOOLS=1`, and CI's `policy-proofs` job downloads it.
 - **Not a runtime dependency:** nothing in the engine, the wallet or the extension uses SymCC or cvc5; it is an offline check for developers and reviewers.
 
-### D209. The engine refuses an agent's request outside its allowlist (`MVP_audit_fixes01`) (2026-12-03)
-- **Why:** pipeline D129 is in the pipeline, which runs LLM output and is untrusted. The engine must hold the same line on its own.
-- **Choice:** `daemon/mod.rs` `AGENT_INTENTS` (the same eight). In `submit`, a request whose origin is an external agent and whose intent is not on the list is recorded as `refused` and answered "<intent> isn't available to an external agent; change it in the wallet instead". Typed requests are unchanged.
-- **Tests:** `engine/tests/daemon.rs` `agent_origin`: agent `preferences`, `settings` and `directory` are refused.
+### D209. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
 
-### D210. An allowed agent may send at most ten plans in ten minutes (`MVP_audit_fixes01`) (2026-12-03)
-- **Why:** D180 asks the user once per agent per session, and pipeline D130 asks once per plan. An agent that was talked into a loop could still bury the user in questions until one is answered yes by habit.
-- **Choice:** `wallet/src/agent.rs` keeps each paired agent's run times; `verdict` returns `Limited` once it has run `RATE_PLANS` (10) plans within `RATE_WINDOW` (10 minutes). The wallet turns the plan away unasked with "this agent sent too many requests in the last ten minutes; try again later" and logs it in `/agent log`. Each agent has its own budget; the window slides.
-- **Tests:** `agent.rs` `an_allowed_agent_cant_flood_the_user_with_plans`.
-
-### D211. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
 - **The bug (pentest F-SIGN-1, audit H2):** `cast::mktx_call` ran `cast mktx --raw-unsigned` and checked only that the output started with `0x02`; `sign::check` then compared the signed transaction with cast's own bytes, never with the engine's payee, amount or chain. `cast` is found on PATH, and in dev and demo mode any process the user runs can put one in `~/.foundry/bin`. The pentest's fake `cast` sent a payment to a stranger behind a card showing the right payee, and once signed a chain ID 1 (mainnet) transaction.
 - **Choice:** `sign::unsigned_1559` builds the type 2 RLP in-process (chain ID, nonce, tip, max fee, gas, `to` or empty for a creation, value, data, an empty access list), the way `unsigned_7702` already built type 4. `mktx_call` keeps its signature, so its ten callers (pay, batch, watchdog speed-up and cancel, recurring, autopay) are unchanged; the chain ID is the pinned network's (`net.chain_id`), and a tip above the max fee is refused. No transaction the daemon signs comes from `cast` any more.
 - **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
 - **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
 - **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
+
+### D210. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
+- Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
+- Regular connects directly. Enhanced uses Tor for chain traffic and remote inference. Maximum uses Tor for chain traffic and the zkAPI client's loopback SOCKS5 relay for remote inference. Maximum stays selected while setup is pending. Its remote model calls fail when the protected route is unavailable. Local roles still use Ollama. The installer supplies the wallet's model settings, engine Tor flag, and zkAPI mode file.
+- The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
+- Payment displays use exact Sending totals, compact balances and fees, and exact values on hover. The approval card shows the network and full recipient address. Cap utilization is based on the engine's resolved amounts. A weekly breach takes precedence in the warning. The existing policy and keystore password checks still run in the engine.
+
+### D211. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
+
+- Continuation lines use the original value column for labeled fields and the text column for lists. Long unbroken values can span several rows. Each visible part of a shortened value retains its exact-value hover.
+- Cards pack whole action buttons onto rows and calculate click targets from the same layout. The mouse wheel scrolls long card bodies while the action buttons stay visible. Buttons use brackets and a distinct background, with hover feedback and keyboard access.
+- The approval card puts the exact Sending amount first and keeps the password field beside Approve and Decline. Payment and tag selection have their own buttons. Pipeline questions and Preferences expose their choices as buttons, with an explicit Apply or Configure action for staged preferences.
+
+### D212. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
+
+- Buttons use a filled background and horizontal padding. The fill spans every row of a wrapped button and the full mouse hit area. Hover and keyboard focus distinguish the active controls.
+
+### D213. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home, Chat and Preferences are anchored to the right edge. The header reserves space for the history arrows at widths that show them. Wallet, network and status text use the remaining space on the left.
+
+### D214. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
+
+- The footer shows the zkAPI button while Maximum privacy is selected, including when setup is pending. Regular and Enhanced omit the button.
+
+### D215. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
+
+- The side panel starts one row below the navigation and keeps its lower edge next to the composer. Its body text starts one row below the tab border. The title drops its status note when the available width would cut it off.
+
+### D216. Improve the payments table in Chat (`MVP-TUI-TUX`) (2026-12-04)
+
+- The table shows complete UTC dates for both SQL and ISO timestamps, with month and day at narrower widths. Amounts and fees align to the right. The fee column puts its unit in the heading.
+- Wider layouts leave space between columns and limit the width used for names. Alternating backgrounds and status colours help track rows. Hover reveals the original timestamp, clipped text, exact amounts and fees, and full identifiers.
+
+### D217. Animate the return to Home and space Preferences actions (`MVP-TUI-TUX`) (2026-12-04)
+
+- The Garuda wordmark slides both ways between Home and Chat, including when using the navigation history. On short terminals it returns as the compact Garuda label.
+- The Preferences actions have a blank row above them, including when the settings scroll. The footer also leaves a blank row above the bottom border when there is room.
+
+### D218. Keep wallet effects on panel borders and button fills (`MVP-TUI-TUX`) (2026-12-04)
+
+- TachyonFX fades neutral card outlines in over 160 ms and eases in button hover fills over 100 ms. Warning borders appear immediately and controls respond during the fades. Monochrome mode uses an immediate hover underline.
+
+### D219. Make wallet motion easier to see (`MVP-TUI-TUX`) (2026-12-04)
+
+- Edits to the Ask field start a sky-blue trace around its border. The trace continues as the user types and fades after a pause. Dialog fields and password prompts use their own focus styles.
+- Neutral card outlines fade from sky blue over 320 ms. Buttons ease to a blue hover fill over 180 ms and retain their text colour.
+
+### D220. Show document filtering beside the composer (`MVP-TUI-TUX`) (2026-12-04)
+
+- The TUI puts Document filtering directly below Privacy mode in Preferences. The Filtering button below Ask sits beside Keyboard shortcuts and shows the active mode. Clicking it or typing `/filter` opens the setting. Adding `regular`, `enhanced` or `maximum` applies a mode and saves it in the wallet's private config.
+- Both front ends label the existing `easy`, `medium` and `hard` levels Regular, Enhanced and Maximum. Enhanced is the default. The TUI sends the existing `safety` message to a running child, and passes the saved value when it starts a new child.
+
+### D221. The engine refuses an agent's request outside its allowlist (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** pipeline D130 is in the pipeline, which runs LLM output and is untrusted. The engine must hold the same line on its own.
+- **Choice:** `daemon/mod.rs` `AGENT_INTENTS` (the same eight). In `submit`, a request whose origin is an external agent and whose intent is not on the list is recorded as `refused` and answered "<intent> isn't available to an external agent; change it in the wallet instead". Typed requests are unchanged.
+- **Tests:** `engine/tests/daemon.rs` `agent_origin`: agent `preferences`, `settings` and `directory` are refused.
+
+### D222. An allowed agent may send at most ten plans in ten minutes (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** D180 asks the user once per agent per session, and pipeline D131 asks once per plan. An agent that was talked into a loop could still bury the user in questions until one is answered yes by habit.
+- **Choice:** `wallet/src/agent.rs` keeps each paired agent's run times; `verdict` returns `Limited` once it has run `RATE_PLANS` (10) plans within `RATE_WINDOW` (10 minutes). The wallet turns the plan away unasked with "this agent sent too many requests in the last ten minutes; try again later" and logs it in `/agent log`. Each agent has its own budget; the window slides.
+- **Tests:** `agent.rs` `an_allowed_agent_cant_flood_the_user_with_plans`.

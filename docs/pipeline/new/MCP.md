@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decisions: pipeline D88, D89, D129, D130; policy engine D180, D201, D209, D210. Status: live (merged into `MVP`).
+Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222. Status: live (merged into `MVP`).
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 
@@ -23,7 +23,7 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 | Tool | Does |
 |---|---|
-| `wallet_context` | How to use the server, the program language and rules (from the P-LLM's prompt), the catalog of the intents an agent may ask for (D129), the wallet names (`PIPELINE_MCP_WALLETS`) |
+| `wallet_context` | How to use the server, the program language and rules (from the P-LLM's prompt), the catalog of the intents an agent may ask for (D130), the wallet names (`PIPELINE_MCP_WALLETS`) |
 | `check_script(script)` | Secret scan and the interpreter's language check; nothing runs |
 | `submit_script(script, user_text, new_request?)` | The same checks, then the agent socket on a background thread. Waits up to `PIPELINE_AGENT_WAIT` seconds (45, under the 60 s many MCP clients allow a tool call) for the outcome, then answers `pending` with a `ticket`. The same script and words while that plan is pending answer its ticket; the same again within ten minutes of an outcome of `sent`, `partial`, `denied` or `cancelled` answer that result with `repeat: true` and send nothing, unless `new_request` is true (D78) |
 | `get_result(ticket)` | Waits up to `PIPELINE_AGENT_WAIT` seconds again for a pending plan's outcome; `E_UNKNOWN_TICKET` once a plan is forgotten (ten minutes after it ended, or beyond the newest 50). The socket itself gives up after `PIPELINE_AGENT_TIMEOUT` seconds (600) |
@@ -42,8 +42,8 @@ The server sends the wallet two things with every plan: its agent's name, from M
 4. `ingest(user_text)` on that copy: the same as a typed message (secret scan, address masking into the copy's vault, `user_texts` for grounding).
 5. Addresses in the script that the user typed (in `user_text`) become their `<ADDR_n>`. An address only the agent wrote stays raw and is never added to the vault, so the gate refuses it (`E_UNGROUNDED`).
 6. The engine context (`load_context`), the interpreter child with no documents.
-7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back), an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89), and any intent outside `AGENT_INTENTS` (`pay`, `request`, `recurring`, `mandate`, `status`, `history`, `activity`, `rate`): an agent never changes the rules, the payees or the wallet (D129). The engine refuses those again (policy engine D209).
-8. The gate: names and amounts must be in the user's words, and then one question for the whole plan, "Your agent <name> asks for this…", with every field of every request (D130). A no releases nothing.
+7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back), an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89), and any intent outside `AGENT_INTENTS` (`pay`, `request`, `recurring`, `mandate`, `status`, `history`, `activity`, `rate`): an agent never changes the rules, the payees or the wallet (D130). The engine refuses those again (policy engine D221).
+8. The gate: names and amounts must be in the user's words, and then one question for the whole plan, "Your agent <name> asks for this…", with every field of every request (D131). A no releases nothing.
 9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D90), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
 
 ## Trying it (Docker on macOS or Windows; Linux runs it natively)
@@ -76,7 +76,7 @@ The agent's MCP server is a `docker exec` into that container:
 claude mcp add ef-wallet -- docker exec -i -u wallet ef-wallet /repo/policy-engine/scripts/agent-demo/mcp.sh
 ```
 
-Then ask the agent, for example, "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request asks in the wallet whether to allow this agent (its name, the connecting process and its key's fingerprint; `y` allows it until the wallet closes). The wallet then shows `[from your agent <name> · <fingerprint>] …`, asks one question showing every value of the plan, and the engine's approval card asks for the keystore password. An agent may send at most ten plans in ten minutes (policy engine D210). The agent hears `sent`, `denied`, `cancelled`, `busy` or `error`. `/agent` in the wallet lists, revokes or pauses agents.
+Then ask the agent, for example, "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request asks in the wallet whether to allow this agent (its name, the connecting process and its key's fingerprint; `y` allows it until the wallet closes). The wallet then shows `[from your agent <name> · <fingerprint>] …`, asks one question showing every value of the plan, and the engine's approval card asks for the keystore password. An agent may send at most ten plans in ten minutes (policy engine D222). The agent hears `sent`, `denied`, `cancelled`, `busy` or `error`. `/agent` in the wallet lists, revokes or pauses agents.
 
 **The demo's trust boundary is the container, not the wallet.** The agent's MCP server is started with `docker exec -u wallet`, so the agent's host side can run anything in the container as the user that also runs the engine and holds the demo keystore. That is fine for a demo with synthetic keys and test ETH on anvil, and it is not how a real install runs: there the engine is its own OS user (policy engine D72) and the MCP server runs as the user, outside the engine's reach. The image includes onnxruntime and the classifiers' code so typed messages with documents, pages or pastes get their injection check (no PyTorch, D120).
 

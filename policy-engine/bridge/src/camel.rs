@@ -798,7 +798,7 @@ fn decimal(value: &str) -> Option<i128> {
     format!("{sign}{whole}{fraction:0<18}").parse().ok()
 }
 
-/// A browser file's "keep on this device" flag (pipeline D131), and the file as the engine
+/// A browser file's "keep on this device" flag (pipeline D132), and the file as the engine
 /// takes it: the name and the bytes only (`deny_unknown_fields`).
 fn split_private(mut attachment: Value) -> (bool, Value) {
     let private = attachment
@@ -936,7 +936,7 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
 mod model_settings_tests {
     use super::*;
 
-    // regression: pipeline D131
+    // regression: pipeline D132
     #[test]
     fn a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine() {
         let (private, file) =

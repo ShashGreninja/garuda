@@ -127,7 +127,7 @@ class Harness:
 
     def wallet_context(self) -> str:
         ctx = PlannerContext(wallets=list(self.wallets), default_payer=self.default_payer, engine_note=NOTE)
-        # Only what an agent may ask for (D129): it isn't told about intents the wallet refuses it.
+        # Only what an agent may ask for (D130): it isn't told about intents the wallet refuses it.
         return "\n\n".join([HOW_TO, _language_rules(), render(only=AGENT_INTENTS), ctx.block()])
 
     def check_script(self, script: object) -> dict:

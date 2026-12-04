@@ -1,4 +1,4 @@
-"""Files that stay on this machine (pipeline D131): `--private`, and the one question before a
+"""Files that stay on this machine (pipeline D132): `--private`, and the one question before a
 file's lines may go to a remote document model."""
 import pytest
 from pydantic import SecretStr
@@ -12,7 +12,7 @@ from pipeline.readers.document.prepare import docref, for_job
 from pipeline.tests.helpers import DOCS, make_session
 from pipeline.ui import ScriptedUI
 
-pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D131")]
+pytestmark = [pytest.mark.unit, pytest.mark.regression("pipeline D132")]
 
 LOCAL = ModelRef("local", "reader")
 REMOTE = ModelRef("remote", "big-reader", "cloud")
@@ -38,9 +38,15 @@ def test_the_settings_say_whether_a_file_could_leave_and_who_reads_it_locally(s,
         assert got.qllm.fallback is None and got.qllm.on_fail == "off"
 
 
-def test_zkapi_inference_has_no_local_reader():
-    s = Settings(inference_mode="zkapi", wallet_proxy_socket="/tmp/w.sock", local_probe=False)
-    assert s.reader_may_go_remote() and s.local_reader() is None
+def test_maximum_privacy_keeps_a_local_reader_local():
+    """Only remote models go through zkAPI (D127): a local document model still reads on this
+    machine, and a remote one is remote whichever way it is reached."""
+    zk = dict(inference_mode="zkapi", wallet_proxy_socket="/tmp/w.sock")
+    local = settings(LOCAL, **zk)
+    assert not local.reader_may_go_remote() and local.local_reader().qllm.primary == LOCAL
+    remote = settings(REMOTE, LOCAL, "auto", **zk)
+    assert remote.reader_may_go_remote() and remote.local_reader().qllm.primary == LOCAL
+    assert not settings(REMOTE, **zk).local_reader()
 
 
 def test_only_a_file_the_user_let_go_is_read_remotely():
@@ -99,6 +105,9 @@ def test_a_remote_reader_asks_once_per_file_and_no_keeps_it_here():
     doc = _attach(settings(REMOTE, LOCAL, "auto"), ui)
     [(question, lines)] = ui.asked
     assert question == REMOTE_ASK and lines == ["document model: remote:big-reader"]
+    ui = ScriptedUI(confirms=[False])
+    _attach(settings(REMOTE, inference_mode="zkapi", wallet_proxy_socket="/tmp/w.sock"), ui)
+    assert ui.asked[0][1] == ["document model: zkAPI remote:big-reader"]
     assert doc["remote_ok"] is False and docref("$doc1", doc).local_only
     ui = ScriptedUI(confirms=[True])
     assert _attach(settings(REMOTE), ui)["remote_ok"] is True

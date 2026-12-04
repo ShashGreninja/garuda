@@ -34,11 +34,11 @@ Path by path (typed, documents, web pages, pastes, external agents, remote model
 | Injection lines never reach the Q-LLM, at any level; white text only at easy | `decide.py` | `test_injection_lines_are_never_read…`, `test_white_text_counts_on_medium_and_hard…`, `flows::test_attach_yes_proceeds_without_the_flagged_line` |
 | The user decides on suspicious documents (medium, hard) | `Session.attach` | `flows::test_attach_asks_on_medium_and_no_discards_the_document` |
 | Read results never go back to a model | memory keeps codes only | `flows::test_memory_keeps_replies_not_results`, `serve/test_serve.py::test_note_goes_into_the_next_turns_memory` |
-| Document, page or paste text never goes back into the planner's memory | `orchestrator/taint.py` `safe_memory` at every memory write (D127) | `flows/test_memory_taint.py` |
-| No program the planner can write gets a document value released unseen, and a document's record count changes nothing unseen | interpreter taint + gate `confirm` (D118) | `redteam/test_structural_fuzz.py` (7776 programs, D128) |
-| An external agent can't change rules, payees, settings or wallets | `AGENT_INTENTS` in the pipeline and in the engine (D129, policy engine D209) | `serve/test_agent_message.py::test_an_agent_cant_change_the_rules_or_the_wallet`, `engine/tests/daemon.rs::agent_origin` |
-| Every value of an agent's plan that acts is shown in one question first | `GateInput.confirm_all` (D130) | `serve/test_agent_message.py::test_a_grounded_script_is_released_without_the_pllm_after_one_question` |
-| A file leaves the machine for a remote reader only with the user's yes for that file | `Session.attach`, `real_deps` local reader (D131) | `flows/test_local_documents.py` |
+| Document, page or paste text never goes back into the planner's memory | `orchestrator/taint.py` `safe_memory` at every memory write (D128) | `flows/test_memory_taint.py` |
+| No program the planner can write gets a document value released unseen, and a document's record count changes nothing unseen | interpreter taint + gate `confirm` (D118) | `redteam/test_structural_fuzz.py` (7776 programs, D129) |
+| An external agent can't change rules, payees, settings or wallets | `AGENT_INTENTS` in the pipeline and in the engine (D130, policy engine D221) | `serve/test_agent_message.py::test_an_agent_cant_change_the_rules_or_the_wallet`, `engine/tests/daemon.rs::agent_origin` |
+| Every value of an agent's plan that acts is shown in one question first | `GateInput.confirm_all` (D131) | `serve/test_agent_message.py::test_a_grounded_script_is_released_without_the_pllm_after_one_question` |
+| A file leaves the machine for a remote reader only with the user's yes for that file | `Session.attach`, `real_deps` local reader (D132) | `flows/test_local_documents.py` |
 | Engine prompts are answered only by the user | the pipeline has no socket; the wallet answers prompts (PIPELINE-STDIO) | `serve/test_serve.py::test_the_pipeline_never_asks_for_a_secret` |
 | Payloads match the real engine's parser | pydantic models + real daemon | `catalog/test_contract.py`, `engine/test_real_engine.py` |
 | Testnets only | `network` intent pinned; engine pins chain ids | `test_network_is_pinned_to_testnets` |
