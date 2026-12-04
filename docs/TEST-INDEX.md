@@ -9,10 +9,10 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
 | python | 372 | 159 | — | — | 56 | 12 | 531 |
-| rust | 492 | 22 | 2 | — | 73 | 7 | 516 |
+| rust | 492 | 22 | 2 | — | 74 | 7 | 516 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 52 | — | — | — | 4 | — | 52 |
-| **all** | 990 | 181 | 2 | — | 136 | 19 | 1173 |
+| **all** | 990 | 181 | 2 | — | 137 | 19 | 1173 |
 
 ## Blocks × tiers
 
@@ -42,7 +42,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 12 | 3 | 2 | — | 4 | 1 |
-| [FE-WALLET](#fe-wallet) | 167 | — | 2 | — | 17 | 1 |
+| [FE-WALLET](#fe-wallet) | 167 | — | 2 | — | 18 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 7 | 3 | 2 | — | 3 | — |
 | [FE-BRIDGE](#fe-bridge) | 30 | 3 | — | — | 7 | — |
 | [FE-EXT](#fe-ext) | 52 | — | — | — | 4 | — |
@@ -1202,7 +1202,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | only_the_anvil_clock_can_be_shifted | `policy-engine/wallet/src/zkexpiry.rs:377` | unit |  |  |  |
 | a_fresh_quote_is_approved_only_for_the_same_move_and_a_close_fee | `policy-engine/wallet/src/zkpanel.rs:2089` | unit |  |  |  |
 | tiny_amounts_are_not_shown_as_zero | `policy-engine/wallet/src/zkpanel.rs:2142` | unit |  |  |  |
-| every_money_move_is_quoted_then_authorized_then_followed_to_the_end | `policy-engine/wallet/src/zkpanel.rs:2150` | unit |  |  |  |
+| every_money_move_is_quoted_then_authorized_then_followed_to_the_end | `policy-engine/wallet/src/zkpanel.rs:2151` | unit | PR #125 |  |  |
 
 ### FE-SANDBOX
 
@@ -1503,6 +1503,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | H3 | test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth (`pipeline/tests/gate/test_release.py:548`)<br>test_units_still_ground_what_they_mean (`pipeline/tests/gate/test_release.py:557`)<br>test_a_payee_the_user_negated_is_asked_about (`pipeline/tests/gate/test_release.py:579`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
 | PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1241`) |
+| PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1613`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
 | pipeline D115 | test_local_qllm_runs_with_thinking_off (`pipeline/tests/core/test_models_config.py:404`) |

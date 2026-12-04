@@ -2146,6 +2146,7 @@ mod tests {
     }
 
     // One test: the panel's helpers read the config dir from the environment.
+    // regression: PR #125
     #[test]
     fn every_money_move_is_quoted_then_authorized_then_followed_to_the_end() {
         // Fund: a short quote asks for ETH; Enter quotes again; then the policy password,
@@ -2255,17 +2256,19 @@ mod tests {
         assert_eq!(body["destination"], ALICE);
         assert_eq!(body["note_id"], 4);
 
-        // A name nobody saved is refused before any call.
+        // Let the completed withdrawal's status refresh finish before checking
+        // that an unsaved name makes no client requests.
+        settle(&mut app, &rx);
         calls.lock().unwrap().clear();
         key(&mut app, KeyCode::Char('w'));
         typed(&mut app, "mallory");
         assert!(
             matches!(&app.zk.note, Some((false, t)) if t.contains("not an address or a saved name"))
         );
-        assert!(calls.lock().unwrap().is_empty());
+        let requests = paths(&calls);
+        assert!(requests.is_empty(), "{requests:?}");
 
         // Return with an amount: only once no note is open (upstream refuses otherwise).
-        settle(&mut app, &rx);
         app.zk.status.withdrawal = json!({"phase": "ready", "private_balance": 4_000_000});
         key(&mut app, KeyCode::Char('r'));
         assert!(app.zk.input.is_none());
